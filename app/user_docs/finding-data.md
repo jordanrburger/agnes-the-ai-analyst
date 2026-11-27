@@ -52,7 +52,7 @@ Open a package to see:
 - when it was last updated and how large it is
 - its **Availability**, which says whether the package is also copied to your computer (see below)
 
-If your organization measures how well its packages are kept with its own quality tool, and your admin has turned on quality reports, the package page also shows that tool's score in the facts under the title, named after the tool. Rest the pointer on it for a summary of its parts; click it for the full report: what the score is made of, the notice that limits it, recommendations, findings and when it was measured. Each table in the table list shows its own score, with a dashed ring when the score is provisional. {{ brand }} only shows the report; the tool computes it, usually once a week. A package the tool has not scored yet says Not scored yet.
+If your organization measures how well its packages are kept with its own quality tool, and your admin has turned on quality reports, the package page also shows that tool's score in the facts under the title, named after the tool. Rest the pointer on it for a summary of its parts; click it to open the full report in a panel beside the page: the notice that limits the score, recommendations, findings, what the score is made of and when it was measured. Each table in the table list shows its own score, with a dashed ring when the score is provisional. {{ brand }} only shows the report; the tool computes it, usually once a week. A package the tool has not scored yet says Not scored yet.
 
 To find the package that holds a table you know, search the [Library](/library) for the table's name or id: search matches a data package by the names and ids of its tables as well as its own name and description.
 
@@ -81,7 +81,7 @@ An access policy can hide a table's rows or some of its columns from you. When a
 
 A table read with your own permissions in the source shows "Your own access in the source decides whether you can query it." That is a neutral notice, not a lock: {{ brand }} cannot tell in advance whether the source lets you read it. {{ brand }} marks a restriction only when it can tell without running your query, so a table whose policy depends on its data shows no mark.
 
-When your agent reads a restricted table, the answer starts with that the table is restricted for you, instead of an empty result or "no data", and points you to the package page. A refusal by the data source itself is reported the same way.
+When your agent reads a restricted table, the answer starts with that the table is restricted for you, instead of an empty result or "no data", and points you to the package page. Asking for a sample of a table you have no access to answers the same way, not with an empty sample, in the table's Sample data window too. A refusal by the data source itself is reported the same way.
 
 ### Requesting access
 
@@ -89,7 +89,7 @@ When your admin has set up a place for requests, a data package page shows **Req
 
 After you ask, the table shows **Requested** with the date and, if your organization's system gave one, a request number and a link to follow it. When your admin's setup opens a request form instead, the table shows **Request opened** and you finish the request in that form, and **Open request form** brings it back with your details filled in if you closed the tab. Asking for more tables while one request is open files a request for the new tables only. A request that was turned down shows **Declined** with the note your organization left, and you can ask again. Once you can read the table, the note goes away. On the **Not shared with you yet** page, the same button asks for the whole package; without a place for requests it keeps **Copy request for your admin**.
 
-In a chat, when your agent meets a restricted table, it shows a card with the restricted tables and the same **Request access** button. When your admin hasn't set up a place for requests, the card only links the package page; ask the people who manage the data.
+In a chat, when your agent meets a restricted table, whether through its data tool or by running a query in the terminal, it shows a card with the restricted tables and the same **Request access** button. When your admin hasn't set up a place for requests, the card only links the package page; ask the people who manage the data.
 
 ## Table detail pages
 
@@ -256,7 +256,7 @@ The map opens in **2D**, where nothing moves while you pick. Scroll to zoom in a
 
 ### Spreadsheets and CSV files as tables
 
-A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. `agnes pull` downloads it only as part of a data package you pull; otherwise `agnes query` runs it on the server. Access policies apply to it like to any other table. Whole numbers in a CSV file that are too large for a 64-bit integer, such as long identifiers, keep their exact value: they are stored as an exact decimal, or as text beyond 38 digits, instead of being rounded. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone.
+A spreadsheet or CSV file uploaded to a collection becomes a table you can query. The person who uploaded the file, anyone the collection is shared with, and anyone who gets a data package holding the table can query it under the name the catalog shows for it, in the chat, over MCP or with `agnes query`. `agnes pull` downloads it only as part of a data package you pull; otherwise `agnes query` runs it on the server. Access policies apply to it like to any other table. Whole numbers in a CSV file that are too large for a 64-bit integer, such as long identifiers, keep their exact value: they are stored as an exact decimal, or as text beyond 38 digits, instead of being rounded. Upload it in the [Library](/library): **Add**, then **Upload files** (on the Files tab it is a button of its own). It starts private to you: share the collection, or ask an admin to add the table to a data package. On an instance that shares admin uploads automatically, an admin's upload starts shared with Everyone. The file's page in the Library shows the name of the table it became under **Table**, with a button that copies it. In a workflow you pick the table by the file's name instead (see [Data for workflow agents](/documentation/workflow-data)).
 
 The Library also takes macro-enabled workbooks (`.xlsm`) and Visio diagrams (`.vsdx`). An `.xlsm` becomes one table per sheet, like an `.xlsx`; its macros never run. A `.vsdx` is read as text, page by page: the text in each shape and the connections between shapes, so search and the agent can find and cite a diagram.
 

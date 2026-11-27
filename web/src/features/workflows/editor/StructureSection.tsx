@@ -21,6 +21,7 @@ import type {
   EditorCatalogue,
   EditorKind,
 } from '../types'
+import { callOf, type ConnectionToolChoices } from './connectionTools'
 import { catalogueKind } from './fields'
 import { MoveToDialog } from './MoveToDialog'
 import { stepsOf, titleOf, type Titles } from './ops'
@@ -31,6 +32,7 @@ import {
   freshBranchName,
   kindMenu,
   loopMode,
+  dropSlots,
   moveTargets,
   placesOf,
   shapeKey,
@@ -38,6 +40,7 @@ import {
   structurePending,
   within,
   type StructurePanel,
+  type PickedTool,
 } from './structure'
 import type { WorkflowEditor } from './useWorkflowEditor'
 
@@ -459,7 +462,18 @@ interface Pending {
   name?: string
 }
 
-function followUps(name: string, contract: ContractView | undefined, instance: boolean): EditOp[] {
+function followUps(
+  name: string,
+  contract: ContractView | undefined,
+  instance: boolean,
+  picked?: PickedTool,
+): EditOp[] {
+  if (picked)
+    return [
+      { op: 'set', step: name, field: 'call', value: callOf(picked.tool) },
+      { op: 'set', step: name, field: 'input.connection', value: `$bindings.${picked.binding}` },
+      { op: 'set', step: name, field: 'input.tool', value: picked.tool.name },
+    ]
   if (!contract) return []
   const call: EditOp = { op: 'set', step: name, field: 'call', value: contract.name }
   return instance ? [call, { op: 'set', step: name, field: 'approval', value: 'none' }] : [call]
@@ -475,11 +489,15 @@ export interface StructureOptions {
   instance: boolean
   forms: Pick<FormSections, 'body'>
   select: (target: PanelTarget) => void
+  connectionTools?: ConnectionToolChoices
 }
 
 export interface Structure {
   insertMenu: (slotId: string) => readonly OverflowMenuItem[]
   cardMenu: (nodeId: string) => readonly OverflowMenuItem[]
+  moveTargets: (nodeId: string) => readonly string[]
+  onMove: (nodeId: string, slotId: string) => void
+  stepActions: (name: string) => OverflowMenuItem[]
   panel: (target: PanelTarget | null) => StructurePanel | undefined
   dialog: ReactNode
 }
@@ -494,6 +512,7 @@ export function useStructure({
   instance,
   forms,
   select,
+  connectionTools,
 }: StructureOptions): Structure {
   const current = useLatest(editor)
   const pending = useRef<Pending[]>([])
@@ -510,21 +529,23 @@ export function useStructure({
         contracts: offered,
         instance,
         root: !slot.list.owner,
-        onPick: (kind, contract) => {
+        connectionTools,
+        onPick: (kind, contract, tool) => {
           const now = current()
           pending.current.push({
             index: now.ops.length,
-            follow: (name) => followUps(name, contract, instance),
+            follow: (name) => followUps(name, contract, instance, tool),
           })
+          const title = tool ? humanize(tool.tool.name) : contract?.title
           now.apply({
             op: 'insert',
             slot,
             kind,
-            ...(kind === 'call' && contract ? { title: contract.title } : {}),
+            ...(kind === 'call' && title ? { title } : {}),
           })
         },
       }),
-    [catalogue, loading, offered, instance, current],
+    [catalogue, loading, offered, instance, current, connectionTools],
   )
 
   const { ops, preview, checking } = editor
@@ -590,6 +611,76 @@ export function useStructure({
     [model, places, remove, current],
   )
 
+  const moveTargetsOf = useCallback(
+    (nodeId: string): readonly string[] => {
+      const meta = model?.info.get(nodeId)
+      if (!model || !definition || !meta?.stepKey || meta.gate) return []
+      return dropSlots(model.slots, definition, meta.stepKey, places.get(meta.stepKey))
+    },
+    [model, definition, places],
+  )
+
+  const moveTo = useCallback(
+    (nodeId: string, slotId: string) => {
+      const name = model?.info.get(nodeId)?.stepKey
+      const slot = model?.slots.find((entry) => entry.id === slotId)
+      if (!name || !slot) return
+      current().apply({ op: 'move', step: name, slot: { list: slot.list, after: slot.after } })
+    },
+    [model, current],
+  )
+
+  const stepActions = useCallback(
+    (name: string): OverflowMenuItem[] => {
+      const place = places.get(name)
+      if (!place || !steps.has(name)) return []
+      const titles = current().titles
+      const menu = stepMenu(name, place, titles, {
+        move: () => undefined,
+        moveTo: () => undefined,
+        remove: () => remove(name),
+      })
+      const found = menu[menu.length - 1]
+      const remover: OverflowMenuItem[] = found ? [{ ...found, label: 'Delete step' }] : []
+      if (place.kind !== 'list')
+        return [
+          {
+            label: 'Replace step…',
+            disabled: true,
+            disabledReason: `A branch of “${titleOf(titles, place.fork)}” is replaced by deleting it and adding another branch.`,
+          },
+          ...remover,
+        ]
+      const slot: EditSlot = { list: place.list, after: place.names[place.index - 1] ?? null }
+      const picker = kindMenu({
+        catalogue,
+        loading,
+        contracts: offered,
+        instance,
+        root: !slot.list.owner,
+        onPick: (kind, contract) => {
+          const now = current()
+          const base = now.ops.length
+          now.applyTogether(() => {
+            now.apply({ op: 'delete', step: name })
+            pending.current.push({
+              index: base + 1,
+              follow: (next) => followUps(next, contract, instance),
+            })
+            now.apply({
+              op: 'insert',
+              slot,
+              kind,
+              ...(kind === 'call' && contract ? { title: contract.title } : {}),
+            })
+          })
+        },
+      })
+      return [{ label: 'Replace step…', items: picker }, ...remover]
+    },
+    [places, steps, current, remove, catalogue, loading, offered, instance],
+  )
+
   const panel = (target: PanelTarget | null): StructurePanel | undefined => {
     if (target?.kind !== 'step' || !catalogue || !definition) return undefined
     const body = steps.get(target.name)
@@ -623,5 +714,13 @@ export function useStructure({
       />
     ) : null
 
-  return { insertMenu, cardMenu, panel, dialog }
+  return {
+    insertMenu,
+    cardMenu,
+    moveTargets: moveTargetsOf,
+    onMove: moveTo,
+    stepActions,
+    panel,
+    dialog,
+  }
 }

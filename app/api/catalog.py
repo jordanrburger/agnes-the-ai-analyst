@@ -6,13 +6,13 @@ from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.table_docs import TableGotcha, normalize_gotchas, normalize_platforms
 from app.auth.access import _allowed_ids_for_user, is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.utils import get_data_dir as _get_data_dir
-from src.registry_view_name import display_name_for_registry_row
+from src.registry_view_name import display_name_for_registry_row, view_name_for_registry_row
 from src.rbac import can_access_table, get_accessible_ids, get_accessible_tables, switched_off_table
 from src.table_retirement import catalog_retirement_fields, retired_refusal, retirement_of
 from src.repositories import (
@@ -37,6 +37,14 @@ class CatalogRetirement(BaseModel):
 class CatalogTableItem(BaseModel):
     id: str
     name: str
+    display_name: str | None = Field(
+        default=None,
+        description="The name to show a person: for a table made from an uploaded file, the file's name; "
+        "otherwise the table's name.",
+    )
+    query_name: str | None = Field(
+        default=None, description="The name a query reads the table by, the one to write in SQL."
+    )
     description: str | None = None
     source_type: str | None = None
     sync_strategy: str | None = None
@@ -263,6 +271,7 @@ def list_catalog_tables(
                 "id": t["id"],
                 "name": t["name"],
                 "display_name": display_name_for_registry_row(t),
+                "query_name": view_name_for_registry_row(t),
                 "description": t.get("description"),
                 "source_type": t.get("source_type"),
                 "sync_strategy": t.get("sync_strategy"),

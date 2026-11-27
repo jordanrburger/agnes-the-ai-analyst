@@ -101,9 +101,10 @@ def test_insert_names_a_step_from_its_title_and_starts_it_empty():
             *ops[:1],
             {"op": "set", "step": "draft_summary", "field": "agent", "value": "$bindings.reviewer"},
             {"op": "set", "step": "draft_summary", "field": "task", "value": "Summarise $assess.output.quotes"},
+            {"op": "set", "step": "draft_summary", "field": "output_schema", "value": {"summary": "string"}},
         ],
     )
-    assert _applied(results) == [True] * 3 and validate_definition(filled).valid
+    assert _applied(results) == [True] * 4 and validate_definition(filled).valid
 
 
 def test_a_picked_step_name_leaves_the_names_a_binding_takes_first_free():
@@ -292,3 +293,33 @@ def test_a_draft_holding_a_value_json_cannot_hold_is_bad_input():
 
     with pytest.raises(BadInput, match="only text, numbers"):
         parse_edit_start(None, "goal: !!binary aGVsbG8=\n")
+
+
+def test_a_job_title_is_not_a_role_binding_but_a_role_address_and_a_person_are():
+    ops = [
+        {"op": "set_binding", "name": "cfo", "value": {"role": "CFO"}},
+        {"op": "set_binding", "name": "cfo", "value": {"role": "lead:Finance"}},
+        {"op": "set_binding", "name": "cfo_person", "value": {"person": "ada@example.com"}},
+    ]
+    edited, results = apply_edits(_base(), ops)
+    assert _applied(results) == [False, True, True]
+    assert "not a role address" in results[0]["reason"] and "bind a person" in results[0]["reason"]
+    assert edited["bindings"]["cfo"] == {"role": "lead:Finance"}
+
+
+def test_the_designer_is_told_what_a_role_is_and_to_put_approval_on_the_write_itself():
+    from app.chat.profiles import WORKFLOW_DESIGNER_SLUG, get_profile
+
+    profile = get_profile(WORKFLOW_DESIGNER_SLUG)
+    assert profile is not None
+    for text in (profile.claude_md, profile.skill_body):
+        assert "lead:<unit path>" in text and "CFO" in text
+        assert "on the write step itself" in text
+        assert "Never add a separate person step" in text
+        assert "approval: none` on the writes after it" in text
+        assert "one decision, one click" in text
+        assert "approve the price fix: yes or no" not in text
+        assert "`tabular`" in text and "derived_table_ids" in text and "`collection_get`" in text
+        assert "its own task reads" in text
+        assert "`artifact_settings`" in text
+        assert "`workflow_readiness`" in text and "Run now" in text

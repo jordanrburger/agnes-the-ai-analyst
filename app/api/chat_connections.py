@@ -91,7 +91,9 @@ class ConnectionOffers(BaseModel):
 
 
 class ConnectionCard(BaseModel):
-    kind: Literal["connect", "attach", "ready", "not_in_agent", "request_access", "requested", "not_registered"]
+    kind: Literal[
+        "connect", "attach", "ready", "not_in_agent", "request_access", "requested", "setup_needed", "not_registered"
+    ]
     name: str
     logo: str | None = None
     source_id: str | None = None
@@ -148,9 +150,12 @@ def chat_connection_card(
     `kind`: `connect` (sign in; `href` starts it and returns to the chat), `attach` (connected, the agent does not
     use it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),
     `request_access` (ask an admin; with `admin` true the person is an admin who can approve their own request
-    now, which leaves out an admin who paused Admin mode in this browser, and `href` is then set when the
-    connection's member access or tools have to be set up first; `admin` is only ever set for the person's own
-    credential, never for the chat's, which cannot know the browser's Admin mode), `requested`, or
+    now, which leaves out an admin who paused Admin mode in this browser; `admin` is only ever set for the
+    person's own credential, never for the chat's, which cannot know the browser's Admin mode), `requested`,
+    `setup_needed` (the person is an admin, the connection is not shared with them, and its member access or
+    tools have to be set up before a card can give access; with `admin` true `href` opens that setup, and for an
+    admin who paused Admin mode in this browser `admin` is false and `href` is where they turn it back on; the
+    chat's credential always gets `admin` true), or
     `not_registered` (no such service; `admin` says whether the person can add it at `href`). The state is the
     one the chat has: a chat acts without the person's admin rights, so an admin needs access through a group
     like everyone else. Called by the `connection_offer` tool and by the card itself in the browser with

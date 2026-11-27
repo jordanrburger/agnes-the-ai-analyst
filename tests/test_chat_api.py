@@ -1454,7 +1454,7 @@ def test_a_busy_claim_is_waited_out_and_never_acknowledged_as_a_duplicate(monkey
 
 
 def test_ws_stream_tells_a_persisted_duplicate_from_a_claim_still_in_flight(
-    fake_provider_client: TestClient, monkeypatch
+    fake_provider_client: TestClient, monkeypatch, caplog
 ):
     """Through the real manager: with the claim refused, a row found by
     `client_msg_id` is a duplicate (`duplicate: true`), no row is a producer
@@ -1499,6 +1499,8 @@ def test_ws_stream_tells_a_persisted_duplicate_from_a_claim_still_in_flight(
             assert frame["type"] != "user_message_ack", "a busy claim must never be acknowledged"
             frame = ws.receive_json()
         assert (frame["kind"], frame["persisted"], frame["client_msg_id"]) == ("delivery_failed", False, "in-flight")
+        [undelivered] = [r for r in caplog.records if r.name == chat_mod.logger.name and r.levelname == "ERROR"]
+        assert not undelivered.exc_info
         # Round 11: the wait ran no further sends — the sender's quota was
         # charged for one submit, not for every tick of the wait.
         assert limit_checks["n"] == 1

@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { IDENTITY_COLORS } from './identityColors'
+import { LogoOrMonogram } from './LogoOrMonogram'
 import {
   OrgChart,
   OrgChartChip,
@@ -61,7 +62,10 @@ const TREE: OrgChartTree = {
 }
 
 const TEAM = Array.from({ length: 9 }, (_, index) =>
-  card(`m${index}`, `Member ${index + 1}`, 0, { unit: index % 2 === 0 ? 'Finance' : 'Sales' }),
+  card(`m${index}`, `Member ${index + 1}`, 0, {
+    unit: index % 2 === 0 ? 'Finance' : 'Sales',
+    avatar: <LogoOrMonogram name={`Member ${index + 1}`} size={32} />,
+  }),
 )
 
 const WIDE: OrgChartTree = {

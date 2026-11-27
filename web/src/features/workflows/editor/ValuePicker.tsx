@@ -110,6 +110,23 @@ export const SCOPE_LOADING = 'The values in reach of this step are being checked
 export const SCOPE_UNKNOWN =
   'The values in reach of this step could not be worked out. Fix the problems in the steps before it first.'
 
+const REFERENCE = /\$[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+|\[\d+\])*/g
+
+export function usesFromGroups(text: string, groups: readonly ValueGroup[] | null): string[] {
+  const items = (groups ?? []).flatMap((group) => group.items)
+  const out: string[] = []
+  for (const match of text.matchAll(REFERENCE)) {
+    const reference = match[0]
+    const item = items
+      .filter(
+        (entry) => reference === entry.reference || reference.startsWith(`${entry.reference}.`),
+      )
+      .sort((a, b) => b.reference.length - a.reference.length)[0]
+    if (item && !out.includes(item.label)) out.push(item.label)
+  }
+  return out
+}
+
 export function menuItems(
   groups: readonly ValueGroup[] | null,
   insert: (reference: string) => void,
@@ -183,6 +200,11 @@ function RefInput({
     field.handleBlur()
   }
   const value = String(field.state.value ?? '')
+  const uses = usesFromGroups(value, groups)
+  const usesLine =
+    uses.length > 0 ? (
+      <span className="tw:block tw:text-sm tw:text-muted-foreground">Uses: {uses.join(', ')}</span>
+    ) : null
   return (
     <FieldItem
       label={label}
@@ -202,32 +224,35 @@ function RefInput({
         />
       }
     >
-      {(control) =>
-        long ? (
-          <Textarea
-            {...control}
-            ref={(node: HTMLTextAreaElement | null) => {
-              element.current = node
-            }}
-            value={value}
-            minRows={3}
-            maxLength={maxLength}
-            onValueChange={field.handleChange}
-            onBlur={blur}
-          />
-        ) : (
-          <TextInput
-            {...control}
-            ref={(node: HTMLInputElement | null) => {
-              element.current = node
-            }}
-            value={value}
-            maxLength={maxLength}
-            onValueChange={field.handleChange}
-            onBlur={blur}
-          />
-        )
-      }
+      {(control) => (
+        <>
+          {long ? (
+            <Textarea
+              {...control}
+              ref={(node: HTMLTextAreaElement | null) => {
+                element.current = node
+              }}
+              value={value}
+              minRows={3}
+              maxLength={maxLength}
+              onValueChange={field.handleChange}
+              onBlur={blur}
+            />
+          ) : (
+            <TextInput
+              {...control}
+              ref={(node: HTMLInputElement | null) => {
+                element.current = node
+              }}
+              value={value}
+              maxLength={maxLength}
+              onValueChange={field.handleChange}
+              onBlur={blur}
+            />
+          )}
+          {usesLine}
+        </>
+      )}
     </FieldItem>
   )
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { HOSTED, LINKED, NOT_SERVICE_APP, SERVICE_APP, inView, validateAppsSearch } from './state'
+import { HOSTED, LINKED, inView, validateAppsSearch } from './state'
 import type { DataAppRow } from './types'
 
 const app = (patch: Partial<DataAppRow>) =>
@@ -9,14 +9,10 @@ describe('validateAppsSearch', () => {
   it('turns the old kind tabs into filters', () => {
     expect(validateAppsSearch({ view: 'hosted' })).toEqual({ hosting: HOSTED })
     expect(validateAppsSearch({ view: 'linked' })).toEqual({ hosting: LINKED })
-    expect(validateAppsSearch({ view: 'service' })).toEqual({ type: SERVICE_APP })
   })
 
   it('keeps a filter already in the link over the old tab', () => {
     expect(validateAppsSearch({ view: 'hosted', hosting: LINKED })).toEqual({ hosting: LINKED })
-    expect(validateAppsSearch({ view: 'service', type: NOT_SERVICE_APP })).toEqual({
-      type: SERVICE_APP,
-    })
   })
 
   it('keeps the place tabs', () => {

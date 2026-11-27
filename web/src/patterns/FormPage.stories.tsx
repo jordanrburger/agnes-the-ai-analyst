@@ -208,8 +208,13 @@ function SourceSettingsPage() {
               options: [
                 { value: 'stdio', label: 'Local process (stdio)' },
                 { value: 'http', label: 'Streamable HTTP' },
-                { value: 'sse', label: 'Server-sent events' },
+                {
+                  value: 'sse',
+                  label: 'Server-sent events',
+                  hint: 'Needs an approval before it runs.',
+                },
               ],
+              loading: false,
             },
             {
               kind: 'text',

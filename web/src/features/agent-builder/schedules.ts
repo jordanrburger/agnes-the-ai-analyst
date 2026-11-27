@@ -2,7 +2,8 @@ import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import type { StatusTone } from '../../patterns/statusWords'
-import { cadenceProblem, cadenceWords, composeCadence, parseCadence, type Cadence } from './cadence'
+import { cadenceWords, type Cadence } from '../../patterns/cadence'
+import { cadenceProblem, composeCadence, parseCadence } from './cadence'
 
 export type AgentSchedule = components['schemas']['AgentScheduleRowOut']
 export type AgentSchedules = components['schemas']['AgentSchedulesOut']

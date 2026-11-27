@@ -1081,6 +1081,26 @@ class TestMergingAnOutcome:
         assert repo.get("run_1")["outcome_json"] == {"_agnes_step_refusal": "mine", "ok": True}
 
 
+class TestStepDataReads:
+    def test_reads_are_kept_within_the_step_limits_and_survive_the_close(self, repo):
+        _open(repo, "run_1", session_id="s1", kind="event", trigger_ref="workflow:r1")
+        assert repo.step_data_reads("s1") == []
+        assert repo.record_step_data_read("s1", {"kind": "query", "rows": 3}, max_queries=2, max_rows=10) is True
+        assert repo.record_step_data_read("s1", {"kind": "query", "rows": 8}, max_queries=2, max_rows=10) is False
+        assert repo.record_step_data_read("s1", {"kind": "query", "rows": 7}, max_queries=2, max_rows=10) is True
+        assert repo.record_step_data_read("s1", {"kind": "query", "rows": 0}, max_queries=2, max_rows=10) is False
+        repo.close_run("run_1", "succeeded", outcome={"_agnes_data_reads": [{"forged": True}], "ok": True})
+        assert repo.get("run_1")["outcome_json"] == {
+            "ok": True,
+            "_agnes_data_reads": [{"kind": "query", "rows": 3}, {"kind": "query", "rows": 7}],
+        }
+
+    def test_a_session_outside_a_workflow_has_no_step_reads(self, repo):
+        _open(repo, "run_1", session_id="s1")
+        assert repo.step_data_reads("s1") is None
+        assert repo.record_step_data_read("s1", {"rows": 1}, max_queries=5, max_rows=5) is None
+
+
 class TestRunReport:
     def test_close_stores_the_report(self, repo):
         _open(repo, "run_1")

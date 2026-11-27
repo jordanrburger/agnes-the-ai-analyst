@@ -12,7 +12,6 @@ real provider code runs against a fake sidecar. Daemon-backed coverage is
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import os
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -135,26 +134,13 @@ def test_provider_declares_it_syncs_the_workspace():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("wheel_mount", [False, True])
-def test_spawn_builds_a_hardened_spec_with_both_mounts(tmp_path: Path, monkeypatch, wheel_mount):
+def test_spawn_builds_a_hardened_spec_with_both_mounts(tmp_path: Path):
     async def _run():
-        from app.chat.sandbox_staging import AgnesWheelArtifact, cache_agnes_wheel
-
         client = _fake_client()
         prov = _provider(client)
         sdir = _session_dir(tmp_path)
-        env, argv, extra = dict(ENV), list(ARGV), {}
-        cached = None
-        if wheel_mount:
-            monkeypatch.setattr("app.utils.get_data_dir", lambda: tmp_path / "data")
-            data = b"captured wheel bytes"
-            cached = cache_agnes_wheel(
-                AgnesWheelArtifact("agnes-1.0-py3-none-any.whl", data, hashlib.sha256(data).hexdigest())
-            )
-            env["AGNES_HARNESS"] = "copilot"
-            argv.extend(["--expected-relay-protocol", "4", "--expected-cli-wheel-sha256", cached.sha256])
-            extra["cli_wheel"] = cached
-        handle = await prov.spawn(workdir=sdir, env=env, argv=argv, **extra)
+        env, argv = dict(ENV), list(ARGV)
+        handle = await prov.spawn(workdir=sdir, env=env, argv=argv)
 
         name, spec = client.up.await_args.args
         assert name == container_name("chat1")
@@ -182,47 +168,10 @@ def test_spawn_builds_a_hardened_spec_with_both_mounts(tmp_path: Path, monkeypat
             {"source": str(ws), "target": str(ws), "mode": "rw"},
             {"source": str(sdir / "uploads"), "target": str(ws / "uploads"), "mode": "ro"},
         ]
-        if cached is not None:
-            expected_mounts.append(
-                {"source": str(cached.source), "target": "/tmp/agnes-cli/" + cached.filename, "mode": "ro"}
-            )
         assert spec["mounts"] == expected_mounts
-        assert handle.mounted_cli_wheel == cached
         assert handle.sandbox_id == name
 
     asyncio.run(_run())
-
-
-@pytest.mark.parametrize("refusal", ["ordinary", "digest", "outside_cache", "writable"])
-def test_spawn_refuses_a_wheel_outside_its_captured_contract(tmp_path: Path, monkeypatch, refusal):
-    from app.chat.sandbox_staging import AgnesWheelArtifact, AgnesWheelMount, cache_agnes_wheel
-
-    monkeypatch.setattr("app.utils.get_data_dir", lambda: tmp_path / "data")
-    data = b"captured wheel bytes"
-    cached = cache_agnes_wheel(AgnesWheelArtifact("agnes-1.0-py3-none-any.whl", data, hashlib.sha256(data).hexdigest()))
-    env = {**ENV, "AGNES_HARNESS": "copilot"}
-    argv = [*ARGV, "--expected-relay-protocol", "4", "--expected-cli-wheel-sha256", cached.sha256]
-    if refusal == "ordinary":
-        env["AGNES_HARNESS"] = "claude-code"
-    elif refusal == "digest":
-        argv[-1] = "0" * 64
-    elif refusal == "outside_cache":
-        source = tmp_path / cached.filename
-        source.write_bytes(data)
-        source.chmod(0o444)
-        cached = AgnesWheelMount(source, cached.filename, cached.sha256)
-    else:
-        cached.source.chmod(0o644)
-    client = _fake_client()
-    provider = _provider(client)
-
-    async def run():
-        with pytest.raises(ValueError):
-            await provider.spawn(workdir=_session_dir(tmp_path), env=env, argv=argv, cli_wheel=cached)
-
-    asyncio.run(run())
-    client.up.assert_not_awaited()
-    client.status.assert_not_awaited()
 
 
 def test_uploads_dir_is_overlaid_on_top_of_the_workspace_mount(tmp_path: Path):

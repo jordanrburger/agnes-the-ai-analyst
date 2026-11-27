@@ -544,6 +544,49 @@ def test_only_an_instance_workflow_starts_an_app_job_or_runs_a_minute_after_the_
     assert _codes(raw, ValidationContext(instance_only=instance)) == codes
 
 
+@pytest.mark.parametrize(
+    ("trigger", "codes"),
+    [
+        ({"schedule": "cron 0 7 * * 1-5", "timezone": "Europe/Prague"}, []),
+        ({"schedule": "every 3h", "timezone": "Europe/Prague"}, ["invalid_schedule"]),
+        ({"schedule": "cron 0 7 * * 1-5", "timezone": "Mars/Olympus"}, ["invalid_schedule"]),
+    ],
+)
+def test_a_time_zone_goes_only_with_a_cron_schedule_and_must_be_known(trigger, codes):
+    raw = _base()
+    raw["trigger"] = trigger
+    result = validate_definition(raw)
+    assert [(i.code, i.path) for i in result.errors] == [(code, "trigger.timezone") for code in codes]
+    if not codes:
+        assert result.normalized["trigger"] == trigger
+
+
+def test_a_zoned_schedule_keeps_its_clock_time_across_daylight_saving_changes():
+    from datetime import UTC, datetime
+
+    from src.workflows.engine import jobs
+
+    zoned = {"schedule": "cron 30 2 * * *", "timezone": "Europe/Prague"}
+    spring = jobs.upcoming_slots(zoned, datetime(2026, 3, 28, 12, 0, tzinfo=UTC))
+    assert spring == [
+        datetime(2026, 3, 29, 1, 0, tzinfo=UTC),
+        datetime(2026, 3, 30, 0, 30, tzinfo=UTC),
+        datetime(2026, 3, 31, 0, 30, tzinfo=UTC),
+    ]
+    autumn = jobs.upcoming_slots(zoned, datetime(2026, 10, 24, 12, 0, tzinfo=UTC))
+    assert autumn == [
+        datetime(2026, 10, 25, 0, 30, tzinfo=UTC),
+        datetime(2026, 10, 26, 1, 30, tzinfo=UTC),
+        datetime(2026, 10, 27, 1, 30, tzinfo=UTC),
+    ]
+    noon = datetime(2026, 3, 30, 12, 0, tzinfo=UTC)
+    assert jobs.latest_slot("cron 0 7 * * *", noon, datetime(2026, 3, 31, 6, 0, tzinfo=UTC), "Europe/Prague") == (
+        datetime(2026, 3, 31, 5, 0, tzinfo=UTC)
+    )
+    assert jobs.upcoming_slots({"schedule": "cron 0 7 * * *"}, noon)[0] == datetime(2026, 3, 31, 7, 0, tzinfo=UTC)
+    assert jobs.upcoming_slots({"schedule": "every 3h"}, noon) == []
+
+
 def test_a_check_nests_up_to_32_parentheses_and_a_deeper_one_is_refused_naming_the_limit():
     raw = _base()
     raw["do"][1]["assess"].update(checks=[{"validate": "(" * 32 + "true" + ")" * 32}])
@@ -752,6 +795,7 @@ def test_every_gallery_template_validates_without_warnings_in_a_known_department
     )
     monkeypatch.setattr("app.instance_config.get_workflow_jira_actions_enabled", lambda: True, raising=False)
     from src.workflows.templates import DEPARTMENTS, TEMPLATE_ID, templates_dir
+    from src.workflows.validator import supported_disclosure_pairs
 
     import yaml
 
@@ -764,6 +808,12 @@ def test_every_gallery_template_validates_without_warnings_in_a_known_department
         result = validate_definition(document["definition"])
         assert result.valid, (path.name, [i.public() for i in result.errors])
         assert result.warnings == [], (path.name, [i.public() for i in result.warnings])
+        unsupported = [
+            pair
+            for pair in result.disclosure["blocked"]
+            if (pair["source"]["kind"], pair["destination"]["kind"]) not in supported_disclosure_pairs()
+        ]
+        assert unsupported == [], (path.name, unsupported)
 
 
 def test_a_bare_manual_trigger_is_accepted_and_normalized():
@@ -868,6 +918,15 @@ def test_email_send_validates_with_the_sender_person_approving():
 )
 def test_email_send_refuses(approval, to, code):
     assert code in _codes(_mail_definition(approval=approval, to=to))
+
+
+def test_email_send_without_the_senders_approval_says_so_by_name():
+    issues = [
+        i for i in validate_definition(_mail_definition(approval="none")).errors if i.code == "approval_person_required"
+    ]
+    assert [i.message for i in issues] == [
+        "This email goes out in Sender person's name, so Sender person must approve it before it is sent"
+    ]
 
 
 def test_email_send_needs_a_sender_person_binding():
@@ -1136,6 +1195,32 @@ def test_a_role_binding_may_stand_where_a_person_answers_a_human_step(monkeypatc
     assert _codes(_with_role_human("lead:Finance")) == ["invalid_binding"]
 
 
+def _ask_starter(**extra) -> dict:
+    raw = _base()
+    raw["do"].append({"pick": {"human": "$run.starter", "task": "Fox or Jetta?", **extra}})
+    return raw
+
+
+def test_a_human_step_may_ask_whoever_started_the_run_with_a_person_to_fall_back_on():
+    plain = validate_definition(_ask_starter())
+    assert plain.valid, [i.public() for i in plain.errors]
+    with_fallback = validate_definition(_ask_starter(fallback="$bindings.lead"))
+    assert with_fallback.valid, [i.public() for i in with_fallback.errors]
+    assert with_fallback.normalized["do"][-1]["pick"]["fallback"] == "$bindings.lead"
+    assert with_fallback.digest != plain.digest
+    assert _codes(_ask_starter(fallback="$bindings.channel")) == ["invalid_fallback"]
+    named = _base()
+    named["do"].append({"pick": {"human": "$bindings.lead", "fallback": "$bindings.lead"}})
+    assert _codes(named) == ["invalid_fallback"]
+
+
+def test_an_approval_cannot_go_to_whoever_started_the_run():
+    raw = _base()
+    _notify(raw)["approval"] = "person($run.starter)"
+    refused = [i.message for i in validate_definition(raw).errors if i.code == "invalid_approval"]
+    assert len(refused) == 1 and "the person who started a run cannot approve its actions" in refused[0]
+
+
 def _post(text: str) -> dict:
     return {
         "post": {
@@ -1169,6 +1254,30 @@ def test_reading_outside_content_makes_every_outside_write_need_a_person(phone_o
     assert _codes(hook) == ["outside_write_needs_person"]
     hook["do"] = [_post("A new order arrived")]
     assert _codes(hook) == []
+
+    digest = {
+        "workflow": "channel-digest",
+        "goal": "Pass on what a channel said",
+        "bindings": {
+            "source": {"slack_channel": "#support"},
+            "channel": {"slack_channel": "#digest"},
+            "approver": {"person": "ann@example.com"},
+        },
+        "do": [
+            {
+                "read": {
+                    "call": "slack.read_messages",
+                    "input": {"channel": "$bindings.source", "since": "$run.previous_success"},
+                }
+            },
+            _post("$read.output.text"),
+        ],
+    }
+    issues = validate_definition(digest).errors
+    assert [i.code for i in issues] == ["outside_write_needs_person"] and "Slack messages" in issues[0].message
+    digest["do"][1]["post"]["approval"] = "person($bindings.approver)"
+    pairs = validate_definition(digest).disclosure["acknowledgements_required"]
+    assert [(p["source"]["binding"], p["destination"]["binding"]) for p in pairs] == [("source", "channel")]
 
 
 def _title_every_step(steps: list, kinds: set) -> None:
@@ -1260,6 +1369,16 @@ def test_an_empty_required_field_is_named_in_plain_words():
             "trigger",
             "A run starts one way: keep one of schedule and webhook",
         ),
+        (
+            {"timezone": "Europe/Prague"},
+            "trigger.timezone",
+            "A time zone goes with a schedule: add schedule, or remove timezone",
+        ),
+        (
+            {"schedule": "cron 0 7 * * *", "timezone": ""},
+            "trigger.timezone",
+            "Name the time zone as the tz database does, for example Europe/Prague",
+        ),
     ],
 )
 def test_a_trigger_of_the_wrong_shape_is_named_in_plain_words(trigger, path, message):
@@ -1267,3 +1386,26 @@ def test_a_trigger_of_the_wrong_shape_is_named_in_plain_words(trigger, path, mes
     raw["trigger"] = trigger
     messages = {issue.path: issue.message for issue in validate_definition(raw).errors}
     assert messages == {path: message}
+
+
+def _nested_agent(kind: str) -> dict:
+    bare = {"agent": "$bindings.reviewer", "task": "judge"}
+    nested = {
+        "fork": {"fork": {"left": dict(bare), "right": dict(bare)}},
+        "do": {"do": [{"inner": dict(bare)}]},
+        "for": {"for": {"in": "$assess.output.quotes", "max_iterations": 2, "do": [{"inner": dict(bare)}]}},
+        "switch": {"switch": [{"when": "true", "do": [{"inner": dict(bare)}]}, {"default": "end"}]},
+        "rework": {"rework": {"max_repeats": 2, "do": [{"inner": dict(bare)}]}},
+    }[kind]
+    raw = _base()
+    raw["do"] = [{"group": nested}]
+    return raw
+
+
+@pytest.mark.parametrize("kind", ["fork", "do", "for", "switch", "rework"])
+def test_an_agent_step_without_output_fields_is_refused_wherever_it_is_nested(kind):
+    raw = _nested_agent(kind)
+    issues = [i for i in validate_definition(raw).errors if i.code == "agent_output_missing"]
+    assert issues and issues[0].message.startswith("Agent step ")
+    assert issues[0].message.endswith("needs output fields: say what it answers with.")
+    assert issues[0].path.startswith("do[0].group")

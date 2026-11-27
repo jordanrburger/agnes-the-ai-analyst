@@ -117,6 +117,14 @@ export function grantMatches(grant: WorkflowJobGrant, ref: JobRef): boolean {
   return grant.app_slug === ref.app && grant.job_name === ref.job
 }
 
+function sameJob(a: JobRef, b: JobRef): boolean {
+  return a.app === b.app && a.job === b.job
+}
+
+function latestNumber(show: WorkflowShow): number | null {
+  return show.versions[0]?.version_number ?? show.version?.version_number ?? null
+}
+
 export function grantProblem(show: WorkflowShow): string | null {
   if (!show.instance) return null
   const grant = show.job_grant ?? null
@@ -126,9 +134,45 @@ export function grantProblem(show: WorkflowShow): string | null {
       ? `Every run stops at its first step until it is granted ${wanted[0].job} of ${wanted[0].app}, the job its definition starts.`
       : 'Every run stops at its first step until it is granted the job its definition starts.'
   const other = wanted.find((ref) => !grantMatches(grant, ref))
-  return other
-    ? `Its definition starts ${other.job} of ${other.app}, but it is granted ${grant.job_name} of ${grant.app_slug}, so that step fails. Grant the job the definition starts.`
-    : null
+  if (!other) return null
+  const latest = latestNumber(show)
+  const active = show.active_version ?? null
+  if (active !== null && latest !== null && latest !== active)
+    return `Version ${latest} starts ${other.job} of ${other.app}, but the workflow is granted ${grant.job_name} of ${grant.app_slug}, which version ${active} may start. Grant ${other.job} and activate version ${latest} in one step, so version ${active} keeps its job until then.`
+  return `Its definition starts ${other.job} of ${other.app}, but it is granted ${grant.job_name} of ${grant.app_slug}, so that step fails. Grant the job the definition starts.`
+}
+
+export interface GrantImpact {
+  breaks: { version: number; job: JobRef } | null
+  activates: number | null
+}
+
+export function grantImpact(
+  show: WorkflowShow,
+  activeDefinition: unknown,
+  picked: JobRef,
+): GrantImpact {
+  const none: GrantImpact = { breaks: null, activates: null }
+  if (!show.instance || !picked.app || !picked.job) return none
+  const active = show.active_version ?? null
+  const latest = latestNumber(show)
+  const other =
+    active === null
+      ? undefined
+      : jobsOfDefinition(activeDefinition).find((ref) => !sameJob(ref, picked))
+  const latestJobs = jobsOfDefinition(show.version?.definition)
+  const activates =
+    latest !== null &&
+    latest !== active &&
+    show.version?.version_number === latest &&
+    latestJobs.length > 0 &&
+    latestJobs.every((ref) => sameJob(ref, picked))
+      ? latest
+      : null
+  return {
+    breaks: active !== null && other ? { version: active, job: other } : null,
+    activates: other ? activates : null,
+  }
 }
 
 export function suggestedJob(show: WorkflowShow): JobRef | null {

@@ -28,9 +28,12 @@ from src.workflows.engine.executors import (
 from src.workflows.engine.recovery import Recovery, recovered_result
 from src.workflows.engine.walk import Ctx, Walk
 from src.workflows.errors import (
+    BLOCKED_TOO_LONG,
     FEATURE_DISABLED,
+    NESTED_VERSION_MOVED,
     RUN_TIME_LIMIT,
     SWITCH_OFF_ERROR,
+    TICKS_LOST,
     WORKFLOW_PAUSED,
     ActivationInactive,
     NestingTooDeep,
@@ -51,6 +54,37 @@ TERMINAL_STATES = ("rejected", "failed", "cancelled", "succeeded")
 RESUMABLE_STATES = ("queued", "blocked", "waiting_for_approval", "outcome_unknown")
 INPUT_STEP = "__input"
 FROM_PREFIX = "from:"
+LOST_TICK_LIMIT = 3
+DEFAULT_BLOCKED_MAX_MINUTES = 1440
+BLOCKED_MAX_MINUTES_LIMIT = 43200
+BLOCKS_WITHOUT_TIME_LIMIT = (WORKFLOW_PAUSED, FEATURE_DISABLED)
+BLOCKED_BACKOFF = ((timedelta(minutes=10), 60), (timedelta(hours=2), 300))
+BLOCKED_SLOWEST_SECONDS = 900
+
+
+def blocked_max_age() -> timedelta:
+    from app.instance_config import get_value
+
+    try:
+        minutes = int(get_value("workflows", "blocked_run_max_minutes", default=DEFAULT_BLOCKED_MAX_MINUTES))
+    except (TypeError, ValueError):
+        minutes = DEFAULT_BLOCKED_MAX_MINUTES
+    return timedelta(minutes=min(max(minutes, 1), BLOCKED_MAX_MINUTES_LIMIT))
+
+
+def _span(limit: timedelta) -> str:
+    minutes = int(limit.total_seconds() // 60)
+    if minutes % 60 == 0:
+        hours = minutes // 60
+        return f"{hours} hour" if hours == 1 else f"{hours} hours"
+    return f"{minutes} minute" if minutes == 1 else f"{minutes} minutes"
+
+
+def blocked_recheck_seconds(age: timedelta) -> int:
+    for under, seconds in BLOCKED_BACKOFF:
+        if age < under:
+            return seconds
+    return BLOCKED_SLOWEST_SECONDS
 
 
 @dataclass(frozen=True)
@@ -444,8 +478,20 @@ class Coordinator:
         return info
 
     def tick(self, root_run_id: str) -> TickResult:
+        lost = self.engine.begin_tick(root_run_id, fence=self.fence)
+        try:
+            result = self.guarded_tick(root_run_id, lost)
+        except Exception:
+            self.end_tick(root_run_id, completed=False)
+            raise
+        self.end_tick(root_run_id, completed=True)
+        return result
+
+    def guarded_tick(self, root_run_id: str, lost: int) -> TickResult:
         try:
             try:
+                if lost >= LOST_TICK_LIMIT:
+                    return self.fail_lost_ticks(root_run_id, lost)
                 return self.run_tick(root_run_id)
             except (CancelPending, *RETRIED_BY_THE_SWEEP):
                 raise
@@ -455,6 +501,25 @@ class Coordinator:
         except CancelPending:
             self.finalize_cancel(root_run_id)
             return TickResult(True, None, "cancelled")
+
+    def end_tick(self, root_run_id: str, *, completed: bool) -> None:
+        try:
+            self.engine.end_tick(root_run_id, completed=completed, fence=self.fence)
+        except Exception:
+            logger.warning("workflow run %s: the end of the tick could not be recorded", root_run_id, exc_info=True)
+
+    def fail_lost_ticks(self, root_run_id: str, lost: int) -> TickResult:
+        run = self.engine.get_run(root_run_id)
+        if run is None:
+            return TickResult(True, None, "missing")
+        if run["state"] in TERMINAL_STATES:
+            return TickResult(True, None, run["state"])
+        logger.error("workflow run %s: %s ticks in a row stopped their worker, the run is failed", root_run_id, lost)
+        reason = (
+            f"the engine stopped while working on this run {lost} times in a row, "
+            "so the run was ended to keep the worker safe"
+        )
+        return self.conclude(root_run_id, run, S.failed(reason, TICKS_LOST))
 
     def fail_unprocessable(self, root_run_id: str, exc: Exception) -> TickResult:
         run = self.engine.get_run(root_run_id)
@@ -558,11 +623,33 @@ class Coordinator:
             fence=self.fence,
         )
 
+    def blocked_too_long(self, run: dict[str, Any], result: S.Status) -> S.Status:
+        since = run.get("blocked_since")
+        if result.kind != "blocked" or result.code in BLOCKS_WITHOUT_TIME_LIMIT or since is None:
+            return result
+        if run.get("blocked_code") != result.code:
+            return result
+        limit = blocked_max_age()
+        if self.now() - since < limit:
+            return result
+        return S.failed(f"the run was blocked for more than {_span(limit)}: {result.reason}", BLOCKED_TOO_LONG)
+
+    def blocked_wake(self, run: dict[str, Any], result: S.Status) -> datetime:
+        wake = result.wake or self.after(S.BLOCKED_RECHECK_SECONDS)
+        since = run.get("blocked_since")
+        if result.code in BLOCKS_WITHOUT_TIME_LIMIT or since is None:
+            return wake
+        now = self.now()
+        slower = max(wake, now + timedelta(seconds=blocked_recheck_seconds(now - since)))
+        return max(min(slower, since + blocked_max_age()), now + timedelta(seconds=S.BLOCKED_RECHECK_SECONDS))
+
     def conclude(self, root_run_id: str, run: dict[str, Any], result: S.Status) -> TickResult:
         if result.kind == "cancel":
             self.finalize_cancel(root_run_id)
             return TickResult(True, None, "cancelled")
+        result = self.blocked_too_long(run, result)
         if result.kind in ("failed", "rejected"):
+            self.resolve_orphans(root_run_id, failing=True)
             if self.stop_open_work(root_run_id, result.kind) and result.kind == "failed":
                 result = S.failed(result.reason, STOP_UNCONFIRMED)
             self.reconcile_agent_costs(root_run_id)
@@ -586,6 +673,8 @@ class Coordinator:
             return TickResult(True, None, "outcome_unknown")
         if result.kind == "blocked" and applied and (run["state"], run.get("error_code")) != ("blocked", result.code):
             self.count_failure(run["artifact_id"])
+        if result.kind == "blocked":
+            return TickResult(False, self.blocked_wake(fresh, result), "blocked")
         wake = result.wake or self.after(S.POLL_HUMAN_SECONDS)
         return TickResult(False, wake, "blocked" if result.kind == "blocked" else "running")
 
@@ -600,7 +689,7 @@ class Coordinator:
                 "the failure counter of workflow %s will be retried by the sweep", artifact_id, exc_info=True
             )
 
-    def resolve_orphans(self, root_run_id: str) -> None:
+    def resolve_orphans(self, root_run_id: str, *, failing: bool = False) -> None:
         for attempt in self.engine.inflight_attempts(root_run_id):
             write = attempt["effect"] == "write"
             recovered = recovered_result(
@@ -609,7 +698,12 @@ class Coordinator:
             if recovered is not None:
                 self.record_recovered(attempt, recovered)
                 continue
-            if attempt["state"] == "sent" and write:
+            if attempt["state"] == "sent" and write and failing:
+                outcome, why = (
+                    "unknown",
+                    "the run failed before the result of this attempt was saved; check the destination, then settle it",
+                )
+            elif attempt["state"] == "sent" and write:
                 outcome, why = "unknown", "the worker that held this attempt was lost while sending"
             elif attempt["state"] == "claimed" and write and attempt["retry"] == "once":
                 outcome, why = (
@@ -619,6 +713,8 @@ class Coordinator:
                         "resent safely; check the destination, then reconcile"
                     ),
                 )
+            elif attempt["state"] == "sent":
+                outcome, why = "rejected", "the worker that held this read was lost while it waited for the answer"
             else:
                 outcome, why = "rejected", "the worker that held this attempt was lost before it sent anything"
             release = outcome == "rejected"
@@ -851,8 +947,11 @@ class Coordinator:
     def nested_step(self, walk: Walk, name: str, body: dict[str, Any], sr: dict[str, Any], scope: Scope) -> S.Status:
         activation = self.activations.get_active(body["workflow"])
         if activation is None or activation["definition_digest"] != body["digest"]:
-            return S.blocked(
-                "the nested workflow is not active at its pinned digest", self.after(S.BLOCKED_RECHECK_SECONDS)
+            return walk.fail_step(
+                sr,
+                "the nested workflow is no longer active at the version this workflow was activated with; "
+                "activate this workflow again to use its current version",
+                code=NESTED_VERSION_MOVED,
             )
         try:
             resolved_input = resolve(body.get("input") or {}, scope)

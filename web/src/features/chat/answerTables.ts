@@ -7,6 +7,7 @@ import { splitViews } from './genui/fence'
 import { parseView, type ViewBlock } from './genui/schema'
 import { textTableOf } from './textTables'
 import { resultView, unwrapped, type ResultRow } from './toolText'
+import { isDataLookup } from './dataLookup'
 import { restrictedResultOf } from '../package-access/packageAccessCardResult'
 import { formatAbsolute, formatMonth } from '../../patterns/timeFormat'
 
@@ -16,10 +17,6 @@ export interface AnswerTable {
   rows: readonly ResultRow[]
   truncated: boolean
 }
-
-const LOOKUP_TOOLS: ReadonlySet<string> = new Set(['query', 'artifact_query', 'crm_query'])
-
-const LOOKUP_COMMAND = /^\s*agnes\s+(query|snapshot\s+query)\b/
 
 const DOCUMENT_READERS: ReadonlySet<string> = new Set([
   'skill_read',
@@ -43,13 +40,6 @@ const readsDocument = (part: ToolPart) => {
   if (DOCUMENT_READERS.has(bare)) return true
   const command = typeof part.args.command === 'string' ? part.args.command : ''
   return bare === 'Bash' && FILE_PRINT.test(command)
-}
-
-export const isDataLookup = (part: ToolPart) => {
-  const bare = plainToolName(part.tool)
-  if (LOOKUP_TOOLS.has(bare)) return true
-  const command = typeof part.args.command === 'string' ? part.args.command : ''
-  return bare === 'Bash' && LOOKUP_COMMAND.test(command)
 }
 
 const SCHEMA_COLUMNS =

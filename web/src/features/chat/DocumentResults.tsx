@@ -9,6 +9,7 @@ import { searchedInText, type DocumentSearch } from './documentSearch'
 import {
   documentLinks,
   documentLinksPlain,
+  weaker,
   folderLabel,
   type FoundDocument,
 } from './foundDocuments'
@@ -81,10 +82,19 @@ const FoundList = ({
   anchor: string
 }) => {
   const [open, setOpen] = useState(false)
+  const [openWeak, setOpenWeak] = useState(false)
   const [selecting, setSelecting] = useState(false)
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
-  const shown = open || selecting ? documents : documents.slice(0, DOCUMENTS_SHOWN)
-  const linked = documents.filter((document) => document.url)
+  const strong = documents.filter((document) => !weaker(document))
+  const weak = documents.filter(weaker)
+  const split = strong.length > 0 && weak.length > 0
+  const main = split ? strong : documents
+  const shown = [
+    ...(open || selecting ? main : main.slice(0, DOCUMENTS_SHOWN)),
+    ...(split && (openWeak || selecting) ? weak : []),
+  ]
+  const offered = split && !openWeak && !selecting ? main : documents
+  const linked = offered.filter((document) => document.url)
   const chosen = documents.filter((document) => picked.has(document.key))
   const chosenLinked = chosen.filter((document) => document.url)
   const canPreview = (document: FoundDocument) => Boolean(onPreview) && previewable(document)
@@ -103,7 +113,7 @@ const FoundList = ({
   const meta = [
     linked.length === 0
       ? ''
-      : linked.length < documents.length
+      : linked.length < offered.length
         ? pluralize(linked.length, 'with a link', 'with links')
         : '',
     where,
@@ -181,7 +191,7 @@ const FoundList = ({
               ? chosen.length === 0
                 ? `Choose from ${pluralize(documents.length, 'file', 'files')}`
                 : `${chosen.length} selected`
-              : `Found ${pluralize(documents.length, 'file', 'files')}`
+              : `Found ${pluralize(main.length, 'file', 'files')}`
           }
           meta={selecting ? undefined : meta || undefined}
           actions={actions}
@@ -214,6 +224,7 @@ const FoundList = ({
           [
             linked.length > 0 && !document.url ? 'No link' : '',
             document.nameOnly ? 'Matched by name only' : '',
+            split && document.partial ? 'Has only some of your words' : '',
           ]
             .filter(Boolean)
             .join(' · ') || undefined,
@@ -268,15 +279,31 @@ const FoundList = ({
       }))}
       footer={
         !selecting &&
-        documents.length > DOCUMENTS_SHOWN && (
-          <Button
-            variant="invisible"
-            size="small"
-            aria-expanded={open}
-            onClick={() => setOpen((o) => !o)}
-          >
-            {open ? 'Show fewer' : `Show ${documents.length - DOCUMENTS_SHOWN} more`}
-          </Button>
+        (main.length > DOCUMENTS_SHOWN || split) && (
+          <>
+            {main.length > DOCUMENTS_SHOWN && (
+              <Button
+                variant="invisible"
+                size="small"
+                aria-expanded={open}
+                onClick={() => setOpen((o) => !o)}
+              >
+                {open ? 'Show fewer' : `Show ${main.length - DOCUMENTS_SHOWN} more`}
+              </Button>
+            )}
+            {split && (
+              <Button
+                variant="invisible"
+                size="small"
+                aria-expanded={openWeak}
+                onClick={() => setOpenWeak((o) => !o)}
+              >
+                {openWeak
+                  ? pluralWord(weak.length, 'Hide weaker match', 'Hide weaker matches')
+                  : `Show ${pluralize(weak.length, 'weaker match', 'weaker matches')}`}
+              </Button>
+            )}
+          </>
         )
       }
     />

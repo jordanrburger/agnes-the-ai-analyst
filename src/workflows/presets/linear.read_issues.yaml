@@ -1,0 +1,30 @@
+name: linear.read_issues
+title: Read Linear issues
+description: Lists the issues of a Linear project, or only those changed since a time.
+service: linear
+provider: linear
+tool: list_issues
+effect: read
+retry: safe
+inputs:
+  project:
+    destination: linear_project
+    argument: project
+    label: Linear project
+    help: The Linear project to read.
+  since:
+    required: false
+    argument: updatedAt
+fixed_arguments:
+  limit: 50
+output:
+  issues:
+    each: [$, issues, nodes, items, results, data, issues.nodes, data.issues, data.nodes, data.issues.nodes]
+    fields:
+      id: id
+      identifier?: identifier
+      title: title
+      state?: [state, state.name, state.title, state.type, status, status.name, status.title, status.type]
+      revision?: [updatedAt, updated_at, revision]
+source: linear_project
+flows_to: [slack_channel, email, jira_project, phone]

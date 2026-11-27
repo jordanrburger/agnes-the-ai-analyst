@@ -1,7 +1,7 @@
 import { foldText } from '../../patterns/quickFilter'
 import type { StatusTone } from '../../patterns/statusWords'
 import { plainDescription } from '../data-apps-index/columns'
-import { HOSTED, LINKED, NOT_SERVICE_APP, SERVICE_APP } from '../data-apps-index/state'
+import { HOSTED, LINKED } from '../data-apps-index/state'
 import type { DataAppRow } from '../data-apps-index/types'
 import { isIsolatedOrigin } from '../data-app-view/model'
 import type { Place, Sort } from './state'
@@ -16,7 +16,6 @@ export const LEGACY_KINDS: Record<string, string> = { Page: PAGE }
 export const NOT_PUBLISHED = 'Not published yet'
 export { HOSTED, LINKED }
 export const HOSTING = [HOSTED, LINKED] as const
-export const APP_TYPES = [SERVICE_APP, NOT_SERVICE_APP] as const
 export const APP_STATES = ['Running', 'Sleeping', 'Publishing', 'Stopped', 'Failed', NOT_PUBLISHED]
 export const KIND_HINTS = {
   [PAGE]: 'Artifact: something to read, comment on and present.',
@@ -39,6 +38,18 @@ export function needsStandaloneOpen(
   app: Pick<DataAppRow, 'reachable' | 'url' | 'my_role'> & { trashed_at?: string | null },
 ): boolean {
   return canOpenApp(app) && !isIsolatedOrigin(app.url) && app.my_role !== 'owner'
+}
+
+export function appSettingsInAgnesHref(
+  app: Pick<DataAppRow, 'slug' | 'kind' | 'reachable' | 'url' | 'my_role'> & {
+    is_draft?: boolean | null
+    trashed_at?: string | null
+  },
+  inAgnes: boolean,
+  hash?: string,
+): string | null {
+  const open = app.trashed_at ? null : appOpenHref(app, inAgnes)
+  return open && (!hash || hash === 'labels') ? `${open}?settings=about` : null
 }
 
 export function appOpenHref(
@@ -123,9 +134,19 @@ export function appInPlace(place: Place, app: DataAppRow, me: string | null): bo
   return place === 'all' || place === 'instance'
 }
 
+export function appSearchText(app: DataAppRow): string[] {
+  return [
+    app.name,
+    app.slug,
+    app.effective_description,
+    app.owner_email,
+    app.service_account?.name ?? '',
+  ]
+}
+
 export function appMatches(app: DataAppRow, q: string | undefined): boolean {
   if (!q) return true
-  const haystack = [app.name, app.slug, app.effective_description, app.owner_email]
+  const haystack = appSearchText(app)
     .map((part) => part ?? '')
     .join(' ')
   const folded = foldText(haystack)

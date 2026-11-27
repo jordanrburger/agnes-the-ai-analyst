@@ -975,6 +975,10 @@ _Avoid_: Selector, DOM command, UI action, screen script
 A hosted app marked running whose address does not send a page back, checked twice a few seconds apart before it is said. Shown as the app's status on its page, with Try again. Not said when Agnes could not reach the service that runs apps.
 _Avoid_: Down, offline, crashed, unresponsive, Running too long
 
+**What agents know** (an App):
+The view on an App's Agents section that shows its App description as agents read it: what the App is for, its tabs, metrics and charts, the Views agents can read and the actions they can call. It shows; it changes nothing.
+_Avoid_: More info, agent details, manifest view
+
 **Agent access** (of an App):
 The App owner's or an Admin's choice, off by default, to let agents read the App through its Views. It is ready only when the App's description is valid and synced; until then agents are refused with a plain reason. Not a grant on the App and not the App's sharing.
 _Avoid_: Agent permission, agent sharing, API access
@@ -1024,7 +1028,7 @@ How many times an Artifact or an App was opened and by how many different people
 _Avoid_: Views, hits, page views, readership
 
 **Deployment**:
-One attempt to deploy an App: its commit, outcome and error. A succeeded Deployment starts as Not approved; an Approved Deployment is the version the Library lists and a target for rollback, and the owner can revoke the approval again. A Deployment can carry a **Deployment note**: free text of at most 500 characters the owner leaves on that row, for example that it must not be rolled back to.
+One attempt to deploy an App: its commit, outcome and error. A succeeded Deployment starts as Not approved; Approved marks it as safe to go back to and makes it the version the Library lists, and the owner can revoke the approval again. Any earlier Deployment that deployed can be rolled back to; rolling back to one that is not approved approves it in the same step. The Deployment running now is marked Live. A Deployment can carry a **Deployment note**: free text of at most 500 characters the owner leaves on that row, for example that it must not be rolled back to.
 _Avoid_: Release, build, version (for an attempt that failed)
 
 **Start** (an App):
@@ -1046,6 +1050,14 @@ _Avoid_: Can open, viewer access, read access
 **App conversation** (an App):
 A conversation a person starts from the Ask bar of an App opened inside Agnes, kept with their account and private to them. It also appears among their chats, marked as asked in that App.
 _Avoid_: Ask chat, app chat history, delete (for archiving)
+
+**App settings panel** (an App):
+The panel that opens beside an App shown inside Agnes, titled Settings for the owner, a Collaborator or an Admin and Details for everyone else. It is grouped by task (About, Access, Data, Agents, Operations, Variables & secrets, Runtime, Alerts) and the address names the open group. Not the App's own page, which stays for drafts, linked Apps and Apps in the trash.
+_Avoid_: Settings page, settings tab, config screen
+
+**Operations** (an App):
+The full-width view of an App's Deployments, logs, Jobs and usage, opened from the App settings panel in place of the running App, with tabs and Back to the App. Only the owner, a Collaborator or an Admin sees it.
+_Avoid_: Admin view, ops page, console
 
 ## Brain
 
@@ -1415,7 +1427,7 @@ An account a program uses instead of a person, such as a nightly sync or a CI jo
 _Avoid_: Bot account, machine user, technical user, API user, robot
 
 **Service app**:
-An App an admin bound to a Service account: its code reads with that account's grants instead of its owner's, and it keeps running when its owner leaves. Only an admin binds an App to an account or moves it back to its owner or to each viewer; deactivating the account stops it reading data. It stays a hosted App and carries a Service app mark, and only an admin shares it with a group or with everyone, after confirming, because everyone who opens it sees what the account may see.
+An App an admin bound to a Service account: its code reads with that account's grants instead of its owner's, and it keeps running when its owner leaves. Only an admin binds an App to an account or moves it back to its owner or to each viewer; deactivating the account stops it reading data. It is infrastructure, managed in Admin: a person's list of Apps shows it only when it is shared with them, with a group they are in or with everyone, not because they own it, collaborate on it or are an admin. Where it is listed it stays a hosted App and carries a Service app mark, and only an admin shares it with a group or with everyone, after confirming, because everyone who opens it sees what the account may see.
 _Avoid_: Bot app, system app, headless app, app account
 
 **Service Discovery**:
@@ -2114,7 +2126,7 @@ An MCP Source whose tools run with each person's own credential instead of one s
 _Avoid_: personal source, user-scoped connection
 
 **Connection access request**:
-A person's request to the admins to use an MCP Source an admin limited to other groups, filed with one click from a card in a chat. Every admin gets it in the Inbox; approving adds the person to the group `Connection: <name> (<source id>)`, which the approval adds to the source's member access, and the person gets a notice that links back to the chat to connect it. A chat works without the person's admin rights, so an admin needs one too and can approve their own from the same card.
+A person's request to the admins to use an MCP Source an admin limited to other groups, filed with one click from a card in a chat. Every admin gets it in the Inbox; approving adds the person to the group `Connection: <name> (<source id>)`, which the approval adds to the source's member access, and the person gets a notice that links back to the chat to connect it. A chat works without the person's admin rights, so an admin needs one too and can approve their own from the same card. A source whose member access or tools are not set up cannot be requested by an admin: their card says it is not shared with them and leads to its setup.
 _Avoid_: Access request (that one is for an Artifact), grant request, permission request
 
 **MCP Source instructions**:
@@ -2197,6 +2209,10 @@ _Avoid_: chat quota, free memory, sandbox count
 Why an agent run ended, as one word from a closed list (`completed`, `background_wait`, `context_exhausted`, `max_turns`, `budget_exhausted`, `error`, `cancelled`, `unknown`, and a few more). It is worked out when the run is read, from what the server and the engine reported. `completed` means the engine's turn finished normally, or the run handed back its task's result, and says nothing about whether the task succeeded; a task run that asked a question reads `waiting_for_input`; `unknown` means the engine gave no clear sign of how it ended.
 _Avoid_: Stop reason (that is the engine's own field, one input to the end reason), exit code, result
 
+**Run Budget**:
+The most one run of an agent may spend, in USD, set in the agent's Execution section within the ceiling an admin allows. A chat is one run across its messages. Each answer the agent asks for is cut to what is left, and the next call is refused once not even a short answer fits, so a run stops at about its budget. A new value applies at once to chats and to the next runs of every Workflow that uses the agent, active ones included, without a new activation; a step already running keeps the budget it started with, and a borrowed copy of an agent keeps the budget it was lent with.
+_Avoid_: Spend limit, cost cap, monthly budget (that is the monthly token cap)
+
 **Compaction**:
 The engine shortening a long conversation to stay inside the model's context window. A run records how many it went through; the count is unknown only for a run recorded before this existed or on an instance without Postgres app-state, which is different from zero.
 _Avoid_: Summarization, truncation, context reset
@@ -2206,7 +2222,7 @@ How much a model is asked to think before answering, selected for the kind of wo
 _Avoid_: thinking budget, intelligence level
 
 **Clear Context**:
-Sending exactly `/clear` in a conversation. The message is not given to the agent: the conversation's sandbox restarts and a "Context cleared" divider is stored in the transcript, and from then on the agent is given only the messages after the last divider. Web chat hides the messages above the divider until the person chooses Show earlier messages; nothing is deleted, and the conversation keeps its title and stays the same conversation.
+Sending exactly `/clear` in a conversation. The message is not given to the agent: the conversation's sandbox restarts and a "Context cleared" divider is stored in the transcript, and from then on the agent is given only the messages after the last divider. Web chat hides the messages above the divider until the person chooses Show earlier messages; nothing is deleted, and the conversation keeps its title and stays the same conversation. In the workflow designer it is called **Start over**, a button in its header, and it works there whatever the `chat_clear_command` switch says; a designer conversation that reaches its length limit clears itself the same way, and its divider says so.
 _Avoid_: New chat (that is a separate conversation), compaction (the engine shortening a conversation on its own), reset, delete history
 
 **PDF Conversion**:
@@ -2503,7 +2519,7 @@ A Workflow owned by the Agnes system identity rather than by a person; admins op
 _Avoid_: Instance workflow, system workflow, admin workflow, global workflow
 
 **Built-in job**:
-A job Agnes runs on its own schedule to keep the instance working, such as data refresh, knowledge packaging, the memory loop or a nightly prune: one row of the scheduler, set by the server's configuration, not by a person. Admins see each one read-only on the Service workflows tab with its schedule, last run and last failure; a failing one that watches its own outcome also reports a Service problem notification. It is not a Service Workflow, which admins create and operate.
+A job Agnes runs on its own schedule to keep the instance working, such as data refresh, knowledge packaging, the memory loop or a nightly prune: one row of the scheduler, set by the server's configuration, not by a person. Admins see each one read-only on the Admin › Service workflows page with its schedule, last run and last failure; a failing one that watches its own outcome also reports a Service problem notification. It is not a Service Workflow, which admins create and operate.
 _Avoid_: Internal job, scheduler row, system job, cron job
 
 **Transient Error**:
@@ -2539,7 +2555,7 @@ One saved, immutable form of a Workflow's definition, identified by its digest. 
 _Avoid_: Revision, draft, release
 
 **Workflow Binding**:
-A named link in a Workflow's definition to something outside it that its steps use: an agent, a person or a role, a channel, a project, an issue, an Artifact, a collection, a web domain or a connection. Steps refer to it as `$bindings.<name>`, so changing the binding changes it for every step that uses it, and a destination of an action may only be a binding of a kind its contract allows.
+A named link in a Workflow's definition to something outside it that its steps use: an agent, a person or a role, a channel, a project, an issue, an Artifact, a collection, a web domain or a connection. Steps refer to it as `$bindings.<name>`, so changing the binding changes it for every step that uses it, and a destination of an action may only be a binding of a kind its contract allows. The diagram editor lists a workflow's bindings under **Used values** in its Workflow settings, each with how many steps use it.
 _Avoid_: Variable, parameter, placeholder, input
 
 **Workflow Activation**:
@@ -2552,6 +2568,10 @@ The reason the owner gives when activating a Workflow Version, including when re
 **Workflow Run**:
 One execution of an activated Workflow Version, started by hand, by a schedule or as a Nested Workflow. _(not built yet)_
 _Avoid_: Job, execution, instance
+
+**Run Starter**:
+The person who started a Workflow Run: they pressed Run or submitted its Workflow Form, and a Nested Workflow's run keeps the Run Starter of the run above it. A run started by a schedule, a Webhook Trigger or an Event Start has none. A person step may ask the Run Starter, with a named person or role, or the owner, answering a run nobody started; the Run Starter never approves the run's actions unless they own the Workflow.
+_Avoid_: Initiator (in user-facing text), requester, submitter (unless the run came from a form)
 
 **Workflow Replay**:
 A Test run of the active Workflow Version over an earlier run's input and event time. It copies what the earlier run received, simulates every write, does not touch the live record of events already seen, and links back to the run it replayed. Distinct from running a Workflow again from a step, which reuses saved step results.
@@ -2593,8 +2613,12 @@ The reviewed description of one outside action a call step may use: whether it r
 _Avoid_: Connector, integration, tool schema
 
 **Workflow Data Read**:
-A call step that gives a Workflow Step Agnes's own data: one fixed query over catalog tables, or a search over one bound Collection. It runs with the Workflow's owner's access, the tables and the Collection are fixed at activation, and the result reaches an agent step only as its input. An agent step never calls it as a tool.
+A call step that gives a Workflow Step Agnes's own data: one fixed query over catalog tables, or a search over one bound Collection. It runs with the Workflow's owner's access, the tables and the Collection are fixed at activation, and the result reaches a later step as its input. An agent step never calls it as a tool; it reads data itself only through its Agent Step Data.
 _Avoid_: Data tool, data access step
+
+**Agent Step Data**:
+The registered tables and Collections an agent step of a Workflow names (`data` on the step, shown as Agnes data in the step panel), which its agent queries, searches and reads itself, as the Workflow's owner and only those. They are pinned at activation and acknowledged per destination like a Workflow Data Read. A run of the step may run at most its Queries (`budget.queries`, 20 when not set) and read at most its Rows (`budget.rows`, 5,000), both part of its Step Budget, and every query is kept in the run, shown as Data the agent read. Not in a Service Workflow yet.
+_Avoid_: Data tools, table access, agent queries
 
 **Web Domain**:
 A host a Workflow may read public pages from, fixed as a `web_domain` binding (`example.com`; each host is listed on its own, there are no wildcards) and pinned when the Workflow is activated. A step names which of them it may use.
@@ -2618,6 +2642,10 @@ _Avoid_: Lint, preflight
 **Readiness Check**:
 The check, without a model, that everything an activated Workflow depends on exists and may be used: agents, connections, consents, channels and permissions. It must be green, and every disclosure acknowledged, before the owner can activate. Its `readiness_state` summarises the result as needs attention (a check blocks activation), ready to activate (nothing blocks it) or active and all performed checks pass (the checked version is the active one, its authority is current and every disclosure was acknowledged at activation).
 _Avoid_: Health check, preflight
+
+**Disclosure Acknowledgement**:
+The owner's confirmation, when activating a Workflow, that data its steps read may reach one place it writes to (a Slack channel, an artifact, an email recipient). There is one per destination, listing by readable name every table, Collection, web page or other source whose data may land there, and it covers exactly those sources: a source added to that destination later needs a new one. It is recorded as one entry per source and destination, which a write checks before it runs. Shown as "Where data goes" in the activation dialog.
+_Avoid_: Disclosure pair (for what the owner ticks), consent
 
 **Run Card**:
 A card the agent shows in the web chat that offers to start one Workflow Run: the workflow's title, the active Workflow Version, its goal in one line, its form fields and its budget cap, with Run and Test run. The person's own click starts the run with their own rights; the agent never starts it. One card starts one live run, and it expires after a day. In Slack, Teams or Telegram the agent gives a link to the workflow's page instead.
@@ -2667,9 +2695,17 @@ _Avoid_: Sub-workflow, child flow
 The sandbox template and limits an agent step asks for. It can only narrow what the agent already has: omitted values are inherited, numbers take the smaller, hosts only shrink, and the template must be one an admin allows.
 _Avoid_: Step sandbox, step config
 
+**Step Budget**:
+The most one agent step of a Workflow may spend, in USD (`budget.usd` on the step, shown as Budget for this step); 5 USD when it is not set. The step is bound by the smallest of its own budget, its agent's current Run Budget and the admin ceiling, and its whole bound must fit the Workflow's budget per run. A step that stops there fails with `step_budget_reached` ("It reached its budget."). A new step budget is a new Workflow Version and counts once it is activated.
+_Avoid_: Step cap, step limit
+
 **Outcome Unknown**:
-The state of an outside action whose result Agnes cannot tell: the request may or may not have been accepted. Nothing is sent again by itself; a person or a reconciliation decides. _(not built yet)_
+The state of an outside action whose result Agnes cannot tell: the request may or may not have been accepted. Nothing is sent again by itself; a person or a reconciliation decides.
 _Avoid_: Timeout, failed (these state something known)
+
+**Not Sent**:
+An attempt of a Workflow action that Agnes knows never left the instance, because the mail relay or the connection could not take it, and whose cause can pass. It is tried again after 1, 5 and 15 minutes, does not use up the step's attempts and does not count toward pausing the Workflow. Distinct from Outcome Unknown, where the action may have gone out, and from a person marking a send as not sent, which is final.
+_Avoid_: Failed send, bounced
 
 **Designer Agent**:
 The agent that writes a Workflow from a conversation, a template or another process description, for a person to review. It never activates what it writes.
@@ -2760,7 +2796,7 @@ One of three named steps, light, standard and heavy, that an admin points at a m
 _Avoid_: model policy, model mapping, tier policy
 
 **Model Route**:
-The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once (its cascade), and fallbacks: models, tried in order, that a call moves to when the route's own model is unreachable, rate-limited, out of quota or failing at the provider. An automatically routed agent task can request a different Model Tier for its next call while continuing the same turn; the server decides the permitted model and an explicit agent model takes precedence. A fixed lightweight conversation keeps the same model while answering and does not accept tier changes inside that answer.
+The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once (its cascade), and fallbacks: models, tried in order, that a call moves to when the route's own model is unreachable, rate-limited, out of quota or failing at the provider. An automatically routed agent task can request a different Model Tier for its next call while continuing the same turn; the server decides the permitted model and an explicit agent model takes precedence.
 _Avoid_: model policy, model mapping, tier policy
 
 **Model Choice**:

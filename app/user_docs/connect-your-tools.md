@@ -155,11 +155,11 @@ turned on. The main groups:
   answers use the official definition rather than a guess (see
   [Metrics, definitions and the glossary](/documentation/metrics-and-definitions)).
 - **Knowledge:** search company memory and the files in your Library.
-- **Skills:** the skills and plugins available to you, including the full
-  instructions for each one. When skill reading is turned on, your assistant
-  can read one skill's full instructions, in parts, and is told to load the
-  matching skill before it starts a task. Only a skill's instructions come
-  through, not its other files.
+- **Skills:** find the skills available to you by name or keyword. When skill
+  reading is turned on, your assistant reads one skill's full instructions, in
+  parts, and is told to load the matching skill before it starts a task;
+  otherwise the instructions come with the list. Only a skill's instructions
+  come through, not its other files.
 - **Your stack:** browse and add items to your stack, the same as in the
   [Library](/library) and [Plugins](/plugins).
 - **Help:** search and read this documentation, so you can ask your assistant

@@ -9,6 +9,7 @@ const doc = (name: string, folder = '') => ({
   url: null,
   snippet: '',
   nameOnly: false,
+  partial: false,
   folder,
   collectionSlug: 'contracts',
   collection: 'Contracts',

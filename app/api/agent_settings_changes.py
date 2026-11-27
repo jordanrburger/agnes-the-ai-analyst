@@ -653,7 +653,7 @@ def _routine(item: dict[str, Any], zone: tuple[str, Any, datetime] | None = None
 
 
 def _steady_offset(zone: Any, now: datetime) -> bool:
-    start = datetime(now.year, 1, 1)
+    start = datetime(now.year, 1, 1)  # noqa: DTZ001
     return len({zone.utcoffset(start + timedelta(days=day)) for day in range(0, 366, 7)}) == 1
 
 

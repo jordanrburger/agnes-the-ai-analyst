@@ -17,6 +17,7 @@ export function EditBar({
   onRedo,
   onCancel,
   onSave,
+  onSettings,
 }: {
   canUndo: boolean
   canRedo: boolean
@@ -28,6 +29,7 @@ export function EditBar({
   onRedo: () => void
   onCancel: () => void
   onSave: () => void
+  onSettings?: () => void
 }) {
   const [showing, setShowing] = useState(false)
   const showYaml = () => {
@@ -37,6 +39,7 @@ export function EditBar({
   const undoBlocked = canUndo ? undefined : 'Nothing to undo.'
   const redoBlocked = canRedo ? undefined : 'Nothing to redo.'
   const more: OverflowMenuItem[] = []
+  if (onSettings) more.push({ label: 'Workflow settings', onSelect: onSettings })
   if (fold === 'all') {
     more.push(
       { label: 'Undo', onSelect: onUndo, disabled: !canUndo, disabledReason: undoBlocked },

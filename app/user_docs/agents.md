@@ -385,6 +385,17 @@ you keeps its **Runs** tab, the list of your own runs of it.
 A run that reaches its run budget stops there: the conversation says the
 run budget was reached, and the run is recorded as failed for that reason, so
 it is never filed as a generic engine error. Raising the budget is the fix.
+Each answer the agent asks for is cut to what is left of its run budget,
+counting the exact size of what the agent sends when the budget is tight, so a
+run stops within its budget instead of overshooting it with one long answer;
+when not even a short answer fits, the next call is refused. When some of the
+agent's runs stopped at a budget in the last 7 days, **Execution** says how
+many under **Run budget**, with **Raise budget**: it shows the limits that
+apply, what one answer of the agent's model can cost at most, and quick picks
+of 1, 2 and 5 USD. The new run budget applies at once to the agent's chats and
+schedules and to the next runs of every workflow that uses it, active ones
+included; a step that is already running keeps the budget it started with. An
+amount above what your admin allows cannot be saved.
 On the Kai engine, an agent that has used up its monthly token cap is
 refused the same way: a new run fails at once, before the AI is asked
 anything, and says the monthly token budget is used up; raising the cap or

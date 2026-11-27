@@ -410,6 +410,7 @@ class MessageContextClearedPart(_StoredRecord):
     message_id: str | None = None
     created_at: str | None = None
     sender_email: str | None = None
+    reason: Literal["length_limit"] | None = None
 
 
 MessagePart = Annotated[MessageTextPart | MessageToolPart | MessageContextClearedPart, Field(discriminator="type")]

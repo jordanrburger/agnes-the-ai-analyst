@@ -8,14 +8,17 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.artifacts import _actor, _service, _translate
 from app.artifacts import access as pub_access
-from app.artifacts.access import human_id, require_artifact_level
+from app.artifacts.access import human_id, require_artifact_level, require_person
+from app.artifacts.reader_auth import space_reader_enabled
 from app.auth.dependencies import get_current_user
+from src.artifacts import spaces as artifact_spaces
 from src.artifacts.errors import ArtifactError, InvalidState
 from src.audit_helpers import log_safe
 from src.workflows import edits as workflow_edits
 from src.workflows import exposure
 from src.workflows import service as workflows
 from src.workflows.dsl import NAME_PATTERN, EditorControl, EditorIcon
+from src.workflows.engine import console
 from src.workflows.validator import ValidationResult
 
 
@@ -172,6 +175,34 @@ class WorkflowRestored(WorkflowSaved):
     restored_from: int
 
 
+class WorkflowLastRun(BaseModel):
+    id: str
+    status: str = Field(description="The run's state, such as succeeded, failed, running or waiting_for_approval.")
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+class WorkflowOpenRun(BaseModel):
+    id: str
+    state: str = Field(
+        description="The run's state: queued, running, waiting_for_approval, blocked or outcome_unknown."
+    )
+    started_at: datetime | None = None
+    created_at: datetime
+
+
+class WorkflowStepOutline(BaseModel):
+    name: str
+    title: str | None = None
+    kind: Literal["agent", "call", "human", "workflow", "dedupe", "switch", "fork", "loop", "rework", "group"]
+    call: str | None = Field(default=None, description="The action a call step runs, such as slack.post_message.")
+
+
+class WorkflowSpaceRef(BaseModel):
+    id: str
+    title: str
+
+
 class WorkflowListItem(BaseModel):
     artifact_id: str
     title: str | None = None
@@ -183,10 +214,55 @@ class WorkflowListItem(BaseModel):
     paused_reason: str | None = None
     updated_at: datetime
     instance: bool = Field(default=False, description="True for a service workflow, owned by the Agnes identity.")
+    last_run: WorkflowLastRun | None = Field(
+        default=None,
+        description="The newest live run of the active version, or of the latest activation while none is active; "
+        "test runs and replay test runs do not count. Null when that version never ran live.",
+    )
+    open_live_run: WorkflowOpenRun | None = Field(
+        default=None,
+        description="The newest live run that has not finished, whatever its version; null when none is open "
+        "or the caller may not inspect runs.",
+    )
+    latest_run_activity_at: datetime | None = Field(
+        default=None,
+        description="When any live run of the workflow was last created or finished; null without runs "
+        "or when the caller may not inspect runs.",
+    )
+    next_run_at: datetime | None = Field(
+        default=None,
+        description="The next scheduled start of the active version when its trigger is a schedule; "
+        "null for any other trigger, a paused or draft workflow.",
+    )
+    trigger_kind: Literal["manual", "schedule", "webhook", "event", "form"] | None = Field(
+        default=None, description="How the active version starts; null when no version is active."
+    )
+    steps: list[WorkflowStepOutline] = Field(
+        default_factory=list,
+        description="The first top-level steps of the active version, else the latest one, for a preview.",
+    )
+    step_count: int = Field(default=0, description="How many top-level steps that version has.")
+    preview: dict[str, Any] | None = Field(
+        default=None,
+        description="The trigger and steps of that version with long texts clipped, for drawing a diagram preview.",
+    )
+    schedule: str | None = Field(default=None, description="That version's schedule, as written in its trigger.")
+    timezone: str | None = Field(default=None, description="The time zone of that schedule, when one is named.")
+    viewer_is_deputy: bool = Field(default=False, description="True when the caller is an active deputy of it.")
+    needs_reactivation: bool = Field(
+        default=False, description="True when its authority changed since activation, so the owner activates it again."
+    )
+    spaces: list[WorkflowSpaceRef] = Field(
+        default_factory=list,
+        description="The Spaces that hold this workflow and that the caller can open; membership grants no access.",
+    )
 
 
 class WorkflowListResponse(BaseModel):
     data: list[WorkflowListItem]
+    spaces_enabled: bool = Field(
+        default=False, description="True when Spaces are switched on, so the list can group workflows by Space."
+    )
     truncated: bool = Field(
         default=False, description="True when the list may be incomplete: the limit or the scan budget was reached."
     )
@@ -332,6 +408,7 @@ class WorkflowEditorField(BaseModel):
     limits: WorkflowEditorLimits | None = None
     binding_kinds: list[str] | None = None
     options: list[WorkflowEditorOption] | None = None
+    default: float | None = Field(default=None, description="The value that applies while the field is empty.")
 
 
 class WorkflowEditorStructure(BaseModel):
@@ -489,6 +566,49 @@ def get_dsl(
     return workflows.dsl_description(instance=instance, names=contract, brief=brief)
 
 
+class ConnectionSourceOut(BaseModel):
+    id: str
+    name: str
+    personal_login: bool = Field(
+        description="True when each person signs in to the connection as themselves; only such connections serve an "
+        "agent step's tools."
+    )
+    connected: bool = Field(description="True when the caller has signed in to it, or it needs no personal sign-in.")
+
+
+class ConnectionToolOut(BaseModel):
+    name: str = Field(description="The tool's original name on the connected server, as a step's tool input names it.")
+    description: str
+    input_schema: dict[str, Any] = Field(description="The JSON Schema of the tool's arguments.")
+    read_only: bool = Field(description="True when an admin marked it read-only; only then a step may use tool.read.")
+    mutating: bool = Field(description="True when the registry says the tool may change something.")
+    may_call: bool = Field(
+        description="True when the caller may call it, including the grant to change things a mutating tool needs. "
+        "A hint for the editor: readiness decides for the workflow's owner."
+    )
+
+
+class ConnectionToolsOut(BaseModel):
+    source: ConnectionSourceOut
+    tools: list[ConnectionToolOut]
+
+
+@router.get("/connection-tools", response_model=ConnectionToolsOut)
+def get_connection_tools(
+    connection: str = Query(min_length=1, max_length=200, description="A connection's id or name."),
+    user: Any = Depends(get_current_user),
+) -> dict:
+    """The passthrough tools of one connection that the caller may use, for the diagram editor's tool picker."""
+    from src.workflows import connection_tools
+
+    require_person(user)
+    _require_authoring(user, instance=False)
+    found = connection_tools.tools_for_editor(user, connection)
+    if found is None:
+        raise HTTPException(status_code=404, detail={"error": "connection_not_found"})
+    return found
+
+
 class WorkflowTemplateOut(BaseModel):
     id: str
     title: str
@@ -563,10 +683,23 @@ def list_workflows(
         user, limit, query=q, active=active, owner_user_id=human_id(user) if mine else None
     )
     people = people_info([row["owner_user_id"] for row in rows])
+    summaries = console.list_summaries([row["artifact_id"] for row in rows])
+    outlines = workflows.list_outlines([row for row in rows if row["definition_visible"]])
+    spaces_enabled = space_reader_enabled()
+    member_of = (
+        artifact_spaces.readable_memberships(user, [row["artifact_id"] for row in rows]) if spaces_enabled else {}
+    )
+    for row in rows:
+        row.pop("definition_visible", None)
+        if not row.pop("runs_visible", False):
+            summaries[row["artifact_id"]].update(
+                last_run=None, next_run_at=None, open_live_run=None, latest_run_activity_at=None
+            )
     instance_owner = exposure.instance_owner_id()
     refusal = _own_credential_refusal(user) if instance_owner is not None else None
     return {
         "truncated": truncated,
+        "spaces_enabled": spaces_enabled,
         "note": f"Service workflows are left out. {refusal['message']}" if refusal else None,
         "data": [
             {
@@ -574,6 +707,9 @@ def list_workflows(
                 "owner_name": (people.get(row["owner_user_id"]) or {}).get("name"),
                 "owner_email": (people.get(row["owner_user_id"]) or {}).get("email"),
                 "instance": instance_owner is not None and row["owner_user_id"] == instance_owner,
+                "spaces": member_of.get(row["artifact_id"], []),
+                **summaries[row["artifact_id"]],
+                **outlines.get(row["artifact_id"], {}),
             }
             for row in rows
         ],
@@ -891,6 +1027,12 @@ class WorkflowEditPreviewIn(BaseModel):
         description="The version the first `count` operations were made on, when the base moved since; an operation "
         "on a decision's case is skipped when that decision's cases differ between the two versions.",
     )
+    working_copy: bool | None = Field(
+        default=None,
+        description="Start from the unsaved working copy the diagram editor sent with the current turn of this "
+        "workflow's own designer chat, so the caller sends only its operations. Only that chat's credential may "
+        "use it; send it instead of definition and yaml.",
+    )
 
 
 class WorkflowEditOpResult(BaseModel):
@@ -941,21 +1083,68 @@ class WorkflowEditPreviewOut(BaseModel):
     scope: dict[str, WorkflowEditScope | None] = Field(
         description="For each step in scope_for, what its references may name; null when there is no such step."
     )
+    next_runs: list[datetime] = Field(
+        default_factory=list,
+        description="The next three starts of a cron schedule, in UTC, worked out in the schedule's time zone "
+        "the way the scheduler does; empty for every, after and any other trigger.",
+    )
 
 
-@router.post("/{artifact_id}/edits/preview", response_model=WorkflowEditPreviewOut)
-def preview_workflow_edits(body: WorkflowEditPreviewIn, ctx: Any = Depends(_require_manage)) -> dict:
+_WORKING_COPY_UNAVAILABLE = (
+    "No working copy from the diagram editor came with this turn of this workflow's designer chat; send yaml instead."
+)
+
+
+def _designer_working_copy(request: Request, user: dict[str, Any], artifact_id: str) -> dict[str, Any]:
+    from app.auth.dependencies import credential_chat_session_id
+    from app.chat import working_copy
+
+    session_id = credential_chat_session_id(request)
+    try:
+        if session_id is None:
+            raise working_copy.WorkingCopyUnavailable("not_this_designer")
+        return working_copy.latest_for_session(session_id, artifact_id, str(user.get("email") or ""))
+    except working_copy.WorkingCopyUnavailable as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "working_copy_unavailable", "reason": exc.reason, "message": _WORKING_COPY_UNAVAILABLE},
+        ) from exc
+
+
+@router.post(
+    "/{artifact_id}/edits/preview",
+    response_model=WorkflowEditPreviewOut,
+    responses={
+        409: {
+            "description": "working_copy is true but the caller is not this workflow's designer chat, or the "
+            "chat's current turn carried no working copy: {error: working_copy_unavailable, reason, message}."
+        }
+    },
+)
+def preview_workflow_edits(body: WorkflowEditPreviewIn, request: Request, ctx: Any = Depends(_require_manage)) -> dict:
     """Apply edit operations to a workflow and check the result without saving it. Editors only."""
     user, pub, level = ctx
     _require_instance_admin_for(user, pub["id"])
     if pub.get("status") == "trashed":
         raise _translate(InvalidState("this artifact is in the bin", hint="restore it first"))
+    base_version = body.base_version
+    yaml_text = body.yaml
+    if body.working_copy:
+        if body.definition is not None or body.yaml is not None:
+            raise _bad_input(workflows.BadInput("send working_copy or a definition or yaml, not both"))
+        copy = _designer_working_copy(request, user, pub["id"])
+        if base_version is not None and base_version != copy["base_version"]:
+            raise _bad_input(
+                workflows.BadInput(f"the working copy is based on version {copy['base_version']}, not {base_version}")
+            )
+        base_version = copy["base_version"]
+        yaml_text = copy["yaml"]
     try:
-        start = workflows.parse_edit_start(body.definition, body.yaml)
+        start = workflows.parse_edit_start(body.definition, yaml_text)
         return workflows.preview_edits(
             actor=_actor(user, level=level),
             artifact_id=pub["id"],
-            base_version=body.base_version,
+            base_version=base_version,
             start=start,
             ops=[op.model_dump(by_alias=True) for op in body.ops],
             scope_for=body.scope_for,

@@ -87,7 +87,7 @@ def test_last_modified_is_tz_aware_utc(store, client):
     store.put_bytes("k", b"1", "m")
     name = "agnes/artifacts/k"
     data, metadata, _ = client.objects[name]
-    client.objects[name] = (data, metadata, datetime(2026, 1, 1, 12, 0))
+    client.objects[name] = (data, metadata, datetime(2026, 1, 1, 12, 0))  # noqa: DTZ001
     assert store.last_modified("k") == datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
     client.objects[name] = (data, metadata, datetime(2026, 1, 1, 14, 0, tzinfo=timezone(timedelta(hours=2))))
     assert store.last_modified("k") == datetime(2026, 1, 1, 12, 0, tzinfo=UTC)

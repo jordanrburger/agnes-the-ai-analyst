@@ -39,6 +39,13 @@ function Closed({ approval }: { approval: WorkflowApprovalDetail }) {
       </Note>
     )
   }
+  if (approval.state === 'escalated') {
+    return (
+      <Note tone="neutral" heading="Handed to a person">
+        A person decides instead of the approving agent. Nothing is sent until they approve.
+      </Note>
+    )
+  }
   if (approval.state === 'expired') {
     return (
       <Note tone="warn" heading="This approval expired">

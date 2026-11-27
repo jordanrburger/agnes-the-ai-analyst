@@ -274,6 +274,7 @@ from app.worker.registry import (
     INTERACTIVE_LANE,
     JOB_KINDS,
     LIGHT_LANE,
+    WORKFLOW_LANE,
     ClaimContext,
     Deferred,
     JobKind,
@@ -1693,6 +1694,7 @@ def _run_agent_notify_sweep(payload: dict) -> dict:
 
 
 def _run_workflow_run(payload: dict, claim: ClaimContext) -> dict:
+    from app.observability.metrics import record_workflow_tick
     from src.workflows.actions import install_action_executors
     from src.workflows.agent_steps import install_agent_executor
     from src.workflows.engine.jobs import run_workflow_job
@@ -1701,13 +1703,31 @@ def _run_workflow_run(payload: dict, claim: ClaimContext) -> dict:
     install_action_executors()
     install_agent_executor()
     install_human_executor()
-    return run_workflow_job(payload, claim)
+    started = time.monotonic()
+    try:
+        result = run_workflow_job(payload, claim)
+    except Exception:
+        record_workflow_tick("error", time.monotonic() - started)
+        raise
+    record_workflow_tick(_workflow_tick_result(result), time.monotonic() - started)
+    return result
+
+
+def _workflow_tick_result(result: Any) -> str:
+    if not isinstance(result, dict):
+        return "waiting"
+    return "abandoned" if result.get("abandoned") else "done"
 
 
 def _run_workflow_sweep(payload: dict) -> dict:
+    from app.observability.metrics import record_workflow_sweep
     from src.workflows.engine.jobs import run_sweep_job
 
-    return run_sweep_job(payload)
+    started = time.monotonic()
+    try:
+        return run_sweep_job(payload)
+    finally:
+        record_workflow_sweep(time.monotonic() - started)
 
 
 def _run_workflow_event_deliveries(payload: dict) -> dict:
@@ -3376,7 +3396,7 @@ def register_all_kinds() -> None:
         JobKind(
             name="workflow-run",
             handler=_run_workflow_run,
-            lane=LIGHT_LANE,
+            lane=WORKFLOW_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
             takes_claim=True,

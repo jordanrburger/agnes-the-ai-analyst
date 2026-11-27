@@ -1,14 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { cadenceWords, clockWords, type Cadence } from '../../patterns/cadence'
 import {
   cadencePreview,
   cadenceProblem,
-  cadenceWords,
-  clockWords,
   composeCadence,
   localLabel,
   parseCadence,
   scheduleCadenceText,
-  type Cadence,
 } from './cadence'
 
 const WINTER = new Date('2026-01-15T12:00:00Z')

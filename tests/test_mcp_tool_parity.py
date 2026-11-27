@@ -841,6 +841,8 @@ def test_collections_search_offers_folder_scoping_on_both_servers():
 
     assert "path_prefix" in http["collections_search"]
     assert "path_prefix" in stdio["collections_search"]
+    assert "formats" in http["collections_search"]
+    assert "formats" in stdio["collections_search"]
 
 
 def test_server_module_docs_state_no_tool_count():

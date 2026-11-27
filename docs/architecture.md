@@ -2102,7 +2102,7 @@ sets one.
 `PATCH /{slug}` carries the post-create settings, planned by
 `_plan_runtime_settings` before any write. `idle_timeout_s` and `sleep_mode` are
 read live by the reaper and the wake path; `stop_paused_after_s` (nullable,
-Postgres-only, revision `0678`; null means `data_apps.stop_paused_after_s`,
+Postgres-only, revision `0681`; null means `data_apps.stop_paused_after_s`,
 default 14400) is read live by the reaper's last stage, which removes the
 container of a `pause`-mode app asleep longer than that, measured from the
 row's `updated_at` when it went to sleep, so a paused app does not hold its
@@ -2386,7 +2386,9 @@ unset defaulting to heavy+light+agent+ingest (the extraction lane is opt-in; see
 below). The `ingest` lane (8 slots) runs no jobs: it drains the telemetry inbox
 (`otlp_inbox`) with its own capacity, so session telemetry processing never
 queues behind the light lane (`app/worker/otlp_inbox_drain.py`). A process that lists lanes explicitly and omits `agent` never runs
-`agent_response` jobs. Mirrors `AGNES_ROLE`'s
+`agent_response` jobs. A process that runs `light` also spawns the implicit `workflow` lane, which runs only
+`workflow-run` jobs with `workflows.run_slots` slots (default 2, read on every poll); it is not an
+`AGNES_WORKER_LANES` token, the same way `interactive` comes with `extraction`. Mirrors `AGNES_ROLE`'s
 env-var convention, including failing loudly on an unknown token.
 
 **Kinds registry** (`app/worker/kinds.py::register_all_kinds()`,

@@ -739,10 +739,12 @@ def end_reason(row: Mapping[str, Any]) -> str | None:
         return "cancelled"
     if error_code == "wait_exhausted" or cause == "idle_timeout":
         return "timed_out"
+    outcome = row.get("outcome_json")
     if (
         error_code in ("budget_exhausted", "run_budget_exhausted")
         or cause in ("budget_exhausted", "run_budget_exhausted", "turn_spend_fuse", "tool_call_budget")
         or detail.get("result_subtype") == "error_max_budget_usd"
+        or (isinstance(outcome, dict) and "_agnes_budget_stop" in outcome)
     ):
         return "budget_exhausted"
     if (

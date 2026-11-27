@@ -504,6 +504,7 @@ def _execute(ctx: Context, lease: str | None = None) -> dict[str, dict]:
                 limits=ctx.live.limits,
                 clock=_clock,
                 progress=recorder.update if recorder is not None else None,
+                honour_retry_after=True,
             )
         )
     )

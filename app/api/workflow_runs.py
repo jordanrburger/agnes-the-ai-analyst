@@ -104,6 +104,9 @@ class RunOut(BaseModel):
         default=None, description="For a run started with Run again from the failed step: the failed run it continues."
     )
     error: str | None = None
+    error_code: str | None = Field(
+        default=None, description="The code of the error that ended the run failed or blocked, for support."
+    )
     cancel_requested_at: datetime | None = None
     created_at: datetime
     started_at: datetime | None = None
@@ -123,6 +126,10 @@ class RunCostOut(BaseModel):
 
 class RunConsoleOut(RunOut):
     initiator_name: str | None = None
+    failure_reason: str | None = Field(
+        default=None,
+        description="For a failed run: why it failed in plain words, never the raw error.",
+    )
     definition_version: int | None = Field(
         default=None, description="The saved version of the workflow this run's activation ran."
     )
@@ -184,6 +191,19 @@ class RerunStateOut(BaseModel):
     )
 
 
+class JobRunRefOut(BaseModel):
+    app_slug: str
+    app_name: str
+    job_name: str
+    job_run_id: str
+    status: str | None = Field(
+        default=None, description="The job run's status now; null once the app no longer keeps the run."
+    )
+    summary: str | None = Field(default=None, description="The last line the job run printed.")
+    exit_code: int | None = None
+    href: str = Field(description="The app's page, opened on this job run while the app keeps it.")
+
+
 class RunConsoleDetailOut(BaseModel):
     initiator_name: str | None = None
     progress: ProgressOut
@@ -199,6 +219,10 @@ class RunConsoleDetailOut(BaseModel):
     field_origins: dict[str, list[FieldOriginOut]] = Field(
         default_factory=dict,
         description="Per call step of this run's own pinned definition: where the workflow takes each input from.",
+    )
+    job_runs: dict[str, JobRunRefOut] = Field(
+        default_factory=dict,
+        description="Per step run id: the service app job a live app.run_job step started, and where to open it.",
     )
     version_test: bool = Field(
         default=False, description="True for a test run of a saved version that was not active when it started."
@@ -216,7 +240,14 @@ class RunConsoleDetailOut(BaseModel):
 class RunDetailOut(BaseModel):
     run: RunOut
     runs: list[dict[str, Any]]
-    steps: list[dict[str, Any]]
+    steps: list[dict[str, Any]] = Field(
+        description="The run's steps. A step an approval stopped or decided carries `approval`: "
+        "`{outcome, decided_via, decided_by_name, agent_slug, reason, decided_at}`; outcome is approved, denied, "
+        "expired, or unavailable when the approving agent could not answer. An agent step that names Agnes data "
+        "carries `data_reads`, every query, search and read its agent ran in order "
+        "(`{kind, sql?, collection?, query?, file?, sources, rows, truncated?, outcome, error?, at}`), and "
+        "`data_limits` `{queries, rows, queries_used, rows_used}`."
+    )
     invocations: list[dict[str, Any]]
     paths: dict[str, Any]
     reduced: bool = Field(
@@ -225,8 +256,26 @@ class RunDetailOut(BaseModel):
     )
 
 
+class RunJobOut(BaseModel):
+    status: Literal["queued", "running"] = Field(
+        description="queued: it waits for its next wake; running: a tick runs now."
+    )
+    due_at: datetime | None = Field(
+        default=None, description="When a queued run is woken next; empty when it is due now or running."
+    )
+    attempts: int = Field(description="Ticks of this job that ended without handing the run back to the queue.")
+    max_attempts: int
+    last_error: str | None = None
+    queued_at: datetime
+
+
 class RunDetailConsoleOut(RunDetailOut):
     console: RunConsoleDetailOut | None = None
+    job: RunJobOut | None = Field(
+        default=None,
+        description="The queue job that drives this open run. Empty for a run that ended, or for one the next "
+        "workflow sweep queues again.",
+    )
 
 
 class ReconcileBody(BaseModel):
@@ -460,6 +509,7 @@ def list_runs(
         mode=flt.mode,
         definition_version=definition_version if versioned else None,
     )
+    rows = [row | {"failure_reason": failure_reason(row)} for row in rows]
     return {
         "data": rows if versioned else [row | {"definition_version": None} for row in rows],
         "next_schedule": console.next_schedule(pub["id"]),
@@ -506,7 +556,126 @@ def show_run(run_id: str, user: Any = Depends(get_current_user)) -> dict:
     except RunRefused as exc:
         raise _refused(exc) from exc
     _add_blocked_checks(result, user)
+    _add_step_approvals(result)
+    _add_waits_for(result, human_id(user))
+    _add_data_reads(result)
+    _add_job(result)
     return result
+
+
+_FAILURE_BY_CODE = {
+    "run_time_limit": "It ran past its time limit.",
+    "authority_unavailable": "The owner's access it needs was not available.",
+    "not_authorized": "The owner no longer had the access it needs.",
+    "workflow_paused": "The workflow was paused.",
+    "feature_disabled": "Workflows were switched off.",
+    "job_link_irreconcilable": "Agnes lost track of the job it started.",
+    "job_stop_unconfirmed": "A job it started could not be confirmed stopped.",
+    "step_network_unavailable": "A network a step needs was not reachable.",
+    "ticks_lost": "Agnes stopped while working on it three times in a row.",
+    "blocked_too_long": "It stayed blocked for too long.",
+    "not_sent": "An email or an update to a connected tool did not go out after 4 tries.",
+    "nested_version_moved": "The nested workflow it runs now has another active version.",
+    "step_budget_reached": "It reached its budget.",
+    "step_data_empty": "An agent step found nothing in its data.",
+    "session_cap_wait": "No agent session was free in time: the owner's limit of sessions at once stayed full.",
+}
+
+
+def failure_reason(run: dict) -> str | None:
+    if run.get("state") != "failed":
+        return None
+    code = run.get("error_code")
+    if code in _FAILURE_BY_CODE:
+        return _FAILURE_BY_CODE[code]
+    error = run.get("error") or ""
+    if "approval denied" in error:
+        return "An approval was refused."
+    if "approval expired" in error:
+        return "An approval ran out."
+    if error.startswith("the engine could not process"):
+        return "Agnes could not process the run."
+    return "A step failed."
+
+
+def _approval_outcome(row: dict) -> str:
+    if row["state"] == "denied" and (
+        row.get("decision_code") == "approver_unavailable"
+        or (row.get("decision_reason") or "").startswith("the approver could not answer")
+    ):
+        return "unavailable"
+    return {"denied": "denied", "expired": "expired"}.get(row["state"], "approved")
+
+
+def _add_step_approvals(result: dict) -> None:
+    from src.repositories import workflow_approvals_repo
+
+    steps = result.get("steps") or []
+    if not steps or result.get("reduced"):
+        return
+    latest: dict[str, dict] = {}
+    for row in workflow_approvals_repo().decisions_for_root(result["run"]["id"]):
+        latest[row["step_run_id"]] = {
+            "outcome": _approval_outcome(row),
+            "decided_via": row["decided_via"],
+            "decided_by_name": row["decided_by_name"],
+            "agent_slug": row["agent_slug"],
+            "reason": row["decision_reason"],
+            "decided_at": row["decided_at"],
+        }
+    for step in steps:
+        step["approval"] = latest.get(step["id"])
+
+
+def _add_waits_for(result: dict, caller: str | None) -> None:
+    from src.workflows.step_waits import add_waits_for
+
+    steps = result.get("steps") or []
+    if steps and not result.get("reduced"):
+        add_waits_for(steps, caller)
+
+
+def _add_data_reads(result: dict) -> None:
+    from src.repositories import agent_runs_repo, workflow_engine_repo, workflow_runs_repo
+    from src.workflows import definition_view as view
+    from src.workflows import step_data
+
+    steps = [s for s in result.get("steps") or [] if s.get("agent_run_id")]
+    if not steps or result.get("reduced"):
+        return
+    definitions: dict[str, dict] = {}
+    for step in steps:
+        run_id = str(step.get("run_id") or "")
+        if run_id not in definitions:
+            run = workflow_runs_repo().get(run_id) or {}
+            row = workflow_engine_repo().definition_for(run["activation_id"]) if run.get("activation_id") else None
+            definitions[run_id] = (row or {}).get("definition") or {}
+        body = view.step_body(definitions[run_id], str(step.get("step_path") or "").rsplit("/", 1)[-1]) or {}
+        if step_data.declared(body) is None:
+            continue
+        agent_run = agent_runs_repo().get(str(step["agent_run_id"]))
+        shown = step_data.run_view((agent_run or {}).get("outcome_json"), step_data.limits(body))
+        if shown is not None:
+            step.update(shown)
+
+
+def _add_job(result: dict) -> None:
+    from src.repositories import workflow_engine_repo
+
+    run = result.get("run") or {}
+    if result.get("reduced") or run.get("parent_run_id") or not run.get("id"):
+        return
+    job = workflow_engine_repo().run_job(run["id"])
+    if job is None:
+        return
+    result["job"] = {
+        "status": job["status"],
+        "due_at": job["due_at"],
+        "attempts": int(job.get("attempts") or 0),
+        "max_attempts": int(job.get("max_attempts") or 0),
+        "last_error": (job.get("error") or "")[:200] or None,
+        "queued_at": job["created_at"],
+    }
 
 
 def _add_blocked_checks(result: dict, user: Any) -> None:

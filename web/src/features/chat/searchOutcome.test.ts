@@ -246,6 +246,7 @@ describe('ask about chosen files', () => {
       url: null,
       snippet: '',
       nameOnly: false,
+      partial: false,
       folder: '',
       collectionSlug: '',
       collection: '',

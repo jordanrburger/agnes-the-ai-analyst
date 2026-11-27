@@ -32,6 +32,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { Link } from '@tanstack/react-router'
+import { useAppDetailPlace } from './paths'
 import {
   AppLink,
   CodeBlock,
@@ -54,7 +55,7 @@ import { humanError } from '../../api/errorMessages'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import { CompactDropZone } from './CompactDropZone'
 import { DeploymentsSection } from './deployments'
-import { JobsSection } from './jobs'
+import { JobsSection, jobRunLink } from './jobs'
 import { PushAccessSection } from './pushAccess'
 import { CodeSection } from '../data-app-code/CodeSection'
 import {
@@ -1296,6 +1297,8 @@ interface AsideContext {
   isOwner: boolean
   instanceName: string
   openShare?: () => void
+  onIdentity?: () => void
+  onAccess?: () => void
 }
 
 function Block({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
@@ -1334,8 +1337,13 @@ function checkOf(app: DataAppDetail): { tone: 'warn' | 'neutral'; text: string }
     return { tone: 'warn', text: app.state_detail || 'The last deploy failed.' }
   if (app.state === 'sleeping')
     return { tone: 'neutral', text: 'OK — asleep; it wakes on the next visit.' }
+  if (app.state === 'deploying' && app.state_detail === 'waking')
+    return { tone: 'neutral', text: 'Starting now.' }
   if (app.state === 'deploying') return { tone: 'neutral', text: 'Deploying now.' }
-  return { tone: 'neutral', text: 'Not running yet — deploy it to open it.' }
+  if (app.state === 'stopped')
+    return { tone: 'warn', text: 'Stopped. Nobody can open it until it is started again.' }
+  if (app.state === 'failed') return { tone: 'warn', text: 'The last deploy failed.' }
+  return { tone: 'neutral', text: 'Not published yet. Deploy it to open it.' }
 }
 
 const ROLE_LABELS = {
@@ -1346,6 +1354,7 @@ const ROLE_LABELS = {
 } as const
 
 function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
+  const place = useAppDetailPlace()
   const hosted = app.kind === 'hosted'
   const check = checkOf(app)
   const role =
@@ -1409,9 +1418,15 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
           )}
           {ctx.canManage && app.my_role !== 'collaborator' && (
             <span>
-              <Link to="/apps/detail/$slug" params={{ slug: app.slug }} hash="identity">
-                Change who the data is read as
-              </Link>
+              {ctx.onIdentity ? (
+                <ButtonInline type="button" onClick={ctx.onIdentity}>
+                  Change who the data is read as
+                </ButtonInline>
+              ) : (
+                <Link to={place.route} params={{ slug: app.slug }} hash="identity">
+                  Change who the data is read as
+                </Link>
+              )}
             </span>
           )}
         </Block>
@@ -1440,9 +1455,15 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
       {ctx.canManage && app.visibility === 'private' && (
         <span style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
           Not shared with any group yet — see{' '}
-          <Link to="/apps/detail/$slug" params={{ slug: app.slug }} hash="access">
-            People &amp; access
-          </Link>
+          {ctx.onAccess ? (
+            <ButtonInline type="button" onClick={ctx.onAccess}>
+              People &amp; access
+            </ButtonInline>
+          ) : (
+            <Link to={place.route} params={{ slug: app.slug }} hash="access">
+              People &amp; access
+            </Link>
+          )}
           .
         </span>
       )}
@@ -1592,7 +1613,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'deployments',
       icon: <History aria-hidden size={16} />,
       title: 'Deployments',
-      meta: 'Versions: approve one, or roll back to it',
+      meta: 'Every version, and rolling back to an earlier one',
       collapsible: 'closed',
       body: <DeploymentsSection api={ctx.api} app={app} canChat={ctx.canChat} />,
     })
@@ -1602,7 +1623,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
         icon: <Timer aria-hidden size={16} />,
         title: 'Jobs',
         meta: 'Commands the app runs on a schedule',
-        collapsible: 'closed',
+        collapsible: jobRunLink() || window.location.hash === '#jobs' ? 'open' : 'closed',
         body: <JobsSection api={ctx.api} app={app} />,
       })
     }

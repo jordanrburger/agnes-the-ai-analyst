@@ -26,6 +26,8 @@ import { pluralize } from '../../patterns/pluralize'
 
 const ICON = 16
 
+const defaultDetailsHref = (row: DataAppRow) => `/apps/detail/${row.slug}`
+
 const SECTION_STYLE = {
   display: 'flex',
   flexDirection: 'column',
@@ -99,7 +101,7 @@ function activityOf(d: DataAppDeployment): ActivityItem {
   }
 }
 
-function Property({ label, children }: { label: string; children: ReactNode }) {
+export function Property({ label, children }: { label: string; children: ReactNode }) {
   return (
     <>
       <span className="tw:text-sm tw:text-muted-foreground">{label}</span>
@@ -115,15 +117,24 @@ export function AppDetailsPanel({
   openHref = null,
   onClose,
   onShare,
+  detailsHref = defaultDetailsHref,
+  menu: extraMenu,
+  facts,
 }: {
   api: ApiClient
   row: DataAppRow | null
   canManage: boolean
   openHref?: string | null
   onClose: () => void
-  onShare: (row: DataAppRow) => void
+  onShare?: (row: DataAppRow) => void
+  detailsHref?: (row: DataAppRow) => string
+  menu?: (row: DataAppRow) => OverflowMenuItem[]
+  facts?: (row: DataAppRow) => ReactNode
 }) {
   const slug = row?.slug ?? ''
+  const page = row ? detailsHref(row) : ''
+  const settingsHref = openHref ? `${openHref}?settings=about` : page
+  const deploymentsHref = openHref ? `${openHref}?ops=deployments` : `${page}#deployments`
   const hosted = row?.kind === 'hosted'
   const detail = useQuery({
     queryKey: ['data-app-panel', slug],
@@ -164,8 +175,9 @@ export function AppDetailsPanel({
   }
   const menu: OverflowMenuItem[] = row
     ? [
-        { label: 'Copy link', onSelect: copyLink },
-        { label: canManage ? 'Open settings' : 'More details', href: `/apps/detail/${row.slug}` },
+        ...(row.url ? [{ label: 'Copy link', onSelect: copyLink }] : []),
+        { label: canManage ? 'Open settings' : 'More details', href: settingsHref },
+        ...(extraMenu?.(row) ?? []),
       ]
     : []
 
@@ -174,7 +186,7 @@ export function AppDetailsPanel({
       {row && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 22, paddingBottom: 24 }}>
           <div className="tw:flex tw:items-center tw:justify-end tw:gap-1">
-            {canManage && hosted && (
+            {onShare && canManage && hosted && (
               <Button type="button" variant="secondary" onClick={() => onShare(row)}>
                 Share
               </Button>
@@ -193,7 +205,7 @@ export function AppDetailsPanel({
             <OverflowMenu label={`More actions for ${row.name}`} items={menu} />
             <Button asChild variant="invisible" size="icon">
               <AppLink
-                href={`/apps/detail/${row.slug}`}
+                href={settingsHref}
                 aria-label={canManage ? 'Open the settings page' : 'Open the app page'}
                 title={canManage ? 'Settings page' : 'App page'}
               >
@@ -224,9 +236,7 @@ export function AppDetailsPanel({
             {row.effective_description || (
               <>
                 No description yet.{' '}
-                {canManage && hosted && (
-                  <AppLink href={`/apps/detail/${row.slug}`}>Add one</AppLink>
-                )}
+                {canManage && hosted && <AppLink href={settingsHref}>Add one</AppLink>}
               </>
             )}
           </p>
@@ -260,6 +270,7 @@ export function AppDetailsPanel({
             <Property label="Edited">
               <Timestamp value={row.updated_at} />
             </Property>
+            {facts?.(row)}
           </div>
 
           {hosted && (
@@ -288,7 +299,7 @@ export function AppDetailsPanel({
                 </ul>
               )}
               {canManage && (
-                <AppLink className="tw:text-sm" href={`/apps/detail/${row.slug}#deployments`}>
+                <AppLink className="tw:text-sm" href={deploymentsHref}>
                   All deployments and changes
                 </AppLink>
               )}
@@ -303,7 +314,7 @@ export function AppDetailsPanel({
             )}
             {(!openHref || (canManage && hosted)) && (
               <Button asChild variant="secondary">
-                <AppLink href={`/apps/detail/${row.slug}`}>
+                <AppLink href={settingsHref}>
                   {canManage && hosted ? 'Open settings page' : 'Open app page'}
                 </AppLink>
               </Button>

@@ -5340,7 +5340,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "With Okta reading memberships per group, every group the prefix finds is created right away, "
         "with no members yet, so it can be given access before anyone from it signs in. Members join on their "
-        "next group sync. Off by default: a group appears when its first member is synced.",
+        "next group sync. Off: a group appears when its first member is synced.",
         "control": "toggle",
     },
     "features.inline_agent_output": {
@@ -8481,6 +8481,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "How long a stop may spend closing the run's sandbox before it is retried later.",
     },
+    "workflows.blocked_run_max_minutes": {
+        "label": "Blocked workflow runs fail after",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long a workflow run may stay blocked before it fails, so its schedule runs again. A paused "
+        "workflow and runs waiting for a person are not counted.",
+    },
     "workflows.approval_ttl_hours": {
         "label": "Workflow approvals stay open for",
         "area": "ai",
@@ -8488,6 +8497,21 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "hours",
         "help": "How long a workflow approval waits for an answer before it expires. An expired approval never approves.",
+    },
+    "workflows.person_wait_recheck_minutes": {
+        "label": "Check runs waiting for a person every",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "A decision or answer wakes the run at once; this safety check catches a missed wake or an expiry.",
+    },
+    "workflows.run_slots": {
+        "label": "Workflow runs ticked at once",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "Workflow runs one worker process works on at the same time, on a lane of their own.",
     },
     "workflows.email_reply_address_template": {
         "label": "Workflow email reply address",
