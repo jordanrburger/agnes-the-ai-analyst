@@ -99,6 +99,7 @@ WRITES = {
     "repoint_decision",
     "request_recheck",
     "requeue_for_evaluation",
+    "reopen_rejected",
     "requeue_with_payload",
     "drop_payload_key",
     "pin_private",
