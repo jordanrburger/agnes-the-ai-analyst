@@ -3242,6 +3242,9 @@ button.sidenav__item {
 .settings-sheet__pane .setting-row__label {
   font-weight: var(--fw-500, 500);
 }
+.settings-sheet__pane .app-about__summary > .note:last-child {
+  margin-bottom: 0;
+}
 @media (max-width: 767px) {
   .settings-sheet {
     grid-template-columns: minmax(0, 1fr);
