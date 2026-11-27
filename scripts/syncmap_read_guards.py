@@ -48,6 +48,7 @@ _CORPUS_CHUNKS_UNSCOPED = _Methods(
         "has_missing_embeddings",
         "stored_models",
         "drop_retired_vectors",
+        "_lock_file_chunks",
     )
 )
 _CORPUS_FILES_COLLECTION_ONLY = _Methods(("list_for_corpora", "subfolders"))
@@ -95,6 +96,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "src/models/",
             "src/ingest/runner.py",
             "src/ingest/bundle.py",
+            "src/ingest/search_mirror.py",
             "src/knowledge_packaging.py",
             "connectors/sharepoint/",
             "app/api/admin_extraction.py",

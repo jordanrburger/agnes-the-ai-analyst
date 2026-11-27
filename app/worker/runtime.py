@@ -591,6 +591,21 @@ def _maybe_continue_embedding_backfill(job: dict, result: dict | None) -> None:
         logger.exception("worker: corpus-chunks-embed continuation failed for job %s (non-fatal)", job.get("id"))
 
 
+def _maybe_run_collections_mirror(job: dict, result: dict | None) -> None:
+    kind = job.get("kind")
+    try:
+        from src.ingest import search_mirror_job
+
+        if kind == search_mirror_job.KIND:
+            search_mirror_job.continue_mirror(result)
+        elif kind in search_mirror_job.WRITE_KINDS:
+            search_mirror_job.enqueue_mirror()
+    except Exception:
+        logger.exception(
+            "worker: the Collections search mirror could not be queued after job %s (non-fatal)", job.get("id")
+        )
+
+
 def _maybe_continue_note_fill(job: dict, result: dict | None) -> None:
     if job.get("kind") != "knowledge-repository-index":
         return
@@ -981,6 +996,7 @@ async def _run_one(
                 # another slot already owns.
                 _maybe_continue_facts_extraction(job, handler_result)
                 _maybe_continue_embedding_backfill(job, handler_result)
+                _maybe_run_collections_mirror(job, handler_result)
                 _notify_folder_reindex_job(job["id"], job["kind"], result=handler_result, error=None)
                 await to_thread_drain_on_cancel(report_internal_job, job, result=handler_result)
                 await to_thread_drain_on_cancel(_maybe_continue_note_fill, job, handler_result)

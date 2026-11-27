@@ -7,6 +7,8 @@ from typing import Any
 
 import sqlalchemy as sa
 
+from src.search.index_mirror import builtin_fingerprints as _fingerprints
+
 logger = logging.getLogger(__name__)
 
 KIND = "note_chunk"
@@ -24,18 +26,6 @@ def mirror_safely(conn: Any, action: Callable[[], None]) -> None:
             action()
     except Exception:
         logger.exception("the search index mirror of the notes could not be updated")
-
-
-def _fingerprints() -> list[tuple[str, str, int]]:
-    from src.artifacts.search_models import builtin_config_for
-    from src.ingest.embeddings import BUILTIN_MODELS
-
-    found = []
-    for key, (_, dimensions) in BUILTIN_MODELS.items():
-        config = builtin_config_for(key)
-        if config is not None and not config.revision:
-            found.append((key, config.fingerprint, dimensions))
-    return found
 
 
 def sync_paths(conn: Any, user_id: str, paths: Sequence[str]) -> None:
