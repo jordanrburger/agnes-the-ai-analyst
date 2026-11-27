@@ -388,3 +388,73 @@ def test_a_finished_fill_queues_one_delayed_continuation_in_the_real_job_queue(m
 
     rows = queued()
     assert [(r[0], r[1]) for r in rows] == [("knowledge-repository-index:u1:fill", now + timedelta(seconds=600))]
+
+
+def _count(engine, sql):
+    with engine.connect() as conn:
+        return conn.execute(sa.text(sql)).scalar()
+
+
+def test_the_old_vectors_go_only_after_the_flip_and_only_where_the_new_one_exists(memory, world, monkeypatch):
+    from src.ingest import embedding_backfill
+
+    index, indexer, _ = memory
+    chunks, state = _repos()
+    _chunk(world, "ck1", SMALL)
+    _chunk(world, "ck2", SMALL)
+    monkeypatch.setattr(emb, "_retiring_sources", lambda: [chunks, VectorSource()])
+    monkeypatch.setattr(emb, "RETIRE_BATCH", 1)
+    monkeypatch.setattr(embedding_backfill, "embedding_source_available", lambda: True)
+    monkeypatch.setattr(embedding_backfill, "embed_texts", lambda texts, model_key=None: [LARGE for _ in texts])
+
+    assert emb.retire_old_vectors() is False
+    assert _count(world, "SELECT count(*) FROM corpus_chunks WHERE embedding IS NOT NULL") == 2
+
+    chunks.set_missing_embeddings({"ck1": LARGE}, model="bge-m3")
+    note_ids = [row["id"] for row in index.list_missing_embeddings(reader=indexer, model="bge-m3", limit=10)]
+    index.set_missing_embeddings({note_ids[0]: LARGE}, reader=indexer, model="bge-m3")
+    state.set("bge-m3")
+    emb.reset_serving_cache()
+    ticks = iter(range(100))
+    assert emb.retire_old_vectors(seconds=3, clock=lambda: next(ticks)) is True
+    assert state.retired() is None
+
+    while emb.retire_old_vectors():
+        pass
+
+    assert state.retired() == "bge-m3"
+    assert _count(world, "SELECT count(*) FROM corpus_chunks WHERE embedding IS NOT NULL") == 1
+    assert _count(world, "SELECT count(*) FROM corpus_chunks WHERE id = 'ck2' AND embedding IS NOT NULL") == 1
+    assert _count(world, "SELECT count(*) FROM knowledge_repository_chunks WHERE embedding IS NOT NULL") == 1
+    assert _count(world, "SELECT count(*) FROM corpus_chunk_vectors WHERE model = 'bge-m3'") == 1
+
+    result = embedding_backfill.backfill_missing_embeddings()
+
+    assert result["remaining"] is False
+    assert _count(world, "SELECT count(*) FROM corpus_chunk_vectors WHERE model = 'bge-m3'") == 2
+
+
+def test_an_aborted_transition_loses_its_partial_target_vectors_and_keeps_the_serving_ones(world, monkeypatch):
+    _chunk(world, "ck1", SMALL)
+    _chunk(world, "ck2", SMALL)
+    chunks, state = _repos()
+    chunks.set_missing_embeddings({"ck1": LARGE}, model="bge-m3")
+    state.ensure("bge-small")
+    state.mark_retired("bge-small")
+    monkeypatch.setattr(emb, "target_model_key", lambda: "bge-small")
+    monkeypatch.setattr(emb, "_retiring_sources", lambda: [chunks])
+    emb.reset_serving_cache()
+
+    assert emb.retire_old_vectors() is False
+    assert state.retired() == "bge-small"
+    assert _count(world, "SELECT count(*) FROM corpus_chunk_vectors") == 1
+
+    monkeypatch.setattr(emb, "target_model_key", lambda: "bge-m3")
+    assert emb.retire_old_vectors() is False
+    assert state.retired() is None
+
+    monkeypatch.setattr(emb, "target_model_key", lambda: "bge-small")
+    assert emb.retire_old_vectors() is False
+    assert _count(world, "SELECT count(*) FROM corpus_chunk_vectors") == 0
+    assert _count(world, "SELECT count(*) FROM corpus_chunks WHERE embedding IS NOT NULL") == 2
+    assert state.retired() == "bge-small"

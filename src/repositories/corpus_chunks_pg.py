@@ -449,6 +449,28 @@ class CorpusChunksPgRepository:
                     found.add(key)
         return found
 
+    def drop_retired_vectors(self, keep_model: str, limit: int) -> int:
+        dim = BUILTIN_MODELS[keep_model][1]
+        with self._engine.begin() as conn:
+            removed = conn.execute(
+                sa.text(
+                    "DELETE FROM corpus_chunk_vectors WHERE ctid IN (SELECT ctid FROM corpus_chunk_vectors "
+                    "WHERE model <> :model LIMIT :limit)"
+                ),
+                {"model": keep_model, "limit": int(limit)},
+            ).rowcount
+            if removed < limit:
+                removed += conn.execute(
+                    sa.text(
+                        "UPDATE corpus_chunks SET embedding = NULL WHERE ctid IN (SELECT c.ctid FROM corpus_chunks c "
+                        "WHERE c.embedding IS NOT NULL AND cardinality(c.embedding) <> :dim "
+                        "AND EXISTS (SELECT 1 FROM corpus_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model) "
+                        "LIMIT :limit)"
+                    ),
+                    {"model": keep_model, "dim": dim, "limit": int(limit) - removed},
+                ).rowcount
+        return removed
+
     @staticmethod
     def _missing_clause(model: str | None) -> str:
         clause = "(c.embedding IS NULL OR cardinality(c.embedding) <> :dim) AND c.text IS NOT NULL AND c.text <> ''"

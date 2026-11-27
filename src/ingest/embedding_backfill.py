@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable
 from functools import partial
@@ -12,10 +13,14 @@ from src.ingest.embeddings import (
     embeds_on_cpu,
     embedding_source_available,
     promote_if_complete,
+    retire_old_vectors,
     target_model_key,
     transition_enabled,
 )
 from src.repositories import corpus_chunks_repo, jobs_repo
+
+
+logger = logging.getLogger(__name__)
 
 
 class EmbeddingBackfillFailed(RuntimeError):
@@ -57,12 +62,14 @@ def backfill_missing_embeddings(
         rows = repo.list_missing_embeddings(after_id=after_id, limit=batch_size, **for_model)
         if not rows:
             promote_if_complete()
+            retiring = _retire_old_vectors()
             return {
                 "status": "ok",
                 "reason": None,
                 "embedded": embedded,
-                "remaining": started_mid_table,
+                "remaining": started_mid_table or retiring,
                 "after_id": None,
+                "rest_seconds": background_rest_seconds(clock() - started) if retiring else 0.0,
             }
         vectors = embed([row["text"] for row in rows])
         if vectors is None or len(vectors) != len(rows):
@@ -81,6 +88,14 @@ def backfill_missing_embeddings(
         "after_id": after_id,
         "rest_seconds": rest_seconds,
     }
+
+
+def _retire_old_vectors() -> bool:
+    try:
+        return retire_old_vectors()
+    except Exception:
+        logger.exception("embeddings: removing the vectors of the previous model failed")
+        return False
 
 
 def continue_backfill(result: dict[str, Any] | None) -> bool:
