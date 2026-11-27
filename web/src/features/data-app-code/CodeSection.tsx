@@ -26,7 +26,7 @@ function safeRepoLink(url: string | null | undefined): string | null {
   }
 }
 
-function ExternalCode({ app }: { app: DataAppDetail }) {
+export function ExternalCode({ app }: { app: DataAppDetail }) {
   const href = safeRepoLink(app.repo_url)
   return (
     <Note tone="neutral">

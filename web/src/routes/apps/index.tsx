@@ -31,6 +31,7 @@ import type { DataAppRow } from '../../features/data-apps-index/types'
 import {
   APP_PREFIX,
   appDetailsHref,
+  appSettingsInAgnesHref,
   appOpenHref,
   appMatches,
   appToRow,
@@ -146,7 +147,9 @@ function AppsIndexRoute() {
     me: userId || null,
     checked: new Set(),
     onCheck: () => undefined,
-    detailsHref: (row, hash) => `${appDetailsHref(appOf(row))}${hash ? `#${hash}` : ''}`,
+    detailsHref: (row, hash) =>
+      appSettingsInAgnesHref(appOf(row), inAgnesView, hash) ??
+      `${appDetailsHref(appOf(row))}${hash ? `#${hash}` : ''}`,
     appOpenHref: (row) => appOpenHref(appOf(row), inAgnesView),
     onWatch: () => undefined,
     onCopyLink: (row) => {

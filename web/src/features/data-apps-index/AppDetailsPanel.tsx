@@ -124,6 +124,10 @@ export function AppDetailsPanel({
   onShare: (row: DataAppRow) => void
 }) {
   const slug = row?.slug ?? ''
+  const settingsHref = openHref ? `${openHref}?settings=about` : `/apps/detail/${slug}`
+  const deploymentsHref = openHref
+    ? `${openHref}?ops=deployments`
+    : `/apps/detail/${slug}#deployments`
   const hosted = row?.kind === 'hosted'
   const detail = useQuery({
     queryKey: ['data-app-panel', slug],
@@ -165,7 +169,7 @@ export function AppDetailsPanel({
   const menu: OverflowMenuItem[] = row
     ? [
         { label: 'Copy link', onSelect: copyLink },
-        { label: canManage ? 'Open settings' : 'More details', href: `/apps/detail/${row.slug}` },
+        { label: canManage ? 'Open settings' : 'More details', href: settingsHref },
       ]
     : []
 
@@ -193,7 +197,7 @@ export function AppDetailsPanel({
             <OverflowMenu label={`More actions for ${row.name}`} items={menu} />
             <Button asChild variant="invisible" size="icon">
               <AppLink
-                href={`/apps/detail/${row.slug}`}
+                href={settingsHref}
                 aria-label={canManage ? 'Open the settings page' : 'Open the app page'}
                 title={canManage ? 'Settings page' : 'App page'}
               >
@@ -224,9 +228,7 @@ export function AppDetailsPanel({
             {row.effective_description || (
               <>
                 No description yet.{' '}
-                {canManage && hosted && (
-                  <AppLink href={`/apps/detail/${row.slug}`}>Add one</AppLink>
-                )}
+                {canManage && hosted && <AppLink href={settingsHref}>Add one</AppLink>}
               </>
             )}
           </p>
@@ -288,7 +290,7 @@ export function AppDetailsPanel({
                 </ul>
               )}
               {canManage && (
-                <AppLink className="tw:text-sm" href={`/apps/detail/${row.slug}#deployments`}>
+                <AppLink className="tw:text-sm" href={deploymentsHref}>
                   All deployments and changes
                 </AppLink>
               )}
@@ -303,7 +305,7 @@ export function AppDetailsPanel({
             )}
             {(!openHref || (canManage && hosted)) && (
               <Button asChild variant="secondary">
-                <AppLink href={`/apps/detail/${row.slug}`}>
+                <AppLink href={settingsHref}>
                   {canManage && hosted ? 'Open settings page' : 'Open app page'}
                 </AppLink>
               </Button>

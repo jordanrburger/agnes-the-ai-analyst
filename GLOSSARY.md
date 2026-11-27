@@ -1051,6 +1051,14 @@ _Avoid_: Can open, viewer access, read access
 A conversation a person starts from the Ask bar of an App opened inside Agnes, kept with their account and private to them. It also appears among their chats, marked as asked in that App.
 _Avoid_: Ask chat, app chat history, delete (for archiving)
 
+**App settings panel** (an App):
+The panel that opens beside an App shown inside Agnes, titled Settings for the owner, a Collaborator or an Admin and Details for everyone else. It is grouped by task (About, Access, Data, Agents, Operations, Variables & secrets, Runtime, Alerts) and the address names the open group. Not the App's own page, which stays for drafts, linked Apps and Apps in the trash.
+_Avoid_: Settings page, settings tab, config screen
+
+**Operations** (an App):
+The full-width view of an App's Deployments, logs, Jobs and usage, opened from the App settings panel in place of the running App, with tabs and Back to the App. Only the owner, a Collaborator or an Admin sees it.
+_Avoid_: Admin view, ops page, console
+
 ## Brain
 
 The one place, behind the `knowledge` switch, where people see what Agnes knows about the business: definitions, Company Decisions and organizational Memory Items, grouped into Topics.

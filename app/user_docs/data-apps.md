@@ -371,7 +371,19 @@ When your admin has turned it on, opening a hosted app anywhere in {{ brand }}
 the {{ brand }} page on its first tab, and **Open in a new tab** in the **...**
 menu opens it at its own address. Inside {{ brand }} the app keeps the left menu beside it, so you can move on to other
 pages without losing your place. The bar on top has a back arrow to the app's
-page, and its **...** menu has **Open in a new tab** and **App settings**. If the
+page, and its **...** menu has **Open in a new tab** and **Settings** (**Details**
+if you only view the app); for an app you manage it also has Deploy, Share, Copy
+link, Stop and Move to trash. Settings opens in a panel beside the app, grouped
+as About, Access, Data, Agents, Operations, Variables & secrets, Runtime and
+Alerts, and the address keeps the open section. Details shows About and the
+app's Code; the other groups are for people who manage the app, as on the
+app's own page. Operations opens deployments,
+logs, jobs and usage full width in place of the app, with **Back** to the app;
+**Code** opens the full-screen editor, or names the repository for an app whose
+code lives outside {{ brand }}. Leaving a section, the panel or the page with
+unsaved changes asks first. An app that was never deployed has **Deploy** on the
+bar, and an app in the trash has **Restore from trash** there; its settings open
+on the app's own page. If the
 app declares tabs for agents (see below), they are not shown as a strip: the app
 brings its own navigation. A link ending in `?tab=<id>` opens the app on that tab's
 page, and a tab the app does not declare opens the app's start page. An

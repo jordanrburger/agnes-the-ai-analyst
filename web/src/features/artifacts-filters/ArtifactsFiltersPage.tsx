@@ -108,6 +108,7 @@ import {
   PAGE,
   SPACE,
   appDetailsHref,
+  appSettingsInAgnesHref,
   appOpenHref,
   appInPlace,
   appLabelsOn,
@@ -1226,7 +1227,8 @@ export function ArtifactsFiltersPage({
   }, [search.sel])
   const detailsHref = (row: ArtifactRowData, hash?: string) =>
     row.app
-      ? `${appDetailsHref(row.app)}?return=${encodeURIComponent(searchHref({ ...search, sel: undefined }))}${hash ? `#${hash}` : ''}`
+      ? (appSettingsInAgnesHref(row.app, appsInAgnes, hash) ??
+        `${appDetailsHref(row.app)}?return=${encodeURIComponent(searchHref({ ...search, sel: undefined }))}${hash ? `#${hash}` : ''}`)
       : `/artifacts/${encodeURIComponent(row.id)}?return=${encodeURIComponent(
           searchHref({ ...search, sel: undefined }),
         )}${hash ? `#${hash}` : ''}`
