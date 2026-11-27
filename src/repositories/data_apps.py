@@ -463,6 +463,11 @@ class DataAppsRepository:
 
         raise RequiresPostgresBackend("data_app.files_cache_ttl_s")
 
+    def set_stop_paused_after_s(self, slug: str, value: int | None) -> bool:
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("data_app.stop_paused_after_s")
+
     def set_data_package_ids(self, slug: str, ids: builtins.list[str]) -> bool:
         """``data_package_ids`` is a Postgres-only column (A3 ratchet —
         Alembic revision 0123, no DuckDB ladder step). Present on this side

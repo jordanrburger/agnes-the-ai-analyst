@@ -1254,7 +1254,11 @@ sleep (from 1 minute to 48 hours, chosen from a list on the app's Settings tab),
 set the longest time an owner may choose and keep pause mode for admins
 (**Longest idle time an owner can set** and **Owners can choose pause mode** in
 the server settings); choices you cannot make are marked in the list, and an
-admin can set them for you. An app that already has such a setting keeps it. Plain
+admin can set them for you. An app that already has such a setting keeps it. A
+paused app keeps its memory only for a while: after **Free its memory after**
+(4 hours unless your admin changed it) it is removed, and its next visit starts it
+again, as a recreated app does. You can choose a shorter time for your app; only
+an admin can keep a paused app's memory longer than the instance allows. Plain
 environment variables and the app's size become part of the container, so they
 apply on the app's next deploy; {{ brand }} tells you when a redeploy is
 needed.

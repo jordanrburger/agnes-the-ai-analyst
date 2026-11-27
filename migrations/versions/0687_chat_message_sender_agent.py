@@ -1,7 +1,7 @@
 """chat_messages.sender_agent_id and sender_session_id for Agent Messages
 
-Revision ID: 0685_chat_message_sender
-Revises: 0684_drop_agent_messaging
+Revision ID: 0687_chat_message_sender
+Revises: 0686_drop_agent_messaging
 Create Date: 2026-11-27
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0685_chat_message_sender"
-down_revision: str | Sequence[str] | None = "0684_drop_agent_messaging"
+revision: str = "0687_chat_message_sender"
+down_revision: str | Sequence[str] | None = "0686_drop_agent_messaging"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

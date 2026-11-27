@@ -507,6 +507,25 @@ def test_files_cache_ttl_s_default_and_set(repo, backend):
         assert exc.value.feature == "data_app.files_cache_ttl_s"
 
 
+def test_stop_paused_after_s_default_and_set(repo, backend):
+    from src.repository_errors import RequiresPostgresBackend
+
+    repo.create(slug="paused", name="Paused", owner_user_id="u1")
+
+    if backend == "pg":
+        assert repo.get_by_slug("paused")["stop_paused_after_s"] is None
+        assert repo.set_stop_paused_after_s("paused", 3600) is True
+        assert repo.get_by_slug("paused")["stop_paused_after_s"] == 3600
+        assert repo.set_stop_paused_after_s("paused", None) is True
+        assert repo.get_by_slug("paused")["stop_paused_after_s"] is None
+        assert repo.set_stop_paused_after_s("nope", 3600) is False
+    else:
+        assert "stop_paused_after_s" not in repo.get_by_slug("paused")
+        with pytest.raises(RequiresPostgresBackend) as exc:
+            repo.set_stop_paused_after_s("paused", 3600)
+        assert exc.value.feature == "data_app.stop_paused_after_s"
+
+
 def test_data_package_ids_default_and_set(repo, backend):
     """`data_package_ids` is a Postgres-only column (A3: revision 0123, no
     DuckDB ladder step). Both backends READ as `[]` by default through the

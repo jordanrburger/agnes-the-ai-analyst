@@ -3922,6 +3922,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         "trash_retention_days": (0, 3650),
         "max_apps_per_user": (1, 1000),
         "max_idle_timeout_s": (60, 172800),
+        "stop_paused_after_s": (0, 172800),
     }
     allowed_top = {"object_store", "alerts", *bounds, *_DATA_APPS_FILE_LIMIT_KEYS}
     unknown = sorted(k for k in patch if k not in allowed_top)
@@ -3933,7 +3934,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
                 "data_apps.deploy_wait_seconds, data_apps.query_cache_seconds, data_apps.credential_refresh_days, "
                 "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep, "
                 "data_apps.trash_retention_days, data_apps.max_apps_per_user, data_apps.max_idle_timeout_s, "
-                "data_apps.host_memory_reserve_bytes and data_apps.alerts.* are. "
+                "data_apps.stop_paused_after_s, data_apps.host_memory_reserve_bytes and data_apps.alerts.* are. "
                 "The rest of data_apps is set in instance.yaml or by the deployment."
             ),
         )
@@ -5481,6 +5482,7 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "data_apps.alerts.* (owner alert cooldown and test cap), "
         "data_apps.max_apps_per_user (apps one person may own), "
         "data_apps.max_idle_timeout_s (the longest idle timeout an owner may choose), "
+        "data_apps.stop_paused_after_s (how long a paused app keeps its memory), "
         "data_apps.host_memory_reserve_bytes (shared container admission reserve) "
         "and data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
@@ -5557,6 +5559,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("trash_retention_days",),
         ("max_apps_per_user",),
         ("max_idle_timeout_s",),
+        ("stop_paused_after_s",),
         ("alerts", "cooldown_minutes"),
         ("alerts", "tests_per_hour"),
         ("deploy_wait_seconds",),
@@ -7480,6 +7483,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Longest idle timeout an app owner may choose, in seconds (60-172800; 7200 is two hours). "
                 "An admin can still set a longer one on any app, and an app already above a lowered limit keeps "
                 "its setting. Read on every change, so a save applies without a restart."
+            ),
+        },
+        "stop_paused_after_s": {
+            "kind": "int",
+            "default": 14400,
+            "hint": (
+                "Seconds a paused app keeps its memory before its container is removed to free it (0-172800; "
+                "14400 is four hours, 0 keeps paused apps paused). Its next visit starts it again, as in "
+                "recreate mode. An owner may set a shorter time on an app, an admin any time. Read by every "
+                "idle sweep, so a save applies without a restart."
             ),
         },
     },
