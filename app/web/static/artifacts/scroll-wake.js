@@ -63,16 +63,14 @@
     }
   }
 
-  var REVEAL_MS = [SETTLE_MS, 750];
-  var soonTimers = [];
-  function soon() {
-    soonTimers.forEach(function (timer) { window.clearTimeout(timer); });
-    soonTimers = REVEAL_MS.map(function (delay) { return window.setTimeout(nudge, delay); });
-  }
-  window.addEventListener("resize", soon);
+  var resizeTimer = null;
+  window.addEventListener("resize", function () {
+    if (resizeTimer !== null) { window.clearTimeout(resizeTimer); }
+    resizeTimer = window.setTimeout(function () { resizeTimer = null; nudge(); }, SETTLE_MS);
+  });
   window.addEventListener("message", function (event) {
     var data = event.data;
-    if (event.source === window.parent && data && typeof data === "object" && data.type === "pub-config") { soon(); }
+    if (event.source === window.parent && data && typeof data === "object" && data.type === "pub-shown") { nudge(); }
   });
 
   if (document.readyState === "complete") { nudge(); }
