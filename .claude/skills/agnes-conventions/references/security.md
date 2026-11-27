@@ -12,7 +12,8 @@ terms, everything crossing one of the boundaries above is adversarial.
 
 Sections 14-16 state the default for new code. An existing documented contract
 that differs (a byte-exact raw export, a challenge-bound form on the artifact
-reader host, an offline logout) stays as it is; a PR that adds a new exception
+reader host, an offline logout, an upstream MCP error passed through with
+caller-specific redaction) stays as it is; a PR that adds a new exception
 names it and why.
 
 ## 1. SQL identifiers — always escape, never bare-quote (F1)

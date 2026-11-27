@@ -176,7 +176,7 @@ code is not precedent
 | New app-state table or repository | `src/repositories/<name>_pg.py` registered `PG`-only + an Alembic revision + `src/db_pg.py` model | a DuckDB repository module, a `src/db.py` `_vN_to_v(N+1)` step |
 | A Postgres-only feature on the DuckDB backend | raise `RequiresPostgresBackend` (a typed `501`) | an unhandled `500` |
 | Gate an endpoint | a gate dependency from `app/auth/access.py` — `require_admin`, `require_admin_all_surface`, `require_resource_access(...)`, `require_collection_access(...)` — or an existing entity-authorizing dependency such as `require_session_principal` (`app/api/agent_sessions.py`) | a hand-written role or group check |
-| Apply an account, credential or access policy (password rules, account state at sign-in, credential surface, admin reach, owner-only operations, name validators) | the one shared policy function, called from every entry point (REST, web form, CLI, MCP, bulk and single route); `is_unrestricted_admin` / `admin_reach` with the user dict, never the id (`app/auth/access.py`, `app/auth/elevation.py`), for an admin bypass on a read path, and the resource's owner-aware helper for another person's private item | an inline `len(password) < N`, a hand-copied account-state check, `is_user_admin` as an admin bypass on a read path, a bulk route without the single route's validator |
+| Apply an account, credential or access policy (password rules, account state at sign-in, credential surface, admin reach, owner-only operations, name validators) | the one shared policy function, called from every entry point (REST, web form, CLI, MCP, bulk and single route); `is_unrestricted_admin` / `admin_reach` with the user dict (`app/auth/access.py`, `app/auth/elevation.py`) for an admin bypass on a read path whose contract depends on the credential surface (`docs/RBAC.md` names the identity-only paths), and the resource's owner-aware helper for another person's private item | an inline `len(password) < N`, a hand-copied account-state check, `is_user_admin` as an admin bypass on a read path, a bulk route without the single route's validator |
 | Audit a surface | declare its posture in `src/audit_posture.py`; extra rows through `log_safe` (`src/audit_helpers.py`) with an action in `src/audit_events.py` `CATALOG` | `audit_repo().log()` outside the repository layer, an uncataloged action string |
 | Put an identifier into SQL | `quote_ident` (`src/sql_ident.py`) | an f-string `f'"{name}"'` |
 | Render markdown to HTML in the browser | `window.AgnesMarkdown.render` (`app/web/static/js/components/markdown_safe.js`) | `marked.parse` into `innerHTML`, a second sanitizer |
@@ -421,7 +421,9 @@ untrusted text reaches each sink only as the security playbook's section for
 that sink allows; a browser request that creates a session checks CSRF even
 when the visitor is signed out. Full text:
 [`security.md`](.claude/skills/agnes-conventions/references/security.md)
-sections 10 and 14-16.
+sections 10 and 14-16. An existing documented contract that the security
+playbook keeps (an upstream MCP error passed through with caller-specific
+redaction, a raw export, the artifact reader's own forms) is not a violation.
 
 **Flag:**
 
@@ -441,4 +443,5 @@ sections 10 and 14-16.
 - an admin bypass on a read path through `is_user_admin` instead of
   `is_unrestricted_admin` / `admin_reach` with the user dict (and the
   owner-aware helper for another person's private item), or `admin_reach`
-  called with the user id, which cannot see the credential surface.
+  called with the user id where the read's contract depends on the credential
+  surface (`docs/RBAC.md` names the identity-only paths).

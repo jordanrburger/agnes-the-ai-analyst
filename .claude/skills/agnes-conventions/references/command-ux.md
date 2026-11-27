@@ -234,7 +234,8 @@ next correct step, not just echo the server error:
   and the read and preview tools point the admin to them.
 - Tool docstrings are the agent-facing UX: state the default scope, the
   routing behavior, and the sibling tool to use when scope is wrong.
-- A tool that reads a document or other growing text returns bounded parts with
+- A tool that reads a document or other growing text returns, while a positive
+  output budget is set, bounded parts with
   an explicit continuation while another part can be read (and says the result
   is incomplete when the source is cut beyond its read window), each within the
   tool-output cap after serialization

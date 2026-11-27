@@ -44,6 +44,9 @@ def detail(plugin_id: str,
 
 ## Request and response models
 
+Defaults for new routes; an existing documented contract that differs stays,
+and a PR that adds a new exception names it.
+
 - A closed application-owned JSON request body is a pydantic model with
   `extra='forbid'` (a model that keeps unknown keys so its handler can answer
   with a domain-specific refusal, such as `ShareStopRequest`, stays
@@ -54,12 +57,16 @@ def detail(plugin_id: str,
   format validator. A provider's protocol envelope (a webhook delivery) keeps
   its documented shape and its bounded parsing. An upload keeps its declared
   wire format (multipart or a raw body) and is streamed with a size bound.
+  Its type is checked against its bytes (and its extension where it has one);
+  a declared type that passes the check may choose between overlapping text
+  formats.
 - A field is validated once, server-side, at its domain boundary: the single,
   bulk, import and every other transport path that writes it call the same
-  validator with the same limits. An upload's type is decided by its content,
-  never by the client's declared type.
-- An operation that needs a live reference resolves it (404) before any state
-  check (409); a documented idempotent outcome (a replayed receipt, a delete of
+  validator with the same limits. A declared upload type is never trusted
+  without that check.
+- After the route-wide gates (authorization, feature switch, backend), an
+  operation that needs a live reference resolves it (404) before any state
+  check on it (409); a documented idempotent outcome (a replayed receipt, a delete of
   an already-absent row) stays a success. A write and its preview share one
   version check.
 - A write that returns the resource's ordinary representation uses the response

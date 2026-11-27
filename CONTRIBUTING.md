@@ -280,7 +280,8 @@ document read by offset) reports truncation, and while another page exists the
 response carries what the next request needs (`next`, `next_cursor`,
 `next_offset`, or the fields it already has; `total` is only a count), so its
 cap comes with paging, never a refusal, unless the budget cannot hold one page
-(a typed error that names the setting). A result cut where no further page can
+(a typed error that names the setting); a documented uncapped mode (a budget
+set to 0) stays. A result cut where no further page can
 be read (an ad-hoc SQL result, the end of a server's read window) says it is
 incomplete (`truncated`) and, where there is one, how to reach the rest.
 One that materialises server-side data in memory also has a concurrency limit.

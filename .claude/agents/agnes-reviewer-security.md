@@ -44,8 +44,9 @@ Otherwise return `OUT_OF_SCOPE` and stop.
    production code), and report every entry
    point (REST, web form, CLI, MCP, bulk and single route) that does not call
    it; an admin bypass on a read path must use `is_unrestricted_admin` /
-   `admin_reach` with the user dict, never the id (`app/auth/access.py`,
-   `app/auth/elevation.py`).
+   `admin_reach` with the user dict (`app/auth/access.py`,
+   `app/auth/elevation.py`) when the read's contract depends on the credential
+   surface; `docs/RBAC.md` names the identity-only paths.
 5. A main-origin browser request (form or JSON) that creates a session (sign-in, reset,
    setup, email-link confirmation) passes `web_csrf_ok`, signed-out included, and an
    email-link GET never signs in; OAuth and SSO callbacks rely on their `state`
