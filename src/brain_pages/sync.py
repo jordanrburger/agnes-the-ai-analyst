@@ -10,6 +10,7 @@ from typing import Any
 from src.brain_pages import comments, load
 from src.brain_pages.audience import EVERYONE_KEY, Audience, audience_tag, brains_of, key_tag
 from src.brain_pages.build import PageBuilder
+from src.brain_pages.conflicts import run as run_conflicts
 from src.brain_pages.naming import HOME_SLUG, is_home
 from src.brain_pages.place import Bucket
 from src.brain_pages.restructure import revert_hook
@@ -164,6 +165,7 @@ class Run:
                 extractor=self.extractor,
                 requested_by=threads[0] if len(threads) == 1 else None,
                 fold=not self.unchecked,
+                regroup=self.full,
             )
             self.counts["restructures"] += bucket.place()
             if bucket.asked:
@@ -256,6 +258,7 @@ def _run(
         run.place()
         run.publish()
         result: dict[str, Any] = {key: int(run.counts[key]) for key in COUNTS}
+        result.update(run_conflicts(run.actor))
         result["spend_usd"] = run.spend()
         logger.info("brain pages: sync %s, model spend by purpose %s", result, result["spend_usd"])
         return result

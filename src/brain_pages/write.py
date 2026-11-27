@@ -71,7 +71,7 @@ How to write
 - Many readers are not technical. Describe tables, columns and fields in words ("the monthly MRR table"), and keep a technical name such as finance.mrr_monthly only where the reader needs it to find the data.
 
 Disagreement
-- An item marked "disputed" has "other_views" and is not settled. Write it as "X says …; Y says …". The item's own view has no name: attribute it as "some say". Give each other view the name listed with it, or "others say" when it has none. Never decide who is right and never blend the views into one statement.
+- An item marked "disputed" has "other_views" and is not settled. Write it as "X says …; Y says …". Attribute the item's own view to the name in its "who", or as "some say" when it has none. Give each other view the name listed with it, or "others say" when it has none. Never decide who is right and never blend the views into one statement.
 - An item without "other_views" is settled for this page: write it plainly, never as a disagreement.
 
 In short
@@ -195,6 +195,8 @@ def item_line(item: dict) -> str:
     if views:
         entry["disputed"] = True
         entry["other_views"] = views
+        if clean(item.get("who")):
+            entry["who"] = clean(item.get("who"))[:TITLE_CHARS]
     return json.dumps(entry, ensure_ascii=False)
 
 

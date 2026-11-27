@@ -44,6 +44,11 @@ class DecisionOfferOut(BaseModel):
         description="True when the caller's answer becomes the company answer; otherwise it goes to the people who "
         "decide (decision owners, or curators for a fact).",
     )
+    settles_by_agreement: bool = Field(
+        False,
+        description="True under Brain autopilot when the caller's answer is a vote that settles the item once both "
+        "sides pick the same reading.",
+    )
 
 
 class SentTo(BaseModel):

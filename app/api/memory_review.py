@@ -20,6 +20,11 @@ from app.chat.session_export import chat_transcript_exportable
 from app.instance_config import get_memory_config
 from app.services.admin_queue_notify import refreshes_admin_queue, request_refresh
 from app.services.memory_queue_counts import invalidate_counts
+from src.corporate_memory.autopilot import AUTOPILOT_ACTOR, AUTOPILOT_NAME, autopilot_on
+from src.corporate_memory.autopilot import MAX_SWEEP_LIMIT as AUTOPILOT_MAX_SWEEP_LIMIT
+from src.corporate_memory.autopilot import SWEEP_LIMIT as AUTOPILOT_SWEEP_LIMIT
+from src.corporate_memory.autopilot import rejudge_rejected as autopilot_rejudge
+from src.corporate_memory.autopilot import sweep as autopilot_sweep
 from src.audit_helpers import log_safe
 from src.corporate_memory.check_drafting import gives_answer_away
 from src.corporate_memory.check_scoring import ROLE_PROPOSAL, ROLE_RECHECK, ROLE_REGRESSION
@@ -959,6 +964,33 @@ class MemoryRetargetIn(BaseModel):
     domain_ids: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=50)
 
 
+class MemoryAutopilotRunIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(AUTOPILOT_SWEEP_LIMIT, ge=1, le=AUTOPILOT_MAX_SWEEP_LIMIT)
+    rejected: bool = False
+
+
+class MemoryAutopilotResultOut(BaseModel):
+    proposal_id: str
+    outcome: Literal["approved", "rejected", "held", "skipped", "error"]
+    reason: str
+    item_id: str | None
+    seconds: float
+    trimmed: bool = False
+
+
+class MemoryAutopilotRunOut(BaseModel):
+    open: int
+    remaining: int
+    approved: int
+    rejected: int
+    held: int
+    skipped: int
+    error: int
+    results: list[MemoryAutopilotResultOut]
+
+
 class MemorySourceGapPromotionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1479,12 +1511,16 @@ def _agent_name(agent_id: str | None) -> str | None:
 
 
 def _user_names(user_ids: Collection[str | None]) -> dict[str, str | None]:
-    ids = sorted({str(i) for i in user_ids if i})
+    ids = sorted({str(i) for i in user_ids if i and i != AUTOPILOT_ACTOR})
+    named: dict[str, str | None] = {AUTOPILOT_ACTOR: AUTOPILOT_NAME} if AUTOPILOT_ACTOR in user_ids else {}
     if not ids:
-        return {}
+        return named
     return {
-        user_id: (info.get("name") or "").strip() or info.get("email") or None
-        for user_id, info in users_repo().get_info_by_ids(ids).items()
+        **named,
+        **{
+            user_id: (info.get("name") or "").strip() or info.get("email") or None
+            for user_id, info in users_repo().get_info_by_ids(ids).items()
+        },
     }
 
 
@@ -2706,6 +2742,33 @@ def retarget_memory_proposal(
         result="success",
     )
     return _proposal(created, reviewer, withhold_evidence=reviewer.withholds_proposal_quotes(created))
+
+
+@admin_router.post("/autopilot/runs", response_model=MemoryAutopilotRunOut)
+@refreshes_admin_queue
+def run_memory_autopilot(body: MemoryAutopilotRunIn, _admin: dict = Depends(require_admin)) -> MemoryAutopilotRunOut:
+    """Let Agnes judge open memory proposals now. Admins only; `404` while `brain_autopilot` is off.
+
+    Goes through every open memory proposal, oldest first, and judges up to `limit` of them with one model call
+    each: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,
+    a proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead
+    (a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.
+    With `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.
+    """
+    if not autopilot_on():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    swept = autopilot_rejudge(limit=body.limit) if body.rejected else autopilot_sweep(limit=body.limit)
+    log_safe(
+        user_id=_admin.get("id"),
+        action="memory.autopilot_run",
+        resource="improvement_proposal:*",
+        params={
+            "rejudged": body.rejected,
+            **{key: swept.get(key, 0) for key in ("open", "remaining", "approved", "rejected", "held", "error")},
+        },
+        result="success",
+    )
+    return MemoryAutopilotRunOut(**{key: value for key, value in swept.items() if key != "status"})
 
 
 @admin_router.post("/proposals/{proposal_id}/promotion", response_model=MemoryProposalOut)

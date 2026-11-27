@@ -3459,6 +3459,12 @@ CATALOG: dict[str, AuditEvent] = {
         "A reviewer merged one waiting memory proposal into another: the kept proposal took both evidence sets "
         "and a combined statement, and the other closed as merged.",
     ),
+    "memory.autopilot_run": AuditEvent(
+        "memory.autopilot_run",
+        "mutation",
+        "An admin let Agnes judge open memory proposals now: approved ones were stored by Agnes, rejected ones "
+        "closed with a reason, and conflicts were held for people.",
+    ),
     "memory.proposal_retargeted": AuditEvent(
         "memory.proposal_retargeted",
         "mutation",

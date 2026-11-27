@@ -107,9 +107,9 @@ class Switch:
     runtime_view: str | None = None
 
 
-def _chat_admin_policy_switches() -> tuple["Switch", ...]:
-    from src.chat_admin_policy import CATEGORY_DESCRIPTIONS, POLICIES
+def _chat_admin_policy_switches() -> tuple[Switch, ...]:
     from src.chat_admin_policy import CATEGORIES as CHAT_ADMIN_CATEGORIES
+    from src.chat_admin_policy import CATEGORY_DESCRIPTIONS, POLICIES
 
     return tuple(
         Switch(
@@ -2005,6 +2005,34 @@ SWITCHES: tuple[Switch, ...] = (
             "`fast_path_decisions` and reported in memory loop health. Needs `session_analysis` and "
             "`corporate_memory_v2` on and a Postgres-backed instance. Off: nothing is scored or queued. Read on "
             "every turn."
+        ),
+    ),
+    Switch(
+        name="brain_autopilot",
+        purpose="rollout",
+        issue=8420,
+        introduced="2026-11-26",
+        config_keys=("features", "brain_autopilot"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Brain autopilot: company memory runs on its own, with no person asked before a fact is stored. "
+            "Capture keeps every correction and taught fact (a quote is matched loosely against all user turns or "
+            "falls back to the person's own turn; an empty statement gets one stricter retry). A conversation with "
+            "company signals is proposed at once, without memory domains; no memory checks or rechecks run; one "
+            "model call approves or rejects each create, update or retire proposal, shown as Approved or Rejected "
+            "by Agnes with its reason. A conflict with stored memory goes to the people behind each version and "
+            "the owner of a metric it names, as decision cards and an Agnes comment on the Brain page; an agreed "
+            "metric or glossary term, or widening an item, also stays with people. Conversations get company "
+            "memory as Brain pages (an index, the best-matching page, the brain_page tool) in one company Brain "
+            "Space, and company facts reach everyone whatever their memory domain; group, person and agent scopes "
+            "and the restricted-source guard still apply. Domains stay stored, so turning it off restores the old "
+            "reach. Needs `corporate_memory_v2` on. Off: capture, proposals, checks, review, conflicts and "
+            "delivery work as before. Read on every call."
         ),
     ),
     Switch(

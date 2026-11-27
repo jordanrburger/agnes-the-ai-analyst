@@ -265,7 +265,22 @@ def _withdrawn_long_enough(conn: Connection, proposal_id: str) -> bool:
     return withdrawn is not None and withdrawn <= datetime.now(UTC) - EVIDENCE_WITHDRAWN_GRACE
 
 
+def _autopilot_allows(conn: Connection, proposal: dict[str, Any]) -> bool:
+    from src.corporate_memory.autopilot import autopilot_on, held_for_people
+
+    if not autopilot_on() or _withdrawn_at(conn, proposal["id"]) is not None:
+        return False
+    held = held_for_people(
+        proposal, target_scope=_target_scope(proposal, conn), manifest_unknown=manifest_blocks_auto(proposal)
+    )
+    return held is None
+
+
 def _policy_allows(conn: Connection, proposal: dict[str, Any], actor_id: str | None, decision: str) -> bool:
+    from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
+
+    if actor_id == AUTOPILOT_ACTOR:
+        return _autopilot_allows(conn, proposal)
     if decision == "reject":
         latest = memory_checks_repo().latest_evaluation(proposal["id"], reader=MemoryReader.organisation())
         return actor_id is None and (
@@ -861,8 +876,10 @@ def auto_apply_if_allowed(proposal_id: str) -> dict | None:
 def sweep_verified() -> dict[str, int]:
     from src.corporate_memory.team_pick import pick_team
 
+    from src.corporate_memory.autopilot import autopilot_on
+
     stats = {"considered": 0, "applied": 0}
-    if not may_auto_apply(get_memory_config()):
+    if not may_auto_apply(get_memory_config()) or autopilot_on():
         return stats
     proposals = improvement_proposals_repo()
     reader = MemoryReader.organisation()

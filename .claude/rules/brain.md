@@ -122,6 +122,11 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
 5. **Check.** `check_runner.py` every 10 minutes; `recheck_runner.py` hourly.
 6. **Approve.** `policy_decision` in `policy.py`, `review.py`. The instance's
    `approval_policy` decides; the default `review` waits for a person.
+   With `brain_autopilot` (`src/corporate_memory/autopilot.py`) steps 4 to 6
+   change: a conversation is proposed right after capture, without memory
+   domains; no checks run; `ai_judge.py` approves or rejects each proposal
+   with one model call as `agnes-autopilot`. Conflicts, defined terms and
+   widening an item stay with people (`held_for_people`).
 7. **Store.** Memory Items with a scope (`src/corporate_memory/scope.py`),
    Memory Notes, agent notes, definitions (`src/semantic/`), decisions
    (`src/company_decisions/`). A memory item that names a defined term waits

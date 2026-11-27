@@ -474,6 +474,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "graph_neighbors",
         "graph_search",
         "graph_type_map",
+        "brain_page",
         "knowledge_search",
         "library_list",
         "library_show",

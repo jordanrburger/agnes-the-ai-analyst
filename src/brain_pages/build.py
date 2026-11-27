@@ -11,7 +11,7 @@ from typing import Any
 from src.artifacts.errors import ArtifactError
 from src.brain_pages import load
 from src.brain_pages.assign import has_enough_items
-from src.brain_pages.audience import Audience, item_in_brain, resolve_brain
+from src.brain_pages.audience import Audience, autopilot, item_in_brain, resolve_brain
 from src.brain_pages.audit import IN_SHORT, writer_findings
 from src.brain_pages.check import (
     CheckResult,
@@ -48,6 +48,7 @@ PROSE = "prose"
 FALLBACK = "fallback"
 RETIRED = "retired"
 BASE_TITLE = "base_title"
+DISPUTED = "disputed"
 
 
 def _hash(value: Any) -> str:
@@ -381,6 +382,8 @@ class PageBuilder:
     def _rewrite(self, page: Page) -> None:
         topic = page.topic
         items = [{**i, "conflicts": page.conflicts.get(str(i["id"]), [])} for i in page.items]
+        if autopilot():
+            items = load.with_own_views(items, self.people)
         data = WriteInput(
             topic_id=str(topic["id"]),
             title=str(topic["title"]),
@@ -413,6 +416,7 @@ class PageBuilder:
             "items": {str(i["id"]): int(i.get("current_revision") or 0) for i in page.items},
             "layout": layout,
             IN_SHORT: len(checked.in_short),
+            DISPUTED: sorted(str(i["id"]) for i in items if i.get("conflicts")),
         }
         stored = page.value + (_fallback_mark(self.now) if layout == FALLBACK else "")
         base_title = _plain_title(checked.title) or str(topic["title"])

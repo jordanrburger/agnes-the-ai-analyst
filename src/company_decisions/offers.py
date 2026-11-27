@@ -14,6 +14,7 @@ from src.company_decisions.open_items import (
     OpenItem,
     Reading,
     _short,
+    autopilot,
     collect,
     match,
 )
@@ -41,6 +42,7 @@ STOPPED = "stopped"
 CLOSED = "closed"
 ANSWERED = "answered"
 ASK_EXPIRES = timedelta(days=14)
+PARTY = "party"
 
 
 @dataclass(frozen=True)
@@ -57,7 +59,7 @@ def on() -> bool:
     return (
         bool(switch_value("corporate_memory_v2"))
         and bool(switch_value("company_decisions"))
-        and bool(switch_value(SWITCH))
+        and (bool(switch_value(SWITCH)) or autopilot())
     )
 
 
@@ -114,7 +116,7 @@ def eligible(user: Mapping[str, Any], *, now: datetime | None = None) -> list[Op
 
 
 def _item(user: Mapping[str, Any], key: str) -> OpenItem | None:
-    return next((item for item in collect(user) if item.key == key), None)
+    return next((item for item in collect(user, parties_only=False) if item.key == key), None)
 
 
 def _by_public_id(user: Mapping[str, Any], public_id: str) -> OpenItem | None:
@@ -141,6 +143,8 @@ def _domains_of(item: OpenItem) -> tuple[str, ...]:
 
 def binding(user: Mapping[str, Any], item: OpenItem) -> bool:
     user_id = str(user["id"])
+    if autopilot():
+        return user_id in item.owner_ids or _admin(user_id)
     domains = _domains_of(item)
     if item.kind == NOT_CONFIRMED:
         curated = _curated(user_id)
@@ -170,7 +174,7 @@ def deciders(item: OpenItem) -> list[str]:
 def _live_domain(domain_id: str | None) -> str | None:
     from src.repositories import memory_domains_repo
 
-    if domain_id is None or memory_domains_repo().get(domain_id) is None:
+    if domain_id is None or autopilot() or memory_domains_repo().get(domain_id) is None:
         return None
     return domain_id
 
@@ -203,6 +207,7 @@ def view(row: Mapping[str, Any] | None, user: Mapping[str, Any]) -> dict[str, An
         "reading": row.get("reading"),
         "waits_for_review": bool(item and item.waits_for_review),
         "binding": bool(item is not None and row["outcome"] is None and binding(user, item)),
+        "settles_by_agreement": bool(item is not None and item.sides and autopilot()),
     }
 
 
@@ -231,6 +236,8 @@ def offer_after_turn(
         return waiting
     candidates = eligible(user, now=now)
     found = match(text, candidates, embed=_embedder()) if candidates else None
+    if found is None and candidates and autopilot():
+        found = (candidates[0], PARTY)
     if found is None:
         return None
     item, how = found
@@ -352,7 +359,9 @@ def _person_name(user: Mapping[str, Any]) -> str:
     return str(user.get("name") or user.get("email") or "A colleague")
 
 
-def _decision_row(user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id: str) -> dict[str, Any]:
+def _decision_row(
+    user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id: str, how: str | None = None
+) -> dict[str, Any]:
     from src.repositories.company_decisions_pg import ACTIVE, new_decision_id
 
     now = datetime.now(UTC)
@@ -365,7 +374,7 @@ def _decision_row(user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id
         "id": new_decision_id(),
         "title": item.subject[:200],
         "statement": chosen.statement,
-        "rationale": f"Settled in a conversation by {_person_name(user)}. Not chosen: {others}"[:2000],
+        "rationale": f"{how or f'Settled in a conversation by {_person_name(user)}.'} Not chosen: {others}"[:2000],
         "domain_id": item.domain_id,
         "status": ACTIVE,
         "decided_by_user_id": str(user["id"]),
@@ -379,14 +388,31 @@ def _decision_row(user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id
     }
 
 
-def _record_decision(user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id: str) -> str:
+def _retire(user: Mapping[str, Any], item_ids: list[str], note: str) -> None:
+    from src.corporate_memory.scope import MemoryReader
+    from src.repositories import memory_items_repo
+
+    items = memory_items_repo()
+    with items.transaction() as conn:
+        statuses = items.lock_items(item_ids, conn=conn)
+        for item_id in item_ids:
+            current = items.get(item_id, conn=conn, reader=MemoryReader.organisation()) or {}
+            if statuses.get(item_id) == "active" and current.get("status") == "active":
+                items.retire(item_id, by=str(user["id"]), note=note, conn=conn)
+
+
+def _record_decision(
+    user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id: str, how: str | None = None
+) -> str:
     from src.company_decisions.contradictions import propose_retirements
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import company_decisions_repo, memory_items_repo
 
-    created = company_decisions_repo().insert(_decision_row(user, item, chosen, offer_id))
+    created = company_decisions_repo().insert(_decision_row(user, item, chosen, offer_id, how))
     losing = list(item.item_ids) if item.kind == RULE_VS_DEFINITION and chosen.label == "A" else []
-    if losing:
+    if losing and autopilot():
+        _retire(user, losing, f"Retired by the company decision {created['id']}.")
+    elif losing:
         reader = MemoryReader.organisation()
         rows = [r for r in (memory_items_repo().get(i, reader=reader) for i in losing) if r]
         propose_retirements(created, rows, str(user["id"]))
@@ -402,7 +428,7 @@ def _decide_proposal(user: Mapping[str, Any], item: OpenItem, approve: bool, not
             decision="approve" if approve else "reject",
             actor_id=str(user["id"]),
             note=note or ("Confirmed in a conversation" if approve else "Rejected in a conversation"),
-            curated=_curated(str(user["id"])),
+            curated=None if autopilot() else _curated(str(user["id"])),
             expected_statement=item.expected_statement,
         )
     except ReviewError as exc:
@@ -435,7 +461,9 @@ def _confirm_item(user: Mapping[str, Any], item: OpenItem, right: bool, note: st
     return item_id
 
 
-def _apply(user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id: str, note: str | None) -> str:
+def _apply(
+    user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id: str, note: str | None, how: str | None = None
+) -> str:
     if item.kind == NOT_CONFIRMED:
         right = chosen.label == "yes"
         if item.waits_for_review:
@@ -445,13 +473,74 @@ def _apply(user: Mapping[str, Any], item: OpenItem, chosen: Any, offer_id: str, 
                 _verify(created)
             return str(item.proposal_id)
         return _confirm_item(user, item, right, note)
-    decision_id = _record_decision(user, item, chosen, offer_id)
+    decision_id = _record_decision(user, item, chosen, offer_id, how)
     if item.proposal_id and not (item.kind == RULE_VS_DEFINITION and item.item_ids):
         try:
-            _decide_proposal(user, item, chosen.label == "B", note)
+            decided = _decide_proposal(user, item, chosen.label == "B", note)
         except Exception:
             logger.warning("decision-offer: proposal %s left for review", item.proposal_id, exc_info=True)
+        else:
+            if autopilot() and item.kind == TWO_ANSWERS and chosen.label == "B":
+                kept = str((decided.get("item") or {}).get("id") or "")
+                losers = [i for i in item.item_ids if i != kept]
+                if losers:
+                    _retire(user, losers, f"Retired by the company decision {decision_id}.")
+    if autopilot():
+        _after_settle()
     return decision_id
+
+
+def _after_settle() -> None:
+    from src.brain_pages.sync import request_sync
+
+    request_sync()
+
+
+def _party_answers(item: OpenItem, user_id: str, reading: str) -> dict[str, str]:
+    parties = {p for _, people in item.sides for p in people}
+    latest = {
+        str(row["user_id"]): str(row["reading"])
+        for row in decision_offers_repo().answered_for_item(item.key)
+        if row.get("reading") and str(row["user_id"]) in parties
+    }
+    if user_id in parties:
+        latest[user_id] = reading
+    return latest
+
+
+def agreed_reading(item: OpenItem, answers: Mapping[str, str]) -> str | None:
+    picked = set(answers.values())
+    if not item.sides or len(picked) != 1:
+        return None
+    reading = next(iter(picked))
+    for label, people in item.sides:
+        if people and not people & answers.keys():
+            return None
+        if not people and reading != label:
+            return None
+    return reading
+
+
+def _agreement_text(answers: Mapping[str, str]) -> str:
+    from src.repositories import users_repo
+
+    users = users_repo()
+    names = [str((users.get_by_id(u) or {}).get("name") or "a colleague") for u in sorted(answers)]
+    return f"Both sides agreed in conversations with Agnes: {', '.join(names)}."
+
+
+def _settle_by_agreement(
+    row: Mapping[str, Any], user: Mapping[str, Any], item: OpenItem, chosen: Any, note: str | None
+) -> dict[str, Any] | None:
+    answers = _party_answers(item, str(user["id"]), chosen.label)
+    if agreed_reading(item, answers) != chosen.label:
+        return None
+    offer_id = str(row["id"])
+    result = _apply(user, item, chosen, offer_id, note, how=_agreement_text(answers))
+    settled = _settle(offer_id, str(user["id"]), SETTLED, reading=chosen.label, result_ref=result)
+    _close_open_request(user, item, result)
+    _close_ask(row, user, f"{chosen.statement} That is now the company answer.", f"/decisions/{result}")
+    return view(settled, user) or {}
 
 
 def _tell(user_id: str, payload: dict[str, Any]) -> None:
@@ -750,6 +839,10 @@ def _answer(row: Mapping[str, Any], *, user: Mapping[str, Any], reading: str, no
         settled = _settle(offer_id, user_id, ANSWERED, reading=reading)
         _close_ask(row, user, f"They said: {chosen.statement}. Agnes passed it to the people who check this knowledge.")
         return view(settled, user) or {}
+    if autopilot():
+        agreed = _settle_by_agreement(row, user, item, chosen, note)
+        if agreed is not None:
+            return agreed
     request_id = _answer_request(user, item, chosen, note)
     settled = _settle(offer_id, user_id, ANSWERED, reading=reading, result_ref=request_id)
     _close_ask(

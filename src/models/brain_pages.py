@@ -100,6 +100,23 @@ class BrainCommentLink(Base):
     )
 
 
+class BrainConflictComment(Base):
+    __tablename__ = "brain_conflict_comments"
+
+    proposal_id: Mapped[str] = mapped_column(String, primary_key=True)
+    thread_id: Mapped[str] = mapped_column(String, nullable=False)
+    artifact_id: Mapped[str] = mapped_column(String, nullable=False)
+    item_id: Mapped[str] = mapped_column(String, nullable=False)
+    state: Mapped[str] = mapped_column(String, server_default="open", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_NOW, nullable=False)
+    replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("state in ('open','replied')", name="ck_brain_conflict_comments_state"),
+        Index("ix_brain_conflict_comments_state", "state"),
+    )
+
+
 class BrainPageState(Base):
     __tablename__ = "brain_page_state"
 

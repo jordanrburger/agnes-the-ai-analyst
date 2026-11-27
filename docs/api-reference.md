@@ -12585,12 +12585,23 @@ access token.
   whose scope or domains would give the item a different audience than the
   page's stay on the Review page. Empty for anyone who may decide none and for a Brain Space; `404` for an artifact the
   caller may not read or that Agnes Brain did not publish. Decide them with `PATCH /api/memory/proposals/{proposal_id}`.
+- /api/brain-pages/read
+  One Brain page for an agent or person to read whole: `?ref=` is a page id or
+  title (an exact title, or a part that matches one title only) and the answer
+  is `{page: {id, title, url, in_short, text}, pages: []}`, with the page as
+  Markdown in `text`. An empty `ref`, or one that matches nothing, answers
+  `{page: null, pages: [{id, title, url, in_short}]}`: every page the caller may
+  read. Only Brain pages the caller may read are found. A page read inside a web
+  chat conversation is recorded as that conversation's use of the memory items
+  on it. `404` unless `brain_pages` and `brain_autopilot` are both on. CLI:
+  `agnes memory page [REF]`; MCP: `brain_page`.
 
 ### `/api/memory` — Corporate memory (knowledge base)
 
 - /api/memory-domain-suggestions
 - /api/memory-domain-suggestions/mine
 - /api/memory/admin/detection-runs
+- /api/memory/autopilot/runs
 - /api/memory/bundle
   The token-budgeted bundle of memory items that reach the caller, selected
   from memory items — see `docs/corporate-memory-v2.md` → *Delivery (M3)*;
@@ -13309,6 +13320,23 @@ names the semantic one, and queues its memory checks. The new proposal is
 admin-only. Errors: `404 proposal_not_found`, `422 unsupported_target_kind`
 for a memory proposal, `409 proposal_not_open` for a decided one and
 `422 empty_statement`. Audited as `memory.proposal_retargeted`.
+
+`POST /api/memory/autopilot/runs` lets Agnes judge the open memory proposals
+now, for an admin only, while `brain_autopilot` is on (`404 not_found`
+otherwise). Body: `{"limit"?}` (default 20, at most 200). It goes through every
+open memory proposal, oldest first, and judges up to `limit` of them with one
+model call each: an approved one is stored with `decided_by`
+`agnes-autopilot` (shown as Agnes), a rejected one closes as `rejected` with the
+reason in `decision_note`. A conflict, a proposal naming an agreed metric or
+glossary term, or one that widens an item is held for people instead (a
+conflict also gets its decision request). With `"rejected": true` it instead
+reopens up to `limit` proposals Agnes rejected and judges them again. The answer counts `approved`,
+`rejected`, `held`, `skipped` and `error`, gives `open` and `remaining` (open
+proposals this run did not reach) and one row per proposal in `results`
+(`proposal_id`, `outcome`, `reason`, `item_id`, `seconds`, and `trimmed` when
+Agnes stored a statement shortened to the person's own words). CLI:
+`agnes admin memory autopilot run`, which repeats the call until nothing is
+left. Audited as `memory.autopilot_run`.
 
 `PUT /api/memory/proposals/{proposal_id}/statement` rewrites the statement of a
 waiting memory proposal and checks it again. Body: `{"statement",

@@ -403,6 +403,7 @@ def _argument(name, world, conn):
         "thread_ids": ["t-secret"],
         "keys": [("chat", "t-secret")],
         "owner_user_id": "analyst1",
+        "decided_by": "agnes-autopilot",
         "agent_id": world.agent["id"],
         "content_hash": "h-secret",
         "since": SINCE,
