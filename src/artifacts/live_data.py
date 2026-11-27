@@ -1961,9 +1961,10 @@ class LiveDataService:
         if query.certified is None:
             return False
         state = certified_entries.current(query)
-        return (
-            state.lapse is None and not state.has_inputs and not certified_entries.servable(row.get("evidence"), state)
-        )
+        if state.lapse is not None or state.has_inputs:
+            return False
+        evidence = row.get("evidence")
+        return not certified_entries.servable(evidence, state) or certified_entries.dates_moved(evidence, state)
 
     @staticmethod
     def _resolve_entry(query: Any, clock: datetime) -> Any:

@@ -706,7 +706,7 @@ def test_a_certified_entry_stores_relative_dates_as_written_and_moves_with_the_u
     moved = live.snapshot(pub, "big")
     assert moved["rows"] == [] and moved["verification"]["reason"] == "dates_moved"
 
-    monkeypatch.setattr(live, "_interval", lambda artifact: 0)
+    assert live.next_allowed_at(pub) is None
     second = _dated_sql("2025-12-01", "2026-12-01", "2026-12-02")
     runner.results[second] = FakeResult(columns=["total"], rows=[[2]])
     live.refresh_shared(pub, actor_user_id="u1")
