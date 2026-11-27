@@ -104,12 +104,11 @@ export function AppAbout({
         {startable ? (
           <Note
             tone="neutral"
-            actions={[
-              { label: starting ? 'Starting…' : 'Start', onClick: () => !starting && onStart?.() },
-            ]}
+            actions={starting ? undefined : [{ label: 'Start', onClick: () => onStart?.() }]}
           >
-            Nobody can open it until it is started again. Start brings back the version that was
-            live.
+            {starting
+              ? 'Starting…'
+              : 'Nobody can open it until it is started again. Start brings back the version that was live.'}
           </Note>
         ) : (
           check.tone === 'warn' && (
