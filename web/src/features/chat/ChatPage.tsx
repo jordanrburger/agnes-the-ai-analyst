@@ -1640,7 +1640,12 @@ export const ChatPage = ({
       sendHeld={contentLoading && !proposeEdits}
       queued={
         proposeEdits && designerQueue !== null
-          ? { text: designerQueue.text, label: DESIGNER_QUEUED, onCancel: unqueue }
+          ? {
+              text: designerQueue.text,
+              label: DESIGNER_QUEUED,
+              artifacts: designerQueue.taken.artifacts.length,
+              onCancel: unqueue,
+            }
           : null
       }
       waitingOn={waitingOn(session.state)}

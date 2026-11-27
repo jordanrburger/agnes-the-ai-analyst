@@ -73,7 +73,7 @@ export interface ComposerProps {
   onDialogChange: (action: UploadAction | null) => void
   sendWhileAnswering?: boolean
   sendHeld?: boolean
-  queued?: { text: string; label: string; onCancel: () => void } | null
+  queued?: { text: string; label: string; artifacts?: number; onCancel: () => void } | null
   wide?: boolean
 }
 
@@ -155,7 +155,8 @@ export const Composer = ({
     textareaRef,
     selfAgentId,
   )
-  const overCap = overCapLabel(attachments.artifacts.length) !== ''
+  const queuedArtifacts = queued?.artifacts ?? 0
+  const overCap = overCapLabel(attachments.artifacts.length, queuedArtifacts) !== ''
   const hasContext =
     context.selection !== null ||
     context.run !== null ||
@@ -270,7 +271,12 @@ export const Composer = ({
                     {`About: ${codeAsk.label}`}
                   </ModeChip>
                 )}
-                {attachments.count > 0 && <ComposerAttachmentStrip attachments={attachments} />}
+                {attachments.count > 0 && (
+                  <ComposerAttachmentStrip
+                    attachments={attachments}
+                    queuedArtifacts={queuedArtifacts}
+                  />
+                )}
               </div>
             ) : undefined
           }

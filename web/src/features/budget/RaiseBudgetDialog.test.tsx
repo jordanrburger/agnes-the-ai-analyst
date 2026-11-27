@@ -82,12 +82,13 @@ describe('raising a step budget on an active version with disclosures', () => {
       return reply({})
     })
     const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+    const onClose = vi.fn()
     render(
       <QueryClientProvider client={queryClient}>
         <RaiseBudgetDialog
           api={createApiClient('csrf', 'http://localhost')}
           open
-          onClose={() => {}}
+          onClose={onClose}
           stop={null}
           agentId={null}
           step={{ ...STEP, activates: true, newerDraft: false }}
@@ -96,13 +97,12 @@ describe('raising a step budget on an active version with disclosures', () => {
     )
     fireEvent.change(screen.getByLabelText('New budget (USD)'), { target: { value: '3' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save version 6 and activate' }))
-    await waitFor(() => expect(bodies['/api/workflows/wf-1/versions']).toBeDefined())
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
     return bodies
   }
 
   it('submits the reusable acknowledgements with the activation', async () => {
     const bodies = await run(['a1'])
-    await waitFor(() => expect(bodies['/api/workflows/wf-1/activation']).toBeDefined())
     expect(bodies['/api/workflows/wf-1/activation']).toMatchObject({
       version: 6,
       acknowledged: ['a1'],
@@ -112,7 +112,7 @@ describe('raising a step budget on an active version with disclosures', () => {
 
   it('saves without activating when an acknowledgement is new', async () => {
     const bodies = await run([])
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(bodies['/api/workflows/wf-1/versions']).toBeDefined()
     expect(bodies['/api/workflows/wf-1/activation']).toBeUndefined()
   })
 })
