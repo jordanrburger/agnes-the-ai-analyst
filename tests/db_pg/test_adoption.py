@@ -312,6 +312,75 @@ def test_adoption_top_users(seeded_app_both):
         assert "user_id" in x and "username" in x and "last_active" in x
 
 
+def test_adoption_top_users_returns_everyone_past_100(seeded_app_both):
+    from src.repositories import usage_repo, users_repo
+
+    repo = usage_repo()
+    people = 105
+    for i in range(people):
+        users_repo().create(id=f"p{i}", email=f"p{i}@test.com", name=f"P {i}")
+        repo.upsert_summary(
+            _summary(
+                session_file=f"p{i}/s.jsonl",
+                username=f"p{i}",
+                user_id=f"p{i}",
+                active_seconds=10 * (i + 1),
+                user_messages=i + 1,
+                input_tokens=1000 + i,
+                output_tokens=7,
+            ),
+            processor_version=1,
+        )
+    client, admin = seeded_app_both["client"], _h(seeded_app_both["admin_token"])
+
+    r = client.get("/api/admin/adoption/top-users?window=30d&limit=5000", headers=admin)
+    assert r.status_code == 200, r.text
+    rows = r.json()["rows"]
+    assert [x["user_id"] for x in rows] == [f"p{i}" for i in reversed(range(people))]
+    for row in rows[100:]:
+        kpis = client.get(f"/api/admin/adoption/users/{row['user_id']}/kpis?window=30d", headers=admin).json()
+        assert (row["tokens"], row["prompts"]) == (kpis["tokens"], kpis["prompts"])
+    assert client.get("/api/admin/adoption/top-users?window=30d", headers=admin).json()["rows"] == rows[:10]
+    assert client.get("/api/admin/adoption/top-users?limit=5001", headers=admin).status_code == 422
+
+
+def test_adoption_top_users_folds_username_only_sessions_into_the_person(seeded_app_both):
+    from src.repositories import usage_repo
+
+    repo = usage_repo()
+    repo.upsert_summary(
+        _summary(
+            session_file="analyst/linked.jsonl",
+            username="analyst",
+            user_id="analyst1",
+            active_seconds=1800,
+            user_messages=4,
+            input_tokens=1000,
+            output_tokens=100,
+        ),
+        processor_version=1,
+    )
+    repo.upsert_summary(
+        _summary(
+            session_file="analyst/legacy.jsonl",
+            username="analyst",
+            active_seconds=1800,
+            user_messages=3,
+            input_tokens=200,
+            output_tokens=20,
+        ),
+        processor_version=1,
+    )
+    client, admin = seeded_app_both["client"], _h(seeded_app_both["admin_token"])
+
+    rows = client.get("/api/admin/adoption/top-users?window=7d", headers=admin).json()["rows"]
+    kpis = client.get("/api/admin/adoption/users/analyst1/kpis?window=7d", headers=admin).json()
+    assert [(r["user_id"], r["username"]) for r in rows] == [("analyst1", "analyst")]
+    assert (rows[0]["tokens"], rows[0]["prompts"], rows[0]["active_hours"]) == (1320, 7, 1.0)
+    assert (rows[0]["tokens"], rows[0]["prompts"]) == (kpis["tokens"], kpis["prompts"])
+    assert rows[0]["cost_usd"] == kpis["cost_usd"]
+
+
 def test_adoption_top_users_enriched_from_users_table(seeded_app_both):
     """Rows carry the real users-table identity (name/email/registered) so
     the UI renders the same person as /admin/users. Resolution is by
@@ -381,6 +450,12 @@ def test_adoption_marks_people_without_a_telemetry_token(seeded_app_both, monkey
     )
     assert marks() == ({"analyst": False, "ghost": None}, False)
     access_token_repo().revoke("tel1")
+    assert marks() == ({"analyst": True, "ghost": None}, True)
+    past = datetime.now(timezone.utc) - timedelta(days=1)
+    access_token_repo().create(
+        id="tel2", user_id="analyst1", name="old", token_hash="h2", prefix="p2", scopes="telemetry", expires_at=past
+    )
+    access_token_repo().create(id="gen1", user_id="analyst1", name="cli", token_hash="h3", prefix="p3")
     assert marks() == ({"analyst": True, "ghost": None}, True)
 
 

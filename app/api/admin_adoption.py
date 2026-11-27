@@ -229,6 +229,28 @@ def _connector_by_day(calls: list[dict], user_id: str | None = None) -> dict[dat
 _ALL_ROWS = 2**62
 
 
+def _fold_username_only(rows: list[dict]) -> tuple[list[dict], dict[str, tuple[int, int]]]:
+    people = {r["user_id"]: r for r in rows if r.get("user_id")}
+    out = list(people.values())
+    legacy: dict[str, tuple[int, int]] = {}
+    for r in rows:
+        owner_id = None if r.get("user_id") else r.get("resolved_user_id")
+        if not owner_id:
+            if not r.get("user_id"):
+                out.append(r)
+            continue
+        legacy[owner_id] = (r["tokens"], r["prompts"])
+        owner = people.get(owner_id)
+        if owner is None:
+            people[owner_id] = {**r, "user_id": owner_id}
+            out.append(people[owner_id])
+            continue
+        for key in ("active_seconds", "sessions", "prompts", "tokens"):
+            owner[key] += r[key]
+        owner["last_active"] = max(filter(None, (owner["last_active"], r["last_active"])), default=None)
+    return out, legacy
+
+
 def _attribute_connector_calls(rows: list[dict], by_user: dict[str, int]) -> set[str]:
     consumed: set[str] = set()
     for r in sorted(rows, key=lambda row: row.get("user_id") is None):
@@ -481,7 +503,7 @@ def adoption_series(_user: dict = Depends(require_admin)):
 def adoption_top_users(
     window: str = Query("7d"),
     q: str | None = None,
-    limit: int = Query(10, ge=1, le=100),
+    limit: int = Query(10, ge=1, le=5000),
     _user: dict = Depends(require_admin),
 ):
     """Most active users in the window, ranked by active time.
@@ -499,7 +521,7 @@ def adoption_top_users(
     cutoff = _cutoff(window)
     connector_rows = _connector_calls(cutoff)
     by_user = _connector_by_user(connector_rows)
-    rows = _enrich_with_users(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS))
+    rows, legacy = _fold_username_only(_enrich_with_users(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS)))
     consumed = _attribute_connector_calls(rows, by_user)
     for extra in _connector_only_users(by_user, consumed, _connector_last_seen(connector_rows)):
         rows.append(
@@ -533,8 +555,9 @@ def adoption_top_users(
         r["active_hours"] = _hours(r["active_seconds"])
         r["upload_only"] = None if marks is None else marks.get(r.get("resolved_user_id") or "")
         if usage is not None and r.get("user_id"):
-            r["tokens"] = usage[r["user_id"]]["total"]
-            r["prompts"] = usage[r["user_id"]]["prompts"]
+            legacy_tokens, legacy_prompts = legacy.get(r["user_id"], (0, 0))
+            r["tokens"] = usage[r["user_id"]]["total"] + legacy_tokens
+            r["prompts"] = usage[r["user_id"]]["prompts"] + legacy_prompts
             r["cost_usd"] = usage_stats.summed_cost([usage[r["user_id"]]])
         else:
             r["cost_usd"] = None

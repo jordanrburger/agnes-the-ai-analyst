@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from collections.abc import Sequence
 from typing import Any
 
 import sqlalchemy as sa
@@ -74,6 +75,17 @@ class AccessTokenPgRepository:
         sql += " ORDER BY created_at DESC"
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql), {"uid": user_id}).mappings().all()
+        return [dict(r) for r in rows]
+
+    def list_for_users(self, user_ids: Sequence[str], include_revoked: bool = True) -> list[dict[str, Any]]:
+        if not user_ids:
+            return []
+        sql = "SELECT * FROM personal_access_tokens WHERE user_id = ANY(CAST(:uids AS text[]))"
+        if not include_revoked:
+            sql += " AND revoked_at IS NULL"
+        sql += " ORDER BY created_at DESC"
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), {"uids": list(user_ids)}).mappings().all()
         return [dict(r) for r in rows]
 
     def list_all(self) -> list[dict[str, Any]]:

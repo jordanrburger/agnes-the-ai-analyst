@@ -190462,7 +190462,7 @@
             "required": false,
             "schema": {
               "default": 10,
-              "maximum": 100,
+              "maximum": 5000,
               "minimum": 1,
               "title": "Limit",
               "type": "integer"

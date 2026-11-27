@@ -2,6 +2,7 @@
 
 import threading
 from datetime import UTC, datetime
+from collections.abc import Sequence
 from typing import Any
 
 import duckdb
@@ -54,6 +55,19 @@ class AccessTokenRepository:
             sql += " AND revoked_at IS NULL"
         sql += " ORDER BY created_at DESC"
         rows = self.conn.execute(sql, [user_id]).fetchall()
+        if not rows:
+            return []
+        columns = [desc[0] for desc in self.conn.description]
+        return [dict(zip(columns, r)) for r in rows]
+
+    def list_for_users(self, user_ids: Sequence[str], include_revoked: bool = True) -> list[dict[str, Any]]:
+        if not user_ids:
+            return []
+        sql = "SELECT * FROM personal_access_tokens WHERE list_contains(?, user_id)"
+        if not include_revoked:
+            sql += " AND revoked_at IS NULL"
+        sql += " ORDER BY created_at DESC"
+        rows = self.conn.execute(sql, [list(user_ids)]).fetchall()
         if not rows:
             return []
         columns = [desc[0] for desc in self.conn.description]
