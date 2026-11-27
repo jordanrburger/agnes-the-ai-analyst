@@ -185,17 +185,6 @@ def test_a_failed_render_records_no_materialisation(world, monkeypatch):
     assert attempt["rules_fingerprint"] is None and attempt["overlay_fingerprint"] is None
 
 
-def test_the_engine_tarball_carries_the_same_overlay(world):
-    from app.api.kai import _session_memory_members
-
-    proposal, check, evaluation = _evaluating_update(world)
-    _attempt("s-engine", proposal, check, evaluation, "candidate")
-    members = _session_memory_members(_session("s-engine"), None, None)
-    assert all(name.startswith(".claude/rules/") for name in members)
-    text = b"\n".join(members.values()).decode()
-    assert "BENCH-NEW" in text and "BENCH-OLD" not in text
-
-
 def test_a_check_session_records_no_usage(world):
     from app.chat.memory_rules import record_session_memory_delivery
     from src.repositories import memory_item_usage_repo

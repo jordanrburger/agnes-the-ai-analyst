@@ -97,7 +97,6 @@ def manager(tmp_path: Path, monkeypatch) -> ChatManager:
     repo = ChatRepository(conn)
     provider = MagicMock()
     provider.spawn = AsyncMock()
-    provider.provides_own_credentials = False
     import app.chat.manager as manager_mod
 
     monkeypatch.setattr(manager_mod, "write_audit", lambda **kw: None)

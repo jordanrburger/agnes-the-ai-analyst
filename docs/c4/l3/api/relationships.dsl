@@ -260,7 +260,6 @@ apiBroker -> gwAgentExchanges "Refuses every write from a run that prepares an a
 apiBroker -> apiAppFactory "Replays agnes API and MCP calls in-process under a minted session token" "ASGI"
 apiBroker -> apiDataApps "Data-app control-plane replay" "in-process"
 apiBroker -> apiKnowledgeRepositoryGit "Sandbox repository route: the owner's clone and push, with the writer lease held for the run" "in-process"
-apiBroker -> apiMcp "Relays the kai engine's MCP requests" "HTTP"
 apiBroker -> apiLlmObservability "One record per model call; scrubs relayed sandbox OTLP" "in-process"
 apiBroker -> anthropic "Forwards the prompt with the chat key, the main AI key when chat follows the main provider, or a federated token" "HTTPS"
 apiBroker -> vertex "Forwards the prompt with a Google access token" "HTTPS"

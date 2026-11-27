@@ -982,8 +982,8 @@ def _context_skill(agent_row: dict, *, advertise_memory_write: bool = True) -> s
     attempt a call it knows is disabled — and telling an `off` agent about a
     tool it cannot use would just invite a wasted/failed call.
     ``advertise_memory_write=False`` is for sandboxes that have no channel
-    to the endpoint at all (the embedded kai-agent engine: no ``agnes-api``
-    broker scope and no ``$AGNES_SERVER``/``$AGNES_SESSION_ID`` env), where
+    to the endpoint at all (no ``agnes-api`` broker scope and no
+    ``$AGNES_SERVER``/``$AGNES_SESSION_ID`` env), where
     the curl recipe below would only ever fail.
 
     Includes a concrete curl invocation against `$AGNES_SERVER` +

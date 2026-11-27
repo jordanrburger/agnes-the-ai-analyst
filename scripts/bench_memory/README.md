@@ -4,6 +4,8 @@ The offline harness from `docs/superpowers/specs/2026-10-08-memory-benchmarks-de
 measures Agnes personal memory (Memory Notes) against the baselines every published memory number has to sit next to.
 Everything runs on one laptop: no tunnel, no hosted sandbox, no shared instance, nothing published.
 
+The end-to-end stack that answered through the Kai chat engine (`stack.sh`) was removed together with that engine. The corpora, scoring, reports and review tooling remain; running the arms end to end needs a stack that answers through the docker chat provider, which this directory does not provide.
+
 ## Arms
 
 | Arm | What the answerer is given |
@@ -79,8 +81,6 @@ Measured from a clean shell on 2026-10-10 (fresh worktree, `env -i`, M-series Ma
 | first run on a machine (pays for the A0/A1/A2 baselines) | 14.7 min | $8.85 ($6.44 instance-side, $2.41 harness-side) |
 | every later run (baselines from the cache) | 11.5 min | $7.08 ($6.13 instance-side, $0.95 harness-side) |
 
-`stack.sh up` adds about 5 minutes when the sandbox image and pnpm store are cached.
-
 ## B2: automatic capture
 
 B2 measures the notes Agnes saves on its own, from what a person typed in web chat, when nobody asks it to remember
@@ -147,7 +147,6 @@ The report adds a section for issue #4846 AC-4, which B2 must meet. The checks n
 It also prints each notebook arm's ingest cost per correct answer.
 
 ```bash
-scripts/bench_memory/stack.sh reset
 .venv/bin/python -m scripts.bench_memory all --tier regression-locomo --arms a1,b1i,b2,b2e2e
 ```
 
@@ -229,105 +228,6 @@ Run this on an earlier run's verdicts (a `dev` run is enough) before asking for 
 Put the table in the budget request. If J accepts several wrong answers that Strict rejects, read the Strict column
 as the headline's check, not J alone.
 
-## What the stack is
-
-`scripts/bench_memory/stack.sh up` starts the following:
-- **Agnes:** this checkout on `127.0.0.1:8765`, with real authentication (no `LOCAL_DEV_MODE`). App state lives in
-  the container `agnes-bench-pg` (`127.0.0.1:5435`), and the admin is created through `/auth/bootstrap`.
-- **The kai-agent engine:** `keboola/ui` at a pinned commit, as the container `agnes-bench-engine` on
-  `127.0.0.1:3000`.
-- **The sandbox gateway:** this repo's `services/apps_runner`, as the container `agnes-bench-gateway` on
-  `127.0.0.1:8600`. Chat sandboxes are local containers of `kai-sandbox:bench`, built from
-  `keboola/kai-sandbox-image` at a pinned commit.
-
-Sandboxes and the engine reach Agnes at `host.docker.internal`. Paused sandboxes are reaped after 60 s
-(`KAI_SANDBOX_PAUSED_MAX_AGE_S`), because one-shot chats never resume.
-
-The instance's settings are in `instance.yaml`:
-- `chat_user_memory` on;
-- the kai-agent provider;
-- broker MCP on;
-- `chat.agent_memory_writes_per_hour: 1000`, because the default of 20 rate-limits a replay;
-- `chat.rate_messages_per_hour: 1000` and `chat.daily_anthropic_spend_usd: 0` (no per-person cap; `--max-usd` caps
-  the run), because B2 sends one person's 211 turns in about two hours, and the defaults (100 messages an hour,
-  $20 a day) would stop it partway.
-
-The engine runs with `RATE_LIMIT_ENABLED=false`. Its burst limit (3 messages per person every 30 seconds) stopped
-B2's first session partway on the first paid dev run (2026-10-27), because B2 sends a session's turns back to back.
-
-The first ingest provisions a pool of bench users through the real API. Each user is created by the admin,
-redeems a reset link, logs in, and mints a PAT. Its default agent is set to `memory_write_mode=auto`. Each user
-then works through items one at a time, clearing its notebook between items.
-
-## Prerequisites
-
-- Docker Desktop, with at least 6 GB for its VM.
-- `git`, `jq`, `openssl`, `curl` and `uv`.
-- A `keboola/ui` checkout, and read access to `keboola/kai-sandbox-image`.
-- A file containing `ANTHROPIC_API_KEY=...`; your Agnes `.env` will do. The key is copied only into the gitignored
-  `.bench-runs/instance/`. The harness's own calls go through `connectors/llm`, whose existing fallback reads the same
-  variable. No new configuration is introduced.
-- Free ports 8765, 5435, 3000 and 8600 on 127.0.0.1. A second stack from another checkout sets `BENCH_PREFIX` (default
-  `agnes-bench`, the container-name prefix) and `BENCH_AGNES_PORT`, `BENCH_PG_PORT`, `BENCH_ENGINE_PORT` and
-  `BENCH_GATEWAY_PORT` on every `stack.sh` call, and then runs next to the first. Its files live under
-  `.bench-runs/<prefix>/` (`instance/`, `ui-engine/`) and its pnpm store in the `<prefix>-pnpm-store` volume, so `reset`
-  and `down` of one stack never touch the other; pass `--instance-dir .bench-runs/<prefix>/instance` to the harness. The
-  default prefix keeps `.bench-runs/instance/` and `.bench-runs/ui-engine/`.
-
-## Run it
-
-From your main Agnes checkout (keep the Mac awake while it runs, e.g. `caffeinate -i` in another terminal):
-
-```bash
-git fetch origin main
-git worktree add --detach ../agnes-memory-bench origin/main
-cd ../agnes-memory-bench
-uv sync --frozen --extra dev --extra server
-VIRTUAL_ENV=$PWD/.venv uv pip install nltk
-scripts/bench_memory/stack.sh up --key-from ~/code/agnes-the-ai-analyst/.env --ui-repo ~/Keboola/ui --engine-model claude-opus-4-6
-.venv/bin/python -m scripts.bench_memory all --tier dev
-```
-
-Notes:
-- `--engine-model` is required. It becomes the kai engine's `LLM_MODEL_NAME`, the model of every chat turn: the
-  `b1`/`b1i` relays, the end-to-end answers and the CBB's answers and memory checks. `up` records it in
-  `.bench-runs/instance/engine.model`, and titles and suggestions run on `claude-haiku-5-5`. The report names the
-  models the relay and end-to-end sessions actually used, read back from their `llm_calls` rows when it is written
-  (the provider-reported model; the broker flushes those rows every 30 seconds). Memory-check sessions are not read
-  back. Runs before 2026-10-12 left it unset,
-  so the engine used its own default, `claude-opus-4-6`.
-- Every phase resumes: `download`, `ingest`, `answer`, `judge`, `diagnose` and `report` each skip work already on
-  disk.
-- A provider refusal stops the run: a workspace usage limit, an exhausted credit balance or budget, or an
-  authentication or permission refusal, from the harness's own calls or from the instance broker. The harness keeps
-  what is on disk, writes the report, prints the resume command and exits with code 4.
-- `judge` and `all` check for `nltk` before anything else and exit with the install command when it is missing.
-- An arm with an errored answer or judge verdict reports `incomplete (k of n errored)`, never an accuracy.
-- `--tier regression` runs the milestone tier instead; its time and cost are below.
-- `--arms a1,b1` runs a subset.
-- `--pool-size` sets how many notebooks are ingested in parallel (default 2).
-- Datasets download into gitignored `.bench-data/` and are checked against pinned SHA-256s. LoCoMo is CC BY-NC 4.0;
-  publishing numbers on it needs the legal check tracked in #3840.
-
-## Time and cost
-
-Measured on 2026-10-08 on an M-series MacBook running the `regression` tier (pool of 2 notebooks), with other Docker
-workloads on the same machine. Instance-side figures are the per-user `llm_calls` ledger deltas the report prints.
-
-| Phase | Volume | Time per unit | Cost |
-|---|---|---|---|
-| `b1` ingest | 19 LoCoMo + 44 LongMemEval relayed sessions | mean 19 s (LoCoMo) / 61 s (LongMemEval), p90 131 s | $10.83 ($0.14–0.19 per turn) |
-| `b1i` ingest | the same 63 sessions | mean 65 s, p90 175 s | $11.65 (about $0.18 per turn) |
-| `b1e2e` | 25 LoCoMo + 26 LongMemEval questions (63 attempts with retries) | — | $7.45 (about $0.12 per attempt) |
-| answers, judges, diagnosis | 229 questions × 6 arms | 8 parallel calls | about $30 (measured on the clean-shell run), of which `a1` on LoCoMo is about $12.40 |
-| **Whole tier** | | **about 1.5–2 h of wall time** | **about $60** |
-
-`stack.sh up` takes about 5 minutes once `kai-sandbox:bench` and the pnpm store are cached; the first time on a
-machine it builds the sandbox image, about 15–20 minutes. Keep the machine awake for the whole run: a run that spans
-sleep stalls, and relays that time out during it fail their item. A rerun of `all` re-ingests failed items and keeps
-the rest. Under heavy load from other containers, sandboxes miss their liveness ping; each relay is retried twice
-with backoff, and a reaper removes sandboxes the engine leaves running past the relay timeout.
-
 ## Company-brain benchmark (CBB)
 
 The third dataset in this harness, from `docs/superpowers/specs/2026-10-08-company-brain-benchmark-design.md`
@@ -336,7 +236,6 @@ The third dataset in this harness, from `docs/superpowers/specs/2026-10-08-compa
 an answer they should not. It runs on the same stack as LoCoMo and LongMemEval.
 
 ```bash
-scripts/bench_memory/stack.sh reset
 .venv/bin/python -m scripts.bench_memory cbb --tier regression --policy scripted-oracle --max-usd 40
 ```
 
@@ -404,19 +303,10 @@ Review policies (`--policy`):
 | `approve-all` | `approval_policy: review`, checks off | approves every proposal that is not a `retire` or `resolve_conflict`, unedited |
 | `auto` | `approval_policy: auto`, `min_distinct_users: 1`, the product's default `check_runs_per_arm` (3), a $20 check budget unless `--check-budget-usd` sets another | decides nothing; runs the memory-check job the way the scheduler would, until no proposal is left drafted or evaluating, two ticks make no progress, or `--check-timeout-s` passes |
 
-The answers' model is the engine's: `stack.sh up --engine-model` sets and records it, and the runner refuses to start
-without a recorded model or when `--answer-model` names another. After each batch of answers, once the broker's
-30-second ledger flush has passed, every answer stores the provider-reported models its session's `llm_calls` rows
-name (title calls aside; the pin or a dated snapshot of it passes), and a turn on any other model stops the run. A
-run directory whose answers predate this is refused. `--baselines-from` reuses only
-answers recorded on the same model. The runs measured below predate this and answered on the engine's default,
-`claude-opus-4-6`.
 
 Every run needs a fresh instance: after setting the policy, the runner refuses an instance that already holds memory
 items or proposals, leaving that policy in place.
-`stack.sh reset` drops the app-state database and the instance directory's state, restarts Agnes and bootstraps a new
-admin, keeping the engine, the gateway and the sandbox image. Every step resumes: rerunning the same command picks up
-at the epoch it stopped in. `--report-only` rewrites the report from the run directory.
+Every step resumes: rerunning the same command picks up at the epoch it stopped in. `--report-only` rewrites the report from the run directory.
 
 Time and cost, measured on 2026-10-11 and 2026-10-12 on an M-series MacBook, `regression` tier (30 conversations,
 58 questions):
@@ -429,19 +319,3 @@ Time and cost, measured on 2026-10-11 and 2026-10-12 on an M-series MacBook, `re
 
 An answer costs about $0.15–0.30, and memory checks about $0.60 per proposal at one run per arm; the product default of three runs per arm costs about three times that, about $40 on the regression tier, which exceeds the $20 check budget: pass `--check-budget-usd 45` so the checks are not stopped by the budget partway. About 4 minutes of every run are provisioning, which signs in 25 people one by
 one, and `auto` adds two to three minutes of memory checks per proposal.
-
-## Tear down
-
-```bash
-scripts/bench_memory/stack.sh down
-cd .. && git -C ~/Keboola/ui worktree remove --force "$PWD/agnes-memory-bench/.bench-runs/ui-engine" && git -C ~/code/agnes-the-ai-analyst worktree remove --force agnes-memory-bench
-```
-
-`down` removes the containers, the network, the sandbox state volume and `.bench-runs/instance/` (the secrets and the
-bench-user pool). It keeps the `kai-sandbox:bench` image and the `agnes-bench-pnpm-store` volume so the next `up` is
-fast. Remove them to reclaim about 3 GB:
-
-```bash
-docker image rm kai-sandbox:bench
-docker volume rm agnes-bench-pnpm-store
-```

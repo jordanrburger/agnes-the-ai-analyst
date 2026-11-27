@@ -288,7 +288,7 @@ change stick" has one place to check. Four owner shapes:
 | `SERVER_URL` / `AGNES_BASE_URL` / `DOMAIN` | bootstrap-env | `.env` (self-contained infra) or the module's `domain`/TLS variables + re-apply | env only (no `instance.yaml` path) — **unchanged, out of scope for D1** |
 | `tls_mode` / Caddy TLS | bootstrap-env | the module's `tls_mode` variable + re-apply | Terraform-driven compose overlay selection — **unchanged, out of scope for D1** |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, `KEBOOLA_STORAGE_TOKEN`, `JWT_SECRET_KEY`, `SESSION_SECRET`, `POSTGRES_PASSWORD` | secret-manager | Secret Manager version + re-apply (or hand-edit `.env` for self-contained infra) | env only — **unchanged, out of scope for D1** |
-| `chat.provider` (`AGNES_CHAT_PROVIDER`) | bootstrap-env | `.env` or the module's per-VM `chat_provider` field + re-apply; `/admin/server-config` also writes `instance.yaml`, but env still wins | env > `instance.yaml` > default — **deliberately excluded from D1**: it pins deployment-provisioned backing (the kai-agent sidecar / apps-runner), not a pure presentation choice |
+| `chat.provider` (`AGNES_CHAT_PROVIDER`) | bootstrap-env | `.env` or the module's per-VM `chat_provider` field + re-apply; `/admin/server-config` also writes `instance.yaml`, but env still wins | env > `instance.yaml` > default — **deliberately excluded from D1**: it pins deployment-provisioned backing (the apps-runner sidecar), not a pure presentation choice |
 | Per-connection settings for derived sources (Snowflake / BigQuery / Databricks rows) | bootstrap-env / `instance.yaml` (mixed, no single connection model yet) | `/admin/server-config` writes `instance.yaml`; some credentials are env-only | see `docs/DATA_SOURCES.md` — **unchanged, see D2** |
 | `access.super_admins`, `access.super_admin_enabled` | nobody but the operator: no environment variable and no API writes them, by design | edit `instance.yaml` on disk (`/data/state/instance.yaml` on a fleet VM); read on every call, so no restart. See [Super admin mode](#super-admin-mode-accesssuper_admins-and-accesssuper_admin_enabled) | `instance.yaml` only; the mode applies only with the switch on, at least one email listed and the Postgres backend |
 
@@ -518,7 +518,7 @@ arrays and each app process ranks them in memory, up to
 | Embeddings endpoint (OpenAI shape: `POST {model, input: [str]}` answers `data[].embedding`) | `search.embeddings.url` | empty |
 | Embedding model, for example `BAAI/bge-m3` | `search.embeddings.model` | empty |
 | Optional label of the model's weights; change it when new weights are served under the same name | `search.embeddings.model_revision` | empty |
-| Vector length of an endpoint (the built-in model always has 384); changing it, the model, the endpoint address or the revision re-indexes every artifact | `search.embeddings.dimensions` | `1024` |
+| Vector length of an endpoint (the built-in model has 384 for `bge-small` and 1024 for `bge-m3`); changing it, the model or the revision re-indexes every artifact; changing only the endpoint address, or moving between an endpoint and the built-in model that has the same model name, vector length and revision, keeps the stored vectors | `search.embeddings.dimensions` | `1024` |
 | Wait for a query's embedding, milliseconds | `search.embeddings.timeout_ms` | `300` |
 | Sections per embeddings request while indexing | `search.embeddings.batch` | `32` |
 | Rerank endpoint (vLLM/Jina shape: `POST {model, query, documents: [str]}` answers `results: [{index, relevance_score}]`); empty skips re-ranking | `search.reranker.url` | empty |
@@ -1608,16 +1608,11 @@ Three URL variables with distinct jobs:
   exposed as `agnes_server_url()` in `app/chat/manager.py`): the URL the
   cloud-chat sandbox (`AGNES_SERVER` for the agnes CLI) and the seeded analyst
   workspace use to reach the server. Falls back to loopback for local dev. The
-  order depends on `chat.provider`, because the two sandbox topologies want
-  opposite answers:
-  - **`docker`** — **`AGNES_INTERNAL_URL`**, then **`SERVER_URL`**. The
+  order is **`AGNES_INTERNAL_URL`**, then **`SERVER_URL`**. The
     sandbox is a container on this host whose only network (under the default
     `chat.docker_egress_mode: none`) is an `internal` bridge with no route off
     the host and no external DNS, so the container-reachable address wins and
     a domain instance does not have to give up its public origin to fix chat.
-  - **anything else** (the embedded `kai-agent` engine) — **`SERVER_URL`**,
-    then **`AGNES_INTERNAL_URL`**. That sandbox is a remote microVM egressing
-    from the public internet; a compose service name does not resolve there.
 
 > **Plain-HTTP deployments** (`tls_mode=none`, no TLS proxy): an `http://`
 > non-localhost URL cannot serve as an MCP OAuth issuer (RFC 8414 requires

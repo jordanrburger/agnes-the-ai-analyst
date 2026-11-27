@@ -2344,6 +2344,11 @@ def _run_artifact_read_aloud_render(payload: dict) -> dict:
     return {"skipped": "read_aloud_removed"}
 
 
+def _run_chat_upload_pdf_convert(payload: dict) -> dict:
+    logger.info("chat-upload-pdf-convert job skipped: chat upload PDF conversion is removed")
+    return {"skipped": "pdf_conversion_removed"}
+
+
 def _run_sharepoint_facts_extraction(payload: dict) -> dict:
     """``sharepoint-facts-extraction`` — run ONE fact-extraction pass over a
     SharePoint connection's ALREADY-INDEXED corpus, without running a crawl
@@ -2476,12 +2481,6 @@ def _run_session_facets(payload: dict) -> dict:
     from app.worker.kinds_session_facets import run_session_facets
 
     return run_session_facets(payload)
-
-
-def _run_chat_upload_pdf_convert(payload: dict) -> dict:
-    from app.worker.kinds_chat_pdf_convert import run_chat_upload_pdf_convert
-
-    return run_chat_upload_pdf_convert(payload)
 
 
 def _run_brain_fast_path(payload: dict) -> dict | Deferred:
@@ -4234,7 +4233,7 @@ def register_all_kinds() -> None:
             handler=_run_chat_upload_pdf_convert,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
-            retry_in_seconds=60,
+            retry_in_seconds=None,
         )
     )
     register_kind(

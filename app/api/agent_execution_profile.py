@@ -2,7 +2,7 @@
 
 §E of ``docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md``.
 The owner narrows how one agent's runs execute — sandbox template, extra
-egress hosts (kai engine only), max turns, per-tool timeout, per-run USD
+egress hosts, max turns, per-tool timeout, per-run USD
 budget — inside the operator's ``agents.execution`` bounds
 (``app/agent_execution_policy.py``).
 
@@ -75,7 +75,7 @@ class ExecutionProfileBody(BaseModel):
     )
     egress_allow: list[str] = Field(
         default_factory=list,
-        description="Extra egress hostnames (kai engine only); each must match agents.execution.allowed_egress_hosts.",
+        description="Extra egress hostnames; each must match agents.execution.allowed_egress_hosts.",
     )
     max_turns: StrictInt | None = Field(default=None, description="Agent-loop turn cap per message.")
     tool_timeout_s: StrictInt | None = Field(default=None, description="Per-tool-call timeout, seconds.")

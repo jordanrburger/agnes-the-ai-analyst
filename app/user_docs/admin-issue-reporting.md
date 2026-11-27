@@ -89,9 +89,11 @@ the reports stay in [Issue reports](/admin/issues); an issues webhook, if you
 set one (`issues.webhook_url`), still gets its short summary of each. The
 report holds only the error's code, the tools, who started the conversations
 and counts, never what was said; people with Transcript access open each
-conversation from its panel. It never goes to the support team while super
-admin mode is on, and one with conversation links skips triage (see
-[Setting up triage](#setting-up-triage)).
+conversation from its panel. Whether it goes to the support team is
+**Send failure reports to support** under
+[Integrations › Advanced › Support](/admin/server-config/integrations#setting-support-session-analysis-reports):
+choose **Send them** only if the support team may read your conversations. One
+with conversation links skips triage (see [Setting up triage](#setting-up-triage)).
 
 ## Issue Connectors
 

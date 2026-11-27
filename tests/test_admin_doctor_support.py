@@ -50,7 +50,6 @@ class TestSupportDoctorShape:
             "disk",
             "process",
             "support_mirror",
-            "kai_sandboxes",
             "secrets",
         ):
             assert key in report, f"section {key!r} missing: {sorted(report)}"
@@ -519,64 +518,3 @@ class TestSupportMirrorSection:
         assert report["support_mirror"]["status"] == "warning"
         assert report["support_mirror"]["status"] != "ok"
 
-
-class TestKaiSandboxesSection:
-    def _readyz(self, *, running, paused, max_total, api_key=True, stopped=None):
-        import httpx
-
-        return httpx.Response(
-            200,
-            json={
-                "ready": True,
-                "checks": {"api_key": api_key, "image": True, "network": True},
-                "sandboxes": {
-                    "running": running,
-                    "paused": paused,
-                    "max_total": max_total,
-                    **({} if stopped is None else {"stopped": stopped}),
-                },
-            },
-            request=httpx.Request("GET", "http://apps-runner:8600/e2b/readyz"),
-        )
-
-    def _section(self, seeded_app, response=None, error=None):
-        with patch("httpx.get", return_value=response, side_effect=error) as get:
-            section = _run(seeded_app["client"], seeded_app["admin_token"])["kai_sandboxes"]
-        return section, get
-
-    def test_without_a_gateway_key_nothing_is_probed(self, seeded_app, monkeypatch):
-        monkeypatch.delenv("KAI_SANDBOX_GATEWAY_KEY", raising=False)
-        section, get = self._section(seeded_app)
-        assert section["status"] == "info"
-        get.assert_not_called()
-
-    def test_counts_below_the_cap_are_ok(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", "e2b_" + "a" * 40)
-        section, get = self._section(seeded_app, self._readyz(running=2, paused=5, max_total=20))
-        assert section == {"status": "ok", "running": 2, "paused": 5, "stopped": 0, "max_total": 20}
-        assert get.call_args.args[0].endswith("/e2b/readyz")
-
-    def test_a_host_at_its_cap_is_a_warning(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", "e2b_" + "a" * 40)
-        section, _ = self._section(seeded_app, self._readyz(running=3, paused=17, max_total=20))
-        assert section["status"] == "warning"
-        assert (section["running"], section["paused"], section["max_total"]) == (3, 17, 20)
-
-    def test_stopped_sandboxes_count_towards_the_cap(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", "e2b_" + "a" * 40)
-        section, _ = self._section(seeded_app, self._readyz(running=2, paused=3, stopped=15, max_total=20))
-        assert section["status"] == "warning"
-        assert section["stopped"] == 15
-
-    def test_a_disabled_cap_is_never_a_warning(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", "e2b_" + "a" * 40)
-        section, _ = self._section(seeded_app, self._readyz(running=40, paused=90, max_total=0))
-        assert section["status"] == "ok"
-
-    def test_an_unreachable_sidecar_is_informational_not_an_error(self, seeded_app, monkeypatch):
-        import httpx
-
-        monkeypatch.setenv("KAI_SANDBOX_GATEWAY_KEY", "e2b_" + "a" * 40)
-        section, _ = self._section(seeded_app, error=httpx.ConnectError("no route"))
-        assert section["status"] == "info"
-        assert "not reachable" in section["detail"]

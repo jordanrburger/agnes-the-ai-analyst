@@ -803,7 +803,6 @@ Docker Compose service.
 | `apps_runner` | `apps` | Always-on sidecar | Hosted data-apps runner — the only process holding the Docker socket (`services/apps_runner/`); see *Hosted Data Apps*. |
 | `computers_runner` | `computers` | Always-on sidecar | Drives the host's Incus socket to create, start, hibernate, reset and remove the owner Computers that agent runs execute in, and relays their sessions, files and screen to the app (`services/computers_runner/`); see [`computers.md`](computers.md). |
 | `egress_proxy` | `chat-docker-egress` | Always-on | Allowlisting egress proxy for chat sandboxes (`services/egress_proxy/`); the app refuses to spawn a Docker sandbox without it when `chat.docker_egress_proxy_url` is set. |
-| `kai_engine_stub` | `kai-stub` | Always-on (dev only) | Local stand-in for the chat engine so the chat UI can be exercised without real credentials. |
 | `slack_bot` | in-process | Started by the FastAPI app | Slack chat surface (Socket Mode client, events, interactivity, identity binding) — a library package imported by `app/main.py`, not a separate compose service. |
 | `teams_bot` | in-process | Served by the FastAPI app | Microsoft Teams bot: Bot Framework request-signature verification (`sigverify.py`), the `teams.*` settings (`config.py`) and the vault-held app password (`secrets.py`, set through `/api/admin/teams-secrets`), and the Teams Account Link (`binding.py`: one-time hashed codes and the Postgres-only `teams_identities` / `teams_binding_codes` tables, confirmed through `/api/teams/bind` and the `/teams/bind` page), and the messaging endpoint `/api/teams/messages` (`events.py`: Bot Framework token plus `serviceurl` claim check, ack-then-async; 1:1 chats, plus @mentions in a channel or group chat enabled by a `teams_channel` grant, on a `teams_thread` session mapped in the Postgres-only `teams_threads` table; `sender.py`: client-credentials token, replies only to the Teams connector host). It sends an unlinked person a binding link; a linked person's 1:1 message runs a chat turn on a `teams_dm` session (one active session per person; `new` archives it): `events.py` opens or reuses it and sends the message, and `sink.py` (`TeamsSinkBridge`) posts the answer back to the Teams chat, in chunks, with a typing indicator. On another gateway the message carries a `reply_origin` (`app/chat/reply_origins.py`) so the owner builds the same sink. |
 | `session_pipeline` / `session_processors` | (driven by scheduler / worker) | per job | Shared session-ingestion runner + per-corpus processors (verification, facets, …) behind `POST /api/admin/run-session-processor`. |
@@ -2102,7 +2101,7 @@ sets one.
 `PATCH /{slug}` carries the post-create settings, planned by
 `_plan_runtime_settings` before any write. `idle_timeout_s` and `sleep_mode` are
 read live by the reaper and the wake path; `stop_paused_after_s` (nullable,
-Postgres-only, revision `0681`; null means `data_apps.stop_paused_after_s`,
+Postgres-only, revision `0682`; null means `data_apps.stop_paused_after_s`,
 default 14400) is read live by the reaper's last stage, which removes the
 container of a `pause`-mode app asleep longer than that, measured from the
 row's `updated_at` when it went to sleep, so a paused app does not hold its
@@ -2229,7 +2228,7 @@ stay readable to their caller until retention ends.
 **Requirements.** Postgres app state and the apps-runner sidecar (compose
 profile `apps`) with Docker socket access and Docker's default `bridge`
 network. Without them a render fails with a clear `error` and nothing else is
-affected. Not available for the external (kai) chat engine's sandboxes. Logs
+affected. Logs
 never contain the target URL, grant tokens or page content.
 
 ### Preview service
@@ -2358,7 +2357,7 @@ connection), not sharding within one.
 Each lane slot repeats `claim_next()` (highest `priority` first, then the
 oldest `created_at`; the levels are named in `src/job_priority.py`: 20 for an
 artifact's security check, which a reader is waiting for; 15 when a person or a
-live chat waits now (`artifacts-filtered-run`, `chat-upload-pdf-convert`,
+live chat waits now (`artifacts-filtered-run`,
 `artifacts-import-finalize`, `agent-job-deliveries` woken by a finished
 background run, `workflow-phone-call-result`, `voice-call-post`); 10 when a person
 started a run that may be long (`artifacts-refresh`, `artifacts-import`,

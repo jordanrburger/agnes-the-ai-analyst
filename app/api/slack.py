@@ -107,15 +107,15 @@ async def bind_slack(body: BindBody, request: Request, user: dict = Depends(get_
     repo = request.app.state.chat_repo
     try:
         ok = redeem_verification_code(repo._conn, user_email=user["email"], code=body.code)
-    except SlackIdentityConflictError:
-        raise HTTPException(409, "slack_identity_conflict: this Slack account was just linked to another account")
-    except BindingThrottled:
+    except SlackIdentityConflictError as exc:
+        raise HTTPException(409, "slack_identity_conflict: this Slack account was just linked to another account") from exc
+    except BindingThrottled as exc:
         # Per-caller redeem rate-limit hit — too many failed attempts in the
         # window. 429 (not 500) with a clear, non-leaky message.
         raise HTTPException(
             429,
             "too_many_attempts: too many failed code attempts; wait a few minutes and try again",
-        )
+        ) from exc
     if not ok:
         raise HTTPException(400, "invalid_or_expired_code")
     return BindResult(ok=True)

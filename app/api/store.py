@@ -1315,8 +1315,8 @@ def _safe_zip_extract(zf: zipfile.ZipFile, dest: Path) -> None:
         target = (dest / member_path).resolve()
         try:
             target.relative_to(dest_resolved)
-        except ValueError:
-            raise HTTPException(status_code=422, detail="zip_unsafe_path")
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="zip_unsafe_path") from exc
 
         # Decompression bomb. We sum declared sizes — these are advisory
         # (an attacker can lie) but mismatched values trip Python's own
@@ -1374,8 +1374,8 @@ def _intake_bundle_to_scratch(file: UploadFile, type_: str, scratch: Path) -> in
             Path(tmp.name).unlink(missing_ok=True)
         try:
             text = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            raise HTTPException(status_code=422, detail="skill_file_invalid")
+        except UnicodeDecodeError as exc:
+            raise HTTPException(status_code=422, detail="skill_file_invalid") from exc
         fm = _parse_frontmatter(text)
         if not fm.get("name") or not fm.get("description"):
             # Nicer error than the generic downstream ``zip_missing_skill_md``.
@@ -1389,8 +1389,8 @@ def _intake_bundle_to_scratch(file: UploadFile, type_: str, scratch: Path) -> in
     try:
         with zipfile.ZipFile(tmp.name, "r") as zf:
             _safe_zip_extract(zf, scratch)
-    except zipfile.BadZipFile:
-        raise HTTPException(status_code=422, detail="zip_invalid")
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(status_code=422, detail="zip_invalid") from exc
     finally:
         Path(tmp.name).unlink(missing_ok=True)
     return size
@@ -1566,8 +1566,8 @@ def _validate_and_extract_metadata(type_: str, extracted_root: Path) -> dict:
         pj = _require_plugin_json(extracted_root)
         try:
             data = json.loads(pj.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            raise HTTPException(status_code=422, detail="plugin_json_invalid")
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="plugin_json_invalid") from exc
         if not isinstance(data, dict):
             raise HTTPException(status_code=422, detail="plugin_json_invalid")
         return {"name": data.get("name"), "description": data.get("description")}
@@ -1643,8 +1643,8 @@ def _bake_plugin_tree(
             raise HTTPException(status_code=422, detail="zip_missing_claude_plugin_json")
         try:
             data = json.loads(pj_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            raise HTTPException(status_code=422, detail="plugin_json_invalid")
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="plugin_json_invalid") from exc
         if not isinstance(data, dict):
             raise HTTPException(status_code=422, detail="plugin_json_invalid")
         data["name"] = suffixed
@@ -2437,14 +2437,14 @@ async def get_entity_photo(
         raise HTTPException(status_code=404, detail="photo_not_found")
     try:
         _enforce_visibility(entity, user, conn)
-    except HTTPException:
+    except HTTPException as exc:
         installed_archive = (
             entity.get("visibility_status") == "archived"
             and not isinstance(user, PRINCIPAL_TYPES)
             and user_store_installs_repo().is_installed(user["id"], entity_id)
         )
         if not installed_archive:
-            raise HTTPException(status_code=404, detail="photo_not_found")
+            raise HTTPException(status_code=404, detail="photo_not_found") from exc
     abs_path = _entity_dir(entity_id) / entity["photo_path"]
     if not abs_path.is_file():
         raise HTTPException(status_code=404, detail="photo_not_found")
@@ -2473,8 +2473,8 @@ async def get_entity_doc(
     abs_path = (docs_dir / filename).resolve()
     try:
         abs_path.relative_to(docs_dir)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="invalid_path")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="invalid_path") from exc
     if not abs_path.is_file():
         raise HTTPException(status_code=404, detail="doc_not_found")
     return FileResponse(abs_path, filename=filename)
@@ -3754,8 +3754,8 @@ async def create_entity(
 
     try:
         username = sanitize_username(user["email"])
-    except (KeyError, ValueError):
-        raise HTTPException(status_code=400, detail="invalid_email")
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="invalid_email") from exc
 
     # Category: controlled taxonomy, matched case-insensitively and
     # persisted in canonical casing (listing filters compare exact strings).
@@ -4569,12 +4569,12 @@ async def _update_entity_locked(
                     new_suffix=new_suffix,
                     description=description if description is not None else entity.get("description"),
                 )
-            except Exception:
+            except Exception as exc:
                 logger.exception(
                     "rename_baked_tree failed during metadata-only edit for entity %s",
                     entity_id,
                 )
-                raise HTTPException(status_code=500, detail="rename_failed")
+                raise HTTPException(status_code=500, detail="rename_failed") from exc
         elif new_version_dir is not None:
             # Bundle change — defer live rename. Apply ONLY to the
             # staged version dir; live + frontmatter inside it stay
@@ -4589,7 +4589,7 @@ async def _update_entity_locked(
                     new_suffix=new_suffix,
                     description=description if description is not None else entity.get("description"),
                 )
-            except Exception:
+            except Exception as exc:
                 # Surface the failure rather than silently swallow —
                 # otherwise the version dir would carry stale slug
                 # and a future promotion would copy the wrong contents
@@ -4601,7 +4601,7 @@ async def _update_entity_locked(
                 raise HTTPException(
                     status_code=500,
                     detail="version_rename_failed",
-                )
+                ) from exc
 
     # Metadata-only column updates (name, description, category, photo,
     # video) — never bundle-derived (version / file_size) because the
@@ -5693,7 +5693,7 @@ async def _delete_entity_locked(
                 new_suffix=new_suffix,
                 description=entity.get("description"),
             )
-        except Exception:
+        except Exception as exc:
             # On-disk rename failure leaves the row pointing at a
             # stale slug. Revert the DB row so the system stays
             # consistent (operator can retry archive).
@@ -5717,7 +5717,7 @@ async def _delete_entity_locked(
             raise HTTPException(
                 status_code=500,
                 detail="archive_rename_failed",
-            )
+            ) from exc
     # v46: archived entity is filtered out of the next attribution preload
     # because the lookup query is `WHERE visibility_status='approved'`.
     _audit(
@@ -6399,8 +6399,8 @@ def _extract_import_bundle(file: UploadFile, extract_root: Path) -> list:
     try:
         with zipfile.ZipFile(tmp.name, "r") as zf:
             _safe_zip_extract(zf, extract_root)
-    except zipfile.BadZipFile:
-        raise HTTPException(status_code=422, detail="zip_invalid")
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(status_code=422, detail="zip_invalid") from exc
     finally:
         Path(tmp.name).unlink(missing_ok=True)
 
@@ -6409,8 +6409,8 @@ def _extract_import_bundle(file: UploadFile, extract_root: Path) -> list:
         raise HTTPException(status_code=422, detail="manifest_missing")
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raise HTTPException(status_code=422, detail="manifest_invalid")
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="manifest_invalid") from exc
     if not isinstance(manifest, dict) or manifest.get("format") != BUNDLE_FORMAT_VERSION:
         raise HTTPException(
             status_code=422,

@@ -474,7 +474,7 @@ def cmd_create(args: argparse.Namespace) -> int:
             raise SystemExit(
                 f"{state_path} exists but could not be read ({exc!r:.120}). It may still own "
                 "identities, grants or a group. Refusing to overwrite — inspect it, or move it aside."
-            )
+            ) from exc
         owned = []
         if stale.identities:
             owned.append(f"{len(stale.identities)} identities")

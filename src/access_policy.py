@@ -1316,7 +1316,7 @@ def row_scope_payload(
                 '"your rows" for it'
             )
         payload["note"] = ". ".join(sentences)
-        by_card: dict[str, list[dict]] = {"request": [], "link": [], "none": []}
+        by_card: dict[str, list[dict]] = {"request": [], "link": [], "none": [], "unknown": []}
         for r in restricted:
             card = r.get("card") or ("request" if r.get("request_access_packages") else "unknown")
             by_card.setdefault(card, []).append(r)
@@ -1348,7 +1348,13 @@ def row_scope_payload(
             payload["note"] += (
                 f". No card is shown for {_names(by_card['none'])}: it is not shared with them through any data "
                 "package they can see, so do not call package_access_offer for it; tell them to ask the people who "
-                "manage the data"
+                "manage the data, and do not send them to an admin page"
+            )
+        if by_card["unknown"]:
+            payload["note"] += (
+                f". For {_names(by_card['unknown'])} say only that it is restricted for them and that the people who "
+                "manage the data decide access: do not send them to an admin page, do not say anything about data "
+                "packages or about whether one exists, and do not call package_access_offer"
             )
     return payload
 

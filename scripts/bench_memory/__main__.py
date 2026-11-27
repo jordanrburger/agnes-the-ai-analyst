@@ -197,7 +197,7 @@ def _run_phases(phase, settings, items, arms, ledger, ingest, answer, judge, dia
 
     if phase in ("ingest", "all") and set(arms) & set(NOTEBOOK_ARMS):
         if not settings.admin_token:
-            raise SystemExit("no admin token; run scripts/bench_memory/stack.sh up first")
+            raise SystemExit("no admin token; start the bench stack first")
         ingest(settings, items)
     if phase in ("answer", "all"):
         for arm in arms:

@@ -312,6 +312,10 @@ def run(payload: dict) -> dict:
         rest = None
     if rest is not None:
         result = {**result, "fill_rest_seconds": rest}
+    try:
+        index.sync_search_index(user_id)
+    except Exception:
+        logger.exception("could not sync the search index of %s", user_id)
     return result
 
 
@@ -380,6 +384,15 @@ def run_relabel_sweep(_payload: dict) -> dict:
     )
     for owner_id in owners:
         enqueue(owner_id)
+    room = RELABEL_SWEEP_LIMIT - len(owners)
+    for owner_id in (
+        index.owners_out_of_sync_with_search_index(reader=RepositoryReader.relabel_sweep(), limit=room)
+        if room > 0
+        else []
+    ):
+        if owner_id not in owners:
+            enqueue(owner_id)
+            owners.append(owner_id)
     if _transitioning():
         for owner_id in index.owners_missing_embeddings(
             reader=RepositoryReader.relabel_sweep(), model=embeddings.target_model_key(), limit=RELABEL_SWEEP_LIMIT

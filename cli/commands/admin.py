@@ -32,7 +32,6 @@ from cli.commands.admin_group_source import admin_group_source_app
 from cli.commands.admin_issue import admin_issue_app
 from cli.commands.admin_jira import admin_jira_secret_app
 from cli.commands.admin_jobs import admin_jobs_app
-from cli.commands.admin_kai import admin_kai_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
 from cli.commands.admin_knowledge_repo import admin_knowledge_repo_app
 from cli.commands.admin_marketplace import admin_marketplace_app
@@ -250,12 +249,6 @@ admin_app.add_typer(
     name="jira-secret",
     help="Set the Jira connector's API token and webhook secret.\n\nWrite-only; the values are kept in the server's vault.",
     rich_help_panel=_SECTION_DATA,
-)
-admin_app.add_typer(
-    admin_kai_app,
-    name="kai",
-    help="Configure the Kai agent engine: the E2B key and domain.",
-    rich_help_panel=_SECTION_AI,
 )
 admin_app.add_typer(
     admin_access_requests_app,
@@ -856,7 +849,7 @@ def register_table(
             payload["where_filters"] = _json.loads(wf_text)
         except _json.JSONDecodeError as e:
             typer.echo(f"Error: --where-filters-json is not valid JSON: {e}", err=True)
-            raise typer.Exit(2)
+            raise typer.Exit(2) from e
 
     if dry_run:
         # Hits /precheck — no DB write, but for BQ does a real
@@ -2812,7 +2805,7 @@ def grant_batch(
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
         typer.echo(f"{path} is not valid JSON: {exc}", err=True)
-        raise typer.Exit(2)
+        raise typer.Exit(2) from exc
     items = data.get("items") if isinstance(data, dict) else data
     if not isinstance(items, list) or not items:
         typer.echo("Expected a non-empty list of items, or an object with an 'items' list.", err=True)
@@ -3031,13 +3024,13 @@ def break_glass_grant_super_admin(
     user_id = _break_glass_account(users_repo(), email)
     try:
         added = add_super_admin_member(user_id, "cli_break_glass", "cli:break-glass")
-    except SuperAdminGroupUnavailable:
+    except SuperAdminGroupUnavailable as exc:
         typer.echo(
             f"FATAL: a group that is not the system group holds the name '{SYSTEM_SUPER_ADMIN_GROUP}'. "
             "Rename it, then retry.",
             err=True,
         )
-        raise typer.Exit(2)
+        raise typer.Exit(2) from exc
     if not added:
         typer.echo(f"{email} is already a super admin.")
         return

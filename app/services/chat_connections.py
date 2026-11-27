@@ -85,14 +85,9 @@ def _can_approve_now(user: dict[str, Any]) -> bool:
 
 
 def _chat_closes_admin_gate() -> bool:
-    from app.auth.run_identity import DOCKER_BROKER, KAI_ENGINE, run_shape
-    from src.agent_tool_preflight import current_engine
+    from app.auth.run_identity import DOCKER_BROKER, run_shape
 
-    try:
-        transport = KAI_ENGINE if current_engine() == "kai" else DOCKER_BROKER
-    except Exception:
-        return True
-    return run_shape(None, None, transport).admin_gate_closed
+    return run_shape(None, None, DOCKER_BROKER).admin_gate_closed
 
 
 def as_the_chat(user: dict[str, Any], compute: Callable[[], T]) -> T:

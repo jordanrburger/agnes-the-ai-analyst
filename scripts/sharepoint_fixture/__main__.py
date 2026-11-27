@@ -92,7 +92,7 @@ class Graph:
                     continue
                 if e.code == 404:
                     return None
-                raise RuntimeError(f"{method} {path}: {e.code} {e.read().decode('utf-8', 'replace')[:300]}")
+                raise RuntimeError(f"{method} {path}: {e.code} {e.read().decode('utf-8', 'replace')[:300]}") from e
         raise RuntimeError(f"{method} {path}: throttled")
 
 

@@ -45,7 +45,6 @@ def steering_supported(manager: Any, repo: Any, chat_id: str, sender_email: str)
     if (
         manager is None
         or getattr(manager._config, "harness", "claude-code") != "copilot"
-        or getattr(manager._provider, "provides_own_credentials", False) is True
     ):
         return False
     try:

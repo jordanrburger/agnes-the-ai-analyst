@@ -7,7 +7,6 @@ import type { SessionRow } from './api'
 import type { UploadRow } from './attachments'
 import { requestErrorCopy } from './errorCopy'
 import type { ComposerAttachments } from './useComposerAttachments'
-import { ConversionMark } from './ConversionMark'
 import type { UploadsApi } from './uploadsApi'
 
 const originOf = (row: UploadRow, sessions: readonly SessionRow[]) => {
@@ -99,11 +98,8 @@ export const PreviousUploadsDialog = ({
           return (
             <li key={row.id} className="tw:flex tw:items-center tw:justify-between tw:gap-3">
               <span className="tw:flex tw:min-w-0 tw:flex-col">
-                <span className="tw:flex tw:items-center tw:gap-2">
-                  <span className="tw:truncate" title={row.filename}>
-                    {row.filename}
-                  </span>
-                  <ConversionMark status={row.conversion} />
+                <span className="tw:truncate" title={row.filename}>
+                  {row.filename}
                 </span>
                 <span className="tw:text-xs tw:text-muted-foreground">
                   {metaOf(row, chatId, sessions)}

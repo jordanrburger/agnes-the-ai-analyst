@@ -55,7 +55,6 @@ SECRET_CATEGORY_KEYS = frozenset(
 SECRET_ROUTE_WORDS = ("key", "token", "secret", "password", "credential", "passphrase")
 SECRET_ROUTES = frozenset(
     {
-        "PUT /api/admin/kai/e2b-key",
         "PUT /api/admin/ops-export/token",
     }
 )

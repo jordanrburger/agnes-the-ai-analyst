@@ -474,8 +474,8 @@ async def create_data_package(
             example_questions=payload.example_questions,
             created_by=user.get("email") or user["id"],
         )
-    except (duckdb.ConstraintException, IntegrityError):
-        raise HTTPException(status_code=409, detail="slug_exists")
+    except (duckdb.ConstraintException, IntegrityError) as exc:
+        raise HTTPException(status_code=409, detail="slug_exists") from exc
     _audit(
         conn,
         user["id"],

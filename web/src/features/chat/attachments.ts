@@ -15,7 +15,6 @@ export interface Attachment {
   error: string | null
   uploadId: string | null
   uploadChatId: string | null
-  conversion: string | null
   deliveryWarning: string | null
   previewUrl: string | null
   settled: Promise<Attachment> | null
@@ -31,7 +30,6 @@ export interface UploadRow {
   filename: string
   owner_chat_id: string | null
   visible_chat_ids: string[]
-  conversion?: string | null
   created_at?: string | null
 }
 
@@ -162,14 +160,13 @@ export const toStash = (items: readonly Attachment[]): StashedUpload[] =>
 export const readyAttachment = (
   id: string,
   fields: Pick<ReadyAttachment, 'uploadName' | 'path' | 'kind'> &
-    Partial<Pick<Attachment, 'uploadId' | 'uploadChatId' | 'conversion' | 'deliveryWarning'>>,
+    Partial<Pick<Attachment, 'uploadId' | 'uploadChatId' | 'deliveryWarning'>>,
 ): ReadyAttachment => ({
   id,
   status: 'ready',
   error: null,
   uploadId: null,
   uploadChatId: null,
-  conversion: null,
   deliveryWarning: null,
   previewUrl: null,
   settled: null,

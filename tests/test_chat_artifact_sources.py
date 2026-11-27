@@ -156,9 +156,9 @@ def test_a_metadata_read_is_not_a_use():
 
 def test_the_accepted_servers_are_the_approval_seams_constants():
     from app.chat import artifact_sources as mod
-    from app.chat.tool_approvals import AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, KAI_HOST_MCP_SERVER
+    from app.chat.tool_approvals import AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, HOST_MCP_SERVER
 
-    assert mod._ARTIFACT_TOOL_SERVERS == frozenset({AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, KAI_HOST_MCP_SERVER})
+    assert mod._ARTIFACT_TOOL_SERVERS == frozenset({AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, HOST_MCP_SERVER})
 
 
 def test_a_failed_call_is_not_a_source():

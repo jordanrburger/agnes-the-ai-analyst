@@ -339,8 +339,8 @@ def _read_positive_int(name: str) -> int:
         raise ValueError(f"{name}='' must be a positive integer (seconds)")
     try:
         value = int(raw)
-    except (TypeError, ValueError):
-        raise ValueError(f"{name}={raw!r} must be a positive integer (seconds)")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name}={raw!r} must be a positive integer (seconds)") from exc
     if value <= 0:
         raise ValueError(f"{name}={value} must be > 0 (seconds)")
     return value
@@ -362,8 +362,8 @@ def _read_non_negative_int(name: str) -> int:
         raise ValueError(f"{name}='' must be a non-negative integer (seconds)")
     try:
         value = int(raw)
-    except (TypeError, ValueError):
-        raise ValueError(f"{name}={raw!r} must be a non-negative integer (seconds)")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name}={raw!r} must be a non-negative integer (seconds)") from exc
     if value < 0:
         raise ValueError(f"{name}={value} must be >= 0 (seconds)")
     return value

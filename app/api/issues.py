@@ -2830,7 +2830,7 @@ def _resolve_report(
                 f"If no tracker holds it any more: agnes admin issue unlink {row['number']} --reason '<why>'"
             ),
         ) from owned
-    except IssueAlreadyResolved:
+    except IssueAlreadyResolved as exc:
         # Re-read: `row` was fetched while the report was still open, so it
         # carries no resolver and no timestamp. Formatting the conflict from
         # it told the losing admin "#42 was already resolved by None at None"
@@ -2840,7 +2840,7 @@ def _resolve_report(
         by, at = winner.get("resolved_by"), winner.get("resolved_at")
         detail = f" by {by}" if by else ""
         when = f" at {at}" if at else ""
-        raise _err(409, "already_resolved", f"#{row['number']} was already resolved{detail}{when}")
+        raise _err(409, "already_resolved", f"#{row['number']} was already resolved{detail}{when}") from exc
 
     if done is None:
         raise _not_found(row["id"])
@@ -2975,7 +2975,7 @@ async def mark_assigned_awaiting_reporter(
 
 
 _TRACKER_REFUSALS: dict[str, str] = {
-    REFUSED_RESTRICTED: "#{n} was filed from a page that needs a right, so it does not leave this instance.",
+    REFUSED_RESTRICTED: "This instance keeps #{n} inside it, so it does not go to the support tracker.",
     REFUSED_TRACKER_UNAVAILABLE: (
         "This instance does not send #{n} to the support tracker: the tracker is not configured, or the report "
         "was filed before the cutover."
@@ -3052,7 +3052,7 @@ async def reassign_issue(
     if target.kind == "support_tracker":
         from app.services.issue_responders import tracker_refusal
 
-        refusal = tracker_refusal(row)
+        refusal = await run_in_threadpool(tracker_refusal, row)
         if refusal is not None:
             raise _err(409, refusal, _TRACKER_REFUSALS[refusal].format(n=row["number"]))
     from app.services.issue_responders import sees_report
