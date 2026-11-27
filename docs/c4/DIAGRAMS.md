@@ -1510,7 +1510,7 @@ flowchart LR
   e_gwWorkspace["Workspace and profile staging<br/>[Component in role: gateway: Python]"]
   e_gwFileIntake["File intake and previews<br/>[Component in role: gateway: Python]"]
   e_wkRuntime["Job runtime<br/>[Component in role: worker: Python]"]
-  e_wkDriveSync["Google Drive document sync<br/>[Component in role: worker: Python, LangChain]"]
+  e_wkDriveSync["Scheduled document sync<br/>[Component in role: worker: Python, LangChain, httpx]"]
   e_wkOrchestrator["SyncOrchestrator<br/>[Component in role: worker: Python, DuckDB]"]
   e_wkCrawler["SharePoint crawler<br/>[Component in role: worker: Python, Microsoft Graph]"]
   e_wkDocumentSources["Document source synchronization<br/>[Component in role: worker: Python, HTTPS, PostgreSQL]"]
@@ -1610,8 +1610,8 @@ flowchart LR
   e_wkDocumentSources -->|"Indexes prepared document projections [in-process]"| e_apiCollectionsIngest
   e_wkRuntime -->|"collections-purge runs the derived-table purge [in-process]"| e_apiCollectionsApi
   e_wkRuntime -->|"collections-purge re-ingests the file [in-process]"| e_apiCollectionsIngest
-  e_wkDriveSync -->|"Ingests each exported document [in-process]"| e_apiCollectionsIngest
-  e_wkDriveSync -->|"Purges documents that left the folder [in-process]"| e_apiCollectionsApi
+  e_wkDriveSync -->|"Ingests prepared documents with original source links [in-process]"| e_apiCollectionsIngest
+  e_wkDriveSync -->|"Purges documents removed from their source scope [in-process]"| e_apiCollectionsApi
   e_wkCrawler -->|"Ingests the converted document [in-process]"| e_apiCollectionsIngest
   e_wkCrawler -->|"Upserts and purges corpus file rows and sweeps fact orphans [in-process]"| e_apiCollectionsApi
   e_wkFacts -->|"Ships facts through the facts ingest core [in-process]"| e_apiCollectionsApi
@@ -3305,6 +3305,7 @@ flowchart LR
   e_googleDrive["Google Drive<br/>[Software System]"]
   e_objectStore["Object store<br/>[Software System]"]
   e_duckdbExtensions["DuckDB extension repository<br/>[Software System]"]
+  e_confluenceCloud["Confluence Cloud<br/>[Software System]"]
   e_apiAppFactory["App factory and process roles<br/>[Component in role: api: Python, FastAPI]"]
   e_apiConfig["Runtime configuration, switches and secrets<br/>[Component in role: api: Python]"]
   e_apiEgressSafety["Egress allowlists and outbound safety<br/>[Component in role: api: Python]"]
@@ -3334,7 +3335,7 @@ flowchart LR
         e_wkDatabricks["Databricks connector<br/>[Component: Python, Statement Execution API]"]
         e_wkSnowflake["Snowflake connector<br/>[Component: Python, DuckDB Snowflake extension]"]
         e_wkClaudeEnterprise["Claude Enterprise connector<br/>[Component: Python, httpx]"]
-        e_wkDriveSync["Google Drive document sync<br/>[Component: Python, LangChain]"]
+        e_wkDriveSync["Scheduled document sync<br/>[Component: Python, LangChain, httpx]"]
         e_wkOrchestrator["SyncOrchestrator<br/>[Component: Python, DuckDB]"]
         e_wkExtractContract["Extract contract and remote-attach gate<br/>[Component: Python, DuckDB]"]
         e_wkProfiler["Data profiler<br/>[Component: Python, DuckDB]"]
@@ -3405,9 +3406,10 @@ flowchart LR
   e_wkClaudeEnterprise -->|"Connection secrets and table_registry [SQL]"| e_appState
   e_wkClaudeEnterprise -->|"Atomic publish and connection resolution [in-process]"| e_wkExtractContract
   e_wkDriveSync -->|"Lists a folder and exports its Google Docs as text [HTTPS REST]"| e_googleDrive
-  e_wkDriveSync -->|"Ingests each exported document [in-process]"| e_apiCollectionsIngest
-  e_wkDriveSync -->|"Purges documents that left the folder [in-process]"| e_apiCollectionsApi
-  e_wkDriveSync -->|"Connection state, service account key and corpus tables [SQL]"| e_appState
+  e_wkDriveSync -->|"Reads the configured space and its pages through the Atlassian API gateway…"| e_confluenceCloud
+  e_wkDriveSync -->|"Ingests prepared documents with original source links [in-process]"| e_apiCollectionsIngest
+  e_wkDriveSync -->|"Purges documents removed from their source scope [in-process]"| e_apiCollectionsApi
+  e_wkDriveSync -->|"Connection state, service credentials and document mappings [SQL]"| e_appState
   e_wkOrchestrator -->|"Scans and attaches every extract.duckdb read-only; hashes parquet parts [DuckDB]"| e_extracts
   e_wkOrchestrator -->|"Rebuilds master views, or copy-ingests into DuckLake [DuckDB / DuckLake]"| e_analytics
   e_wkOrchestrator -->|"sync_state, view ownership and the rebuild advisory lease [SQL]"| e_appState
@@ -3439,7 +3441,7 @@ flowchart LR
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_apiAppFactory,e_apiConfig,e_apiEgressSafety,e_apiDuckdbSessions,e_apiQuery,e_apiRemoteEngines,e_apiSourceAccess,e_apiCatalog,e_apiManifest,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiArtifactsBlobStore,e_apiDataAppTables,e_apiInstanceAdmin,e_gwAgentRuns,e_wkRuntime,e_wkKeboola,e_wkBigQuery,e_wkDatabricks,e_wkSnowflake,e_wkClaudeEnterprise,e_wkDriveSync,e_wkOrchestrator,e_wkExtractContract,e_wkProfiler,e_wkMirror,e_cliAdminData component
   class e_appState,e_extracts,e_analytics datastore
-  class e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_googleDrive,e_objectStore,e_duckdbExtensions external
+  class e_gcp,e_keboola,e_bigquery,e_databricks,e_snowflake,e_claudeAnalytics,e_googleDrive,e_objectStore,e_duckdbExtensions,e_confluenceCloud external
   class e_oneShotExtract infra
 ```
 

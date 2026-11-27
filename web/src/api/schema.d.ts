@@ -36781,6 +36781,7 @@ export interface components {
             remote_allowed?: boolean | null;
         };
         DataSourceCard: {
+            confluence_sync?: components["schemas"]["SourceConfluenceCell"] | null;
             cost?: components["schemas"]["SourceCostCell"] | null;
             derived: boolean;
             drive_sync?: components["schemas"]["SourceDriveCell"] | null;
@@ -36802,6 +36803,7 @@ export interface components {
             admin_uploads_shared: boolean;
             available_document_source_types?: string[];
             can_store_secrets: boolean;
+            confluence_service_available: boolean;
             google_drive_available: boolean;
             sharepoint_available: boolean;
             sources: components["schemas"]["DataSourceCard"][];
@@ -51240,6 +51242,19 @@ export interface components {
             verified?: boolean | null;
             version?: number | null;
             why?: string | null;
+        };
+        SourceConfluenceCell: {
+            collection_id?: string | null;
+            collection_name?: string | null;
+            collection_slug?: string | null;
+            deletion_refused: boolean;
+            last_error?: string | null;
+            last_result?: components["schemas"]["SourceDriveResult"] | null;
+            last_run_at?: string | null;
+            schedule: string;
+            service_account_email: string;
+            site_url: string;
+            space_id: string;
         };
         SourceConnection: {
             chat_tools_source_id?: string | null;

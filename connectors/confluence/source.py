@@ -16,12 +16,13 @@ import httpx
 
 from src.corpus_allowlist import MAX_UPLOAD_BYTES, TIER1_EXTENSIONS
 from src.ingest.document_preparation import DocumentPreparer, prepare_document
-from src.net.ssrf_safe_client import SSRFGuardTransport
+from src.net.ssrf_safe_client import SSRFGuardTransport, SSRFRejected
 from src.ingest.source_sync import IncomingDocument, SourceChange, UnindexableDocument
 
 _SITE = re.compile(r"[a-z0-9][a-z0-9-]*\.atlassian\.net")
 _HOST = re.compile(r"(?:[a-z0-9][a-z0-9-]*\.)+[a-z][a-z0-9-]*")
 _CONNECTION = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_CLOUD_ID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}", re.IGNORECASE)
 _PAGE_ID = re.compile(r"[0-9]{1,32}")
 _ATTACHMENT_ID = re.compile(r"(?:att)?[0-9]{1,32}")
 _SUFFIX = re.compile(r"\.[a-z0-9]{1,16}")
@@ -54,6 +55,17 @@ def _host(url: str) -> str:
     return parsed.hostname
 
 
+def _site_origin(site_url: str) -> str:
+    host = _host(site_url)
+    if not _SITE.fullmatch(host) or site_url.rstrip("/") != f"https://{host}":
+        raise ValueError("A Confluence Cloud site origin is required")
+    return f"https://{host}"
+
+
+def service_source_prefix(site_url: str, connection_id: str) -> str:
+    return f"confluence-service:{_identifier(connection_id, _CONNECTION)}:{_host(_site_origin(site_url))}:"
+
+
 def _stream_body(response: httpx.Response, limit: int) -> Iterator[bytes]:
     size = 0
     for chunk in response.iter_bytes(chunk_size=64 * 1024):
@@ -61,6 +73,16 @@ def _stream_body(response: httpx.Response, limit: int) -> Iterator[bytes]:
         if size > limit:
             raise ConfluenceSourceError("Confluence response exceeds its size limit")
         yield chunk
+
+
+def _response_object(response: httpx.Response) -> dict[str, Any]:
+    try:
+        result = json.loads(b"".join(_stream_body(response, _JSON_LIMIT)))
+    except ValueError:
+        raise ConfluenceSourceError("Confluence returned an invalid response") from None
+    if not isinstance(result, dict):
+        raise ConfluenceSourceError("Confluence returned an invalid response")
+    return result
 
 
 def _segment(value: str) -> str:
@@ -107,23 +129,29 @@ class _Item:
 
 
 def _item(page: Mapping[str, Any], attachment: Mapping[str, Any] | None = None) -> _Item:
-    page_id = _identifier(page["id"], _PAGE_ID)
-    space_id = _identifier(page["spaceId"], _PAGE_ID)
+    page_id = _identifier(page.get("id"), _PAGE_ID)
+    space_id = _identifier(page.get("spaceId"), _PAGE_ID)
     row = page if attachment is None else attachment
-    version = row["version"]["number"]
-    modified = datetime.fromisoformat(row["version"]["createdAt"])
+    try:
+        version = row["version"]["number"]
+        modified = datetime.fromisoformat(row["version"]["createdAt"])
+    except (KeyError, TypeError, ValueError):
+        raise ConfluenceSourceError("Confluence returned invalid version metadata") from None
     if type(version) is not int or version < 1 or modified.tzinfo is None:
         raise ConfluenceSourceError("Confluence returned invalid version metadata")
     attachment_id = None
     if attachment is not None:
         if attachment.get("pageId") != page_id:
             raise ConfluenceSourceError("Confluence attachment has a different parent page")
-        attachment_id = _identifier(attachment["id"], _ATTACHMENT_ID)
+        attachment_id = _identifier(attachment.get("id"), _ATTACHMENT_ID)
+    page_title, title = page.get("title"), row.get("title")
+    if not isinstance(page_title, str) or not isinstance(title, str):
+        raise ConfluenceSourceError("Confluence returned an invalid document title")
     return _Item(
         page_id,
         space_id,
-        str(page["title"]),
-        str(row["title"]),
+        page_title,
+        title,
         version,
         modified,
         attachment_id,
@@ -140,7 +168,8 @@ class ConfluenceDocumentSource:
         space_ids: Collection[str],
         admits_page: Callable[[Mapping[str, Any]], bool] | None = None,
         *,
-        reader_account_id: str,
+        reader_account_id: str | None = None,
+        cloud_id: str | None = None,
         previous_inventory: Mapping[str, str] | None = None,
         preparation_profile: str = "default",
         download_hosts: Collection[str] = (),
@@ -148,17 +177,28 @@ class ConfluenceDocumentSource:
         prepare: DocumentPreparer = prepare_document,
     ) -> None:
         self._prepare = prepare
-        host = _host(site_url)
-        if not _SITE.fullmatch(host) or site_url.rstrip("/") != f"https://{host}":
-            raise ValueError("A Confluence Cloud site origin is required")
-        self._site = f"https://{host}"
-        if not re.fullmatch(r"[A-Za-z0-9:_-]{1,128}", reader_account_id):
+        self._site = _site_origin(site_url)
+        if cloud_id is not None and (reader_account_id is not None or not _CLOUD_ID.fullmatch(cloud_id)):
+            raise ValueError("Invalid Confluence service connection identity")
+        if cloud_id is None and (
+            reader_account_id is None or not re.fullmatch(r"[A-Za-z0-9:_-]{1,128}", reader_account_id)
+        ):
             raise ValueError("Invalid Confluence reader account ID")
+        self._cloud_id = cloud_id.lower() if cloud_id is not None else None
+        self._api_path = f"/ex/confluence/{self._cloud_id}" if self._cloud_id else ""
+        self._api_base = f"https://api.atlassian.com{self._api_path}" if self._cloud_id else self._site
         self._reader = reader_account_id
-        self._prefix = f"confluence:{_identifier(connection_id, _CONNECTION)}:{host}:{quote(self._reader, safe='')}:"
+        self._prefix = (
+            service_source_prefix(site_url, connection_id)
+            if reader_account_id is None
+            else f"confluence:{_identifier(connection_id, _CONNECTION)}:{_host(self._site)}:"
+            f"{quote(reader_account_id, safe='')}:"
+        )
         self._spaces = frozenset(_identifier(space_id, _PAGE_ID) for space_id in space_ids)
         if not self._spaces:
             raise ValueError("At least one Confluence space ID is required")
+        if self._cloud_id is not None and len(self._spaces) != 1:
+            raise ValueError("A Confluence service connection requires one space ID")
         self._client = client
         self._admits_page = admits_page
         self._previous = dict(previous_inventory or {})
@@ -179,6 +219,8 @@ class ConfluenceDocumentSource:
         return _hash(inventory), MappingProxyType(inventory)
 
     def verify_reader(self) -> None:
+        if self._reader is None:
+            return
         identity, _ = self._json("/wiki/rest/api/user/current")
         if identity.get("accountId") != self._reader:
             raise ConfluenceSourceError("Confluence credential belongs to a different reader")
@@ -192,10 +234,54 @@ class ConfluenceDocumentSource:
         kind = "page" if item.attachment_id is None else "attachment"
         return f"{self._prefix}{kind}:{item.attachment_id or item.page_id}"
 
+    def verify_service_tenant(self) -> None:
+        if self._cloud_id is None:
+            raise ConfluenceSourceError("A Confluence service connection is required")
+        try:
+            with self._client.stream(
+                "GET",
+                f"{self._site}/_edge/tenant_info",
+                auth=None,
+                headers={"Accept": "application/json"},
+                follow_redirects=False,
+                timeout=30,
+            ) as response:
+                if response.status_code != 200:
+                    raise ConfluenceSourceError("Confluence could not verify the site Cloud ID")
+                cloud_id = _response_object(response).get("cloudId")
+        except (httpx.HTTPError, SSRFRejected):
+            raise ConfluenceSourceError("Confluence could not verify the site Cloud ID") from None
+        if not isinstance(cloud_id, str) or cloud_id.lower() != self._cloud_id:
+            raise ConfluenceSourceError("The Cloud ID does not match the Confluence site")
+
+    def probe_service_space(self) -> None:
+        space_id = next(iter(self._spaces))
+        self._check_service_space(space_id)
+        body, _ = self._json(f"/wiki/api/v2/spaces/{space_id}/pages", {"status": "current", "limit": "1"})
+        rows = body.get("results")
+        if not isinstance(rows, list) or any(
+            not isinstance(row, dict) or row.get("spaceId") != space_id or row.get("status") != "current"
+            for row in rows
+        ):
+            raise ConfluenceSourceError("Confluence returned an invalid inventory for the configured space")
+
+    def _check_service_space(self, space_id: str) -> None:
+        row, _ = self._json(f"/wiki/api/v2/spaces/{space_id}")
+        if row.get("id") != space_id or row.get("status") != "current":
+            raise ConfluenceSourceError("Confluence did not confirm the configured space")
+
     def _json(self, path: str, params: Mapping[str, str] | None = None) -> tuple[dict[str, Any], str | None]:
+        try:
+            return self._get_json(path, params)
+        except (httpx.HTTPError, SSRFRejected):
+            if self._cloud_id is None:
+                raise
+            raise ConfluenceSourceError("Confluence request failed") from None
+
+    def _get_json(self, path: str, params: Mapping[str, str] | None) -> tuple[dict[str, Any], str | None]:
         with self._client.stream(
             "GET",
-            self._site + path,
+            self._api_base + path,
             params=params,
             headers={"Accept": "application/json"},
             follow_redirects=False,
@@ -203,32 +289,41 @@ class ConfluenceDocumentSource:
         ) as response:
             if (
                 response.status_code == 404
+                and self._cloud_id is None
                 and path.startswith("/wiki/api/v2/spaces/")
                 and not (params and "cursor" in params)
             ):
                 raise ConfluenceScopeUnavailable("Confluence space is unavailable to the connected reader")
             if response.status_code != 200:
                 raise ConfluenceSourceError(f"Confluence inventory or document request returned {response.status_code}")
-            result = json.loads(b"".join(_stream_body(response, _JSON_LIMIT)))
-            if not isinstance(result, dict):
-                raise ConfluenceSourceError("Confluence returned an invalid response")
-            next_link = response.links.get("next", {}).get("url")
-            return result, next_link or result.get("_links", {}).get("next")
+            result = _response_object(response)
+            links = result.get("_links", {})
+            if not isinstance(links, dict):
+                raise ConfluenceSourceError("Confluence returned invalid response links")
+            next_link = response.links.get("next", {}).get("url") or links.get("next")
+            if next_link is not None and not isinstance(next_link, str):
+                raise ConfluenceSourceError("Confluence returned an invalid pagination URL")
+            return result, next_link
 
     def _rows(self, path: str, **params: str) -> Iterator[Mapping[str, Any]]:
         cursors: set[str] = set()
         while True:
             body, next_link = self._json(path, {**params, "limit": "100"})
-            rows = body["results"]
-            if not isinstance(rows, list):
+            rows = body.get("results")
+            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
                 raise ConfluenceSourceError("Confluence returned an invalid inventory")
             yield from rows
             if not next_link:
                 return
-            next_url = urljoin(self._site + path, next_link)
+            next_url = urljoin(self._api_base + path, next_link)
             parsed = urlsplit(next_url)
             cursor = parse_qs(parsed.query).get("cursor", [])
-            if _host(next_url) != urlsplit(self._site).hostname or parsed.path != path or len(cursor) != 1:
+            allowed_paths = {path, self._api_path + path}
+            if (
+                _host(next_url) != urlsplit(self._api_base).hostname
+                or parsed.path not in allowed_paths
+                or len(cursor) != 1
+            ):
                 raise ConfluenceSourceError("Confluence returned an invalid pagination URL")
             if cursor[0] in cursors:
                 raise ConfluenceSourceError("Confluence repeated a pagination cursor")
@@ -242,6 +337,8 @@ class ConfluenceDocumentSource:
         items: dict[str, _Item] = {}
         for space_id in sorted(self._spaces):
             try:
+                if self._cloud_id is not None:
+                    self._check_service_space(space_id)
                 for row in self._rows(f"/wiki/api/v2/spaces/{space_id}/pages", status="current"):
                     page = _item(row)
                     if page.space_id != space_id or row.get("status") != "current":
@@ -249,11 +346,15 @@ class ConfluenceDocumentSource:
                     if self._admits_page is not None and self._admits_page(row) is not True:
                         continue
                     self._include(items, page)
+                    if self._cloud_id is not None:
+                        continue
                     for attachment in self._rows(f"/wiki/api/v2/pages/{page.page_id}/attachments", status="current"):
                         suffix = Path(str(attachment.get("title") or "")).suffix.lower()
                         if attachment.get("status") != "current" or suffix[1:] not in TIER1_EXTENSIONS:
                             continue
                         self._include(items, _item(row, attachment))
+                if self._cloud_id is not None:
+                    self._check_service_space(space_id)
             except ConfluenceScopeUnavailable:
                 continue
         self.verify_reader()

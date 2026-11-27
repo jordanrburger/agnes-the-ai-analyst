@@ -58585,6 +58585,16 @@
       "DataSourceCard": {
         "description": "One card on /admin/data-sources: a connection row or a derived source.",
         "properties": {
+          "confluence_sync": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceConfluenceCell"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cost": {
             "anyOf": [
               {
@@ -58746,6 +58756,11 @@
           },
           "can_store_secrets": {
             "title": "Can Store Secrets",
+            "type": "boolean"
+          },
+          "confluence_service_available": {
+            "default": false,
+            "title": "Confluence Service Available",
             "type": "boolean"
           },
           "google_drive_available": {
@@ -155105,6 +155120,104 @@
         "title": "SourceClaim",
         "type": "object"
       },
+      "SourceConfluenceCell": {
+        "properties": {
+          "collection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Id"
+          },
+          "collection_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Name"
+          },
+          "collection_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Slug"
+          },
+          "deletion_refused": {
+            "default": false,
+            "title": "Deletion Refused",
+            "type": "boolean"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceDriveResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          },
+          "service_account_email": {
+            "title": "Service Account Email",
+            "type": "string"
+          },
+          "site_url": {
+            "title": "Site Url",
+            "type": "string"
+          },
+          "space_id": {
+            "title": "Space Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schedule",
+          "site_url",
+          "space_id",
+          "service_account_email"
+        ],
+        "title": "SourceConfluenceCell",
+        "type": "object"
+      },
       "SourceConnection": {
         "additionalProperties": true,
         "properties": {
@@ -155603,8 +155716,8 @@
           }
         },
         "required": [
-          "folder_id",
-          "schedule"
+          "schedule",
+          "folder_id"
         ],
         "title": "SourceDriveCell",
         "type": "object"

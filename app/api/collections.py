@@ -37,6 +37,7 @@ import re
 import threading
 import unicodedata
 from collections.abc import Iterator
+from functools import partial
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -64,6 +65,7 @@ from app.services.journey import mark_journey
 from src.audit_helpers import log_safe
 from src.collection_sources import collection_source, collection_sources, connections_for_collection
 from src.corpus_allowlist import classify
+from src.db_pg import after_commit
 from src.file_storage import delete_corpus_file, store_corpus_bytes, store_corpus_file
 from src.ingest.member_identity import is_reserved_member_stable_id
 from src.ingest.tabular import file_id_suffix
@@ -1442,17 +1444,16 @@ def _purge_children_and_content(
                 children.append(child)
                 stack.append(child["id"])
 
-    child_blob_paths = {c.get("storage_path") for c in children if c.get("storage_path")}
+    child_blob_paths = {path for child in children if (path := child.get("storage_path"))}
     for child in children:
-        _schedule_derived_purge(collection_id, child["id"])
+        after_commit(partial(_schedule_derived_purge, collection_id, child["id"]))
         chunks_repo.delete_for_file(child["id"])
         cf_repo.delete(child["id"])
     for blob in child_blob_paths:
-        if cf_repo.count_by_storage_path(collection_id, blob) == 0:
-            delete_corpus_file(blob)
+        after_commit(partial(_delete_unreferenced_corpus_blob, collection_id, blob))
 
     if not defer_row_purge:
-        _schedule_derived_purge(collection_id, row["id"])
+        after_commit(partial(_schedule_derived_purge, collection_id, row["id"]))
     chunks_repo.delete_for_file(row["id"])
 
     # Claims are derived from the content too, and the content is being
@@ -1464,7 +1465,7 @@ def _purge_children_and_content(
     # facts flag off, which is the default.
     purged = _purge_facts_claims_for_replaced_file(row["id"])
     if purged or children:
-        _sweep_facts_orphans_after_delete(trigger=f"replace_file:{row['id']}")
+        after_commit(partial(_sweep_facts_orphans_after_delete, trigger=f"replace_file:{row['id']}"))
     if purged:
         logger.info(
             "facts claims purged on content replace collection=%s file_id=%s claims=%d",
@@ -1473,6 +1474,11 @@ def _purge_children_and_content(
             purged,
         )
     return purged
+
+
+def _delete_unreferenced_corpus_blob(collection_id: str, storage_path: str) -> None:
+    if corpus_files_repo().count_by_storage_path(collection_id, storage_path) == 0:
+        delete_corpus_file(storage_path)
 
 
 def _ingest_incomplete(row: dict) -> bool:
@@ -1568,6 +1574,7 @@ def _upsert_corpus_file_serialized(
     with _collection_write_lease(collection_id), _corpus_file_write_lock:
         if file_corpora_repo().get(collection_id) is None:
             return None
+        _refuse_source_managed_upload(collection_id)
         if storage_path and not Path(storage_path).exists():
             upload.file.seek(0)
             store_corpus_bytes(collection_id, fields["filename"], upload.file.read())
@@ -1605,6 +1612,7 @@ def _record_storage_rejection(collection_id: str, filename: str, detail: object)
     with _collection_write_lease(collection_id), _corpus_file_write_lock:
         if file_corpora_repo().get(collection_id) is None:
             return None
+        _refuse_source_managed_upload(collection_id)
         files = corpus_files_repo()
         file_id = files.add(
             corpus_id=collection_id,
@@ -1718,8 +1726,8 @@ def _write_corpus_file(
         # extension-only rename keeps the sha yet allocates a new blob —
         # skipping cleanup there leaked the old file on disk (the replaced
         # delete+insert path cleaned unconditionally).
-        if old_blob and old_blob != storage_path and cf_repo.count_by_storage_path(collection_id, old_blob) == 0:
-            delete_corpus_file(old_blob)
+        if old_blob and old_blob != storage_path:
+            after_commit(partial(_delete_unreferenced_corpus_blob, collection_id, old_blob))
     else:
         needs_processing = True  # brand new row always needs processing
         file_id = cf_repo.add(
@@ -1984,6 +1992,10 @@ def _refuse_managed_document_change(collection_id: str) -> None:
 def _require_uploadable_collection(collection_id: str) -> None:
     if not file_corpora_repo().get(collection_id):
         raise HTTPException(status_code=404, detail="collection_not_found")
+    _refuse_source_managed_upload(collection_id)
+
+
+def _refuse_source_managed_upload(collection_id: str) -> None:
     managing = source_managing_connection(collection_id)
     if managing is not None:
         _refuse_source_managed(managing)
@@ -2006,15 +2018,18 @@ def _refuse_source_managed(connection: dict, *, operation: str = "upload") -> No
         if operation == "edit"
         else "Its content arrives through that source's pipeline, not manual upload."
     )
+    message = (
+        f"This collection is fed by the '{name}' source connection. {why} Unselect the "
+        "scope in the connect wizard first if you really need to hand-manage it."
+    )
+    if operation == "move":
+        message = f"Files synchronized by '{name}' stay in this Collection while the connection is active."
     raise HTTPException(
         status_code=409,
         detail={
             "error": "collection_source_managed",
             "connection": name,
-            "message": (
-                f"This collection is fed by the '{name}' source connection. {why} Unselect the "
-                "scope in the connect wizard first if you really need to hand-manage it."
-            ),
+            "message": message,
         },
     )
 
@@ -2616,11 +2631,16 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
     if not can_user_edit_collection(user, target_id):
         raise collection_edit_refusal(target_id)
 
-    # Moving INTO a source-managed collection is the same pollution as
-    # uploading into it — refused for every interactive caller (a producer
-    # never reaches this route at all; its principal 403s on the path
-    # dependency). Moving OUT of one stays allowed: pulling a file from a
-    # mirror is an admin's judgment call, and the next crawl reconciles.
+    managing_source = source_managing_connection(collection_id)
+    if managing_source is not None and managing_source.get("source_type") == "confluence_service":
+        _refuse_source_managed(managing_source, operation="move")
+    with _collection_write_lease(target_id):
+        return _move_checked_file(collection_id, file_id, target_id, user)
+
+
+def _move_checked_file(collection_id: str, file_id: str, target_id: str, user) -> dict:
+    cf_repo = corpus_files_repo()
+    fc_repo = file_corpora_repo()
     managing = source_managing_connection(target_id)
     if managing is not None:
         _refuse_source_managed(managing)

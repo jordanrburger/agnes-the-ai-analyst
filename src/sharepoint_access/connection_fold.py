@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Any
 
+from src.collection_sources import connections_for_collection
+from src.ingest.document_source_access import reserved_connection_id
 from src.repositories import (
     extraction_runs_repo,
     sharepoint_collection_consolidation_repo,
     sharepoint_connection_merge_repo,
     source_connections_repo,
+    use_pg,
 )
 from src.repositories.sharepoint_collection_consolidation_pg import ConsolidationConflict
 
@@ -15,6 +19,32 @@ from src.repositories.sharepoint_collection_consolidation_pg import Consolidatio
 def connection_scopes(row: dict[str, Any]) -> list[dict[str, Any]]:
     scopes = (row.get("config") or {}).get("scopes")
     return list(scopes) if isinstance(scopes, list) else []
+
+
+def confluence_target_owner(collection_id: str) -> str | None:
+    if not use_pg():
+        return None
+    rows = source_connections_repo().list(source_type="confluence_service")
+    return next((row["id"] for row in connections_for_collection(collection_id, rows)), None)
+
+
+def foreign_connection_referencing(collection_id: str, *, exclude_connection_ids: str | Iterable[str]) -> str | None:
+    if owner := reserved_connection_id(collection_id) or confluence_target_owner(collection_id):
+        return owner
+    excluded = {exclude_connection_ids} if isinstance(exclude_connection_ids, str) else set(exclude_connection_ids)
+    for connection in source_connections_repo().list(source_type="sharepoint"):
+        if connection.get("id") in excluded:
+            continue
+        if any(scope.get("collection_id") == collection_id for scope in connection_scopes(connection)):
+            return connection.get("id")
+    return None
+
+
+def managed_destination_blocking(collection_id: str | None) -> list[dict[str, str]]:
+    if not collection_id:
+        return []
+    owner = reserved_connection_id(collection_id) or confluence_target_owner(collection_id)
+    return [{"collection_id": collection_id, "connection_id": owner}] if owner else []
 
 
 def apply_collection_fold(

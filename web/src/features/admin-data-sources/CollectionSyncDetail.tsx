@@ -19,17 +19,27 @@ import {
   resultText,
   scheduleLabel,
 } from './googleDrive'
-import type { DataSource } from './types'
+import {
+  CONFLUENCE_SYNC_FAILED,
+  confluenceEditHref,
+  confluenceErrorText,
+  confluenceScopeLocked,
+} from './confluenceService'
+import type { DataSource, SourceConnection } from './types'
 import { useSyncWatch } from './useSyncWatch'
 
-export function GoogleDriveDetail({
+export function CollectionSyncDetail({
   source,
   client,
+  connection,
 }: {
   source: DataSource
   client: AdminDataSourcesClient
+  connection: SourceConnection | undefined
 }) {
-  const cell = source.drive_sync
+  const drive = source.drive_sync
+  const confluence = source.confluence_sync
+  const cell = drive ?? confluence
   const [jobId, setJobId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
@@ -41,13 +51,13 @@ export function GoogleDriveDetail({
     setBusy(true)
     setConfirmError(null)
     try {
-      const id = await client.syncDriveFolder(source.id, force)
+      const id = await client.syncCollection(source.id, force)
       if (!id) throw new Error('The sync could not be queued.')
       setJobId(id)
       setConfirming(false)
       toast.success('Sync started. The result shows here when it finishes.')
     } catch (error) {
-      const message = driveErrorText(error)
+      const message = drive ? driveErrorText(error) : confluenceErrorText(error)
       if (force) setConfirmError(message)
       else toast.error(`Could not start the sync: ${message}`)
     } finally {
@@ -56,31 +66,46 @@ export function GoogleDriveDetail({
   }
 
   const syncing = busy || watch.running
+  const canSync = Boolean(drive) || connection?.has_secret === true
+  const title = drive ? 'Google Drive folder' : 'Confluence space'
+  const editHref = drive ? driveEditHref(source.id) : confluenceEditHref(source.id)
+  const scope = drive ? 'folder' : 'space'
   const facts: Fact[] = [
     {
-      label: 'Folder',
+      label: drive ? 'Folder' : 'Space ID',
       value: (
         <>
-          <AppLink
-            href={`https://drive.google.com/drive/folders/${encodeURIComponent(cell.folder_id)}`}
-            external
-          >
-            {cell.folder_name || cell.folder_id}
-          </AppLink>
+          {drive ? (
+            <AppLink
+              href={`https://drive.google.com/drive/folders/${encodeURIComponent(drive.folder_id)}`}
+              external
+            >
+              {drive.folder_name || drive.folder_id}
+            </AppLink>
+          ) : (
+            confluence?.space_id
+          )}
           {' · '}
-          <AppLink href={driveEditHref(source.id)}>Edit</AppLink>
+          <AppLink href={editHref}>Edit</AppLink>
         </>
       ),
     },
-    { label: 'Sub-folders', value: cell.recursive ? 'Included' : 'Not included' },
+    ...(drive
+      ? [{ label: 'Sub-folders', value: drive.recursive ? 'Included' : 'Not included' }]
+      : [
+          { label: 'Site', value: confluence?.site_url },
+          { label: 'Service account', value: confluence?.service_account_email },
+        ]),
     {
       label: 'Collection',
       value: cell.collection_slug ? (
         <AppLink href={`/library/${encodeURIComponent(cell.collection_slug)}`}>
           {cell.collection_name}
         </AppLink>
+      ) : !drive && confluenceScopeLocked(connection) ? (
+        'Missing. Create a new connection with a separate Collection.'
       ) : (
-        'Not found, edit the connection to pick another'
+        'Missing. Edit the connection to pick another.'
       ),
       tone: cell.collection_slug ? undefined : 'danger',
     },
@@ -106,39 +131,51 @@ export function GoogleDriveDetail({
         <Note
           tone={cell.deletion_refused ? 'warn' : 'danger'}
           heading={cell.deletion_refused ? 'The last sync was stopped' : 'The last sync failed'}
-          actions={[
-            { label: 'Sync again', onClick: () => void start(false) },
-            ...(cell.deletion_refused
-              ? [{ label: 'Remove them and sync', onClick: () => setConfirming(true) }]
-              : []),
-          ]}
+          actions={
+            canSync
+              ? [
+                  { label: 'Sync again', onClick: () => void start(false) },
+                  ...(cell.deletion_refused
+                    ? [{ label: 'Remove them and sync', onClick: () => setConfirming(true) }]
+                    : []),
+                ]
+              : undefined
+          }
           details={{ summary: 'Details', body: cell.last_error }}
         >
           {cell.deletion_refused
-            ? 'Most of the documents synced from this folder are missing from it now, so nothing was removed. Check that the folder is still shared with the service account. If the folder really shrank, remove them.'
-            : SYNC_FAILED_TEXT}
+            ? `More than half of the synced documents are missing from this ${scope}. Check that the service account still has access. If the documents were removed at the source, confirm their removal here.`
+            : drive
+              ? SYNC_FAILED_TEXT
+              : CONFLUENCE_SYNC_FAILED}
         </Note>
       )}
       <SidePanelSection
-        title="Google Drive folder"
+        title={title}
         end={
           <Button
             type="button"
             variant="secondary"
             size="small"
-            disabled={syncing}
+            disabled={syncing || !canSync}
+            title={!canSync ? 'Edit the connection to add its scoped API token.' : undefined}
             onClick={() => void start(false)}
           >
             {syncing ? 'Syncing…' : 'Sync now'}
           </Button>
         }
       >
-        <FactList facts={facts} layout="properties" label="Google Drive folder" />
+        {!canSync && (
+          <Note tone="neutral">
+            Edit the connection to add its scoped API token before syncing.
+          </Note>
+        )}
+        <FactList facts={facts} layout="properties" label={title} />
       </SidePanelSection>
       <ConfirmAction
         open={confirming}
         title="Remove the documents that are gone?"
-        body={`Documents that are no longer in the Drive folder are removed from “${cell.collection_name ?? 'the Collection'}”. This cannot be undone.`}
+        body={`Documents that are no longer in the ${scope} are removed from “${cell.collection_name ?? 'the Collection'}”. This cannot be undone.`}
         confirmLabel="Remove and sync"
         busyLabel="Starting…"
         busy={busy}

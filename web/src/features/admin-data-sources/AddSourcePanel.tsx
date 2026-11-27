@@ -141,6 +141,21 @@ type Choice = Family | `project:${string}`
 type ConnectionMethod = 'native' | 'reader'
 
 const CONNECTION_METHODS = {
+  confluence: {
+    documentKind: 'confluence',
+    items: [
+      {
+        value: 'native',
+        title: 'Use a service account',
+        description: 'Syncs pages from one space. People with Collection access can read them.',
+      },
+      {
+        value: 'reader',
+        title: 'Use each reader’s Atlassian account',
+        description: 'Each reader can see only the documents their Atlassian account can open.',
+      },
+    ],
+  },
   google_drive: {
     documentKind: 'google_drive_documents',
     items: [
@@ -183,6 +198,7 @@ const FAMILIES: readonly Family[] = [
   'sharepoint',
   'claude_enterprise',
   'google_drive',
+  'confluence',
   'csv',
   'jira',
 ]
@@ -243,6 +259,8 @@ export interface AddSourcePanelProps {
   claudeEnterprise: boolean
   onGoogleDrive: () => void
   googleDrive: boolean
+  onConfluence: () => void
+  confluenceService: boolean
 }
 
 interface RegisterItem {
@@ -443,6 +461,8 @@ export function AddSourcePanel({
   claudeEnterprise,
   onGoogleDrive,
   googleDrive,
+  onConfluence,
+  confluenceService,
 }: AddSourcePanelProps) {
   const queryClient = useQueryClient()
   const [choice, setChoice] = useState<Choice>(initial)
@@ -453,10 +473,16 @@ export function AddSourcePanel({
   const documentKinds = fromPackageBuilder ? [] : availableDocumentSources.filter(isDocumentSource)
   const driveReaders = documentKinds.includes(CONNECTION_METHODS.google_drive.documentKind)
   const sharePointReaders = documentKinds.includes(CONNECTION_METHODS.sharepoint.documentKind)
+  const confluenceReaders = documentKinds.includes(CONNECTION_METHODS.confluence.documentKind)
+  const nativeConfluence = !fromPackageBuilder && confluenceService
   const providerMethods =
-    choice === 'google_drive' || choice === 'sharepoint' ? CONNECTION_METHODS[choice] : undefined
+    choice === 'google_drive' || choice === 'sharepoint' || choice === 'confluence'
+      ? CONNECTION_METHODS[choice]
+      : undefined
   const nativeProvider =
-    choice === 'sharepoint' ? sharePoint : choice === 'google_drive' && googleDrive
+    (choice === 'sharepoint' && sharePoint) ||
+    (choice === 'google_drive' && googleDrive) ||
+    (choice === 'confluence' && nativeConfluence)
   const readerKind =
     providerMethods && documentKinds.includes(providerMethods.documentKind)
       ? providerMethods.documentKind
@@ -465,7 +491,7 @@ export function AddSourcePanel({
   const documentKind =
     readerKind && (!methodPicker || connectionMethod === 'reader')
       ? readerKind
-      : isDocumentSource(choice) && documentKinds.includes(choice)
+      : !providerMethods && isDocumentSource(choice) && documentKinds.includes(choice)
         ? choice
         : undefined
   const destinations = useQuery({
@@ -1230,8 +1256,20 @@ export function AddSourcePanel({
           },
         ]
       : []),
+    ...(nativeConfluence || confluenceReaders
+      ? [
+          {
+            value: 'confluence' as Choice,
+            title: 'Confluence Cloud',
+            description: confluenceReaders
+              ? DOCUMENT_SOURCES.confluence.description
+              : CONNECTION_METHODS.confluence.items[0].description,
+            leading: <LogoOrMonogram name="Confluence Cloud" seed="confluence" size={24} />,
+          },
+        ]
+      : []),
     ...documentKinds
-      .filter((kind) => kind !== 'google_drive_documents' && kind !== 'sharepoint_documents')
+      .filter((kind) => kind === 'domino')
       .map((kind) => ({
         value: kind,
         title: DOCUMENT_SOURCES[kind].name,
@@ -1325,9 +1363,7 @@ export function AddSourcePanel({
       </>
     ),
     ...(choice === 'csv' ? { submitLabel: 'Upload a file' } : {}),
-    ...(choice === 'sharepoint' || choice === 'claude_enterprise' || choice === 'google_drive'
-      ? { submitLabel: 'Continue' }
-      : {}),
+    ...(nativeProvider || choice === 'claude_enterprise' ? { submitLabel: 'Continue' } : {}),
   }
 
   const connectStep: PanelStep = {
@@ -1721,7 +1757,7 @@ export function AddSourcePanel({
           : 'Finish'
       : choice === 'csv'
         ? 'Upload a file'
-        : choice === 'sharepoint' || choice === 'claude_enterprise' || choice === 'google_drive'
+        : nativeProvider || choice === 'claude_enterprise'
           ? 'Continue'
           : 'Close'
 
@@ -1766,6 +1802,7 @@ export function AddSourcePanel({
     if (choice === 'sharepoint' && sharePoint) onSharePoint()
     if (choice === 'claude_enterprise') onClaudeEnterprise()
     if (choice === 'google_drive' && googleDrive) onGoogleDrive()
+    if (choice === 'confluence' && nativeConfluence) onConfluence()
     return null
   }
 

@@ -51,6 +51,13 @@ COMPLETE_CONFIGS: dict[str, dict] = {
     },
     "google_drive_documents": {"collection_id": "col_docs", "client_id": "client", "root_id": "docs"},
     "confluence": {"collection_id": "col_docs", "site_url": "https://example.atlassian.net", "space_ids": ["17"]},
+    "confluence_service": {
+        "site_url": "https://example.atlassian.net",
+        "cloud_id": "48c9bb16-f9a4-42ca-9640-98894a4f091b",
+        "space_id": "17",
+        "service_account_email": "svc@example.org",
+        "collection_id": "col_confluence",
+    },
     "domino": {
         "collection_id": "col_docs",
         "origin": "https://notes.example.org",

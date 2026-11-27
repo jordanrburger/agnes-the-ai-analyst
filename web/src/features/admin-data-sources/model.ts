@@ -16,6 +16,7 @@ const KIND: Record<string, string> = {
   sharepoint: 'SharePoint',
   claude_enterprise: 'Claude Enterprise',
   google_drive: 'Google Drive',
+  confluence_service: 'Confluence Cloud',
 }
 
 const SYNC_LABEL: Record<string, string> = { jira: 'Webhook', local: 'Freshness' }
@@ -38,7 +39,8 @@ const NEXT_REASON = {
 
 export function sourceStatus(s: DataSource): { tone: StatusTone; reason: string } | null {
   if (isDocumentSource(s.source_type)) return null
-  if (s.source_type === 'google_drive') return driveStatus(s.drive_sync)
+  if (s.source_type === 'google_drive' || s.source_type === 'confluence_service')
+    return driveStatus(s.drive_sync ?? s.confluence_sync)
   if (s.source_type === 'sharepoint') {
     const f = s.file_source
     if (!f) return null
@@ -137,8 +139,8 @@ function fileSourceFacts(s: DataSource): StripFact[] {
   return facts
 }
 
-function driveFacts(s: DataSource): StripFact[] {
-  const d = s.drive_sync
+function collectionSyncFacts(s: DataSource): StripFact[] {
+  const d = s.drive_sync ?? s.confluence_sync
   if (!d) return []
   const last: StripFact = d.last_error
     ? {
@@ -156,7 +158,8 @@ function driveFacts(s: DataSource): StripFact[] {
 
 export function sourcePipeline(s: DataSource): StripFact[] {
   if (isDocumentSource(s.source_type)) return []
-  if (s.source_type === 'google_drive') return driveFacts(s)
+  if (s.source_type === 'google_drive' || s.source_type === 'confluence_service')
+    return collectionSyncFacts(s)
   if (s.source_type === 'sharepoint') return fileSourceFacts(s)
   const semantic = semanticFact(s)
   return [tablesFact(s), syncFact(s), ...(semantic ? [semantic] : []), feedsFact(s)]

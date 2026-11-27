@@ -545,6 +545,75 @@ def test_unreferenced_old_blob_is_cleaned_up_after_content_change(pg_repos, tmp_
     del file_id
 
 
+def test_atomic_document_replacement_preserves_index_and_blobs_until_indexing_succeeds(
+    pg_repos, pg_engine_at_head, monkeypatch, tmp_path
+):
+    from dataclasses import replace
+    from datetime import UTC, datetime, timedelta
+
+    from src.ingest.source_sync import CollectionSink, IncomingDocument, IngestOutcome, IngestRejected
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("src.ingest.document.embed_texts", lambda texts: None)
+    sink = CollectionSink(atomic_replacement=True)
+    first = IncomingDocument(
+        "confluence-service:pilot:example.atlassian.net:page:720",
+        "8401/Runbook [720]",
+        "Runbook",
+        "Original searchable instructions.",
+        source_url="https://example.atlassian.net/wiki/pages/viewpage.action?pageId=720",
+        modified_at=datetime(2026, 11, 26, tzinfo=UTC),
+    )
+    latest = replace(
+        first,
+        path="8401/Renamed runbook [720]",
+        filename="Renamed runbook",
+        markdown="Replacement candidate instructions.",
+        source_url="https://example.atlassian.net/wiki/pages/viewpage.action?pageId=721",
+        modified_at=first.modified_at + timedelta(hours=1),
+    )
+    file_id = sink.ingest(CORPUS_ID, first).file_id
+    peer = replace(latest, stable_id="peer", path="8401/Peer [722]", filename="Peer")
+    peer_id = sink.ingest(CORPUS_ID, peer).file_id
+    files = pg_repos.corpus_files_repo()
+    sources = pg_repos.corpus_file_sources_repo()
+    chunks = pg_repos.corpus_chunks_repo()
+    first_row, first_mapping, first_chunks = files.get(file_id), sources.get(file_id), chunks.list_for_file(file_id)
+    original_blob = Path(first_row["storage_path"])
+    shared_blob = Path(files.get(peer_id)["storage_path"])
+    assert first_row["processing_status"] == "indexed"
+    assert [chunk["text"] for chunk in first_chunks] == [first.markdown]
+    assert original_blob.read_text() == first.markdown
+    assert shared_blob.read_text() == latest.markdown
+
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text(
+                "ALTER TABLE corpus_chunks ADD CONSTRAINT reject_candidate_chunk "
+                "CHECK (text NOT LIKE '%Replacement candidate%') NOT VALID"
+            )
+        )
+    with pytest.raises(IngestRejected, match="reject_candidate_chunk"):
+        sink.ingest(CORPUS_ID, latest)
+    assert files.get(file_id) == first_row
+    assert sources.get(file_id) == first_mapping
+    assert chunks.list_for_file(file_id) == first_chunks
+    assert original_blob.read_text() == first.markdown
+    assert shared_blob.read_text() == latest.markdown
+    assert chunks.list_text_for_file(peer_id) == [latest.markdown]
+
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE corpus_chunks DROP CONSTRAINT reject_candidate_chunk"))
+    assert sink.ingest(CORPUS_ID, latest) == IngestOutcome(file_id, "updated")
+    assert files.get(file_id)["processing_status"] == "indexed"
+    assert files.get(file_id)["path"] == latest.path
+    assert sources.resolve(CORPUS_ID, first.stable_id) == file_id
+    assert sources.get(file_id)["source_url"] == latest.source_url
+    assert chunks.list_text_for_file(file_id) == [latest.markdown]
+    assert not original_blob.exists()
+    assert shared_blob.read_text() == latest.markdown
+
+
 def test_upload_files_endpoint_with_source_stable_id_end_to_end(pg_engine_at_head, monkeypatch, tmp_path):
     """HTTP round trip proving the form-field wiring itself, on the real PG
     backend."""

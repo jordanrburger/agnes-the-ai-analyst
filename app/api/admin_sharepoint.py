@@ -174,14 +174,15 @@ import hashlib
 import logging
 import re
 import secrets
-from collections.abc import Collection, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Collection, Iterable, Iterator
+from contextlib import ExitStack, contextmanager
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.api.admin_sharepoint_models import (
@@ -225,6 +226,7 @@ from connectors.sharepoint.webhook_secret import store_rotated_secret
 from src.repositories import (
     connection_secrets_repo,
     corpus_file_events_repo,
+    document_reader_access_repo,
     file_corpora_repo,
     resource_grants_repo,
     sharepoint_collection_consolidation_repo,
@@ -235,7 +237,10 @@ from src.repositories import (
 )
 from src.repositories.sharepoint_collection_consolidation_pg import ConsolidationConflict
 from src.sharepoint_access.connection_fold import apply_collection_fold, apply_split_merge
+from src.sharepoint_access.connection_fold import confluence_target_owner as _confluence_target_owner
 from src.sharepoint_access.connection_fold import connection_scopes as _scopes
+from src.sharepoint_access.connection_fold import foreign_connection_referencing as _foreign_connection_referencing
+from src.sharepoint_access.connection_fold import managed_destination_blocking as _managed_destination_blocking
 
 #: What this module is, to `resource_grants.source` (src/grant_sources.py).
 GRANT_SOURCE = "sharepoint_wizard"
@@ -1924,7 +1929,7 @@ def confirm_scope(
     new_config = {**(row.get("config") or {}), "scopes": scopes}
     if tombstone is not None:
         new_config["retired_scope_collections"] = retired
-    source_connections_repo().update(connection_id, config=new_config)
+    _write_sharepoint_targets((collection_id,), source_connections_repo().update, connection_id, config=new_config)
 
     # Audit the override TRANSITION only (false -> true) — never on a
     # re-confirm that resends an already-active override, same
@@ -2212,6 +2217,7 @@ async def bulk_add_scopes(
     # re-tick.
     retired = dict((row.get("config") or {}).get("retired_scope_collections") or {})
     retired_changed = False
+    targets = {target_collection_id} if target_collection_id else set()
 
     created: List[Dict[str, Any]] = []
     skipped: List[Dict[str, Any]] = []
@@ -2225,7 +2231,7 @@ async def bulk_add_scopes(
         new_config = {**(row.get("config") or {}), "scopes": scopes}
         if retired_changed:
             new_config["retired_scope_collections"] = retired
-        source_connections_repo().update(connection_id, config=new_config)
+        _write_sharepoint_targets(targets, source_connections_repo().update, connection_id, config=new_config)
 
     try:
         for path in paths:
@@ -2262,6 +2268,8 @@ async def bulk_add_scopes(
                         source_scope_id=source_scope_id,
                         created_by=user.get("id"),
                     )
+                else:
+                    targets.add(collection_id)
             scope_row = {
                 "source_scope_id": source_scope_id,
                 "display_path": path,
@@ -2276,13 +2284,13 @@ async def bulk_add_scopes(
             existing_by_id[source_scope_id] = scope_row
             created.append({"path": path, **_scope_out(scope_row, declared_corpus_ids, connection=row)})
     except SharePointGraphError as exc:
-        _persist()
+        await run_in_threadpool(_persist)
         raise HTTPException(
             status_code=502,
             detail={"error": "sharepoint_graph_error", "message": str(exc)},
         ) from exc
 
-    _persist()
+    await run_in_threadpool(_persist)
 
     log_safe(
         user_id=user.get("id"),
@@ -2553,35 +2561,24 @@ def _collection_ref(collection: Dict[str, Any]) -> Dict[str, Any]:
     return {"id": collection["id"], "name": collection["name"], "slug": collection["slug"]}
 
 
-def _foreign_connection_referencing(collection_id: str, *, exclude_connection_ids: Any) -> Optional[str]:
-    """The id of another SharePoint connection whose OWN scope still routes
-    to ``collection_id``, or ``None`` — the guard :func:`consolidate_collections`
-    uses to refuse folding away a collection a DIFFERENT connection's crawl
-    still depends on. ``exclude_connection_ids`` is every connection id THIS
-    fold already covers — a single connection's own id for a plain
-    consolidate, or the whole family for ``include_split_siblings: true``
-    (folding siblings TOGETHER is exactly the point; a sibling's own scope
-    routing to a collection is never "foreign" to its own family)."""
-    from src.ingest.document_source_access import reserved_connection_id
-
-    if (reserved := reserved_connection_id(collection_id)) is not None:
-        return reserved
-    excluded = {exclude_connection_ids} if isinstance(exclude_connection_ids, str) else set(exclude_connection_ids)
-    for connection in source_connections_repo().list(source_type="sharepoint"):
-        if connection.get("id") in excluded:
-            continue
-        for scope in _scopes(connection):
-            if scope.get("collection_id") == collection_id:
-                return connection.get("id")
-    return None
+@contextmanager
+def _sharepoint_explicit_collection_target(collection_id: str | None) -> Iterator[None]:
+    if not collection_id or not use_pg():
+        yield
+        return
+    with document_reader_access_repo().collection_lock(collection_id, shared=True) as acquired:
+        if not acquired or _confluence_target_owner(collection_id):
+            raise HTTPException(status_code=409, detail="document_source_collection_already_bound")
+        yield
 
 
-def _managed_destination_blocking(target_id: str | None) -> list[dict[str, str]]:
-    from src.ingest.document_source_access import reserved_connection_id
-
-    if target_id and (connection_id := reserved_connection_id(target_id)) is not None:
-        return [{"collection_id": target_id, "connection_id": connection_id}]
-    return []
+def _write_sharepoint_targets(
+    collection_ids: Iterable[str | None], write: Callable[..., Any], *args: Any, **kwargs: Any
+) -> None:
+    with ExitStack() as leases:
+        for collection_id in sorted({value for value in collection_ids if value}):
+            leases.enter_context(_sharepoint_explicit_collection_target(collection_id))
+        write(*args, **kwargs)
 
 
 @contextmanager
@@ -3414,131 +3411,129 @@ async def apply_split(
         )
 
     plan = await _compute_split_plan(row, n=body.n, min_modified=body.min_modified, drive_id=None)
-    base_config = _cloned_base_config(row)
 
-    # Mint the shared target NOW if it doesn't exist yet (a named target, or
-    # the "mint one after the source" default) — deferred until the plan
-    # above has actually succeeded, and minted AT MOST once for the whole
-    # split, never once per folder or once per part (that would be exactly
-    # the fork this default exists to avoid). `per_folder_collections=True`
-    # leaves `shared_collection_ref` `None`, and each folder mints its own
-    # below, as before.
-    shared_collection_id: Optional[str] = None
-    if shared_collection_ref is not None:
-        shared_collection_id = shared_collection_ref["id"]
-        if shared_collection_id is None:
-            shared_collection_id = _create_named_collection(
-                name=shared_collection_ref["name"], created_by=user.get("id"), connection_name=row.get("name")
-            )
-            minted = file_corpora_repo().get(shared_collection_id)
-            if minted is not None:
-                shared_collection_ref = _collection_ref(minted)
+    def commit_split(shared_collection_ref: dict[str, Any] | None) -> dict[str, Any]:
+        repo = source_connections_repo()
+        base_config = _cloned_base_config(row)
 
-    extraction_cfg: Dict[str, Any] = {}
-    if body.min_modified:
-        extraction_cfg["crawl"] = {"min_modified": body.min_modified}
-    facts_cfg: Dict[str, Any] = {}
-    if body.retry_mode is not None:
-        facts_cfg["retry_mode"] = body.retry_mode
-    if body.transport is not None:
-        facts_cfg["transport"] = body.transport
-    if facts_cfg:
-        extraction_cfg["facts"] = facts_cfg
+        shared_collection_id: Optional[str] = None
+        if shared_collection_ref is not None:
+            shared_collection_id = shared_collection_ref["id"]
+            if shared_collection_id is None:
+                shared_collection_id = _create_named_collection(
+                    name=shared_collection_ref["name"], created_by=user.get("id"), connection_name=row.get("name")
+                )
+                if minted := file_corpora_repo().get(shared_collection_id):
+                    shared_collection_ref = _collection_ref(minted)
 
-    split_created_at = datetime.now(timezone.utc).isoformat()
+        extraction_cfg: Dict[str, Any] = {}
+        if body.min_modified:
+            extraction_cfg["crawl"] = {"min_modified": body.min_modified}
+        facts_cfg: Dict[str, Any] = {}
+        if body.retry_mode is not None:
+            facts_cfg["retry_mode"] = body.retry_mode
+        if body.transport is not None:
+            facts_cfg["transport"] = body.transport
+        if facts_cfg:
+            extraction_cfg["facts"] = facts_cfg
 
-    created: List[Dict[str, Any]] = []
-    for part, (name, group) in enumerate(zip(target_names, plan["groups"]), start=1):
-        scope_rows = []
-        for folder in group["folders"]:
-            if shared_collection_id is not None:
-                collection_id = shared_collection_id
-            else:
-                collection_id = _create_scope_collection(
-                    connection_name=name,
-                    display_path=folder["name"],
-                    source_scope_id=folder["id"],
+        split_created_at = datetime.now(timezone.utc).isoformat()
+
+        created: List[Dict[str, Any]] = []
+        with _sharepoint_explicit_collection_target(shared_collection_id):
+            for part, (name, group) in enumerate(zip(target_names, plan["groups"]), start=1):
+                scope_rows = []
+                for folder in group["folders"]:
+                    if shared_collection_id is not None:
+                        collection_id = shared_collection_id
+                    else:
+                        collection_id = _create_scope_collection(
+                            connection_name=name,
+                            display_path=folder["name"],
+                            source_scope_id=folder["id"],
+                            created_by=user.get("id"),
+                        )
+                    scope_rows.append(
+                        {
+                            "source_scope_id": folder["id"],
+                            "display_path": folder["name"],
+                            "anonymize": False,
+                            "collection_id": collection_id,
+                            "access_mode": "manual",
+                            "drive_id": plan["drive_id"],
+                            "include_excluded_subtrees": False,
+                        }
+                    )
+
+                new_config: Dict[str, Any] = {
+                    **base_config,
+                    "scopes": scope_rows,
+                    "split": {
+                        "parent_connection_id": connection_id,
+                        "part": part,
+                        "n": body.n,
+                        "created_at": split_created_at,
+                    },
+                }
+                if extraction_cfg:
+                    new_config["extraction"] = dict(extraction_cfg)
+
+                new_id = str(uuid4())
+                repo.create(
+                    id=new_id,
+                    name=name,
+                    source_type="sharepoint",
+                    config=new_config,
+                    token_env=row.get("token_env"),
+                    is_default=False,
                     created_by=user.get("id"),
                 )
-            scope_rows.append(
-                {
-                    "source_scope_id": folder["id"],
-                    "display_path": folder["name"],
-                    "anonymize": False,
-                    "collection_id": collection_id,
-                    "access_mode": "manual",
-                    "drive_id": plan["drive_id"],
-                    "include_excluded_subtrees": False,
-                }
-            )
-
-        new_config: Dict[str, Any] = {
-            **base_config,
-            "scopes": scope_rows,
-            "split": {
-                "parent_connection_id": connection_id,
-                "part": part,
-                "n": body.n,
-                "created_at": split_created_at,
-            },
-        }
-        if extraction_cfg:
-            new_config["extraction"] = dict(extraction_cfg)
-
-        new_id = str(uuid4())
-        repo.create(
-            id=new_id,
-            name=name,
-            source_type="sharepoint",
-            config=new_config,
-            token_env=row.get("token_env"),
-            is_default=False,
-            created_by=user.get("id"),
-        )
-        created.append(
-            {
-                "id": new_id,
-                "name": name,
-                "folders": [_public_folder(f) for f in group["folders"]],
-                "documents": group["documents"],
-            }
-        )
-
-    if body.start:
-        usable, _readiness_error = _extraction_readiness()
-        if usable:
-            from src.repositories import jobs_repo
-
-            for entry in created:
-                new_row = repo.get(entry["id"])
-                if new_row is None:
-                    continue
-                job = jobs_repo().enqueue(
-                    "corpus-extraction",
-                    {"connection_id": entry["id"]},
-                    idempotency_key=_extraction_idempotency_key(entry["id"]),
+                created.append(
+                    {
+                        "id": new_id,
+                        "name": name,
+                        "folders": [_public_folder(f) for f in group["folders"]],
+                        "documents": group["documents"],
+                    }
                 )
-                _record_extraction_dispatch(new_row, job["id"])
 
-    log_safe(
-        user_id=user.get("id"),
-        action="sharepoint_connection.split_apply",
-        resource=f"source_connection:{connection_id}",
-        params={
-            "n": body.n,
-            "min_modified": body.min_modified,
-            "transport": body.transport,
-            "retry_mode": body.retry_mode,
-            "start": body.start,
-            "created_ids": [c["id"] for c in created],
-            "shared_collection_id": shared_collection_id,
-            "per_folder_collections": body.per_folder_collections,
-        },
-        result="success",
-    )
+            if body.start:
+                usable, _readiness_error = _extraction_readiness()
+                if usable:
+                    from src.repositories import jobs_repo
+
+                    for entry in created:
+                        new_row = repo.get(entry["id"])
+                        if new_row is None:
+                            continue
+                        job = jobs_repo().enqueue(
+                            "corpus-extraction",
+                            {"connection_id": entry["id"]},
+                            idempotency_key=_extraction_idempotency_key(entry["id"]),
+                        )
+                        _record_extraction_dispatch(new_row, job["id"])
+
+        log_safe(
+            user_id=user.get("id"),
+            action="sharepoint_connection.split_apply",
+            resource=f"source_connection:{connection_id}",
+            params={
+                "n": body.n,
+                "min_modified": body.min_modified,
+                "transport": body.transport,
+                "retry_mode": body.retry_mode,
+                "start": body.start,
+                "created_ids": [c["id"] for c in created],
+                "shared_collection_id": shared_collection_id,
+                "per_folder_collections": body.per_folder_collections,
+            },
+            result="success",
+        )
+
+        return {"connections": created, "collection": shared_collection_ref}
 
     response.headers["Deprecation"] = "true"
-    return {"connections": created, "collection": shared_collection_ref}
+    return await run_in_threadpool(commit_split, shared_collection_ref)
 
 
 # ---------------------------------------------------------------------------
