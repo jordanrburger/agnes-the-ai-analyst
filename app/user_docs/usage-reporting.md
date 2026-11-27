@@ -70,6 +70,15 @@ receiver can tell instances apart.
   made while {{ brand }} chat is answering carries the id of that answer, so a
   tool call can be matched to the answer it was part of.
 
+**Home**
+
+- You open Home, and which layout it shows. Opening it again in the same
+  15-minute window counts once.
+- You open a number or a Waiting on you item from Home, and its kind from a
+  fixed list (for example a metric, a check, an approval or a finding). Its
+  title and value are never recorded.
+- You pin a number to Home or unpin it, and which metric or artifact it is.
+
 **Data access**
 
 - A table refused to you on a query, a catalog read, a snapshot or a data

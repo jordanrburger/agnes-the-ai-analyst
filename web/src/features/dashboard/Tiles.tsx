@@ -75,6 +75,7 @@ import {
   waitingTitle,
   waitsForApproval,
 } from './tileView'
+import { HOME_ITEM_NUMBER } from './homeEvents'
 
 type Client = ReturnType<typeof homeDashboardApi>
 
@@ -235,11 +236,13 @@ function PinnedTile({
     onRetry: retry,
   })
   const remove = () => onRemove(pin)
+  const track = { item: HOME_ITEM_NUMBER, kind: pin.kind }
   const openEarly = monitoring?.opener(pin, flagged)
   if (!pin.available) {
     const why = unavailableOf(pin)
     return (
       <MetricTile
+        track={track}
         shaped={shaped}
         after={after}
         status={flagged}
@@ -261,6 +264,7 @@ function PinnedTile({
   if (data.isPending)
     return (
       <MetricTile
+        track={track}
         shaped={shaped}
         after={after}
         status={flagged}
@@ -282,6 +286,7 @@ function PinnedTile({
     if (known)
       return (
         <MetricTile
+          track={track}
           shaped={shaped}
           after={after}
           status={flagged}
@@ -306,6 +311,7 @@ function PinnedTile({
     const reason = failure(data.error)
     return (
       <MetricTile
+        track={track}
         shaped={shaped}
         after={after}
         status={flagged}
@@ -330,6 +336,7 @@ function PinnedTile({
   if (view.state.kind === 'unavailable')
     return (
       <MetricTile
+        track={track}
         shaped={shaped}
         after={after}
         status={flagged}
@@ -357,6 +364,7 @@ function PinnedTile({
     (view.state.change?.movement === 'up' || view.state.change?.movement === 'down')
   return (
     <MetricTile
+      track={track}
       after={after}
       label={label}
       showSource={sameName}

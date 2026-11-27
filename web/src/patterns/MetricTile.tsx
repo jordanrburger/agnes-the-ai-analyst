@@ -5,7 +5,7 @@ import { AppLink } from './AppLink'
 import { OverflowMenu } from './OverflowMenu'
 import { CtaTile } from './ConnectTile'
 import { DeltaChip, type DeltaMovement, type DeltaTone } from './DeltaChip'
-import { MetricCard, MetricCardGrid } from './MetricCard'
+import { MetricCard, MetricCardGrid, type MetricTrack } from './MetricCard'
 import { Timestamp } from './Timestamp'
 import { TileFigure, type TileFigureData } from './TileFigure'
 import './patterns.css'
@@ -80,6 +80,7 @@ export interface MetricTileProps {
   wide?: boolean
   shaped?: boolean
   finding?: MetricFinding
+  track?: MetricTrack
 }
 
 export interface MetricFinding {
@@ -370,6 +371,7 @@ function ReadyTile({
     <MetricCard
       {...picked}
       label={label}
+      track={props.track}
       showSource={props.showSource}
       href={onOpen ? undefined : href}
       onOpen={onOpen}
@@ -443,6 +445,7 @@ export function MetricTile(props: MetricTileProps) {
     <MetricCard
       {...picked}
       label={label}
+      track={props.track}
       showSource={props.showSource}
       href={onOpen ? undefined : href}
       onOpen={onOpen}

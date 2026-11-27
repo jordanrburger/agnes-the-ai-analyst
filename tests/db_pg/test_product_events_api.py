@@ -282,3 +282,51 @@ def test_creating_an_agent_records_one_agent_created_event(env):
     rows = [r for r in product_events_repo().export_rows(**window) if r["event"] == "agent.created"]
     assert [r["object_id"] for r in rows] == [created.json()["id"]]
     assert rows[0]["section"] == "agents"
+
+
+def test_me_home_events_records_views_and_opens_without_content(env):
+    from src.repositories import product_events_repo
+
+    window = {"since": datetime.now(UTC) - timedelta(days=1), "until": datetime.now(UTC) + timedelta(days=1)}
+
+    def home_rows() -> list[dict]:
+        return [r for r in product_events_repo().export_rows(**window) if r["event"].startswith("home.")]
+
+    viewed = {"event": "home.viewed", "layout": "focus"}
+    assert env.c.post("/api/me/home-events", json=viewed, headers=env.analyst).status_code == 204
+    assert env.c.post("/api/me/home-events", json=viewed, headers=env.analyst).status_code == 204
+    opened = {"event": "home.item_opened", "item": "needs_you", "kind": "finding"}
+    assert env.c.post("/api/me/home-events", json=opened, headers=env.analyst).status_code == 204
+    number = {"event": "home.item_opened", "item": "number", "kind": "metric"}
+    assert env.c.post("/api/me/home-events", json=number, headers=env.analyst).status_code == 204
+    rows = sorted(home_rows(), key=lambda r: r["occurred_at"])
+    assert [(r["event"], r["section"], r["client_kind"], r["actor_kind"]) for r in rows] == [
+        ("home.viewed", "home", "web", "person"),
+        ("home.item_opened", "home", "web", "person"),
+        ("home.item_opened", "home", "web", "person"),
+    ]
+    assert rows[0]["attrs"] == {"layout": "focus"}
+    assert rows[1]["attrs"] == {"item": "needs_you", "kind": "finding"}
+    assert rows[2]["attrs"] == {"item": "number", "kind": "metric"}
+    assert all(r["object_id"] is None for r in rows)
+
+    for bad in (
+        {"event": "home.item_opened"},
+        {"event": "home.item_opened", "item": "agent"},
+        {"event": "home.item_opened", "item": "number", "kind": "Revenue for ana@example.com"},
+        {"event": "home.item_opened", "item": "number", "kind": "acme_q4_churn"},
+        {"event": "home.viewed", "layout": "grid"},
+        {"event": "chat.message_sent"},
+    ):
+        assert env.c.post("/api/me/home-events", json=bad, headers=env.analyst).status_code == 422, bad
+    assert len(home_rows()) == 3
+
+
+def test_me_home_events_is_quiet_while_reporting_is_off(env, monkeypatch):
+    from src.repositories import product_events_repo
+
+    monkeypatch.setattr("src.product_events.emit.enabled", lambda: False)
+    body = {"event": "home.viewed", "layout": "classic"}
+    assert env.c.post("/api/me/home-events", json=body, headers=env.analyst).status_code == 204
+    window = {"since": datetime.now(UTC) - timedelta(days=1), "until": datetime.now(UTC) + timedelta(days=1)}
+    assert list(product_events_repo().export_rows(**window)) == []

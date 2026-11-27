@@ -4,6 +4,11 @@ import { DeltaChip, type DeltaChipProps } from './DeltaChip'
 import { Sparkline, type SparklineTone } from './Sparkline'
 import './MetricCard.css'
 
+export interface MetricTrack {
+  item: string
+  kind?: string
+}
+
 export interface MetricCardProps {
   label: string
   showSource?: boolean
@@ -29,6 +34,7 @@ export interface MetricCardProps {
   state?: string
   stale?: boolean
   children?: ReactNode
+  track?: MetricTrack
 }
 
 const INNER_CONTROL =
@@ -70,6 +76,7 @@ export function MetricCard({
   state,
   stale,
   children,
+  track,
 }: MetricCardProps) {
   return (
     <article
@@ -84,6 +91,8 @@ export function MetricCard({
       data-disabled={disabled ? '' : undefined}
       data-whole={whole ? '' : undefined}
       data-show-source={showSource ? '' : undefined}
+      data-track-item={track?.item}
+      data-track-kind={track?.kind}
       onClick={whole ? openFromCard : undefined}
     >
       <h3 className="metric-tile__label" title={label}>

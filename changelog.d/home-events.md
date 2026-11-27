@@ -1,0 +1,2 @@
+### Added
+- **Home usage in product events.** When product events are on, Agnes records that a person opened Home (and which layout), opened a number or a Needs you item from it (with its kind, never its title or value), and pinned or unpinned a Home number. The records go to the same `agnes_event` table as the chat, artifact and agent events, so you can see whether people start their day on Home and act from it.

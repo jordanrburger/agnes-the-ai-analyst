@@ -82684,6 +82684,81 @@
         "title": "HomeAgent",
         "type": "object"
       },
+      "HomeEventRecord": {
+        "properties": {
+          "event": {
+            "enum": [
+              "home.viewed",
+              "home.item_opened"
+            ],
+            "title": "Event",
+            "type": "string"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "enum": [
+                  "number",
+                  "needs_you"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "artifact",
+                  "metric",
+                  "usage",
+                  "check",
+                  "approval",
+                  "question",
+                  "finding",
+                  "task",
+                  "review",
+                  "mention",
+                  "access",
+                  "agent",
+                  "meeting",
+                  "signal",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "layout": {
+            "anyOf": [
+              {
+                "enum": [
+                  "focus",
+                  "classic"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layout"
+          }
+        },
+        "required": [
+          "event"
+        ],
+        "title": "HomeEventRecord",
+        "type": "object"
+      },
       "HomeLayoutBody": {
         "properties": {
           "if_updated_at": {
@@ -280616,6 +280691,65 @@
         "summary": "Get External Identity",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/api/me/home-events": {
+      "post": {
+        "description": "Record that a person opened Home, or opened a number or a Needs you item\nfrom it. The server stamps the time and the person; only the layout, what\nwas opened and its kind travel, never a title, an id or a value. Opening Home\nagain in the same 15-minute window counts once. Credentials that are not a\nperson's are ignored, and so is every call where product events are off\n(including an instance without Postgres). 600 per user per hour.",
+        "operationId": "record_home_event_api_me_home_events_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HomeEventRecord"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Home Event",
+        "tags": [
+          "product-events"
         ]
       }
     },

@@ -9,7 +9,7 @@ from typing import Any
 
 SCHEMA_VERSION = 1
 
-SECTIONS = ("users", "chat", "artifacts", "agents", "tools", "data", "sessions", "system")
+SECTIONS = ("users", "chat", "artifacts", "agents", "tools", "data", "sessions", "home", "system")
 
 ACTOR_KINDS = ("person", "schedule", "agent", "system", "anonymous", "guest")
 
@@ -73,6 +73,9 @@ ATTR_KEYS = frozenset(
         "denial_reason",
         "next_step",
         "addable_packages",
+        "layout",
+        "item",
+        "change",
     }
 )
 
@@ -111,6 +114,9 @@ EVENTS: dict[str, EventSpec] = {
         "sessions", "turns", "tool_calls", "tool_errors", "mcp_calls", "model", "origin", "tokens_in", "tokens_out"
     ),
     "data.access_denied": _spec("data", "denial_reason", "next_step", "addable_packages"),
+    "home.viewed": _spec("home", "layout"),
+    "home.item_opened": _spec("home", "item", "kind"),
+    "home.pin_changed": _spec("home", "change", "kind"),
     "product.test": _spec("system"),
 }
 

@@ -1657,6 +1657,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/product-events/endpoint-secret": "product_events.endpoint_secret.set",
     "DELETE /api/admin/product-events/endpoint-secret": "product_events.endpoint_secret.clear",
     "POST /api/me/product-events": "exempt:noise",
+    "POST /api/me/home-events": "exempt:noise",
     "POST /api/admin/ops-export/runs": "ops_export.run_requested",
     "POST /api/admin/ops-export/setup": "ops_export.setup",
     "PUT /api/admin/ops-export/token": "ops_export.token.set",

@@ -16943,6 +16943,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/home-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["record_home_event_api_me_home_events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/home-stats": {
         parameters: {
             query?: never;
@@ -40468,6 +40484,12 @@ export interface components {
             icon_url: string | null;
             id: string;
             label: string;
+        };
+        HomeEventRecord: {
+            event: "home.viewed" | "home.item_opened";
+            item?: ("number" | "needs_you") | null;
+            kind?: ("artifact" | "metric" | "usage" | "check" | "approval" | "question" | "finding" | "task" | "review" | "mention" | "access" | "agent" | "meeting" | "signal" | "other") | null;
+            layout?: ("focus" | "classic") | null;
         };
         HomeLayoutBody: {
             if_updated_at?: string | null;
@@ -113161,6 +113183,49 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_home_event_api_me_home_events_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomeEventRecord"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: {
                 headers: {

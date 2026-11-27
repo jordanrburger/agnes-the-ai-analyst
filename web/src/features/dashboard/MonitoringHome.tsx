@@ -55,6 +55,7 @@ import {
 import { TellSomeone } from './TellSomeone'
 import { metricHref } from './metricTiles'
 import { PINS_KEY, type HomePin, type HomePinList } from './api'
+import { HOME_ITEM_NUMBER } from './homeEvents'
 
 type Source = components['schemas']['MonitoringSourceOut']
 type Observation = components['schemas']['MonitoringObservationOut']
@@ -1047,6 +1048,7 @@ export function MonitoringHome({
           label,
           node: (
             <MetricTile
+              track={{ item: HOME_ITEM_NUMBER, kind: 'check' }}
               label={label}
               showSource={repeated.has(nameKey(label))}
               href={sourceHref(entry.indicator.source)}

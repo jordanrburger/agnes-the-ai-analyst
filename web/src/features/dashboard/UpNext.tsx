@@ -30,6 +30,7 @@ import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentIndexRow } from '../agents-list/model'
 import { WEEK_RUNS_KEY, lastWeekStart, weekDots, weekLanes, weekStart, type WeekDot } from './week'
 import { WeekOfWork } from './WeekOfWork'
+import { inboxKind, needsYouTrack } from './homeEvents'
 
 export const NEEDS_SHOWN = 5
 export const TODAY_SHOWN = 5
@@ -289,8 +290,10 @@ function InboxRow({
   resolve,
   onOpen,
   answerHere,
+  needsYou,
 }: {
   api: ApiClient
+  needsYou: boolean
   day: InboxDay
   now: Date
   resolve: InboxResolve
@@ -299,10 +302,12 @@ function InboxRow({
 }) {
   const { item } = day
   const inline = inlineKind(item)
+  const track = needsYou ? needsYouTrack(inboxKind(item.kind)) : {}
   return (
     <ResolveRow leaving={resolve.leaving.has(item.id)}>
       <span data-need={item.id} hidden />
       <ListRow
+        {...track}
         onClick={() => onOpen(day)}
         aria-haspopup="dialog"
         mark={<InboxMark kind={item.kind} targetType={item.target_type} size={28} />}
@@ -316,6 +321,7 @@ function InboxRow({
             <NotificationResolve api={api} item={item} resolve={resolve} />
           ) : (
             <Button
+              {...track}
               type="button"
               variant="secondary"
               size="small"
@@ -360,11 +366,13 @@ function Rows({
   resolve,
   onOpen,
   answerHere,
+  needsYou,
 }: {
   api: ApiClient
   items: DayItem[]
   now: Date
   label: string
+  needsYou: boolean
   resolve: InboxResolve
   onOpen: (day: InboxDay) => void
   answerHere: boolean
@@ -382,6 +390,7 @@ function Rows({
               resolve={resolve}
               onOpen={onOpen}
               answerHere={answerHere}
+              needsYou={needsYou}
             />
           )
         const ask =
@@ -395,7 +404,17 @@ function Rows({
                     note: item.context,
                   }
                 : undefined
-        return <NeedItemRow key={item.id} item={item} now={now} opensRow dense ask={ask} />
+        return (
+          <NeedItemRow
+            key={item.id}
+            item={item}
+            now={now}
+            opensRow
+            dense
+            ask={ask}
+            needsYou={needsYou}
+          />
+        )
       })}
     </LandingList>
   )
@@ -721,7 +740,7 @@ interface TriageState {
   resolve: InboxResolve
   open: (day: InboxDay) => void
   onAskAdmin: (item: AgentDay) => void
-  rows: (items: DayItem[], label: string, answerHere: boolean) => ReactNode
+  rows: (items: DayItem[], label: string, answerHere: boolean, needsYou?: boolean) => ReactNode
   showDrawer: (tier: Tier, start?: number) => void
   onPage: boolean
 }
@@ -800,7 +819,7 @@ export function Triage({
     setDrawer(null)
     setAsking(item)
   }
-  const rows = (items: DayItem[], label: string, answerHere: boolean) => (
+  const rows = (items: DayItem[], label: string, answerHere: boolean, needsYou = false) => (
     <Rows
       api={api}
       items={items}
@@ -809,6 +828,7 @@ export function Triage({
       resolve={resolve}
       onOpen={open}
       answerHere={answerHere}
+      needsYou={needsYou}
     />
   )
   const showDrawer = (tier: Tier, start = 0) => {
@@ -859,7 +879,7 @@ export function Triage({
         count={asked.length}
         from={from}
       >
-        {rows(asked, 'Everything waiting on you', !opened)}
+        {rows(asked, 'Everything waiting on you', !opened, true)}
       </Drawer>
       <Drawer
         open={drawer === 'workspace'}
@@ -1047,7 +1067,7 @@ export function WhatsNext({
                 ? (remembered ?? 3) > 0 && <LoadingRows count={remembered ?? 3} />
                 : asked.length > 0 && (
                     <>
-                      {rows(asked.slice(0, NEEDS_SHOWN), 'Waiting on you', onPage)}
+                      {rows(asked.slice(0, NEEDS_SHOWN), 'Waiting on you', onPage, true)}
                       {extra.length > 0 && (
                         <Button
                           variant="invisible"
