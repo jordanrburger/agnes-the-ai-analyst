@@ -26,6 +26,7 @@ from src.data_apps.identity import (
 )
 from src.data_apps.views import (
     VIEWS_FILE,
+    HARD_MAX_ROW_LIMIT,
     VIEWS_FILE_MAX_BYTES,
     ViewsDeclaration,
     ViewsError,
@@ -499,7 +500,7 @@ def run_action(
     headers.update(mapped)
     url = f"http://agnes-dataapp-{row['slug']}:8888{path}"
     options: dict[str, Any] = {"headers": headers}
-    if action.method == "DELETE":
+    if action.method in ("DELETE", "GET"):
         options["params"] = payload
     else:
         options["json"] = payload
@@ -543,7 +544,27 @@ def run_action(
         "untrusted_data": True,
         "notice": ACTION_NOTICE,
     }
+    if action.read_only and result["ok"] and not truncated:
+        table = _tabular(body)
+        if table is not None:
+            result["table"] = table
     return result, identity
+
+
+def _tabular(body: Any) -> dict[str, Any] | None:
+    rows = body.get("rows") if isinstance(body, dict) else body
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
+        return None
+    columns: list[str] = []
+    for r in rows[:HARD_MAX_ROW_LIMIT]:
+        columns.extend(str(k) for k in r if str(k) not in columns)
+    kept = rows[:HARD_MAX_ROW_LIMIT]
+    return {
+        "columns": columns,
+        "rows": [[_json_safe(r.get(c)) for c in columns] for r in kept],
+        "row_count": len(kept),
+        "truncated": len(rows) > len(kept),
+    }
 
 
 def _json_safe(value: Any) -> Any:

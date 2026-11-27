@@ -1341,12 +1341,15 @@ def _views_fail(resp, slug: str) -> None:
     if (
         resp.status_code == 409
         and isinstance(detail, dict)
-        and (str(detail.get("error", "")).startswith("agent_access_") or detail.get("error") == "app_waking")
+        and (
+            str(detail.get("error", "")).startswith("agent_access_")
+            or detail.get("error") in ("app_waking", "app_starting")
+        )
     ):
         typer.echo(f"Failed: {detail.get('message')}", err=True)
         raise typer.Exit(1)
     if resp.status_code == 409 and isinstance(detail, dict) and detail.get("error") == "app_not_running":
-        typer.echo("Failed: the app is stopped or failed. Its owner starts it again by deploying it.", err=True)
+        typer.echo(f"Failed: {(detail or {}).get('message') or 'the app is stopped or failed.'}", err=True)
         raise typer.Exit(1)
     if resp.status_code == 404 and detail == "action_not_found":
         typer.echo(f"Failed: no such action. Try: agnes app agent-info {slug}", err=True)
