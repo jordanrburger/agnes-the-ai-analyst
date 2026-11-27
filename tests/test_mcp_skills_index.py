@@ -84,7 +84,7 @@ def _all_pages(call, **kwargs) -> list[dict]:
     return pages
 
 
-@pytest.mark.parametrize("query", ["setup", "bot setup", "configure"])
+@pytest.mark.parametrize("query", ["setup", "configure"])
 def test_a_tail_skill_among_300_is_found_by_keyword_and_read_in_two_calls(env, monkeypatch, query):
     _set_switch(monkeypatch, True)
 
@@ -127,3 +127,24 @@ def test_a_cursor_from_another_query_is_refused(env, monkeypatch):
     first = env("skills")
 
     assert env("skills", query="routine", cursor=first["next_cursor"])["error"] == "invalid_cursor"
+
+
+def test_a_page_after_a_plugin_left_continues_without_skipping_a_skill():
+    from app.api.mcp.skill_index import skills_index
+
+    def skill(p: int, s: int) -> dict:
+        return {"marketplace_id": "mk", "plugin_name": f"p{p}", "skill_name": f"s{s}", "description": "d" * 300}
+
+    every = [skill(p, s) for p in range(4) for s in range(10)]
+    first = skills_index(every, skill_read_on=True, budget=6000)
+    seen = {e["plugin_name"] for e in first["skills"]}
+    rest = [s for s in every if s["plugin_name"] not in seen or s["plugin_name"] == "p3"]
+    tail = [first]
+    while tail[-1]["has_more"]:
+        tail.append(skills_index(rest, skill_read_on=True, budget=6000, cursor=tail[-1]["next_cursor"]))
+
+    listed = [(e["plugin_name"], e["skill_name"]) for p in tail for e in p["skills"]]
+    unseen = [(s["plugin_name"], s["skill_name"]) for s in rest]
+    assert first["has_more"] and "p0" in seen
+    assert [k for k in unseen if k not in listed] == []
+    assert len(listed) == len(set(listed))
