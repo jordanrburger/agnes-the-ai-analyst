@@ -2917,13 +2917,13 @@ def test_a_cancel_that_lands_while_the_socket_stops_attaching_stays_the_callers_
 
             async def attach():
                 try:
-                    await asyncio.sleep(10)
+                    await asyncio.Event().wait()
                 except asyncio.CancelledError:
                     scope.cancel()
                     raise
 
             await _read_during_attach(attach, reader)
-            await asyncio.sleep(10)
+            await asyncio.sleep(0)
         return scope.cancelled_caught
 
     assert asyncio.run(run())

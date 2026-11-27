@@ -157,8 +157,10 @@ export function CollectionSyncDetail({
             type="button"
             variant="secondary"
             size="small"
-            disabled={syncing || !canSync}
-            title={!canSync ? 'Edit the connection to add its scoped API token.' : undefined}
+            disabled={syncing}
+            disabledReason={
+              canSync ? undefined : 'Edit the connection to add its scoped API token.'
+            }
             onClick={() => void start(false)}
           >
             {syncing ? 'Syncing…' : 'Sync now'}
