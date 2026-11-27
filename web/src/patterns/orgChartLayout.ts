@@ -441,14 +441,15 @@ export function metricsFor(input: Pick<OrgChartInput, 'density' | 'detail'>): Ch
   if (input.detail === 'far')
     return {
       ...base,
-      cardW: 200,
-      cardH: 40,
-      plainH: 40,
+      cardW: 148,
+      cardH: 56,
+      plainH: 56,
       slimH: 32,
       moreH: 40,
       stubW: 110,
       stubH: 32,
-      gapX: 12,
+      indent: 20,
+      gapX: 10,
       gapY: 32,
       rowGap: 8,
     }

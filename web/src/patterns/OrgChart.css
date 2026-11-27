@@ -669,8 +669,15 @@
 }
 
 .org-chart__node .list-row__title {
-  font-size: calc(13px + 7px * var(--oc-wf));
-  line-height: calc(18px + 6px * var(--oc-wf));
+  font-size: calc(13px + 5px * var(--oc-wf));
+  line-height: calc(18px + 4px * var(--oc-wf));
+}
+
+.org-chart__node:not([data-slim]) .org-chart__name {
+  display: -webkit-box;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .org-chart__title > :not(.org-chart__name) {
