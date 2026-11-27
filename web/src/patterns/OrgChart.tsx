@@ -655,6 +655,7 @@ async function photoData(url: string): Promise<string | undefined> {
 }
 
 const PHOTO_POOL = 6
+const MORPH_MS = 340
 
 function stubText(node: OrgChartNode, kept: number): string {
   return `${formatNumber(stubCount(node, kept))} more`
@@ -723,6 +724,8 @@ export function OrgChart(props: OrgChartProps) {
   const last = useRef<{ layout: OrgChartLayout; view: ChartView } | undefined>(undefined)
   const pending = useRef<string | undefined>(undefined)
   const pendingFit = useRef<ChartDetail | undefined>(undefined)
+  const drawn = useRef<ChartDetail>('mid')
+  const morphTimer = useRef<number | undefined>(undefined)
   const goal = props.start && layout.byId.has(props.start) ? props.start : active
   const centre = goal !== undefined && goal === props.start
   const target = goal ? layout.byId.get(goal) : undefined
@@ -765,7 +768,9 @@ export function OrgChart(props: OrgChartProps) {
       )
       view.current = inside
       el.style.transition =
-        animate && !reducedMotion() ? 'transform 340ms cubic-bezier(0.2, 0.7, 0.2, 1)' : 'none'
+        animate && !reducedMotion()
+          ? `transform ${MORPH_MS}ms cubic-bezier(0.2, 0.7, 0.2, 1)`
+          : 'none'
       el.style.transform = `translate(${inside.x}px, ${inside.y}px) scale(${inside.k})`
       if (zoomLabel.current) zoomLabel.current.textContent = `${percent(inside)}%`
       setDetail(detailLevel(inside.k))
@@ -836,6 +841,14 @@ export function OrgChart(props: OrgChartProps) {
   }, [props.fit, resetKey, layout, bounds, commit])
 
   useLayoutEffect(() => {
+    const morph = drawn.current !== detail && !reducedMotion()
+    drawn.current = detail
+    if (morph && root.current) {
+      const el = root.current
+      el.dataset.morph = ''
+      window.clearTimeout(morphTimer.current)
+      morphTimer.current = window.setTimeout(() => delete el.dataset.morph, MORPH_MS + 60)
+    }
     const box = viewport.current
     const before = last.current
     last.current = { layout, view: view.current }
@@ -865,7 +878,7 @@ export function OrgChart(props: OrgChartProps) {
     const from = id ? before.layout.byId.get(id) : undefined
     const to = id ? layout.byId.get(id) : undefined
     if (!from || !to || (from.x === to.x && from.y === to.y)) return
-    commit(anchoredView(from, to, current))
+    commit(anchoredView(from, to, current), morph)
     last.current = { layout, view: view.current }
   })
 
@@ -881,6 +894,8 @@ export function OrgChart(props: OrgChartProps) {
   useEffect(() => {
     paintMini(view.current)
   }, [layout, paintMini])
+
+  useEffect(() => () => window.clearTimeout(morphTimer.current), [])
 
   const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
     const direction = DIRECTIONS[event.key]
