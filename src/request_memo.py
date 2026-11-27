@@ -117,10 +117,28 @@ def without_request_memo() -> Iterator[None]:
         _memo.reset(token)
 
 
-def memoized(key: Hashable, compute: Callable[[], T], *, tables: Iterable[str] | None = None) -> T:
+_NO_REPOSITORY = object()
+
+
+def _repository_key(key: Hashable, on: object) -> Hashable | None:
+    if on is _NO_REPOSITORY:
+        return key
+    backing = _backing_store(on)
+    return None if backing is None else (key, backing)
+
+
+def memoized(
+    key: Hashable,
+    compute: Callable[[], T],
+    *,
+    tables: Iterable[str] | None = None,
+    on: object = _NO_REPOSITORY,
+) -> T:
     store = _memo.get()
-    if store is None:
+    keyed = _repository_key(key, on)
+    if store is None or keyed is None:
         return compute()
+    key = keyed
     if isinstance(store, _ReadStore):
         return store.lookup(key, compute, _tables(tables))
     if key not in store:
@@ -129,11 +147,18 @@ def memoized(key: Hashable, compute: Callable[[], T], *, tables: Iterable[str] |
     return found
 
 
-def memoized_read(key: Hashable, compute: Callable[[], T], *, tables: Iterable[str] | None = None) -> T:
+def memoized_read(
+    key: Hashable,
+    compute: Callable[[], T],
+    *,
+    tables: Iterable[str] | None = None,
+    on: object = _NO_REPOSITORY,
+) -> T:
     store = _memo.get()
-    if not isinstance(store, _ReadStore):
+    keyed = _repository_key(key, on)
+    if not isinstance(store, _ReadStore) or keyed is None:
         return compute()
-    return store.lookup(key, compute, _tables(tables))
+    return store.lookup(keyed, compute, _tables(tables))
 
 
 class _Identity:
@@ -227,17 +252,29 @@ def ends_memoized_reads(write: Callable[P, T]) -> Callable[P, T]:
     return wrapped
 
 
-_SPECIAL = re.compile(r"--|/\*|'|\"|\$")
+_SPECIAL = re.compile(r"--|/\*|'|\"|\$|\\|;|[^\x00-\x7f]")
+_COMMENT_EDGE = re.compile(r"/\*|\*/")
+_LINE_END = re.compile(r"[\r\n]")
 _DOLLAR_TAG = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
-_TOKEN = re.compile(r'"(?:[^"]|"")*"|[A-Za-z_][A-Za-z0-9_$]*|\S')
-_TARGETED = frozenset({"INSERT", "UPDATE", "MERGE"})
-_OTHER_WRITES = frozenset(
+_TOKEN = re.compile(r'"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*|\S')
+_IDENT = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*|"[^"]+")\Z')
+_IDENT_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$")
+_READ_FIRST = frozenset(
+    {"SELECT", "SHOW", "BEGIN", "START", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "SET", "RESET", "WITH"}
+)
+_WRITES = frozenset(
     {
+        "INSERT",
+        "UPDATE",
         "DELETE",
+        "MERGE",
+        "UPSERT",
         "TRUNCATE",
         "COPY",
         "CALL",
         "DO",
+        "EXECUTE",
+        "PREPARE",
         "CREATE",
         "ALTER",
         "DROP",
@@ -245,14 +282,22 @@ _OTHER_WRITES = frozenset(
         "REVOKE",
         "LOCK",
         "VACUUM",
+        "ANALYZE",
+        "CLUSTER",
+        "REINDEX",
         "REFRESH",
         "COMMENT",
         "SECURITY",
         "SHARE",
+        "INTO",
+        "IMPORT",
+        "LISTEN",
+        "NOTIFY",
+        "DISCARD",
     }
 )
-_NOT_A_TABLE = _TARGETED | _OTHER_WRITES | {"SET", "FROM", "WHERE", "VALUES", "SELECT", "DEFAULT", "INTO", "ONLY", "OF"}
-_IDENT_START = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$")
+_NOT_AN_IDENT = _WRITES | _READ_FIRST | {"ONLY", "FROM", "WHERE", "VALUES", "DEFAULT", "AS", "TABLE"}
+_CACHED_UP_TO = 2048
 
 
 def _without_comments_and_literals(sql: str) -> str | None:
@@ -268,27 +313,32 @@ def _without_comments_and_literals(sql: str) -> str | None:
         out.append(sql[i:start])
         mark = found.group(0)
         if mark == "--":
-            end = sql.find("\n", start)
-            i = n if end < 0 else end
+            line_end = _LINE_END.search(sql, start)
+            i = n if line_end is None else line_end.start()
             out.append(" ")
         elif mark == "/*":
             depth = 1
             i = start + 2
             while depth:
-                nxt = _COMMENT_EDGE.search(sql, i)
-                if nxt is None:
+                edge = _COMMENT_EDGE.search(sql, i)
+                if edge is None:
                     return None
-                depth += 1 if nxt.group(0) == "/*" else -1
-                i = nxt.end()
+                depth += 1 if edge.group(0) == "/*" else -1
+                i = edge.end()
             out.append(" ")
         elif mark == "'":
-            escaped = start > 0 and sql[start - 1] in "eE" and (start < 2 or sql[start - 2] not in _IDENT_START)
+            prefix = sql[start - 1] if start else ""
+            escaped = prefix in ("e", "E") and (start < 2 or sql[start - 2] not in _IDENT_CHARS)
+            if (prefix in _IDENT_CHARS or prefix == "&") and not escaped:
+                return None
             i = start + 1
             while True:
                 if i >= n:
                     return None
                 ch = sql[i]
-                if escaped and ch == "\\":
+                if ch == "\\":
+                    if not escaped:
+                        return None
                     i += 2
                 elif ch == "'":
                     if i + 1 < n and sql[i + 1] == "'":
@@ -298,98 +348,102 @@ def _without_comments_and_literals(sql: str) -> str | None:
                         break
                 else:
                     i += 1
-            out.append("''")
+            out.append(" '' ")
         elif mark == '"':
-            i = start + 1
-            while True:
-                end = sql.find('"', i)
-                if end < 0:
-                    return None
-                if end + 1 < n and sql[end + 1] == '"':
-                    i = end + 2
-                    continue
-                break
+            if start and sql[start - 1] in _IDENT_CHARS | {"&"}:
+                return None
+            end = sql.find('"', start + 1)
+            if end < 0 or end == start + 1 or (end + 1 < n and sql[end + 1] == '"'):
+                return None
+            body = sql[start + 1 : end]
+            if "\\" in body or not body.isascii():
+                return None
             out.append(sql[start : end + 1])
             i = end + 1
-        else:
+        elif mark == "$":
             tag = _DOLLAR_TAG.match(sql, start)
-            if tag is None or (start > 0 and sql[start - 1] in _IDENT_START):
-                out.append("$")
-                i = start + 1
-                continue
+            if tag is None or (start and sql[start - 1] in _IDENT_CHARS):
+                return None
             end = sql.find(tag.group(0), tag.end())
             if end < 0:
                 return None
             out.append(" ")
             i = end + len(tag.group(0))
+        elif mark == ";":
+            if sql[start + 1 :].strip():
+                return None
+            i = n
+        else:
+            return None
     return "".join(out)
 
 
-_COMMENT_EDGE = re.compile(r"/\*|\*/")
-
-
-def _word(token: str) -> str | None:
-    return token.upper() if token[0].isalpha() or token[0] == "_" else None
-
-
-def _table_name(tokens: list[str], at: int) -> str | None:
-    name: str | None = None
-    while at < len(tokens):
-        token = tokens[at]
-        if token.startswith('"'):
-            part = token[1:-1].replace('""', '"').lower()
-        elif _word(token) is not None and token.upper() not in _NOT_A_TABLE:
-            part = token.lower()
-        else:
+def _ident_at(tokens: list[str], at: int) -> tuple[str, int] | None:
+    def one(index: int) -> str | None:
+        if index >= len(tokens) or not _IDENT.match(tokens[index]):
             return None
-        name = part
-        if at + 2 < len(tokens) and tokens[at + 1] == ".":
-            at += 2
-            continue
-        return name
-    return name
+        token = tokens[index]
+        if token.startswith('"'):
+            return token[1:-1].lower()
+        if token.upper() in _NOT_AN_IDENT:
+            return None
+        return token.lower()
+
+    name = one(at)
+    if name is None:
+        return None
+    if at + 1 < len(tokens) and tokens[at + 1] == ".":
+        table = one(at + 2)
+        if table is None:
+            return None
+        return table, at + 3
+    return name, at + 1
 
 
-@lru_cache(maxsize=4096)
-def _written_tables(statement: str) -> frozenset[str] | None:
+def _classify(statement: str) -> frozenset[str] | None:
     text = _without_comments_and_literals(statement)
     if text is None:
         return None
     tokens = _TOKEN.findall(text)
-    words = [_word(token) for token in tokens]
-    upsert = "CONFLICT" in words
-    targets: set[str] = set()
-    for at, word in enumerate(words):
-        if word is None:
-            continue
-        before = words[at - 1] if at else None
-        after = words[at + 1] if at + 1 < len(words) else None
-        if word in ("UPDATE", "SHARE") and before in ("FOR", "KEY"):
+    if not tokens:
+        return frozenset()
+    words = [token.upper() if token[0].isalpha() or token[0] == "_" else "" for token in tokens]
+    first = words[0]
+    if first in _READ_FIRST:
+        return frozenset() if not _WRITES.intersection(words) else None
+    if first == "INSERT":
+        if len(words) < 2 or words[1] != "INTO":
             return None
-        if word == "DO" and upsert and after in ("NOTHING", "UPDATE"):
-            continue
-        if word == "UPDATE" and upsert and before == "DO":
-            continue
-        if word in _OTHER_WRITES:
-            return None
-        if word not in _TARGETED:
-            continue
-        start = at + 1
-        if word in ("INSERT", "MERGE"):
-            if after != "INTO":
-                return None
-            start += 1
-        if start < len(words) and words[start] == "ONLY":
-            start += 1
-        table = _table_name(tokens, start)
-        if table is None:
-            return None
-        targets.add(table)
-    return frozenset(targets)
+        target = _ident_at(tokens, 2)
+    elif first == "UPDATE":
+        target = _ident_at(tokens, 1)
+    else:
+        return None
+    if target is None:
+        return None
+    table, after = target
+    rest = words[after:]
+    allowed: set[int] = set()
+    if first == "INSERT" and "CONFLICT" in rest:
+        conflict = rest.index("CONFLICT")
+        for at in range(conflict + 1, len(rest) - 1):
+            if rest[at] == "DO" and rest[at + 1] in ("UPDATE", "NOTHING"):
+                allowed.update({at, at + 1})
+                break
+    if any(word in _WRITES and at not in allowed for at, word in enumerate(rest)):
+        return None
+    return frozenset({table})
+
+
+@lru_cache(maxsize=4096)
+def _classify_cached(statement: str) -> frozenset[str] | None:
+    return _classify(statement)
 
 
 def written_tables(statement: str) -> frozenset[str] | None:
-    return _written_tables(statement)
+    if len(statement) > _CACHED_UP_TO:
+        return _classify(statement)
+    return _classify_cached(statement)
 
 
 def note_statement(statement: str) -> None:
@@ -421,8 +475,12 @@ def active() -> bool:
     return store is not None and not isinstance(store, _OperationStore)
 
 
-def prime(key: Hashable, value: Any, *, tables: Iterable[str] | None = None) -> None:
+def prime(key: Hashable, value: Any, *, tables: Iterable[str] | None = None, on: object = _NO_REPOSITORY) -> None:
     store = _memo.get()
+    keyed = _repository_key(key, on)
+    if keyed is None:
+        return
+    key = keyed
     if isinstance(store, _ReadStore):
         prefixes = _tables(tables)
         if store.caches(prefixes):

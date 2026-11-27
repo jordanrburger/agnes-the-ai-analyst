@@ -39,7 +39,9 @@ def _scope(method: str = "GET"):
     return asynccontextmanager(read_memo_scope)(SimpleNamespace(method=method))
 
 
-def test_a_grant_changed_within_the_request_is_not_stale(granted):
+def test_a_grant_changed_within_the_request_is_not_stale(granted, state_backend):
+    if state_backend != "pg":
+        pytest.skip("repository reads are memoized on the Postgres backend")
     from src.repositories import resource_grants_repo
 
     async def run():
@@ -168,37 +170,57 @@ def test_the_app_wide_memo_holds_one_get_request_only(counted_user_reads):
     asyncio.run(run())
 
 
+_DEACTIVATE = "UPDATE users SET active = false WHERE id = 'analyst1'"
+_PREPARED = "PREPARE deactivate_user AS " + _DEACTIVATE
+
+
 @pytest.mark.parametrize(
-    "statement",
+    ("setup", "statement", "deactivates"),
     [
-        "/* SELECT */ UPDATE users SET active = false WHERE id = 'analyst1'",
-        "UPDATE public . users SET active = false WHERE id = 'analyst1'",
-        'UPDATE "public"."users" SET active = false WHERE id = \'analyst1\'',
-        "WITH x AS (UPDATE /* users */ users SET active = false WHERE id = 'analyst1' RETURNING id) SELECT * FROM x",
-        "WITH x AS (UPDATE -- users\n users SET active = false WHERE id = 'analyst1' RETURNING id) SELECT * FROM x",
-        "SELECT 1; UPDATE users SET active = false WHERE id = 'analyst1'",
+        (None, "/* SELECT */ " + _DEACTIVATE, True),
+        (None, "UPDATE public . users SET active = false WHERE id = 'analyst1'", True),
+        (None, 'UPDATE "public"."users" SET active = false WHERE id = \'analyst1\'', True),
+        (None, "WITH x AS (UPDATE /* t */ users SET active = false WHERE id = 'analyst1' RETURNING id) SELECT 1", True),
+        (None, "WITH x AS (UPDATE -- t\n users SET active = false WHERE id = 'analyst1' RETURNING id) SELECT 1", True),
+        (None, "SELECT 1; " + _DEACTIVATE, True),
+        (None, "-- note\r" + _DEACTIVATE, True),
+        (None, "UPDATE U&\"users\" SET active = false WHERE id = 'analyst1'", True),
+        (_PREPARED, "EXECUTE deactivate_user", True),
+        (None, "nonsense not valid sql", False),
     ],
 )
-def test_a_raw_write_in_any_spelling_is_seen_within_the_request(seeded_app_both, state_backend, statement):
-    if state_backend != "pg":
-        pytest.skip("statement inspection runs on the Postgres engine")
+def test_a_raw_write_in_any_spelling_is_seen_within_the_request(counted_user_reads, setup, statement, deactivates):
     import sqlalchemy as sa
 
     from src.db_pg import get_engine
     from src.repositories import users_repo
 
+    conn = get_engine().connect()
+    if setup:
+        conn.execution_options(no_parameters=True).exec_driver_sql(setup)
+        conn.commit()
+
     async def run():
         async with _scope():
             assert users_repo().get_by_id("analyst1")["active"] is True
-            with get_engine().begin() as conn:
+            assert len(counted_user_reads) == 1
+            try:
                 conn.execution_options(no_parameters=True).exec_driver_sql(statement)
-            assert users_repo().get_by_id("analyst1")["active"] is False
+                conn.commit()
+            except sa.exc.DBAPIError:
+                conn.rollback()
+            assert users_repo().get_by_id("analyst1")["active"] is not deactivates
+            assert len(counted_user_reads) == 2
 
     try:
         asyncio.run(run())
     finally:
-        with get_engine().begin() as conn:
-            conn.execute(sa.text("UPDATE users SET active = true WHERE id = 'analyst1'"))
+        if setup:
+            conn.exec_driver_sql("DEALLOCATE deactivate_user")
+            conn.commit()
+        conn.close()
+        with get_engine().begin() as restore:
+            restore.execute(sa.text("UPDATE users SET active = true WHERE id = 'analyst1'"))
 
 
 def test_repositories_on_different_engines_never_share_a_remembered_row():
