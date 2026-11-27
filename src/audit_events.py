@@ -3979,13 +3979,6 @@ CATALOG: dict[str, AuditEvent] = {
         "A person chose which kinds of a hosted data app's signals reach their Inbox and Home. Params carry the "
         "chosen kinds.",
     ),
-    "data_app.agent_snapshot_query": AuditEvent(
-        "data_app.agent_snapshot_query",
-        "read",
-        "SQL was run against a temporary snapshot of a hosted data app's read-only action answer. Params carry the "
-        "snapshot id, the agent id when an agent asked, the surface, the row count and whether it was truncated, "
-        "never the SQL or the rows.",
-    ),
     "data_app.agent_ui_command": AuditEvent(
         "data_app.agent_ui_command",
         "mutation",

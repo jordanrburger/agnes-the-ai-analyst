@@ -793,7 +793,10 @@ class TestAgentAccessRoutes:
         assert refused.status_code == 422
         from src import repositories
 
-        agents = {"finance": {"id": "ag-finance", "slug": "finance"}, "ag-finance": {"id": "ag-finance", "slug": "finance"}}
+        agents = {
+            "finance": {"id": "ag-finance", "slug": "finance"},
+            "ag-finance": {"id": "ag-finance", "slug": "finance"},
+        }
         monkeypatch.setattr(
             repositories,
             "agents_repo",
@@ -908,9 +911,7 @@ class TestAgentAccessRoutes:
             "truncated": False,
         }
 
-    def test_a_large_read_is_saved_for_sql_and_every_call_reads_the_app_live(
-        self, api, monkeypatch, tmp_path
-    ):
+    def test_a_paged_read_goes_to_the_app_every_time_and_nothing_is_stored(self, api, monkeypatch, tmp_path):
         _switch(monkeypatch, True)
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         from src.repositories import data_apps_repo
@@ -927,22 +928,16 @@ class TestAgentAccessRoutes:
                     "path": "/api/entities",
                     "read_only": True,
                     "parameters": [{"name": "offset", "type": "number"}, {"name": "limit", "type": "number"}],
-                    "snapshot": {"page_param": "offset", "size_param": "limit", "page_size": 4, "max_rows": 100},
                 }
             ]
         )
-        total = [10]
-        down = [False]
-        broken_from = [None]
+        calls: list[dict] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
-            if down[0]:
-                raise httpx.ConnectError("down")
             q = dict(request.url.params)
+            calls.append(q)
             offset, limit = int(q["offset"]), int(q["limit"])
-            if broken_from[0] is not None and offset >= broken_from[0]:
-                return httpx.Response(500, json={"error": "boom"})
-            rows = [{"n": i, "g": "a" if i % 2 else "b"} for i in range(offset, min(offset + limit, total[0]))]
+            rows = [{"n": i, "g": "a" if i % 2 else "b"} for i in range(offset, min(offset + limit, 10))]
             return httpx.Response(200, json={"rows": rows})
 
         monkeypatch.setattr(
@@ -950,42 +945,13 @@ class TestAgentAccessRoutes:
         )
         h = _auth("u1", "owner@test.com")
         _open(api, h)
-        call = {"parameters": {}, "require_read_only": True}
-
-        total[0] = 3
-        small = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h).json()
-        assert "snapshot" not in small and small["table"]["row_count"] == 3
-
-        total[0] = 10
-        big = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h).json()
-        snap = big["snapshot"]
-        assert snap["row_count"] == 10 and "expires_at" in snap and snap["partial"] is False
-        assert big["table"]["row_count"] == 4 and big["table"]["truncated"] is True
-        q = api.post(
-            f"/api/data-apps/demo/snapshots/{snap['id']}/query",
-            json={"sql": "SELECT g, count(*) AS c FROM snapshot GROUP BY g ORDER BY g"},
-            headers=h,
-        )
-        assert q.status_code == 200, q.text
-        assert q.json()["rows"] == [["a", 5], ["b", 5]]
-        other = api.post(
-            f"/api/data-apps/demo/snapshots/{snap['id']}/query",
-            json={"sql": "SELECT * FROM snapshot"},
-            headers=_auth("u2", "stranger@test.com"),
-        )
-        assert other.status_code in (403, 404)
-
-        again = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h).json()
-        assert again["snapshot"]["id"] != snap["id"] and "stale" not in again["snapshot"]
-
-        broken_from[0] = 4
-        cut = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h).json()
-        assert cut["snapshot"]["row_count"] == 4 and cut["snapshot"]["partial"] is True
-        broken_from[0] = None
-
-        down[0] = True
-        refused = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h)
-        assert refused.status_code >= 400 and "snapshot" not in refused.text
+        call = {"parameters": {"offset": 4, "limit": 4}, "require_read_only": True}
+        first = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h).json()
+        assert first["table"]["row_count"] == 4 and first["table"]["columns"] == ["n", "g"]
+        assert "snapshot" not in first
+        api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h)
+        assert len(calls) == 2
+        assert not (tmp_path / "app_snapshots").exists()
 
     def test_a_name_with_an_accent_is_percent_encoded_in_the_headers(self, api, monkeypatch):
         _switch(monkeypatch, True)
@@ -1037,6 +1003,7 @@ class TestAgentAccessRoutes:
             headers=h,
         )
         assert r.status_code == 409 and r.json()["detail"]["error"] == "app_waking"
+        assert r.json()["detail"]["retry_after_seconds"] == 30 and "asleep" in r.json()["detail"]["message"]
         assert r.headers["retry-after"] == "30"
         assert woken == ["demo"]
         from src.repositories import audit_repo
@@ -1047,6 +1014,51 @@ class TestAgentAccessRoutes:
         params = json.loads(params) if isinstance(params, str) else params
         assert params["refusal"] == "app_waking" and params["action"] == "post-entry"
         assert rows[0]["result"] == "denied" and "parameters" not in params
+
+    def test_an_app_that_is_still_starting_answers_app_starting_with_the_retry_hint(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        from src.repositories import data_apps_repo
+
+        app = data_apps_repo().get_by_slug("demo")
+        data_apps_repo().set_state(app["id"], "deploying")
+        api.manifest[0] = _actions_file()
+        woken: list[str] = []
+
+        async def wake(row):
+            woken.append(row["slug"])
+
+        monkeypatch.setattr("app.api.data_apps_proxy._trigger_wake", wake)
+        monkeypatch.setattr("app.api.data_apps.settle_readiness", lambda row: ("deploying", False))
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        r = api.post(
+            "/api/data-apps/demo/actions/post-entry/call",
+            json={"parameters": {"account": "A", "amount": 1}},
+            headers=h,
+        )
+        detail = r.json()["detail"]
+        assert r.status_code == 409 and detail["error"] == "app_starting"
+        assert detail["retry_after_seconds"] == 30 and "30 seconds" in detail["message"]
+        assert r.headers["retry-after"] == "30"
+        assert woken == []
+
+    def test_a_stopped_app_says_the_owner_has_to_start_it_and_not_to_retry(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        from src.repositories import data_apps_repo
+
+        app = data_apps_repo().get_by_slug("demo")
+        data_apps_repo().set_state(app["id"], "stopped")
+        api.manifest[0] = _actions_file()
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        r = api.post(
+            "/api/data-apps/demo/actions/post-entry/call",
+            json={"parameters": {"account": "A", "amount": 1}},
+            headers=h,
+        )
+        detail = r.json()["detail"]
+        assert r.status_code == 409 and detail["error"] == "app_not_running"
+        assert "do not retry" in detail["message"]
 
     def test_an_app_being_stopped_or_deployed_is_not_flipped_to_running(self, api, monkeypatch):
         _switch(monkeypatch, True)
@@ -1065,7 +1077,7 @@ class TestAgentAccessRoutes:
             json={"parameters": {"account": "A", "amount": 1}},
             headers=h,
         )
-        assert r.status_code == 409 and r.json()["detail"]["error"] == "app_waking"
+        assert r.status_code == 409 and r.json()["detail"]["error"] == "app_starting"
         assert settled == []
 
     def test_a_woken_app_that_is_ready_answers_the_same_call(self, api, monkeypatch):

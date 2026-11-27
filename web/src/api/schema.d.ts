@@ -13887,22 +13887,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/data-apps/{slug}/snapshots/{snapshot_id}/query": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["query_data_app_snapshot_api_data_apps__slug__snapshots__snapshot_id__query_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/data-apps/{slug}/stop": {
         parameters: {
             query?: never;
@@ -51888,21 +51872,6 @@ export interface components {
             created_at: string;
             name: string;
         };
-        SnapshotQueryOut: {
-            acting_as?: {
-                [key: string]: unknown;
-            } | null;
-            app: string;
-            columns: string[];
-            created_at: string;
-            expires_at: string;
-            notice?: string | null;
-            row_count: number;
-            rows: unknown[][];
-            snapshot: string;
-            truncated: boolean;
-            untrusted_data: boolean;
-        };
         SnoozeInput: {
             attention_revision: number;
             until: string;
@@ -56363,10 +56332,6 @@ export interface components {
             parameters?: {
                 [key: string]: unknown;
             };
-        };
-        _SnapshotQueryBody: {
-            limit: number;
-            sql: string;
         };
         _TakeIn: {
             take: "mine" | "live";
@@ -104120,54 +104085,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignalsPublishOut"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    query_data_app_snapshot_api_data_apps__slug__snapshots__snapshot_id__query_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-                snapshot_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["_SnapshotQueryBody"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SnapshotQueryOut"];
                 };
             };
             401: {

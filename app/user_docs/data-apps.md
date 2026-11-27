@@ -1044,9 +1044,10 @@ need at least one header.
 
 An agent calls an action with `agnes app actions call <slug> <action> --param
 name=value` or the `data_app_action_call` tool; a sleeping app is started, and the call
-runs at once when the app is up in time, otherwise it answers `409 app_waking` and the agent calls again after
-about 30 seconds; a stopped or failed app
-answers `409 app_not_running`. The call is audited as
+runs at once when the app is up in time. Otherwise the answer is `409 app_waking` (the app was asleep and has just been
+started) or `409 app_starting` (it was already starting), each with `retry_after_seconds: 30` and a message that tells the
+agent to say so to the person and call the same action again after about 30 seconds, as long as it gets one of
+them; a stopped or failed app answers `409 app_not_running` and the agent does not retry. The call is audited as
 `data_app.agent_action_call` without its parameters, and what the app answers
 comes back as untrusted data with the app's status code. Only the agents you
 allowed (**Limit to these agents**) can call it.
@@ -1071,28 +1072,10 @@ caller's rights in your app from the signed `X-Agnes-Viewer` identity (a refusal
 `403`, comes back to the agent as the app's status code), and answer with JSON rows (a list
 of objects, or `{"rows": [...]}`). Agnes then adds a `table` (`columns`, `rows`, `row_count`,
 `truncated`) next to the raw `body`. Nothing is stored in Agnes; the answer is limited to
-64 KB, so aggregate in the app, or declare a snapshot (next paragraph) for larger data.
+64 KB, so aggregate in the app or let the action take paging parameters (an offset and a limit)
+that the agent sets, and keep every page under 64 KB.
 
-**Large answers: a one-hour copy.** Add a `snapshot` to a read-only action when its data can be
-larger than one answer, and give the action two number parameters the app uses for paging:
-
-```json
-{"name": "entities", "method": "GET", "path": "/api/entities", "read_only": true,
- "description": "Entity performance, paged.",
- "parameters": [{"name": "offset", "type": "number"}, {"name": "limit", "type": "number"}],
- "snapshot": {"page_param": "offset", "size_param": "limit", "page_size": 1000, "max_rows": 100000}}
-```
-
-Agnes asks the app for the first page itself. When it is smaller than `page_size`, that is the
-whole answer and it is read live. Otherwise Agnes keeps asking page by page, up to `max_rows`
-(default 100 000), saves the rows in a private table named `snapshot` for **one hour**, and answers
-with a short preview plus the snapshot's id. The agent then runs SQL on it with
-`data_app_snapshot_query` or `agnes app snapshots query`, without asking the app again. Only the
-person who read the data can query the copy, for up to that hour even if the app stops giving that person the data in the meantime. Every call to the action reads the app live and
-saves a new copy; a sleeping app is woken by the call, which asks the agent to call again after
-about 30 seconds if the app is not up yet. The
-agent never sets the paging parameters; the app must return each page in its stable order and
-keep every page under 64 KB. Agnes cannot check your code, so only declare `read_only` for an action that
+Agnes cannot check your code, so only declare `read_only` for an action that
 truly only reads: the flag is yours, an agent trusts it, and every call is audited with
 the flag's value.
 

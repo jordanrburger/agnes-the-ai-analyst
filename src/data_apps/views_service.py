@@ -551,11 +551,6 @@ def run_action(
     return result, identity
 
 
-def _empty_rows(body: Any) -> bool:
-    rows = body.get("rows") if isinstance(body, dict) else body
-    return isinstance(rows, list) and not rows
-
-
 def _tabular(body: Any) -> dict[str, Any] | None:
     rows = body.get("rows") if isinstance(body, dict) else body
     if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
@@ -570,104 +565,6 @@ def _tabular(body: Any) -> dict[str, Any] | None:
         "row_count": len(kept),
         "truncated": len(rows) > len(kept),
     }
-
-
-SNAPSHOT_PREVIEW_ROWS = 50
-SNAPSHOT_TOTAL_S = 55
-
-
-def _snapshot_result(result: dict[str, Any], meta: Any, *, partial: bool) -> dict[str, Any]:
-    table = result["table"]
-    preview = table["rows"][:SNAPSHOT_PREVIEW_ROWS]
-    result = dict(result)
-    result["body"] = None
-    result["table"] = {
-        "columns": table["columns"],
-        "rows": preview,
-        "row_count": len(preview),
-        "truncated": meta.row_count > len(preview),
-    }
-    result["snapshot"] = {
-        **meta.public(),
-        "partial": partial,
-        "how_to_query": "Run SQL against the table named snapshot with data_app_snapshot_query.",
-    }
-    result["truncated"] = False
-    return result
-
-
-def read_action(
-    row: Mapping[str, Any],
-    action_name: str,
-    parameters: Mapping[str, Any] | None,
-    caller: Any,
-    *,
-    declaration: ViewsDeclaration,
-    require_read_only: bool = False,
-) -> tuple[dict[str, Any], ActingIdentity]:
-    from src.data_apps import snapshots
-
-    action = declaration.get_action(action_name)
-    if action is None or action.snapshot is None or not action.read_only:
-        return run_action(
-            row, action_name, parameters, caller, declaration=declaration, require_read_only=require_read_only
-        )
-    spec = action.snapshot
-    supplied = dict(parameters or {})
-    paging = {spec.page_param, spec.size_param}
-    if paging & set(supplied):
-        raise ViewAccessError("snapshot_paging_is_managed", 422, {"parameters": sorted(paging & set(supplied))})
-    bind_action(action, supplied)
-    person_id, _scope, _agent = _caller_person(caller)
-    app_id = str(row["id"])
-
-    def page(offset: int) -> dict[str, Any]:
-        result, _identity = run_action(
-            row,
-            action_name,
-            {**supplied, spec.page_param: offset, spec.size_param: spec.page_size},
-            caller,
-            declaration=declaration,
-            require_read_only=require_read_only,
-        )
-        return result
-
-    started = monotonic()
-    first = page(0)
-    identity = resolve_acting_identity(row, caller)
-    table = first.get("table")
-    if not first["ok"] or table is None:
-        return first, identity
-    if table["row_count"] < spec.page_size:
-        return first, identity
-    columns = list(table["columns"])
-    rows = list(table["rows"])
-    offset = len(rows)
-    complete = False
-    while len(rows) < spec.max_rows and monotonic() - started + ACTION_TIMEOUT_S < SNAPSHOT_TOTAL_S:
-        nxt = page(offset)
-        nxt_table = nxt.get("table")
-        if nxt["ok"] and nxt_table is None and _empty_rows(nxt.get("body")):
-            complete = True
-            break
-        if not nxt["ok"] or nxt_table is None or nxt_table["columns"] != columns:
-            break
-        rows.extend(nxt_table["rows"])
-        offset += nxt_table["row_count"]
-        if nxt_table["row_count"] < spec.page_size:
-            complete = True
-            break
-    rows = rows[: spec.max_rows]
-    meta = snapshots.create(
-        app_id=app_id,
-        caller_id=person_id,
-        action=action_name,
-        columns=columns,
-        rows=rows,
-    )
-    first = dict(first)
-    first["table"] = {**table, "rows": table["rows"]}
-    return _snapshot_result(first, meta, partial=not complete), identity
 
 
 def _json_safe(value: Any) -> Any:

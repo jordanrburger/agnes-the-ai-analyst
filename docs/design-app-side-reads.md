@@ -1,6 +1,6 @@
 # Reading data that lives in an app or at a third party
 
-Status: implemented as a hybrid: live read through the app, with a one-hour private snapshot for large answers.
+Status: implemented as a live read through the app; nothing is stored in Agnes.
 
 ## Problem
 
@@ -51,15 +51,12 @@ A reuses the existing identity and audit path, adds no storage and leaves access
 
 Replace the snapshot tables `app_cfo_daily_os_fi_*` with two `GET` read-only actions (`entity-performance`, `kpis`) that run the Keboola Query Service query inside the app, check the viewer's role from `x-user-email` and return rows. Not done: the app's code and its Query Service credentials are not available to this session, and changing a live production app was not asked for. The prototype is covered by a unit-level test with a mocked app; a deployment check on agnes.keboola.dev is the next step for the app's owner.
 
-## Hybrid: live first, a one-hour snapshot for large answers
+## Live reads, nothing stored
 
-A read-only action may declare `snapshot` (`page_param`, `size_param`, `page_size`, `max_rows`). Agnes reads the first page live. A page smaller than `page_size` is the whole answer and is returned live. Otherwise Agnes pages through the app itself (up to `max_rows`, default 100 000), saves the rows as parquet under `${DATA_DIR}/app_snapshots/<app>/` and answers with a 50 row preview and the snapshot id. The agent then runs one SELECT over the table `snapshot` (`data_app_snapshot_query`, `agnes app snapshots query`).
+A read-only action is called live every time and nothing is stored in Agnes. A tabular answer (a list of objects or `{"rows": [...]}`) also comes back as `table`; the answer is capped at 64 KB, so the app aggregates or the agent pages through parameters the action declares.
 
-- **When it is created:** only at read time, only for an action whose owner declared `snapshot`, only when the first page is full.
-- **Keeping:** a copy lives one hour (`RETENTION_S`) and is removed on the next snapshot write and on access past that. Nothing refreshes it and nothing serves it again: every call to the action reads the app live and saves a new copy.
-- **Who sees it:** only the person who read it (`404` for anyone else). The SQL runs in an in-memory DuckDB with external access and configuration locked and a 15 s timeout, and may name only the table `snapshot`.
-- **App asleep or down:** the action call wakes a sleeping app and waits briefly, then answers `409 app_waking` with `Retry-After`; a stopped or unreachable app gives the usual `app_not_running` / `app_unreachable`. No older copy is served.
-- **Audit:** `data_app.agent_snapshot_query` (snapshot id, row count, never the SQL or rows). Creation is part of the action call's audit row (`snapshot_id`).
-- **Time:** no further page is started when it could end after 55 seconds in total, so the first answer reaches an MCP caller that waits 60 seconds; a copy that stopped early says `partial`.
-- **Revoked rights:** the route rechecks that the action is still declared and the acting identity is valid, but only the app can say whether it still lets this person see the rows, so a copy stays queryable by its owner for up to one hour.
-- **Not done:** joins with catalog tables, a size cap in bytes (only `max_rows`).
+- **App asleep:** the call starts the app and waits briefly. While it is not up the answer is `409 app_waking` (it was asleep) with `retry_after_seconds: 30` and a message that tells the agent to tell the person and call the same action again after about 30 seconds.
+- **App already starting:** `409 app_starting`, same retry. If it still says so after several minutes the message sends the person to the app's owner.
+- **App stopped or failed:** `409 app_not_running`; the owner has to start it; the agent does not retry. `502 app_unreachable` and `504 app_timed_out` are reported as they are.
+- **Audit:** the action call's audit row (`data_app.agent_action_call`) carries the refusal `app_waking` or `app_starting`; never the parameters or the rows.
+- **Earlier versions of this branch** also saved large answers for one hour for SQL, refreshed them in the background and served an older copy while the app was down. All of it was removed: nothing is stored, nothing refreshes and nothing is served from the past.

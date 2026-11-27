@@ -3926,7 +3926,7 @@ legacy: a file rebuilt and swapped in atomically; ducklake: catalog in Postgres 
 
 *Container · Filesystem*
 
-DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, chat workspaces, uploaded sessions and CLAUDE.local.md, marketplace clones, Store entities, collection files, packaged knowledge data-app repositories, one-hour saved copies of large data-app read answers (app_snapshots, owner-private, removed by the daily cleanup) and a private immutable CLI wheel cache.
+DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, chat workspaces, uploaded sessions and CLAUDE.local.md, marketplace clones, Store entities, collection files, packaged knowledge data-app repositories and a private immutable CLI wheel cache.
 
 - Used by:
   - ← `caddy` Caddy — Reads the TLS certificate and key in cert-file mode, the default [File]

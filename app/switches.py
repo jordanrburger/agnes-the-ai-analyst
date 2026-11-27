@@ -6242,7 +6242,7 @@ SWITCHES: tuple[Switch, ...] = (
             "/api/nav-pins/{id}`; a pin whose app the person can no longer open is hidden). It also covers app signals: an app "
             "lists kinds of signal in `agnes-config/views.json` and publishes the ones that need a person (`PUT "
             "/api/data-apps/{slug}/signals`), which show in the Inbox and under Needs you on Home for its owner and for "
-            "people who follow the kind (`PUT /api/data-apps/{slug}/signals/follow`). It also covers the one-hour saved copy of a large action answer and the SQL route over it. Off: all of them answer "
+            "people who follow the kind (`PUT /api/data-apps/{slug}/signals/follow`). Off: all of them answer "
             "`404 agent_data_app_access_disabled` and the page and menu items are not shown. Postgres only. Read on "
             "every request."
         ),

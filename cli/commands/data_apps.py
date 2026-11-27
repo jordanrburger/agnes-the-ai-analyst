@@ -1313,8 +1313,6 @@ data_apps_app.add_typer(views_app, name="views", rich_help_panel=_SECTION_RUN)
 
 actions_app = typer.Typer(help="Call the actions an app declares for agents.")
 data_apps_app.add_typer(actions_app, name="actions", rich_help_panel=_SECTION_RUN)
-snapshots_app = typer.Typer(help="Query the temporary copy a large read-only action answer was saved as.")
-data_apps_app.add_typer(snapshots_app, name="snapshots", rich_help_panel=_SECTION_RUN)
 
 ui_app = typer.Typer(help="Drive the screen targets an app declares for agents.")
 data_apps_app.add_typer(ui_app, name="ui", rich_help_panel=_SECTION_RUN)
@@ -1343,12 +1341,15 @@ def _views_fail(resp, slug: str) -> None:
     if (
         resp.status_code == 409
         and isinstance(detail, dict)
-        and (str(detail.get("error", "")).startswith("agent_access_") or detail.get("error") == "app_waking")
+        and (
+            str(detail.get("error", "")).startswith("agent_access_")
+            or detail.get("error") in ("app_waking", "app_starting")
+        )
     ):
         typer.echo(f"Failed: {detail.get('message')}", err=True)
         raise typer.Exit(1)
     if resp.status_code == 409 and isinstance(detail, dict) and detail.get("error") == "app_not_running":
-        typer.echo("Failed: the app is stopped or failed. Its owner starts it again by deploying it.", err=True)
+        typer.echo(f"Failed: {(detail or {}).get('message') or 'the app is stopped or failed.'}", err=True)
         raise typer.Exit(1)
     if resp.status_code == 404 and detail == "action_not_found":
         typer.echo(f"Failed: no such action. Try: agnes app agent-info {slug}", err=True)
@@ -1526,43 +1527,6 @@ def actions_call(
     typer.echo(answer if isinstance(answer, str) else json_lib.dumps(answer, indent=2, default=str))
     if body.get("truncated"):
         typer.echo("(answer truncated)")
-    snapshot = body.get("snapshot")
-    if snapshot:
-        typer.echo(
-            f"Snapshot {snapshot['id']} ({snapshot['row_count']} rows, kept one hour). "
-            f"Query it: agnes app snapshots query {slug} {snapshot['id']} --sql 'SELECT ... FROM snapshot'"
-        )
-    typer.echo(body.get("notice") or "")
-    typer.echo("source: server")
-
-
-@snapshots_app.command("query")
-def snapshots_query(
-    slug: str = typer.Argument(..., help="App slug"),
-    snapshot: str = typer.Argument(..., help="Snapshot id from the action's answer"),
-    sql: str = typer.Option(..., "--sql", help="One SELECT that reads only the table `snapshot`"),
-    limit: int = typer.Option(1000, "--limit", min=1, max=5000, help="Most rows to return"),
-    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
-):
-    """Run SQL against the temporary copy a read-only action saved for you.
-
-    Only the person who read it can query it, and Agnes keeps it for one hour.
-    Server-only: there is no --scope. Text output ends with `source: server`.
-    """
-    resp = api_post(
-        f"/api/data-apps/{slug}/snapshots/{snapshot}/query", json={"sql": sql, "limit": limit}, timeout=120.0
-    )
-    if resp.status_code != 200:
-        _views_fail(resp, slug)
-    body = resp.json()
-    if json:
-        typer.echo(json_lib.dumps(body, indent=2, default=str))
-        return
-    typer.echo("\t".join(body["columns"]))
-    for row in body["rows"]:
-        typer.echo("\t".join("" if v is None else str(v) for v in row))
-    if body.get("truncated"):
-        typer.echo(f"(first {body['row_count']} rows)")
     typer.echo(body.get("notice") or "")
     typer.echo("source: server")
 

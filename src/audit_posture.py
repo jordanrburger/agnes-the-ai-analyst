@@ -888,7 +888,6 @@ POSTURE: dict[str, str] = {
     "PUT /api/data-apps/{slug}/tables/{table}": "data_app.table_declare",
     "POST /api/data-apps/{slug}/views/{view}/read": "data_app.agent_view_read",
     "POST /api/data-apps/{slug}/actions/{action}/call": "data_app.agent_action_call",
-    "POST /api/data-apps/{slug}/snapshots/{snapshot_id}/query": "data_app.agent_snapshot_query",
     "POST /api/data-apps/{slug}/ui-commands": "data_app.agent_ui_command",
     "POST /api/data-apps/{slug}/ui-commands/{command_id}/result": "exempt:noise",
     "PUT /api/data-apps/{slug}/agent-access": "data_app.agent_access_set",
@@ -4034,7 +4033,6 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_signals_refresh": "data_app.signals_published",
     "data_app_ui_command": "data_app.agent_ui_command",
     "data_app_action_read": "data_app.agent_action_call",
-    "data_app_snapshot_query": "data_app.agent_snapshot_query",
     "data_app_ui_step": "data_app.agent_ui_command",
     "data_app_set_description": "data_app.set_description",
     # Catalogue an externally hosted app as a grantable linked row (#2345) —

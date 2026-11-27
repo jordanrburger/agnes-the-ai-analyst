@@ -318,7 +318,6 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_action_call",
         "data_app_ui_command",
         "data_app_action_read",
-        "data_app_snapshot_query",
         "data_app_ui_step",
         "data_app_agent_info",
         "data_app_agent_access_set",

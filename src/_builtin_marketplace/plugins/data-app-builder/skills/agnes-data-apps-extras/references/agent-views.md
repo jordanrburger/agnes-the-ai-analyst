@@ -144,8 +144,8 @@ Do every step yourself; never send the person to click **Sync description**.
    `needs_sync` means a deploy changed it, so sync again.
 5. **After every later deploy**, run steps 3 and 4 again, then read one view with
    `data_app_view_read` and one `read_only` action with `data_app_action_read`
-   (for an action with a `snapshot`, check that the answer still carries a
-   `snapshot` id). Say in the summary line that you did, or why you could not.
+   (an `app_waking` or `app_starting` answer means wait about 30 seconds and call
+   again). Say in the summary line that you did, or why you could not.
 6. **Read every view once** with `data_app_view_read`: the sync checks the file,
    not whether its queries run, so a view that names a missing table or column
    fails only here. Call an action with `data_app_action_call` only when the

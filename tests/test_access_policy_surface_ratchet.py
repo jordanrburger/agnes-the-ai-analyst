@@ -314,11 +314,6 @@ COVERED: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 EXEMPT_WITH_REASON: dict[str, str] = {
-    "src/data_apps/snapshots.py::query": (
-        "reads only the one-hour parquet copy of a hosted app's own action answer that the same person saved, "
-        "in an in-memory DuckDB with no catalog table attached and external access locked; the app decided what "
-        "that person may see when the rows were read, and the route re-checks the action and identity first"
-    ),
     "app/api/library_collection_file.py::_file_tables": (
         "asks only which derived tables of a Library file a caller may read, to list their ids and query names on "
         "the file page; it reads no row, column or value"

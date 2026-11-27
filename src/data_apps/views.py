@@ -40,9 +40,6 @@ UI_KEYS = frozenset({"targets"})
 UI_TARGET_KEYS = frozenset({"name", "description", "kind", "parameters", "destructive", "tab"})
 MAX_IDENTITY_HEADERS = 10
 ACTION_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
-SNAPSHOT_DEFAULT_MAX_ROWS = 100000
-SNAPSHOT_HARD_MAX_ROWS = 500000
-SNAPSHOT_KEYS = frozenset({"page_param", "size_param", "page_size", "max_rows"})
 IDENTITY_FIELDS = ("email", "name", "id", "agent", "acting_as")
 
 _NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}")
@@ -168,14 +165,6 @@ class ChartDeclaration:
 
 
 @dataclass(frozen=True)
-class SnapshotDeclaration:
-    page_param: str
-    size_param: str
-    page_size: int = 1000
-    max_rows: int = SNAPSHOT_DEFAULT_MAX_ROWS
-
-
-@dataclass(frozen=True)
 class ActionDeclaration:
     name: str
     description: str
@@ -184,7 +173,6 @@ class ActionDeclaration:
     parameters: tuple[ViewParameter, ...]
     tab: str = ""
     read_only: bool = False
-    snapshot: SnapshotDeclaration | None = None
 
     def public(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -194,8 +182,6 @@ class ActionDeclaration:
             "parameters": [p.public() for p in self.parameters],
             "read_only": self.read_only,
         }
-        if self.snapshot:
-            out["snapshot"] = {"page_size": self.snapshot.page_size, "max_rows": self.snapshot.max_rows}
         if self.tab:
             out["tab"] = self.tab
         return out
@@ -613,7 +599,6 @@ def _parse_action(raw: Any) -> ActionDeclaration:
     read_only = raw.get("read_only", False)
     if not isinstance(read_only, bool):
         raise _invalid("action_invalid", action=name, field="read_only")
-    snapshot = _parse_snapshot(raw.get("snapshot"), name, parameters, read_only)
     if method.upper() == "GET" and not read_only:
         raise _invalid("action_get_requires_read_only", action=name)
     return ActionDeclaration(
@@ -624,7 +609,6 @@ def _parse_action(raw: Any) -> ActionDeclaration:
         parameters=parameters,
         tab=tab,
         read_only=read_only,
-        snapshot=snapshot,
     )
 
 
@@ -669,30 +653,6 @@ def _parse_signal_kinds(raw: Any) -> tuple[SignalKindDeclaration, ...]:
     if len({k.kind for k in kinds}) != len(kinds):
         raise _invalid("signal_kind_duplicate")
     return kinds
-
-
-def _parse_snapshot(
-    raw: Any, name: str, parameters: tuple[ViewParameter, ...], read_only: bool
-) -> SnapshotDeclaration | None:
-    if raw is None:
-        return None
-    if not read_only:
-        raise _invalid("action_snapshot_invalid", action=name, expected="only a read_only action can have a snapshot")
-    if not isinstance(raw, dict) or set(raw) - SNAPSHOT_KEYS:
-        raise _invalid("action_snapshot_invalid", action=name, allowed=sorted(SNAPSHOT_KEYS))
-    by_name = {p.name: p for p in parameters}
-    for key in ("page_param", "size_param"):
-        parameter = by_name.get(raw.get(key))
-        if parameter is None or parameter.type != "number":
-            raise _invalid("action_snapshot_invalid", action=name, field=key, expected="a declared number parameter")
-    if raw["page_param"] == raw["size_param"]:
-        raise _invalid("action_snapshot_invalid", action=name, field="size_param")
-    size = raw.get("page_size", 1000)
-    limit = raw.get("max_rows", SNAPSHOT_DEFAULT_MAX_ROWS)
-    for key, value, top in (("page_size", size, HARD_MAX_ROW_LIMIT), ("max_rows", limit, SNAPSHOT_HARD_MAX_ROWS)):
-        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= top:
-            raise _invalid("action_snapshot_invalid", action=name, field=key, max=top)
-    return SnapshotDeclaration(raw["page_param"], raw["size_param"], size, limit)
 
 
 def _parse_ui_target(raw: Any) -> UiTargetDeclaration:

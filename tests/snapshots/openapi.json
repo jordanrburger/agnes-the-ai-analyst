@@ -156568,89 +156568,6 @@
         "title": "SnapshotOut",
         "type": "object"
       },
-      "SnapshotQueryOut": {
-        "properties": {
-          "acting_as": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Acting As"
-          },
-          "app": {
-            "title": "App",
-            "type": "string"
-          },
-          "columns": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Columns",
-            "type": "array"
-          },
-          "created_at": {
-            "title": "Created At",
-            "type": "string"
-          },
-          "expires_at": {
-            "title": "Expires At",
-            "type": "string"
-          },
-          "notice": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Notice"
-          },
-          "row_count": {
-            "title": "Row Count",
-            "type": "integer"
-          },
-          "rows": {
-            "items": {
-              "items": {},
-              "type": "array"
-            },
-            "title": "Rows",
-            "type": "array"
-          },
-          "snapshot": {
-            "title": "Snapshot",
-            "type": "string"
-          },
-          "truncated": {
-            "title": "Truncated",
-            "type": "boolean"
-          },
-          "untrusted_data": {
-            "default": true,
-            "title": "Untrusted Data",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "app",
-          "snapshot",
-          "columns",
-          "rows",
-          "row_count",
-          "truncated",
-          "created_at",
-          "expires_at"
-        ],
-        "title": "SnapshotQueryOut",
-        "type": "object"
-      },
       "SnoozeInput": {
         "additionalProperties": false,
         "properties": {
@@ -187258,27 +187175,6 @@
           }
         },
         "title": "_ReadViewBody",
-        "type": "object"
-      },
-      "_SnapshotQueryBody": {
-        "properties": {
-          "limit": {
-            "default": 1000,
-            "maximum": 5000.0,
-            "minimum": 1.0,
-            "title": "Limit",
-            "type": "integer"
-          },
-          "sql": {
-            "maxLength": 20000,
-            "title": "Sql",
-            "type": "string"
-          }
-        },
-        "required": [
-          "sql"
-        ],
-        "title": "_SnapshotQueryBody",
         "type": "object"
       },
       "_TakeIn": {
@@ -266585,89 +266481,6 @@
           }
         },
         "summary": "Refresh Data App Signals",
-        "tags": [
-          "data-apps"
-        ]
-      }
-    },
-    "/api/data-apps/{slug}/snapshots/{snapshot_id}/query": {
-      "post": {
-        "operationId": "query_data_app_snapshot_api_data_apps__slug__snapshots__snapshot_id__query_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "snapshot_id",
-            "required": true,
-            "schema": {
-              "title": "Snapshot Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/_SnapshotQueryBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SnapshotQueryOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Query Data App Snapshot",
         "tags": [
           "data-apps"
         ]
