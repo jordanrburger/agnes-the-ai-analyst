@@ -37,6 +37,13 @@ export const bubbleAnchor = (text: string) => {
   return `b${hash.toString(16).padStart(8, '0')}${plain.length.toString(36)}`
 }
 
+const EXCERPT_MAX = 1000
+
+export const clipExcerpt = (text: string) => {
+  const chars = Array.from(text)
+  return chars.length <= EXCERPT_MAX ? text : `${chars.slice(0, EXCERPT_MAX - 1).join('')}…`
+}
+
 export const bubbleTarget = (turnId: string | undefined, text: string): BubbleTarget | null => {
   if (!turnId || !plainBubbleText(text)) return null
   return { turnId, anchor: bubbleAnchor(text), text: text.trim() }

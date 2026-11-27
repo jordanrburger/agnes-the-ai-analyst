@@ -2633,7 +2633,7 @@ def _reactions_repo() -> Any:
 def _owned_session(request: Request, chat_id: str, user: dict) -> Any:
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
-    if s is None or s.user_email != user["email"]:
+    if s is None or s.user_email != user["email"] or session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
     return repo
 
@@ -2687,12 +2687,11 @@ def set_reaction(
     )
     verdict = VERDICT.get(body.emoji or "")
     if verdict is not None:
-        row = feedback_repo.upsert(
+        row = feedback_repo.set_verdict(
             session_id=chat_id,
             turn_id=body.turn_id,
             user_id=user["id"],
             verdict=verdict,
-            message_id=None,
         )
         product_events.record(
             "chat.answer_rated",
@@ -5487,6 +5486,14 @@ async def _admit_on_socket(
         for key in ("artifacts", "selection", "reply_to_run_id", "about", "reply_to")
         if frame.get(key) is not None
     }
+    if "reply_to" in dispatch:
+        from app.chat.reply_context import parse as parse_reply
+
+        reply = parse_reply(dispatch["reply_to"])
+        if reply is None:
+            del dispatch["reply_to"]
+        else:
+            dispatch["reply_to"] = {"turn_id": reply[0], "text": reply[1]}
     raw_copy = frame.get("working_copy")
     if raw_copy is not None:
         from app.chat import working_copy
@@ -5514,8 +5521,8 @@ async def _admit_on_socket(
             else None
         )
         if existing is None:
-            if frame.get("reply_to") is not None:
-                text = await asyncio.to_thread(_text_replying_to, repo, chat_id, user_email, frame["reply_to"], text)
+            if dispatch.get("reply_to") is not None:
+                text = await asyncio.to_thread(_text_replying_to, repo, chat_id, user_email, dispatch["reply_to"], text)
             if frame.get("reply_to_run_id"):
                 text = await asyncio.to_thread(
                     _text_about_run, repo, chat_id, user_email, frame["reply_to_run_id"], text

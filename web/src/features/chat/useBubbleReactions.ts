@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
 import { toast } from '../../patterns/toast'
 import { errorStatus, type ChatApi } from './api'
-import { reactionKey, type BubbleActionsApi, type BubbleTarget } from './bubbleActions'
+import { clipExcerpt, reactionKey, type BubbleActionsApi, type BubbleTarget } from './bubbleActions'
 
 const QUICK = ['❤️', '👍', '👎', '😂', '🎉']
 
@@ -74,7 +74,7 @@ export const useBubbleReactions = ({
           turnId: target.turnId,
           anchor: target.anchor,
           emoji,
-          excerpt: target.text,
+          excerpt: clipExcerpt(target.text),
         })
         .catch((error: unknown) => {
           put(key, before, null)

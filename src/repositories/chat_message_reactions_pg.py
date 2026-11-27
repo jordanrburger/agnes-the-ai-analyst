@@ -74,21 +74,41 @@ class ChatMessageReactionsPgRepository:
             )
         return [dict(row) for row in rows]
 
-    def untold(self, session_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
+    def untold(self, session_id: str, *, cleared_by: str, limit: int = 20) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT id, turn_id, anchor, user_id, emoji, excerpt, updated_at, told_at "
-                        "FROM chat_message_reactions WHERE session_id = :session_id "
-                        "AND (told_at IS NULL OR updated_at > told_at) ORDER BY updated_at LIMIT :limit"
+                        """
+                        SELECT r.id, r.turn_id, r.anchor, r.user_id, r.emoji, r.excerpt, r.updated_at, r.told_at
+                        FROM chat_message_reactions r
+                        WHERE r.session_id = :session_id
+                          AND (r.told_at IS NULL OR r.updated_at > r.told_at)
+                          AND NOT EXISTS (
+                            SELECT 1 FROM chat_messages c
+                            WHERE c.session_id = :session_id AND c.role = 'system' AND c.content = :cleared_by
+                              AND c.created_at > (
+                                SELECT min(m.created_at) FROM chat_messages m
+                                WHERE m.session_id = :session_id AND m.turn_id = r.turn_id
+                              )
+                          )
+                        ORDER BY r.updated_at
+                        LIMIT :limit
+                        """
                     ),
-                    {"session_id": session_id, "limit": limit},
+                    {"session_id": session_id, "cleared_by": cleared_by, "limit": limit},
                 )
                 .mappings()
                 .all()
             )
         return [dict(row) for row in rows]
+
+    def delete_for_session(self, session_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("DELETE FROM chat_message_reactions WHERE session_id = :session_id"),
+                {"session_id": session_id},
+            )
 
     def mark_told(self, session_id: str, told: list[tuple[str, datetime]]) -> None:
         if not told:

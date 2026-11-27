@@ -455,6 +455,7 @@ export const AssistantMessage = ({
             citations={citations}
             anchor={message.id}
             tile={!viewed}
+            turnId={message.id.startsWith('local-') ? undefined : message.turnId}
           />
         </ViewHostProvider>
       )

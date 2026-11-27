@@ -31,9 +31,7 @@ def _line(row: dict[str, Any]) -> str:
 
 
 def note_for(rows: list[dict[str, Any]]) -> str:
-    lines = [_line(row) for row in rows[:_NOTE_MAX_LINES]]
-    if len(rows) > _NOTE_MAX_LINES:
-        lines.append(f"- and {len(rows) - _NOTE_MAX_LINES} more reactions")
+    lines = [_line(row) for row in rows]
     return (
         "[Agnes note, not written by the user. Since your last turn the person reacted to your messages. "
         "A reaction is how they feel about that message (👍 agrees, 👎 disagrees, ❤️ likes it); take it "
@@ -46,7 +44,9 @@ def untold(chat_id: str) -> list[dict[str, Any]]:
     from src.repositories import RequiresPostgresBackend, chat_message_reactions_repo
 
     try:
-        return chat_message_reactions_repo().untold(chat_id)
+        from app.chat.context_clear import CLEAR_COMMAND
+
+        return chat_message_reactions_repo().untold(chat_id, cleared_by=CLEAR_COMMAND, limit=_NOTE_MAX_LINES)
     except RequiresPostgresBackend:
         return []
     except Exception:

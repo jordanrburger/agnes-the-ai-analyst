@@ -162,7 +162,7 @@ import { useChatSession } from './useChatSession'
 import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
 import { useComposerContext } from './useComposerContext'
 import { useBubbleReactions } from './useBubbleReactions'
-import { BubbleActionsProvider, type BubbleTarget } from './bubbleActions'
+import { BubbleActionsProvider, clipExcerpt, type BubbleTarget } from './bubbleActions'
 import { seedComposerDraft, useComposerDraft } from './useComposerDraft'
 import { useArtifactDock } from './useArtifactDock'
 import { useDiscussPrefill } from './useDiscussPrefill'
@@ -865,11 +865,14 @@ export const ChatPage = ({
   const setReply = composerContext.setReply
   const replyTo = useCallback(
     (target: BubbleTarget) => {
-      setReply({ turnId: target.turnId, text: target.text, author: agent.label })
+      setReply({ turnId: target.turnId, text: clipExcerpt(target.text), author: agent.label })
       textareaRef.current?.focus()
     },
     [setReply, agent.label],
   )
+  useEffect(() => {
+    setReply(null)
+  }, [chatId, setReply])
   const bubbles = useBubbleReactions({
     client,
     chatId,
