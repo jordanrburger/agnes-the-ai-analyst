@@ -353,3 +353,30 @@ def test_readiness_is_red_when_a_bound_collection_holds_only_tables(monkeypatch,
         assert found[0].status == "red" and found[0].path == "bindings.manuals"
         assert "bind them as tables (collection_col_abc_a_1)" in found[0].message
         assert found[0].fix is not None and "data.tables (collection_col_abc_a_1)" in found[0].fix.text
+
+
+def test_a_collection_binding_no_step_reads_is_not_checked(monkeypatch):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    import src.repositories as repositories
+    from src.workflows import readiness
+
+    tabular = [
+        {
+            "filename": "a.csv",
+            "processing_status": "indexed",
+            "processing_detail": {"kind": "tabular", "derived_table_ids": ["collection_col_abc_a_1"]},
+        }
+    ]
+    monkeypatch.setattr(data_sources, "owner_can_read_collection", lambda owner, collection: False)
+    monkeypatch.setattr(
+        repositories, "corpus_files_repo", lambda: SimpleNamespace(list_for_corpus=lambda corpus, limit: tabular)
+    )
+    definition = _base()
+    definition["do"][0]["find"]["data"] = {"tables": ["parts"]}
+    run = readiness._Run("wf_1", datetime.now(UTC))
+    report = readiness.ReadinessReport("wf_1", 1, None, False, None)
+    readiness._data_read_checks(run, report, definition, "u_owner")
+    assert not [c for c in run.checks if c.code in ("binding_collection", "collection_files_are_tables")]
+    assert report.pins["collections"] == {}

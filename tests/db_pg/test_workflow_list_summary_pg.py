@@ -20,6 +20,7 @@ switch = form_case.switch
 
 FORM_TRIGGER = FORM_FLOW[FORM_FLOW.index("trigger:") : FORM_FLOW.index("budget:")]
 SCHEDULED = FORM_FLOW.replace(FORM_TRIGGER, 'trigger: {schedule: "every 3h"}\n')
+ZONED = FORM_FLOW.replace(FORM_TRIGGER, 'trigger: {schedule: "cron 0 9 * * *", timezone: "Europe/Prague"}\n')
 MANUAL = FORM_FLOW.replace(FORM_TRIGGER, "trigger: {manual: true}\n")
 
 
@@ -29,6 +30,7 @@ def test_the_list_carries_the_last_live_run_the_next_start_and_how_it_starts(svc
 
     client = seeded_app_both["client"]
     scheduled, _ = _world(svc, SCHEDULED)
+    zoned, _ = _world(svc, ZONED)
     manual, manual_activation = _world(svc, MANUAL)
     draft = workflows.create_workflow(
         actor={"id": OWNER}, title=None, raw=parse_definition_text(MANUAL), artifacts_service=svc
@@ -57,6 +59,8 @@ def test_the_list_carries_the_last_live_run_the_next_start_and_how_it_starts(svc
 
     assert rows[scheduled]["last_run"] is None and rows[scheduled]["trigger_kind"] == "schedule"
     assert datetime.fromisoformat(rows[scheduled]["next_run_at"]) > datetime.now(UTC)
+
+    assert (rows[zoned]["trigger_kind"], rows[zoned]["timezone"]) == ("schedule", "Europe/Prague")
 
     assert (rows[draft]["last_run"], rows[draft]["trigger_kind"], rows[draft]["next_run_at"]) == (None, None, None)
 

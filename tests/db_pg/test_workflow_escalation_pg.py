@@ -149,6 +149,33 @@ def test_a_failed_agent_stage_handed_to_a_person_goes_to_the_next_person_stage(r
     assert person["assignee_user_id"] == THIRD and person["stage"] == 2
 
 
+def test_a_handed_stage_and_its_approved_successor_release_the_dispatch(running, switch_on, monkeypatch):
+    from src.repositories import workflow_approvals_repo, workflow_dispatch_repo
+
+    monkeypatch.setattr("src.workflows.authority.claim_check", lambda conn, inv: None)
+    monkeypatch.setattr("src.workflows.authority.claim_precheck", lambda inv: None)
+    _agent()
+    invocation = _invocation(running, 2, PAYLOAD)
+    ctx = _ctx(running, bindings=_bindings(), budget=FakeBudget())
+    plan = _plan(PAYLOAD, (_spec(escalate=False), ApprovalSpec("person", "checker")))
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(False, "garbled", unavailable=True))
+    gate.evaluate(ctx, invocation, plan)
+    (agent_row,) = _rows(invocation)
+    A.answer_unavailable(
+        approval_id=agent_row["id"], user_id=OWNER, action="hand_to_person", payload_hash=agent_row["payload_hash"]
+    )
+    gate.evaluate(ctx, invocation, plan)
+    person = next(r for r in _rows(invocation) if r["policy"] == "person")
+    workflow_approvals_repo().decide(
+        person["id"], approve=True, decided_by_user_id=THIRD, via="person", now=datetime.now(UTC)
+    )
+    ready = gate.evaluate(ctx, invocation, plan)
+    assert ready.status == "ready" and ready.approval_ids == (person["id"],)
+    attempt = workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1", approval_ids=ready.approval_ids)
+    assert attempt["approval_id"] == person["id"]
+    assert {r["id"]: r["state"] for r in _rows(invocation)}[person["id"]] == "consumed"
+
+
 def test_a_failed_only_agent_stage_handed_to_a_person_asks_the_owner(running, switch_on):
     _agent()
     invocation = _invocation(running, 1, PAYLOAD)

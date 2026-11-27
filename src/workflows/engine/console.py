@@ -114,6 +114,8 @@ def trigger_kind_of(trigger: Any) -> str | None:
         return trigger
     if isinstance(trigger, dict) and len(trigger) == 1:
         return str(next(iter(trigger)))
+    if isinstance(trigger, dict) and set(trigger) == {"schedule", "timezone"}:
+        return "schedule"
     return None
 
 

@@ -491,38 +491,6 @@ def record_budget_stop(session_id: str | None, reason: str) -> None:
         logger.warning("budget stop marker for session %s not recorded", session_id, exc_info=True)
 
 
-CACHE_PREFIX_TTL_S = 300
-
-
-def cache_prefix_key(session_id: str) -> str:
-    return f"agent-run-cache-prefix:{session_id}"
-
-
-def record_cache_prefix(session_id: str | None, model: str | None, usage: Optional[Dict[str, Any]]) -> None:
-    if not session_id or not model or not usage:
-        return
-    tokens = _to_int(usage.get("cache_read_tokens")) + _to_int(usage.get("cache_creation_tokens"))
-    try:
-        if tokens > 0:
-            coordination().kv_set(cache_prefix_key(session_id), f"{tokens}|{model}", ttl_s=CACHE_PREFIX_TTL_S)
-        else:
-            coordination().kv_delete(cache_prefix_key(session_id))
-    except Exception:
-        logger.warning("cached prefix of session %s not recorded", session_id, exc_info=True)
-
-
-def cached_prefix_tokens(session_id: str | None, model: str | None) -> int:
-    if not session_id or not model:
-        return 0
-    try:
-        raw = coordination().kv_get(cache_prefix_key(session_id))
-    except Exception:
-        logger.warning("cached prefix of session %s not readable", session_id, exc_info=True)
-        return 0
-    tokens, _, cached_model = str(raw or "").partition("|")
-    return _to_int(tokens) if cached_model == model else 0
-
-
 def budget_stop(session_id: str | None) -> Optional[str]:
     if not session_id:
         return None

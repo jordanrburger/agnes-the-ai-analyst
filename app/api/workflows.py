@@ -684,12 +684,13 @@ def list_workflows(
     )
     people = people_info([row["owner_user_id"] for row in rows])
     summaries = console.list_summaries([row["artifact_id"] for row in rows])
-    outlines = workflows.list_outlines(rows)
+    outlines = workflows.list_outlines([row for row in rows if row["definition_visible"]])
     spaces_enabled = space_reader_enabled()
     member_of = (
         artifact_spaces.readable_memberships(user, [row["artifact_id"] for row in rows]) if spaces_enabled else {}
     )
     for row in rows:
+        row.pop("definition_visible", None)
         if not row.pop("runs_visible", False):
             summaries[row["artifact_id"]].update(
                 last_run=None, next_run_at=None, open_live_run=None, latest_run_activity_at=None

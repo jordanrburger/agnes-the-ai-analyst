@@ -32,6 +32,24 @@ def binding_entry(definition: dict[str, Any], ref: str) -> tuple[str, str, dict[
     return None
 
 
+_BINDING_MENTION = re.compile(r"\$bindings\.([a-z][a-z0-9_]*)")
+
+
+def referenced_bindings(definition: dict[str, Any]) -> set[str]:
+    found: set[str] = set()
+    stack: list[Any] = [definition.get("do")]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            found.update(_BINDING_MENTION.findall(item))
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return found
+
+
 def resolve_value(definition: dict[str, Any], value: Any) -> Any:
     if isinstance(value, str) and value.startswith("$bindings."):
         found = binding_entry(definition, value)

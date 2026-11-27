@@ -976,8 +976,9 @@ def _data_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, 
             "data_tables_pinned", f"{name} reads {len(found)} table(s), pinned by identity", path=where, subject=name
         )
     collections: dict[str, str] = {}
+    used = view.referenced_bindings(definition)
     for binding, entry in (definition.get("bindings") or {}).items():
-        if not isinstance(entry, dict) or "collection" not in entry:
+        if not isinstance(entry, dict) or "collection" not in entry or binding not in used:
             continue
         collection = str(entry["collection"])
         path = f"bindings.{binding}"

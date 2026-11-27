@@ -233,7 +233,24 @@ class WorkflowDispatchPgRepository:
 
             claim_check(conn, inv)
             approval_link = None
-            if inv["approvals_required"]:
+            required = inv["approvals_required"]
+            if required:
+                required -= int(
+                    conn.execute(
+                        sa.text(
+                            "SELECT COUNT(*) FROM workflow_approvals h WHERE h.invocation_id = :id "
+                            "AND h.state = 'escalated' AND h.decision_code = 'handed_to_person' "
+                            "AND EXISTS (SELECT 1 FROM workflow_approvals n WHERE n.invocation_id = h.invocation_id "
+                            "AND n.stage = h.stage + 1 AND n.policy = 'person' AND n.escalated_from IS NULL "
+                            "AND n.payload_hash = h.payload_hash AND n.state IN ('approved', 'consumed')) "
+                            "AND NOT EXISTS (SELECT 1 FROM workflow_approvals s WHERE s.invocation_id = h.invocation_id "
+                            "AND s.stage = h.stage AND s.state IN ('approved', 'consumed'))"
+                        ),
+                        {"id": invocation_id},
+                    ).scalar()
+                    or 0
+                )
+            if required:
                 already = (
                     conn.execute(
                         sa.text(
@@ -245,7 +262,7 @@ class WorkflowDispatchPgRepository:
                     .scalars()
                     .all()
                 )
-                if total > 0 and len(already) == inv["approvals_required"]:
+                if total > 0 and len(already) == required:
                     approval_link = already[0]
                 else:
                     consumed = 0
@@ -261,7 +278,7 @@ class WorkflowDispatchPgRepository:
                             attempt_id=attempt_id,
                         ):
                             consumed += 1
-                    if consumed != inv["approvals_required"]:
+                    if consumed != required:
                         raise ApprovalNotValid("a valid, unused approval is required for every stage")
                     approval_link = approval_ids[0]
             conn.execute(
