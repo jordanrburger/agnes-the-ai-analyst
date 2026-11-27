@@ -565,7 +565,7 @@ def adoption_top_users(
             legacy_tokens, legacy_prompts = legacy.get(r["user_id"], (0, 0))
             r["tokens"] = mine["total"] + legacy_tokens
             r["prompts"] = mine["prompts"] + legacy_prompts
-            r["cost_usd"] = None if legacy_tokens and not mine["total"] else usage_stats.summed_cost([mine])
+            r["cost_usd"] = None if r["user_id"] in legacy and not mine["total"] else usage_stats.summed_cost([mine])
         else:
             r["cost_usd"] = None
     return {"window": window, "rows": rows}
