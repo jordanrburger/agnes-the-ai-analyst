@@ -344,9 +344,7 @@ describe('/admin/improvement', () => {
           ]
           return json({
             proposals: couldNotCheck
-              ? all.filter((row) =>
-                  ['error', 'budget_exhausted'].includes(row.evaluation?.reason ?? ''),
-                )
+              ? all.filter((row) => ['prop_error', 'prop_budget'].includes(row.id))
               : all,
           })
         },

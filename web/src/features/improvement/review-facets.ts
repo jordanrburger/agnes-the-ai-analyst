@@ -1,11 +1,13 @@
 import type { Facet } from '../../patterns'
 import { autopilotOn } from './autopilot'
 import { STATUS_FACET, type StateFacet } from './proposal-columns'
+import { checkState } from './check-state'
 import { domainLabel, label, TARGET_LABELS } from './format'
 import type { Kind } from './proposalList'
 import {
   actionLabel,
   actionOptions,
+  checkOptions,
   domainOptions,
   NO_DOMAIN_LABEL,
   type FacetCounts,
@@ -17,8 +19,22 @@ const kindOf = (row: ProposalSummary): Kind =>
 
 const withCounts = (counts: Record<string, number> | undefined) => (counts ? { counts } : {})
 
-const stateFacets = (state: StateFacet): Facet<ProposalSummary>[] =>
-  state === 'status' ? [STATUS_FACET] : []
+const checkFacet = (checks: readonly string[], counts: FacetCounts): Facet<ProposalSummary> => ({
+  key: 'check',
+  label: 'Check',
+  values: (row) => [checkState(row).label],
+  order: checks,
+  ...withCounts(counts.check),
+})
+
+const stateFacets = (
+  state: StateFacet,
+  checks: readonly string[],
+  counts: FacetCounts,
+): Facet<ProposalSummary>[] => {
+  if (state === 'none') return []
+  return autopilotOn() ? [STATUS_FACET] : [STATUS_FACET, checkFacet(checks, counts)]
+}
 
 export function reviewFacets(
   domains: readonly Domain[],
@@ -28,6 +44,7 @@ export function reviewFacets(
   state: StateFacet,
 ): Facet<ProposalSummary>[] {
   const actions = actionOptions(kinds)
+  const checks = checkOptions(kinds, status)
   const domainNames = domainOptions(domains)
   const targets = kinds.map((kind) => label(TARGET_LABELS, kind))
   const facets: Facet<ProposalSummary>[] = [
@@ -38,7 +55,7 @@ export function reviewFacets(
       order: actions,
       ...withCounts(counts.action),
     },
-    ...stateFacets(state),
+    ...stateFacets(state, checks, counts),
     ...(autopilotOn()
       ? []
       : [

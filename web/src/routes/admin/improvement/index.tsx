@@ -259,7 +259,7 @@ function ReviewRoute() {
           ? {
               selected,
               onChange: setSelected,
-              label: (row) => `Select ${proposalTitle(row, true)}`,
+              label: (row) => `Select ${proposalTitle(row)}`,
               selectable: (row) => row.can_decide,
             }
           : undefined,

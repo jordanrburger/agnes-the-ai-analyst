@@ -160,7 +160,7 @@ export function proposalHeader(
     menu.push({ label: 'Ask the Decision Owners…', onSelect: handlers.passToOwners })
   return {
     eyebrow: gap ? 'Source gap' : 'Improvement proposal',
-    title: proposalTitle(proposal, true),
+    title: proposalTitle(proposal),
     subtitle: proposalChange(proposal, true),
     back: proposalBack(proposal, handlers.isAdmin, reviewHref),
     status: movedToMemory(proposal)

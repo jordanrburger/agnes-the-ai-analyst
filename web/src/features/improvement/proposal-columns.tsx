@@ -18,13 +18,10 @@ export const PROPOSAL_VIEWS: readonly { id: ProposalView; label: string }[] = [
   { id: 'rejected', label: 'Rejected' },
 ]
 
-export function proposalTitle(
-  row: Pick<ProposalSummary, 'semantic' | 'title'>,
-  readable = false,
-): string {
+export function proposalTitle(row: Pick<ProposalSummary, 'semantic' | 'title'>): string {
   const address = row.semantic?.address
   if (!address) return row.title
-  return (readable ? semanticTitle(address) : null) ?? address
+  return semanticTitle(address) ?? address
 }
 
 export function proposalStatement(row: ProposalSummary): string {
@@ -56,7 +53,7 @@ const titleColumn = (
   cell: (row) => (
     <TitleCell
       href={linkFor(row)}
-      title={proposalTitle(row, true)}
+      title={proposalTitle(row)}
       badge={
         <Badge variant="pill" color="blue-inverse">
           {proposalChange(row, showTarget)}

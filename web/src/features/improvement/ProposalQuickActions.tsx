@@ -15,7 +15,7 @@ export function ProposalQuickActions({
   onReject,
   holdApprove = false,
 }: ProposalQuickActionsProps) {
-  const title = proposalTitle(proposal, true)
+  const title = proposalTitle(proposal)
   if (!proposal.can_decide) return null
   return (
     <>
