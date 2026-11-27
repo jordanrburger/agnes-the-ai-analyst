@@ -616,27 +616,41 @@ def note_cursor_executed(
     verdict = written_tables(statement)
     if verdict != frozenset():
         _apply(verdict)
-    elif _ENDS_TRANSACTION.match(statement):
+    elif _ENDS_TRANSACTION.match(statement) and not conn.invalidated:
         _replay(conn.info)
 
 
 def note_commit(conn: Any) -> None:
+    if _request_read_store() is None or conn.invalidated:
+        return
     _replay(conn.info)
 
 
 def note_rollback(conn: Any) -> None:
+    if _request_read_store() is None:
+        return
+    if conn.invalidated:
+        _apply(None)
+        return
     _replay(conn.info, discard=True)
     conn.info.pop(_WROTE, None)
 
 
 def note_savepoint_rollback(conn: Any, name: str, context: Any) -> None:
+    if _request_read_store() is None:
+        return
+    if conn.invalidated:
+        _apply(None)
+        return
     _replay(conn.info, discard=True)
 
 
 def note_checkin(dbapi_connection: Any, connection_record: Any) -> None:
-    if connection_record is not None:
+    if connection_record is None or _WROTE not in connection_record.info:
+        return
+    if _request_read_store() is not None:
         _replay(connection_record.info)
-        connection_record.info.pop(_WROTE, None)
+    connection_record.info.pop(_WROTE, None)
 
 
 def clear() -> None:
