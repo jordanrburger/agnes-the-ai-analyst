@@ -20,13 +20,24 @@ for tool in initdb pg_ctl createdb psql lsof curl; do
 done
 if command -v corepack >/dev/null; then PNPM=(env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm); else PNPM=(pnpm); fi
 command -v "${PNPM[0]}" >/dev/null || { echo "launch: neither corepack nor pnpm on PATH" >&2; exit 1; }
-[[ -x .venv/bin/uvicorn ]] || { echo "launch: .venv/bin/uvicorn missing; run scripts/dev/worktree-link-shared.sh \"$ROOT\"" >&2; exit 1; }
+[[ -x .venv/bin/uvicorn ]] || "$ROOT/scripts/dev/worktree-link-shared.sh" "$ROOT" >&2 || true
+[[ -x .venv/bin/uvicorn ]] || { echo "launch: .venv/bin/uvicorn missing after scripts/dev/worktree-link-shared.sh; in the main checkout run: uv sync --frozen --extra dev --extra server --extra extraction --extra session-analysis" >&2; exit 1; }
 if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
   echo "launch: port $PORT is already taken by a process this run did not start; pick AGNES_VERIFY_PORT" >&2
   exit 1
 fi
 
 mkdir -p "$STATE/data" "$STATE/config" "$STATE/artifacts" "$RUN_DIR/evidence"
+claim_run_dir() { ( set -o noclobber; echo $$ >"$RUN_DIR/launch.pid" ) 2>/dev/null; }
+if ! claim_run_dir; then
+  OWNER="$(cat "$RUN_DIR/launch.pid" 2>/dev/null || true)"
+  if [[ -n "$OWNER" ]] && kill -0 "$OWNER" 2>/dev/null; then
+    echo "launch: $RUN_DIR is in use by another launch (pid $OWNER); wait for it, or set AGNES_VERIFY_PORT=auto for this checkout's own port and run dir" >&2
+    exit 1
+  fi
+  rm -f "$RUN_DIR/launch.pid"
+  claim_run_dir || { echo "launch: could not claim $RUN_DIR; run cleanup.sh" >&2; exit 1; }
+fi
 chmod 700 "$STATE"
 if [[ ! -s "$STATE/auth.mode" ]]; then
   if [[ -f "$STATE/pg/PG_VERSION" ]]; then echo dev; else echo "$AUTH"; fi >"$STATE/auth.mode"

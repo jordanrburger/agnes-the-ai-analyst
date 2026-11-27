@@ -21,7 +21,9 @@ Preferred, from the desktop app's Browser pane: `preview_start` with
 `scripts/launch.sh`, which, from nothing:
 
 1. refuses to start if port `9100` is already listening — that instance is
-   not yours to drive;
+   not yours to drive, and if another launch already holds the run dir
+   (`launch.pid`): two sessions on the default port would share one Postgres
+   directory, so the second one waits or sets `AGNES_VERIFY_PORT=auto`;
 2. installs and builds the React bundle (`pnpm install --frozen-lockfile &&
    pnpm build` in `web/`, through `corepack` when it is on `PATH` so the
    repository's pinned pnpm runs rather than a global one; about 10 s; skip with
@@ -128,8 +130,8 @@ Ready means usable, not just listening: poll `GET /api/health` until it
 answers (about 6-10 s on a warm venv), then run Doctor. A schema that is not
 at head means migrations failed; read `state/migrate.log`.
 
-Prerequisites: the shared `.venv` (a fresh worktree gets it from
-`scripts/dev/worktree-link-shared.sh <worktree>`), `postgresql@18` from
+Prerequisites: the shared `.venv` (in a fresh worktree `launch.sh` links it
+with `scripts/dev/worktree-link-shared.sh`), `postgresql@18` from
 Homebrew on `PATH`, `pnpm` (corepack). Docker is not used: Docker Desktop is
 quit externally on some laptops and the compose stack is slower to iterate on.
 
