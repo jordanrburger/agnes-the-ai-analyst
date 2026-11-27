@@ -146,6 +146,15 @@ describe('a field the contract declares as Markdown', () => {
     ).toBeInTheDocument()
   })
 
+  it('reads an in-page link as text and says when the text holds HTML', () => {
+    show(
+      { markdown: 'Go to [the table](#prices)\n\n<table><tr><td>1</td></tr></table>', note: 'n' },
+      declared,
+    )
+    expect(screen.queryByRole('link', { name: 'the table' })).toBeNull()
+    expect(screen.getByText(/The text holds HTML/)).toBeInTheDocument()
+  })
+
   it('keeps the invisible-characters warning above either view', () => {
     show({ markdown: 'pay\u202E 100' }, declared)
     expect(screen.getAllByText('Contains invisible characters').length).toBeGreaterThan(0)
