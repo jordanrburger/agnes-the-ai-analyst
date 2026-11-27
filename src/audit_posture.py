@@ -3666,6 +3666,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "collection_file_read": "collection.file_preview",
     "collection_folder_reindex": "collection.folder_reindex_requested",
     "knowledge_search": "knowledge.search",
+    "brain_page": "artifact.read",
     "past_conversations_search": "chat.past_conversations.search",
     "knowledge_repository_search": "knowledge_repository.searched",
     "knowledge_repository_read": "knowledge_repository.file_read",
