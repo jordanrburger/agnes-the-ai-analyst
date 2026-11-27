@@ -2945,12 +2945,18 @@ def test_a_cancel_that_lands_while_the_socket_stops_attaching_stays_the_callers_
                 events.append("attach stopped")
                 raise
 
-        caller = asyncio.create_task(_read_during_attach(attach, reader))
+        async def call():
+            try:
+                await _read_during_attach(attach, reader)
+            finally:
+                events.append("returned")
+
+        caller = asyncio.create_task(call())
         await asyncio.wait({caller})
         return caller.cancelled(), events
 
     assert asyncio.run(run()) == (True, ["attach stopped", "returned"])
-    assert asyncio.run(run_with_a_task_cancel()) == (True, ["attach stopped"])
+    assert asyncio.run(run_with_a_task_cancel()) == (True, ["attach stopped", "returned"])
 
 
 def test_early_admission_ack_precedes_attach_and_preserves_the_private_receipt(api_client, monkeypatch):
