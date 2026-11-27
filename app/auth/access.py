@@ -1023,7 +1023,7 @@ def wallet_can_manage_notices(user) -> bool:
 def _any_wallet_exists(repo) -> bool:
     from src.request_memo import memoized_read
 
-    return memoized_read(("any_wallet_exists",), repo.any_wallet_exists)
+    return memoized_read(("any_wallet_exists",), repo.any_wallet_exists, on=repo)
 
 
 def wallet_page_visible(user: dict | None) -> bool:

@@ -366,7 +366,7 @@ class LiveDataService:
         bundle — immutable by design — keeps saying what it said.
         """
         key = ("artifact_manifest", artifact["id"], artifact.get("head_version"), bool(artifact.get("remote_allowed")))
-        return memoized(key, lambda: self._load_manifest(artifact))
+        return memoized(key, lambda: self._load_manifest(artifact), on=self.repo)
 
     @contextlib.contextmanager
     def prefetch_manifests(self, artifacts: Sequence[dict]) -> Iterator[None]:
@@ -2909,7 +2909,9 @@ class LiveDataService:
         if number is None:
             return None
         return memoized(
-            ("artifact_head_version", artifact["id"], number), lambda: self.repo.get_version(artifact["id"], number)
+            ("artifact_head_version", artifact["id"], number),
+            lambda: self.repo.get_version(artifact["id"], number),
+            on=self.repo,
         )
 
     def _viewer_id(self, viewer: dict | None) -> str | None:

@@ -188,7 +188,16 @@ class _Identity:
         return isinstance(other, _Identity) and other.target is self.target
 
 
+def _is_backing(target: object) -> bool:
+    module = type(target).__module__ or ""
+    return module.startswith(("sqlalchemy.", "duckdb", "_duckdb")) or type(target).__name__ == "_BoundAwareEngine"
+
+
 def _backing_store(repo: object) -> _Identity | None:
+    if repo is None:
+        return None
+    if _is_backing(repo):
+        return _Identity(repo)
     for attribute in ("_engine", "engine", "conn", "_conn"):
         target = vars(repo).get(attribute) if hasattr(repo, "__dict__") else None
         if target is not None:
@@ -249,10 +258,19 @@ def _request_read_store() -> _ReadStore | None:
     return current if isinstance(current, _ReadStore) else None
 
 
+def _clear_nested_store(reads: _ReadStore | None) -> None:
+    if reads is None:
+        return
+    current = _memo.get()
+    if current is not None and current is not reads:
+        current.clear()
+
+
 def end_memoized_reads() -> None:
     store = _request_read_store()
     if store is not None:
         store.close()
+    _clear_nested_store(_request_reads.get())
 
 
 def ends_memoized_reads(write: Callable[P, T]) -> Callable[P, T]:
@@ -503,17 +521,50 @@ def written_tables(statement: str) -> frozenset[str] | None:
     return _classify_cached(statement)
 
 
-def note_statement(statement: str) -> None:
+def note_statement(statement: str) -> bool:
     store = _request_read_store()
-    if store is None or not store.open:
+    if store is None:
+        return False
+    verdict = written_tables(statement)
+    if verdict == frozenset():
+        return False
+    if store.open:
+        store.note_write(verdict)
+    _clear_nested_store(_request_reads.get())
+    return True
+
+
+def _discard_written_reads(conn: Any) -> None:
+    if not conn.info.get(_WROTE):
         return
-    store.note_write(written_tables(statement))
+    store = _request_read_store()
+    if store is not None:
+        store.close()
+    _clear_nested_store(_request_reads.get())
+
+
+def note_rollback(conn: Any) -> None:
+    _discard_written_reads(conn)
+    conn.info.pop(_WROTE, None)
+
+
+def note_savepoint_rollback(conn: Any, name: str, context: Any) -> None:
+    _discard_written_reads(conn)
+
+
+def note_checkin(dbapi_connection: Any, connection_record: Any) -> None:
+    if connection_record is not None:
+        connection_record.info.pop(_WROTE, None)
 
 
 def note_cursor_execute(
     conn: Any, cursor: Any, statement: str, parameters: Any, context: Any, executemany: bool
 ) -> None:
-    note_statement(statement)
+    if note_statement(statement):
+        conn.info[_WROTE] = True
+
+
+_WROTE = "agnes_request_memo_wrote"
 
 
 def clear() -> None:

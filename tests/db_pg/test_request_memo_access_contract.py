@@ -313,3 +313,49 @@ def test_a_select_calling_a_writing_repository_function_closes_the_memo(counted_
         request_memo._classify_cached.cache_clear()
         _run_sql("DROP FUNCTION IF EXISTS memo_probe_deactivate()")
         _reactivate()
+
+
+def test_a_memo_nested_inside_a_request_is_cleared_by_a_write(counted_user_reads):
+    from app.auth import super_admin
+    from src.request_memo import operation_memo, without_request_memo
+
+    async def run():
+        async with _scope():
+            with without_request_memo(), operation_memo():
+                assert super_admin._user_row("analyst1")["active"] is True
+                _run_sql(_DEACTIVATE)
+                assert super_admin._user_row("analyst1")["active"] is False
+
+    try:
+        asyncio.run(run())
+    finally:
+        _reactivate()
+
+
+class _Abort(Exception):
+    pass
+
+
+def test_rows_read_after_a_write_that_rolls_back_are_not_remembered(counted_user_reads):
+    from src.chat_channels import contributions
+    from src.db_pg import bound_transaction, get_engine
+    from src.repositories import users_repo
+
+    original = users_repo().get_by_id("analyst1")["name"]
+
+    async def run():
+        async with _scope():
+            try:
+                with bound_transaction():
+                    with get_engine().connect() as conn:
+                        conn.execution_options(no_parameters=True).exec_driver_sql(
+                            "UPDATE users SET name = 'Never committed' WHERE id = 'analyst1'"
+                        )
+                    assert contributions._user("analyst1")["name"] == "Never committed"
+                    raise _Abort
+            except _Abort:
+                pass
+            assert contributions._user("analyst1")["name"] == original
+            assert users_repo().get_by_id("analyst1")["name"] == original
+
+    asyncio.run(run())
