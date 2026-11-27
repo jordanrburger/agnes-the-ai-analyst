@@ -934,9 +934,10 @@ provider, enforces the disclosure rule against the pinned definition and calls `
 engine then plans the invocation and claims, sends and records the receipt. Sending re-runs the planning and
 refuses when anything changed. Linear and Slack go through the connected MCP source with the credential
 subject the authority decision names; `artifact.update` goes through `ArtifactsService` as that subject and
-tags its version note with the invocation so a keyed resend finds the version it already wrote. A `note` over
-200 characters (a templated one that pulls in a step's output, say) is cut to 200 with an ellipsis while
-planning, so the approval shows the note that is written and a resend plans the same text.
+records the version it wrote against the invocation (`workflow_event_revisions`), so a keyed resend finds the
+version it already wrote. A `note` over 200 characters (a templated one that pulls in a step's output, say) is
+shortened while planning to at most 200 characters ending in an ellipsis, so the approval shows the note that is
+written and a resend plans the same text.
 
 Disclosure at dispatch: every write to an audience is checked against the pinned definition. A source and
 destination pair that `supported_disclosure_pairs()` does not list blocks; a supported pair needs an
