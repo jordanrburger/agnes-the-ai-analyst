@@ -99,6 +99,8 @@ describe('ScheduleCard', () => {
     expect(screen.getByText('Morning ARR')).toBeInTheDocument()
     rerender(card(many.slice(1)))
     expect(screen.getByRole('searchbox', { name: 'Find a schedule' })).toHaveValue('ARR')
+    expect(screen.queryByText('Morning ARR')).toBeNull()
+    expect(screen.queryAllByText(/^Digest /)).toHaveLength(0)
     await userEvent.click(screen.getAllByRole('button', { name: 'Clear search' }).at(-1)!)
     expect(screen.getAllByText(/^Digest /)).toHaveLength(6)
   })
