@@ -10856,7 +10856,8 @@ has opened since its deploy sleeps too). A `sleeping` app in `pause` mode that
 has been asleep longer than its `stop_paused_after_s` (the app's own value, else
 `data_apps.stop_paused_after_s`, default 14400; `0` keeps it paused) has its
 container removed to free its memory: the row stays `sleeping` and its next
-request or job starts it again, as for `recreate`. The response and the
+request starts it again, as for `recreate` (an app job runs in its own
+container and does not wake it). The response and the
 `data_app.reap_idle` audit entry list those apps under `released`, beside
 `reaped`, `timed_out`, `recovered`, `reconciled` and `gone`.
 
