@@ -56,10 +56,11 @@ class OpenItem:
     expected_statement: str | None = None
     sides: tuple[tuple[str, frozenset[str]], ...] = ()
     owner_ids: frozenset[str] = field(default_factory=frozenset)
+    link_key: str | None = None
 
     @property
     def public_id(self) -> str:
-        return public_id(self.key)
+        return public_id(self.link_key or self.key)
 
     @property
     def parties(self) -> frozenset[str]:
@@ -306,6 +307,7 @@ def _conflicts(
         out.append(
             OpenItem(
                 key=f"conflict:{proposal['id']}:{_digest(newer)}{_revisions(current)}",
+                link_key=f"conflict:{proposal['id']}:{_digest(newer)}",
                 kind=TWO_ANSWERS,
                 subject=subject,
                 question=f"Agnes has two answers about {subject}. Which is right?",

@@ -12204,7 +12204,9 @@ class ChatManager:
             )
             if note is None:
                 return ""
-            await asyncio.to_thread(brain_page_note.record_page_note, live.chat_id, note)
+            task = asyncio.create_task(asyncio.to_thread(brain_page_note.record_page_note, live.chat_id, note))
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
             return note.text
         except Exception:
             logger.warning("brain page note failed for session %s", live.chat_id, exc_info=True)

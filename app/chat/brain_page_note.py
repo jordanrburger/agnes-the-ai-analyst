@@ -25,7 +25,11 @@ class PageNote:
 def record_page_note(chat_id: str, note: PageNote) -> None:
     from src.corporate_memory.usage import CHAT_SOURCE, record_delivered
 
-    record_delivered(chat_id, note.refs, user_id=note.user_id, source=CHAT_SOURCE)
+    try:
+        record_delivered(chat_id, note.refs, user_id=note.user_id, source=CHAT_SOURCE)
+    except Exception:
+        logger.warning("brain pages: delivery of page %s to %s not recorded", note.artifact_id, chat_id, exc_info=True)
+        return
     logger.info("brain pages: page %s pushed to conversation %s at its first turn", note.artifact_id, chat_id)
 
 

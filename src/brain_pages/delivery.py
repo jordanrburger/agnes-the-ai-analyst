@@ -39,6 +39,7 @@ class Page:
     sentences: tuple[tuple[int, str], ...] = ()
     items: dict[str, int] = field(default_factory=dict)
     in_short_items: tuple[str, ...] = ()
+    filtered: bool = False
 
     def refs(self) -> list[tuple[str, int]]:
         return [(item_id, revision) for item_id, revision in self.items.items() if revision]
@@ -63,8 +64,7 @@ def _clip(text: str, limit: int) -> str:
 
 
 def _dismissed_away(sentence: dict, dismissed: frozenset[str]) -> bool:
-    ids = [str(i) for i in sentence.get("item_ids") or []]
-    return bool(ids) and all(i in dismissed for i in ids)
+    return any(str(i) in dismissed for i in sentence.get("item_ids") or [])
 
 
 def _page_from(
@@ -90,6 +90,10 @@ def _page_from(
         sentences=body,
         items=items,
         in_short_items=short_items,
+        filtered=any(
+            isinstance(sentences.get(sid), dict) and _dismissed_away(sentences[sid], dismissed)
+            for sid in record.get("order") or []
+        ),
     )
 
 
@@ -213,6 +217,8 @@ def page_index(subject: Any, budget_tokens: int | None) -> PageIndex | None:
 def page_text(page: Page) -> str:
     from src.artifacts.service import service
 
+    if page.filtered:
+        return _rebuilt(page)
     try:
         found = service().read_source(page.artifact_id, page.version or None)
     except Exception:
@@ -220,6 +226,10 @@ def page_text(page: Page) -> str:
         found = None
     if found is not None and found[0].startswith("text/markdown") and found[1].strip():
         return found[1].strip()
+    return _rebuilt(page)
+
+
+def _rebuilt(page: Page) -> str:
     parts = [f"# {page.title}"]
     if page.in_short:
         parts.append("**In short:** " + page.summary())
