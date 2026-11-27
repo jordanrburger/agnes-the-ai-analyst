@@ -165,6 +165,7 @@ export interface OrgChartInput {
   stubs?: ReadonlyMap<string, readonly string[]>
   density?: OrgChartDensity
   plain?: boolean
+  detail?: 'far' | 'mid' | 'near'
 }
 
 interface Port {
@@ -433,8 +434,31 @@ function place(
   }
 }
 
+export const NEAR_EXTRA_H = 40
+
+export function metricsFor(input: Pick<OrgChartInput, 'density' | 'detail'>): ChartMetrics {
+  const base = METRICS[input.density ?? 'detailed']
+  if (input.detail === 'far')
+    return {
+      ...base,
+      cardW: 200,
+      cardH: 40,
+      plainH: 40,
+      slimH: 32,
+      moreH: 40,
+      stubW: 110,
+      stubH: 32,
+      gapX: 12,
+      gapY: 32,
+      rowGap: 8,
+    }
+  if (input.detail === 'near')
+    return { ...base, cardH: base.cardH + NEAR_EXTRA_H, plainH: base.plainH + NEAR_EXTRA_H }
+  return base
+}
+
 export function layoutOrgChart(input: OrgChartInput): OrgChartLayout {
-  const m = METRICS[input.density ?? 'detailed']
+  const m = metricsFor(input)
   const subs: Sub[] = []
   for (const id of input.tree.roots) {
     const sub = place(id, null, input, m)

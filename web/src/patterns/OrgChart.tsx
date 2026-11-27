@@ -64,6 +64,7 @@ import {
   anchoredView,
   clampView,
   detailLevel,
+  type ChartDetail,
   fitReadable,
   fitView,
   flyView,
@@ -75,6 +76,7 @@ import {
   visibleRect,
   zoomAt,
   zoomStep,
+  zoomWithin,
   type ChartView,
 } from './orgChartView'
 import { useChartGestures } from './useChartGestures'
@@ -679,6 +681,7 @@ export function OrgChart(props: OrgChartProps) {
   const [exportError, setExportError] = useState<string | undefined>(undefined)
   const hasMoreAtTop = top !== undefined
   const plain = useMemo(() => ![...tree.nodes.values()].some((node) => node.note), [tree])
+  const [detail, setDetail] = useState<ChartDetail>('mid')
   const layout = useMemo(
     () =>
       layoutOrgChart({
@@ -688,8 +691,23 @@ export function OrgChart(props: OrgChartProps) {
         stubs: props.stubs,
         density,
         plain,
+        detail,
       }),
-    [tree, props.isOpen, hasMoreAtTop, props.stubs, density, plain],
+    [tree, props.isOpen, hasMoreAtTop, props.stubs, density, plain, detail],
+  )
+  const exportLayout = useMemo(
+    () =>
+      detail === 'mid'
+        ? layout
+        : layoutOrgChart({
+            tree,
+            isOpen: props.isOpen,
+            hasMoreAtTop,
+            stubs: props.stubs,
+            density,
+            plain,
+          }),
+    [layout, detail, tree, props.isOpen, hasMoreAtTop, props.stubs, density, plain],
   )
   const zoomLabel = useRef<HTMLSpanElement>(null)
   const parts: Parts = { props, layout, colour, plain }
@@ -704,6 +722,7 @@ export function OrgChart(props: OrgChartProps) {
   const centred = useRef<string | undefined>(undefined)
   const last = useRef<{ layout: OrgChartLayout; view: ChartView } | undefined>(undefined)
   const pending = useRef<string | undefined>(undefined)
+  const pendingFit = useRef<ChartDetail | undefined>(undefined)
   const goal = props.start && layout.byId.has(props.start) ? props.start : active
   const centre = goal !== undefined && goal === props.start
   const target = goal ? layout.byId.get(goal) : undefined
@@ -749,8 +768,7 @@ export function OrgChart(props: OrgChartProps) {
         animate && !reducedMotion() ? 'transform 340ms cubic-bezier(0.2, 0.7, 0.2, 1)' : 'none'
       el.style.transform = `translate(${inside.x}px, ${inside.y}px) scale(${inside.k})`
       if (zoomLabel.current) zoomLabel.current.textContent = `${percent(inside)}%`
-      const level = detailLevel(inside.k)
-      if (root.current && root.current.dataset.zoom !== level) root.current.dataset.zoom = level
+      setDetail(detailLevel(inside.k))
       paintMini(inside)
     },
     [bounds, paintMini],
@@ -821,6 +839,18 @@ export function OrgChart(props: OrgChartProps) {
     const box = viewport.current
     const before = last.current
     last.current = { layout, view: view.current }
+    if (pendingFit.current === detail && box && box.clientWidth > 0) {
+      pendingFit.current = undefined
+      const seen = bounds()
+      const fitted = fitView({ width: layout.width, height: layout.height }, seen)
+      const k = zoomWithin(detail, fitted.k)
+      commit(
+        k === fitted.k ? fitted : zoomAt(fitted, k, { x: seen.width / 2, y: seen.height / 2 }),
+        true,
+      )
+      last.current = { layout, view: view.current }
+      return
+    }
     if (!box || !before || before.layout === layout || centred.current !== resetKey) return
     if (box.clientWidth === 0) return
     const current = view.current
@@ -896,7 +926,7 @@ export function OrgChart(props: OrgChartProps) {
     const rect = { x: shown.x, y: shown.y, width: shown.w, height: shown.h }
     const ids = exportSelection(layout, tree.nodes, picked, rect, props.selected)
     const scoped = picked.scope === 'all' && !picked.onlyHighlighted && picked.agents
-    return scoped ? layout : cropLayout(layout, ids)
+    return scoped ? exportLayout : cropLayout(exportLayout, ids)
   }
   const cardsIn = (drawn: OrgChartLayout) => drawn.boxes.filter((box) => box.kind === 'card').length
   const exportFacts = (picked: ExportChoice) => {
@@ -912,7 +942,7 @@ export function OrgChart(props: OrgChartProps) {
       problem: exportChoiceProblem(picked, {
         lensOn,
         selected: props.selected,
-        size: exportSize(exportExtent(mine?.drawn ?? layout, props.exportKey)),
+        size: exportSize(exportExtent(mine?.drawn ?? exportLayout, props.exportKey)),
         picked: mine?.cards ?? 0,
       }),
     }
@@ -1029,7 +1059,7 @@ export function OrgChart(props: OrgChartProps) {
       className="org-chart"
       data-density={density}
       data-colour={colour || undefined}
-      data-zoom="mid"
+      data-zoom={detail}
       ref={root}
     >
       {props.summary && <div className="org-chart__summary">{props.summary}</div>}
@@ -1158,9 +1188,15 @@ export function OrgChart(props: OrgChartProps) {
           <Button
             variant="invisible"
             size="small"
-            onClick={() =>
-              commit(fitView({ width: layout.width, height: layout.height }, bounds()), true)
-            }
+            onClick={() => {
+              const fitted = fitView({ width: layout.width, height: layout.height }, bounds())
+              const level = detailLevel(fitted.k)
+              if (level === detail) commit(fitted, true)
+              else {
+                pendingFit.current = level
+                setDetail(level)
+              }
+            }}
           >
             Fit
           </Button>

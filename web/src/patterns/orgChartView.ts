@@ -146,6 +146,12 @@ export function detailLevel(k: number): ChartDetail {
   return k < DETAIL_FAR_BELOW ? 'far' : k >= DETAIL_NEAR_FROM ? 'near' : 'mid'
 }
 
+export function zoomWithin(level: ChartDetail, k: number): number {
+  if (level === 'far') return Math.min(k, DETAIL_FAR_BELOW - 0.01)
+  if (level === 'near') return Math.max(k, DETAIL_NEAR_FROM)
+  return Math.min(Math.max(k, DETAIL_FAR_BELOW), DETAIL_NEAR_FROM - 0.01)
+}
+
 export function percent(view: ChartView): number {
   return Math.round(view.k * 100)
 }
