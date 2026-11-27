@@ -164,3 +164,71 @@ def test_the_app_wide_memo_holds_one_get_request_only(counted_user_reads):
         assert not active()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "/* SELECT */ UPDATE users SET active = false WHERE id = 'analyst1'",
+        "UPDATE public . users SET active = false WHERE id = 'analyst1'",
+        'UPDATE "public"."users" SET active = false WHERE id = \'analyst1\'',
+        "WITH x AS (UPDATE /* users */ users SET active = false WHERE id = 'analyst1' RETURNING id) SELECT * FROM x",
+        "WITH x AS (UPDATE -- users\n users SET active = false WHERE id = 'analyst1' RETURNING id) SELECT * FROM x",
+        "SELECT 1; UPDATE users SET active = false WHERE id = 'analyst1'",
+    ],
+)
+def test_a_raw_write_in_any_spelling_is_seen_within_the_request(seeded_app_both, state_backend, statement):
+    if state_backend != "pg":
+        pytest.skip("statement inspection runs on the Postgres engine")
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.repositories import users_repo
+
+    async def run():
+        async with _scope():
+            assert users_repo().get_by_id("analyst1")["active"] is True
+            with get_engine().begin() as conn:
+                conn.execution_options(no_parameters=True).exec_driver_sql(statement)
+            assert users_repo().get_by_id("analyst1")["active"] is False
+
+    try:
+        asyncio.run(run())
+    finally:
+        with get_engine().begin() as conn:
+            conn.execute(sa.text("UPDATE users SET active = true WHERE id = 'analyst1'"))
+
+
+def test_repositories_on_different_engines_never_share_a_remembered_row():
+    from src.request_memo import memoized_repo_read
+
+    calls = []
+
+    class Repo:
+        def __init__(self, engine):
+            self._engine = engine
+
+        @memoized_repo_read("users")
+        def get_by_id(self, user_id):
+            calls.append(self._engine.name)
+            return {"id": user_id, "active": self._engine.name == "a"}
+
+    class Unbacked:
+        @memoized_repo_read("users")
+        def get_by_id(self, user_id):
+            calls.append(None)
+            return {"id": user_id}
+
+    engine_a, engine_b = SimpleNamespace(name="a"), SimpleNamespace(name="b")
+
+    async def run():
+        async with _scope():
+            assert Repo(engine_a).get_by_id("u1")["active"] is True
+            assert Repo(engine_b).get_by_id("u1")["active"] is False
+            assert Repo(engine_a).get_by_id("u1")["active"] is True
+            assert calls == ["a", "b"]
+            Unbacked().get_by_id("u1")
+            Unbacked().get_by_id("u1")
+            assert calls == ["a", "b", None, None]
+
+    asyncio.run(run())
