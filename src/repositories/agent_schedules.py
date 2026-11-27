@@ -216,8 +216,8 @@ class AgentSchedulesRepository:
     def set_home_session(self, id: str, session_id: str) -> None:
         raise RequiresPostgresBackend("agent_schedules.home_session_id")
 
-    def list_homed_in(self, agent_id: str, session_id: str) -> List[Dict[str, Any]]:
-        return []
+    def clear_home_sessions(self, session_ids: List[str]) -> int:
+        return 0
 
     def reanchor(self, id: str, now: datetime) -> None:
         """Move the cadence anchor to ``now`` without recording a run.

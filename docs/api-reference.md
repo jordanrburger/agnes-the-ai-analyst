@@ -9205,9 +9205,11 @@ field ever being non-empty.
   list. An unknown conversation is `404 session_not_found`. Postgres app-state
   only (`501` otherwise), like every run surface. For the caller's default
   agent, which has many chats and no conversation windows, a chat lists its
-  background runs and the runs of the schedules set up or last changed from
-  that chat (`agent_schedules.home_session_id`), and the run and conversation
-  routes below answer for those runs the same way.
+  background runs and the newest 200 scheduled runs dispatched to it
+  (`agent_runs.home_session_id`, copied at dispatch from the schedule's home
+  chat, the one it was set up or last changed from; a schedule without a usable
+  home gets a new chat named after it), and the run and conversation routes
+  below answer for those runs the same way.
 - /api/chat/agents/{agent_ref}/runs/{run_id} — `GET`. One scheduled or Run now run
   of the caller's agent as the same card item (with `body` and `files`), for
   the panel's Run details. `404 run_not_found` for anyone but the run's owner.

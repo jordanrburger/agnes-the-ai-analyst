@@ -527,7 +527,7 @@ def _home_schedules(
 
     if not change_id or not reports_in_chat(agent):
         return
-    change = agent_settings_changes_repo().get(change_id)
+    change = agent_settings_changes_repo().get(change_id.removeprefix("undo-"))
     home_changed_schedules(agent, (change or {}).get("session_id"), held, items)
 
 

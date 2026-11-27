@@ -27,6 +27,8 @@ Two surfaces, one router (``prefix="/api/v1/agents"``):
 
 from __future__ import annotations
 
+import asyncio
+
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -505,11 +507,7 @@ async def run_schedule_now(
     `agent_runs` there is no run to record or to show, so the DuckDB backend
     answers the typed `501`.
     """
-    agent = _load_agent_by_slug(slug, user)
-    row = agent_schedules_repo().get(schedule_id)
-    if row is None or row["agent_id"] != agent["id"]:
-        raise _err(404, "schedule_not_found", "Schedule not found")
-    started = _start_manual_run(row, agent, user)
+    agent, row, started = await asyncio.to_thread(_run_now, slug, schedule_id, user)
     log_safe(
         user_id=user["id"],
         action="agent_schedule.run_now",
@@ -518,6 +516,14 @@ async def run_schedule_now(
         result="success",
     )
     return started
+
+
+def _run_now(slug: str, schedule_id: str, user: dict) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    agent = _load_agent_by_slug(slug, user)
+    row = agent_schedules_repo().get(schedule_id)
+    if row is None or row["agent_id"] != agent["id"]:
+        raise _err(404, "schedule_not_found", "Schedule not found")
+    return agent, row, _start_manual_run(row, agent, user)
 
 
 def _start_manual_run(row: dict[str, Any], agent: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
@@ -616,6 +622,8 @@ def _enqueue_schedule_job(
         "origin": "schedule",
     }
     _ensure_owner_conversation(owner, agent)
+    from app.chat.schedule_home import home_for_run
+
     run = {
         "id": f"run_{uuid.uuid4().hex[:16]}",
         "agent_id": agent["id"],
@@ -625,6 +633,7 @@ def _enqueue_schedule_job(
         "trigger_ref": row["id"],
         "triggered_by_user_id": triggered_by_user_id,
         "started_at": datetime.now(UTC),
+        "home_session_id": home_for_run(row, agent, owner),
     }
     if agent_jobs.durable_runs_enabled():
         job = agent_jobs.create_job(payload, run=run, idempotency_key=idempotency_key)

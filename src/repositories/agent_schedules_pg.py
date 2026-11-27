@@ -345,20 +345,16 @@ class AgentSchedulesPgRepository:
                 {"session_id": session_id, "id": id},
             )
 
-    def list_homed_in(self, agent_id: str, session_id: str) -> List[Dict[str, Any]]:
-        with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text(
-                        "SELECT * FROM agent_schedules WHERE agent_id = :agent_id "
-                        "AND home_session_id = :session_id ORDER BY name"
-                    ),
-                    {"agent_id": agent_id, "session_id": session_id},
-                )
-                .mappings()
-                .all()
+    def clear_home_sessions(self, session_ids: List[str]) -> int:
+        wanted = [s for s in dict.fromkeys(session_ids) if s]
+        if not wanted:
+            return 0
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text("UPDATE agent_schedules SET home_session_id = NULL WHERE home_session_id = ANY(:ids)"),
+                {"ids": wanted},
             )
-        return [d for d in (_decode(r) for r in rows) if d is not None]
+        return int(res.rowcount or 0)
 
     def reanchor(self, id: str, now: datetime) -> None:
         """See ``AgentSchedulesRepository.reanchor``'s docstring."""

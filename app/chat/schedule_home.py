@@ -6,6 +6,9 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+HUMAN_CHAT_ORIGINS = (None, "session")
+_TERMS = ("schedule", "prompt", "enabled", "timezone")
+
 
 def reports_in_chat(agent: dict[str, Any] | None) -> bool:
     from app.chat import copilot_background_runs
@@ -14,23 +17,29 @@ def reports_in_chat(agent: dict[str, Any] | None) -> bool:
     return bool(agent and agent.get("is_default") and use_pg() and copilot_background_runs.enabled())
 
 
-def home_schedules(agent: dict[str, Any], session_id: str | None, schedule_ids: Iterable[str]) -> None:
-    from src.repositories import agent_schedules_repo, chat_session_repo
+def _own_chat(agent: dict[str, Any], session_id: str | None, owner_email: str | None = None) -> bool:
+    from src.repositories import chat_session_repo
 
-    if not session_id or not reports_in_chat(agent):
-        return
-    session = chat_session_repo().get_session(session_id)
-    if session is None or str(session.agent_id or "") != str(agent["id"]):
+    session = chat_session_repo().get_session(session_id) if session_id else None
+    return bool(
+        session is not None
+        and str(session.agent_id or "") == str(agent["id"])
+        and getattr(session, "origin", None) in HUMAN_CHAT_ORIGINS
+        and (owner_email is None or session.user_email.lower() == owner_email.lower())
+    )
+
+
+def home_schedules(agent: dict[str, Any], session_id: str | None, schedule_ids: Iterable[str]) -> None:
+    from src.repositories import agent_schedules_repo
+
+    if not reports_in_chat(agent) or not _own_chat(agent, session_id):
         return
     repo = agent_schedules_repo()
     for schedule_id in schedule_ids:
         try:
-            repo.set_home_session(schedule_id, session_id)
+            repo.set_home_session(schedule_id, str(session_id))
         except Exception:
             logger.warning("schedule %s: could not remember its chat %s", schedule_id, session_id, exc_info=True)
-
-
-_TERMS = ("schedule", "prompt", "enabled", "timezone")
 
 
 def home_changed_schedules(
@@ -53,9 +62,35 @@ def home_changed_schedules(
     home_schedules(agent, session_id, [row["id"] for row in rows if row["name"] in changed])
 
 
-def homed_schedule_ids(agent: dict[str, Any], session_id: str) -> set[str]:
-    from src.repositories import agent_schedules_repo
-
+def home_for_run(schedule: dict[str, Any], agent: dict[str, Any], owner: dict[str, Any]) -> str | None:
     if not reports_in_chat(agent):
-        return set()
-    return {str(row["id"]) for row in agent_schedules_repo().list_homed_in(str(agent["id"]), session_id)}
+        return None
+    home = schedule.get("home_session_id")
+    if home and _own_chat(agent, home, owner["email"]):
+        return str(home)
+    try:
+        return _new_home(schedule, agent, owner)
+    except Exception:
+        logger.warning("schedule %s: could not open a chat for its runs", schedule.get("id"), exc_info=True)
+        return None
+
+
+def _new_home(schedule: dict[str, Any], agent: dict[str, Any], owner: dict[str, Any]) -> str:
+    from app.chat.types import Surface
+    from src.repositories import agent_schedules_repo, chat_message_repo, chat_session_repo
+
+    session = chat_session_repo().create_session(
+        user_email=owner["email"],
+        surface=Surface.WEB,
+        agent_id=str(agent["id"]),
+        title=schedule["name"],
+        origin="session",
+    )
+    chat_message_repo().append_message(
+        session_id=session.id,
+        role="assistant",
+        content=f"The runs of your schedule “{schedule['name']}” show up in this chat.",
+        client_msg_id=f"schedule-home-{schedule['id']}-{session.id}",
+    )
+    agent_schedules_repo().set_home_session(str(schedule["id"]), session.id)
+    return session.id

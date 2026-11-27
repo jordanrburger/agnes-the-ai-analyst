@@ -1057,19 +1057,17 @@ def _default_background_run(agent_ref: str, run_id: str, user: dict) -> tuple[di
 
 
 def _homed_schedule_runs(agent: dict, session_id: str, user: dict) -> list[dict]:
-    from app.chat.schedule_home import homed_schedule_ids
+    from app.chat.schedule_home import reports_in_chat
     from src.repositories import agent_runs_repo
 
-    homed = homed_schedule_ids(agent, session_id)
-    if not homed:
+    if not reports_in_chat(agent):
         return []
-    runs = agent_runs_repo().list_schedule_runs_in_window(str(agent["id"]), str(user["id"]))
-    return [run for run in runs if str(run.get("trigger_ref") or "") in homed]
+    return agent_runs_repo().list_homed_in(str(agent["id"]), str(user["id"]), session_id)
 
 
 def _default_schedule_run(agent_ref: str, run_id: str, user: dict) -> tuple[dict, dict, str] | None:
     from app.chat.schedule_home import reports_in_chat
-    from src.repositories import agent_runs_repo, agent_schedules_repo
+    from src.repositories import agent_runs_repo
 
     agent = _default_background_agent(agent_ref, user)
     if agent is None or not reports_in_chat(agent):
@@ -1080,13 +1078,10 @@ def _default_schedule_run(agent_ref: str, run_id: str, user: dict) -> tuple[dict
         or run.get("agent_id") != agent["id"]
         or run.get("trigger_kind") != "schedule"
         or run.get("owner_user_id") != user["id"]
+        or not run.get("home_session_id")
     ):
         return None
-    schedule = agent_schedules_repo().get(str(run.get("trigger_ref") or "")) or {}
-    home = schedule.get("home_session_id")
-    if not home or schedule.get("agent_id") != agent["id"]:
-        return None
-    return agent, run, str(home)
+    return agent, run, str(run["home_session_id"])
 
 
 RUN_CARD_DETAIL_LIMIT = 30
