@@ -866,13 +866,40 @@ def final_spend(run: Mapping[str, Any] | None) -> Decimal | None:
     return max(Decimal(str(counter)), Decimal(str(ledger)))
 
 
+MAX_CAP_RETRY_PROBES = 64
+
+
+def reservation_runs(root_run_id: str, marker: str) -> list[Mapping[str, Any]]:
+    from src.repositories import agent_runs_repo
+
+    repo = agent_runs_repo()
+    base = marker_key(root_run_id, marker)
+    runs: list[Mapping[str, Any]] = []
+    for waits in range(MAX_CAP_RETRY_PROBES + 1):
+        run = repo.get(agent_run_id_for(base if waits == 0 else f"{base}:s{waits}"))
+        if run is None:
+            break
+        runs.append(run)
+    return runs
+
+
+def reservation_spend(runs: list[Mapping[str, Any]]) -> Decimal | None:
+    total = Decimal(0)
+    for run in runs:
+        spend = final_spend(run)
+        if spend is None:
+            return None
+        total += spend
+    return total
+
+
 def reconcile_unknown_costs(root_run_id: str, settle: Callable[[str, Decimal], Any]) -> int:
-    from src.repositories import agent_runs_repo, workflow_engine_repo
+    from src.repositories import workflow_engine_repo
 
     settled = 0
     for reservation in workflow_engine_repo().unknown_step_reservations(root_run_id):
-        run = agent_runs_repo().get(agent_run_id_for(marker_key(root_run_id, reservation["invocation_id"])))
-        spend = final_spend(run)
+        runs = reservation_runs(root_run_id, reservation["invocation_id"])
+        spend = reservation_spend(runs) if runs else None
         if spend is None:
             continue
         settle(reservation["id"], spend)
@@ -887,7 +914,7 @@ RECONCILE_BATCH = 200
 def reconcile_due_reservations(
     settle: Callable[[str, Decimal], Any], *, limit: int = RECONCILE_BATCH, now: datetime | None = None
 ) -> int:
-    from src.repositories import agent_runs_repo, workflow_engine_repo
+    from src.repositories import workflow_engine_repo
 
     repo = workflow_engine_repo()
     current = now or datetime.now(UTC)
@@ -896,14 +923,13 @@ def reconcile_due_reservations(
     for reservation in repo.unknown_step_reservations_due(limit):
         checked.append(reservation["id"])
         try:
-            key = marker_key(reservation["root_run_id"], reservation["invocation_id"])
-            run = agent_runs_repo().get(agent_run_id_for(key))
-            if run is None:
+            runs = reservation_runs(reservation["root_run_id"], reservation["invocation_id"])
+            if not runs:
                 if current - reservation["created_at"] >= MISSING_RUN_GRACE:
                     settle(reservation["id"], Decimal(0))
                     settled += 1
                 continue
-            spend = final_spend(run)
+            spend = reservation_spend(runs)
             if spend is None:
                 continue
             settle(reservation["id"], spend)

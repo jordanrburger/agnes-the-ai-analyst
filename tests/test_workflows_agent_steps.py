@@ -1198,7 +1198,11 @@ def test_unknown_costs_are_reconciled_only_when_the_session_is_finished(world, m
         "src.repositories.workflow_engine_repo",
         lambda: types.SimpleNamespace(unknown_step_reservations=lambda root: unknown),
     )
-    monkeypatch.setattr("src.repositories.agent_runs_repo", lambda: types.SimpleNamespace(get=lambda rid: row))
+    only = agent_steps.agent_run_id_for(agent_steps.marker_key("r1", "r1:assess:1"))
+    monkeypatch.setattr(
+        "src.repositories.agent_runs_repo",
+        lambda: types.SimpleNamespace(get=lambda rid: row if rid == only else None),
+    )
     world.shared["sess1"] = 2.5
 
     def reconcile():
@@ -1209,6 +1213,32 @@ def test_unknown_costs_are_reconciled_only_when_the_session_is_finished(world, m
     assert reconcile() == 0
     row.update(cancel_confirmed_at="t2")
     assert reconcile() == 1 and settled == [("res1", Decimal("2.5"))]
+
+
+def test_a_reservation_is_reconciled_over_every_launch_of_its_session_cap_retries(monkeypatch):
+    unknown = [{"id": "res1", "invocation_id": "r1:assess:1", "reserved_usd": Decimal(1)}]
+    base = agent_steps.marker_key("r1", "r1:assess:1")
+    runs = {
+        agent_steps.agent_run_id_for(base): {"status": "failed", "session_id": None},
+        agent_steps.agent_run_id_for(f"{base}:s1"): {
+            "status": "cancelled",
+            "session_id": "sess1",
+            "cancel_requested_at": "t",
+            "cancel_confirmed_at": "t2",
+        },
+    }
+    monkeypatch.setattr(
+        "src.repositories.workflow_engine_repo",
+        lambda: types.SimpleNamespace(unknown_step_reservations=lambda root: unknown),
+    )
+    monkeypatch.setattr("src.repositories.agent_runs_repo", lambda: types.SimpleNamespace(get=runs.get))
+    monkeypatch.setattr("app.api.broker_agent_policy.shared_session_spend_usd", lambda sid: 0.1)
+    monkeypatch.setattr(
+        "src.repositories.llm_calls_repo", lambda: types.SimpleNamespace(session_cost_usd=lambda sid: 0.1)
+    )
+    settled = []
+    agent_steps.reconcile_unknown_costs("r1", lambda rid, amount: settled.append((rid, amount)))
+    assert settled == [("res1", Decimal("0.1"))]
 
 
 def test_liveness_is_read_again_just_before_the_tool_dispatch(sessions, state):
