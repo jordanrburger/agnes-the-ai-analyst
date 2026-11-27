@@ -38,6 +38,24 @@ def _fingerprints() -> list[tuple[str, str, int]]:
     return found
 
 
+def chunk_source(model_key: str) -> tuple[str, dict[str, Any]]:
+    fingerprint = next((fingerprint for key, fingerprint, _ in _fingerprints() if key == model_key), None)
+    text = (
+        "(SELECT d.id, d.owner_ref AS user_id, d.metadata ->> 'path' AS path, "
+        "(d.metadata ->> 'ordinal')::int AS ordinal, d.metadata ->> 'section_path' AS section_path, "
+        "d.content AS text, d.tsv, v.embedding, d.metadata FROM search_documents d "
+        "LEFT JOIN search_vectors v ON v.doc_id = d.id AND v.model = :fingerprint "
+        "WHERE d.kind = :kind AND d.owner_ref = :u) c"
+    )
+    return text, {"kind": KIND, "fingerprint": fingerprint}
+
+
+LABEL_MATCHES = (
+    "c.metadata ->> 'visibility' = f.visibility AND c.metadata ->> 'federation_scope' = f.federation_scope "
+    "AND c.metadata -> 'principals' = COALESCE(f.label -> 'federation_scope', '[]'::jsonb)"
+)
+
+
 def sync_paths(conn: Any, user_id: str, paths: Sequence[str]) -> None:
     if not paths:
         return

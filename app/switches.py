@@ -5557,6 +5557,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="knowledge_repository_search_index",
+        purpose="rollout",
+        issue=1,
+        introduced="2026-11-27",
+        config_keys=("features", "knowledge_repository_search_index"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Personal Knowledge Repository search reads the one search index (search_documents and search_vectors) "
+            "instead of the repository's own chunk tables. Who may find which note does not change. A repository "
+            "whose copy into the index has not finished returns only the notes already copied; the copy runs after "
+            "each index job and every 15 minutes. With search.embeddings.model_revision set, no vector is copied "
+            "and the new index ranks by words only. Needs `knowledge_repository`. Off: the chunk tables answer, as "
+            "before. Read on every search."
+        ),
+    ),
+    Switch(
         name="knowledge_repository_sharing",
         purpose="rollout",
         issue=5117,

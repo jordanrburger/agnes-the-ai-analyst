@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 from pathlib import Path
 
 import pytest
+import yaml
 
 from app.chat.types import Surface
+from src.ingest.embeddings import builtin_dimension, builtin_model_key
 from src.knowledge_repository.reader import RepositoryReader
 from src.repositories.knowledge_repository_index_pg import KnowledgeRepositoryIndexPgRepository
 from tests.db_pg.test_knowledge_repository_isolation_pg import (
@@ -639,6 +642,80 @@ def test_the_stored_vectors_of_a_chunk_follow_its_text(vault, monkeypatch):
         for r in _mirror("SELECT d.source_id AS sid FROM search_vectors v JOIN search_documents d ON d.id = v.doc_id")
     }
     assert victim not in left and len(left) == len(_chunk_hashes()) - 1
+
+
+def _read_notes_from_the_index() -> None:
+    from app import instance_config
+
+    path = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    config["features"] = {"knowledge_repository_search_index": True}
+    path.write_text(yaml.dump(config), encoding="utf-8")
+    instance_config.reset_cache()
+
+
+def test_search_from_the_one_index_finds_the_same_chunks_and_vectors_for_each_reader(vault, monkeypatch):
+    from src.knowledge_repository import search_mirror
+    from src.repositories import knowledge_repository_index_repo
+
+    index = knowledge_repository_index_repo()
+    served = (builtin_model_key(), "fp-served", builtin_dimension())
+    monkeypatch.setattr(search_mirror, "_fingerprints", lambda: [served])
+    _mirror(f"UPDATE knowledge_repository_chunks SET embedding = array_fill(0.5::real, ARRAY[{served[2]}])")
+    _mirror("DELETE FROM search_documents WHERE kind = 'note_chunk'")
+    assert index.sync_search_index("analyst1") is True
+    readers = [
+        RepositoryReader.owner("analyst1"),
+        RepositoryReader.private_session("analyst1", "session", normal_notes_only=True),
+    ]
+    searches = [{}, {"path_prefix": "knowledge-base/people/"}, {"note_type": "person"}]
+    columns = ("path", "ordinal", "section_path", "text", "title", "type", "kind", "visibility", "embedding")
+
+    def found() -> list[list[tuple]]:
+        return [
+            sorted(
+                tuple(row[column] for column in columns)
+                for row in index.search_candidates(reader=reader, query=f"{CANARY} discount", **search)
+            )
+            for reader in readers
+            for search in searches
+        ]
+
+    before = found()
+    assert before[0] and before[0][0][-1] and before[0] != before[3]
+    _read_notes_from_the_index()
+
+    assert found() == before
+    _mirror("DELETE FROM search_documents WHERE kind = 'note_chunk'")
+    assert not any(found())
+
+
+def test_search_from_the_one_index_never_crosses_people_or_trusts_a_stale_label(vault):
+    from src.repositories import knowledge_repository_index_repo
+
+    index = knowledge_repository_index_repo()
+    _read_notes_from_the_index()
+
+    def found(reader) -> list[dict]:
+        return index.search_candidates(reader=reader, query=CANARY)
+
+    mine = found(RepositoryReader.owner("analyst1"))
+    assert mine
+    victim = mine[0]["path"]
+    _mirror(
+        "INSERT INTO search_documents (kind, source_id, owner_ref, content, metadata, content_hash, tsv) "
+        "SELECT kind, 'other1/' || source_id, 'other1', content || ' of the other person', metadata, content_hash, tsv "
+        "FROM search_documents WHERE kind = 'note_chunk' AND owner_ref = 'analyst1'"
+    )
+    assert found(RepositoryReader.owner("other1")) == []
+    assert not any("of the other person" in row["text"] for row in found(RepositoryReader.owner("analyst1")))
+
+    _mirror(
+        "UPDATE search_documents SET metadata = jsonb_set(metadata, '{visibility}', '\"stale\"') "
+        "WHERE owner_ref = 'analyst1' AND metadata ->> 'path' = :p",
+        p=victim,
+    )
+    assert victim not in {row["path"] for row in found(RepositoryReader.owner("analyst1"))}
 
 
 def test_a_failing_mirror_never_fails_the_note_write(vault, monkeypatch):
