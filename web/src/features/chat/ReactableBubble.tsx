@@ -98,17 +98,23 @@ export const ReactableBubble = ({
       className="tw:group tw:flex tw:max-w-full tw:items-center tw:gap-1"
       onContextMenu={openMenu}
     >
-      <div className="tw:flex tw:min-w-0 tw:flex-col tw:items-start tw:gap-1">
+      <div
+        className={`tw:relative tw:flex tw:min-w-0 tw:flex-col tw:items-start${chosen ? ' tw:pb-6' : ''}`}
+      >
         {children}
         {chosen && (
-          <IconButton
-            label={removeLabel(chosen)}
-            variant="secondary"
-            size="icon-sm"
-            onClick={() => api.react(target, null)}
-          >
-            <span className="tw:text-base tw:leading-none">{chosen}</span>
-          </IconButton>
+          <div className="tw:absolute tw:bottom-0 tw:left-2 tw:rounded-full tw:bg-background tw:p-0.5">
+            <div className="tw:overflow-hidden tw:rounded-full tw:bg-info-subtle">
+              <IconButton
+                label={removeLabel(chosen)}
+                variant="invisible"
+                size="icon-sm"
+                onClick={() => api.react(target, null)}
+              >
+                <span className="tw:text-sm tw:leading-none">{chosen}</span>
+              </IconButton>
+            </div>
+          </div>
         )}
       </div>
       <div
@@ -154,6 +160,7 @@ export const ReactableBubble = ({
             {
               label: 'Reply',
               icon: <ReplyIcon />,
+              keepFocus: true,
               onSelect: () => api.reply(target),
             },
             {

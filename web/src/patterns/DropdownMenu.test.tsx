@@ -18,9 +18,20 @@ const trigger = () => screen.getByRole('button', { name: 'Actions' })
 const isOpen = () => trigger().getAttribute('aria-expanded') === 'true'
 
 describe('DropdownMenu trigger', () => {
-  it('opens a touch tap when the finger lifts, not when it lands', () => {
+  it('opens a touch tap when the finger lifts, not when it lands, and ignores the click after it', () => {
     render(<Menu />)
-    fireEvent.pointerDown(trigger(), { pointerType: 'touch', button: 0 })
+    fireEvent.pointerDown(trigger(), { pointerType: 'touch', pointerId: 7, button: 0 })
+    expect(isOpen()).toBe(false)
+    fireEvent.pointerUp(trigger(), { pointerType: 'touch', pointerId: 7, button: 0 })
+    expect(isOpen()).toBe(true)
+    fireEvent.click(trigger(), { detail: 1 })
+    expect(isOpen()).toBe(true)
+  })
+
+  it('opens a touch tap on the click when the release never reaches the trigger', () => {
+    render(<Menu />)
+    fireEvent.pointerDown(trigger(), { pointerType: 'touch', pointerId: 7, button: 0 })
+    fireEvent.pointerCancel(trigger(), { pointerType: 'touch', pointerId: 7 })
     expect(isOpen()).toBe(false)
     fireEvent.click(trigger(), { detail: 1 })
     expect(isOpen()).toBe(true)
