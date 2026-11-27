@@ -1077,8 +1077,8 @@ explicit rule set, `[tool.ruff.lint] select` in `pyproject.toml`: pyflakes
 dictionary keys), three bugbear rules (`B006` mutable default arguments,
 `B017` `pytest.raises(Exception)`, `B023` closures over a loop variable),
 pylint's errors (`PLE`), logging misuse (`LOG`, such as `logger.exception`
-outside an `except` block) and `RUF006` (an `asyncio` task whose reference is
-dropped).
+outside an `except` block), `RUF006` (an `asyncio` task whose reference is
+dropped) and `DTZ` (a `datetime` without a time zone).
 `B008` (calls in default arguments) is left out: FastAPI dependencies and typer
 options are declared that way, so it only flags correct code. The rule set does
 not follow ruff's defaults, so a ruff upgrade does not change what blocks. An
