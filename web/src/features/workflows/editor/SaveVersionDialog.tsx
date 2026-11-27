@@ -32,6 +32,7 @@ export function SaveVersionDialog({
   error,
   onCancel,
   onSave,
+  onSaveAndActivate,
 }: {
   base: number
   changes: EditPreview['changes']
@@ -42,11 +43,18 @@ export function SaveVersionDialog({
   error?: string
   onCancel: () => void
   onSave: (note: string) => void
+  onSaveAndActivate?: (note: string) => void
 }) {
   const forms = useFormSections()
   const [note, setNote] = useState('')
+  const [andActivate, setAndActivate] = useState(false)
   const lines = changeLines(changes, titles)
   const tooLong = Array.from(note.trim()).length > NOTE_LIMIT
+  const blocked = saving
+    ? 'Saving the new version…'
+    : tooLong
+      ? `Shorten the note to ${NOTE_LIMIT} characters.`
+      : undefined
   return (
     <DialogShell
       open
@@ -61,17 +69,27 @@ export function SaveVersionDialog({
           </Button>
           <Button
             type="button"
-            disabledReason={
-              saving
-                ? 'Saving the new version…'
-                : tooLong
-                  ? `Shorten the note to ${NOTE_LIMIT} characters.`
-                  : undefined
-            }
-            onClick={() => onSave(note.trim())}
+            variant={onSaveAndActivate ? 'secondary' : undefined}
+            disabledReason={blocked}
+            onClick={() => {
+              setAndActivate(false)
+              onSave(note.trim())
+            }}
           >
-            {saving ? 'Saving…' : 'Save as a new version'}
+            {saving && !andActivate ? 'Saving…' : 'Save as a new version'}
           </Button>
+          {onSaveAndActivate ? (
+            <Button
+              type="button"
+              disabledReason={blocked}
+              onClick={() => {
+                setAndActivate(true)
+                onSaveAndActivate(note.trim())
+              }}
+            >
+              {saving && andActivate ? 'Saving…' : 'Save and activate'}
+            </Button>
+          ) : null}
         </>
       }
     >
@@ -104,9 +122,11 @@ export function SaveVersionDialog({
         'workflow-version-note',
       )}
       <p>
-        {canActivate
-          ? 'Nothing runs until you activate the new version.'
-          : 'Nothing runs until the owner activates the new version.'}
+        {onSaveAndActivate
+          ? 'Nothing runs until you activate the new version. Save and activate opens the activation for it right after saving.'
+          : canActivate
+            ? 'Nothing runs until you activate the new version.'
+            : 'Nothing runs until the owner activates the new version.'}
       </p>
       {destinationChanged ? (
         <p>

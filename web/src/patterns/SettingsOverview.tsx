@@ -4,6 +4,7 @@ import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { SideNavPage } from './SideNavPage'
 import { StateView } from './StateView'
+import { StatusMark } from './StatusMark'
 import { SectionCard } from './SectionCard'
 import {
   AppLink,
@@ -216,10 +217,15 @@ function OverviewBody<T>({
               {todo.map((a) => (
                 <li key={a.id} data-tone={a.tone} data-setup={a.setup ? '' : undefined}>
                   <span>
-                    {a.setup && (
+                    {a.setup ? (
                       <Badge variant="pill" color="blue-inverse">
                         Setup
                       </Badge>
+                    ) : (
+                      <StatusMark
+                        tone={a.tone === 'bad' ? 'failed' : 'needs-you'}
+                        label={a.tone === 'bad' ? 'Problem' : undefined}
+                      />
                     )}{' '}
                     {a.text}
                   </span>

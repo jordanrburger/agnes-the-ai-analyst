@@ -279,4 +279,98 @@ describe('useWorkflowEditor', () => {
     expect(hook.result.current.replayed).toEqual({ from: 7, to: 9 })
     expect(hook.result.current.from).toBe(7)
   })
+
+  it('keeps an unsaved working copy across a reload, with the designer turn that made it, until it is saved', async () => {
+    window.sessionStorage.clear()
+    const usePersisted = () =>
+      useWorkflowEditor({
+        client: stubClient().client,
+        id: 'wf-1',
+        start: { head: 7, from: 7 },
+        persist: 'wf-1',
+      })
+    const first = renderHook(usePersisted)
+    act(() => first.result.current.apply(setTitle('draft', 'D')))
+    act(() => first.result.current.applyGroup([setTitle('notify', 'N')], { turn: 'turn-1' }))
+    expect(first.result.current.restored).toBe(false)
+
+    const reloaded = renderHook(usePersisted)
+    expect(reloaded.result.current.restored).toBe(true)
+    expect(reloaded.result.current.ops).toEqual([setTitle('draft', 'D'), setTitle('notify', 'N')])
+    expect(reloaded.result.current.groupFor('turn-1')).toBe(reloaded.result.current.lastGroup)
+    act(() => reloaded.result.current.undo())
+    expect(reloaded.result.current.ops).toEqual([setTitle('draft', 'D')])
+
+    act(() => reloaded.result.current.restart({ head: 8, from: 8 }))
+    expect(renderHook(usePersisted).result.current.restored).toBe(false)
+    first.unmount()
+    expect(window.sessionStorage.length).toBe(0)
+  })
+
+  it('replays a copy kept from an older version on the newer one instead of overwriting it', () => {
+    window.sessionStorage.clear()
+    const persistedOn = (head: number) => () =>
+      useWorkflowEditor({
+        client: stubClient().client,
+        id: 'wf-1',
+        start: { head, from: head },
+        persist: 'wf-1',
+      })
+    const kept = renderHook(persistedOn(7))
+    act(() => kept.result.current.apply(setTitle('draft', 'D')))
+
+    expect(renderHook(persistedOn(6)).result.current.restored).toBe(false)
+    const newer = renderHook(persistedOn(9))
+    expect(newer.result.current.restored).toBe(true)
+    expect(newer.result.current.base).toBe(7)
+    act(() => newer.result.current.rebase(9))
+    expect(newer.result.current.base).toBe(9)
+    expect(newer.result.current.replayed).toEqual({ from: 7, to: 9 })
+    expect(newer.result.current.ops).toEqual([setTitle('draft', 'D')])
+  })
+
+  it('keeps the version the changes were made on across a reload after a rebase', async () => {
+    window.sessionStorage.clear()
+    const persistedOn = (head: number, stub: ReturnType<typeof stubClient>) => () =>
+      useWorkflowEditor({
+        client: stub.client,
+        id: 'wf-1',
+        start: { head, from: head },
+        persist: 'wf-1',
+      })
+    const before = stubClient()
+    const first = renderHook(persistedOn(7, before))
+    await settle(before.calls[0], previewOf([]))
+    act(() => first.result.current.apply(setTitle('draft', 'D')))
+    act(() => first.result.current.rebase(9))
+    const after = stubClient()
+    const reloaded = renderHook(persistedOn(9, after))
+    expect(reloaded.result.current.restored).toBe(true)
+    const last = after.calls[after.calls.length - 1]!
+    expect(last.body).toMatchObject({ base_version: 9, made_on: { version: 7, count: 1 } })
+  })
+
+  it('keeps working when the browser refuses its storage', () => {
+    const refuse = () => {
+      throw new DOMException('denied', 'SecurityError')
+    }
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(refuse)
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(refuse)
+    try {
+      const hook = renderHook(() =>
+        useWorkflowEditor({
+          client: stubClient().client,
+          id: 'wf-1',
+          start: { head: 7, from: 7 },
+          persist: 'wf-1',
+        }),
+      )
+      act(() => hook.result.current.apply(setTitle('draft', 'D')))
+      expect(hook.result.current.ops).toEqual([setTitle('draft', 'D')])
+      expect(hook.result.current.restored).toBe(false)
+    } finally {
+      getItem.mockRestore()
+      setItem.mockRestore()
+    }
+  })
 })

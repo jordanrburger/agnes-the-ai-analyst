@@ -7,6 +7,7 @@ import {
   PageErrorSchema,
   routeEntryFor,
 } from './bootstrap'
+import { appDetailPage } from './features/data-app-detail/paths'
 import { NOT_FOUND } from './features/error-page/notFound'
 import { foldText } from './patterns/quickFilter'
 import { templateParams } from './routePattern'
@@ -31,6 +32,7 @@ interface EntityCheck {
   forbiddenIsNotFound?: boolean
   notFound?: (p: Params) => PageError
   searchKeys?: string[]
+  moved?: (data: unknown, p: Params, search: URLSearchParams) => string | null
 }
 
 const path = <T extends Params>(values: T) => ({ params: { path: values } })
@@ -307,6 +309,10 @@ export const ENTITY_CHECKS: Record<string, EntityCheck> = {
   },
   data_app: {
     get: (api, p) => api.GET('/api/data-apps/{slug}', path({ slug: p.slug ?? '' })),
+    moved: (data, p, search) =>
+      (data as { opens_in_admin?: boolean | null } | undefined)?.opens_in_admin === true
+        ? `${appDetailPage(p.slug ?? '', true)}${search.size ? `?${search}` : ''}`
+        : null,
   },
   chat_channel: {
     get: (api, p) =>
@@ -483,6 +489,8 @@ export async function entityGate(
   try {
     const { response, data } = await check.get(api, params, search, viewer)
     if (response.ok && check.exists && !check.exists(data, params)) return { state: 'not_found' }
+    const moved = response.ok && entry.redirect && check.moved?.(data, params, search)
+    if (moved) return { state: 'leave', href: moved }
     if (response.ok && check.allowed && !check.allowed(data)) return { state: 'forbidden' }
     return gateForStatus(
       response.status,

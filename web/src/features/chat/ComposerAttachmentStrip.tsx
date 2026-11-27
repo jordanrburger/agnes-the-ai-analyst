@@ -5,8 +5,14 @@ import type { ComposerAttachments } from './useComposerAttachments'
 import { ConversionMark } from './ConversionMark'
 import { conversionLabel } from './uploadConversion'
 
-export const ComposerAttachmentStrip = ({ attachments }: { attachments: ComposerAttachments }) => {
-  const over = overCapLabel(attachments.artifacts.length)
+export const ComposerAttachmentStrip = ({
+  attachments,
+  queuedArtifacts = 0,
+}: {
+  attachments: ComposerAttachments
+  queuedArtifacts?: number
+}) => {
+  const over = overCapLabel(attachments.artifacts.length, queuedArtifacts)
   return (
     <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-1">
       {attachments.items.map((item) => (
