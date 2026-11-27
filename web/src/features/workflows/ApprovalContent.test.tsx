@@ -143,6 +143,7 @@ describe('a field the contract declares as Markdown', () => {
       declared,
     )
     expect(container.querySelector('table')).toBeNull()
+    expect(container.textContent).toContain('<table><tr><td>1</td></tr></table>')
   })
 
   it('keeps the invisible-characters warning above either view', () => {

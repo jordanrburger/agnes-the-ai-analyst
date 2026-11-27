@@ -102,7 +102,6 @@ const MARKDOWN_LINES = 16
 
 type MarkdownView = 'preview' | 'exact'
 
-const SCAN_CHARS = 20000
 const LINK_OR_IMAGE = /\]\(|\]\[|<https?:|^[ \t]*\[[^\]\n]{1,200}\]:/m
 const HTML_TAG = /<\/?[a-z][a-z0-9-]{0,30}[\s/>]/i
 
@@ -130,12 +129,12 @@ function MarkdownValue({ name, text }: { name: string; text: string }) {
             <ReadMore lines={MARKDOWN_LINES}>
               <ProseInline source={text} />
             </ReadMore>
-            {LINK_OR_IMAGE.test(text.slice(0, SCAN_CHARS)) && (
+            {LINK_OR_IMAGE.test(text) && (
               <span className="tw:text-sm tw:text-muted-foreground">
                 Links and images show their text only. Exact text shows where each one points.
               </span>
             )}
-            {HTML_TAG.test(text.slice(0, SCAN_CHARS)) && (
+            {HTML_TAG.test(text) && (
               <span className="tw:text-sm tw:text-muted-foreground">
                 The text holds HTML, which the preview shows as text and the published artifact
                 renders. Exact text shows it as sent.
