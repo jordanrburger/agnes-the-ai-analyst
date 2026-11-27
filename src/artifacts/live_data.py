@@ -424,15 +424,20 @@ class LiveDataService:
     def manifest_for(self, artifact: dict, *, viewer: dict | None = None) -> dict:
         """What ``GET /p/{s}/data`` answers: queries, mode and freshness."""
         from app.instance_config import get_metric_governance_enabled
+        from app.observability.metrics import artifact_live_phase
 
         mode = artifact.get("data_mode") or "none"
         manifest = self.manifest(artifact) if mode != "none" else parse_manifest(None)
         rows = self._current_rows(artifact, manifest) if mode == "shared" else {}
         withheld = mode == "shared" and bool(rows) and self._shared_bigquery_refused(artifact)
         stale = self._stale_shared_rows(manifest, rows) if mode == "shared" and rows and not withheld else set()
-        cached = self._viewer_cached(artifact, viewer) if mode == "viewer" and viewer else None
+        with artifact_live_phase("viewer_cache"):
+            cached = self._viewer_cached(artifact, viewer) if mode == "viewer" and viewer else None
         stored_results = (cached or {}).get("results") or {}
-        entitled = self._entitled(artifact, manifest, viewer, stored_results) if cached is not None and viewer else {}
+        with artifact_live_phase("entitlement"):
+            entitled = (
+                self._entitled(artifact, manifest, viewer, stored_results) if cached is not None and viewer else {}
+            )
         groups = (
             self._viewer_groups(artifact, manifest, viewer, cached, entitled) if mode == "viewer" and viewer else None
         )
@@ -448,7 +453,8 @@ class LiveDataService:
         if mode == "viewer" and viewer and missing:
             from src.artifacts import fetch_live
 
-            refused = fetch_live.refused_entry(manifest, viewer, artifact)
+            with artifact_live_phase("fetch_gate"):
+                refused = fetch_live.refused_entry(manifest, viewer, artifact)
             if refused is not None:
                 cached = cached or {"refreshed_at": None}
                 cached = {**cached, "results": {**(cached.get("results") or {}), **{n: refused for n in missing}}}

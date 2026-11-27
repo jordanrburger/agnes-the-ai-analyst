@@ -158,6 +158,7 @@ def _contact(artifact: dict) -> dict[str, Any]:
 @read_once_per_request
 def status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reader: Any) -> dict[str, Any]:
     from app.artifacts.access import at_least
+    from app.observability.metrics import artifact_live_phase
     from src.artifacts.code_review import reader_view, readers_message
 
     reader_pub = reader_view(artifact)
@@ -167,7 +168,8 @@ def status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reade
         return out
     from src.artifacts.audience import require_audience
 
-    require_audience(reader_pub, reader=reader)
+    with artifact_live_phase("audience"):
+        require_audience(reader_pub, reader=reader)
     hold = _hold(reader_pub, version)
     own = caller.kind == READER_SELF and caller.person is not None
     if mode == "viewer":
@@ -176,7 +178,10 @@ def status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reade
         viewer = caller.person if own else None
     from src.artifacts.data_approvals import open_manifest
 
-    manifest = open_manifest(reader_pub, reader, live.manifest_for(reader_pub, viewer=viewer))
+    with artifact_live_phase("manifest"):
+        computed = live.manifest_for(reader_pub, viewer=viewer)
+    with artifact_live_phase("approvals"):
+        manifest = open_manifest(reader_pub, reader, computed)
     per_reader = mode == "shared" or (own and hold is None)
     may_refresh = own and hold is None
     out["held"] = {"state": hold["state"], "message": hold["message"]} if hold else None
@@ -194,9 +199,11 @@ def status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reade
     out.update(summary)
     out["last_attempt"] = last_attempt(manifest, summary["last_attempt_at"]) if per_reader else None
     if mode == "shared":
-        out["refresh"] = {"state": shared_refresh_state(str(artifact["id"]))}
+        with artifact_live_phase("refresh_state"):
+            out["refresh"] = {"state": shared_refresh_state(str(artifact["id"]))}
     elif may_refresh and out["has_fetches"]:
-        out["refresh"] = {"state": progress_for(live, artifact, version, caller).get("state", "idle")}
+        with artifact_live_phase("refresh_state"):
+            out["refresh"] = {"state": progress_for(live, artifact, version, caller).get("state", "idle")}
     elif may_refresh:
         out["refresh"] = {"state": "unobservable"}
     else:

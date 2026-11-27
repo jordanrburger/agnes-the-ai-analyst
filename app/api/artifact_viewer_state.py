@@ -18,6 +18,7 @@ from app.api.artifacts_models import (
 )
 from app.artifacts.access import human_id, require_artifact_level, require_artifacts_enabled
 from app.auth.dependencies import get_current_user
+from app.observability.metrics import artifact_live_phase
 from src.artifacts import reader_data_status
 from src.artifacts.errors import ArtifactError
 from src.audit_helpers import WindowedAuditGate, log_safe
@@ -148,13 +149,14 @@ def get_data_status(
     except ArtifactError as exc:
         reason = {"reason": exc.extra["reason"]} if exc.extra.get("reason") else {}
         raise HTTPException(status_code=exc.status, detail={"error": exc.code, **reason}) from exc
-    out["frame"] = reader_data_status.frame_state(
-        frame,
-        pub,
-        user_id=caller.person["id"] if caller.person else None,
-        version=version,
-        level=level,
-    )
+    with artifact_live_phase("frame"):
+        out["frame"] = reader_data_status.frame_state(
+            frame,
+            pub,
+            user_id=caller.person["id"] if caller.person else None,
+            version=version,
+            level=level,
+        )
     return out
 
 
