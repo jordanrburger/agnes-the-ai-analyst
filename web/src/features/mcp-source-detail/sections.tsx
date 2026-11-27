@@ -400,21 +400,26 @@ function oauthSection(source: MCPSourceDetail, ctx: SourceSectionsContext): Deta
     body: (
       <>
         <Muted>{OAUTH_DESCRIPTION}</Muted>
+        {client?.google_sign_in_client && (
+          <Note
+            tone="warn"
+            heading="Google refuses this sign-in client"
+            actions={
+              ctx.oauth.manual.open
+                ? undefined
+                : [{ label: 'Enter manually instead', onClick: ctx.oauth.onOpenManual }]
+            }
+          >
+            This source uses the instance’s Google sign-in app, and Google’s MCP servers accept only
+            a client marked “Use this client for an AI-powered agent”. Enter a separate client with
+            that option on; people then connect again.
+          </Note>
+        )}
         {client && (
           <FactList
             facts={[
               { label: 'Issuer', value: <code>{client.issuer || '—'}</code> },
-              {
-                label: 'Client ID',
-                value: client.google_sign_in_client ? (
-                  <>
-                    <code>{client.client_id}</code> (this instance’s Google sign-in app: add the
-                    redirect URL to it in Google Cloud)
-                  </>
-                ) : (
-                  <code>{client.client_id}</code>
-                ),
-              },
+              { label: 'Client ID', value: <code>{client.client_id}</code> },
               { label: 'Client secret', value: oauthClientSecretText(client.has_client_secret) },
               { label: 'Redirect URL', value: <code>{client.redirect_uri || '—'}</code> },
             ]}

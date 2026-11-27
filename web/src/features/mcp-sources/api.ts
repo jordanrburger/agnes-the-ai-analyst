@@ -38,6 +38,7 @@ interface ErrorDetail {
   error?: string
   message?: string
   manual_client?: boolean
+  agent_client?: boolean
   authorization_endpoint?: string
   token_endpoint?: string
   issuer?: string
@@ -88,6 +89,7 @@ export function oauthDiscoveryDetail(error: unknown): OAuthDiscoveryDetail | nul
     issuer: detail.issuer ?? '',
     redirectUri: detail.redirect_uri ?? '',
     scopes: detail.scopes ?? '',
+    agentClient: detail.agent_client === true,
   }
 }
 
