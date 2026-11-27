@@ -9295,7 +9295,9 @@ class ChatManager:
             return None
         return handle
 
-    async def _broadcast(self, live: LiveSession, frame: dict, *, only_to: str | None = None) -> None:
+    async def _broadcast(
+        self, live: LiveSession, frame: dict, *, only_to: str | None = None, offload_stamp: bool = False
+    ) -> None:
         """Send a frame to every sink, snapshotting the list first so a
         concurrent add/remove can't mutate it mid-iteration. Dead sinks are
         removed and closed after the loop. A failing sink never aborts the
@@ -9352,7 +9354,10 @@ class ChatManager:
             executing = _executing_turn_id(live)
             if executing and frame.get("type") in _TURN_FRAME_TYPES:
                 frame.setdefault("turn_id", executing)
-            stamp_frame(live.chat_id, frame)
+            if offload_stamp:
+                await asyncio.to_thread(stamp_frame, live.chat_id, frame)
+            else:
+                stamp_frame(live.chat_id, frame)
             for entry in list(live.sinks):
                 if getattr(live, "channel_seat", False) and not isinstance(entry.sink, ChannelBufferSink):
                     continue
@@ -9410,7 +9415,7 @@ class ChatManager:
             frame["client_msg_id"] = client_msg_id
         if sender_agent:
             frame["sender_agent"] = sender_agent
-        await self._broadcast(live, frame)
+        await self._broadcast(live, frame, offload_stamp=True)
 
     @staticmethod
     async def _safe_close(sink) -> None:
