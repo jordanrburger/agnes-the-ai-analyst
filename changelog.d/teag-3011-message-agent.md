@@ -4,7 +4,9 @@
   Sharing Rules allow it. The message arrives like a person's message, marked as from that agent, and starts
   a normal turn; the other agent answers with the same tool, and its answer arrives as a new message in the
   sender's conversation. It is asynchronous, needs no switch, and is limited per conversation by
-  `agent_messages.max_per_hour` and `agent_messages.max_depth`. See `/documentation/messaging-agents`.
+  `agent_messages.max_per_hour` and `agent_messages.max_depth`. Every agent sees the person's other agents with
+  their roles in its prompt and sends a request that is another agent's job to that agent. See
+  `/documentation/messaging-agents`.
 
 ### Changed
 - **Agents always know their core tools.** Chat tool search is always on: the data tools, `tool_docs`,

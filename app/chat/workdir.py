@@ -531,7 +531,9 @@ class WorkdirManager:
             rendered = render_sandbox_workspace_prompt(
                 session.user_email, server_url=self._server_url, access_reader=reader
             )
-            override = with_workspace_rails(rendered) if rendered and rendered.strip() else None
+            override = (
+                with_workspace_rails(rendered, user_email=session.user_email) if rendered and rendered.strip() else None
+            )
         elif resolved:
             override = workspace_prompt_override(
                 agent_row,
@@ -542,9 +544,14 @@ class WorkdirManager:
                     access_reader=reader,
                 ),
                 narrowed=reader is not None,
+                user_email=session.user_email,
             )
         if override is None and (not resolved or reader is not None):
-            return with_workspace_rails((self._bundled_template_dir / "CLAUDE.md").read_text(encoding="utf-8"))
+            return with_workspace_rails(
+                (self._bundled_template_dir / "CLAUDE.md").read_text(encoding="utf-8"),
+                user_email=session.user_email,
+                agent_id=(agent_row or {}).get("id"),
+            )
         return override
 
     def needs_reinit(self, user_email: str) -> bool:
@@ -715,7 +722,9 @@ class WorkdirManager:
                         # template, and with it the ```sources section.
                         from app.chat.agent_profile import with_workspace_rails
 
-                        (ws / "CLAUDE.md").write_text(with_workspace_rails(rendered), encoding="utf-8")
+                        (ws / "CLAUDE.md").write_text(
+                            with_workspace_rails(rendered, user_email=user_email), encoding="utf-8"
+                        )
                         logger.info("workdir CLAUDE.md rendered from workspace-prompt: user=%s", user_email)
                 except Exception:
                     logger.exception(

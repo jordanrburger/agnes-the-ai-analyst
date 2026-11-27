@@ -28,7 +28,9 @@ def world(tmp_path, monkeypatch, pg_engine_with_schema):
         ("a-cal", "jana", "Calendar Helper", "calendar-helper"),
         ("a-tomas", "tomas", "Tomas Assistant", "tomas-assistant"),
     ):
-        agents_repo().create(id=agent_id, owner_user_id=owner, name=name, slug=slug, status="ready")
+        agents_repo().create(
+            id=agent_id, owner_user_id=owner, name=name, slug=slug, status="ready", role=f"{name} work"
+        )
     sessions = chat_session_repo()
     sender = sessions.create_session(user_email="jana@test.com", surface=Surface.WEB, agent_id="a-watch")
     return {"sessions": sessions, "sender": sender}
@@ -46,6 +48,12 @@ def test_a_message_reaches_an_own_agent_and_the_answer_goes_back_to_the_sender(w
 
     reply = service.resolve(receiving, "jana", "jana@test.com", "Pipeline Watch")
     assert (reply.kind, reply.session.id) == ("reply", sender.id)
+
+    from app.chat.agent_profile import agent_message_rails
+
+    rails = agent_message_rails("jana@test.com", "a-watch")
+    assert "- Calendar Helper: Calendar Helper work" in rails
+    assert "- Pipeline Watch" not in rails and "Tomas Assistant" not in rails
 
 
 def test_a_colleague_takes_a_message_only_when_their_sharing_rules_allow_it(world):

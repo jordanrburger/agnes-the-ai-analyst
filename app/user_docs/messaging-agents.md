@@ -10,6 +10,8 @@ requires: agent_profiles
 
 Any of your agents can send a message to another agent. Ask for it in a chat ("ask my Pipeline Watch agent whether last night's load finished", "ask Jana's assistant when she is free on Thursday") or let the agent decide that another agent is better placed to answer.
 
+Each agent knows your other agents, yours and those shared with you, by name and role. When you ask for something that is another agent's job, for example a purchase when you have an agent for purchases, your agent sends it to that agent instead of doing it itself, unless you ask it to do it.
+
 Sending never makes the agent wait. The message is delivered and the other agent starts working on it, and when it has something to say it answers the same way, with a message to your agent. That answer arrives as a **new message in your conversation**, marked as coming from that agent, and your agent carries on from it.
 
 ## Whom an agent can message

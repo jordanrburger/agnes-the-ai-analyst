@@ -830,17 +830,23 @@ def graph_enabled_for(agent_row: dict | None) -> bool:
     return (agent_row or {}).get("graph_mode") != "none"
 
 
-def with_workspace_rails(rendered: str) -> str:
+def with_workspace_rails(rendered: str, *, user_email: str | None = None, agent_id: str | None = None) -> str:
     from app.chat.views_rails import views_rails, without_views_rails
 
     return (
-        without_views_rails(ensure_provenance_rails(rendered) + _tool_lookup_rails() + AGENT_MESSAGE_RAILS)
+        without_views_rails(
+            ensure_provenance_rails(rendered) + _tool_lookup_rails() + agent_message_rails(user_email, agent_id)
+        )
         + views_rails()
     )
 
 
 def workspace_prompt_override(
-    agent_row: dict, render_workspace_prompt: Callable[[], str | None], *, narrowed: bool
+    agent_row: dict,
+    render_workspace_prompt: Callable[[], str | None],
+    *,
+    narrowed: bool,
+    user_email: str | None = None,
 ) -> str | None:
     graph_withheld = _facts_rails_enabled() and not graph_enabled_for(agent_row)
     if not (graph_withheld or narrowed):
@@ -848,7 +854,7 @@ def workspace_prompt_override(
     rendered = render_workspace_prompt()
     if not rendered or not rendered.strip():
         return None
-    return with_workspace_rails(rendered)
+    return with_workspace_rails(rendered, user_email=user_email, agent_id=agent_row.get("id"))
 
 
 def _toolset_section(agent_row: dict, user_email: str | None, toolset: dict | None, surface: Surface | str) -> str:
@@ -1092,6 +1098,56 @@ You can send a message to another agent with `message_agent`: one of your person
 """
 
 
+AGENT_ROSTER_LIMIT = 15
+AGENT_ROLE_MAX_CHARS = 120
+
+AGENT_ROSTER_HEADER = """
+Your person's other agents. When a request falls within one of their roles, send it to that agent with `message_agent` instead of doing it yourself, unless your person asks you to do it:
+"""
+
+
+def agent_message_rails(user_email: str | None, agent_id: str | None) -> str:
+    return AGENT_MESSAGE_RAILS + _agent_roster(user_email, agent_id)
+
+
+def _agent_role(agent: dict) -> str:
+    text = " ".join(str(agent.get("role") or agent.get("description") or "").split())
+    if len(text) > AGENT_ROLE_MAX_CHARS:
+        text = text[: AGENT_ROLE_MAX_CHARS - 1].rstrip() + "…"
+    return text
+
+
+def _agent_roster(user_email: str | None, agent_id: str | None) -> str:
+    if not user_email:
+        return ""
+    try:
+        from src.agent_runnable import usable_agents
+        from src.repositories import users_repo
+
+        person = users_repo().get_by_email_ci(user_email)
+        if not person:
+            return ""
+        agents = [
+            a
+            for a in usable_agents(str(person["id"]))
+            if str(a.get("id")) != str(agent_id or "") and (a.get("status") or "") != "scratch"
+        ]
+    except Exception:
+        logger.warning("agent roster unavailable", exc_info=True)
+        return ""
+    if not agents:
+        return ""
+    lines = []
+    for agent in agents[:AGENT_ROSTER_LIMIT]:
+        name = agent.get("name") or agent.get("slug") or agent.get("id")
+        role = _agent_role(agent)
+        lines.append(f"- {name}: {role}" if role else f"- {name}")
+    more = len(agents) - AGENT_ROSTER_LIMIT
+    if more > 0:
+        lines.append(f"- and {more} more: list them with `agent_list`.")
+    return AGENT_ROSTER_HEADER + "\n".join(lines) + "\n"
+
+
 def _tool_lookup_rails() -> str:
     try:
         from app.chat.tool_search import tool_lookup_rails
@@ -1182,7 +1238,7 @@ def build_profile(
     claude_md += ARTIFACT_OR_APP_RAILS
     claude_md += PROVENANCE_RAILS
     claude_md += _tool_lookup_rails()
-    claude_md += AGENT_MESSAGE_RAILS
+    claude_md += agent_message_rails(user_email, agent_row.get("id"))
     claude_md += _semantic_layer_section(user_email)
     claude_md += _toolset_section(agent_row, user_email, toolset, surface)
     claude_md += _chief_of_staff_setup_section(agent_row)

@@ -448,6 +448,10 @@ the `/agents` builder as clients, and run one-shot with
   returns at once; the receiving agent replies by calling the same tool, and the reply arrives as a new message in
   the sender's conversation. There is no CLI verb: the route is bound to a live agent session
   (`require_posting_session`), never a durable credential.
+  - *How an agent knows whom to ask*: the workspace prompt lists the person's other agents, owned and shared
+    (up to 15, each with its role or description, `app/chat/agent_profile.py::agent_message_rails`), and tells
+    the agent to send a request that falls within another agent's role to that agent instead of doing it itself,
+    unless the person asks it to. Colleagues' agents are not listed; they are reached by the colleague's name.
   - *Who receives it* (`src/agent_messages/service.py::resolve`, in this order). (1) A reply: the calling
     conversation was opened by another agent's message (`chat_sessions.delegated_from`) and `to` names that
     agent, so the message goes into the conversation that sent it. (2) An agent the person owns or was granted:
