@@ -360,6 +360,15 @@ def pages_budget() -> int:
     return quota(get_memory_rules_budget(), ORGANISATION)
 
 
+def unpaged_facts(index: Any, items: Sequence[Mapping], room: int | None) -> list[Mapping]:
+    unpaged = [
+        item
+        for item in items
+        if not item.get("disputed") and index.covered.get(str(item["id"])) != int(item.get("revision") or 0)
+    ]
+    return unpaged if room is None else greedy(unpaged, token_estimate, room)
+
+
 def autopilot_bundle(subject: Any, items: Sequence[Mapping], *, budget_tokens: int | None) -> dict | None:
     from src.brain_pages.delivery import page_index
 
@@ -369,13 +378,8 @@ def autopilot_bundle(subject: Any, items: Sequence[Mapping], *, budget_tokens: i
     if index is None:
         return None
     used = disputed_tokens + index.tokens
-    unpaged = [
-        item
-        for item in items
-        if not item.get("disputed") and index.covered.get(str(item["id"])) != int(item.get("revision") or 0)
-    ]
     room = None if budget_tokens is None else max(budget_tokens - used, 0)
-    extra = unpaged if room is None else greedy(unpaged, token_estimate, room)
+    extra = unpaged_facts(index, items, room)
     return {
         "mandatory": [],
         "approved": [bundle_item(item) for item in [*disputed, *extra]],

@@ -99,15 +99,15 @@ def test_a_reader_does_not_get_what_they_dismissed_through_a_page():
     assert not _page_from(artifact, {}, record, None, frozenset({"mi_a", "mi_b"})).items
 
 
-def test_a_page_left_out_of_the_index_still_delivers_its_facts(monkeypatch):
-    import src.brain_pages.delivery as pages
-
-    full = build_index(PAGES, None)
-    monkeypatch.setattr(pages, "page_index", lambda subject, budget: build_index(PAGES, budget))
-    monkeypatch.setattr(delivery, "pages_budget", lambda: full.tokens // 2)
+def test_a_page_left_out_of_the_index_still_delivers_its_facts():
     items = [{"id": f"mi_{p.artifact_id}", "revision": 3, "title": p.title, "content": p.summary()} for p in PAGES]
-    bundle = delivery.autopilot_bundle(object(), items, budget_tokens=None)
-    assert bundle is not None and bundle["pages"]["unlisted"] > 0
-    listed = {f"mi_{p['id']}" for p in bundle["pages"]["pages"]}
-    pushed = {item["id"] for item in bundle["approved"]}
-    assert pushed == {item["id"] for item in items} - listed
+    full = build_index(PAGES, None)
+    partial = next(
+        index
+        for budget in range(full.tokens, 0, -1)
+        if (index := build_index(PAGES, budget)) is not None and index.pages and index.unlisted
+    )
+    listed = {f"mi_{page.artifact_id}" for page in partial.pages}
+    pushed = {item["id"] for item in delivery.unpaged_facts(partial, items, None)}
+    assert listed and pushed and pushed == {item["id"] for item in items} - listed
+    assert not delivery.unpaged_facts(full, items, None)
