@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import importlib
 
 import pytest
 
@@ -18,6 +19,11 @@ def switches_on(monkeypatch):
 
     real = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name, *a, **k: True if name in ON else real(name, *a, **k))
+
+
+@pytest.fixture(autouse=True)
+def ingest_runner_loaded_before_repo_fakes():
+    importlib.import_module("src.ingest.runner")
 
 
 def _base() -> dict:
