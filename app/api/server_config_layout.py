@@ -6783,7 +6783,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections; notes, corporate memory and session analysis stay on the built-in model.",
+        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections; notes, corporate memory and session analysis stay on the built-in model. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same.",
     },
     "search.embeddings.model": {
         "label": "Embedding model",
