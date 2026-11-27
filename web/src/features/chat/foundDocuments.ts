@@ -12,6 +12,7 @@ export interface FoundDocument {
   fileId: string
   collectionId: string
   name: string
+  title: string
   url: string | null
   snippet: string
   passage: string
@@ -50,11 +51,28 @@ export const folderLabel = (path: string) =>
     .filter(Boolean)
     .join(' › ')
 
-const folderOf = (value: JsonValue | undefined, name: string) => {
+const withoutMarkdown = (name: string) => name.replace(/\.md$/i, '')
+const stemOf = (name: string) => name.replace(/\.[a-z0-9]{2,5}$/i, '')
+
+/** The name a person knows the file by. The index stores a converted copy:
+ * a sync names it "report.md" and keeps "report.pdf" as the path's last
+ * segment; older syncs named it "report.pdf.md". */
+const titleOf = (path: JsonValue | undefined, name: string) => {
+  const leaf = text(path).split('/').filter(Boolean).at(-1) ?? ''
+  const stored = withoutMarkdown(name)
+  if (leaf && leaf !== name && stemOf(withoutMarkdown(leaf)) === stemOf(stored)) return leaf
+  return /\.[a-z0-9]{2,5}\.md$/i.test(name) ? stored : name
+}
+
+const folderOf = (value: JsonValue | undefined, name: string, title: string) => {
   const parts = text(value).split('/').filter(Boolean)
-  if (parts.length > 0 && parts[parts.length - 1] === name) parts.pop()
+  const leaf = parts[parts.length - 1]
+  if (leaf === name || leaf === title) parts.pop()
   return folderLabel(parts.join('/'))
 }
+
+/** A page or slide break the converter wrote into the stored text. */
+const PAGE_BREAK = /\n\s*---\s*\n|<!--\s*slide number:/i
 
 const PASSAGE_CHARS = 300
 const PASSAGE_MIN_CHARS = 40
@@ -169,20 +187,26 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
     )
       continue
     const focus = focusOf(body, terms)
+    const title = titleOf(hit.path, name)
+    // The chunk's page is where the chunk STARTS. Past a break inside it, the
+    // quoted sentence sits on a later page, so no page beats a wrong one.
+    const quoteStart = body.length - focus.from.length
+    const page = nameOnly || PAGE_BREAK.test(body.slice(0, quoteStart)) ? null : pageOf(hit.page)
     seen.set(key, {
       key,
       fileId: text(hit.file_id),
       collectionId: text(hit.corpus_id),
       name,
+      title,
       url: httpUrl(hit.source_url),
       snippet: `${focus.from === body ? '' : '…'}${snippetOf(focus.from)}`,
       passage: nameOnly ? '' : clipped(focus.passage),
-      folder: folderOf(hit.path, name),
+      folder: folderOf(hit.path, name, title),
       collectionSlug: text(hit.collection_slug),
       collection: text(hit.collection_name),
       modifiedAt: text(hit.modified_at) || null,
       modifiedBy: text(hit.modified_by) || null,
-      page: nameOnly ? null : pageOf(hit.page),
+      page,
       nameOnly,
       partial,
     })
@@ -195,26 +219,26 @@ export const weaker = (document: FoundDocument) => document.nameOnly || document
 export const documentLinksPlain = (documents: readonly FoundDocument[]) =>
   documents
     .filter((document) => document.url)
-    .map((document) => `${document.name} – ${document.url}`)
+    .map((document) => `${document.title} – ${document.url}`)
     .join('\n')
 
 export const documentLinks = (documents: readonly FoundDocument[]) =>
   documents
     .filter((document) => document.url)
-    .map((document) => `- [${document.name}](${document.url})`)
+    .map((document) => `- [${document.title}](${document.url})`)
     .join('\n')
 
 const chosenFileLabel = (document: FoundDocument) =>
-  [document.collection, document.folder, document.name].filter(Boolean).join(' › ')
+  [document.collection, document.folder, document.title].filter(Boolean).join(' › ')
 
 const FILE_RECORD_MAX = 300
 
 const chosenFileRecord = (document: FoundDocument) => {
   const full = chosenFileLabel(document)
   if (full.length <= FILE_RECORD_MAX) return full
-  const short = [document.collection, '…', document.name].filter(Boolean).join(' › ')
+  const short = [document.collection, '…', document.title].filter(Boolean).join(' › ')
   if (short.length <= FILE_RECORD_MAX) return short
-  return Array.from(document.name)
+  return Array.from(document.title)
     .slice(0, FILE_RECORD_MAX / 2)
     .join('')
 }
@@ -236,13 +260,13 @@ const withinLimit = (labels: readonly string[]) => {
 const chosenFilesList = (documents: readonly FoundDocument[]) => {
   const placed = documents.map(chosenFileLabel).join(SEPARATOR)
   if (placed.length <= MAX_STATE) return placed
-  return withinLimit(documents.map((document) => document.name))
+  return withinLimit(documents.map((document) => document.title))
 }
 
 export const chosenFilesContext = (documents: readonly FoundDocument[]) => ({
   title:
     documents.length === 1
-      ? (documents[0]?.name ?? 'Chosen file')
+      ? (documents[0]?.title ?? 'Chosen file')
       : `${documents.length} chosen files`,
   state: chosenFilesList(documents),
 })

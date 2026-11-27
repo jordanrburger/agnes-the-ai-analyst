@@ -144,4 +144,37 @@ describe('found documents', () => {
     expect([upload?.modifiedAt, upload?.modifiedBy, upload?.page]).toEqual([null, null, null])
     expect(byName?.page).toBeNull()
   })
+
+  it('names a converted copy by its source file and keeps the folder clean', () => {
+    const [synced, older, upload] = documentsOf(
+      search([
+        { file_id: 'a', filename: 'Offer.md', path: 'Sales/Acme/Offer.pdf', text: 'sow' },
+        { file_id: 'b', filename: 'Deck.pptx.md', path: 'Sales/Deck.pptx.md', text: 'sow' },
+        { file_id: 'c', filename: 'notes.md', path: 'Team/notes.md', text: 'sow' },
+      ]),
+    )
+    expect([synced?.title, synced?.name, synced?.folder]).toEqual([
+      'Offer.pdf',
+      'Offer.md',
+      'Sales › Acme',
+    ])
+    expect([older?.title, older?.folder]).toEqual(['Deck.pptx', 'Sales'])
+    expect([upload?.title, upload?.folder]).toEqual(['notes.md', 'Team'])
+  })
+
+  it('drops the page when a page break sits between the chunk start and the quote', () => {
+    const [first, later] = documentsOf(
+      search([
+        { file_id: 'a', filename: 'A.md', text: 'The sow is signed. More text.', page: 3 },
+        {
+          file_id: 'b',
+          filename: 'B.md',
+          text: 'Intro text here.\n\n---\n\nThe sow is signed.',
+          page: 3,
+        },
+      ]),
+    )
+    expect(first?.page).toBe(3)
+    expect(later?.page).toBeNull()
+  })
 })

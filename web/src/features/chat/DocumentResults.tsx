@@ -15,14 +15,11 @@ import {
 } from './foundDocuments'
 import { retriesSearch, searchOutcomeCopy } from './searchOutcome'
 import { previewId } from './documentPreview'
-import { changedLabel, changedTitle, shortPerson } from './documentChange'
+import { changedWhen } from './documentChange'
+import { Timestamp } from '../../patterns/Timestamp'
 import { previewable } from './useDocumentPane'
 
 export const DOCUMENTS_SHOWN = 5
-
-/** The index stores a converted copy of a source file as "<name>.<ext>.md";
- * the person knows the file by its source name and type. */
-export const sourceName = (name: string) => name.replace(/(\.[a-z0-9]{2,4})\.md$/i, '$1')
 
 const extension = (name: string) => /\.([a-z0-9]{2,4})$/i.exec(name)?.[1]?.toUpperCase() ?? 'FILE'
 
@@ -37,6 +34,8 @@ const KINDS: Readonly<Record<string, ChatThingTone>> = {
   XLSX: 'sheet',
   CSV: 'sheet',
 }
+
+const SLIDES: ReadonlySet<string> = new Set(['PPT', 'PPTX', 'KEY', 'ODP'])
 
 const breakable = (name: string) =>
   name.split(/(?<=[_.-])/).map((part, index) => (
@@ -56,30 +55,38 @@ const joined = (parts: readonly ReactNode[]) =>
     </Fragment>
   ))
 
-const changeParts = (document: FoundDocument): ReactNode[] => {
-  const label = document.modifiedAt ? changedLabel(document.modifiedAt) : ''
-  const short = document.modifiedBy ? shortPerson(document.modifiedBy) : ''
-  return [
-    label && document.modifiedAt ? (
-      <time
-        className="tw:whitespace-nowrap"
-        dateTime={document.modifiedAt}
-        title={changedTitle(document.modifiedAt, document.modifiedBy)}
-      >
-        <span className="tw:sr-only">Changed </span>
-        {label}
-      </time>
-    ) : null,
-    short ? (
-      <span
-        className="tw:whitespace-nowrap"
-        title={short === document.modifiedBy ? undefined : (document.modifiedBy ?? undefined)}
-      >
-        <span className="tw:sr-only">by </span>
-        {short}
-      </span>
-    ) : null,
-  ].filter(Boolean)
+/** "p. 2" / "slide 7" for the quoted passage, read out as "page 2". */
+const pagePart = (document: FoundDocument): ReactNode => {
+  if (!document.snippet || !document.page) return null
+  const slide = SLIDES.has(extension(document.title))
+  return (
+    <span className="tw:whitespace-nowrap">
+      <span aria-hidden>{`${slide ? 'slide' : 'p.'} ${document.page}`}</span>
+      <span className="tw:sr-only">{`${slide ? 'slide' : 'page'} ${document.page}`}</span>
+    </span>
+  )
+}
+
+/** "Changed yesterday by Anna Fields", "Changed 6 Oct 2026", "Changed by
+ * Anna Fields": the words say what the date and the name are. */
+const changePart = (document: FoundDocument): ReactNode => {
+  const when = document.modifiedAt ? changedWhen(document.modifiedAt) : ''
+  const by = document.modifiedBy
+  if (!when && !by) return null
+  return (
+    <span>
+      Changed{' '}
+      {when && document.modifiedAt && (
+        <Timestamp value={document.modifiedAt} dateOnly label={when} focusable={false} />
+      )}
+      {by && (
+        <>
+          {when ? ' by ' : 'by '}
+          <span className="tw:whitespace-nowrap">{by}</span>
+        </>
+      )}
+    </span>
+  )
 }
 
 export const searchAgainMessage = (asked: string) => asked.trim() || 'Search my documents again.'
@@ -96,7 +103,7 @@ const copyLinks = (documents: readonly FoundDocument[]) => {
   const linked = documents.filter((document) => document.url).length
   return copyTitledLinks(
     documents.flatMap((document) =>
-      document.url ? [{ href: document.url, title: document.name }] : [],
+      document.url ? [{ href: document.url, title: document.title }] : [],
     ),
     documentLinksPlain(documents),
     { copied: `${pluralize(linked, 'link', 'links')} copied` },
@@ -240,25 +247,25 @@ const FoundList = ({
       }
       items={shown.map((document) => ({
         key: document.key,
-        kind: extension(sourceName(document.name)),
-        tone: KINDS[extension(sourceName(document.name))],
+        kind: extension(document.title),
+        tone: KINDS[extension(document.title)],
         select:
           selecting && (document.url || onAskAbout)
             ? {
                 checked: picked.has(document.key),
                 onChange: (checked: boolean) => toggle(document.key, checked),
-                label: `Select ${sourceName(document.name)}`,
+                label: `Select ${document.title}`,
               }
             : undefined,
         name: (() => {
           const href = selecting ? null : (document.url ?? detailsHref?.(document) ?? null)
-          if (!href) return <span>{breakable(sourceName(document.name))}</span>
+          if (!href) return <span>{breakable(document.title)}</span>
           return document.url ? (
             <AppLink href={href} external>
-              {breakable(sourceName(document.name))}
+              {breakable(document.title)}
             </AppLink>
           ) : (
-            <AppLink href={href}>{breakable(sourceName(document.name))}</AppLink>
+            <AppLink href={href}>{breakable(document.title)}</AppLink>
           )
         })(),
         hint:
@@ -285,11 +292,10 @@ const FoundList = ({
             ) : (
               document.folder || null
             )
-          const parts = [...changeParts(document), ...(where ? [where] : [])]
+          const parts = [pagePart(document), changePart(document), where].filter(Boolean)
           return parts.length > 0 ? joined(parts) : undefined
         })(),
         snippet: document.snippet || undefined,
-        snippetEnd: document.snippet && document.page ? `p. ${document.page}` : undefined,
         onOpen: canPreview(document) ? () => onPreview?.(document, anchor) : undefined,
         current: !selecting && isPreviewing(document),
         hoverActions:
@@ -300,7 +306,7 @@ const FoundList = ({
                   <Button
                     variant="invisible"
                     size="icon-xs"
-                    aria-label={`Preview ${sourceName(document.name)}`}
+                    aria-label={`Preview ${document.title}`}
                     aria-pressed={isPreviewing(document)}
                     onClick={() => onPreview?.(document, anchor)}
                   >
@@ -313,7 +319,7 @@ const FoundList = ({
                   <Button
                     variant="invisible"
                     size="icon-xs"
-                    aria-label={`Copy link to ${sourceName(document.name)}`}
+                    aria-label={`Copy link to ${document.title}`}
                     onClick={() => void copyText(document.url ?? '', { copied: 'Link copied' })}
                   >
                     <Copy aria-hidden />

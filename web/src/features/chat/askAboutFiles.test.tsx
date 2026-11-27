@@ -6,6 +6,7 @@ const doc = (name: string, folder = '') => ({
   key: `${folder}/${name}`,
   fileId: `cf_${name}`,
   name,
+  title: name,
   url: null,
   snippet: '',
   nameOnly: false,

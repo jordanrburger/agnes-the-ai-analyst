@@ -29,11 +29,18 @@ def item_modified_at(item: Mapping[str, Any]) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
+#: Names SharePoint puts in ``lastModifiedBy.user`` when no person made the
+#: change (a flow, a migration, a retention job, an app-only sync). Shown as
+#: an author they read as a person who edited the file, so none is stored.
+_NOT_A_PERSON = frozenset({"sharepoint app", "system account", "app@sharepoint"})
+
+
 def item_modified_by(item: Mapping[str, Any], *, anonymize: bool) -> str | None:
-    """Display name of whoever last changed the item, as Graph reports it.
+    """Display name of the person who last changed the item, as Graph reports it.
 
     A person's name is exactly what an anonymized scope exists to keep out,
-    so it is dropped there the same way the source link is.
+    so it is dropped there the same way the source link is. A change made by
+    an application or a system account has no person, so it is ``None``.
     """
     if anonymize:
         return None
@@ -43,4 +50,7 @@ def item_modified_by(item: Mapping[str, Any], *, anonymize: bool) -> str | None:
     user = by.get("user")
     if not isinstance(user, Mapping):
         return None
-    return safe_source_person(user.get("displayName"))
+    name = safe_source_person(user.get("displayName"))
+    if name is None or name.casefold() in _NOT_A_PERSON:
+        return None
+    return name

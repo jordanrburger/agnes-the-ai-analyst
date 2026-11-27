@@ -66,6 +66,11 @@ def test_item_modified_by_reads_the_graph_user_and_respects_anonymization():
     assert item_modified_by({}, anonymize=False) is None
 
 
+def test_a_system_account_is_not_stored_as_the_person_who_changed_the_file():
+    for name in ("SharePoint App", "System Account", "system account"):
+        assert item_modified_by({"lastModifiedBy": {"user": {"displayName": name}}}, anonymize=False) is None
+
+
 def test_safe_source_person_rejects_blank_and_caps_length():
     assert safe_source_person("   ") is None
     assert safe_source_person(42) is None

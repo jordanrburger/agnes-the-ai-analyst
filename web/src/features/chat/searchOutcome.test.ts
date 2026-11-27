@@ -243,6 +243,7 @@ describe('ask about chosen files', () => {
       collectionId: 'col_1',
       passage: '',
       name,
+      title: name,
       url: null,
       snippet: '',
       nameOnly: false,
