@@ -1,7 +1,7 @@
 """agent schedule proposals: applied in the owner's live turn, the revision the apply produced, undo
 
-Revision ID: 0684_schedule_proposal_undo
-Revises: 0683_chat_message_reactions
+Revision ID: 0686_schedule_proposal_undo
+Revises: 0685_data_apps_asleep_since
 Create Date: 2026-11-27
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0684_schedule_proposal_undo"
-down_revision: str | Sequence[str] | None = "0683_chat_message_reactions"
+revision: str = "0686_schedule_proposal_undo"
+down_revision: str | Sequence[str] | None = "0685_data_apps_asleep_since"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

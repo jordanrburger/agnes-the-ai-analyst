@@ -15,6 +15,17 @@ from src.sql_ident import quote_ident
 
 _STATE_ID = "default"
 
+
+def _scope_collections(config: Any) -> list[str]:
+    try:
+        scopes = json.loads(config).get("scopes") if isinstance(config, str) else config.get("scopes")
+    except (ValueError, AttributeError):
+        return []
+    if not isinstance(scopes, list):
+        return []
+    return [str(s["collection_id"]) for s in scopes if isinstance(s, dict) and s.get("collection_id")]
+
+
 _VIEW_RE = re.compile(r"^ops_[a-z0-9_]{1,56}$")
 
 _RECENT_LIMIT = 500
@@ -86,6 +97,24 @@ _GRAPH_COVERAGE_TOTALS = (
     "COALESCE(SUM(rows_quoted), 0) AS rows_quoted, COALESCE(SUM(rows_tied), 0) AS rows_tied, "
     "count(*) FILTER (WHERE second_pass->>'calls' ~ '^[0-9]{1,9}$' AND (second_pass->>'calls')::int > 0) "
     "AS second_pass_documents FROM latest"
+)
+
+_ONBOARDING_CONNECTIONS = "SELECT config, source_type, created_at FROM source_connections"
+_ONBOARDING_RUNS = (
+    "SELECT c.source_type AS source_kind, min(r.started_at) AS started_at, min(r.finished_at) AS finished_at "
+    "FROM extraction_runs r JOIN source_connections c ON c.id = r.connection_id "
+    "WHERE r.status = 'done' AND r.parent_run_id IS NULL GROUP BY 1"
+)
+_ONBOARDING_FIRST_CLAIM = (
+    "SELECT min(created_at) FROM claims WHERE corpus_id = ANY(CAST(:collections AS text[])) AND created_at >= :since"
+)
+_ONBOARDING_FIRST_READ = (
+    "SELECT min(a.timestamp) FROM audit_log a WHERE a.action = ANY(CAST(:reads AS text[])) AND a.timestamp >= :since"
+)
+_ONBOARDING_CHANGES = (
+    "SELECT count(*) FROM audit_log a JOIN users u ON u.id = a.user_id "
+    "WHERE a.action = ANY(CAST(:actions AS text[])) AND a.result = 'success' AND u.kind = :human "
+    "AND a.timestamp >= :since AND a.timestamp < :until"
 )
 
 _GRAPH_SIZE_STATEMENT_TIMEOUT_MS = 30_000
@@ -282,6 +311,48 @@ class OpsExportPgRepository:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_GRAPH_SIZE_STATEMENT_TIMEOUT_MS}"))
             row = conn.execute(sa.text(_GRAPH_COVERAGE_TOTALS)).mappings().one()
         return {name: int(value) for name, value in row.items()}
+
+    def graph_onboarding(self, *, actions: Sequence[str], reads: Sequence[str]) -> list[dict[str, Any]]:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_GRAPH_SIZE_STATEMENT_TIMEOUT_MS}"))
+            kinds: dict[str, dict[str, Any]] = {}
+            for row in conn.execute(sa.text(_ONBOARDING_CONNECTIONS)).mappings():
+                kind = kinds.setdefault(row["source_type"], {"created_at": row["created_at"], "collections": set()})
+                kind["created_at"] = min(kind["created_at"], row["created_at"])
+                kind["collections"].update(_scope_collections(row["config"]))
+            runs = {r["source_kind"]: r for r in conn.execute(sa.text(_ONBOARDING_RUNS)).mappings()}
+            now = conn.execute(sa.text("SELECT CURRENT_TIMESTAMP")).scalar_one()
+            rows = []
+            for name in sorted(kinds):
+                created = kinds[name]["created_at"]
+                collections = sorted(kinds[name]["collections"])
+                first_claim = (
+                    conn.execute(
+                        sa.text(_ONBOARDING_FIRST_CLAIM), {"collections": collections, "since": created}
+                    ).scalar()
+                    if collections
+                    else None
+                )
+                first_read = conn.execute(
+                    sa.text(_ONBOARDING_FIRST_READ), {"reads": list(reads), "since": created}
+                ).scalar()
+                changes = conn.execute(
+                    sa.text(_ONBOARDING_CHANGES),
+                    {"actions": list(actions), "human": HUMAN_KIND, "since": created, "until": first_read or now},
+                ).scalar()
+                run = runs.get(name)
+                rows.append(
+                    {
+                        "source_kind": name,
+                        "connection_created_at": created,
+                        "first_extraction_started_at": run["started_at"] if run else None,
+                        "first_extraction_completed_at": run["finished_at"] if run else None,
+                        "first_node_at": first_claim,
+                        "first_graph_read_at": first_read,
+                        "admin_changes_before_first_read": int(changes or 0),
+                    }
+                )
+        return rows
 
     def search_index_stats(self) -> dict[str, int | bool]:
         with self._engine.begin() as conn:

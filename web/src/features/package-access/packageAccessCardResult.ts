@@ -101,6 +101,9 @@ const restrictedEntries = (part: ToolPart): Record<string, unknown>[] => {
 
 export const restrictedResultOf = (part: ToolPart): boolean => restrictedEntries(part).length > 0
 
+export const noAccessResultOf = (part: ToolPart): boolean =>
+  restrictedEntries(part).some((entry) => entry.state === 'no_access')
+
 export const queryAccessOffersOf = (part: ToolPart): QueryAccessOffer[] => {
   const bySlug = new Map<string, { name: string; tables: string[] }>()
   for (const entry of restrictedEntries(part)) {

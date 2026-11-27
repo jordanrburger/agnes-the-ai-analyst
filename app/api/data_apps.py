@@ -57,7 +57,7 @@ import subprocess
 import time
 import unicodedata
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -185,6 +185,8 @@ def is_reserved_draft_branch(branch: str | None) -> bool:
 
 _IDLE_TIMEOUT_MIN = 60
 _IDLE_TIMEOUT_MAX = 172800
+_STOP_PAUSED_AFTER_MIN = 60
+_STOP_PAUSED_AFTER_MAX = 172800
 _DRAFT_IDLE_TIMEOUT_S = 1800
 
 _FILES_CACHE_TTL_MIN = 0
@@ -209,6 +211,7 @@ _DEPLOY_RECOVER_AFTER_S = 60
 _RECONCILE_PENDING = "reconcile-pending"
 CONTAINER_GONE_DETAIL = "container gone; the app starts again on its next visit"
 CONTAINER_STOPPED_DETAIL = "container stopped; the app starts again on its next visit"
+PAUSE_RELEASED_DETAIL = "memory freed after the pause limit; the app starts again on its next visit"
 _DOWN_ERROR_DETAILS = frozenset(
     {
         "container absent while state=running",
@@ -249,6 +252,7 @@ _CONFIG_DEFAULTS = {
     "default_cpus": 1.0,
     "max_apps_per_user": 3,
     "max_idle_timeout_s": 172800,
+    "stop_paused_after_s": 14400,
     "code_open_max_bytes": 524288,
     "code_tree_max_entries": 5000,
     "code_upload_max_file_bytes": 5242880,
@@ -1174,6 +1178,7 @@ _HOSTED_ONLY_CREATE_FIELDS: tuple[str, ...] = (
     "repo_branch",
     "idle_timeout_s",
     "sleep_mode",
+    "stop_paused_after_s",
     "size",
 )
 
@@ -1305,6 +1310,17 @@ def _clamp_idle_timeout(value: int | None) -> int | None:
     return value
 
 
+def _clamp_stop_paused_after(value: int | None) -> int | None:
+    if value is None or value == 0:
+        return value
+    if value < _STOP_PAUSED_AFTER_MIN or value > _STOP_PAUSED_AFTER_MAX:
+        raise HTTPException(
+            status_code=400,
+            detail=f"stop_paused_after_s must be 0 or between {_STOP_PAUSED_AFTER_MIN} and {_STOP_PAUSED_AFTER_MAX}",
+        )
+    return value
+
+
 def _clamp_files_cache_ttl(value: int | None) -> int | None:
     if value is None:
         return None
@@ -1328,7 +1344,9 @@ _RUNTIME_SETTING_FIELDS = (
 
 
 def _runtime_settings_requested(payload: PatchDataAppRequest) -> bool:
-    return any(getattr(payload, field) is not None for field in _RUNTIME_SETTING_FIELDS)
+    return "stop_paused_after_s" in payload.model_fields_set or any(
+        getattr(payload, field) is not None for field in _RUNTIME_SETTING_FIELDS
+    )
 
 
 def _invalid_size(name: str) -> HTTPException:
@@ -1366,18 +1384,53 @@ def _owner_pause_allowed() -> bool:
     return bool(switch_value("data_app_owner_pause"))
 
 
+def _instance_stop_paused_after_s(cfg: dict) -> int:
+    default = _CONFIG_DEFAULTS["stop_paused_after_s"]
+    raw = cfg.get("stop_paused_after_s", default)
+    if isinstance(raw, bool):
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    if value <= 0:
+        return 0
+    return max(_STOP_PAUSED_AFTER_MIN, min(value, _STOP_PAUSED_AFTER_MAX))
+
+
+def _stop_paused_after_s(row: dict, cfg: dict) -> int:
+    value = row.get("stop_paused_after_s")
+    return _instance_stop_paused_after_s(cfg) if value is None else int(value)
+
+
+def _pause_held_longer(value: int | None, limit: int) -> bool:
+    if value is None or limit == 0:
+        return False
+    return value == 0 or value > limit
+
+
 def _sleep_limits(cfg: dict) -> dict:
     return {
         "max_idle_timeout_s": _owner_idle_timeout_limit(cfg),
         "owner_pause_allowed": _owner_pause_allowed(),
+        "stop_paused_after_s": _instance_stop_paused_after_s(cfg),
+        "stop_paused_after_per_app": use_pg(),
     }
 
 
-def _require_admin_for_sleep_setting(user: dict, cfg: dict, idle_timeout_s: int | None, sleep_mode: str | None) -> None:
+def _require_admin_for_sleep_setting(
+    user: dict,
+    cfg: dict,
+    idle_timeout_s: int | None,
+    sleep_mode: str | None,
+    stop_paused_after_s: int | None = None,
+) -> None:
     limit = _owner_idle_timeout_limit(cfg)
     above_limit = idle_timeout_s is not None and idle_timeout_s > limit
     pause_refused = sleep_mode == "pause" and not _owner_pause_allowed()
-    if not (above_limit or pause_refused):
+    pause_limit = _instance_stop_paused_after_s(cfg)
+    held_longer = _pause_held_longer(stop_paused_after_s, pause_limit)
+    if not (above_limit or pause_refused or held_longer):
         return
     from app.auth.elevation import admin_reach
 
@@ -1388,7 +1441,12 @@ def _require_admin_for_sleep_setting(user: dict, cfg: dict, idle_timeout_s: int 
             status_code=403,
             detail={"error": "idle_timeout_above_limit", "max_idle_timeout_s": limit},
         )
-    raise HTTPException(status_code=403, detail={"error": "admin_required_for_pause"})
+    if pause_refused:
+        raise HTTPException(status_code=403, detail={"error": "admin_required_for_pause"})
+    raise HTTPException(
+        status_code=403,
+        detail={"error": "stop_paused_after_above_limit", "stop_paused_after_s": pause_limit},
+    )
 
 
 def _plan_runtime_settings(row: dict, payload: PatchDataAppRequest, user: dict) -> tuple[dict, dict, list[str]]:
@@ -1406,6 +1464,14 @@ def _plan_runtime_settings(row: dict, payload: PatchDataAppRequest, user: dict) 
         _require_admin_for_sleep_setting(user, cfg, None, payload.sleep_mode)
         updates["sleep_mode"] = payload.sleep_mode
         changes["sleep_mode"] = {"from": row.get("sleep_mode"), "to": payload.sleep_mode}
+    if "stop_paused_after_s" in payload.model_fields_set:
+        value = _clamp_stop_paused_after(payload.stop_paused_after_s)
+        if not use_pg():
+            raise RequiresPostgresBackend("data_app.stop_paused_after_s")
+        if value != row.get("stop_paused_after_s"):
+            _require_admin_for_sleep_setting(user, cfg, None, None, value)
+            updates["stop_paused_after_s"] = value
+            changes["stop_paused_after_s"] = {"from": row.get("stop_paused_after_s"), "to": value}
     if payload.files_cache_ttl_s is not None:
         value = _clamp_files_cache_ttl(payload.files_cache_ttl_s)
         if not use_pg():
@@ -2390,6 +2456,7 @@ class CreateDataAppRequest(BaseModel):
     external_url: str = ""
     idle_timeout_s: int | None = None
     sleep_mode: str | None = None
+    stop_paused_after_s: int | None = None
     size: str | None = None
 
 
@@ -2447,6 +2514,11 @@ class PatchDataAppRequest(BaseModel):
     confirm_broad_share: bool = False
     idle_timeout_s: int | None = None
     sleep_mode: str | None = None
+    stop_paused_after_s: int | None = Field(
+        default=None,
+        description="Seconds the app keeps its memory while paused before it is removed; 0 keeps it paused, "
+        "null uses the instance setting.",
+    )
     files_cache_ttl_s: int | None = None
     criticality: int | None = None
     size: str | None = None
@@ -2501,6 +2573,14 @@ class DataAppSleepLimits(BaseModel):
 
     max_idle_timeout_s: int
     owner_pause_allowed: bool
+    stop_paused_after_s: int = Field(
+        description="The instance's time a paused app keeps its memory, which an owner may shorten; 0 keeps "
+        "paused apps paused."
+    )
+    stop_paused_after_per_app: bool = Field(
+        description="Whether an app can carry its own `stop_paused_after_s`; false on DuckDB app-state, where "
+        "every app uses the instance's time."
+    )
 
 
 class DataAppSerialized(BaseModel):
@@ -2531,6 +2611,11 @@ class DataAppSerialized(BaseModel):
     )
     idle_timeout_s: int | None = None
     sleep_mode: str | None = None
+    stop_paused_after_s: int | None = Field(
+        default=None,
+        description="This app's own time a paused app keeps its memory; null when it uses the instance setting "
+        "in `sleep_limits.stop_paused_after_s`.",
+    )
     files_cache_ttl_s: int | None = None
     criticality: int | None = None
     parent_app_id: str | None = None
@@ -3046,12 +3131,18 @@ async def patch_data_app(
     DuckDB the repo raises ``RequiresPostgresBackend`` → 501.
 
     **Runtime settings** (hosted apps; owner or Admin): ``idle_timeout_s``,
-    ``sleep_mode`` (``recreate``|``pause``) and ``files_cache_ttl_s`` take
-    effect live. An owner may raise ``idle_timeout_s`` only up to
-    ``sleep_limits.max_idle_timeout_s`` (``403 idle_timeout_above_limit``) and
-    may choose ``pause`` only while ``sleep_limits.owner_pause_allowed`` is true
-    (``403 admin_required_for_pause``); an Admin sets either on any app, and a
-    value an app already has stays. ``env`` (merge ``env``, drop ``unset_env``) and ``size`` are
+    ``sleep_mode`` (``recreate``|``pause``), ``stop_paused_after_s`` and
+    ``files_cache_ttl_s`` take effect live. An owner may raise
+    ``idle_timeout_s`` only up to ``sleep_limits.max_idle_timeout_s``
+    (``403 idle_timeout_above_limit``) and may choose ``pause`` only while
+    ``sleep_limits.owner_pause_allowed`` is true (``403
+    admin_required_for_pause``); an Admin sets either on any app, and a value
+    an app already has stays. ``stop_paused_after_s`` is how long the app keeps
+    its memory while paused before its container is removed (0, or 60-172800;
+    ``null`` returns it to the instance's ``sleep_limits.stop_paused_after_s``).
+    An owner may set at most the instance's time, and 0 only where the instance
+    keeps paused apps paused (``403 stop_paused_after_above_limit``); Postgres
+    app-state only (501 otherwise). ``env`` (merge ``env``, drop ``unset_env``) and ``size`` are
     baked into the container, so the response carries ``redeploy_required``
     and ``redeploy_required_fields`` and a redeploy applies them. ``size`` is
     one of ``xsmall``, ``small``, ``medium``, ``large`` and is set by an Admin
@@ -3327,8 +3418,14 @@ async def patch_data_app(
             new_files_cache_ttl_s = runtime_updates.pop("files_cache_ttl_s", None)
             if new_files_cache_ttl_s is not None:
                 repo.set_files_cache_ttl_s(slug, new_files_cache_ttl_s)
+            if "stop_paused_after_s" in runtime_updates:
+                repo.set_stop_paused_after_s(slug, runtime_updates.pop("stop_paused_after_s"))
             if runtime_updates:
                 repo.update(row["id"], **runtime_updates)
+            left_pause_mode = runtime_changes.get("sleep_mode", {}).get("from") == "pause"
+            if left_pause_mode and row.get("state") == "sleeping":
+                free = _free_paused_container_held if op_lease_holder is not None else _free_paused_container
+                await run_in_threadpool(free, repo, row, _left_pause_mode)
             log_safe(
                 user_id=user["id"],
                 action="data_app.settings_update",
@@ -3426,6 +3523,9 @@ async def create_data_app(
         raise HTTPException(status_code=400, detail="external_url_requires_linked")
     _validated_sleep_mode(payload.sleep_mode)
     idle_timeout_s = _clamp_idle_timeout(payload.idle_timeout_s)
+    stop_paused_after_s = _clamp_stop_paused_after(payload.stop_paused_after_s)
+    if stop_paused_after_s is not None and not use_pg():
+        raise RequiresPostgresBackend("data_app.stop_paused_after_s")
 
     is_admin = is_user_admin(user["id"])
     requested_size = payload.size if payload.size not in (None, sizes.DEFAULT_SIZE) else None
@@ -3435,7 +3535,9 @@ async def create_data_app(
 
     cfg = _effective_config()
     if not linked:
-        await run_in_threadpool(_require_admin_for_sleep_setting, user, cfg, idle_timeout_s, payload.sleep_mode)
+        await run_in_threadpool(
+            _require_admin_for_sleep_setting, user, cfg, idle_timeout_s, payload.sleep_mode, stop_paused_after_s
+        )
     # Quota is admin-exempt, so the race this lease guards against (two
     # concurrent requests both observing count < max_apps_per_user) only
     # exists for non-admin callers — skip the lease entirely for Admin.
@@ -3511,6 +3613,8 @@ async def create_data_app(
 
         if requested_size is not None:
             repo.set_size(payload.slug, requested_size)
+        if stop_paused_after_s is not None:
+            repo.set_stop_paused_after_s(payload.slug, stop_paused_after_s)
 
         if payload.repo_mode == "internal":
             init_app_repo(payload.slug)
@@ -5180,6 +5284,65 @@ def _sleep_if_still_down(repo: Any, app_id: str, detail: str) -> bool:
     return True
 
 
+def _idle_since(row: dict) -> datetime | None:
+    stamps = [_aware_utc(row[key]) for key in ("last_request_at", "last_deploy_at") if row.get(key) is not None]
+    return max(stamps, default=None)
+
+
+def _left_pause_mode(row: dict) -> bool:
+    return row.get("sleep_mode") != "pause"
+
+
+def _asleep_since(row: dict) -> datetime | None:
+    stamp = row.get("asleep_since") or row.get("updated_at")
+    return _aware_utc(stamp) if stamp is not None else None
+
+
+def _pause_expired(row: dict, cfg: dict, now: datetime) -> bool:
+    if row.get("sleep_mode") != "pause" or row.get("state_detail") == PAUSE_RELEASED_DETAIL:
+        return False
+    hold = _stop_paused_after_s(row, cfg)
+    asleep_since = _asleep_since(row)
+    return hold > 0 and asleep_since is not None and (now - asleep_since).total_seconds() > hold
+
+
+def _free_paused_container_held(repo: Any, row: dict, eligible: Callable[[dict], bool]) -> bool:
+    fresh = repo.get(row["id"])
+    if fresh is None or fresh["state"] != "sleeping" or not eligible(fresh):
+        return False
+    try:
+        if _runner().status(row["slug"]).get("container") != "paused":
+            return False
+        _runner().stop(row["slug"], "recreate")
+    except (RunnerUnavailable, RunnerError) as exc:
+        logger.warning("could not free paused %s: %s", row["slug"], exc)
+        return False
+    repo.set_state(row["id"], "sleeping", PAUSE_RELEASED_DETAIL)
+    return True
+
+
+def _free_paused_container(repo: Any, row: dict, eligible: Callable[[dict], bool]) -> bool:
+    acquired, holder = try_acquire_op_lease(row["slug"])
+    if not acquired:
+        logger.info("leaving paused %s for the next sweep; another operation is in flight", row["slug"])
+        return False
+    try:
+        return _free_paused_container_held(repo, row, eligible)
+    finally:
+        release_op_lease(row["slug"], holder)
+
+
+def _release_long_paused(repo: Any, now: datetime) -> list[str]:
+    released: list[str] = []
+    for row in repo.list(state="sleeping", limit=100000):
+        if not _pause_expired(row, _effective_config(), now):
+            continue
+        if _free_paused_container(repo, row, lambda fresh: _pause_expired(fresh, _effective_config(), now)):
+            released.append(row["slug"])
+            logger.info("reap-idle: %s was paused past its limit; container removed", row["slug"])
+    return released
+
+
 @router.post("/reap-idle")
 async def reap_idle_data_apps(
     user: dict = Depends(require_admin),
@@ -5213,12 +5376,10 @@ async def reap_idle_data_apps(
     reaped: list[str] = []
     now = datetime.now(UTC)
     for row in repo.list(state="running", limit=100000):
-        last_request_at = row.get("last_request_at")
-        if last_request_at is None:
+        idle_since = _idle_since(row)
+        if idle_since is None:
             continue
-        if last_request_at.tzinfo is None:
-            last_request_at = last_request_at.replace(tzinfo=UTC)
-        if (now - last_request_at).total_seconds() <= row["idle_timeout_s"]:
+        if (now - idle_since).total_seconds() <= row["idle_timeout_s"]:
             continue
         # Non-blocking: a row with a deploy/stop/wake already in flight is
         # left running and picked up on the next scheduler tick rather than
@@ -5454,11 +5615,15 @@ async def reap_idle_data_apps(
         finally:
             await run_in_threadpool(release_op_lease, row["slug"], holder)
 
-    _audit(
-        conn,
-        user["id"],
-        "data_app.reap_idle",
-        "data_app:*",
-        {"reaped": reaped, "timed_out": timed_out, "recovered": recovered, "reconciled": reconciled, "gone": gone},
-    )
-    return {"reaped": reaped, "timed_out": timed_out, "recovered": recovered, "reconciled": reconciled, "gone": gone}
+    released = await run_in_threadpool(_release_long_paused, repo, now)
+
+    outcome = {
+        "reaped": reaped,
+        "timed_out": timed_out,
+        "recovered": recovered,
+        "reconciled": reconciled,
+        "gone": gone,
+        "released": released,
+    }
+    _audit(conn, user["id"], "data_app.reap_idle", "data_app:*", outcome)
+    return outcome
