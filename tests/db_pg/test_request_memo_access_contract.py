@@ -359,3 +359,68 @@ def test_rows_read_after_a_write_that_rolls_back_are_not_remembered(counted_user
             assert users_repo().get_by_id("analyst1")["name"] == original
 
     asyncio.run(run())
+
+
+def _rename(name):
+    _run_sql(f"UPDATE users SET name = '{name}' WHERE id = 'analyst1'")
+
+
+def test_a_write_clears_memos_hidden_behind_nested_scopes(counted_user_reads):
+    from app.auth import super_admin
+    from src.request_memo import operation_memo, without_request_memo
+
+    async def run():
+        async with _scope():
+            with without_request_memo(), operation_memo():
+                assert super_admin._user_row("analyst1")["active"] is True
+                with without_request_memo(), operation_memo():
+                    _run_sql(_DEACTIVATE)
+                assert super_admin._user_row("analyst1")["active"] is False
+
+    try:
+        asyncio.run(run())
+    finally:
+        _reactivate()
+
+
+def test_a_rollback_sent_as_sql_drops_rows_read_through_the_write(counted_user_reads):
+    from src.chat_channels import contributions
+    from src.db_pg import bound_connection, get_engine
+    from src.repositories import users_repo
+
+    original = users_repo().get_by_id("analyst1")["name"]
+
+    async def run():
+        async with _scope():
+            with get_engine().connect() as conn:
+                raw = conn.execution_options(no_parameters=True)
+                raw.exec_driver_sql("UPDATE users SET name = 'Rolled back' WHERE id = 'analyst1'")
+                with bound_connection(conn):
+                    assert contributions._user("analyst1")["name"] == "Rolled back"
+                raw.exec_driver_sql("ROLLBACK")
+                assert contributions._user("analyst1")["name"] == original
+
+    asyncio.run(run())
+
+
+def test_a_row_cached_while_a_write_is_in_flight_is_dropped_at_commit(counted_user_reads):
+    from src.chat_channels import contributions
+    from src.db_pg import get_engine
+    from src.repositories import users_repo
+
+    original = users_repo().get_by_id("analyst1")["name"]
+
+    async def run():
+        async with _scope():
+            with get_engine().connect() as conn:
+                conn.execution_options(no_parameters=True).exec_driver_sql(
+                    "UPDATE users SET name = 'Committed later' WHERE id = 'analyst1'"
+                )
+                assert contributions._user("analyst1")["name"] == original
+                conn.commit()
+            assert contributions._user("analyst1")["name"] == "Committed later"
+
+    try:
+        asyncio.run(run())
+    finally:
+        _rename(original)

@@ -5,7 +5,7 @@ import re
 import sys
 from collections.abc import AsyncIterator, Callable, Hashable, Iterable, Iterator
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 from functools import lru_cache, wraps
 from typing import Any, Concatenate, ParamSpec, TypeVar
 
@@ -21,6 +21,7 @@ class _ReadStore(dict[Hashable, Any]):
     def __init__(self) -> None:
         super().__init__()
         self.open = True
+        self.nested: list[dict[Hashable, Any]] = []
         self.closed_tables: set[str] = set()
         self.entry_tables: dict[Hashable, frozenset[str]] = {}
 
@@ -79,15 +80,23 @@ def _tables(tables: Iterable[str] | None) -> frozenset[str] | None:
     return frozenset(tables) if tables is not None else None
 
 
+def _install(store: dict[Hashable, Any]) -> Token[dict[Hashable, Any] | None]:
+    reads = _request_reads.get()
+    if reads is not None:
+        reads.nested.append(store)
+    return _memo.set(store)
+
+
 @contextmanager
 def request_memo() -> Iterator[dict[Hashable, Any]]:
     current = _memo.get()
     if isinstance(current, _ReadStore):
         yield current
         return
-    token = _memo.set({})
+    store: dict[Hashable, Any] = {}
+    token = _install(store)
     try:
-        yield _memo.get()
+        yield store
     finally:
         _memo.reset(token)
 
@@ -106,7 +115,7 @@ def operation_memo() -> Iterator[None]:
     if isinstance(_memo.get(), (_OperationStore, _ReadStore)):
         yield
         return
-    token = _memo.set(_OperationStore())
+    token = _install(_OperationStore())
     try:
         yield
     finally:
@@ -261,6 +270,8 @@ def _request_read_store() -> _ReadStore | None:
 def _clear_nested_store(reads: _ReadStore | None) -> None:
     if reads is None:
         return
+    for store in reads.nested:
+        store.clear()
     current = _memo.get()
     if current is not None and current is not reads:
         current.clear()
@@ -292,7 +303,7 @@ _TOKEN = re.compile(r'"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*|\S')
 _IDENT = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*|"[^"]+")\Z')
 _IDENT_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$")
 _READ_FIRST = frozenset(
-    {"SELECT", "SHOW", "BEGIN", "START", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "SET", "RESET", "WITH"}
+    {"SELECT", "SHOW", "BEGIN", "START", "COMMIT", "END", "SAVEPOINT", "RELEASE", "SET", "RESET", "WITH"}
 )
 _WRITES = frozenset(
     {
@@ -521,50 +532,76 @@ def written_tables(statement: str) -> frozenset[str] | None:
     return _classify_cached(statement)
 
 
-def note_statement(statement: str) -> bool:
+_WROTE = "agnes_request_memo_wrote"
+_EVERY_TABLE = "*"
+_ENDS_TRANSACTION = re.compile(r"\s*(?:COMMIT|END)\b", re.IGNORECASE)
+
+
+def _apply(verdict: frozenset[str] | None) -> None:
     store = _request_read_store()
     if store is None:
-        return False
-    verdict = written_tables(statement)
-    if verdict == frozenset():
-        return False
+        return
     if store.open:
         store.note_write(verdict)
     _clear_nested_store(_request_reads.get())
-    return True
 
 
-def _discard_written_reads(conn: Any) -> None:
-    if not conn.info.get(_WROTE):
+def _mark(info: dict[Any, Any], verdict: frozenset[str] | None) -> None:
+    held = info.get(_WROTE)
+    if verdict is None or held == _EVERY_TABLE:
+        info[_WROTE] = _EVERY_TABLE
+    else:
+        info[_WROTE] = frozenset(held or ()) | verdict
+
+
+def _replay(info: dict[Any, Any], *, discard: bool = False) -> None:
+    held = info.get(_WROTE)
+    if held is None:
         return
-    store = _request_read_store()
-    if store is not None:
-        store.close()
-    _clear_nested_store(_request_reads.get())
-
-
-def note_rollback(conn: Any) -> None:
-    _discard_written_reads(conn)
-    conn.info.pop(_WROTE, None)
-
-
-def note_savepoint_rollback(conn: Any, name: str, context: Any) -> None:
-    _discard_written_reads(conn)
-
-
-def note_checkin(dbapi_connection: Any, connection_record: Any) -> None:
-    if connection_record is not None:
-        connection_record.info.pop(_WROTE, None)
+    _apply(None if discard or held == _EVERY_TABLE else held)
 
 
 def note_cursor_execute(
     conn: Any, cursor: Any, statement: str, parameters: Any, context: Any, executemany: bool
 ) -> None:
-    if note_statement(statement):
-        conn.info[_WROTE] = True
+    if _request_read_store() is None:
+        return
+    verdict = written_tables(statement)
+    if verdict == frozenset():
+        return
+    _apply(verdict)
+    _mark(conn.info, verdict)
 
 
-_WROTE = "agnes_request_memo_wrote"
+def note_cursor_executed(
+    conn: Any, cursor: Any, statement: str, parameters: Any, context: Any, executemany: bool
+) -> None:
+    if _request_read_store() is None:
+        return
+    verdict = written_tables(statement)
+    if verdict != frozenset():
+        _apply(verdict)
+    elif _ENDS_TRANSACTION.match(statement):
+        _replay(conn.info)
+
+
+def note_commit(conn: Any) -> None:
+    _replay(conn.info)
+
+
+def note_rollback(conn: Any) -> None:
+    _replay(conn.info, discard=True)
+    conn.info.pop(_WROTE, None)
+
+
+def note_savepoint_rollback(conn: Any, name: str, context: Any) -> None:
+    _replay(conn.info, discard=True)
+
+
+def note_checkin(dbapi_connection: Any, connection_record: Any) -> None:
+    if connection_record is not None:
+        _replay(connection_record.info)
+        connection_record.info.pop(_WROTE, None)
 
 
 def clear() -> None:
@@ -607,7 +644,7 @@ async def request_memo_scope(request: Request) -> AsyncIterator[None]:
     if isinstance(_memo.get(), _ReadStore):
         yield
         return
-    _memo.set({})
+    _install({})
     try:
         yield
     finally:
