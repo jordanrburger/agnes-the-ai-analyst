@@ -195,6 +195,33 @@ describe('useWorkflowEditor', () => {
     expect(calls).toHaveLength(2)
   })
 
+  it('undoes an added step together with the fields set for it once it has its name', async () => {
+    const { calls, hook } = mount()
+    await settle(calls[0], previewOf([]))
+    const added = {}
+    const insert: EditOp = {
+      op: 'insert',
+      slot: { list: { owner: null, part: 'do' }, after: 'draft' },
+      kind: 'call',
+      title: 'Post a message',
+    }
+    act(() => hook.result.current.apply(insert, added))
+    act(() => vi.advanceTimersByTime(PREVIEW_DELAY_MS))
+    await settle(calls[1], previewOf([{ index: 0, applied: true, name: 'post_a_message' }]))
+    act(() =>
+      hook.result.current.apply(
+        { op: 'set', step: 'post_a_message', field: 'call', value: 'slack.post_message' },
+        added,
+      ),
+    )
+    expect(hook.result.current.ops).toHaveLength(2)
+    expect([...hook.result.current.ownInserts]).toEqual(['post_a_message'])
+    expect(hook.result.current.laterOps).toEqual([])
+    act(() => hook.result.current.undo())
+    expect(hook.result.current.ops).toEqual([])
+    expect(hook.result.current.canUndo).toBe(false)
+  })
+
   it('replays the changes on a newer head and names what no longer applies', async () => {
     const { calls, hook } = mount()
     await settle(calls[0], previewOf([]))

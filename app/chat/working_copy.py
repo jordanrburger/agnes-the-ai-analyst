@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 from src.workflows.dsl import NAME_PATTERN
+from src.workflows.edits import INSERTABLE_KINDS
 
 BLOCK_LEAD = "From the workflow's diagram editor"
 YAML_MAX_BYTES = 256 * 1024
@@ -13,6 +14,7 @@ ARTIFACT_ID_MAX = 64
 FIELDS = frozenset({"artifact_id", "base_version", "yaml"})
 OPTIONAL_FIELDS = frozenset({"selected_step", "page"})
 STEP_NAME = re.compile(NAME_PATTERN)
+INSERT_KINDS = ", ".join(INSERTABLE_KINDS[:-1]) + " or " + INSERTABLE_KINDS[-1]
 PAGE_TABS = frozenset({"diagram", "readiness", "runs", "approvals", "definition", "settings"})
 PAGE_FIELDS = frozenset({"tab", "run_id", "version", "summary"})
 RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
@@ -107,8 +109,14 @@ def _instruction(copy: dict[str, Any]) -> str:
         "workflow_validate: the working copy below is the workflow. The operations are set {step, field, value} "
         "(field a dotted path such as title, input.channel or budget.usd; step null for the workflow itself; a step "
         "is renamed by setting its title), set_binding {name, value}, remove_binding {name}, insert {slot, kind, "
-        "title}, move {step, slot}, delete {step}, add_case, remove_case, add_branch and remove_branch; read "
-        "tool_docs for workflow_edit_preview only for the shape of a slot or a case. Read the preview's errors and "
+        "title, name}, move {step, slot}, delete {step}, add_case, remove_case, add_branch and remove_branch. An "
+        f"insert's kind is the step's kind, one of {INSERT_KINDS}, never an action's name: an action such as "
+        "agnes.query is kind call, and the next operation sets its field call to the action's name. Give each new "
+        "step a name (a lower-case letter, then lower-case letters, digits or _, at most 32 characters) and use that "
+        "name, never the title, wherever an operation names the step. A slot is "
+        '{"list": {"owner": <step name, or null for the workflow\'s own list>, "part": "do", "case:<N>" or '
+        '"default"}, "after": <step name, or null to put it first>}; read tool_docs for workflow_edit_preview only '
+        "for the shape of a case. Read the preview's errors and "
         "the operations it could not apply; to fix them, call it again with the whole corrected list. Write no "
         "text before or between your tool calls: the person sees only your last message. Then stop and say in a "
         "sentence or two what you proposed: the page applies your operations and the person saves. "
