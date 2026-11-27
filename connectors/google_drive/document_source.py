@@ -16,6 +16,7 @@ import httpx
 
 from src.corpus_allowlist import MAX_UPLOAD_BYTES, TIER1_EXTENSIONS
 from src.ingest.document_preparation import DocumentPreparer, prepare_document
+from src.ingest.markdown_sections import SECTION_VERSION
 from src.ingest.source_sync import IncomingDocument, SourceChange, UnindexableDocument
 
 _API = "https://www.googleapis.com/drive/v3"
@@ -96,7 +97,7 @@ class InventoryFile:
         return "/".join((*folder_names, f"{_path_component(self.file.name) or self.file.id} [{self.file.id}]"))
 
     def fingerprint(self, profile: str) -> str:
-        payload = json.dumps([self.file.version, self.path, profile], ensure_ascii=False)
+        payload = json.dumps([self.file.version, self.path, profile, SECTION_VERSION], ensure_ascii=False)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 

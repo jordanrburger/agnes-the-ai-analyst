@@ -16,6 +16,7 @@ import httpx
 
 from src.corpus_allowlist import MAX_UPLOAD_BYTES, TIER1_EXTENSIONS
 from src.ingest.document_preparation import DocumentPreparer, prepare_document
+from src.ingest.markdown_sections import SECTION_VERSION
 from src.net.ssrf_safe_client import SSRFGuardTransport, SSRFRejected
 from src.ingest.source_sync import IncomingDocument, SourceChange, UnindexableDocument
 
@@ -136,7 +137,16 @@ class _Item:
 
     def fingerprint(self, profile: str) -> str:
         return _hash(
-            (self.path, self.title, self.version, self.modified_at.isoformat(), self.mime, profile, _RENDER_VERSION)
+            (
+                self.path,
+                self.title,
+                self.version,
+                self.modified_at.isoformat(),
+                self.mime,
+                profile,
+                _RENDER_VERSION,
+                SECTION_VERSION,
+            )
         )
 
 
