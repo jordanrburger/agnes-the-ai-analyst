@@ -51461,10 +51461,16 @@
             "title": "Description"
           },
           "is_folder": {
-            "default": false,
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "description": "Keep this collection as a folder regardless of its file count.",
-            "title": "Is Folder",
-            "type": "boolean"
+            "title": "Is Folder"
           },
           "name": {
             "maxLength": 255,
@@ -109188,9 +109194,15 @@
             "type": "string"
           },
           "target_is_folder": {
-            "default": false,
-            "title": "Target Is Folder",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Is Folder"
           }
         },
         "required": [

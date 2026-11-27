@@ -36050,7 +36050,7 @@ export interface components {
         };
         CreateCollectionRequest: {
             description?: string | null;
-            is_folder: boolean;
+            is_folder?: boolean | null;
             name: string;
             slug?: string | null;
         };
@@ -44544,7 +44544,7 @@ export interface components {
         };
         MoveFileBody: {
             target_collection_id: string;
-            target_is_folder: boolean;
+            target_is_folder?: boolean | null;
         };
         MoveRequest: {
             parent_id: string;

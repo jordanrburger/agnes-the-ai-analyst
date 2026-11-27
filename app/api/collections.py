@@ -121,7 +121,7 @@ def _clamp_file_list_offset(offset: int) -> int:
 
 
 class CreateCollectionRequest(BaseModel):
-    is_folder: bool = Field(False, description="Keep this collection as a folder regardless of its file count.")
+    is_folder: bool | None = Field(None, description="Keep this collection as a folder regardless of its file count.")
     name: str = Field(..., min_length=1, max_length=255)
     slug: str | None = Field(None, max_length=100)
     description: str | None = Field(None, max_length=2000)
@@ -2387,7 +2387,7 @@ def list_files(
 
 class MoveFileBody(BaseModel):
     target_collection_id: str = Field(min_length=1)
-    target_is_folder: bool = False
+    target_is_folder: bool | None = None
 
 
 def _undo_content_move(file_id: str, source_corpus_id: str, attempted_corpus_id: str, table_ids: list[str]) -> None:
@@ -2518,7 +2518,9 @@ def move_file(
         raise HTTPException(status_code=404, detail="file_not_found")
     _require_sp_readable_file(file_id, user)
     with _corpus_file_write_lock:
-        return _move_file_serialized(collection_id, file_id, target_id, user, target_is_folder=payload.target_is_folder)
+        return _move_file_serialized(
+            collection_id, file_id, target_id, user, target_is_folder=payload.target_is_folder is True
+        )
 
 
 def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user, *, target_is_folder: bool) -> dict:
