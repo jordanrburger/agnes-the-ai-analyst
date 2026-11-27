@@ -810,6 +810,28 @@ def test_workspace_prompt_teaches_folder_scoping_before_searching():
     assert "capped_no_match" in template
 
 
+def test_every_document_guidance_carrier_teaches_the_research_flow():
+    from pathlib import Path
+
+    carriers = {
+        "rails": agent_profile.DOCUMENT_SEARCH_RAILS,
+        "template": Path("config/claude_md_template.txt").read_text(encoding="utf-8"),
+        "workspace": Path("app/initial_workspace_default/CLAUDE.md").read_text(encoding="utf-8"),
+    }
+    for name, text in carriers.items():
+        for phrase in (
+            "### Research flow for a question that documents answer",
+            "`graph_type_map`",
+            "`glossary_search`",
+            "`ontology_terms`",
+            "also picks passages by meaning",
+            "`indexing`",
+            "`read.arguments`",
+            "never call a statement\n   unsupported and then quote it as support",
+        ):
+            assert phrase in text, (name, phrase)
+
+
 # ---------------------------------------------------------------------------
 # The picker is a THIRD copy of the allowlist, and it is the one a user meets
 # first. Devin Review on #2505: the endpoint began accepting .pptx/.rtf while

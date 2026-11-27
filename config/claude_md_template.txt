@@ -439,6 +439,33 @@ For a question connecting a document to another named collection, take
 distinctive terms from the text you read and search the target with
 `collections_search(collection_id=…, query=…)`. Cite the evidence for each link.
 
+### Research flow for a question that documents answer
+
+1. Map first. `graph_type_map` lists the entity types of this instance's
+   ontology and `glossary_search` defines its terms. Use those names, and the
+   synonyms they give, in your queries. The search adds the ontology's
+   synonyms itself; `ontology_terms` in the response says which.
+2. Narrow to one collection. Choose it with `collections_list` or
+   `collection_get` and pass its `collection_id` to `collections_search`. A
+   search inside one collection mirrored from a connected document source
+   also picks passages by meaning and, where the instance has a re-ranker,
+   re-orders the best ones. A search over every collection picks candidates
+   by words only, so a query in another language than the documents can
+   find nothing.
+3. Query short: 2 to 4 distinctive words. When the first result is thin,
+   search again in the language of the documents and with the synonyms from
+   step 1. While the response carries `indexing`, the collection is still
+   being indexed and an empty or weak result is not proof that the answer is
+   missing.
+4. Read where it counts. For one claim, open the hit with its
+   `read.arguments`, then check the same `section_path` and the neighbouring
+   passages for conditions and exceptions. Read the whole document only when
+   the question is about the whole document.
+5. Answer with evidence. Give each claim its source and heading. Write the
+   verdict after you have read what you quote: never call a statement
+   unsupported and then quote it as support. Say which collections and
+   documents you did not check.
+
 **Not every document sits in a client's folder.** Policies, templates, price
 lists, shared decks and one-off files often live outside any per-client
 folder, or in a different collection from the client folders, and
