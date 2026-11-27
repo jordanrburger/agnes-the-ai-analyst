@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from src.artifacts import certified_entries, error_text, fetch_live, provenance, result_records
+from src.artifacts import certified_entries, error_text, fetch_live, provenance, result_records, run_dispatch
 from src.artifacts.errors import ArtifactError
 from src.artifacts.fetch_live import (
     BUDGET_EXHAUSTED,
@@ -347,12 +347,13 @@ def refresh(run: Run) -> dict[str, dict]:
     shown = {q.name: served(live, artifact, q, viewer, have[q.name]) for q in queries if q.name in have}
     due = [q for q in queries if due_at(live, artifact, have.get(q.name), shown.get(q.name), now) <= now]
     workers = min(len(due), live.viewer_query_workers())
-    if workers <= 1:
-        ran = [_refresh_one(run, query) for query in due]
-    else:
-        contexts = [contextvars.copy_context() for _ in due]
-        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="artifact-certified-input") as pool:
-            ran = list(pool.map(lambda ctx, query: ctx.run(_refresh_one, run, query), contexts, due))
+    with run_dispatch.shared_dispatch():
+        if workers <= 1:
+            ran = [_refresh_one(run, query) for query in due]
+        else:
+            contexts = [contextvars.copy_context() for _ in due]
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="artifact-certified-input") as pool:
+                ran = list(pool.map(lambda ctx, query: ctx.run(_refresh_one, run, query), contexts, due))
     return {**have, **{query.name: entry for query, entry in zip(due, ran, strict=True)}}
 
 
