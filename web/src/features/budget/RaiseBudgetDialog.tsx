@@ -11,6 +11,7 @@ import { autonomyKey } from '../agent-builder/useAutonomy'
 import { workflowsApi } from '../workflows/api'
 import { workflowError } from '../workflows/errors'
 import { ALL_OF, LIST_KEY } from '../workflows/keys'
+import { disclosuresOf } from '../workflows/useControls'
 import {
   QUICK_PICKS,
   agentScopeNotes,
@@ -151,10 +152,19 @@ export function RaiseBudgetDialog({
       )
       if (!step.activates) return { version: saved.version_number, activated: false, refused: null }
       try {
+        const readiness = await workflows.readiness(step.workflowId, false, saved.version_number)
+        const reusable = new Set(readiness.reusable_acknowledgements ?? [])
+        const required = disclosuresOf(readiness).map((item) => item.id)
+        if (!required.every((id) => reusable.has(id)))
+          return {
+            version: saved.version_number,
+            activated: false,
+            refused: 'It needs new acknowledgements.',
+          }
         await workflows.activate(
           step.workflowId,
           saved.version_number,
-          [],
+          required,
           '',
           step.activeActivationId,
         )
