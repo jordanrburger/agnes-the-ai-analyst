@@ -90,3 +90,50 @@ def test_a_conversation_stops_taking_messages_from_agents_over_the_hourly_limit(
         service.check_rate(session.id)
     assert refused.value.code == "agent_message_limit"
     assert chat_message_repo().count_agent_messages_since(session.id, datetime.now(UTC) + timedelta(minutes=1)) == 0
+
+
+def test_a_reply_needs_an_exact_name(world):
+    sessions, sender = world["sessions"], world["sender"]
+    receiving = sessions.create_session(
+        user_email="jana@test.com", surface=Surface.API, agent_id="a-cal", delegation_depth=1, delegated_from=sender.id
+    )
+    assert service.resolve(receiving, "jana", "jana@test.com", "pipeline-watch").kind == "reply"
+    assert service.resolve(receiving, "jana", "jana@test.com", "Watch").kind == "own"
+
+
+def test_a_colleagues_agent_is_found_by_its_id_and_the_consult_rules_follow_the_whole_chain(world):
+    from src.repositories import agents_repo
+    from src.sharing_rules import service as sharing
+
+    sessions, sender = world["sessions"], world["sender"]
+    sharing.set_policy(
+        owner_user_id="tomas", actor_user_id="tomas", agent_ref="tomas-assistant", accept_from="everyone"
+    )
+    agents_repo().create(id="a-tomas-2", owner_user_id="tomas", name="Second", slug="second", status="ready")
+    assert service.resolve(sender, "jana", "jana@test.com", "a-tomas-2").agent["id"] == "a-tomas-2"
+
+    first = sessions.create_session(
+        user_email="tomas@test.com",
+        surface=Surface.API,
+        agent_id="a-tomas",
+        delegation_depth=1,
+        delegated_from=sender.id,
+    )
+    second = sessions.create_session(
+        user_email="tomas@test.com",
+        surface=Surface.API,
+        agent_id="a-tomas-2",
+        delegation_depth=2,
+        delegated_from=first.id,
+    )
+    assert service.opened_by_other_person(second) is True
+    assert service.opened_by_other_person(sender) is False
+
+
+def test_the_roster_marks_shared_agents(world, monkeypatch):
+    from app.chat.agent_profile import agent_message_rails
+    from src import agent_runnable
+
+    monkeypatch.setattr(agent_runnable, "granted_agent_ids", lambda uid: {"a-tomas"} if uid == "jana" else set())
+    rails = agent_message_rails("jana@test.com", "a-watch", world["sender"])
+    assert "- Tomas Assistant (shared with your person)" in rails
