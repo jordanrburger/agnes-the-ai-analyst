@@ -493,14 +493,14 @@ class TestCatalogProfile:
         assert "national_id" not in r.text
         assert "alice@example.com" not in r.text
 
-    def test_admin_still_sees_the_stats(self, sweep):
+    def test_admin_gets_no_stats(self, sweep):
         _seed_profile("invoices", [{"name": "national_id", "type": "VARCHAR", "sample_values": ["N-1"]}])
         c = sweep["client"]
         r = c.get("/api/catalog/profile/invoices", headers=_auth(sweep["admin_token"]))
         assert r.status_code == 200, r.text
         body = r.json()
-        assert body.get("policy_restricted") is not True
-        assert body["columns"][0]["sample_values"] == ["N-1"]
+        assert body.get("policy_restricted") is True
+        assert "columns" not in body
 
     def test_refresh_response_has_no_stats_for_non_admin_but_store_stays_unfiltered(self, sweep):
         from app.utils import resolve_local_parquet
@@ -516,7 +516,7 @@ class TestCatalogProfile:
 
         admin_r = c.get("/api/catalog/profile/invoices", headers=_auth(sweep["admin_token"]))
         assert admin_r.status_code == 200, admin_r.text
-        assert admin_r.json().get("policy_restricted") is not True
+        assert admin_r.json().get("policy_restricted") is True
 
 
 # ---------------------------------------------------------------------------

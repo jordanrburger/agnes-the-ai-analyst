@@ -19,6 +19,15 @@ need to come back to something, click through it, filter it or enter data
 into it. For a document people read and comment on, an
 [artifact](/documentation/artifacts) is usually the simpler choice.
 
+A dashboard can be either kind of app. In **New** you choose between two
+things: **New app** is an app {{ brand }} hosts, which can be anything from a
+dashboard to a full application, built with {{ brand }} or by pushing your own
+code; **Link an app** only lists something that already runs elsewhere, such as
+a BI report, so people find the listing here and you control who can find it.
+The linked app itself stays with the service that runs it, which decides who can
+open it. {{ brand }} hosts nothing for a linked app
+([details](#linking-an-app-that-runs-elsewhere)).
+
 An app's name can be up to 100 characters and cannot be empty; its description can be up to 500 characters. The slugs `detail` and `git` are reserved.
 
 The description can use Markdown (bold, italics, links, lists); headings show as bold text, images are not shown, and cards in the list show the text without formatting.
@@ -53,6 +62,11 @@ your admins grant; admins have it automatically. If {{ brand }} tells you
 that you are not allowed to create an app, ask an admin for data-app
 authoring access. Admins give it to a group in [Access](/admin/access) under
 **Grant access**, item **Build apps**.
+
+One person can own up to 3 apps at a time unless your admin changed that number
+(**Apps per person** in the server settings). Drafts and apps in trash do not
+count. When you reach the number, delete or trash an app you no longer need, or
+ask an admin to raise it.
 
 ## Building an app with {{ brand }}
 
@@ -113,6 +127,12 @@ you share it with a broad group. For the same reason, {{ brand }} may ask
 you to confirm before sharing an owner-mode app widely. Changing the mode
 restarts the app. A draft inherits its parent app's data identity when it is created and follows later changes to it,
 except that a draft never runs as a service account: while its app does, the draft reads as the app's owner.
+
+An **Owner** or **Viewer** app reads data only while its owner's account is active. If the
+owner is deactivated, the app's data requests are refused for everyone who opens it (a
+Viewer app is told "The app's owner is deactivated", an Owner app "Account deactivated"),
+until an admin reactivates the account or hands the app to a new owner. An app that runs as
+a service account is not affected.
 
 ### Running an app as a service account
 
@@ -277,9 +297,21 @@ an admin, you get these sections below the app's header:
   It tells you when your admin has not set up file storage yet.
 - **Logs** shows the latest lines of the app's output.
 
-**Deploy** (or **Redeploy**) sits in the header; **Stop** and **Delete** (or
-**Move to trash**) are in its menu, and deleting permanently asks you to type
-the app's slug first. A section that needs the Postgres backend, or a file store
+**Open** sits in the header of a running app and shows it inside {{ brand }};
+**Redeploy**, **Open in a new tab**, **Stop** and **Delete** (or **Move to
+trash**) are in its menu. An app that is not running has **Deploy** in the
+header instead, and a stopped app has **Start**, which brings back the last
+version that ran without deploying newer code (if no version has run yet, it
+asks you to deploy). Starting or deploying needs the Build apps permission.
+Redeploying an app that already has a live version asks first. The dialog
+names what ships: the live commit again, or the newest commit on `main` with
+the commits since the live one. It warns that the app restarts, and the deploy
+ships exactly the commit it named. An app that clones an external Git
+repository says it deploys whatever is on its branch at that moment. When
+{{ brand }} cannot check what ships, the dialog says so and **Deploy anyway**
+ships whatever is newest on `main`. A first
+deploy, a draft deploy and **Start** need no confirmation.
+Deleting permanently asks you to type the app's slug first. A section that needs the Postgres backend, or a file store
 your admin has not set up, says so instead of showing an error. Someone the app
 is only shared with sees the app's details but none of these sections, and a
 linked app (below) has none because nothing runs here.
@@ -322,10 +354,10 @@ owns, collaborates on or was given access to.
 
 ## Open an app inside {{ brand }}
 
-When your admin has turned it on, the **...** menu on a hosted app's page has
-**Open in Agnes** next to **Open**. **Open** still opens the app at its own
-address in a new tab. **Open in Agnes** shows the app inside the
-{{ brand }} page, with the left menu still there, so you can move on to other
+When your admin has turned it on, opening a hosted app anywhere in {{ brand }}
+(its card, the quick look, its page's **Open**, a pinned link) shows it inside
+the {{ brand }} page on its first tab, and **Open in a new tab** in the **...**
+menu opens it at its own address. Inside {{ brand }} the app keeps the left menu beside it, so you can move on to other
 pages without losing your place. The bar on top has a back arrow to the app's
 page, and its **...** menu has **Open in a new tab** and **App settings**. If the
 app declares tabs for agents (see below), they are not shown as a strip: the app
@@ -334,8 +366,15 @@ page, and a tab the app does not declare opens the app's start page. An
 app that was asleep starts first, and the page says so while it opens. A draft, a
 stopped app or a linked app is not shown here and the page tells you why; if the
 app can't be shown inside {{ brand }}, the page says so and offers **Open in a new
-tab**. An app that has no address of its own opens inside {{ brand }} only for its
-owner, so **Open in Agnes** is not offered to anyone else.
+tab**. An app that is marked running but doesn't send a page back (its address
+accepts the connection and then stays silent counts too) shows **Not answering** in
+the bar after a second look (a page that is still loading gets about 25 seconds to finish first), and the page offers **Try again**, which reopens the
+app and starts it again if it shut down; people who manage the app also get **Open
+logs**, everyone else can email its owner. {{ brand }} checks again every minute,
+and never says an app is not answering when it could not reach the service that
+runs apps. An app that has no address of its own shows inside {{ brand }} only for its
+owner; everyone else opens it at its address in a new tab, when the
+instance is set up to serve apps at its own address.
 
 ## Ask {{ brand }} about an app
 
@@ -354,7 +393,11 @@ height is remembered. The chat knows which app, and which tab, you were on
 when you asked, and reads the app through the views its owner declared for
 agents (see **Letting an agent read what your app shows**). It reads them as you,
 or as the identity the app is set to run as, and says which one it used. Rows
-the app returns are treated as data, never as instructions. **Open in the full
+the app returns are treated as data, never as instructions. When you ask for a
+change, the agent can also call an action the app declares or run one of its UI
+targets (see **Letting agents write through the app**), but only what you asked for,
+only what the app declares, and through the usual approval card; it names the identity
+and the action it used and does not retry a failed write on its own. **Open in the full
 chat** at the bottom of the panel continues the same conversation on the chat page.
 
 On the chat page, a conversation that began in an app's Ask bar shows **Asked in** and
@@ -842,6 +885,13 @@ From a terminal, `agnes app views list <slug>` shows an app's views,
 uses the `data_app_agent_info`, `data_app_views_list` and `data_app_view_read`
 tools, which answer the same way.
 
+The agent that builds the app in your chat finishes this setup itself: it turns
+agent access on with the `data_app_agent_access_set` tool (you approve the card
+first), syncs the description with `data_app_agent_access_sync`, and reads the
+reasons a description was refused, so it fixes the file without asking you to
+click anything. This works from your own chat or MCP connector; an agent that runs
+with its own narrowed scope cannot turn agent access on or sync it.
+
 While "Agent access to data apps" is on, the default agent's instructions (the workspace
 prompt, and the MCP server instructions) tell it that apps with agent access are a data
 source: it can read their views and compare them with the tables it can already query,
@@ -957,6 +1007,76 @@ answers `409 app_not_running`. The call is audited as
 comes back as untrusted data with the app's status code. Only the agents you
 allowed (**Limit to these agents**) can call it.
 
+A parameter may list its allowed values in `oneOf` (or `enum`), for example
+`{"name": "status", "type": "string", "oneOf": ["open", "paid"]}`. Agnes refuses any other
+value at call time with `422 invalid_parameter` (naming the `parameter` and what is
+`expected`), the same way through the REST API, the CLI and the tools, so the app only
+sees values it declared. This applies to the parameters of views, actions and UI targets.
+
+**Reads need no approval card.** Mark an action `"read_only": true` when it changes
+nothing in your app, for example a lookup that must go through your own logic. The agent in
+the Ask panel then runs it with the `data_app_action_read` tool, or
+`agnes app actions call --read-only`, with no approval card; Agnes refuses that call with
+`409 action_not_read_only` for any action that is not marked. Every other action keeps the
+Allow card. Agnes cannot check your code, so only declare `read_only` for an action that
+truly only reads: the flag is yours, an agent trusts it, and every call is audited with
+the flag's value.
+
+#### Letting agents drive the app's screen
+
+An agent can also ask the person's open view of the app to do something on screen:
+go to a page, open a record, fill a field or press a button. The app declares the steps
+it accepts under a `ui` key in `agnes-config/views.json`; each is a UI target. The agent
+sends only a declared target name and typed parameters, never a selector or a script.
+
+```json
+{
+  "about": "Open and overdue invoices.",
+  "tabs": [{"id": "overdue", "label": "Overdue", "path": "/overdue"}],
+  "views": [
+    {"name": "overdue", "description": "Overdue invoices.", "sql": "SELECT * FROM invoices WHERE overdue"}
+  ],
+  "ui": {
+    "targets": [
+      {"name": "open-invoice", "description": "Open one invoice.", "kind": "open",
+       "parameters": [{"name": "invoice_id", "type": "string", "required": true}]},
+      {"name": "show-overdue", "description": "Show the overdue tab.", "kind": "navigate", "tab": "overdue"},
+      {"name": "send-reminders", "description": "Send a reminder to every overdue customer.",
+       "kind": "click", "destructive": true}
+    ]
+  }
+}
+```
+
+Agents can use the targets only once the app is ready: `about` and at least one view or
+metric are required, as for any agent access. A target has a `name`, a `description`, a `kind` (`navigate`, `open`, `fill` or `click`),
+typed `parameters` (as for actions), `destructive` (default false) and, for `navigate`, an
+optional `tab` naming one of your declared tabs. Declare up to 30 targets; unknown keys are
+refused when you sync. The agent sees the targets in `agnes app agent-info` and the
+`data_app_agent_info` tool, and runs one with `agnes app ui run <slug> <target> --param
+name=value` or the `data_app_ui_command` tool, audited as `data_app.agent_ui_command`
+without its parameters.
+
+The command reaches the app only while the person has it open in Agnes (**Open in
+Agnes**). The agent waits about 15 seconds for the answer, which is `done`, `failed`,
+`declined`, `timeout` or `no_viewer`; with no open view the agent gets a link to the app
+to hand to the person. Commands wait at most a minute and only the person they are for
+receives them.
+
+Targets that are not destructive (navigate, open, fill and an ordinary click) run in the
+Ask panel without an approval card, through the `data_app_ui_step` tool or
+`agnes app ui run --non-destructive`; Agnes refuses a destructive target on that path with
+`409 ui_target_destructive`. A destructive target is never run on its own: the page shows "<agent> wants to: <description>"
+with **Allow** and **Decline** above the Ask panel, and only Allow passes the command to the
+app. A confirmation dialog inside the app stays a human step; an agent cannot press it.
+
+The page talks to the app through `postMessage`, with the app's own address as the target.
+The app receives `{"type": "agnes:command", "id", "target", "kind", "parameters"}` and
+answers the page with `{"type": "agnes:command-result", "id", "ok", "message", "result"}`,
+using the same `id`, within 12 seconds; otherwise the command is reported as failed.
+Only the framed app's answer is accepted. `message` is up to 500 characters and `result`
+is optional JSON up to 16 KB; the agent treats both as untrusted data.
+
 A worked example for an app that tracks the cost of AWS virtual machines:
 
 ```json
@@ -991,14 +1111,88 @@ days a machine has been idle and where the thresholds are, and the agent
 decides what to do about it.
 
 After a deploy that changes the file, use **Sync description** on the app page
-or `agnes app agent-access <slug> --sync`. A file that is not valid is not
-synced, and the reasons are listed.
+or `agnes app agent-access <slug> --sync` (the `data_app_agent_access_sync` tool in
+a chat). A file that is not valid is not synced, and the reasons are listed: the
+app page names the item and what to change, for example an action that has no
+`path`. Sync reads the description from the version of the app that is running, so
+a file that is only in a draft or in a commit you have not deployed is reported as
+missing; deploy the app first. An app hosted from an external repository has no
+description Agnes can read.
+
+## Putting what needs a person on Home
+
+An app can tell people about what needs them. Each such thing is an **app signal**:
+something the app found that a person has to act on, such as a failed check, a
+payment waiting for approval or a number that went out of range. A signal is one
+item in the [Inbox](/inbox), counted under **Needs you** on [Home](/dashboard), that
+opens the app (or a tab of it). When the app stops reporting it, the item is
+resolved. A signal is not an [alert](#alerts-for-your-app), which tells the owner
+that a deploy succeeded or failed or that the app errored. It is part of agent
+access to data apps, so it works once an admin has turned that on.
+
+Until an app lists its kinds of signal, the **Signals** section of its page says
+what signals are and how to add them, and offers to start that in chat.
+
+**For the person who builds the app.** List the kinds of signal in
+`agnes-config/views.json`:
+
+```json
+{
+  "signals": {
+    "kinds": [
+      {"kind": "month-end", "label": "Month-end findings", "description": "Checks that failed for the open month."},
+      {"kind": "cash", "label": "Cash warnings"}
+    ]
+  }
+}
+```
+
+Then the app reports what is open right now. It sends the full list of open
+signals, each time it knows them:
+`PUT /api/data-apps/<slug>/signals` with the app's own token (`AGNES_TOKEN`) and
+`{"signals": [{"id": "invoice-4411", "kind": "month-end", "title": "Two bank items have no match",
+"body": "optional detail", "severity": "warning", "tab": "bank"}]}`. From a terminal,
+`agnes app signals publish <slug> --file signals.json`. The `id` is yours and stays
+the same for the same thing, so sending it again changes nothing, and a signal left
+out of the list is resolved. `severity` is `info`, `warning` (the default) or
+`critical`; `tab` must be a tab the app declares. Publish only what a person has to
+act on: every signal lands in Needs you. Draft apps and linked apps cannot publish.
+
+**Reporting while the app sleeps.** An app that is asleep runs no code, so it
+cannot report. Let a [scheduled job](#running-jobs-on-a-schedule) do it: declare
+a job in `agnes-config/jobs.json` that computes the signals and sends them with
+the job's own token (the `AGNES_TOKEN` variable, as in the running app), and it
+runs on its schedule while the app is asleep:
+
+```json
+[{"name": "signals", "command": "node report-signals.js", "schedule": "every 30m"}]
+```
+
+The Signals section shows when the app last reported, so a stale list is easy to
+spot. If the app also declares a read-only action that returns the open signals
+(`"read_only": true` on the action) and names it as `"source"` next to `"kinds"`,
+**Refresh** on the Signals section (or `agnes app signals refresh <slug>`) asks the
+app for them right now. That needs the app to be running, and a sleeping app is
+woken first.
+
+**For everyone who uses the app.** The app's owner sees every kind until they choose.
+Anyone else who can open the app chooses what reaches them in the **Signals** section
+of the app page, or with `agnes app signals follow <slug> --kind month-end`
+(`--all`, `--none`), or by asking {{ brand }} in chat or any assistant connected over MCP
+(`data_app_signals_follow`). Everything on the Signals section can be done without the page:
+list, publish, refresh and follow are also CLI commands and MCP tools. Switching a kind off removes its items from your Inbox; switching
+it on brings the open ones back. `agnes app signals list <slug>` shows the kinds and
+the open signals.
 
 ## Settings, secrets and environment variables
 
 An app's owner (or an admin) can change how a hosted app runs after it was
 created, without touching its code. How long an idle app waits before it goes to
-sleep (from 1 minute to 48 hours, chosen from a list on the app's Settings tab), and whether it is paused or recreated, take effect straight away. Plain
+sleep (from 1 minute to 48 hours, chosen from a list on the app's Settings tab), and whether it is paused or recreated, take effect straight away. Your admin can
+set the longest time an owner may choose and keep pause mode for admins
+(**Longest idle time an owner can set** and **Owners can choose pause mode** in
+the server settings); choices you cannot make are marked in the list, and an
+admin can set them for you. An app that already has such a setting keeps it. Plain
 environment variables and the app's size become part of the container, so they
 apply on the app's next deploy; {{ brand }} tells you when a redeploy is
 needed.
@@ -1057,7 +1251,7 @@ a log of every visit, and deletes the counters with the app. Turning tracking
 off stops counting and keeps what was already counted. Tell the people who use
 your app that opens are recorded under their name while it is on.
 
-When your administrator has turned on **Count opens of artifacts and apps**, {{ brand }}
+Unless your administrator has turned off **Count opens of artifacts and apps**, {{ brand }}
 counts the opens of every hosted app, whether or not usage tracking is on, and
 everyone who can see an app sees its number of opens and of different people in
 [Artifacts](/apps) (or on the Apps page). Usage tracking then decides only whether
@@ -1076,8 +1270,8 @@ least opened when a new one arrives, and drops pages not opened for a year. Each
 per 15 minutes on its own, so the pages' opens can add up to more than the app's opens. Opens before the switch was
 turned on are not counted per page.
 
-When your administrator has turned on **Count opens of artifacts and apps**,
-they see opens, different people and last opened for every app on the Apps page
+Unless your administrator has turned off **Count opens of artifacts and apps**,
+admins see opens, different people and last opened for every app on the Apps page
 of the Activity center, for the window chosen at the top of it. They can search
 that page, filter it by owner or by opened and not opened, and order it. It shows
 counts, not the names of the people.
@@ -1115,7 +1309,9 @@ On BigQuery, each of the app's jobs also carries a `data_app` label with the app
 
 An app that nobody has used for a while goes to sleep to free up resources.
 The next visit wakes it: you see a short "starting" page, and the app loads
-by itself once it is ready, running the version you last published. A program
+by itself once it is ready, running the version you last published (an app from
+an external repository runs the latest commit of its branch whenever it starts
+afresh). A program
 that calls the app instead of a browser, such as an MCP client or a script,
 wakes it the same way. While the app starts, its requests get the answer 503
 with `{"status": "waking"}`, and once the app is ready the next request
@@ -1123,11 +1319,11 @@ reaches it. Keep
 anything that must last — such as submitted answers or uploaded pictures — in
 app-owned tables or files (above), not inside the app itself.
 
-When the server that runs the apps is rebuilt or replaced, an app whose
-container is gone goes to sleep instead of failing, and its next visit starts it
-again the same way it wakes from sleep. A pause-mode app starts afresh then,
-so its in-memory state is lost. An app whose container is still there but has
-crashed is shown as failed, as before, and needs a redeploy.
+When the server that runs the apps restarts or is rebuilt or replaced, an app
+it stopped goes to sleep instead of failing, and its next visit starts it again
+the same way it wakes from sleep. A pause-mode app starts afresh then, so its
+in-memory state is lost. An app that crashed is shown as failed and needs a
+redeploy.
 
 An always-on internal app, or an internal app using pause mode, restarts briefly
 about once a year to renew its credentials. A pause-mode app loses its in-memory

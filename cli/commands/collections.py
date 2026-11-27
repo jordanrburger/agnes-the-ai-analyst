@@ -86,13 +86,7 @@ def create_collection(
     if as_json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
-    line = f"Created: id={body['id']}  slug={body.get('slug', '')}  name={body['name']}"
-    # Older servers don't return `visibility`; say where the upload landed
-    # only when the server said so (it may be "workspace" under
-    # library.auto_share_admin_uploads).
-    if body.get("visibility"):
-        line += f"  visibility={body['visibility']}"
-    typer.echo(line)
+    typer.echo(f"Created: id={body['id']}  slug={body.get('slug', '')}  name={body['name']}")
 
 
 # ---------------------------------------------------------------------------
@@ -694,13 +688,17 @@ def remove_collection(
     collection_id: str = typer.Argument(..., help="Collection ID to delete"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Soft-delete a collection.
+    """Delete a collection and purge its documents.
+
+    The collection leaves the Library at once. Its text, chunks, stored files
+    and the graph claims taken from them are deleted in the background and
+    cannot be restored.
 
     Allowed for the owner, or an admin on a full-surface credential (browser
     session, regular personal access token or --as-admin workspace).
     """
     if not yes:
-        confirmed = typer.confirm(f"Delete collection {collection_id}?")
+        confirmed = typer.confirm(f"Delete collection {collection_id} and permanently remove its documents?")
         if not confirmed:
             raise typer.Abort()
     try:
@@ -708,7 +706,7 @@ def remove_collection(
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1)
-    typer.echo(f"Deleted: {collection_id}")
+    typer.echo(f"Deleted: {collection_id} (its documents are being purged in the background)")
 
 
 # ---------------------------------------------------------------------------

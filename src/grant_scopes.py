@@ -74,6 +74,7 @@ SCOPE_WITHHELD_TYPES: frozenset[str] = frozenset(
         "memory_item",
         "memory_domain_curation",
         "decision_domain",
+        "data_package_access_decision",
     }
 )
 

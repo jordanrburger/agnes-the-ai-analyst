@@ -927,6 +927,16 @@ class ChatSessionPgRepository:
             ).all()
         return {row[0] for row in rows}
 
+    def private_ids(self, chat_ids: list[str]) -> set[str]:
+        if not chat_ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id FROM chat_sessions WHERE id = ANY(:ids) AND private_since IS NOT NULL"),
+                {"ids": list(chat_ids)},
+            ).all()
+        return {row[0] for row in rows}
+
     def may_claim_private(
         self,
         chat_id: str,

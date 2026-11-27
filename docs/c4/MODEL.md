@@ -75,6 +75,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - ← `mcpClients` MCP client — Calls Agnes's MCP server
   - ← `workstation` Analyst workstation — Pulls the RBAC-filtered manifest, and parquet when no signed URL is offered; pushes sessions, CLAUDE.local.md and telemetry
   - ← `jira` Atlassian Jira — Pushes issue changes as signed webhooks
+  - ← `appleAssociatedDomains` Apple associated domains CDN — Fetches the app association file of the artifacts host
   - ← `twilio` Twilio — Delivers phone calls as signed webhooks and media streams
   - ← `supportTracker` Support tracker — Pushes status changes of mirrored reports
   - ← `issueConnector` Issue Connector — Files reports and comments, reads the feed of its linked reports and acks what it posted, through the connector API
@@ -100,6 +101,7 @@ TLS termination, security headers and the reverse proxy, started by the tls comp
   - ← `spa` Web SPA — Same-origin JSON REST [HTTPS]
   - ← `cli` agnes CLI — Manifest, downloads, queries, push [HTTPS + bearer PAT]
   - ← `iphoneApp` iPhone app — Browser sign-in callback and token exchange, agent chat, Needs you list, push device registration [HTTPS + bearer PAT]
+  - ← `appleAssociatedDomains` Apple associated domains CDN — Fetches /.well-known/apple-app-site-association on the artifacts host [HTTPS]
   - ← `claudeCode` Claude Code workspace — OTLP session telemetry [HTTPS]
   - ← `codex` Codex workspace — MCP and OTLP telemetry [HTTPS]
   - ← `clientApp` Client application — Agent API and trigger webhooks [HTTPS]
@@ -354,6 +356,7 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
   - ← `apiSemanticEngine` Semantic layer engine — A source's vault-stored access token, read on each clone while its switch is on [in-process]
   - ← `apiAgentsApi` Agent profiles API — Agent credentials and encrypted trigger secrets [in-process]
   - ← `apiMcpSources` MCP sources — Per-user source secrets and OAuth tokens [in-process]
+  - ← `apiArtifactsReader` Artifacts reader host — push.apns team id and topic for the app association file [in-process]
   - ← `apiArtifactsBlobStore` Artifacts blob store — Backend settings and vault-held credentials [in-process]
   - ← `apiMarketplaceApi` Marketplace and Store API — Persists a marketplace's git token to the vault overlay [in-process]
   - ← `apiDataApps` Hosted data apps — App secrets [in-process]
@@ -1302,6 +1305,7 @@ Registration, introspection and grants of upstream MCP servers, member access, p
 
 - Uses:
   - → `apiMcpConnector` Universal MCP connector — Introspects and calls upstream tools [in-process]
+  - → `coordination` Coordination backend — Consumes a one-time Slack posting permit for the approved chat call [in-process or Redis]
   - → `apiMcp` MCP server — Registers passthrough tools [in-process]
   - → `apiConfig` Runtime configuration, switches and secrets — Per-user source secrets and OAuth tokens [in-process]
   - → `appState` App state — mcp_sources, tool_registry, tool grants and source status [SQL]
@@ -1393,6 +1397,7 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
   - → `coordination` Coordination backend — One-time reader embed and editor preview codes and per-user rate windows [in-process or Redis]
   - → `apiAccess` Access gates — Owner and admin checks under the Reader, Commenter and Editor role model [in-process]
 - Used by:
+  - ← `apiArtifactsReader` Artifacts reader host — Similar sections: Nearby at section level under the reader's list filters [in-process]
   - ← `apiWeb` Web pages — Artifact attention conditions for the admin dashboard Needs fixing signals [in-process]
   - ← `apiChatClient` Chat browser client — Artifact picker and comment folds [HTTPS]
   - ← `gwChatApi` Chat API — Saves a session file as an artifact [in-process]
@@ -1437,15 +1442,17 @@ Main-origin /api/artifacts: publish and versions, sharing, comments, decisions, 
 
 *Component · FastAPI*
 
-The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} (and the web editor's /w/{id}/preview of one saved revision, behind a single-use code) under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host (with the embeds switch on, a page without live data or form responses may also frame two Google Sheets and Docs paths), and reader authorization never reads the main-origin cookie. With the embeds switch on, a marked YouTube, Vimeo, Loom or Figma link plays outside the sandbox through GET /\_embed/play, a public, credential-free wrapper of one validated provider player that holds no author content. With Access analytics on, a public-link load also carries the engagement script, whose purpose-only token lets the document report the time and scroll of that one load to POST /p/{share_id}/engagement. With the live cursors switch on, a signed-in reader's document carries a presence script whose purpose-only token buys a signed one-shot ticket for a WebSocket room per document version; rooms live in the memory of one process (the gateway in a role-split deployment), and access and the reader's choice are re-read every 20 seconds. Only the trusted choice page, outside the sandbox, or the artifact viewer on the main origin, under the person's own browser session, can make a reader visible. Collection indexes use current independently authorized members; contextual links preserve a bounded, independently authorized breadcrumb trail in an optional header. Independently versioned HTML or Markdown Pages share artifact access and have their own reader routes, without inheriting parent live-data capabilities. A reader-toggleable sidebar consumes bounded navigation metadata that is intentionally visible to authored scripts, while document bodies, live results and credentials remain outside the snapshot and retain independent gates. A separate first-party React map uses the shared diagram renderer and authorized branch continuations, without the main management shell. Stored assets are delivered through short-lived signed addresses bound to one revision and re-authorized on every request, with single byte-range support. A Sheet version's xlsx workbook downloads through /p/{share_id}/sheet.xlsx under the same checks as the raw download. With the artifact guests switch on, a person invited by email to one artifact signs in on chrome pages outside the sandbox with an emailed one-time code or link and gets a separate host-only guest session that never becomes a member identity and is re-checked against the invitation, the guest switches and the artifact on every request. On an artifact with form responses on, the guest chrome keeps what a guest Commenter or member types into the document's form in the browser and, under the reader's own session, in Postgres per version, page and reader, merged per field under a row lock, readable only by that reader and deleted on revocation, deactivation, purge or after a retention period. Each answer the guest chrome sends carries a random ref; the thread and a receipt keyed by reader and ref are written in one transaction, so a retried answer is saved once, an answer for a version that is no longer live is refused, and a field counts as sent when its kept value hashes to the value the reader's latest receipt saved for it.
+The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /p/{share_id} (and the web editor's /w/{id}/preview of one saved revision, behind a single-use code) under a sandboxed CSP with reader comments, live data and refresh, diffs, exports and design-system assets, plus reader authorization, chrome pages and the reader runtime. Author content may reach no network but its own reader host (with the embeds switch on, a page without live data or form responses may also frame two Google Sheets and Docs paths), and reader authorization never reads the main-origin cookie. With the embeds switch on, a marked YouTube, Vimeo, Loom or Figma link plays outside the sandbox through GET /\_embed/play, a public, credential-free wrapper of one validated provider player that holds no author content. With Access analytics on, a public-link load also carries the engagement script, whose purpose-only token lets the document report the time and scroll of that one load to POST /p/{share_id}/engagement. With the live cursors switch on, a signed-in reader's document carries a presence script whose purpose-only token buys a signed one-shot ticket for a WebSocket room per document version; rooms live in the memory of one process (the gateway in a role-split deployment), and access and the reader's choice are re-read every 20 seconds. Only the trusted choice page, outside the sandbox, or the artifact viewer on the main origin, under the person's own browser session, can make a reader visible. With better_search on, a signed-in reader with a grant gets a purpose-only similar-sections token in the reader menu, which lets the document ask POST /p/{share_id}/similar for sections of other artifacts similar to the section holding a selected passage, found from the stored section index with no model call, for the current version only and under that reader's read access. Collection indexes use current independently authorized members; contextual links preserve a bounded, independently authorized breadcrumb trail in an optional header. Independently versioned HTML or Markdown Pages share artifact access and have their own reader routes, without inheriting parent live-data capabilities. A reader-toggleable sidebar consumes bounded navigation metadata that is intentionally visible to authored scripts, while document bodies, live results and credentials remain outside the snapshot and retain independent gates. A separate first-party React map uses the shared diagram renderer and authorized branch continuations, without the main management shell. Stored assets are delivered through short-lived signed addresses bound to one revision and re-authorized on every request, with single byte-range support. /.well-known/apple-app-site-association names the iPhone app from the push settings, so a phone opens /p/ document links in it. A Sheet version's xlsx workbook downloads through /p/{share_id}/sheet.xlsx under the same checks as the raw download. With the artifact guests switch on, a person invited by email to one artifact signs in on chrome pages outside the sandbox with an emailed one-time code or link and gets a separate host-only guest session that never becomes a member identity and is re-checked against the invitation, the guest switches and the artifact on every request. On an artifact with form responses on, the guest chrome keeps what a guest Commenter or member types into the document's form in the browser and, under the reader's own session, in Postgres per version, page and reader, merged per field under a row lock, readable only by that reader and deleted on revocation, deactivation, purge or after a retention period. Each answer the guest chrome sends carries a random ref; the thread and a receipt keyed by reader and ref are written in one transaction, so a retried answer is saved once, an answer for a version that is no longer live is refused, and a field counts as sent when its kept value hashes to the value the reader's latest receipt saved for it.
 
 - Uses:
   - → `apiRender` Render service — Redeems a render grant and holds a render-bound asset token only while the job runs [in-process]
   - → `apiRender` Render service — Redeems an identity-less preview grant; preview-bound data and asset tokens hold only while the preview lease does [in-process]
   - → `apiArtifactsService` Artifacts service — Audience, secrets and the design kit; renders a working-copy preview with the one Markdown render function that publishing uses, including the pinned design system's colours and bundled fonts [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Serves live data and queues a refresh [in-process]
+  - → `apiArtifacts` Artifacts API — Similar sections: Nearby at section level under the reader's list filters [in-process]
   - → `apiArtifactKnowledgeSpaces` Artifact knowledge spaces — Reads current curation and bounded hierarchy snapshots using reader-host authority; locked member metadata never grants body or descendant access [in-process]
   - → `apiPatResolver` Caller resolution — Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation [in-process]
+  - → `apiConfig` Runtime configuration, switches and secrets — push.apns team id and topic for the app association file [in-process]
   - → `objectStore` Object store — Streams head documents and, by byte range, stored assets [S3]
   - → `coordination` Coordination backend — Reader-session end markers, view-as epochs and the spending of embed, preview and live-cursor ticket codes [in-process or Redis]
   - → `appState` App state — Artifacts, comments, shares, reader sessions, the asset references of each revision, a public-link reader's visit reports, a reader's live-cursor choice, guest invitations and sign-in challenges, a reader's unsent form answers and the receipts of the answers they sent, and the guest sign-in key in the vault [SQL]
@@ -1453,6 +1460,7 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
   - → `apiProductEvents` Product events — Records product events [in-process]
 - Used by:
   - ← `apiArtifacts` Artifacts API — Lists who is reading an artifact page from the live-cursor rooms and applies a reader's Show/Hide choice to their open sockets [in-process]
+  - ← `appleAssociatedDomains` Apple associated domains CDN — Fetches the app association file, no sign-in [HTTPS]
   - ← `apiWeb` Web pages — Link-preview tags and the anonymous-read rule for a readable link [in-process]
 
 ##### Artifacts service — `apiArtifactsService`
@@ -1487,6 +1495,7 @@ ArtifactsService, the single place artifact state changes (publish and build, ve
   - ← `gwArtifactChat` Ask Agnes in artifacts — Reads the published version to ground a selection [in-process]
   - ← `wkMonitoring` Indicator evaluation — Reads shared artifact context under the evaluation authority [in-process]
   - ← `wkPersonalAgent` Personal artifact agent — Reads the event feed and artifact text, diffs, comments and versions as the owner without admin rights [in-process]
+  - ← `wkBrainPages` Brain pages — Publishes Brain Pages and Brain Spaces with origin brain (access is read live from the Brain, no shares are copied), writes the Space index and replies in comment threads as the Agnes Brain identity [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Reads version content and records review state [in-process]
 
 ##### Artifacts sharing — `apiArtifactsSharing`
@@ -1512,7 +1521,7 @@ Direct-grant diffs, the audience rule that keeps a service-account-backed artifa
 
 *Component · Python, DuckDB*
 
-Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. An authorization failure drops the previous rows.
+Runs an artifact version's queries.json through the same catalog query path as POST /api/query: shared mode as the artifact's service account into one fenced stored snapshot, viewer mode as the reader into a per-reader cache re-checked on every serve. Viewer-mode queries over MCP tool fetches run the fetches as the reader and their SQL in an isolated child, cached per reader, day and connection. A certified query entry runs the newest certification, or the definition its author locked. An authorization failure drops the previous rows.
 
 - Uses:
   - → `apiQuery` Query API — run_catalog_query with RBAC, policies and engine caps [in-process]
@@ -1599,7 +1608,7 @@ Versioned writing systems (purpose, method, sections, voice and style rules) shi
 
 *Component · FastAPI*
 
-/api/stack subscribe and unsubscribe, /api/my-stack, data-package CRUD, recipes, /api/library, owner sharing of Library items and cover-image uploads. Library rows come only from app/library_model.py, so surfaces cannot disagree.
+/api/stack subscribe and unsubscribe, /api/my-stack, data-package CRUD, a reader's package access requests (url or signed webhook destination, request state, the operator's decision), recipes, /api/library, owner sharing of Library items and cover-image uploads. Library rows come only from app/library_model.py, so surfaces cannot disagree.
 
 - Uses:
   - → `apiLibraryModels` Library read models — Library rows and stack membership [in-process]
@@ -1609,6 +1618,7 @@ Versioned writing systems (purpose, method, sections, voice and style rules) shi
   - → `apiMarketplaceServer` Aggregated marketplace server — Granted plugins for /api/my-stack; invalidates the served marketplace cache [in-process]
   - → `apiMarketplaceApi` Marketplace and Store API — Library add and remove install Store items and curated plugins [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
+  - → `webhookReceivers` Webhook receivers — HMAC-signed access request POST to the operator's webhook, IP pinned after a public-address check [HTTPS]
 - Used by:
   - ← `apiBuilders` Builder assistants — Clamps proposed example questions to the package API's limits [in-process]
   - ← `cliStack` Stack, library and marketplace commands — /api/stack, /api/library, /api/my-stack and the share targets (agnes groups list) [HTTPS]
@@ -1697,7 +1707,7 @@ Store naming, categories, version and purge rules, cover image variants and the 
 
 - Uses:
   - → `apiContentSystems` Content systems — Validates content-system payloads [in-process]
-  - → `coordination` Coordination backend — Review-in-flight marker [in-process or Redis]
+  - → `coordination` Coordination backend — Review-in-flight marker; reused dry-run verdicts and the per-user dry-run review cap [in-process or Redis]
   - → `appState` App state — Submissions, verdicts and Store entities [SQL]
   - → `wkLlmClient` LLM extraction client — LLM security review and craft review [in-process]
   - → `stateDisk` Instance data disk — Purges blocked bundles; caches cover-image variants [File]
@@ -2295,7 +2305,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - → `gwSlackBot` Slack bot — Streams a Teams-started turn back through TeamsSinkBridge, built from the reply origin on a forwarded message [in-process]
   - → `apiBroker` Secret broker — Checks the token budget; mints kai-agent engine session tokens [in-process]
   - → `appState` App state — chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs, unseen agent-post cursors and one chat_card_facts row per card a person could answer [SQL]
-  - → `coordination` Coordination backend — Per-user session status pub/sub; push presence for the person's open chat [in-process or Redis]
+  - → `coordination` Coordination backend — Per-user session status pub/sub, push presence for the person's open chat, and grants of one-time Slack posting permits [in-process or Redis]
   - → `apiNotify` Notifications and operator mirrors — Queues a push notification when an answer completes or an approval or question is left unanswered, and a retract when that card closes; lists an open card in its sender's Needs you and closes it with the card [in-process]
   - → `anthropic` Anthropic API — Auto-title, called directly and not through the broker [HTTPS]
   - → `llmGateway` LLM gateway — Auto-title when chat runs on a gateway [HTTPS]
@@ -2630,6 +2640,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkSessionCollector` Session collector — session-collector [in-process]
   - → `wkKnowledgePackaging` Knowledge packaging and digests — knowledge-packaging [in-process]
   - → `wkGraphRecords` Record Route sweep — graph-record-reconcile [in-process]
+  - → `wkBrainPages` Brain pages — brain-pages-sync, brain-pages-settle and brain-pages-audit [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — artifacts blob delete, reconcile, summarize, code-review, usage, visit-closing and thumbnail-fill jobs [in-process]
   - → `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge-repository-index [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — artifacts-refresh under a per-artifact lease [in-process]
@@ -3134,6 +3145,7 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
   - ← `wkMemoryCapture` Corporate memory capture — Signal extraction and improvement proposals [in-process]
   - ← `wkSessionAnalysis` Session facet analysis — Facet extraction, Conversation Topic naming, skill drafting and route comparison [in-process]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Digest regeneration [in-process]
+  - ← `wkBrainPages` Brain pages — Subject assignment, page writing and sentence checking, comment classification and the on-demand audit [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Summary and code-review prompts [in-process]
   - ← `cliAdminData` Admin commands for data, access and the instance — agnes admin autodoc generates table descriptions [in-process]
 
@@ -3182,6 +3194,7 @@ Corporate memory capture and review: the signal pass over analysed conversations
   - ← `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — Repository-derived personal notes through the capture dispatcher (personal_repo, personal_note only) [in-process]
   - ← `wkMemoryChecks` Corporate memory checks — Reads proposals and items; an applied proposal's checks become its item's checks; a failing or stale item gets an update or retire proposal [in-process]
   - ← `wkSessionAnalysis` Session facet analysis — session-facets captures memory signals [in-process]
+  - ← `wkBrainPages` Brain pages — Records item_report and explicit_capture signals for classified comments on a page and queues a direct-only improvement run; reads proposals and items [in-process]
 
 ##### Corporate memory checks — `wkMemoryChecks`
 
@@ -3320,6 +3333,20 @@ Artifacts background work: draining the two-phase blob-deletion outbox, expiring
   - ← `apiArtifacts` Artifacts API — Suggests a summary on request, sends the telemetry test batch, reads and resets review state [in-process]
   - ← `apiArtifactsService` Artifacts service — Queues summarize and the security review for each head version [job queue]
   - ← `wkRuntime` Job runtime — artifacts blob delete, reconcile, summarize, code-review, usage, visit-closing and thumbnail-fill jobs [in-process]
+
+##### Brain pages — `wkBrainPages`
+
+*Component*
+
+Behind the brain_pages switch: the brain-pages-sync job (every five minutes; payloads full, reset and revert_restructure) assigns each reach's active memory items a subject, has a model write one Markdown Brain Page per subject from at least three items (fewer when one is a procedure) and check every sentence, and publishes the pages and one Brain Space per Brain (Company, or a memory domain shared with groups) as the Agnes Brain identity with origin brain, so a page never shows more than a session would receive; an item in two domains appears in both Brains and access is read live from the Brain. The brain-pages-settle job (every two minutes) classifies each comment on a Brain Space or Brain Page as a correction, new knowledge, a structure request or nothing, and replies in the thread once the proposal behind it is decided and the page has been republished. The brain-pages-audit job (run on demand, not scheduled) re-reads a sample of pages against their memory with a stronger model and queues rewrites. Comments on a Brain artifact become item_report or explicit_capture signals through the artifact comment hook; they never get owner or auto trust. Postgres-only.
+
+- Uses:
+  - → `apiArtifactsService` Artifacts service — Publishes Brain Pages and Brain Spaces with origin brain (access is read live from the Brain, no shares are copied), writes the Space index and replies in comment threads as the Agnes Brain identity [in-process]
+  - → `wkMemoryCapture` Corporate memory capture — Records item_report and explicit_capture signals for classified comments on a page and queues a direct-only improvement run; reads proposals and items [in-process]
+  - → `wkLlmClient` LLM extraction client — Subject assignment, page writing and sentence checking, comment classification and the on-demand audit [in-process]
+  - → `appState` App state — Subjects, item assignments, restructure history, per-sentence sources, comment links and audit findings; reads memory items and proposals [SQL]
+- Used by:
+  - ← `wkRuntime` Job runtime — brain-pages-sync, brain-pages-settle and brain-pages-audit [in-process]
 
 ### Scheduler — `scheduler`
 
@@ -3667,11 +3694,12 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract. A default i
   - ← `apiCollectionsIngest` Collections ingestion — Per-collection ingest lease [in-process or Redis]
   - ← `apiStandingInstructions` Standing instructions — Capture context of the executing turn [in-process or Redis]
   - ← `apiBroker` Secret broker — Per-turn usage counters and the monthly budget cache [in-process or Redis]
+  - ← `apiMcpSources` MCP sources — Consumes a one-time Slack posting permit for the approved chat call [in-process or Redis]
   - ← `apiArtifacts` Artifacts API — One-time reader embed and editor preview codes and per-user rate windows [in-process or Redis]
   - ← `apiRender` Render service — Stores single-use render grants [in-process or Redis]
   - ← `apiArtifactsReader` Artifacts reader host — Reader-session end markers, view-as epochs and the spending of embed, preview and live-cursor ticket codes [in-process or Redis]
   - ← `apiArtifactsLiveData` Artifacts live data — Viewer-mode per-reader cache, the single-flight lease of a fetch or certified input run and its progress [in-process or Redis]
-  - ← `apiStore` Store guardrails — Review-in-flight marker [in-process or Redis]
+  - ← `apiStore` Store guardrails — Review-in-flight marker; reused dry-run verdicts and the per-user dry-run review cap [in-process or Redis]
   - ← `apiDataApps` Hosted data apps — Wake lease and last-request touch [in-process or Redis]
   - ← `apiVaultSecrets` Vault secret endpoints — Publishes slack-secrets-changed [in-process or Redis]
   - ← `apiOnboarding` Onboarding and self-service API — CLI login state; the once-a-minute Refresh my access lease [in-process or Redis]
@@ -3684,7 +3712,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract. A default i
   - ← `apiSharepointAccess` SharePoint read scope — Clears every replica's readable-ACL-Set cache on sp-readability-invalidate [in-process or Redis]
   - ← `gwChatApi` Chat API — Join tickets; replay and inbound streams [in-process or Redis]
   - ← `gwAgentSessions` Agent sessions API — Per-session turn lease [in-process or Redis]
-  - ← `gwChatManager` ChatManager — Per-user session status pub/sub; push presence for the person's open chat [in-process or Redis]
+  - ← `gwChatManager` ChatManager — Per-user session status pub/sub, push presence for the person's open chat, and grants of one-time Slack posting permits [in-process or Redis]
   - ← `gwRouting` Routing lease — Acquires, renews, reads and releases the chat:{id} lease [in-process or Redis]
   - ← `gwReplay` Replay and inbound streams — chat-out:{id} and chat-in:{id} streams [in-process or Redis]
   - ← `gwNotifications` Notifications WebSocket — Subscribes to notify:{user} [in-process or Redis]
@@ -3842,6 +3870,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkGraphRecords` Record Route sweep — Tables, metrics and artifacts it reads, and the Claims and source anchors it writes [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]
+  - ← `wkBrainPages` Brain pages — Subjects, item assignments, restructure history, per-sentence sources, comment links and audit findings; reads memory items and proposals [SQL]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Blob-deletion outbox, reserved versions, counters, usage records, the search index and its heading sections, closing silent visits and their pending engagement webhooks, card thumbnail copies [SQL]
   - ← `cliAdminData` Admin commands for data, access and the instance — Break-glass grants, metric import and database repair on the server host [SQL]
 
@@ -4364,7 +4393,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **SMTP relay** — `smtpRelay`: Magic links, invites and mention, expiry and grant emails. Linked to: `agnes`, `apiArtifactsReader`, `apiArtifactsSharing`, `apiAuthProviders`, `apiWalletPayments`, `apiWorkflows`, `wkDeliveries`.
 - **Public web sites** — `publicWeb`: Public https pages a workflow's web.fetch step reads from the domains the workflow binds, without credentials or cookies, the pages a workflow agent step's web_fetch tool reads from the hosts the step lists, and the sites an agent's browser opens in its Computer, signed in with the Computer's own profile. Linked to: `agnes`, `apiWorkflows`, `computer`, `stepEgressProxy`.
 - **Reply mailbox** — `replyMailbox`: The instance's technical IMAP mailbox that receives replies to workflow emails; Agnes reads it read-only. Linked to: `agnes`, `apiWorkflows`.
-- **Webhook receivers** — `webhookReceivers`: Owner-registered agent and artifact webhooks, operator chat webhooks and the conversation-export endpoint. Linked to: `agnes`, `apiArtifactsSharing`, `apiNotify`, `wkDeliveries`, `wkSessionAnalysis`.
+- **Webhook receivers** — `webhookReceivers`: Owner-registered agent and artifact webhooks, operator chat webhooks and the conversation-export endpoint. Linked to: `agnes`, `apiArtifactsSharing`, `apiNotify`, `apiStackApi`, `wkDeliveries`, `wkSessionAnalysis`.
 - **Support tracker** — `supportTracker`: External issue tracker that receives mirrored problem reports and pushes status changes back. Linked to: `agnes`, `apiIssues`, `apiNotify`, `wkProductJobs`.
 - **Issue Connector** — `issueConnector`: A program an admin registers that carries issue reports between the instance and a chat or ticketing tool, calling the connector API with its own scoped token. Linked to: `agnes`, `apiIssues`.
 - **OTLP collector** — `otlpCollector`: Admin-configured endpoint for LLM traces and artifact usage logs. Linked to: `agnes`, `apiArtifacts`, `apiBroker`, `apiLlmObservability`, `apiUsage`, `wkArtifactsJobs`.
@@ -4373,6 +4402,7 @@ The cloud computer a Grok Bot works on. It reads skills only from its own skill 
 - **x402 merchants and discovery** — `x402Network`: Merchants selling access over x402 payment headers, and the discovery catalog. Linked to: `agnes`, `apiWalletAccess`, `apiWalletPayments`, `wkProductJobs`.
 - **E2B** — `e2b`: Remote microVM sandboxes the kai-agent engine can run turns in. Linked to: `agnes`, `kaiAgent`.
 - **Client application** — `clientApp`: Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer. Linked to: `agnes`, `apiAgentsApi`, `apiWorkflows`, `caddy`, `gwAgentSessions`.
-- **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. A network-free notification service extension applies each alert's badge count to a SQLite badge store in the App Group container it shares with the app (counts per push binding, no tokens), so the icon badge stays current while the app is closed. Linked to: `analyst`, `apns`, `caddy`.
+- **Apple associated domains CDN** — `appleAssociatedDomains`: Fetches /.well-known/apple-app-site-association from the artifacts host without credentials, caches it and gives it to iPhones that have the app, so artifact links open in it. Linked to: `agnes`, `apiArtifactsReader`, `caddy`, `iphoneApp`.
+- **iPhone app** — `iphoneApp`: The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. A network-free notification service extension applies each alert's badge count to a SQLite badge store in the App Group container it shares with the app (counts per push binding, no tokens), so the icon badge stays current while the app is closed. Saves artifacts with their Pages on the phone, per server and person, and shows them without a connection in a reader that can send nothing out. Linked to: `analyst`, `apns`, `appleAssociatedDomains`, `caddy`.
 - **Identity-aware edge proxy** — `edgeIdentityProxy`: A proxy such as Cloudflare Access in front of Agnes's MCP endpoint: signs a person in with the company identity provider, forwards each MCP call with a signed identity assertion, and publishes the public keys that verify it. Linked to: `apiMcp`, `mcpClients`.
 - **MCP client** — `mcpClients`: An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT. Linked to: `agnes`, `apiMcp`, `caddy`, `edgeIdentityProxy`.

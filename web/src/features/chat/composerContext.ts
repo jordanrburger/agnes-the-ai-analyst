@@ -26,7 +26,9 @@ export const aboutFor = (
   context: Pick<ComposerContext, 'run' | 'about'>,
   text: string,
 ): HomeAbout | null =>
-  context.run === null && context.about !== null && text.trim().startsWith(context.about.text)
+  context.run === null &&
+  context.about !== null &&
+  (context.about.about.kind === 'documents' || text.trim().startsWith(context.about.text))
     ? context.about
     : null
 

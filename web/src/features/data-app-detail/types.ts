@@ -96,6 +96,7 @@ export function usageTrackingOf(app: object): boolean {
 export interface DataAppReadiness {
   state: string
   ready: boolean
+  checked?: boolean
 }
 
 export interface DataAppTable {
@@ -192,6 +193,37 @@ export interface AgentAccess {
   views: AgentAccessView[]
   tabs: AgentAccessTab[]
   actions?: AgentAccessAction[]
+  ui_targets?: unknown[]
 }
 
 export type AgentAccessSync = Partial<AgentAccess>
+
+export interface AppSignalKind {
+  kind: string
+  label: string
+  description?: string
+}
+
+export interface AppSignals {
+  app: string
+  declared: boolean
+  source?: string
+  app_state?: string
+  app_deployed?: boolean
+  can_start?: boolean
+  last_reported_at?: string | null
+  last_reported_via?: string | null
+  kinds: AppSignalKind[]
+  following: string[]
+  follows_all: boolean
+  signals: {
+    id: string
+    kind: string
+    severity: string
+    title: string
+    body?: string | null
+    tab?: string | null
+    href?: string
+    since?: string
+  }[]
+}

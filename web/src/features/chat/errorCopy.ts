@@ -38,6 +38,7 @@ const say = (brand: string) => ({
   upstreamRateLimit:
     'The AI model is busy right now. Nothing is wrong on your side, so try again in a moment.',
   modelBusy: MODEL_BUSY_COPY,
+  modelUnreachable: `The AI model didn't respond, so ${brand} couldn't answer. Nothing is wrong on your side. Try again in a minute.`,
   instanceUnavailable:
     'This workspace is restarting or temporarily unavailable — try again in a minute.',
   runBudget:
@@ -105,6 +106,7 @@ export interface ErrorCopyOptions {
   retryAfterSeconds?: number | null
 }
 
+const MODEL_SILENT = /failed to get response from the ai model|native model http/i
 const TRANSIENT =
   /(^|\D)(429|529)(\D|$)|overloaded|turn_paused|rate.?limit|resource_exhausted|quota|concurrency_cap|job_session_busy|context_clear_refused|budget|server_restarting|restarting|timeout|timed out|max_session_tokens|cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up|delivery_failed/i
 const ACTIONABLE =
@@ -121,7 +123,7 @@ export const chatErrorTone = (raw: string, kind: string): NoticeTone => {
   if (kind === PLUGINS_UNVERIFIABLE) return 'warn'
   if (/human_input_timeout|turn_paused|^server_restarting$/i.test(kind)) return 'info'
   const text = `${kind} ${raw}`
-  if (TRANSIENT.test(text)) return 'warn'
+  if (TRANSIENT.test(text) || MODEL_SILENT.test(text)) return 'warn'
   if (FAULT.test(text)) return 'error'
   if (ACTIONABLE.test(text)) return 'warn'
   return 'error'
@@ -213,6 +215,9 @@ export const chatErrorCopy = (
   if (/budget_exhausted/i.test(both) || /budget/i.test(k)) return words.monthlyBudget
   if (/(^|\D)(429|529)(\D|$)|rate.?limit|resource_exhausted|quota|overloaded/i.test(both)) {
     return words.modelBusy
+  }
+  if (MODEL_SILENT.test(both)) {
+    return words.modelUnreachable
   }
   if (/runner_not_ready|did not become ready/i.test(both)) {
     return (

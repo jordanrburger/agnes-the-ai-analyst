@@ -65,7 +65,12 @@ def artifact(service):
     )
 
 
-def test_record_read_off_by_default_writes_nothing(service, artifact, pg_engine):
+def test_record_read_off_by_default_writes_nothing(service, artifact, pg_engine, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "open_counts" else real(name))
+
     recorded = service.record_read(artifact_id=artifact["id"], version_number=1, user_id="u1")
 
     assert recorded is False
@@ -76,8 +81,10 @@ def test_record_read_off_by_default_writes_nothing(service, artifact, pg_engine)
 
 def test_record_read_when_enabled_writes_a_row_and_enqueues_a_webhook_job(service, artifact, pg_engine, monkeypatch):
     from src.repositories.jobs_pg import JobsPgRepository
+    from src.repositories.users_pg import UsersPgRepository
 
     monkeypatch.setattr("src.repositories.jobs_repo", lambda: JobsPgRepository(pg_engine))
+    monkeypatch.setattr("src.repositories.users_repo", lambda: UsersPgRepository(pg_engine))
     service.update_settings(actor={"id": OWNER}, artifact_id=artifact["id"], readership_enabled=True)
     webhook = service.create_webhook(
         actor={"id": OWNER}, artifact_id=artifact["id"], url="https://example.com/hook", events=["read"]
@@ -105,6 +112,13 @@ def test_record_read_when_enabled_writes_a_row_and_enqueues_a_webhook_job(servic
     payload = job["payload_json"] if isinstance(job["payload_json"], dict) else json.loads(job["payload_json"])
     assert payload["webhook_id"] == webhook["id"]
     assert payload["body"]["kinds"] == ["read"]
+
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("UPDATE users SET active = false WHERE id = :id"), {"id": OWNER})
+    assert service.record_read(artifact_id=artifact["id"], version_number=1, user_id="u2") is True
+    with pg_engine.connect() as conn:
+        queued = conn.execute(sa.text("SELECT count(*) FROM jobs WHERE kind = 'artifact-webhook-deliver'")).scalar()
+    assert queued == 1
 
 
 def test_with_open_counts_on_a_read_without_readership_is_counted_but_never_named(
@@ -141,7 +155,11 @@ def test_with_open_counts_off_again_the_counts_leave_out_unnamed_reads(service, 
     assert service.record_read(artifact_id=artifact["id"], version_number=1, user_id="u1") is True
     assert service.reads_summary(artifact["id"])["summary"]["total"] == 1
 
-    monkeypatch.setattr(switches, "switch_value", real)
+    monkeypatch.setattr(
+        switches,
+        "switch_value",
+        lambda name: False if name == "open_counts" else real(name),
+    )
     assert service.reads_summary(artifact["id"])["summary"]["total"] == 0
 
 

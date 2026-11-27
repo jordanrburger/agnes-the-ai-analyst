@@ -72,6 +72,10 @@ then documents.
 - **Spend with sense.** Rerun scoring when the change needs it, without asking.
   Ask the Brain owner only before a paid run estimated at more than $100.
 - **Switches.** A change may ship without a switch.
+- **One word per thing.** A Brain screen calls each thing by its `GLOSSARY.md`
+  term, the same on every screen and in the docs: Domain, Company memory,
+  Semantic layer, Certified query, Domain Owner. To rename something, change
+  the glossary first, in the same PR.
 - **Keep open questions configurable.** Who approves company knowledge (some
   organizations require a person), how a conflict between two people is
   settled, per-person context, and what the knowledge graph holds. Build these
@@ -99,14 +103,30 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    next sweep (`session_analysis.interval`, default 60 minutes). Telemetry
    waits 30 quiet minutes (`QUIET_PERIOD` in `facets_store.py`). Signal kinds:
    `src/session_analysis/signals.py`.
+   The fast path (`brain_fast_path`, `src/corporate_memory/fast_path.py`,
+   `app/worker/kinds_brain_fast_path.py`) scores each new message with a
+   classifier and analyses a flagged conversation at once, then proposes and
+   checks its signals at once. A change to message text, embeddings or the
+   built-in model changes its scores: retrain each model's head with
+   `scripts/train_fast_path_head.py`. A new built-in model needs its own head
+   (`tests/corporate_memory/test_fast_path.py` fails without one).
 3. **Capture.** `src/corporate_memory/capture.py`, `personal_signal_pass.py`.
    Explicit capture skips the sweep: `explicit_capture.py`, MCP `remember`.
    Personal notes are written by `personal_capture.py` with a duplicate check
    only: no proposal, check or approval. Do not add fact checking there.
+   Comments on Brain pages are a capture path too: `src/brain_pages/comments.py`
+   records an `item_report` for a comment on a statement, a page signal for one
+   elsewhere on a topic page; they never get owner or auto trust. Outcomes are
+   posted back to the thread by `settle.py` (job `brain-pages-settle`).
 4. **Propose.** `improvement_agent.py`, hourly.
 5. **Check.** `check_runner.py` every 10 minutes; `recheck_runner.py` hourly.
 6. **Approve.** `policy_decision` in `policy.py`, `review.py`. The instance's
    `approval_policy` decides; the default `review` waits for a person.
+   With `brain_autopilot` (`src/corporate_memory/autopilot.py`) steps 4 to 6
+   change: a conversation is proposed right after capture, without memory
+   domains; no checks run; `ai_judge.py` approves or rejects each proposal
+   with one model call as `agnes-autopilot`. Conflicts, defined terms and
+   widening an item stay with people (`held_for_people`).
 7. **Store.** Memory Items with a scope (`src/corporate_memory/scope.py`),
    Memory Notes, agent notes, definitions (`src/semantic/`), decisions
    (`src/company_decisions/`). A memory item that names a defined term waits
@@ -117,10 +137,13 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    Search: `knowledge_search`, `glossary_search`, `get_semantic_context`,
    `decisions_list`. External MCP clients get no pushed memory, only the
    tools.
+   With `brain_pages`, `src/brain_pages/` also publishes the items as pages
+   (`sync.py`, job `brain-pages-sync`, per audience, so a page never shows more
+   than a session would receive); `knowledge_search` hits carry `page_url`.
 
-Switches: `session_analysis`, `corporate_memory_v2`, `chat_user_memory` and
+Switches: `session_analysis`, `corporate_memory_v2` and
 `personal_memory_capture` start off, so an instance without them has no loop;
-`memory_defined_term_guard` starts on. Full list: `app/switches.py`. Name the
+`chat_user_memory` and `memory_defined_term_guard` start on. Full list: `app/switches.py`. Name the
 switches your change needs in the PR.
 
 ### B. What your change does to the Brain
@@ -184,6 +207,9 @@ skip what does not apply, and say in the PR what you checked.
   `/api/memory/impact` counts the conversations an item reached. The split
   into the same person and other people is not computed yet.
 - Time per step: each step stores a timestamp; nothing computes the total yet.
+  For the fast path, the `fast_path` section of `/api/memory/pipeline` gives
+  minutes to analysis and proposal, the catch rate and the comparison with
+  the later full analysis.
 - Loop health: `/api/memory/pipeline` (`loop_health.py`); failed analyses:
   `agnes admin session-analysis status`.
 - Cost: `agnes admin telemetry llm-cost --by purpose`.

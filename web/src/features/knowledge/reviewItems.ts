@@ -5,6 +5,7 @@ import { checkState, checkText } from '../improvement/check-state'
 import { improvementApi } from '../improvement/api'
 import type { ProposalSummary } from '../improvement/types'
 import { CURATOR_PROPOSALS_KEY } from './curatorReview'
+import { autopilotOn, HELD_FOR_PEOPLE } from '../improvement/autopilot'
 import { canOpenReview, learnedChecksOn } from './learnedChecks'
 import { proposalPath } from '../improvement/paths'
 import type { KnowledgeMemoryRow } from './memoryGroups'
@@ -43,7 +44,7 @@ export const REVIEW_GROUPS: { id: ReviewGroup; label: string; hint: string }[] =
   {
     id: 'questions',
     label: 'Open questions',
-    hint: 'Asked in subjects you decide for',
+    hint: 'Asked in domains you decide for',
   },
   {
     id: 'definitions',
@@ -52,10 +53,15 @@ export const REVIEW_GROUPS: { id: ReviewGroup; label: string; hint: string }[] =
   },
   {
     id: 'learned',
-    label: 'Learned, waiting for approval',
-    hint: 'A curator has to approve these',
+    label: 'Company memory, waiting for approval',
+    hint: 'A domain owner has to approve these',
   },
 ]
+
+export const HELD_GROUP = {
+  label: HELD_FOR_PEOPLE,
+  hint: 'Agnes decides new knowledge on its own and left these to a person',
+}
 
 export function useReviewItems() {
   const context = useRouter().options.context as { api: ApiClient; bootstrap: Bootstrap }
@@ -63,7 +69,8 @@ export function useReviewItems() {
   const data = useTopics(api, bootstrap)
   const queues = useKnowledgeData()
   const me = bootstrap.user.id ?? null
-  const checks = learnedChecksOn(bootstrap)
+  const autopilot = autopilotOn(bootstrap)
+  const checks = learnedChecksOn(bootstrap) || autopilot
   const reviewOpens = canOpenReview(bootstrap)
   const role = queues.memory.data?.role ?? 'member'
   const proposals = useQuery({
@@ -153,7 +160,7 @@ export function useReviewItems() {
           key: `m:${m.item.id}`,
           group: 'learned',
           title: m.title,
-          sub: `${m.area ?? 'No subject yet'} · ${m.statement}`,
+          sub: `${m.area ?? 'No domain yet'} · ${m.statement}`,
           href: `/knowledge/memory?sel=${encodeURIComponent(topicItemKey.memory(m.item.id).replace(/^memory:/, ''))}`,
           action: 'Review',
           mark: 'you',
@@ -199,7 +206,9 @@ function learnedProposals(
       key: `lp:${p.id}`,
       group: 'learned',
       title: row?.title ?? p.title,
-      sub: [checkText(checkState(p)), row?.area, p.statement].filter(Boolean).join(' · '),
+      sub: [autopilotOn() ? undefined : checkText(checkState(p)), row?.area, p.statement]
+        .filter(Boolean)
+        .join(' · '),
       href: row ? memoryHref(row.item.id) : (reviewHref?.(p.id) ?? '/knowledge/memory'),
       action: 'Review',
       mark: 'you',

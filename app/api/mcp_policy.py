@@ -179,6 +179,7 @@ class CallerAuthority:
     sign_in_modes: Optional[Tuple[Tuple[str, str], ...]] = ()
     action_mode: bool = False
     session_id: Optional[str] = None
+    channel_answer: bool = False
 
     @property
     def rate_limit_user_id(self) -> Optional[str]:
@@ -214,6 +215,7 @@ def caller_authority(caller: Any) -> CallerAuthority:
                 caller.caller_user_id,
                 action_mode=caller.action_mode,
                 session_id=caller.session_id if caller.action_mode else None,
+                channel_answer=caller.channel_answer,
             )
         return CallerAuthority(user_id=None, restricted=True)
     user_id = caller.get("id") if isinstance(caller, dict) else caller
@@ -228,6 +230,7 @@ def agent_principal_authority(
     *,
     action_mode: bool = False,
     session_id: Optional[str] = None,
+    channel_answer: bool = False,
 ) -> CallerAuthority:
     driven_by_non_owner = not caller_user_id or caller_user_id != owner_user_id
     return CallerAuthority(
@@ -240,6 +243,7 @@ def agent_principal_authority(
         sign_in_modes=_frozen_modes(agent_sign_in_modes(agent_id)) if driven_by_non_owner else (),
         action_mode=action_mode,
         session_id=session_id,
+        channel_answer=channel_answer,
     )
 
 
@@ -542,6 +546,16 @@ def _run_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, inclu
     from app.auth.access import tool_grant_group_ids
 
     tool_id = tool.get("tool_id")
+    if authority.channel_answer:
+        from src.source_access.channel_reach import everyone_tool_ids
+
+        from src.repositories import mcp_sources_repo
+        from src.source_access.channel_reach import CHANNEL_DATA_HINT
+
+        if tool_id not in everyone_tool_ids():
+            raise GrantDenied(f"tool {tool_id!r} is limited to certain people and is not available in a channel")
+        if uses_personal_login(mcp_sources_repo().get(tool.get("source_id")) or {}):
+            raise GrantDenied(CHANNEL_DATA_HINT)
     group_ids: List[str] = []
     if not authority.is_admin:
         group_ids = list(tool_grant_group_ids(authority.user_id)) if authority.user_id else []
@@ -747,16 +761,22 @@ def enforce_action_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authori
     return reader
 
 
+def reconnect_href(source_id: str) -> str:
+    from urllib.parse import quote
+
+    return f"/settings/connections?source={quote(str(source_id), safe='')}"
+
+
 # Remedy message templates. Web-first when a public URL is configured so a
 # user in web chat / Cowork gets a clickable path; CLI fallback otherwise so an
 # unset public URL degrades gracefully instead of emitting a broken link. Both
 # live here as constants so every transport emits identical text.
 _REMEDY_WEB = (
-    "You are not connected to {label!r}. Open {base}/settings/connections?source={sid} and add your token, then try again."
+    "You are not connected to {label!r}. Open {base}{path} and add your token, then try again."
 )
 _REMEDY_CLI = "You are not connected to {label!r}. Run `agnes mcp my-secret set {sid}` to connect your own account."
 _REMEDY_WEB_OAUTH = (
-    "You are not connected to {label!r}. Open {base}/settings/connections?source={sid}, choose "
+    "You are not connected to {label!r}. Open {base}{path}, choose "
     '"Connect with {label}" to sign in with your own account, then try again.'
 )
 _REMEDY_CLI_OAUTH = (
@@ -780,7 +800,7 @@ class PerUserCredentialMissing(Exception):
         base = get_public_url()
         if base:
             template = _REMEDY_WEB_OAUTH if oauth else _REMEDY_WEB
-            msg = template.format(label=source_label, base=base, sid=source_id)
+            msg = template.format(label=source_label, base=base, sid=source_id, path=reconnect_href(source_id))
         else:
             template = _REMEDY_CLI_OAUTH if oauth else _REMEDY_CLI
             msg = template.format(label=source_label, sid=source_id)
@@ -821,9 +841,13 @@ def _agent_holds_mcp_credential(agent_id: str, source_id: Optional[str]) -> bool
     )
 
 
-def sign_in_plan(source: Dict[str, Any], authority: CallerAuthority) -> Tuple[Optional[str], bool]:
+def sign_in_plan(
+    source: Dict[str, Any], authority: CallerAuthority, *, allow_agent_credential: bool = True
+) -> Tuple[Optional[str], bool]:
     from src.repositories.agent_connection_sign_ins_pg import OWNER, OWNER_ONLY
 
+    if authority.channel_answer and uses_personal_login(source):
+        return None, False
     if authority.action_mode:
         if not uses_personal_login(source):
             return None, False
@@ -833,7 +857,7 @@ def sign_in_plan(source: Dict[str, Any], authority: CallerAuthority) -> Tuple[Op
     mode = authority.sign_in_mode(source.get("id"))
     if mode == OWNER:
         return authority.user_id, False
-    if not lends_owner_login(source, authority.agent_id):
+    if not lends_owner_login(source, authority.agent_id if allow_agent_credential else None):
         return authority.driver_user_id, False
     if mode == OWNER_ONLY:
         return None, False
@@ -877,6 +901,11 @@ def enforce_driver_grant(tool: Dict[str, Any], authority: CallerAuthority) -> No
     check_mutating(tool, is_admin=False, group_ids=list(tool_grant_group_ids(str(authority.driver_user_id))))
 
 
+class SlackPostPersonalSignInRequired(GrantDenied):
+    def __init__(self) -> None:
+        super().__init__("Sending a Slack message requires a Slack connection that signs in with your own account.")
+
+
 class SignInUnavailable(GrantDenied):
     def __init__(self, source_label: str):
         super().__init__(
@@ -898,15 +927,21 @@ def enforce_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], autho
 
 
 def _plan_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> Optional[str]:
+    from app.chat.slack_post_approval import has_personal_post_credential, is_slack_post
     from src.agent_credentials import AgentCredentialUnavailable
 
+    slack_post = is_slack_post(source, tool)
+    if slack_post and not has_personal_post_credential(source):
+        raise SlackPostPersonalSignInRequired()
     if authority.action_mode:
         return enforce_action_sign_in(tool, source, authority)
     label = source.get("name") or source["id"]
     try:
-        user_id, _ = sign_in_plan(source, authority)
+        user_id, _ = sign_in_plan(source, authority, allow_agent_credential=not slack_post)
     except AgentCredentialUnavailable as exc:
         raise SignInUnavailable(label) from exc
+    if slack_post and (not user_id or user_id != authority.rate_limit_user_id):
+        raise SlackPostPersonalSignInRequired()
     if not user_id:
         raise OwnerLoginNotLent(source_label=label, source_id=source["id"])
     enforce_driver_grant(tool, authority)
@@ -946,7 +981,7 @@ def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
         ("mcp_user_oauth_token", source_id, caller_user_id),
         lambda: mcp_user_oauth_tokens_repo().get(source_id, caller_user_id),
     )
-    if row is None:
+    if row is None or row.get("rejected_at"):
         return True
     expires_at = row.get("expires_at")
     if expires_at is None:
@@ -1053,45 +1088,21 @@ def enforce_per_user_credential(
 
 
 class SourceUrlRefused(Exception):
-    """Raised by :func:`enforce_source_url_runtime_policy` when
-    ``mcp.source_url_runtime_enforce`` is on and a source's ``url`` fails the
-    DNS-free half of the url policy at a forward seam.
-
-    The three facts an operator needs to route themselves from a broken tool
-    call to a fix live on the exception itself, not only folded into
-    ``str()``: ``reason`` (the policy verdict, e.g.
-    ``address_in_blocked_range: 169.254.169.254``), ``admin_report_hint``
-    (where the row was already flagged, before this switch was ever turned
-    on), and ``switch`` (the name to flip off to restore the previous,
-    unenforced behavior). That split is what lets the REST seam
-    (``app/api/mcp_passthrough.py``) render a structured JSON body from the
-    attributes directly, while the MCP transport seam
-    (``app/api/mcp/tools_generator.py``) falls back to the formatted message
-    string — FastMCP tool errors are plain text.
-    """
-
     def __init__(self, source: Dict[str, Any], reason: str):
         self.source_id = source.get("id")
         self.source_name = source.get("name") or self.source_id
         self.reason = reason
-        self.switch = "mcp.source_url_runtime_enforce"
         self.admin_report_hint = (
-            "GET /api/admin/mcp-sources (or `agnes admin mcp source list`) already "
-            "flagged this source's url_policy_verdict as 'would_refuse' before this "
-            "switch was turned on"
+            "GET /api/admin/mcp-sources (or `agnes admin mcp source list`) flags this "
+            "source's url_policy_verdict as 'would_refuse'"
         )
         super().__init__(
             f"MCP source {self.source_name!r} url refused by the current url policy "
-            f"({reason}); {self.admin_report_hint}. Fix the source's url, or turn off "
-            f"the {self.switch} switch to restore the previous (unenforced) behavior."
+            f"({reason}); {self.admin_report_hint}. Fix the source's url."
         )
 
 
 def enforce_source_url_runtime_policy(source: Dict[str, Any]) -> None:
-    from app.instance_config import get_mcp_source_url_runtime_enforce
-
-    if not get_mcp_source_url_runtime_enforce():
-        return
     verdict = source_url_policy_verdict(source)
     if verdict is None or verdict.ok:
         return
@@ -1149,6 +1160,7 @@ def passthrough_forward_verdict(
     authority: CallerAuthority,
     agent_id: Optional[str],
 ) -> Optional[Refusal]:
+    from app.chat.slack_post_approval import is_slack_post
     from connectors.mcp.client import PerUserCredentialUnavailable
     from src.agent_credentials import AgentCredentialUnavailable
 
@@ -1165,6 +1177,8 @@ def passthrough_forward_verdict(
             forward_user_id = enforce_personal_sign_in(tool, source, authority)
     except OwnerLoginNotLent as exc:
         return Refusal("owner_only", exc)
+    except SlackPostPersonalSignInRequired as exc:
+        return Refusal("personal_sign_in_required", exc)
     except SignInUnavailable as exc:
         return Refusal("sign_in_unavailable", exc)
     except MutatingNotAllowed as exc:
@@ -1172,7 +1186,7 @@ def passthrough_forward_verdict(
     except GrantDenied as exc:
         return Refusal("no_grant_for_you", exc)
     try:
-        enforce_per_user_credential(source, forward_user_id, agent_id=agent_id)
+        enforce_per_user_credential(source, forward_user_id, agent_id=None if is_slack_post(source, tool) else agent_id)
     except PerUserCredentialMissing as exc:
         person = authority.driver_user_id if authority.driven_by_non_owner else None
         if person and forward_user_id != person:
@@ -1184,14 +1198,10 @@ def passthrough_forward_verdict(
 
 
 def report_refused_mcp_source_urls() -> int:
-    from app.instance_config import get_mcp_source_url_runtime_enforce
-
-    switch = "mcp.source_url_runtime_enforce"
     try:
         from src.repositories import mcp_sources_repo
 
         rows = mcp_sources_repo().list_all(enabled_only=True)
-        enforced = get_mcp_source_url_runtime_enforce()
         refused = 0
         for row in rows:
             verdict = source_url_policy_verdict(row)
@@ -1199,23 +1209,18 @@ def report_refused_mcp_source_urls() -> int:
                 continue
             refused += 1
             logger.warning(
-                "mcp source %s (%s) url fails the source url policy (%s); %s is %s, so calls to it %s",
+                "mcp source %s (%s) url fails the source url policy (%s), so calls to it are refused until its url is fixed",
                 row.get("id"),
                 row.get("name") or row.get("id"),
                 verdict.reason,
-                switch,
-                "on" if enforced else "off",
-                "are refused until its url is fixed" if enforced else "are not refused",
             )
     except Exception:
         logger.exception("mcp source url policy report skipped: sources could not be read")
         return 0
     logger.info(
-        "mcp source url policy report: %d enabled source(s) checked, %d would be refused (%s is %s)",
+        "mcp source url policy report: %d enabled source(s) checked, %d refused",
         len(rows),
         refused,
-        switch,
-        "on" if enforced else "off",
     )
     return refused
 
@@ -1305,10 +1310,15 @@ def _failure_reason(diag: Any, source_id: str) -> str:
             f"Agnes could not load the credential for this source right now ({diag.error_class}). "
             "This is a temporary problem in Agnes, not with your sign-in; try again shortly."
         )
+    if diag.personal_credential and diag.fresh_credential_refused:
+        return (
+            f"the source refused a sign-in it issued moments ago (HTTP {diag.http_status}), "
+            "so reconnecting will not fix it. Ask an Agnes admin to check this source."
+        )
     if diag.personal_credential:
         return (
             f"your sign-in for this source was rejected (HTTP {diag.http_status}). "
-            f"Reconnect it at /connections/{source_id}."
+            f"Reconnect it at {reconnect_href(source_id)}."
         )
     if outcome == "unreachable":
         return f"could not connect ({diag.error_class}{detail})."
@@ -1350,13 +1360,35 @@ def connection_error_text(
     return text
 
 
+def _slack_connection_remedy(source: dict[str, Any], error: str) -> str | None:
+    from app.services.slack_mcp import is_slack_source
+
+    if not is_slack_source(source):
+        return None
+    codes = set(re.findall(r"[a-z][a-z_]+", error))
+    if "missing_scope" in codes:
+        return (
+            "The Slack connection lacks permission for this action. Ask your administrator to check its Slack scopes."
+        )
+    if codes & {"channel_not_found", "not_in_channel", "no_permission", "team_access_not_granted"}:
+        return "Slack could not open that conversation. Check the link and your access in Slack."
+    if codes & {"invalid_auth", "missing_authorization_header", "not_authed", "token_expired", "token_revoked"}:
+        if uses_personal_login(source):
+            return f"Slack rejected your sign-in. Reconnect Slack at {reconnect_href(source['id'])}."
+        return "Slack rejected the connection's credential. Ask your administrator to check the Slack connection."
+    return None
+
+
 def upstream_failure_text(exc: BaseException, source: dict[str, Any], *, is_admin: bool) -> str:
     from src import mcp_source_health
 
     diag = getattr(exc, "mcp_diagnosis", None) or mcp_source_health.diagnose(exc)
     if diag is None:
         diag = mcp_source_health.Diag(outcome=None, phase="call", error_class="Other")
-    return connection_error_text(source, diag, mcp_source_health.last_ok_at(source.get("id")), is_admin=is_admin)
+    remedy = _slack_connection_remedy(source, diag.message or "")
+    return remedy or connection_error_text(
+        source, diag, mcp_source_health.last_ok_at(source.get("id")), is_admin=is_admin
+    )
 
 
 def tool_error_text(
@@ -1367,6 +1399,9 @@ def tool_error_text(
 
     label = source_label(source)
     detail = scrub(scrubbed if scrubbed is not None else text, (), limit=TOOL_ERROR_TEXT_LIMIT)
+    remedy = _slack_connection_remedy(source, detail)
+    if remedy:
+        return remedy
     if not is_admin:
         detail = _hide_source_address(detail, source, label)
     return f"Tool {_quoted(tool_name)} on MCP source {_quoted(label)} returned an error: {detail}"

@@ -37,8 +37,12 @@ def web_client(tmp_path, monkeypatch, shared_app):
 
     close_system_db()
 
+    from app.coordination.factory import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
     app = shared_app
     yield TestClient(app)
+    reset_coordination_for_tests()
     close_system_db()
 
 
@@ -390,6 +394,27 @@ class TestDryRunFailClosed:
         assert body["llm_findings"] is None, body
         mock_review.assert_not_called()
 
+    def test_description_only_in_the_bundle_is_judged_like_the_upload(self, web_client, monkeypatch):
+        _enable_guardrails(monkeypatch)
+        _, cookies = _create_user(web_client, "heidi@x.com")
+
+        with patch(
+            "src.store_guardrails.llm_review.review_bundle",
+            return_value=_SAFE_VERDICT,
+        ) as mock_review:
+            r = web_client.post(
+                "/api/store/entities/dryrun",
+                files={"file": ("s.zip", _make_skill_zip("bundle-described"), "application/zip")},
+                data={"type": "skill"},
+                cookies=cookies,
+            )
+
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["inline_checks"]["content"]["status"] == "pass", body
+        assert body["would_publish"] is True, body
+        assert mock_review.call_args.kwargs["description"] == _OK_DESC
+
 
 class TestDryRunAntiEnumeration:
     def test_validation_fail_redacts_static_findings(self, web_client):
@@ -482,3 +507,46 @@ class TestDryRunLintOnly:
 
         assert r.status_code == 200, r.text
         mock_review.assert_called_once()
+
+
+_GATED_VERDICT = {**_SAFE_VERDICT, "review_rules": "gates", "review_model": "claude-test", "blocked_by": []}
+
+
+class TestDryRunReviewCost:
+    def _dryrun(self, client, cookies, body=_OK_BODY):
+        return client.post(
+            "/api/store/entities/dryrun",
+            files={"file": ("s.zip", _make_skill_zip(body=body), "application/zip")},
+            data={"type": "skill", "description": _OK_DESC},
+            cookies=cookies,
+        )
+
+    def test_unchanged_bundle_reuses_the_verdict_and_a_changed_one_is_reviewed(self, web_client, monkeypatch):
+        _enable_guardrails(monkeypatch)
+        _, cookies = _create_user(web_client, "erin@x.com")
+
+        with patch("src.store_guardrails.llm_review.review_bundle", return_value=_GATED_VERDICT) as mock_review:
+            first = self._dryrun(web_client, cookies)
+            second = self._dryrun(web_client, cookies)
+            assert mock_review.call_count == 1
+            changed = self._dryrun(web_client, cookies, body=_OK_BODY + " One more sentence.")
+            assert mock_review.call_count == 2
+
+        assert first.json()["would_publish"] is True
+        assert "reused_earlier_review" not in first.json()["llm_findings"]
+        assert second.json()["would_publish"] is True
+        assert second.json()["llm_findings"]["reused_earlier_review"] is True
+        assert "reused_earlier_review" not in changed.json()["llm_findings"]
+
+    def test_new_reviews_over_the_hourly_cap_are_refused(self, web_client, monkeypatch):
+        _enable_guardrails(monkeypatch)
+        monkeypatch.setattr("app.instance_config.get_guardrails_dryrun_reviews_per_hour", lambda: 4)
+        _, cookies = _create_user(web_client, "frank@x.com")
+
+        with patch("src.store_guardrails.llm_review.review_bundle", return_value=_GATED_VERDICT) as mock_review:
+            codes = [self._dryrun(web_client, cookies, body=_OK_BODY + f" Variant {i}.").status_code for i in range(3)]
+            reused = self._dryrun(web_client, cookies, body=_OK_BODY + " Variant 0.")
+
+        assert codes == [200, 200, 429]
+        assert mock_review.call_count == 2
+        assert reused.status_code == 200

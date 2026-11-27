@@ -296,3 +296,22 @@ def test_a_viewer_token_dies_with_the_session_or_connector_token_it_was_minted_f
     r = _query(world, viewer_token)
     assert r.status_code == 401, r.text
     assert world.runner.calls[1:] == []
+
+
+def test_a_viewer_app_stops_serving_data_when_its_owner_is_deactivated(world):
+    from app.auth.jwt import create_access_token
+    from src.auth_error_literals import AUTH_DETAIL_BY_REASON
+    from src.repositories import data_app_collaborators_repo, data_apps_repo, users_repo
+
+    app_id = data_apps_repo().get_by_slug(SLUG)["id"]
+    data_app_collaborators_repo().replace_for_app(app_id, [("user", "analyst1")], "owner1")
+    viewer_token = _viewer_token_via_preview(world, create_access_token("analyst1", "analyst@test.com"))
+    assert _query(world, viewer_token).status_code == 200
+    served = len(world.runner.calls)
+
+    users_repo().update(id="owner1", active=False)
+    r = _query(world, viewer_token)
+
+    assert r.status_code == 401, r.text
+    assert r.json()["detail"] == AUTH_DETAIL_BY_REASON["data_app_owner_deactivated"]
+    assert len(world.runner.calls) == served

@@ -28,7 +28,7 @@ import json
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
-from typing import Any
+from typing import Any, Literal
 
 import pydantic
 import pydantic_core
@@ -459,7 +459,7 @@ def protect_knowledge_content(payload: dict, *, search: bool = False) -> dict:
                 **hit,
                 **{
                     field: fence_untrusted(hit[field])
-                    for field in (*SEARCH_TEXT_FIELDS, "filename", "section_path", "section", "title", "name")
+                    for field in (*SEARCH_TEXT_FIELDS, "filename", "path", "section_path", "section", "title", "name")
                     if isinstance(hit.get(field), str) and hit[field]
                 },
             }
@@ -1197,6 +1197,7 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 TITLE_OVERRIDES: dict[str, str] = {
     "artifact_render": "Create A Browser Render Of A Page",
     "chat_continue_without_plugins": "Set A Conversation To Continue Without Plugins",
+    "brain_page": "Read A Brain Page",
     "monitoring_sets": "List Indicator Sets",
     "admin_scheduled_jobs": "List Built-in Jobs",
     "monitoring_set_get": "Read An Indicator Set",
@@ -1214,6 +1215,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "monitoring_snooze": "Update Finding Snooze",
     "monitoring_delivered": "Update Finding Delivery Receipts",
     "connection_offer": "Show A Connection Card In Chat",
+    "package_access_offer": "Show A Package Access Card In Chat",
     "connections_list": "List Connections For This Chat",
     "artifact_space_curate": "Update Space Organization",
     "artifact_space_map": "Read Space Map",
@@ -1353,6 +1355,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "my_settings_undo": "Apply The Previous Version Of My Agent's Setup",
     "agent_settings_update": "Update An Agent's Settings For Its Owner",
     "agent_settings_undo": "Restore An Agent's Settings Before A Change Made In This Chat",
+    "agent_settings_withdraw": "Withdraw A Settings Change Proposed In This Chat",
     "agent_creation_undo": "Delete An Agent Just Made In This Chat",
     "agent_settings_get": "Read An Agent's Settings And What Each Accepts",
     "agent_responsibilities_propose": "Propose What This Agent Answers For",
@@ -1446,7 +1449,14 @@ TITLE_OVERRIDES: dict[str, str] = {
     "data_app_query_cost": "Get Data App Query Cost",
     "data_app_views_list": "List Data App Views",
     "data_app_view_read": "Read Data App View",
+    "data_app_signals": "List Data App Signals",
+    "data_app_signals_publish": "Publish Data App Signals",
+    "data_app_signals_follow": "Set Data App Signals",
+    "data_app_signals_refresh": "Refresh Data App Signals",
     "data_app_action_call": "Run A Data App Action",
+    "data_app_ui_command": "Run A Data App Screen Step",
+    "data_app_action_read": "Read Through A Data App Action",
+    "data_app_ui_step": "Run A Safe Data App Screen Step",
     "data_app_agent_info": "Get Data App Agent Info",
     "data_app_secret_unset": "Remove Data App Secret",
     "data_app_readiness": "Check Data App Readiness",
@@ -1727,6 +1737,9 @@ def progressive_tool(
         open_world: True when the tool reaches systems outside Agnes, so its
             effects cannot be enumerated up front.
         title: Override the auto-derived human-readable title.
+        content_origin: Where the tool's result text comes from. ``agnes`` is
+            Agnes's own data; ``web``, ``exchange`` and ``connector`` are
+            content written outside Agnes.
     """
 
     def tool(
@@ -1736,8 +1749,12 @@ def progressive_tool(
         idempotent: bool | None = None,
         open_world: bool = False,
         title: str | None = None,
+        content_origin: Literal["agnes", "web", "exchange", "connector"] | None = None,
     ) -> Callable[[Callable], Callable]:
         def decorate(fn: Callable) -> Callable:
+            TOOL_CONTENT_ORIGIN[fn.__name__] = content_origin or ("web" if open_world else "agnes")
+            if open_world and content_origin is None:
+                OPEN_WORLD_WITHOUT_ORIGIN.add(fn.__name__)
             full = inspect.cleandoc(fn.__doc__ or "").strip()
             summary, has_more = summarize_docstring(full)
             description = summary or fn.__name__
@@ -1763,16 +1780,16 @@ def progressive_tool(
     return tool
 
 
+TOOL_CONTENT_ORIGIN: dict[str, str] = {}
+OPEN_WORLD_WITHOUT_ORIGIN: set[str] = set()
+
 DEFAULT_PASSTHROUGH_MAX_CHARS = 100_000
 MIN_PASSTHROUGH_MAX_CHARS = 1_000
 
 
 def passthrough_max_chars() -> int:
     from app.instance_config import get_value
-    from app.switches import switch_value
 
-    if not switch_value("mcp_passthrough_cap"):
-        return 0
     try:
         configured = int(get_value("mcp", "passthrough_max_chars", default=DEFAULT_PASSTHROUGH_MAX_CHARS))
     except (TypeError, ValueError):

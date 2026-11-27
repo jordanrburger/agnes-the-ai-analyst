@@ -16,6 +16,7 @@ import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime
+from itertools import takewhile
 from typing import Any
 from uuid import uuid4
 
@@ -333,6 +334,10 @@ class VerdictNotExpected(Exception):
     pass
 
 
+class FollowupIdTaken(Exception):
+    pass
+
+
 def _reply_hold_state(conn: Connection, issue_id: str) -> str | None:
     hold = conn.execute(sa.text("SELECT state FROM issue_answer_holds WHERE issue_id = :id"), {"id": issue_id}).first()
     if hold is None or hold[0] not in ("answering", *REPLY_RULE_STATES):
@@ -406,12 +411,12 @@ def _insert_comment(conn: Connection, values: dict[str, Any]) -> None:
             """
             INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_email, author_kind,
                                         author_team, author_display_name, body, attachments_expected,
-                                        created_at)
+                                        automated, created_at)
             VALUES (:id, :issue_id, :owner, :author_id, :author_email, :author_kind, :author_team,
-                    :author_display_name, :body, :attachments_expected, clock_timestamp())
+                    :author_display_name, :body, :attachments_expected, :automated, clock_timestamp())
             """
         ),
-        values,
+        {"automated": False, **values},
     )
 
 
@@ -445,6 +450,71 @@ def _touch_activity(conn: Connection, issue_id: str) -> None:
         ),
         {"id": issue_id},
     )
+
+
+def _insert_automated_comment(
+    conn: Connection,
+    issue_id: str,
+    *,
+    owner: str,
+    connector_id: str,
+    connector_name: str,
+    author_id: str,
+    body: str,
+    message_id: str,
+) -> str:
+    from src.repositories import issue_connectors_repo
+
+    comment_id = f"isc_{uuid4().hex[:16]}"
+    _insert_comment(
+        conn,
+        {
+            "id": comment_id,
+            "issue_id": issue_id,
+            "owner": owner,
+            "author_id": author_id,
+            "author_email": None,
+            "author_kind": "admin",
+            "author_team": None,
+            "author_display_name": connector_name,
+            "body": body,
+            "attachments_expected": 0,
+            "automated": True,
+        },
+    )
+    issue_connectors_repo().insert_inbound_message(
+        conn, connector_id=connector_id, message_id=message_id, issue_id=issue_id, comment_id=comment_id
+    )
+    _touch_activity(conn, issue_id)
+    return comment_id
+
+
+def _followup_replay(
+    conn: Connection, *, connector_id: str, message_id: str, issue_id: str, body: str, answer_comment_id: str | None
+) -> str | None:
+    known = (
+        conn.execute(
+            sa.text(
+                "SELECT m.issue_id, m.comment_id, m.direction, c.body, c.automated FROM issue_connector_messages m "
+                "LEFT JOIN issue_comments c ON c.id = m.comment_id "
+                "WHERE m.connector_id = :c AND m.external_message_id = :m"
+            ),
+            {"c": connector_id, "m": message_id},
+        )
+        .mappings()
+        .first()
+    )
+    if known is None:
+        return None
+    if (
+        known["issue_id"] == issue_id
+        and known["direction"] == "in"
+        and known["comment_id"] not in (None, answer_comment_id)
+        and known["automated"]
+        and known["body"] == body
+    ):
+        return str(known["comment_id"])
+    raise FollowupIdTaken(message_id)
 
 
 class IssueReportsPgRepository:
@@ -1511,7 +1581,7 @@ class IssueReportsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        f"SELECT c.*, {AUTOMATED_COMMENT_SQL} AS automated FROM issue_comments c "
+                        f"SELECT c.*, {AUTOMATED_COMMENT_SQL} AS automated_or_answer FROM issue_comments c "
                         "WHERE c.issue_id = :id ORDER BY c.created_at, c.id"
                     ),
                     {"id": issue_id},
@@ -1572,7 +1642,8 @@ class IssueReportsPgRepository:
                 by_state[file["state"]].append({"id": file["id"], "filename": file["filename"]})
         return [
             {
-                **dict(r),
+                **{k: v for k, v in r.items() if k != "automated_or_answer"},
+                "automated": bool(r["automated_or_answer"]),
                 "uploads": by_comment.get(str(r["id"]), []),
                 "removed_attachments": by_state["removed"],
                 "unavailable_attachments": by_state["unavailable"],
@@ -1799,28 +1870,17 @@ class IssueReportsPgRepository:
                 raise AnswerRefused("not_held", OUTCOME_TIMED_OUT)
             comment_id = None
             if body is not None:
-                comment_id = f"isc_{uuid4().hex[:16]}"
-                _insert_comment(
+                assert message_id is not None
+                comment_id = _insert_automated_comment(
                     conn,
-                    {
-                        "id": comment_id,
-                        "issue_id": issue_id,
-                        "owner": report[0],
-                        "author_id": author_id,
-                        "author_email": None,
-                        "author_kind": "admin",
-                        "author_team": None,
-                        "author_display_name": connector_name,
-                        "body": body,
-                        "attachments_expected": 0,
-                    },
+                    issue_id,
+                    owner=report[0],
+                    connector_id=connector_id,
+                    connector_name=connector_name,
+                    author_id=author_id,
+                    body=body,
+                    message_id=message_id,
                 )
-                from src.repositories import issue_connectors_repo
-
-                issue_connectors_repo().insert_inbound_message(
-                    conn, connector_id=connector_id, message_id=message_id, issue_id=issue_id, comment_id=comment_id
-                )
-                _touch_activity(conn, issue_id)
             solved = verdict == VERDICT_SOLVED
             conn.execute(
                 sa.text(
@@ -1866,6 +1926,80 @@ class IssueReportsPgRepository:
                     actor_name=connector_name,
                 )
         return {"comment_id": comment_id, "verdict": verdict, "replayed": False}
+
+    def record_followup(
+        self,
+        issue_id: str,
+        *,
+        connector_id: str,
+        connector_name: str,
+        author_id: str,
+        body: str,
+        message_id: str,
+        answers_first: bool,
+        in_transaction: Callable[[Connection], None],
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            report = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.created_by, r.external_replies_closed, "
+                        f"(SELECT o.number {_ORIGINAL_OF_SQL}r.id) AS duplicate_of FROM issue_reports r "
+                        "WHERE r.id = :id FOR UPDATE OF r"
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+            if report is None:
+                raise KeyError(issue_id)
+            hold = (
+                conn.execute(
+                    sa.text(
+                        "SELECT connector_id, answer_comment_id, verdict, state FROM issue_answer_holds "
+                        "WHERE issue_id = :id FOR UPDATE"
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+            answer_comment_id = hold["answer_comment_id"] if hold is not None else None
+            replayed = _followup_replay(
+                conn,
+                connector_id=connector_id,
+                message_id=message_id,
+                issue_id=issue_id,
+                body=body,
+                answer_comment_id=answer_comment_id,
+            )
+            if replayed is not None:
+                return {"comment_id": replayed, "replayed": True}
+            if not answers_first or hold is None or hold["connector_id"] != connector_id or hold["verdict"] is None:
+                raise AnswerRefused("not_answered")
+            if report["duplicate_of"] is not None:
+                raise IssueMarkedDuplicate(int(report["duplicate_of"]))
+            if report["external_replies_closed"]:
+                raise IssueRepliesClosed(issue_id)
+            in_transaction(conn)
+            comment_id = _insert_automated_comment(
+                conn,
+                issue_id,
+                owner=report["created_by"],
+                connector_id=connector_id,
+                connector_name=connector_name,
+                author_id=author_id,
+                body=body,
+                message_id=message_id,
+            )
+            if hold["state"] == "solved":
+                answered_at = conn.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
+                conn.execute(
+                    sa.text("UPDATE issue_answer_holds SET resolve_after = :at WHERE issue_id = :id"),
+                    {"id": issue_id, "at": resolve_after(answered_at)},
+                )
+        return {"comment_id": comment_id, "replayed": False}
 
     def ask_for_person(self, issue_id: str) -> bool:
         with self._engine.begin() as conn:
@@ -3262,7 +3396,7 @@ class IssueReportsPgRepository:
                 {"id": issue_id},
             ).scalar()
 
-    def mark_external_filed(self, issue_id: str, *, external_key: str) -> bool:
+    def mark_external_filed(self, issue_id: str, *, external_key: str, in_description: Sequence[str] = ()) -> bool:
         """Record that this report now exists in the external tracker.
 
         Returns whether the link was actually recorded.
@@ -3302,7 +3436,7 @@ class IssueReportsPgRepository:
         if not key:
             raise ValueError(f"external_key must be a non-empty string (issue {issue_id})")
         with self._engine.begin() as conn:
-            return bool(
+            filed = bool(
                 conn.execute(
                     sa.text(
                         "UPDATE issue_reports AS r "
@@ -3318,6 +3452,53 @@ class IssueReportsPgRepository:
                     {"id": issue_id, "key": key},
                 ).rowcount
             )
+            if filed and in_description:
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_comments SET external_comment_id = 'description:' || id "
+                        "WHERE issue_id = :id AND id = ANY(:ids) AND external_comment_id IS NULL "
+                        f"AND external_error IS NULL AND {OUTBOUND_AUTHOR_KINDS_SQL}"
+                    ),
+                    {"id": issue_id, "ids": list(in_description)},
+                )
+            return filed
+
+    def held_conversation(self, issue_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            hold = (
+                conn.execute(
+                    sa.text(
+                        "SELECT h.ended_at, c.name FROM issue_answer_holds h "
+                        "JOIN issue_connectors c ON c.id = h.connector_id "
+                        "WHERE h.issue_id = :id AND h.ended_at IS NOT NULL"
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+            if hold is None:
+                return None
+            comments = (
+                conn.execute(
+                    sa.text(
+                        "SELECT c.id, c.body, c.created_at, c.author_kind, c.author_display_name, c.author_email, "
+                        f"c.author_id, {AUTOMATED_COMMENT_SQL} AS automated, "
+                        "(COALESCE(c.attachments_expected, 0) > 0 OR btrim(COALESCE(c.body, '')) = '' OR EXISTS "
+                        "(SELECT 1 FROM issue_comment_uploads u WHERE u.comment_id = c.id)) AS stays_live "
+                        f"FROM issue_comments c WHERE c.issue_id = :id AND c.{OUTBOUND_AUTHOR_KINDS_SQL} "
+                        "AND c.external_comment_id IS NULL AND c.external_error IS NULL AND c.created_at <= :ended "
+                        "ORDER BY c.created_at, c.id"
+                    ),
+                    {"id": issue_id, "ended": hold["ended_at"]},
+                )
+                .mappings()
+                .all()
+            )
+        held = list(takewhile(lambda c: not c["stays_live"], comments))
+        if not held:
+            return None
+        return {"connector": hold["name"], "comments": [dict(c) for c in held]}
 
     def mark_external_error(self, issue_id: str, *, error: str | None) -> bool:
         """Record — or clear — a NON-RETRYABLE outbound failure on a report.

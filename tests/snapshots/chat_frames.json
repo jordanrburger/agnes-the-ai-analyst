@@ -76,6 +76,285 @@
         "title": "ActivityFrame",
         "type": "object"
       },
+      "AdminChangeDoneFrame": {
+        "additionalProperties": false,
+        "description": "A change made at once under the person's admin rights, shown as one compact row.",
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Category"
+          },
+          "failed": {
+            "default": false,
+            "title": "Failed",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Seq"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Summary"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Turn Id"
+          },
+          "type": {
+            "const": "admin_change_done",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "request_id"
+        ],
+        "title": "AdminChangeDoneFrame",
+        "type": "object"
+      },
+      "AdminChangeRequestFrame": {
+        "additionalProperties": false,
+        "description": "An admin change from this chat waits for the person's decision on a server-rendered card.",
+        "properties": {
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Digest"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expires At"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Preview"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Seq"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Turn Id"
+          },
+          "type": {
+            "const": "admin_change_request",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "request_id"
+        ],
+        "title": "AdminChangeRequestFrame",
+        "type": "object"
+      },
+      "AdminChangeResolvedFrame": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "result_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Result Status"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Seq"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "state_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "State Reason"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Turn Id"
+          },
+          "type": {
+            "const": "admin_change_resolved",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "request_id",
+          "state"
+        ],
+        "title": "AdminChangeResolvedFrame",
+        "type": "object"
+      },
       "AdmissionReadyFrame": {
         "additionalProperties": false,
         "properties": {
@@ -264,6 +543,31 @@
         "title": "ApprovalDecisionFrame",
         "type": "object"
       },
+      "ApprovalDecisionRefusedFrame": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "approval_decision_refused",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "request_id",
+          "reason"
+        ],
+        "title": "ApprovalDecisionRefusedFrame",
+        "type": "object"
+      },
       "ApprovalRequestFrame": {
         "additionalProperties": false,
         "description": "A tool call held for a person's decision; ``preview`` is the artifact-write card when present.",
@@ -279,6 +583,18 @@
             ],
             "default": null,
             "title": "Allow Session"
+          },
+          "always_asks": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Always Asks"
           },
           "attended": {
             "anyOf": [
@@ -308,6 +624,18 @@
             "default": null,
             "title": "Command Cut"
           },
+          "durable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Durable"
+          },
           "id": {
             "anyOf": [
               {
@@ -319,6 +647,18 @@
             ],
             "default": null,
             "title": "Id"
+          },
+          "parked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Parked"
           },
           "plan": {
             "anyOf": [
@@ -368,8 +708,16 @@
             "title": "Seq"
           },
           "timeout_seconds": {
-            "title": "Timeout Seconds",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timeout Seconds"
           },
           "tool": {
             "title": "Tool",
@@ -410,8 +758,7 @@
           "request_id",
           "tool",
           "command",
-          "reason",
-          "timeout_seconds"
+          "reason"
         ],
         "title": "ApprovalRequestFrame",
         "type": "object"
@@ -426,7 +773,8 @@
               "deny",
               "timeout",
               "cancelled",
-              "unattended"
+              "unattended",
+              "superseded"
             ],
             "title": "Decision",
             "type": "string"
@@ -1915,6 +2263,61 @@
         "type": "object"
       },
       "JsonValue": {},
+      "OutsideContentFrame": {
+        "additionalProperties": false,
+        "description": "Whether this conversation has read content from outside Agnes that the person has not cleared.",
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Seq"
+          },
+          "sources": {
+            "items": {
+              "additionalProperties": {
+                "$ref": "#/components/schemas/JsonValue"
+              },
+              "type": "object"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "tainted": {
+            "title": "Tainted",
+            "type": "boolean"
+          },
+          "type": {
+            "const": "outside_content",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "tainted"
+        ],
+        "title": "OutsideContentFrame",
+        "type": "object"
+      },
       "PingFrame": {
         "additionalProperties": false,
         "properties": {
@@ -2407,7 +2810,11 @@
         "discriminator": {
           "mapping": {
             "activity": "#/components/schemas/ActivityFrame",
+            "admin_change_done": "#/components/schemas/AdminChangeDoneFrame",
+            "admin_change_request": "#/components/schemas/AdminChangeRequestFrame",
+            "admin_change_resolved": "#/components/schemas/AdminChangeResolvedFrame",
             "admission_ready": "#/components/schemas/AdmissionReadyFrame",
+            "approval_decision_refused": "#/components/schemas/ApprovalDecisionRefusedFrame",
             "approval_request": "#/components/schemas/ApprovalRequestFrame",
             "approval_resolved": "#/components/schemas/ApprovalResolvedFrame",
             "assistant_message": "#/components/schemas/AssistantMessageFrame",
@@ -2420,6 +2827,7 @@
             "error": "#/components/schemas/ErrorFrame",
             "follow_up_taken": "#/components/schemas/FollowUpTakenFrame",
             "full_refresh": "#/components/schemas/FullRefreshFrame",
+            "outside_content": "#/components/schemas/OutsideContentFrame",
             "pong": "#/components/schemas/PongFrame",
             "question_answer_refused": "#/components/schemas/QuestionAnswerRefusedFrame",
             "question_request": "#/components/schemas/QuestionRequestFrame",
@@ -2523,6 +2931,9 @@
             "$ref": "#/components/schemas/QuestionAnswerRefusedFrame"
           },
           {
+            "$ref": "#/components/schemas/ApprovalDecisionRefusedFrame"
+          },
+          {
             "$ref": "#/components/schemas/TurnStateFrame"
           },
           {
@@ -2533,6 +2944,18 @@
           },
           {
             "$ref": "#/components/schemas/ContextClearedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/AdminChangeRequestFrame"
+          },
+          {
+            "$ref": "#/components/schemas/AdminChangeResolvedFrame"
+          },
+          {
+            "$ref": "#/components/schemas/AdminChangeDoneFrame"
+          },
+          {
+            "$ref": "#/components/schemas/OutsideContentFrame"
           }
         ]
       },
@@ -2614,6 +3037,18 @@
             ],
             "default": null,
             "title": "Outcome"
+          },
+          "parked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Parked"
           },
           "state": {
             "enum": [
@@ -3232,7 +3667,8 @@
                   "deny",
                   "timeout",
                   "cancelled",
-                  "unattended"
+                  "unattended",
+                  "superseded"
                 ],
                 "type": "string"
               },

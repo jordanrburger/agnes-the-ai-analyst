@@ -204,17 +204,7 @@
   display: flex;
   flex-direction: column;
   width: min(340px, 72%);
-  animation: sign-in-showcase-scroll 22s linear infinite;
   will-change: transform;
-}
-
-@keyframes sign-in-showcase-scroll {
-  from {
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    transform: translate3d(0, -50%, 0);
-  }
 }
 
 .sign-in-showcase__set {
@@ -226,15 +216,18 @@
 
 .sign-in-showcase__card {
   border-radius: var(--ds-radius-card);
-  background: color-mix(in srgb, var(--ds-surface) 78%, transparent);
-  -webkit-backdrop-filter: blur(20px) saturate(1.2);
-  backdrop-filter: blur(20px) saturate(1.2);
+  background: color-mix(in srgb, var(--ds-surface) 88%, transparent);
   box-shadow: var(--ds-shadow-md);
 }
 
 .sign-in-showcase__card--tile > * {
   background: transparent;
   box-shadow: none;
+}
+
+.sign-in-showcase .metric-tile {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .sign-in-showcase__agent {
@@ -315,11 +308,4 @@
 
 .sign-in-showcase__team-bots > * + * {
   margin-left: -10px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sign-in-showcase__track {
-    animation: none;
-    transform: none;
-  }
 }

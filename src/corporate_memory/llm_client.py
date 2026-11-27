@@ -165,6 +165,58 @@ def build_memory_extractor() -> StructuredExtractor:
     return build(None)
 
 
+def configured_brain_pages_model() -> str:
+    from app.instance_config import get_value
+
+    return str(get_value("corporate_memory_v2", "brain_pages_model", default="") or "").strip()
+
+
+def _brain_fallback_model(ai: dict | None, claude_model: str) -> str:
+    return claude_model if _provider(ai) in CLAUDE_PROVIDERS else _memory_fallback_model(ai)
+
+
+def build_brain_pages_extractor() -> StructuredExtractor:
+    from connectors.llm.routing import resolve_tier, routing_enabled
+
+    ai = ai_block()
+    pinned = configured_brain_pages_model()
+    default_model = resolve_tier("standard", ai) or MEMORY_DEFAULT_MODEL
+    fallback_model = _brain_fallback_model(ai, MEMORY_DEFAULT_MODEL)
+
+    def build(purpose: str | None) -> StructuredExtractor:
+        return build_default_model_extractor(
+            ai,
+            pinned=pinned,
+            default_model=default_model,
+            fallback_model=fallback_model,
+            owner="brain pages",
+            setting="corporate_memory_v2.brain_pages_model",
+            workload=MEMORY_WORKLOAD,
+            purpose=purpose,
+        )
+
+    if routing_enabled() and _has_purpose_routes(ai, MEMORY_WORKLOAD):
+        return PurposeRoutedExtractor(build, lambda purpose: _decide(ai, pinned, MEMORY_WORKLOAD, purpose))
+    return build(None)
+
+
+def build_brain_audit_extractor() -> StructuredExtractor:
+    from connectors.llm.routing import resolve_tier
+
+    ai = ai_block()
+    standard = resolve_tier("standard", ai) or MEMORY_DEFAULT_MODEL
+    return build_default_model_extractor(
+        ai,
+        pinned="",
+        default_model=resolve_tier("heavy", ai) or standard,
+        fallback_model=_brain_fallback_model(ai, standard),
+        owner="brain pages audit",
+        setting="ai.tiers.heavy",
+        workload=MEMORY_WORKLOAD,
+        purpose="brain_pages_audit",
+    )
+
+
 class PurposeRoutedExtractor:
     def __init__(
         self,

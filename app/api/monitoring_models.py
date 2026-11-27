@@ -43,6 +43,9 @@ class MonitoringVerificationOut(BaseModel):
     certified_by_email: str | None = None
     check_health: str | None = None
     last_check_at: str | None = None
+    locked: bool | None = None
+    behind: bool | None = None
+    missing_columns: dict[str, list[str]] | None = None
     data_as_of: str | None = None
     expires_at: str | None = None
     checked_at: str | None = None

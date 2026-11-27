@@ -25,7 +25,7 @@ def test_composite_pk_tables_are_in_the_pk_columns_map():
     """
     from scripts.migrate_duckdb_to_pg import _PK_COLUMNS
 
-    assert _PK_COLUMNS["session_facet_embeddings"] == ["source", "thread_id"]
+    assert _PK_COLUMNS["session_facet_embeddings"] == ["source", "thread_id", "embedding_model"]
     assert _PK_COLUMNS["session_topics"] == ["run_id", "topic_id"]
     assert _PK_COLUMNS["session_topic_assignments"] == ["run_id", "source", "thread_id"]
 

@@ -14,6 +14,13 @@ export const ComposerContextChips = ({ context }: { context: ComposerContextStat
           onRemove={() => context.setSelection(null)}
         />
       )}
+      {context.about?.about.kind === 'documents' && (
+        <ContextChip
+          label={context.about.about.title}
+          excerpt={context.about.about.files.join(' · ')}
+          onRemove={() => context.setAbout(null)}
+        />
+      )}
       {context.run && (
         <ModeChip
           removeLabel="Remove the reference to this run"

@@ -34,7 +34,8 @@ it holds more than one command, or when the card's title is the agent's own desc
 read the command, not only the title, before you allow it.
 
 Choose **Allow** to let the agent go ahead, or **Deny** to stop it. Nothing happens until you
-answer.
+answer. Where your admin lets people choose how much agents may do without asking, a card can also
+offer **Allow and switch to Everything except critical**; see [How much agents may do without asking](/documentation/agent-approvals).
 
 A command or call longer than 2,000 characters does not fit on the card. The card then shows only
 its beginning, on the card itself, with a warning that says so. Such a command is never titled
@@ -43,3 +44,7 @@ with the agent's own description of it: the card reads "Run a shell script in yo
 for the rest of the chat. Allowing it runs all of it, including the part you cannot see. When you
 cannot tell what the rest does, choose **Deny** and ask the agent to do the work in shorter
 steps.
+
+## When your chat wants to change something as an admin
+
+If you are an admin and your instance lets your chat make admin changes, a change that needs your OK shows a different card. It says what will happen, the category, and why it asks, and it has two buttons: **Run it** and **Don't run**. A card for an admin change expires after five minutes. Details are in [Admin guide: people, groups and access](/documentation/admin-access#what-your-chat-may-do-with-your-admin-rights).

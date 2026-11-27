@@ -19,6 +19,7 @@ import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
+from app.coordination.memory import MemoryCoordinationBackend
 from tests.artifacts.fakes import FakeObjectStore
 
 HOST = "hub.agnes.example.com"
@@ -53,8 +54,9 @@ class FakeRunner:
         return FakeResult()
 
 
-class FakeCache:
+class FakeCache(MemoryCoordinationBackend):
     def __init__(self) -> None:
+        super().__init__()
         self.values: dict[str, str] = {}
 
     def kv_set(self, key: str, value: str, ttl_s: int | None = None) -> None:
@@ -441,7 +443,7 @@ def test_a_viewer_refresh_runs_as_the_reader_and_is_never_stored(client, stack, 
         headers={"Authorization": f"Bearer {create_access_token(OWNER, 'o@example.com')}"},
     )
     assert api.status_code == 200, api.text
-    assert api.json()["error"] == "credential_missing"
+    assert api.json()["error"] and "credential_missing" not in api.json()["error"]
     assert api.json()["error_connection"] == {"key": "bigquery", "label": "Google (BigQuery)"}
 
 

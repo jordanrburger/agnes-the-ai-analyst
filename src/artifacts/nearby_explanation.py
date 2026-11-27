@@ -71,6 +71,10 @@ def _plain(text: str) -> str:
     return _without_attributes(_URL.sub(" . ", _LINK_TARGET.sub("] ", decoded)))
 
 
+def plain_text(text: str) -> str:
+    return _plain(text)
+
+
 def _words(text: str) -> list[str]:
     return [token for token in _TOKEN.findall(_normal(text)) if token[:1].isalnum()]
 
@@ -79,11 +83,11 @@ def _usable(token: str) -> bool:
     return token[:1].isalnum() and len(token) >= MIN_TOKEN_CHARS and not token.isdigit() and token not in STOPWORDS
 
 
-def term_counts(texts: Iterable[str], excluded: frozenset[str] = frozenset()) -> Counter[str]:
+def term_counts(texts: Iterable[str], excluded: frozenset[str] = frozenset(), *, plain: bool = False) -> Counter[str]:
     counts: Counter[str] = Counter()
     for text in texts:
         previous: str | None = None
-        for token in _TOKEN.findall(_plain(text)):
+        for token in _TOKEN.findall(text if plain else _plain(text)):
             if not _usable(token) or token in excluded:
                 previous = None
                 continue
@@ -130,7 +134,11 @@ def coverage_pct(score: float) -> int:
 def sentence(coverage: int, top_pair: dict[str, str] | None, terms: Sequence[str], section_level: bool) -> str:
     parts = [f"Matches this section at {coverage}%" if section_level else f"Covers {coverage}% of this document"]
     if top_pair is not None and top_pair["source_heading"] and top_pair["heading"]:
-        parts.append(f'strongest match: "{top_pair["source_heading"]}" and "{top_pair["heading"]}"')
+        source_heading, heading = top_pair["source_heading"], top_pair["heading"]
+        if source_heading.strip().casefold() == heading.strip().casefold():
+            parts.append(f'strongest match: "{heading}"')
+        else:
+            parts.append(f'strongest match: "{source_heading}" and "{heading}"')
     if terms:
         parts.append("shared terms: " + ", ".join(terms))
     return "; ".join(parts) + "."

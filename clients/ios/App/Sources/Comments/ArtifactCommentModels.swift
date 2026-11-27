@@ -1,7 +1,7 @@
 import AgnesCore
 import Foundation
 
-enum CommentStatus: String, CaseIterable, Identifiable, Sendable {
+enum CommentStatus: String, Codable, CaseIterable, Identifiable, Sendable {
   case open
   case addressed
   case dismissed
@@ -17,12 +17,13 @@ enum CommentStatus: String, CaseIterable, Identifiable, Sendable {
   }
 }
 
-struct CommentReply: Identifiable, Equatable, Sendable {
+struct CommentReply: Identifiable, Codable, Equatable, Sendable {
   let id: String
   let body: String
   let authorID: String?
   let authorName: String
   let createdAt: String?
+  var mentions: [String]?
 
   static func decode(_ value: JSONValue) -> CommentReply? {
     guard let id = commentText(value["id"]) else { return nil }
@@ -31,11 +32,11 @@ struct CommentReply: Identifiable, Equatable, Sendable {
       body: value["body"]?.stringValue ?? "",
       authorID: commentText(value["author_user_id"]),
       authorName: commentText(value["author_name"]) ?? CommentText.unknownAuthor,
-      createdAt: commentText(value["created_at"]))
+      createdAt: commentText(value["created_at"]), mentions: commentMentions(value))
   }
 }
 
-struct CommentThread: Identifiable, Equatable, Sendable {
+struct CommentThread: Identifiable, Codable, Equatable, Sendable {
   let id: String
   let pageID: String?
   let pageCanonicalID: String?
@@ -54,6 +55,7 @@ struct CommentThread: Identifiable, Equatable, Sendable {
   let replies: [CommentReply]
   var prefix = ""
   var suffix = ""
+  var mentions: [String]?
 
   var isPassage: Bool { quote != nil }
   var anchor: PassageAnchor? { quote.map { PassageAnchor(exact: $0, prefix: prefix, suffix: suffix) } }
@@ -80,7 +82,7 @@ struct CommentThread: Identifiable, Equatable, Sendable {
       stale: value["anchor_stale"]?.boolValue ?? false,
       replies: (value["replies"]?.arrayValue ?? []).compactMap(CommentReply.decode),
       prefix: value["selector"]?["prefix"]?.stringValue ?? "",
-      suffix: value["selector"]?["suffix"]?.stringValue ?? "")
+      suffix: value["selector"]?["suffix"]?.stringValue ?? "", mentions: commentMentions(value))
   }
 }
 
@@ -260,6 +262,10 @@ enum MentionToken {
   private static func isWord(_ character: Character) -> Bool {
     character.isLetter || character.isNumber || character == "_"
   }
+}
+
+private func commentMentions(_ value: JSONValue) -> [String]? {
+  value["mentions"]?.arrayValue.map { $0.compactMap { $0["user_id"]?.stringValue } }
 }
 
 private func commentText(_ value: JSONValue?) -> String? {

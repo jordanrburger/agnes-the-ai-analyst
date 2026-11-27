@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import {
   ToolCallApproval,
   type ToolCallApprovalAction,
@@ -18,6 +19,8 @@ import { PLAN_COPY } from './planCopy'
 import type { ApprovalCard, ApprovalChoice, ApprovalDecision } from './model'
 import { QuickApprovalFrame } from './QuickApprovalFrame'
 import { QuickPlanCard } from './QuickPlanCard'
+import { useStopAsking } from './useChatApprovalLevel'
+import { APPROVAL_LEVEL_NAMES } from '../me-profile/approvalLevelOptions'
 
 type Status = Parameters<typeof ToolCallApproval>[0]['status']
 
@@ -28,9 +31,11 @@ const STATUS: Readonly<Record<ApprovalDecision, Status>> = {
   timeout: 'cancelled',
   cancelled: 'cancelled',
   unattended: 'unattended',
+  superseded: 'cancelled',
 }
 
 const SESSION_LABEL = 'Allow for this chat'
+const STOP_ASKING_LABEL = `Allow and switch to ${APPROVAL_LEVEL_NAMES.except_critical}`
 
 const QUICK_PLAN_RECORD: Partial<Record<ApprovalDecision, string>> = {
   allow: `You chose ${PLAN_COPY.approveLabel}`,
@@ -124,6 +129,11 @@ export const ApprovalDecisionView = ({
   onDecide: (decision: ApprovalChoice, change?: string) => void
 }) => {
   const view = approvalView(card, brand)
+  const stopAsking = useStopAsking()
+  const { settle } = stopAsking
+  useEffect(() => {
+    if (card.decision) settle(card.requestId, card.decision)
+  }, [card.decision, card.requestId, settle])
   if (card.decision) {
     const record = (
       <ToolCallApproval
@@ -155,6 +165,8 @@ export const ApprovalDecisionView = ({
   }
   const sessionOffered = quick && card.sessionAllowed === true && !view.danger && !view.cut
   const sessionLabel = sessionOffered ? SESSION_LABEL : undefined
+  const stopOffered =
+    !sessionOffered && stopAsking.offered && !card.alwaysAsks && !view.plan && !view.cut
   const pending = (
     <ToolCallApproval
       status="pending"
@@ -170,7 +182,15 @@ export const ApprovalDecisionView = ({
       extraAction={
         sessionOffered
           ? { label: SESSION_LABEL, onClick: () => onDecide('allow_session') }
-          : undefined
+          : stopOffered
+            ? {
+                label: STOP_ASKING_LABEL,
+                onClick: () => {
+                  stopAsking.request(card.requestId)
+                  onDecide('allow')
+                },
+              }
+            : undefined
       }
       onApprove={() => onDecide('allow')}
       onReject={() => onDecide('deny')}

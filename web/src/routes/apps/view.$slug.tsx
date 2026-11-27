@@ -3,15 +3,25 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
 import { ViewerPage } from '../../patterns'
+import { toast } from '../../patterns/toast'
+import { humanError } from '../../api/errorMessages'
 import { KindTile } from '../../patterns/KindTile'
 import { StateView } from '../../patterns/StateView'
 import { StatusMark } from '../../patterns/StatusMark'
 import { canOpenApp } from '../../features/artifacts-filters/appRows'
 import { agentViewsSwitchedOff, dataAppDetailApi } from '../../features/data-app-detail/api'
 import { AGENT_ACCESS_QUERY_KEY, DETAIL_QUERY_KEY } from '../../features/data-app-detail/keys'
-import { appState } from '../../features/data-app-detail/present'
-import { AppCanvas, LoadFailed, SettingsBlocked } from '../../features/data-app-view/AppCanvas'
+import { startLastWorking } from '../../features/data-app-detail/lastWorking'
+import { appState, linkedBadge } from '../../features/data-app-detail/present'
+import { AppCanvas, LoadFailed } from '../../features/data-app-view/AppCanvas'
+import { AccessChip } from '../../features/data-app-view/AccessChip'
+import { accessChip } from '../../features/data-app-view/accessSummary'
+import { ownerLabel, unavailableView } from '../../features/data-app-view/unavailable'
+import { UnavailableState } from '../../features/data-app-view/UnavailableState'
+import { useAnswering, useFrameGrace } from '../../features/data-app-view/useAnswering'
 import { AskAppBar } from '../../features/data-app-view/AskAppBar'
+import { CommandConfirmBar } from '../../features/data-app-view/CommandConfirmBar'
+import { useAppUiCommands } from '../../features/data-app-view/useAppUiCommands'
 import { ShowConversationButton } from '../../features/data-app-view/ShowConversationButton'
 import { AskSheet } from '../../features/data-app-view/AskSheet'
 import { SplitHandle, readShare } from '../../features/data-app-view/SplitHandle'
@@ -62,6 +72,9 @@ const ASK_LEAVE_COPY = {
 }
 
 const NOT_SERVED_STATES = new Set(['stopped', 'failed', 'error'])
+const WAKING_STATES = new Set(['sleeping', 'deploying'])
+const WAKING_POLL_MS = 3000
+const WAKING_POLL_FOR_MS = 450_000
 
 function DataAppViewRoute() {
   const { slug } = Route.useParams()
@@ -74,11 +87,20 @@ function DataAppViewRoute() {
   const brand = bootstrap.instance.brand_short || 'Agnes'
   const canChat = agentAccessOn && bootstrap.user.can_chat === true
   const [panel, setPanel] = useState<string | null>(null)
+  const wakingSince = useRef<number | null>(null)
 
   const query = useQuery({
     queryKey: DETAIL_QUERY_KEY(slug),
     queryFn: () => (on ? client.get(slug) : Promise.reject(new ApiError('Not found', 404, []))),
     retry: on ? 1 : false,
+    refetchInterval: (q) => {
+      if (!WAKING_STATES.has(q.state.data?.state ?? '')) {
+        wakingSince.current = null
+        return false
+      }
+      wakingSince.current ??= Date.now()
+      return Date.now() - wakingSince.current < WAKING_POLL_FOR_MS ? WAKING_POLL_MS : false
+    },
   })
   const app = query.data
   const servable =
@@ -97,6 +119,9 @@ function DataAppViewRoute() {
   })
 
   const [attempt, setAttempt] = useState(0)
+  const silent = useAnswering(client, slug, running && app?.state === 'running')
+  const [frameLoadStart, setFrameLoadStart] = useState<number | null>(null)
+  const answering = useFrameGrace(frameLoadStart, silent.recheck) ? null : silent.answering
   const needsGrant = running && !!app && !isIsolatedOrigin(app.url) && app.my_role === 'owner'
   const grant = usePreviewGrant(api, slug, needsGrant, attempt)
 
@@ -108,7 +133,14 @@ function DataAppViewRoute() {
   const notFound = <StateView size="page" state="not_found" message="This app no longer exists." />
 
   const declared = tabsOf(access.data?.tabs, app?.name ?? 'App')
-  const activeTab = declared.find((tab) => tab.id === search.tab && tab.id !== ROOT_TAB) ?? null
+  const startTab = search.tab ? null : (declared.find((tab) => tab.id !== ROOT_TAB) ?? null)
+  const activeTab = declared.find((tab) => tab.id === search.tab && tab.id !== ROOT_TAB) ?? startTab
+  const waitingForTabs = running && agentAccessOn && access.isPending
+  const navigate = Route.useNavigate()
+  const startTabId = startTab?.id ?? null
+  useEffect(() => {
+    if (startTabId) void navigate({ search: { tab: startTabId }, replace: true })
+  }, [startTabId, navigate])
   const pinItems = usePinMenu({
     enabled: pinsOn && running,
     slug,
@@ -126,6 +158,12 @@ function DataAppViewRoute() {
     tab: activeAskTab,
   })
   const canAsk = canChat && !agentViewsSwitchedOff(access.error)
+  const askWaiting = Object.values(ask.session.state.decisions).some(
+    (card) => card.decision === null,
+  )
+  useEffect(() => {
+    if (askWaiting) setPanel(ASK_PANEL)
+  }, [askWaiting])
   const answered = ask.session.state.items.filter(
     (item) => item.kind === 'message' && item.message.role === 'assistant',
   ).length
@@ -213,56 +251,144 @@ function DataAppViewRoute() {
       window.removeEventListener('message', onMessage)
     }
   }, [canAsk, running, appUrl])
+  const commands = useAppUiCommands({
+    api,
+    slug,
+    enabled:
+      running &&
+      agentAccessOn &&
+      access.data?.status === 'ready' &&
+      (access.data.ui_targets?.length ?? 0) > 0,
+    origin: frameOrigin(appUrl ?? '', window.location.origin),
+    frameWindow: () =>
+      document.querySelector<HTMLIFrameElement>('.viewer-page__canvas iframe')?.contentWindow ??
+      null,
+  })
+  const canManage = app?.can_edit ?? (app?.my_role === 'owner' || app?.my_role === 'admin')
+  const ownsAccess = app?.my_role === 'owner' || app?.my_role === 'admin'
+  const start = useMutation({
+    mutationFn: () => startLastWorking(client, slug, app?.deployed_sha),
+    meta: { success: { inPlace: true } },
+    onSuccess: () => query.refetch(),
+    onError: (error: unknown) => toast.error(humanError(error)),
+  })
   const availability = askAvailability({
     accessStatus: access.data?.status,
     accessFailed: access.isError,
     settingsHref: detailHref,
     brand,
-    canManage: app?.my_role === 'owner' || app?.my_role === 'admin',
+    canManage,
   })
 
   return (
     <ViewerPage
-      query={query}
+      query={{
+        data: query.data,
+        isPending: query.isPending,
+        isError: query.isError && !query.data,
+        error: query.error,
+      }}
       bar={(entity) => {
         const state = appState(entity)
         return {
-          back: { href: detailHref, label: 'Back to the app' },
+          back: { href: '/apps', label: 'All apps' },
           lead: <KindTile kind="app" size={20} />,
           title: entity.name,
-          marks: <StatusMark tone={state.tone} label={state.label} quiet />,
+          marks:
+            entity.kind === 'linked' ? (
+              linkedBadge(entity)
+            ) : entity.state === 'running' && answering === false ? (
+              <StatusMark tone="failed" label="Not answering" />
+            ) : (
+              <StatusMark tone={state.tone} label={state.label} />
+            ),
+          secondaryAction:
+            entity.kind === 'hosted' && !entity.is_draft ? (
+              <AccessChip
+                chip={accessChip({
+                  visibility: entity.visibility,
+                  dataIdentity: entity.data_identity,
+                  serviceAccountName: entity.service_account?.name ?? null,
+                  ownerName: ownerLabel(entity.owner_name, entity.owner_email),
+                  isOwner: entity.my_role === 'owner',
+                  canManage: ownsAccess,
+                  agents: access.data
+                    ? {
+                        enabled: access.data.enabled,
+                        ready: access.data.status === 'ready',
+                        allowed: access.data.allowed_agents
+                          ? access.data.allowed_agents.length
+                          : null,
+                      }
+                    : null,
+                })}
+                href={
+                  ownsAccess
+                    ? `${detailHref}#${
+                        entity.visibility !== 'private' && entity.data_identity === 'owner'
+                          ? 'identity'
+                          : 'access'
+                      }`
+                    : null
+                }
+              />
+            ) : undefined,
           menu: [
             ...(canOpenApp(entity)
               ? [{ label: 'Open in a new tab', href: entity.url, external: true }]
               : []),
-            ...pinItems,
             { label: 'App settings', href: detailHref },
+            ...pinItems,
           ],
         }
       }}
       canvas={(entity) => {
-        if (!servable) {
-          return (
-            <SettingsBlocked
-              title="This app can't be shown here"
-              message={
-                entity.is_draft
-                  ? 'A draft is opened from its own page once it is deployed.'
-                  : 'Only a hosted app that is deployed can be shown inside Agnes.'
-              }
-              href={detailHref}
+        const owner = ownerLabel(entity.owner_name, entity.owner_email)
+        const blocked = unavailableView({
+          name: entity.name,
+          kind: entity.kind,
+          state: entity.state,
+          stateDetail: entity.state_detail,
+          isDraft: entity.is_draft === true,
+          trashed: Boolean(entity.trashed_at),
+          servable,
+          canManage,
+          isOwner: entity.my_role === 'owner',
+          canStart: Boolean(entity.deployed_sha) && entity.can_author !== false,
+          ownerName: owner,
+          hasOwnerEmail: Boolean(entity.owner_email),
+          answering: answering ?? undefined,
+        })
+        const askGuard = canAsk ? (
+          <LeaveGuard dirty={ask.value.trim() !== ''} copy={ASK_LEAVE_COPY} />
+        ) : null
+        if (blocked) {
+          const unavailable = (
+            <UnavailableState
+              view={blocked}
+              appName={entity.name}
+              url={entity.url}
+              ownerName={owner}
+              ownerEmail={entity.owner_email}
+              settingsHref={detailHref}
+              starting={start.isPending}
+              onStart={() => start.mutate()}
+              retrying={silent.checking}
+              onRetry={() => {
+                silent.retry()
+                setAttempt((n) => n + 1)
+              }}
             />
           )
-        }
-        if (!running) {
           return (
-            <SettingsBlocked
-              title="This app is not running"
-              message="A stopped or failed app does not start when it is opened. Its owner or an admin starts it again by deploying it from the app's page."
-              href={detailHref}
-            />
+            <>
+              {unavailable}
+              {askGuard}
+            </>
           )
         }
+        if (waitingForTabs)
+          return <StateView size="page" state="loading" message="Opening the app…" />
         const responderName =
           access.data?.allowed_agents?.find((agent) => agent.id === ask.agentId)?.name ?? brand
         const askBar = (
@@ -286,6 +412,13 @@ function DataAppViewRoute() {
             }}
           />
         )
+        const confirmBar = commands.confirming ? (
+          <CommandConfirmBar
+            command={commands.confirming}
+            onAllow={commands.allow}
+            onDecline={commands.decline}
+          />
+        ) : null
         const withAsk = (content: ReactNode) =>
           canAsk ? (
             <div ref={splitArea} className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
@@ -298,12 +431,14 @@ function DataAppViewRoute() {
                   <ShowConversationButton onClick={() => setPanel(ASK_PANEL)} />
                 )}
               </div>
+              {confirmBar}
               {panel === ASK_PANEL ? (
                 <>
                   <SplitHandle share={share} onChange={setShare} area={() => splitArea.current} />
                   <AskSheet
                     brand={brand}
                     session={ask.session}
+                    client={ask.client}
                     chatId={ask.chatId}
                     chats={chats}
                     onSelect={ask.openChat}
@@ -316,18 +451,23 @@ function DataAppViewRoute() {
               ) : (
                 askBar
               )}
-              <LeaveGuard dirty={ask.value.trim() !== ''} copy={ASK_LEAVE_COPY} />
+              {askGuard}
             </div>
           ) : (
-            content
+            <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
+              {content}
+              {confirmBar}
+            </div>
           )
         const open = (path: string, title: string) => (
           <AppCanvas
+            key={attempt}
             grant={grant}
             target={frameTarget({ url: entity.url, slug, myRole: entity.my_role }, path)}
             title={title}
             openHref={entity.url}
             onRetry={() => setAttempt((n) => n + 1)}
+            onLoadStart={setFrameLoadStart}
           />
         )
         if (!activeTab) return withAsk(open('', entity.name))

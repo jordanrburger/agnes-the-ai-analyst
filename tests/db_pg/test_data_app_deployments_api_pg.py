@@ -172,7 +172,7 @@ class TestRecording:
 
         env["runner"].status = lambda slug: {"container": "running", "ready": True}
         r = env["client"].get(f"/api/data-apps/{env['slug']}/readiness", headers=_auth(env["owner_token"]))
-        assert r.json() == {"state": "running", "ready": True}
+        assert r.json() == {"state": "running", "ready": True, "checked": True}
 
         rows = _list(env).json()["deployments"]
         assert len(rows) == 1
@@ -200,7 +200,7 @@ class TestRecording:
             data_apps_api.release_op_lease(env["slug"], holder)
 
         r = env["client"].get(f"/api/data-apps/{env['slug']}/readiness", headers=_auth(env["owner_token"]))
-        assert r.json() == {"state": "running", "ready": True}
+        assert r.json() == {"state": "running", "ready": True, "checked": True}
         rows = _list(env).json()["deployments"]
         assert rows[0]["state"] == "succeeded"
 

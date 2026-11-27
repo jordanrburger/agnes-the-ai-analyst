@@ -30,8 +30,10 @@ NOT NULL.
 from __future__ import annotations
 
 import logging
+import time
 import uuid
-from typing import Optional
+from collections.abc import Mapping
+from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +133,7 @@ def ensure_agnes_instance_user() -> dict:
         user = users.get_by_email(AGNES_INSTANCE_USER_EMAIL)
     return user
 
+
 MEMORY_CHECK_RUNNER_USER_EMAIL = "memory-check-runner@system.local"
 MEMORY_CHECK_RUNNER_USER_NAME = "Memory Check Runner"
 
@@ -159,4 +162,59 @@ def ensure_memory_check_runner_user(conn: Optional[object] = None) -> dict:
     from app.auth.group_sync import ensure_everyone_membership
 
     ensure_everyone_membership(user["id"], added_by="app.auth.system_users:ensure_memory_check_runner_user")
+    return user
+
+
+BRAIN_USER_EMAIL = "brain@system.local"
+BRAIN_USER_NAME = "Agnes Brain"
+BRAIN_ORIGIN = "brain"
+BRAIN_ID_MISS_TTL_S = 60.0
+_brain_id: list[tuple[Any, str | None, float]] = []
+
+
+def brain_user_id() -> str | None:
+    from src.db_pg import get_engine
+    from src.repositories import use_pg, users_repo
+
+    if not use_pg():
+        return None
+    engine = get_engine()
+    now = time.monotonic()
+    if _brain_id and _brain_id[0][0] is engine:
+        _, known, at = _brain_id[0]
+        if known is not None or now - at < BRAIN_ID_MISS_TTL_S:
+            return known
+    user = users_repo().get_by_email(BRAIN_USER_EMAIL)
+    found = str(user["id"]) if user else None
+    _brain_id[:] = [(engine, found, now)]
+    return found
+
+
+def is_brain_artifact(artifact: Mapping[str, Any]) -> bool:
+    return artifact.get("origin") == BRAIN_ORIGIN
+
+
+def ensure_brain_user(conn: Optional[object] = None) -> dict:
+    from src.repositories import users_repo
+    from src.service_accounts import SYSTEM_IDENTITY_KIND
+
+    users = users_repo()
+    user = users.get_by_email(BRAIN_USER_EMAIL)
+    if not user:
+        try:
+            users.create(
+                id=str(uuid.uuid4()),
+                email=BRAIN_USER_EMAIL,
+                name=BRAIN_USER_NAME,
+                password_hash=None,
+            )
+        except Exception:
+            if users.get_by_email(BRAIN_USER_EMAIL) is None:
+                raise
+        user = users.get_by_email(BRAIN_USER_EMAIL)
+        logger.info("Seeded the Agnes Brain identity: %s", BRAIN_USER_EMAIL)
+    if user.get("kind") != SYSTEM_IDENTITY_KIND:
+        users.mark_system_identity(user["id"])
+        user = users.get_by_email(BRAIN_USER_EMAIL)
+    _brain_id.clear()
     return user

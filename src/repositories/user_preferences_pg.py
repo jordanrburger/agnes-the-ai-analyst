@@ -84,6 +84,27 @@ class UserPreferencesPgRepository:
             )
         return enabled
 
+    def get_decision_offers(self, user_id: str) -> bool:
+        with self._engine.connect() as conn:
+            value = conn.execute(
+                sa.text("SELECT decision_offers FROM user_preferences WHERE user_id = :u"), {"u": user_id}
+            ).scalar()
+        return value is not False
+
+    def set_decision_offers(self, user_id: str, enabled: bool) -> bool:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """INSERT INTO user_preferences (user_id, decision_offers, updated_at)
+                       VALUES (:u, :v, :now)
+                       ON CONFLICT (user_id) DO UPDATE SET
+                         decision_offers = EXCLUDED.decision_offers,
+                         updated_at = EXCLUDED.updated_at"""
+                ),
+                {"u": user_id, "v": enabled, "now": datetime.now(UTC)},
+            )
+        return enabled
+
     def get_google_chat_notifications(self, user_id: str) -> bool:
         with self._engine.connect() as conn:
             value = conn.execute(
@@ -122,8 +143,7 @@ class UserPreferencesPgRepository:
             ).all()
         found = {str(row[0]): row[1] for row in rows}
         return {
-            user_id: found[user_id] if found.get(user_id) in ARTIFACT_LIVE_CURSORS else "unset"
-            for user_id in user_ids
+            user_id: found[user_id] if found.get(user_id) in ARTIFACT_LIVE_CURSORS else "unset" for user_id in user_ids
         }
 
     def set_artifact_live_cursors(self, user_id: str, value: str) -> str:
@@ -196,6 +216,9 @@ class UserPreferencesPgRepository:
         return level
 
     def effective_approval_level(self, user_id: str, agent_id: str | None) -> str:
+        return self.chosen_approval_level(user_id, agent_id) or "ask"
+
+    def chosen_approval_level(self, user_id: str, agent_id: str | None) -> str | None:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
@@ -208,4 +231,4 @@ class UserPreferencesPgRepository:
         for value in row:
             if value in APPROVAL_LEVELS:
                 return value
-        return "ask"
+        return None

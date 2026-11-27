@@ -1,3 +1,4 @@
+import { retryWhileServerIsAway } from '../../api/queryClient'
 import { Button, ButtonInline } from '@keboola/design'
 import { Link2Icon } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -51,7 +52,7 @@ export const ConnectionOfferCard = ({
     queryFn: () => client.card(target, card.session_id),
     initialData: card,
     initialDataUpdatedAt: 0,
-    retry: false,
+    retry: retryWhileServerIsAway,
   })
   const current = live.data
   const sourceId = current.source_id ?? ''
@@ -111,6 +112,12 @@ export const ConnectionOfferCard = ({
       await client.requestAccess(sourceId, card.session_id)
       return null
     })
+  const allowSelf = () =>
+    run(async () => {
+      const request = await client.requestAccess(sourceId, card.session_id)
+      await client.approveAccess(request.id)
+      return null
+    })
 
   const action =
     current.kind === 'connect' && current.href && current.redirect ? (
@@ -134,6 +141,14 @@ export const ConnectionOfferCard = ({
       <ButtonInline color="link" disabled={busy} onClick={undo}>
         Undo
       </ButtonInline>
+    ) : current.kind === 'request_access' && current.admin && current.href ? (
+      <AppLink href={current.href} external className="tw:text-sm">
+        Open {current.name} in MCP sources
+      </AppLink>
+    ) : current.kind === 'request_access' && current.admin ? (
+      <Button variant="secondary" size="small" disabled={busy} onClick={allowSelf}>
+        Give me access
+      </Button>
     ) : current.kind === 'request_access' ? (
       <Button variant="secondary" size="small" disabled={busy} onClick={ask}>
         Ask an admin for access

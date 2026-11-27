@@ -34,13 +34,21 @@ import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import { SettingsChangeCard } from '../settings-changes/SettingsChangeCard'
 import type { SettingsChangesClient } from '../settings-changes/api'
 import type { ConversationalAgentsClient } from '../conversational-agents/api'
-import { settingsChangeIdsOf, settingsChangeOf } from './settingsChangeResult'
+import { settingsChangeIdsOf, settingsChangeOf, withdrawnChangeOf } from './settingsChangeResult'
+import { WithdrawnChangeSync } from '../settings-changes/WithdrawnChangeSync'
 import { SecretOfferCard } from '../settings-changes/SecretOfferCard'
 import { secretCardOf } from '../settings-changes/secretCardResult'
 import { SetupChoices } from './SetupChoices'
 import { setupChoicesOf } from './setupAnswers'
 import type { ChatConnectionsClient } from '../chat-connections/api'
 import { ConnectionOfferCard } from '../chat-connections/ConnectionOfferCard'
+import type { PackageAccessClient } from '../package-access/api'
+import { PackageAccessOfferCard } from '../package-access/PackageAccessOfferCard'
+import {
+  allQueryAccessOffers,
+  packageAccessCardOf,
+} from '../package-access/packageAccessCardResult'
+import { QueryAccessOfferCard } from '../package-access/QueryAccessOfferCard'
 import { NotConnectedCards } from '../chat-connections/NotConnectedCards'
 import { connectionCardOf } from '../chat-connections/connectionCardResult'
 import type { WorkflowRunCardClient } from '../workflow-run-card/api'
@@ -50,8 +58,11 @@ import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
 import { AnswerDataTable } from './AnswerDataTable'
-import { DocumentResults } from './DocumentResults'
-import { documentLinks } from './foundDocuments'
+import { DocumentResults, documentSearchText, searchAgainMessage } from './DocumentResults'
+import { withDocumentSearch } from './documentSearch'
+import type { DocumentPreview } from './documentPreview'
+import { chosenFilesContext, type FoundDocument } from './foundDocuments'
+import { referToRow } from './genui/viewState'
 import { notConnectedTarget, tableMarkdown } from './toolText'
 import { ANSWER_COMPONENTS } from './AnswerLink'
 import { answerExtras, settledExtras, type AnswerExtra } from './answerTables'
@@ -65,12 +76,14 @@ import { StepRun } from './StepRun'
 import { TimedOutApprovalCard } from './TimedOutApprovalCard'
 import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutApproval'
 import { stripTrailerFences } from './trailerFences'
-import { heldKey, liveStatus, textingStyleOn, updateKeys } from './textingStyle'
+import { heldKeys, liveStatus, updateKeys } from './textingStyle'
 import { TextBubble } from './TextBubble'
 import { ViewHostProvider, type ViewHost } from './genui/viewContextProvider'
+import { answerPieces, viewShowsFigures } from './genui/fence'
 
 const COLLAPSE_AFTER_PX = 2500
 const OLDER_COLLAPSE_AFTER_PX = 1200
+const NOTHING_HELD: ReadonlySet<string> = new Set()
 
 export interface AssistantIdentity {
   seed: string
@@ -88,6 +101,7 @@ export interface Suggest {
   disabledReason?: string
   onPick: (text: string, turnId: string | null) => void
   onSend?: (text: string) => void
+  onResend?: (text: string) => void
   onSendAction?: (text: string, turnId: string | null) => void
   onFocus?: () => void
 }
@@ -108,6 +122,8 @@ export const AssistantMessage = ({
   onFeedback,
   onAskAgain,
   question,
+  asked: askedText = '',
+  replyAfter = '',
   decisions,
   decisionHandlers,
   suggest,
@@ -118,9 +134,11 @@ export const AssistantMessage = ({
   conversationalAgents,
   chatConnections,
   workflowRunCards,
+  packageAccess,
   chatId,
   fileChips,
   citations,
+  documentPreview,
   paneErrored,
   onOpenApp,
   pinToHome,
@@ -137,6 +155,8 @@ export const AssistantMessage = ({
   onFeedback: SendFeedback
   onAskAgain: (() => void) | undefined
   question: string
+  asked?: string
+  replyAfter?: string
   decisions: Readonly<Record<string, DecisionCard>>
   decisionHandlers: DecisionHandlers
   suggest: Suggest | undefined
@@ -147,9 +167,11 @@ export const AssistantMessage = ({
   conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
   workflowRunCards?: WorkflowRunCardClient
+  packageAccess?: PackageAccessClient
   chatId?: string
   fileChips: FileChipsContext | undefined
   citations: Citations | undefined
+  documentPreview?: DocumentPreview
   paneErrored: ReadonlySet<string>
   onOpenApp?: OpenDataApp
   pinToHome: PinToHome | undefined
@@ -176,8 +198,9 @@ export const AssistantMessage = ({
       onAsk: viewSend,
       onFocusComposer: viewFocus,
       askBlockedReason: viewBlocked,
+      replied: replyAfter,
     }),
-    [chatId, message.id, viewSend, viewFocus, viewBlocked],
+    [chatId, message.id, viewSend, viewFocus, viewBlocked, replyAfter],
   )
   const provenance = live ? null : <AnswerProvenance message={message} citations={citations} />
   const all = segmentsOf(message.parts).filter(
@@ -187,16 +210,16 @@ export const AssistantMessage = ({
   const extras = useMemo(() => {
     if (!next || message.id.startsWith('local-')) return new Map<string, AnswerExtra[]>()
     const parsed = segmentsOf(message.parts)
-    return live
-      ? settledExtras(parsed)
-      : answerExtras(
-          parsed.flatMap((segment) => (segment.kind === 'steps' ? [segment] : [])),
-          messageText(message.parts),
-        )
+    if (live) return settledExtras(parsed)
+    const stepSegments = parsed.flatMap((segment) => (segment.kind === 'steps' ? [segment] : []))
+    return withDocumentSearch(
+      answerExtras(stepSegments, messageText(message.parts)),
+      stepSegments,
+      true,
+    )
   }, [next, live, message.id, message.parts])
-  const texting = textingStyleOn()
-  const updates = texting ? updateKeys(segments) : new Set<string>()
-  const held = texting && live ? heldKey(segments) : null
+  const updates = updateKeys(segments)
+  const held = live ? heldKeys(segments) : NOTHING_HELD
   const steps = segments.flatMap((segment) => (segment.kind === 'steps' ? segment.parts : []))
   const settledCards = segments.flatMap((segment) => {
     const card = segment.kind === 'decision' ? decisions[segment.requestId] : undefined
@@ -226,15 +249,16 @@ export const AssistantMessage = ({
       segments.slice(index + 1).some((later) => later.kind === 'text'),
   )
   const shows = answerShows(message, segments, decisions, paneErrored)
-  const askAgain = decisionHandlers.askAgain === true
-  const timedOut =
-    askAgain && !live ? timedOutFromHistory(message.parts, decisions, decisionHandlers.brand) : []
+  const timedOut = !live
+    ? timedOutFromHistory(message.parts, decisions, decisionHandlers.brand)
+    : []
   const actions = suggest ? nextActionsOf(messageText(message.parts)) : []
   const chipFiles =
     fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
   const claims = live ? [] : (message.sources?.claims ?? [])
   const apps = next && !live ? dataAppsOf(message.parts) : []
   const card = cardOf(message)
+  const viewed = card !== null && viewShowsFigures(messageText(message.parts))
   const cardSegment = card
     ? segments.reduce((last, segment, index) => (segment.kind === 'text' ? index : last), -1)
     : -1
@@ -259,7 +283,7 @@ export const AssistantMessage = ({
           if (segment.kind !== 'steps') return []
           return (extras.get(segment.key) ?? []).map((extra) =>
             extra.kind === 'documents'
-              ? documentLinks(extra.documents)
+              ? documentSearchText(extra.search)
               : extra.kind === 'table'
                 ? tableMarkdown(extra.table.columns, extra.table.rows)
                 : `${formatNumber(extra.value)} ${tileTitle(extra.column, question).toLowerCase()}${extra.labels.length > 0 ? `, ${extra.labels.join(', ')}` : ''} (${extra.source.toLowerCase()})`,
@@ -314,10 +338,29 @@ export const AssistantMessage = ({
         processSteps.some((step) => step.tool_use_id === part.tool_use_id),
       ),
   )
+  const askAboutFiles = viewFocus
+    ? (chosen: readonly FoundDocument[]) => {
+        referToRow(chatId ?? null, chosenFilesContext(chosen))
+        viewFocus()
+      }
+    : undefined
+  const documentErrorShown = [...extras.values()]
+    .flat()
+    .some(
+      (extra) =>
+        extra.kind === 'documents' &&
+        (extra.search.outcome?.kind === 'failed' || extra.search.outcome?.kind === 'partial'),
+    )
   const processBlock = (
     <>
       {processSteps.length > 0 && !message.id.startsWith('local-') && (
-        <StepRun parts={processSteps} live={live} recovered={recovered} failed={failed} />
+        <StepRun
+          parts={processSteps}
+          live={live}
+          recovered={recovered}
+          failed={failed}
+          quietDocumentErrors={documentErrorShown}
+        />
       )}
     </>
   )
@@ -334,7 +377,7 @@ export const AssistantMessage = ({
   const segmentView = (segment: (typeof segments)[number], index: number) => {
     if (segment.kind === 'decision') {
       const card = decisions[segment.requestId]
-      if (askAgain && card?.kind === 'approval' && card.decision === 'timeout')
+      if (card?.kind === 'approval' && card.decision === 'timeout')
         return (
           <TimedOutApprovalCard
             key={segment.key}
@@ -355,7 +398,24 @@ export const AssistantMessage = ({
         <Fragment key={segment.key}>
           {shown.map((extra) => {
             if (extra.kind === 'documents')
-              return <DocumentResults key={extra.key} documents={extra.documents} />
+              return (
+                <DocumentResults
+                  key={extra.key}
+                  search={extra.search}
+                  onAskAbout={askAboutFiles}
+                  onRetry={
+                    suggest?.onResend
+                      ? () => suggest.onResend?.(searchAgainMessage(askedText))
+                      : undefined
+                  }
+                  retryDisabledReason={
+                    suggest?.disabled ? (suggest.disabledReason ?? ASK_AGAIN_WAITS) : undefined
+                  }
+                  onPreview={documentPreview?.open}
+                  previewing={documentPreview?.current ?? null}
+                  anchor={`${message.id}/${extra.key}`}
+                />
+              )
             if (extra.kind === 'table')
               return (
                 <AnswerDataTable
@@ -381,7 +441,7 @@ export const AssistantMessage = ({
         </Fragment>
       )
     }
-    if (segment.key === held) return null
+    if (held.has(segment.key)) return null
     if (card && index === cardSegment) {
       return (
         <ViewHostProvider key={segment.key} host={viewHost}>
@@ -392,30 +452,40 @@ export const AssistantMessage = ({
             claims={claims}
             citations={citations}
             anchor={message.id}
+            tile={!viewed}
           />
         </ViewHostProvider>
       )
     }
-    const Text = texting ? TextBubble : Fragment
+    const markdown = linkBulletSources(
+      live ? segment.text : linkArtifactIds(segment.text, claims),
+      [],
+    ).markdown
+    const streaming = live && index === segments.length - 1
+    const pieces = answerPieces(markdown)
     return (
       <ViewHostProvider key={segment.key} host={viewHost}>
-        <Text>
-          <div data-answer-text>
-            <AnswerMarkdown
-              text={
-                linkBulletSources(live ? segment.text : linkArtifactIds(segment.text, claims), [])
-                  .markdown
-              }
-              streaming={live && index === segments.length - 1}
-              rawSvg
-              components={ANSWER_COMPONENTS}
-            />
-          </div>
-        </Text>
+        <div data-answer-text className="tw:flex tw:flex-col tw:gap-3">
+          {pieces.map((piece, at) => {
+            const body = (
+              <AnswerMarkdown
+                text={piece.text}
+                streaming={streaming && at === pieces.length - 1}
+                rawSvg
+                components={ANSWER_COMPONENTS}
+              />
+            )
+            return piece.kind === 'view' ? (
+              <div key={at}>{body}</div>
+            ) : (
+              <TextBubble key={at}>{body}</TextBubble>
+            )
+          })}
+        </div>
       </ViewHostProvider>
     )
   }
-  const status = texting && live ? liveStatus(processSteps, held !== null) : null
+  const status = live ? liveStatus(processSteps, held.size > 0) : null
   if (!shows && apps.length === 0) return null
   return (
     <ChatAnswerFrame latest={latest} after={suggestions}>
@@ -434,7 +504,7 @@ export const AssistantMessage = ({
           </MessageBubble>
         ) : null,
       )}
-      <div hidden={texting && bodyEmpty}>
+      <div hidden={bodyEmpty}>
         <MessageBubble
           variant="assistant"
           createdAt={message.createdAt}
@@ -551,6 +621,23 @@ export const AssistantMessage = ({
                     ]
                   : []
               })}
+            {packageAccess &&
+              steps.flatMap((part) => {
+                const card = packageAccessCardOf(part)
+                return card
+                  ? [
+                      <PackageAccessOfferCard
+                        key={part.tool_use_id}
+                        card={card}
+                        client={packageAccess}
+                      />,
+                    ]
+                  : []
+              })}
+            {packageAccess &&
+              allQueryAccessOffers(steps).map(({ key, offer }) => (
+                <QueryAccessOfferCard key={key} offer={offer} client={packageAccess} />
+              ))}
             {workflowRunCards &&
               steps.flatMap((part) => {
                 const card = runCardOf(part)
@@ -607,6 +694,13 @@ export const AssistantMessage = ({
                         changeId={changeId}
                       />,
                     ]
+                  : []
+              })}
+            {settingsChanges &&
+              steps.flatMap((part) => {
+                const changeId = withdrawnChangeOf(part)
+                return changeId
+                  ? [<WithdrawnChangeSync key={part.tool_use_id} changeId={changeId} />]
                   : []
               })}
             {fileChips && chipFiles.length > 0 && (

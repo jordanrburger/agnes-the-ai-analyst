@@ -231,7 +231,7 @@ def certified_inputs_allowed(artifact: dict, reader: dict, run: dict[str, Any]) 
         stored = live._stored_manifest(seen)
         if stored is None:
             return False
-        manifest = parse_manifest(stored)
+        manifest = parse_manifest(stored).bound_to(artifact["id"])
         for item in inputs:
             query = manifest.get(str(item.get("query")))
             proof = (recorded or {}).get(item.get("alias"))

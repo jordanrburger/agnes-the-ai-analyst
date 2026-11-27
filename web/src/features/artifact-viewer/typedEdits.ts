@@ -59,6 +59,7 @@ type EditOp = { op: 'replace_text'; new: string } & ({ old: string } | { span: s
 interface OutlineSpan {
   id: string
   text: string
+  chars?: number
   truncated: boolean
 }
 
@@ -138,8 +139,9 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
   )
 
   const exactMatches = useCallback(
-    async (old: string, base: number): Promise<{ kind: string; ids: string[] }> => {
+    async (old: string, base: number): Promise<{ kind: string; ids: string[]; cut: boolean[] }> => {
       const ids: string[] = []
+      const cut: boolean[] = []
       let cursor: string | undefined
       for (let page = 0; page < OUTLINE_PAGES; page++) {
         const outline = await call<OutlinePage>(
@@ -150,8 +152,16 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
             },
           }),
         )
-        for (const span of outline.data) if (!span.truncated && span.text === old) ids.push(span.id)
-        if (!outline.has_more) return { kind: outline.kind, ids }
+        for (const span of outline.data) {
+          const same = span.truncated
+            ? span.chars === [...old].length && old.startsWith(span.text)
+            : span.text === old
+          if (same) {
+            ids.push(span.id)
+            cut.push(span.truncated === true)
+          }
+        }
+        if (!outline.has_more) return { kind: outline.kind, ids, cut }
         if (!outline.next_cursor) break
         cursor = outline.next_cursor
       }
@@ -169,14 +179,16 @@ export function useTypedEdits(options: TypedEditsOptions): TypedEdits {
       if (found.kind !== kind) throw new Refused(OUTDATED)
       if (!found.ids.length) throw new Refused(ASK_AGNES)
       if (found.ids.length !== edit.count) throw new Refused(AMBIGUOUS)
+      const cut = found.cut[edit.occurrence - 1] === true
       const op: EditOp =
-        kind === 'html'
+        kind === 'html' && !cut
           ? { op: 'replace_text', span: found.ids[edit.occurrence - 1]!, new: edit.new }
           : { op: 'replace_text', old: edit.old, new: edit.new }
       try {
         return await submit(op, base)
       } catch (error) {
         if (errorCode(error) === 'text_ambiguous') throw new Refused(AMBIGUOUS)
+        if (cut && errorCode(error) === 'text_not_found') throw new Refused(ASK_AGNES)
         throw error
       }
     },

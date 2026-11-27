@@ -40,6 +40,8 @@ CALL_SECONDS = LEASE_SECONDS * 0.9
 BASIS_VERSIONS = ("model", "questions")
 BACKFILL_RETRY = timedelta(minutes=5)
 BACKFILL_NEXT = timedelta(seconds=30)
+ONE_RETRY = timedelta(seconds=15)
+ONE_WAITS = 20
 
 
 def actions_digest(actions: Mapping[str, str]) -> str:
@@ -131,7 +133,10 @@ class _Job:
 
 
 class _Run:
-    def __init__(self, repo: Any, provider: Provider, config: SensitivityConfig) -> None:
+    def __init__(
+        self, repo: Any, provider: Provider, config: SensitivityConfig, now: tuple[str, str] | None = None
+    ) -> None:
+        self.now = now
         self.repo = repo
         self.provider = provider
         self.config = config
@@ -229,7 +234,7 @@ class _Run:
             self.repo.mark_empty_seen(row["source"], row["thread_id"], user_id=row["user_id"], at=row["changed_at"])
             return None
         last_event_at = _last_event_at(events, row)
-        running = _running(last_event_at, self.config, now)
+        running = _running(last_event_at, self.config, now) and (row["source"], row["thread_id"]) != self.now
         rated = row["rated_at"] is not None
         stored_categories = _stored_categories(row["categories"]) if rated else {}
         unrated = events[matched:]
@@ -240,6 +245,7 @@ class _Run:
             or row.get("requestioned")
             or row["status"] == "error"
             or _due(unrated, last_event_at, self.config, now)
+            or (bool(unrated) and (row["source"], row["thread_id"]) == self.now)
         ):
             if rated and not unrated and not running:
                 self.finalize(row, stored_categories)
@@ -480,12 +486,18 @@ def run_session_sensitivity(payload: dict) -> dict | Deferred:
     except RequiresPostgresBackend:
         return _result("requires_postgres")
     window = _window(payload or {})
+    one = _one(payload or {})
     with repo.rating_lease() as acquired:
         if not acquired:
+            if one is not None and int((payload or {}).get("waits") or 0) < ONE_WAITS:
+                return Deferred(
+                    run_after=datetime.now(UTC) + ONE_RETRY,
+                    payload={**payload, "waits": int(payload.get("waits") or 0) + 1},
+                )
             if window is not None:
                 return Deferred(run_after=datetime.now(UTC) + BACKFILL_RETRY)
             return _result("already_running")
-        result = _sweep(repo, config, window)
+        result = _sweep(repo, config, window, one)
     if window is not None and _left_over(result):
         return Deferred(run_after=datetime.now(UTC) + BACKFILL_NEXT, payload=dict(payload))
     return result
@@ -496,15 +508,51 @@ def _left_over(result: Mapping[str, Any]) -> bool:
     return cut_short and result["rated"] + result["errors"] > 0
 
 
-def _sweep(repo: Any, config: SensitivityConfig, window: tuple[datetime, datetime] | None) -> dict[str, Any]:
+def _one(payload: Mapping[str, Any]) -> tuple[str, str] | None:
+    source, thread_id = payload.get("source"), payload.get("thread_id")
+    if not source and not thread_id:
+        return None
+    if not isinstance(source, str) or not isinstance(thread_id, str) or not source or not thread_id:
+        raise ValueError("rating one conversation needs both source and thread_id")
+    return source, thread_id
+
+
+def enqueue_rating_now(source: str, thread_id: str) -> bool:
+    from app.worker.registry import job_max_attempts
+    from src.repositories import jobs_repo
+
+    try:
+        row = jobs_repo().enqueue(
+            KIND,
+            {"source": source, "thread_id": thread_id},
+            max_attempts=job_max_attempts(KIND),
+            idempotency_key=f"{KIND}:{source}:{thread_id}:{datetime.now(UTC):%Y%m%d%H%M}",
+        )
+    except Exception:
+        logger.warning("session sensitivity: could not queue a rating of %s/%s", source, thread_id, exc_info=True)
+        return False
+    return row is not None
+
+
+def _sweep(
+    repo: Any,
+    config: SensitivityConfig,
+    window: tuple[datetime, datetime] | None,
+    one: tuple[str, str] | None = None,
+) -> dict[str, Any]:
     started = time.monotonic()
     deadline = started + BUDGET_SECONDS
     call_deadline = started + CALL_SECONDS
-    run = _Run(repo, provider_for(config, call_deadline), config)
+    run = _Run(repo, provider_for(config, call_deadline), config, now=one)
     try:
-        run.redecide_on_actions(deadline)
+        if one is None:
+            run.redecide_on_actions(deadline)
         candidates = repo.due_candidates(
-            CANDIDATE_LIMIT, since=repo.enabled_since(), window=window, questions=questions_version(config)
+            CANDIDATE_LIMIT,
+            since=repo.enabled_since(),
+            window=window,
+            questions=questions_version(config),
+            only=one,
         )
         run.result["candidates"] = len(candidates)
         run.rate_all(candidates, deadline, call_deadline)

@@ -117,7 +117,7 @@ function DecisionRequestsRoute() {
         eyebrow: 'Decisions',
         title: 'Decision requests',
         subtitle:
-          'Questions the organization has not decided yet. Each one goes to the people who decide for its area.',
+          'Questions the organization has not decided yet. Each one goes to the people who decide for its domain.',
         back: decisionsBack,
       }}
       primaryAction={{ label: 'Ask for a decision', href: newRequestPath() }}

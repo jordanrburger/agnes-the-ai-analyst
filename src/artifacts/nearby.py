@@ -327,6 +327,7 @@ class _Request:
     fingerprint: str = ""
     dimensions: int = 0
     partial: bool = False
+    source_state: dict[str, Any] | None = None
 
     def bounded(self) -> Any:
         return bounded_statements(_remaining_ms(self.deadline))
@@ -752,14 +753,16 @@ def _run(req: _Request) -> list[dict[str, Any]]:
     config = embeddings_config()
     req.fingerprint = config.fingerprint if config is not None else ""
     req.dimensions = int(config.dimensions) if config is not None else 0
-    with req.bounded():
-        state = req.repo.nearby_source(
-            req.artifact["id"],
-            fingerprint=req.fingerprint,
-            dimensions=req.dimensions,
-            pages=req.pages_on,
-            page_id=req.page_id,
-        )
+    state = req.source_state
+    if state is None:
+        with req.bounded():
+            state = req.repo.nearby_source(
+                req.artifact["id"],
+                fingerprint=req.fingerprint,
+                dimensions=req.dimensions,
+                pages=req.pages_on,
+                page_id=req.page_id,
+            )
     if not state.get("page_known", True):
         raise NearbyError("page_not_found", 404, "The artifact has no live Page with that id")
     if config is None:
@@ -812,6 +815,7 @@ def find(
     limit: int,
     pages_on: bool,
     tuning: Tuning | None = None,
+    source_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if page_id is not None and not page_id.strip():
         raise NearbyError("invalid_page_id", 422, "Omit page_id to compare the home document")
@@ -834,6 +838,7 @@ def find(
         level=level,
         deadline=time.monotonic() + deadline_ms() / 1000,
         tuning=tuning or Tuning(),
+        source_state=source_state,
     )
     body: dict[str, Any] = {
         "level": level,

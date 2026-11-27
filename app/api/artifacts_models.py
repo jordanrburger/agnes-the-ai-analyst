@@ -172,7 +172,7 @@ class ArtifactOut(ArtifactReaderUrls):
     last_edited_at: Stamp | None = Field(
         default=None, description="The last real publish after an import; absent until one happens."
     )
-    origin: str | None = Field(default=None, description="Where it came from: person, agent, confluence or notion.")
+    origin: str | None = Field(default=None, description="Where it came from: person, agent, confluence, notion or brain.")
     effective_created_at: Stamp | None = Field(
         default=None, description="original_created_at when the import switch is on and it is set, else created_at."
     )
@@ -293,6 +293,12 @@ class ArtifactViewerContext(_Out):
     level: str = Field(description="The caller's level: read, contribute, manage, owner or admin.")
     is_admin: bool
     owner_name: str | None = None
+    is_brain: bool = Field(
+        default=False,
+        description="Agnes Brain publishes it (a Brain Space or Brain Page) and the brain_pages switch is on: a "
+        "Brain Page carries Suggested changes for people who may decide them and a source note beside each "
+        "sentence, and readers can suggest text.",
+    )
     ask_url: str | None = Field(default=None, description="Ask Agnes on this artifact, when the caller may start one.")
     agnes_panel: bool = Field(
         default=False,
@@ -417,6 +423,11 @@ class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
     cover_url: str | None = Field(
         default=None,
         description="Main-host path of the cover image (GET, read access); the h query parameter busts caches.",
+    )
+    offline_copies: bool | None = Field(
+        default=None,
+        description="Only in GET /api/artifacts/{id}: whether this instance lets the iPhone app save artifacts to "
+        "read without a connection.",
     )
     ownership_transfer: OwnershipTransfer | None = Field(
         default=None,
@@ -847,6 +858,11 @@ class ArtifactDataRefusal(_Out):
     refreshed_at: str | None = None
 
 
+class ArtifactDataMissingColumn(_Out):
+    query: str | None = None
+    column: str = Field(description="`<input>.<column>` of a certified query's MCP input, absent from every row.")
+
+
 class ArtifactDataAttempt(_Out):
     at: str
     outcome: Literal["succeeded", "failed"]
@@ -896,6 +912,7 @@ class ArtifactDataStatus(_Out):
     stale: bool = False
     last_error: ArtifactDataError | None = None
     refusals: list[ArtifactDataRefusal] = []
+    missing_columns: list[ArtifactDataMissingColumn] = []
     last_attempt: ArtifactDataAttempt | None = None
     refresh: ArtifactDataRefreshState | None = None
 
@@ -1079,6 +1096,18 @@ class DeliveryTestResult(_Out):
 # ---------------------------------------------------------------------------
 # live data, code review
 # ---------------------------------------------------------------------------
+class ArtifactCertifiedLock(_Out):
+    query_name: str
+    certified_query_slug: str
+    certification_id: str
+    certified_at: str
+    locked_at: str
+    locked_by_email: str | None = None
+    behind: bool = Field(description="A newer certification or a changed definition exists.")
+    revoked: bool = Field(description="The locked certification was revoked, so the entry shows no rows.")
+    in_use: bool = Field(description="The current version has an entry of that name over this certified query.")
+
+
 class ArtifactDataSettings(_Out):
     data_mode: str
     data_identity_user_id: str | None = None
@@ -1086,6 +1115,10 @@ class ArtifactDataSettings(_Out):
     remote_allowed: bool
     public_snapshot_allowed: bool
     share_generation: int
+    certified_locks: list[ArtifactCertifiedLock] = Field(
+        default_factory=list,
+        description="Version locks of certified query entries, unused ones included.",
+    )
 
 
 class ArtifactDataQuery(_Out):
@@ -1099,6 +1132,18 @@ class ArtifactDataQuery(_Out):
     last_error: str | None = None
     last_attempt_at: str | None = None
     sql: str | None = Field(default=None, description="Editors only.")
+    certified_query: str | None = Field(
+        default=None, description="Editors only: the certified query this entry runs, by slug."
+    )
+    locked: bool | None = Field(
+        default=None, description="Editors only: the certified entry is kept on one version of its query."
+    )
+    behind: bool | None = Field(
+        default=None, description="Editors only: a newer version of the query is certified or its definition changed."
+    )
+    revoked: bool | None = Field(
+        default=None, description="Editors only: the locked version was revoked, so the entry shows no rows."
+    )
     parameters: list[dict[str, Any]] | None = Field(
         default=None,
         description=(
@@ -1116,6 +1161,10 @@ class ArtifactDataQuery(_Out):
     )
     stale: bool | None = Field(default=None, description="True when an earlier result is shown after a failed run.")
     run_date: str | None = Field(default=None, description="The UTC date the fetch arguments were resolved for.")
+    missing_columns: dict[str, list[str]] | None = Field(
+        default=None,
+        description="Columns of a certified query's MCP inputs that no row of your answer had, by input name.",
+    )
     refusal: dict[str, Any] | None = Field(
         default=None,
         description="Why the numbers are not shown: {kind: needs_connection | forbidden | unavailable | "
@@ -1147,6 +1196,16 @@ class ArtifactVerification(_Out):
     certified_by_email: str | None = None
     check_health: str | None = None
     last_check_at: str | None = None
+    locked: bool | None = Field(
+        default=None, description="A certified entry its author keeps on one version of the query."
+    )
+    behind: bool | None = Field(
+        default=None, description="The locked version is older than the newest certification or definition."
+    )
+    missing_columns: dict[str, list[str]] | None = Field(
+        default=None,
+        description="Columns of a certified query's MCP inputs that no row of your answer had, by input name.",
+    )
     data_as_of: str | None = None
     expires_at: str | None = None
     checked_at: str

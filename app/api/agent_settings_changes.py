@@ -30,7 +30,7 @@ from app.api.agent_settings_fields import (
     VoicePatch,
 )
 from app.api.agent_settings_policy import action_tool_choices, grant_key_name, policy_row
-from app.api.agent_topics import require_posting_session
+from app.api.agent_topics import require_posting_session, require_reporting_session
 from app.auth.access import is_admin_session, require_agent_profiles_enabled
 from app.auth.agent_surface_parity import (
     require_enabled as require_surface_parity,
@@ -105,9 +105,9 @@ CHANGE_FENCE = "settings_change"
 OWNER_SIGN_IN_MODES = frozenset({"owner", "owner_only"})
 UNATTENDED = "unattended"
 PAUSES = "pauses"
-WIDENS = "widens"
 WAIT_REASONS = {
     level.ASK_LEVEL: "You chose to approve every change this agent makes, so it waits for you.",
+    level.ASK_DEFAULT: "Your approval level for this agent is Always ask (the default), so it waits for you.",
     level.ALWAYS: "This change always waits for you, whatever you let the agent do without asking.",
     level.CRITICAL: "This change lets the agent do more, so it waits for you unless you let this agent do everything "
     "without asking.",
@@ -159,6 +159,9 @@ MESSAGES = {
     "unknown_git_host": "Agnes cannot store a token for that Git host.",
     "unknown_secret_kind": "Agnes cannot store that kind of secret.",
     "capability_limit": f"An agent has at most {caps.MAX_ACTIVE} active Capabilities.",
+    "change_applied_use_undo": "This change was already applied. The person takes it back with Undo on its card.",
+    "change_from_another_chat": "Only a change proposed in this chat can be withdrawn here.",
+    "settings_card_outcomes_disabled": "Withdrawing a proposed change is not turned on on this instance.",
 }
 
 
@@ -448,7 +451,7 @@ def _offered(key: str, value: str, held: Any) -> bool:
 
 
 def is_critical(values: dict[str, Any], current: dict[str, Any]) -> bool:
-    if level.enabled() and level.critical(values, current):
+    if level.critical(values, current):
         return True
     return _widens_reach(values, current)
 
@@ -1108,9 +1111,8 @@ def wait_reason(
     if _stops_this_turn(values, agent, session_id):
         return PAUSES
     critical = is_critical(values, current)
-    if not level.enabled():
-        return WIDENS if critical else None
-    return level.waits(values, current, level.level_for(owner, str(agent["id"])), critical)
+    waits = level.waits(values, current, level.level_for(owner, str(agent["id"])), critical)
+    return level.ask_mark(owner, str(agent["id"])) if waits == level.ASK_LEVEL else waits
 
 
 def _stops_this_turn(values: dict[str, Any], agent: dict[str, Any], session_id: str | None) -> bool:
@@ -1161,8 +1163,6 @@ def own_setup_proposal(
         return None
     owner = _owner(owner_id)
     human = _human_turn(session_id, owner)
-    if human and not level.enabled():
-        return None
     current = current_settings(agent, owner_id)
     held_check = current.get("check_before")
     if "instructions" in values and held_check:
@@ -1181,7 +1181,7 @@ def own_setup_proposal(
         current=current,
         human=human,
         waits=waits,
-        own_setup=intent if level.enabled() else None,
+        own_setup=intent,
     )
     return change_view(row, agent)
 
@@ -1194,7 +1194,7 @@ def change_agent_settings(
     authenticated: Any = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`; a schedule sent back with its stored cadence, or the one shown in the owner's time zone, keeps its own time zone), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. While the People section is on, `parent_agent_id` (an agent's id or its exact name among the owner's agents), `unit_path` and `backup_user_id` set where the agent sits (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, and `agent_unit_outside_owner_unit` when an owner who is not an admin would put the agent, or a unit it leads, outside their own unit and the units below it; `409 people_disabled` while off), and `leads_unit` makes the agent lead an agent-led unit of that name under its own unit, whose members are the agents under it (an empty string or `null` removes the unit; `400 agent_unit_name_invalid`, `agent_unit_lead_invalid` for the Personal agent or for an owner who is not an admin and has no unit in the directory, `409 agent_unit_name_taken`). `responsibilities` is the full list (at most 10 items of 1 to 300 characters) of what the agent answers for and replaces its list; `capabilities` is a list of `{name, description?}` (at most 10) added to the agent's Capabilities as declared (`400 capability_name_invalid`, `capability_description_invalid`, `409 capability_limit`; `409 people_disabled` while the People section is off). `reason` (up to 300 characters) is shown to the owner with a proposal. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. With `settings_follow_approval_level` on, the owner's approval level for the agent decides in their live turn: `ask` makes every change a proposal, `except_critical` applies it at once unless it is critical, and `everything` applies it at once, critical changes and schedules too; adding or changing a schedule and changing a `check_before` that is set are critical, and deleting the agent, a looser `my_approval_level`, more `unattended_tools`, sharing with everyone and removing every allowed-action limit always wait for the owner. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`."""
+    """Change the settings of an agent the person owns, from a chat session: name, role, instructions, tone, greeting, knowledge, plugins, connections, sign-in modes, surfaces, action policy, schedules (the full list, clock times in the owner's time zone or `timezone`; a schedule sent back with its stored cadence, or the one shown in the owner's time zone, keeps its own time zone), `check_before` (what the agent checks with the person before acting: `writes`, `outside`, `deletes`, `every_step`), `status`, `runtime`, `run_review`, `instructions_artifact` (an artifact id, `""` stops), `channels_allowed`, `execution_profile` and `voice` (both merged; `null` resets a field), `paused` and `computer` (the computer it works on: a computer id of the person's, `own` or an empty string for none). A setting switched off on this instance is returned in `ignored`. While the People section is on, `parent_agent_id` (an agent's id or its exact name among the owner's agents), `unit_path` and `backup_user_id` set where the agent sits (`400 agent_parent_invalid`, `agent_unit_follows_parent`, `agent_unit_unknown`, `agent_backup_invalid`, and `agent_unit_outside_owner_unit` when an owner who is not an admin would put the agent, or a unit it leads, outside their own unit and the units below it; `409 people_disabled` while off), and `leads_unit` makes the agent lead an agent-led unit of that name under its own unit, whose members are the agents under it (an empty string or `null` removes the unit; `400 agent_unit_name_invalid`, `agent_unit_lead_invalid` for the Personal agent or for an owner who is not an admin and has no unit in the directory, `409 agent_unit_name_taken`). `responsibilities` is the full list (at most 10 items of 1 to 300 characters) of what the agent answers for and replaces its list; `capabilities` is a list of `{name, description?}` (at most 10) added to the agent's Capabilities as declared (`400 capability_name_invalid`, `capability_description_invalid`, `409 capability_limit`; `409 people_disabled` while the People section is off). `reason` (up to 300 characters) is shown to the owner with a proposal. `agent_id` defaults to the agent of the calling session. In the owner's live human turn (web, Slack or Teams) with an agent they own the change is applied at once (`status: applied`) and can be undone; any other turn (a scheduled, triggered or delegated run) records a proposal the owner confirms (`status: pending`), and so does a critical change (a connection signed in with the owner's account, a new allowed action, allowing team channels, more internet access, a raised run limit, another sandbox or resuming a paused agent) and pausing the agent of the calling session. The owner's approval level for the agent decides in their live turn: `ask` makes every change a proposal, `except_critical` applies it at once unless it is critical, and `everything` applies it at once, critical changes and schedules too; adding or changing a schedule and changing a `check_before` that is set are critical, and deleting the agent, a looser `my_approval_level`, more `unattended_tools`, sharing with everyone and removing every allowed-action limit always wait for the owner. A turn with an agent someone else owns and shared with the person only proposes. Values are checked like `PUT /api/v1/agents/{agent_id}`; ids the person cannot use are refused (`scope_item_not_accessible`), invalid values are returned in `ignored`. `404 agent_not_found`, `400 nothing_to_change`, `429 too_many_pending_changes`."""
     session_id, owner_id, email = principal
     session = chat_session_repo().get_session(session_id)
     shared_owner = _shared_org_owner(authenticated, body)
@@ -1375,7 +1375,7 @@ def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: 
 def current_agent_settings(
     request: Request,
     agent_id: str = "",
-    principal: tuple[str, str, str] = Depends(require_posting_session),
+    principal: tuple[str, str, str] = Depends(require_reporting_session),
     authenticated: Any = Depends(get_current_user),
 ) -> dict:
     """Every setting `POST /api/v1/agent-settings-changes` can change, as the agent the person owns has it now (`settings`), and the values each one accepts (`choices`): the grant keys for `unattended_tools`, the tools and their arguments for `action_policy`, the groups for `sharing`, the bounds for `execution_profile`. The person's own knowledge and groups (`choices.knowledge`, `choices.sharing`) are listed only in their live turn. Settings switched off on this instance are left out. `agent_id` defaults to the agent of the calling session. In a conversation with an agent shared with the person, only `responsibilities` and `capabilities` are returned, so the agent can propose its own list to its owner. `404 agent_not_found`."""
@@ -1464,7 +1464,7 @@ def secret_card(
 @router.get("", response_model=AgentSettingsChangeListOut, dependencies=[Depends(require_surface_parity)])
 def list_settings_changes(
     agent_id: str | None = Query(default=None, min_length=1, max_length=200),
-    status: Literal["pending", "applied", "declined", "undone", "expired", "failed"] | None = None,
+    status: Literal["pending", "applied", "declined", "undone", "expired", "failed", "withdrawn"] | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = Query(default=None, max_length=500),
     user: dict = Depends(require_person_credential_for_agents),
@@ -1510,7 +1510,7 @@ def undo_settings_change(
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete. With `settings_follow_approval_level` on, a change of the agent's schedules is undone only from the browser (`403 schedule_needs_browser`)."""
+    """Undo an applied settings change from the owner's browser, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change undo`): the changed fields return to their values before it. `409 changed_since` when one of them was changed again afterwards, `409 change_not_applied` for a change that is pending, declined or already undone, `409 change_not_undoable` for a copy, a template or a delete. A change of the agent's schedules is undone only from the browser (`403 schedule_needs_browser`)."""
     owned = _owned_change(change_id, str(user["id"]))
     shown = {key for key in owned["patch"].get("values", {}) if not key.startswith("_")}
     if not chat_setup_enabled() and shown != {"responsibilities"}:
@@ -1564,7 +1564,7 @@ def confirm_settings_change(
     user: dict = Depends(require_human_credential),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
-    """Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. With `settings_follow_approval_level` on, a change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, …), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
+    """Apply a proposed settings change, from the owner's own browser session, or with `agent_surface_parity` on from their own full-surface personal token (`agnes agent settings-change confirm`); never a CLI login token, a Claude connector or an agent run. A change of the agent's schedules is confirmed only from the browser (`403 schedule_needs_browser`). `409 changed_since` when a field it changes was changed after the proposal, `409 change_not_pending` once it was decided or expired, `400 approval_level_above_instance_limit` (with `limit`; the proposal stays pending) when it sets a `my_approval_level` above the instance limit. The agent's place is checked again as it is applied: a parent that would now make a cycle, a backup since deactivated or a unit since removed is refused with the code the proposal would have got (`400 agent_parent_invalid`, `agent_backup_invalid`, `agent_unit_unknown`, `agent_unit_outside_owner_unit` when the owner's own unit changed since, …), nothing is applied and the proposal stays pending. `revealed` carries what the owner sees once: a new trigger's address and secret, the link to a copy."""
     user_id = str(user["id"])
     row = _owned_change(change_id, user_id)
     _schedules_in_browser(row, request, user)
@@ -1587,7 +1587,7 @@ def _drop_own_version(agent: dict[str, Any], kept: tuple[dict, dict | None] | No
 
 
 def _schedules_in_browser(row: dict[str, Any], request: Request, user: dict) -> None:
-    if not level.enabled() or "schedules" not in row["patch"].get("values", {}):
+    if "schedules" not in row["patch"].get("values", {}):
         return
     try:
         require_session_token(request, user)
@@ -1645,3 +1645,38 @@ def decline_settings_change(change_id: str, user: dict = Depends(require_person_
         raise _err(409, "change_not_pending")
     _audit("agent.settings_change.decline", user_id, claimed)
     return change_view(claimed)
+
+
+def _withdraw_refusal(row: dict[str, Any] | None) -> HTTPException:
+    status = row["status"] if row else None
+    if status == "applied":
+        return _err(409, "change_applied_use_undo")
+    if status == "applying":
+        return _err(409, "change_in_progress")
+    return _err(409, "change_not_pending")
+
+
+@router.post("/{change_id}/withdraw", response_model=AgentSettingsChangeOut)
+def withdraw_settings_change(
+    change_id: str,
+    principal: tuple[str, str, str] = Depends(require_posting_session),
+) -> dict:
+    """Withdraw a settings change the agent proposed in this chat and that still waits for the owner, when it was proposed by mistake: the card shows it as withdrawn and nothing changes. It only takes a proposal back and never applies anything. Only from the owner's live human turn (web, Slack or Teams) in the same chat that proposed it, with an agent they own (CLI `agnes agent settings-change withdraw`, MCP `agent_settings_withdraw`). `403 human_turn_required` from a scheduled, triggered or delegated run, a shared agent or outside a chat; `403 change_from_another_chat` for a change proposed in another chat; `404 change_not_found`; `409 change_applied_use_undo` once it was applied (the person takes it back with Undo on its card); `409 change_not_pending` once it was declined, undone, withdrawn or expired. Behind `settings_card_outcomes` (`404 settings_card_outcomes_disabled`)."""
+    from app.api.agent_settings_outcomes import enabled as outcomes_enabled
+
+    if not outcomes_enabled():
+        raise _err(404, "settings_card_outcomes_disabled")
+    session_id, owner_id, _email = principal
+    owner = _owner(owner_id)
+    if not _human_turn(session_id, owner):
+        raise _err(403, "human_turn_required")
+    row = _owned_change(change_id, owner_id, reap=False)
+    if str(row.get("session_id") or "") != session_id:
+        raise _err(403, "change_from_another_chat")
+    if row["status"] != "pending":
+        raise _withdraw_refusal(row)
+    withdrawn = agent_settings_changes_repo().transition(change_id, "pending", "withdrawn", owner_id)
+    if withdrawn is None:
+        raise _withdraw_refusal(agent_settings_changes_repo().get(change_id))
+    _audit("agent.settings_change.withdraw", owner_id, withdrawn)
+    return change_view(withdrawn)

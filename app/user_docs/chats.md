@@ -54,6 +54,9 @@ A few things on the new-chat page are worth knowing:
   {{ brand }}** on an artifact open its one conversation here, with the
   document docked beside it (**Show beside chat** brings it back, or shows
   another artifact you can read; see [Artifacts](/documentation/artifacts)).
+  Where Nearby artifacts is turned on, its **Nearby artifacts** tab lists
+  other artifacts that cover a similar topic; see
+  [Find nearby artifacts](/documentation/artifact-nearby).
   Every write in it asks for your approval; it closes when the artifact's
   chat is turned off or its pinned agent changes, and **New conversation**
   starts over. It says what it is about ("Discussing: …") and, while it is
@@ -195,37 +198,24 @@ does not mean the remaining work finished.
 
 ### Following what {{ brand }} is doing
 
-An answer can start with a short sentence explaining what {{ brand }} will
-check next. It continues working without waiting for another message; any
-required approvals still appear for you to confirm.
-
-While {{ brand }} works, a single line under its message says what it is
-doing right now, such as "Querying orders", with a timer once a step takes a
-while. When the answer is done, the line folds into a short summary such as
-"4 steps · 1 retried". Open it to see each step by name, the result of a
-query as a table, or what went wrong in plain words. In the new look, each
-finished step shows an icon for what it worked with, the same icons used across {{ brand }}:
-data, definitions, documents, files, artifacts, apps, agents,
-skills, the web, a plan, a command, or a plug for a connected tool. If a step needed a
-connection you don't have yet, a line under the steps says which one and
-links to where you can connect it.
-
-Where your admin has switched on agent work in the main chat, the line names
-the step in plain words while it runs, such as "Querying orders…", and folds
-into a one-line summary such as "Queried data 3 times · 2 more steps" when the
-answer is done. It does not open into a list of steps.
-
-Your administrator can also have {{ brand }} talk the way a colleague texts.
-It then writes short messages, each in its own bubble: a line when it finds
+{{ brand }} talks the way a colleague texts. It writes short messages, each in
+its own bubble: a line before it starts working, a line when it finds
 something worth telling you, such as the table it picked, and a short answer
 last, with a card, chart or view under it when a number says it best. Each
-message arrives whole, not word by word. While it works, one pulsing line in
-its own words says what it is doing, such as "Calculating MRR", and changes
-with each step; it disappears when the answer arrives, and the steps are not
-listed afterwards. When the work ended on a step that failed, or a
-step came back with a warning about a definition, a line with the reason or
-warning stays. Sources, questions and requests for permission show as
-before.
+message arrives whole, not word by word. It continues working without waiting
+for another message; any required approvals still appear for you to confirm,
+and a line it writes after you approve something shows below that approval.
+
+While it works, one pulsing line in its own words says what it is doing, such
+as "Calculating MRR", and changes with each step; it disappears when the
+answer arrives, and the steps are not listed afterwards. When the work ended
+on a step that failed, or a step came back with a warning about a definition,
+a line with the reason or warning stays. If a step needed a connection you
+don't have yet, a line says which one and links to where you can connect it.
+Sources, questions and requests for permission show as before.
+
+In Slack, Teams and other places where a reply arrives as one message,
+{{ brand }} sends only the answer.
 
 ### Commands {{ brand }} will not run
 
@@ -262,6 +252,16 @@ question, with buttons named for what happens: **Share** /
 **Don't share**, **Run** / **Don't run**, or **Approve plan** / **Keep
 planning** for a proposed plan. Read what it wants to do before approving.
 Saying no is always safe: {{ brand }} stops that action and tells you.
+
+Where chat runs on the Copilot engine, a request waits until you answer
+it. {{ brand }}'s reply ends at the request and the conversation shows that
+it needs you; you can close the chat and answer hours or days later, and
+{{ brand }} carries on from there in a new reply. Sending a new message
+instead of answering counts as not answering: that action is not done,
+{{ brand }} handles your message, and asks again at the end of its reply if
+the action is still needed. Elsewhere a request you do not answer within a
+few minutes expires and nothing is done.
+
 Creating something only you can see, or a new version of your own private
 artifact, doesn't ask: the result appears in the conversation with **Open**
 and **Undo**. In a conversation about an artifact, every write asks.
@@ -458,7 +458,7 @@ kept, and you ask again.
 
 ### If {{ brand }} restarts while an answer is being written
 
-When {{ brand }} is updated or restarted, a notice says "{{ brand }} is restarting…" and that your conversation is saved. The page keeps trying to reconnect for up to two minutes. When it is back, the notice changes to say so. The conversation keeps what had been written, marked "The server restarted at this point"; if the answer does not continue on its own, ask again. With durable answers on, the answer ends as interrupted instead, as described above. If the page cannot reconnect in that time, reload it.
+When {{ brand }} is updated or restarted, a notice says "{{ brand }} is restarting…" and that your conversation is saved. The page keeps trying to reconnect for up to two minutes, and a list or panel that could not load during the restart loads by itself once {{ brand }} answers again. When it is back, the notice changes to say so. The conversation keeps what had been written, marked "The server restarted at this point"; if the answer does not continue on its own, ask again. With durable answers on, the answer ends as interrupted instead, as described above. If the page cannot reconnect in that time, reload it.
 
 ### Stopping an answer
 
@@ -554,7 +554,7 @@ Where your administrator has turned on the answer card, an answer whose result i
 
 ### An answer you can work with
 
-Where your administrator has turned on interactive chat answers, an answer you will work with can come as a view inside the answer instead of a long list: key numbers, a chart or table you can filter, sort and search, a checklist, a week planner, options side by side, a timeline of runs or progress toward a goal. A short question still gets a short answer.
+Where your administrator has turned on interactive chat answers, an answer you will work with comes as a view inside the answer instead of a markdown table or a long list: several key numbers, a chart or table you can filter, sort and search, a checklist, a week planner, options side by side, a timeline of runs or progress toward a goal. A definition, a yes or no, one or two figures or a short list still comes as plain text.
 
 - **Charts and tables** have **Expand** to open them larger, **Copy** and **Download CSV**. A filter and the chart or table switch sit in the card they change. On a phone a table becomes a list of cards with its own **Sort by**.
 - **Ask about this row** puts that row into the message box as a quoted chip and leaves the box empty for your question.
@@ -562,7 +562,7 @@ Where your administrator has turned on interactive chat answers, an answer you w
 - **Your next message carries what you selected.** It shows above the message box as a chip you can remove before sending, and on your sent message, so "compare the second and third" works without repeating yourself. Looking at another day or tab is browsing and is never sent.
 - **Buttons** in a view only send a message, open a link or copy text. **Choose** in a comparison sends your choice as your message. Anything that changes data still goes through {{ brand }}'s usual steps and approvals.
 
-Slack and Microsoft Teams show the same answer as headings, tables and charts.
+Slack and Microsoft Teams show the same answer as headings, tables and charts, with the answer's assumptions listed under it. `agnes chat` prints it as text, with a chart's numbers as a table.
 
 ### What the answer rests on
 
@@ -571,6 +571,8 @@ When an answer used data, a **Sources** row under it lists what it rested on: a 
 With the new look, what opens beside the conversation takes the room it needs: a preview of an artifact, a deck or an app gets half the chat area, a source's detail or the agent panel a narrower column. Drag the divider to change the width; it is kept for each kind until you reload the page. On a screen narrower than 1280 pixels a preview folds the navigation to icons while it is open and brings it back when you close it; if you open the navigation yourself in the meantime, it stays as you left it.
 
 **How I got this** opens the steps behind the answer: each query with its SQL (which you can copy), the filters it applied and how many rows it returned, the definitions it read and the documents it matched.
+
+With the new look this is one quiet line, such as "6 sources · 1 not checked · 5 assumptions · 1 on own judgment". Select it to see the sources grouped by whether they were used, what the answer is based on (the period and what it is compared with), and every assumption, with the ones {{ brand }} chose on its own marked. A key number's own basis lives in the same list rather than under the number.
 
 An answer that cites nothing shows no row, unless it shows a table, a chart or a diagram. Then the row says **none declared**, so a figure with nothing behind it does not pass for a sourced one.
 
@@ -638,15 +640,17 @@ them first.
 
 ## Attaching files
 
-Click **+** next to the message box to add a file:
+Click **+** next to the message box. The top group adds something to this
+message; the bottom group sets something up:
 
 | Option | What to use it for | Limits |
 |---|---|---|
-| Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table; that works for CSV, Parquet and `.xlsx`, only for files with those extensions. Whole numbers in a CSV too large for a 64-bit integer keep their exact value. Rename a CSV saved as `.txt` to `.csv` first; save old `.xls` files as `.xlsx` or CSV. | 20 MB |
-| Image / Document | Screenshots, PDFs, Word, PowerPoint, text and Markdown files. | 20 MB |
-| Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to [Plugins](/plugins), private to you unless you choose to share it. | 50 MB |
-| Previous upload | Reuse a file you already uploaded in another conversation. | — |
+| Upload files | Data exports (CSV, Parquet, Excel), screenshots, PDFs, Word, PowerPoint, text and Markdown files. Pick several at once; each lands in the conversation the same way as dropping it on the message box. Rename a CSV saved as `.txt` to `.csv` first; save old `.xls` files as `.xlsx` or CSV. | 20 MB each |
+| From another chat | Reuse a file you already uploaded in another conversation. | — |
 | Artifact | A published document you can read — a report, a dashboard, a write-up — for {{ brand }} to read with your next message. Only where your instance has Artifacts turned on; see [Artifacts](/documentation/artifacts). | 5 per message |
+| Spreadsheet to query | A CSV, Parquet or `.xlsx` file {{ brand }} should query like a table. **Query it like a table** is ticked; untick it to just attach the file, and optionally name the table. Whole numbers in a CSV too large for a 64-bit integer keep their exact value. | 20 MB |
+| Skill, agent or plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to [Plugins](/plugins), private to you unless you choose to share it. | 50 MB |
+| Connections | See which services {{ brand }} can use for you, and connect more. In an agent's conversation it reads **Connect a service** and connects one to that agent. Only where connections are turned on. | — |
 
 You can also **paste** a file (a screenshot from your clipboard, for
 example) or **drag** one onto the conversation. It appears as a chip above
@@ -674,7 +678,7 @@ Good to know:
 - An uploaded file is available in the conversation you added it to, and
   is listed under `uploads/` in that conversation's **Files** panel (on the
   Agents page, the agent panel's **Files** tab). To use
-  it in another conversation, pick it from **Previous upload** instead of
+  it in another conversation, pick it from **From another chat** instead of
   uploading it again.
 - With the Copilot engine enabled, the assistant looks at an attached image,
   and at the chart images of an artifact region you select, the same way it
@@ -717,7 +721,7 @@ Good to know:
   example `data.csv`. Each conversation reads its own, and adding a file in
   one never changes the other's. Adding a file with the same name to the
   same conversation again replaces that conversation's file. If you pick a
-  **Previous upload** whose name a conversation already uses for a different
+  file **From another chat** whose name a conversation already uses for a different
   file, it is not added; upload it again under another name to keep both.
 - Some formats are not accepted — for example HEIC photos from a phone or
   Outlook `.msg` files. Save them as JPG or PDF first.
@@ -735,7 +739,7 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
 
 - **In the answer:** text, tables, charts and diagrams appear directly in
   the conversation. A diagram can be expanded, its source copied, or
-  downloaded as an SVG image. Where your administrator has turned on
+  downloaded as an SVG image. Unless your administrator has turned off
   full-screen diagrams, the diagram's toolbar (it shows when you point at
   the diagram) offers **Open full screen** instead: the diagram fills the
   screen, fitted to it, and **Zoom in**, **Zoom out** and **Fit to view**
@@ -883,9 +887,13 @@ questions there too:
    `/agnes-status` shows your active sessions with a link to the web chat.
 4. **In channels.** In channels your admin has enabled, mention the app in
    a message to get an answer in the thread. Everyone in the channel can read
-   the answer. When a channel is connected to an agent, the agent answers,
-   using your own access; each person who mentions it in a thread gets their
-   own conversation with it.
+   the answer, so a channel answer uses only data that you can read and that
+   everyone on your instance can read. Data limited to certain people, such
+   as a table with a row policy or a SharePoint collection read by document
+   permission, is not used there; the app offers to answer in a direct
+   message instead. When a channel is connected to an agent, the agent
+   answers with the data it is allowed to use, under the same rule; each
+   person who mentions it in a thread gets their own conversation with it.
 
 ### Answers as cards in Slack
 

@@ -4,6 +4,9 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from src.artifacts.data_reads import read_once_per_request
+from src.artifacts.missing_columns import qualified
+
 READER_SELF = "self"
 READER_VIEW_AS = "view_as"
 READER_NON_INTERACTIVE = "non_interactive"
@@ -51,12 +54,17 @@ def summarise(manifest: dict) -> dict[str, Any]:
     truncated = incomplete = stale = False
     last_error: dict[str, Any] | None = None
     refusals: list[dict[str, Any]] = []
+    missing: list[dict[str, Any]] = []
     for query in manifest.get("queries") or []:
         refusal = query.get("refusal") if isinstance(query.get("refusal"), dict) else None
         if query.get("complete") is False and refusal is None:
             incomplete = True
         if query.get("stale"):
             stale = True
+        missing.extend(
+            {"query": _text(query.get("name")), "column": _text(column)}
+            for column in qualified(query.get("missing_columns"))
+        )
         if refusal is not None and refusal.get("kind"):
             refusals.append(
                 {
@@ -93,6 +101,7 @@ def summarise(manifest: dict) -> dict[str, Any]:
         "stale": stale,
         "last_error": last_error,
         "refusals": refusals,
+        "missing_columns": missing,
     }
 
 
@@ -146,6 +155,7 @@ def _contact(artifact: dict) -> dict[str, Any]:
     }
 
 
+@read_once_per_request
 def status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reader: Any) -> dict[str, Any]:
     from app.artifacts.access import at_least
     from src.artifacts.code_review import reader_view, readers_message

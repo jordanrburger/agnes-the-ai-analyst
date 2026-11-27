@@ -34,6 +34,7 @@ from cli.lib import auth_header as auth_header_lib
 from cli.lib.properties_file import read_properties_file
 from cli.lib.user_input import read_user_text
 from cli.query_hints import artifact_not_found_hint
+from src.artifacts.missing_columns import qualified
 from src.artifacts.reader_menu import READER_MENU_ITEMS
 from src.artifacts.share_markdown import with_share_markdown
 
@@ -1261,7 +1262,9 @@ def list_artifacts(
     space: str | None = typer.Option(None, "--space", help="Only the documents in this space (its artifact id)"),
     spaces_only: bool = typer.Option(False, "--spaces", help="Only spaces"),
     origin: str | None = typer.Option(
-        None, "--origin", help="Only artifacts of this origin: person | agent | confluence | notion"
+        None,
+        "--origin",
+        help="Only artifacts of this origin: person | agent | confluence | notion | brain (Brain pages are listed only with brain; a search without --origin adds the ones you may read under its own heading)",
     ),
     sort: str | None = typer.Option(
         None, "--sort", help="updated | created | opens | title | relevance (default: relevance with a search term)"
@@ -1330,6 +1333,7 @@ def list_artifacts(
         _fail(resp)
     body = resp.json()
     rows = [with_share_markdown(row) for row in body.get("data", [])]
+    brain = _brain_matches(params)
     if as_json and envelope:
         payload = {
             "data": rows,
@@ -1345,10 +1349,12 @@ def list_artifacts(
             payload["reranked"] = body["reranked"]
         if "partial" in body:
             payload["partial"] = body["partial"]
+        if brain:
+            payload["brain_pages"] = brain
         typer.echo(json.dumps(payload, indent=2, default=str))
         return
     if as_json:
-        typer.echo(json.dumps(rows, indent=2, default=str))
+        typer.echo(json.dumps(rows + brain, indent=2, default=str))
         return
     if not rows:
         if (
@@ -1374,6 +1380,7 @@ def list_artifacts(
             typer.echo("Nothing shared with you yet.")
         else:
             typer.echo("No artifacts yet. Publish one with: agnes artifact create --markdown <file>")
+        _print_brain_matches(brain)
         _search_footer(body)
         return
     typer.echo(f"{'ID':<24} {'STATUS':<9}{'OPENS':<8}{'UPDATED':<12}{'OWNER':<22}TITLE")
@@ -1412,7 +1419,29 @@ def list_artifacts(
     total = body.get("total")
     if isinstance(total, int) and offset + len(rows) < total:
         typer.echo(f"… showing {offset + 1}-{offset + len(rows)} of {total} — use --offset {offset + len(rows)}")
+    _print_brain_matches(brain)
     _search_footer(body)
+
+
+def _brain_matches(params: dict) -> list[dict]:
+    from src.artifacts.brain_search import brain_rows, brain_search_applies, brain_search_params
+
+    if not brain_search_applies(params):
+        return []
+    resp = api_get(_BASE, params=brain_search_params(params))
+    found = brain_rows(resp.status_code, resp.json() if resp.status_code == 200 else None)
+    return [with_share_markdown(row) for row in found]
+
+
+def _print_brain_matches(rows: list[dict]) -> None:
+    if not rows:
+        return
+    typer.echo("")
+    typer.echo("Brain pages (origin: brain; all of them: agnes artifact list --origin brain)")
+    for r in rows:
+        typer.echo(f"{r.get('id', ''):<24} {str(r.get('title') or '')}")
+        if r.get("share_url"):
+            typer.echo(f"{'':<25}{r['share_url']}")
 
 
 def _section_address(best: dict) -> str:
@@ -2599,8 +2628,8 @@ _BLOCKER_WORDS = {
     "public_link": "the public link",
 }
 _APPROVAL_STEP = (
-    "Ask an admin to add them to a group the live-data service account may serve, "
-    "or switch live data to per-reader (viewer) mode."
+    "An admin can allow them the data in Share, where that is turned on, "
+    "or add them to a group the live-data service account may serve. Or switch live data to per-reader (viewer) mode."
 )
 
 
@@ -3856,6 +3885,7 @@ def data(
         rows = snap.get("row_count")
         typer.echo(
             f"  {q.get('name')} — refreshed_at={refreshed_at} rows={rows}{_verification_suffix(snap.get('verification'))}"
+            f"{_missing_columns_suffix(q.get('missing_columns'))}"
         )
 
 
@@ -3863,7 +3893,13 @@ def _verification_label(verification: dict | None) -> str:
     if not verification or not verification.get("status"):
         return ""
     reason = verification.get("reason")
-    return f"{verification['status']} ({reason})" if reason else str(verification["status"])
+    label = f"{verification['status']} ({reason})" if reason else str(verification["status"])
+    return label + _missing_columns_suffix(verification.get("missing_columns"))
+
+
+def _missing_columns_suffix(missing: dict[str, list[str]] | None) -> str:
+    names = qualified(missing)
+    return f", input columns missing in every row: {', '.join(names)}" if names else ""
 
 
 def _verification_suffix(verification: dict | None) -> str:
@@ -3936,6 +3972,12 @@ def data_settings(
         "--public-snapshot/--no-public-snapshot",
         help="Serve the shared snapshot to public-link visitors (shared mode only)",
     ),
+    lock: list[str] = typer.Option(
+        [], "--lock", help="Keep this certified query entry on its currently certified version (repeatable)"
+    ),
+    unlock: list[str] = typer.Option(
+        [], "--unlock", help="Let this certified query entry follow the newest certified version again (repeatable)"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show (no flags) or update the artifact's live-data settings."""
@@ -3950,6 +3992,12 @@ def data_settings(
         fields["remote_allowed"] = remote
     if public_snapshot is not None:
         fields["public_snapshot_allowed"] = public_snapshot
+    both = sorted(set(lock) & set(unlock))
+    if both:
+        typer.echo(f"--lock and --unlock name the same query: {', '.join(both)}", err=True)
+        raise typer.Exit(2)
+    if lock or unlock:
+        fields["certified_locks"] = {**dict.fromkeys(lock, True), **dict.fromkeys(unlock, False)}
     if fields:
         resp = api_put(f"{_BASE}/{artifact_id}/data-settings", json=fields)
     else:
@@ -3965,6 +4013,16 @@ def data_settings(
         f"cadence={row.get('refresh_min_interval_s')}s remote_allowed={row.get('remote_allowed')} "
         f"public_snapshot_allowed={row.get('public_snapshot_allowed')}"
     )
+    for held in row.get("certified_locks") or []:
+        notes = [
+            text for key, text in (("behind", "earlier version"), ("revoked", "certification revoked")) if held.get(key)
+        ]
+        if not held.get("in_use"):
+            notes.append("not used by the current version")
+        typer.echo(
+            f"locked {held.get('query_name')} certified_query={held.get('certified_query_slug')} "
+            f"certified_at={held.get('certified_at')}" + (f" ({', '.join(notes)})" if notes else "")
+        )
 
 
 @artifact_app.command("reads", rich_help_panel=_SECTION_SHARING)

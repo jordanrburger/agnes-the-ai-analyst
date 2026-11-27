@@ -432,6 +432,8 @@ _OUTCOMES: dict[str, dict[str, Callable[[str | None], str]]] = {
     },
     "orphaned_agents": {
         "open": lambda actor: "Has an active owner again",
+        "deleted": lambda actor: "Deleted",
+        "not_built": lambda actor: "Not an agent anyone built",
     },
 }
 

@@ -377,3 +377,36 @@ def search_conversations(
         f"[server] searched {int(data.get('searched_turns') or 0)} turns in "
         f"{int(data.get('searched_conversations') or 0)} conversations"
     )
+
+
+@memory_app.command("page")
+def page_read(
+    ref: str = typer.Argument("", help="A Brain page id or title; empty lists the pages you may read"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Read a Brain page (company memory written up per subject), or list them."""
+    resp = api_get("/api/brain-pages/read", params={"ref": ref})
+    if resp.status_code == 404:
+        typer.echo("Brain pages are not delivered to conversations on this instance.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        typer.echo(f"Failed to read the Brain page: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    data = resp.json()
+    if as_json:
+        typer.echo(_json.dumps(data, indent=2))
+        return
+    page = data.get("page")
+    if page:
+        if page.get("url"):
+            typer.echo(_plain(page["url"]))
+        typer.echo(str(page.get("text") or ""))
+        return
+    pages = data.get("pages") or []
+    if ref:
+        typer.echo(f"No Brain page matches {_plain(ref)!r}.", err=True)
+    if not pages:
+        typer.echo("You may read no Brain pages.")
+        return
+    for entry in pages:
+        typer.echo(f"{_plain(entry.get('id'))}  {_plain(entry.get('title'))}")

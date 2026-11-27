@@ -107,6 +107,9 @@ WORKSPACE_LINK_ENTRIES = (
 )
 
 
+_CHANNEL_WITHHELD_ENTRIES = frozenset({"snapshots", "scripts", "scaffolds", "CLAUDE.local.md"})
+
+
 #: Bundled skills that only make sense when a feature is switched on, keyed by
 #: the flag that governs them. The workspace tree ships every skill it has, and
 #: nothing consults the instance's own configuration — so on an instance with
@@ -197,27 +200,6 @@ def _reconcile_feature_gated_skills(ws: Path, bundled_template_dir: Path, *, all
             logger.info("workdir: restored skill %s (its feature is on again)", skill_name)
         except OSError:
             logger.warning("workdir: could not restore skill %s", skill_name, exc_info=True)
-
-
-def _texting_style_state() -> str:
-    from app.switches import switch_value
-
-    return "on" if switch_value("texting_style") else "off"
-
-
-def _texting_style_stale(workspace: Path) -> bool:
-    try:
-        stamped = (workspace / ".claude" / "texting-style").read_text(encoding="utf-8").strip()
-    except OSError:
-        stamped = "off"
-    return stamped != _texting_style_state()
-
-
-def _stamp_texting_style(workspace: Path, state: str) -> None:
-    try:
-        (workspace / ".claude" / "texting-style").write_text(state, encoding="utf-8")
-    except OSError:
-        logger.warning("workdir: could not stamp the texting style state in %s", workspace, exc_info=True)
 
 
 def _reconcile_marketplace_tree(ws: Path, export: Callable[[Path], list[str]]) -> list[str]:
@@ -659,7 +641,7 @@ class WorkdirManager:
         status = self._get_template_status()
         return bool(status and status.configured and status.synced and self._fetch_template_zip is not None)
 
-    def agent_workspace_prompt_override(self, session, agent_row: dict) -> str | None:
+    def agent_workspace_prompt_override(self, session, agent_row: dict | None) -> str | None:
         if self._template_override_active():
             return None
         from app.chat.agent_profile import graph_enabled_for, with_workspace_rails, workspace_prompt_override
@@ -668,7 +650,12 @@ class WorkdirManager:
 
         resolved, reader = narrowed_reader(session)
         override = None
-        if resolved:
+        if resolved and agent_row is None:
+            rendered = render_sandbox_workspace_prompt(
+                session.user_email, server_url=self._server_url, access_reader=reader
+            )
+            override = with_workspace_rails(rendered) if rendered and rendered.strip() else None
+        elif resolved:
             override = workspace_prompt_override(
                 agent_row,
                 lambda: render_sandbox_workspace_prompt(
@@ -714,11 +701,9 @@ class WorkdirManager:
         ws = self.user_workspace(user_email)
         ws.mkdir(parents=True, exist_ok=True)
         sentinel = ws / ".claude" / "init-complete"
-        if not sentinel.exists() or self.needs_reinit(user_email) or _texting_style_stale(ws):
+        if not sentinel.exists() or self.needs_reinit(user_email):
             early_admission.mark_startup("workspace_init_begin")
-            texting_style = _texting_style_state()
             self.run_init(user_email, ws)
-            _stamp_texting_style(ws, texting_style)
             early_admission.mark_startup("workspace_init_done")
         sync_workspace_views_rails(ws)
         early_admission.mark_startup("feature_skills_begin")
@@ -911,9 +896,18 @@ class WorkdirManager:
         # landed in a directory this session could not see.
         (ws / UPLOADS_DIRNAME).mkdir(parents=True, exist_ok=True)
         (ws / ".claude" / "rules" / AGENT_NOTES_FILENAME).unlink(missing_ok=True)
+        from src.source_access.channel_reach import is_channel_session
+
+        channel_session = is_channel_session(session)
         entries = [e for e in WORKSPACE_LINK_ENTRIES if e != "CLAUDE.local.md"]
-        if include_personal_override:
+        if include_personal_override and not channel_session:
             entries.append("CLAUDE.local.md")
+        if channel_session:
+            entries = [e for e in entries if e not in _CHANNEL_WITHHELD_ENTRIES]
+            for withheld in _CHANNEL_WITHHELD_ENTRIES:
+                stale = sdir / withheld
+                if stale.is_symlink():
+                    stale.unlink()
         # A profile owns .claude (copied, see below) and CLAUDE.md (persona) —
         # skip symlinking those two so we don't link-through to the workspace.
         profile_owned = {".claude", "CLAUDE.md"} if profile is not None else set()
@@ -974,7 +968,9 @@ class WorkdirManager:
         from app.chat.session_identity import content_principal, principal_owner_active
         from src.repositories import users_repo
 
-        if not session.agent_id:
+        from src.source_access.channel_reach import is_channel_session
+
+        if not session.agent_id and not is_channel_session(session):
             return session.user_email
         owner = users_repo().get_by_email(session.user_email)
         identity = content_principal(session, owner)

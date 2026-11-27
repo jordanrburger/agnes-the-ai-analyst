@@ -183,10 +183,14 @@ How answers work there:
   chat to start their own post.
 - In a group chat each person has their own conversation with the bot, and
   sending `new` (with the mention) starts it over.
-- The conversation runs with the access of the person who started it, and
-  everyone in the channel or chat reads the answers. Reads under a person's
-  own source identity are refused there, as in a Slack channel thread; ask in
-  a 1:1 chat for those.
+- The conversation reads only what the person who started it can read and
+  everyone on the instance can read (data granted to Everyone), and everyone
+  in the channel or chat reads the answers. Tables with a row policy and
+  SharePoint collections read by document permission are not used there, and
+  neither are reads under a person's own source identity; people ask in a 1:1
+  chat for those. Enabling a place means its members may read what everyone
+  on the instance reads, guests included. To make data usable in channels,
+  grant it to Everyone.
 - The bot never posts a link code in a channel or a group chat. A person who
   has not linked their account gets the link in a 1:1 chat; if Teams does not
   let the bot open one, the bot asks them in the thread to message it

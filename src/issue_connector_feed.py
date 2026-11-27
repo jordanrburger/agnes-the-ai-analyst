@@ -12,6 +12,7 @@ from src.issue_connectors import (
     SEQUENCE_BATCH,
     withheld_from_connectors,
 )
+from src.service_accounts import is_person
 
 AUTHOR_KINDS = {"reporter": "reporter", "participant": "participant", "admin": "staff", "support": "support"}
 SUPPORT_TRACKER_NAME = "Support tracker"
@@ -83,6 +84,13 @@ class Responders:
             view["people"], view["people_more"] = responder_people(responder, report, members)
         return view
 
+    def reporter(self, report: Mapping[str, Any]) -> dict[str, Any]:
+        reporter = {"name": report["reporter_name"]}
+        account = {"email": report["reporter_email"], "kind": report["reporter_kind"]}
+        if self._people and account["email"] and is_person(account):
+            reporter["email"] = account["email"]
+        return reporter
+
 
 def _responder_fields(row: Mapping[str, Any], responders: Responders) -> dict[str, Any]:
     responder = responders.view(row["responder_id"], row["responder_kind"], row)
@@ -91,13 +99,23 @@ def _responder_fields(row: Mapping[str, Any], responders: Responders) -> dict[st
     return {"responder": responder, "answer": None}
 
 
-def _request_data(row: Mapping[str, Any]) -> dict[str, Any]:
-    return {"title": row["title"], "body": row["body"], "reporter": {"name": row["reporter_name"]}}
+def _request_data(row: Mapping[str, Any], responders: Responders) -> dict[str, Any]:
+    return {"title": row["title"], "body": row["body"], "reporter": responders.reporter(row)}
+
+
+def _thread_request_data(row: Mapping[str, Any], responders: Responders, base_url: str) -> dict[str, Any]:
+    from app.services.issue_notifier import report_context, report_links
+
+    return {
+        **_request_data(row, responders),
+        **report_context(row),
+        **report_links(row, public_base_url=base_url),
+    }
 
 
 def _answer_data(row: Mapping[str, Any], responders: Responders) -> dict[str, Any]:
     return {
-        **_request_data(row),
+        **_request_data(row, responders),
         "responder": responders.view(row["responder_id"], row["responder_kind"], row),
         "answer_by": row["answer_by"],
     }
@@ -127,6 +145,7 @@ def _event_data(
     report: Mapping[str, Any],
     comments: Mapping[str, Mapping[str, Any]],
     responders: Responders,
+    base_url: str,
 ) -> dict[str, Any] | None:
     kind, data = candidate["kind"], candidate["data"] or {}
     if kind == "comment.created":
@@ -146,10 +165,24 @@ def _event_data(
             "move": candidate["move"],
         }
     if kind == "thread.requested":
-        return _request_data(report)
+        return _thread_request_data(report, responders, base_url)
     if kind == "answer.requested" and report["hold_state"] == "answering":
         return _answer_data(report, responders)
     return None
+
+
+def duplicate_originals(
+    connector_id: str, issue_ids: list[str], base_url: str
+) -> dict[str, tuple[Any, dict[str, Any]]]:
+    found = _repo().duplicate_originals(connector_id, issue_ids)
+    return {
+        issue_id: (
+            row["marked_at"],
+            {"number": row["number"], "title": row["title"], "url": report_url(base_url, row["id"])},
+        )
+        for issue_id, row in found.items()
+        if not withheld_from_connectors(row)
+    }
 
 
 def sequence() -> int:
@@ -201,7 +234,7 @@ def read_page(
         report = reports.get(candidate["issue_id"])
         if report is None or withheld_from_connectors(report):
             continue
-        data = _event_data(candidate, report, comments, responders)
+        data = _event_data(candidate, report, comments, responders, base_url)
         if data is None:
             continue
         events.append(
@@ -214,6 +247,12 @@ def read_page(
                 "data": data,
             }
         )
+    resolved = [e for e in events if e["type"] == "status.changed" and e["data"]["to"] == "resolved"]
+    originals = duplicate_originals(connector_id, [e["report"]["id"] for e in resolved], base_url)
+    for event in resolved:
+        found = originals.get(event["report"]["id"])
+        if found is not None and event["occurred_at"] >= found[0]:
+            event["data"]["duplicate_of"] = dict(found[1])
     if after < repo.feed_bounds()[0]:
         raise CursorExpired
     more = (
@@ -222,7 +261,7 @@ def read_page(
     return events, cursor, more
 
 
-def thread_requests(connector_id: str, *, base_url: str) -> tuple[list[dict[str, Any]], bool]:
+def thread_requests(connector_id: str, *, base_url: str, responders: Responders) -> tuple[list[dict[str, Any]], bool]:
     sequence_backlog()
     rows = _repo().pending_thread_requests(
         connector_id, limit=THREAD_REQUESTS_MAX + 1, resolved_within_days=RETENTION_DAYS
@@ -238,7 +277,7 @@ def thread_requests(connector_id: str, *, base_url: str) -> tuple[list[dict[str,
                 "status": row["status"],
                 "url": report_url(base_url, row["issue_id"]),
             },
-            "data": _request_data(row),
+            "data": _thread_request_data(row, responders, base_url),
         }
         for row in rows[:THREAD_REQUESTS_MAX]
         if not withheld_from_connectors(row)

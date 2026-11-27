@@ -129,7 +129,7 @@ struct ChatFrameAdapter: Equatable, Sendable {
       return [.signal(.fullRefresh)]
     case "cancel_result":
       return [.signal(.cancelResult(outcome: frame["outcome"]?.stringValue))]
-    case "question_answer_refused":
+    case "question_answer_refused", "approval_decision_refused":
       guard let requestID = frame["request_id"]?.stringValue, !requestID.isEmpty else { return [] }
       return [.signal(.questionAnswerRefused(requestID: requestID, reason: frame["reason"]?.stringValue))]
     default:

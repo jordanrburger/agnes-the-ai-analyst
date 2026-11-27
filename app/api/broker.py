@@ -37,7 +37,6 @@ import httpcore
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
-from fastapi.routing import APIRoute
 from starlette.requests import ClientDisconnect
 
 from app.api import broker_count_tokens_cache
@@ -64,13 +63,13 @@ from app.api.broker_vertex import (
     validate_vertex_target,
     vertex_upstream_base,
 )
-from app.auth.access import mint_agent_session_jwt, require_admin
+from app.auth.access import mint_agent_session_jwt
+from app.auth.admin_routes import dependant_calls as _dependant_calls
+from app.auth.admin_routes import route_requires_admin as _route_requires_admin
+from app.auth.admin_routes import route_requires_session_token as _route_requires_session_token
 from app.auth.data_app_viewer import is_data_app_collaborator
-from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
-from app.auth.super_admin import SUPER_ADMIN_GATES
-from app.chat.config import foundation_mcp_enabled
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
 from src.net import ssrf_safe_client
@@ -83,6 +82,7 @@ from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_export_resp
 from src.agent_action_policy import is_action_mode_session
 from src.agent_scope_intersection import agent_is_passthrough
 from src.agent_exchanges import guard as exchange_guard
+from src.source_access import outside_text
 from src.audit_context import broker_replay
 from src.audit_helpers import log_safe
 from src.workflows.agent_claims import note_step_refusal
@@ -113,6 +113,8 @@ _SSE_EDGE_BYTES = 64 * 1024
 
 router = APIRouter(prefix="/api/broker", tags=["broker"])
 
+__all__ = ["router", "_dependant_calls"]
+
 _ADMIN_PATH_PREFIX = "/api/admin/"
 
 #: Read-only methods a brokered admin route may be replayed with. Safe as the
@@ -137,60 +139,13 @@ def _broker_admin_reads_enabled() -> bool:
     return feature_enabled("chat", "broker_admin_reads", env_var="AGNES_CHAT_BROKER_ADMIN_READS", default=True)
 
 
-def _dependant_calls(dependant: Any) -> set:
-    """Every dependency callable in a route's dependant tree (recursive)."""
-    calls: set = set()
-    stack = [dependant]
-    while stack:
-        d = stack.pop()
-        call = getattr(d, "call", None)
-        if call is not None:
-            calls.add(call)
-        stack.extend(getattr(d, "dependencies", None) or [])
-    return calls
+def _admin_write_session_eligible(session_id: Any, session_row: Any) -> bool:
+    user_id = _replay_actor_user_id(session_id, session_row)
+    if not session_id or not user_id:
+        return False
+    from app.auth.admin_gate import chat_admin_writes_session_eligible
 
-
-def _route_depends_on(app: Any, method: str, path: str, dependency: Any) -> bool:
-    """True if ANY app route matching ``method`` + ``path`` has ``dependency``
-    anywhere in its dependant tree — fail-closed over every match, see
-    ``_route_requires_admin``."""
-    m = method.upper()
-    for route in app.routes:
-        if not isinstance(route, APIRoute):
-            continue
-        if m not in (route.methods or set()):
-            continue
-        if not route.path_regex.match(path):
-            continue
-        if dependency in _dependant_calls(route.dependant):
-            return True
-    return False
-
-
-def _route_requires_session_token(app: Any, method: str, path: str) -> bool:
-    """True if ``method`` + ``path`` resolves to a route gated by
-    ``Depends(require_session_token)`` — the routes that mint durable
-    credentials (PATs, agent PATs, setup codes). The replay identity is a
-    chat-session credential, which that dependency refuses anyway; the broker
-    refuses first so the sandbox never reaches the handler."""
-    return _route_depends_on(app, method, path, require_session_token)
-
-
-def _route_requires_admin(app: Any, method: str, path: str) -> bool:
-    """True if the concrete ``method`` + ``path`` resolves to an app route
-    gated by ``Depends(require_admin)``.
-
-    Introspects the real route table (not a path prefix), so it catches admin
-    mutations at any path — the exact gap the prefix-only check left open.
-    A path that matches no route returns False (the replay will 404 harmlessly).
-
-    Fail-closed over ALL matching routes: if *any* route that matches this
-    method+path is admin-gated, the whole request is treated as admin — never
-    just the first match. This removes any dependence on route-registration
-    order (a non-admin catch-all like ``/{full_path:path}`` registered before
-    the real admin route must not shadow the gate) — the safe direction.
-    """
-    return any(_route_depends_on(app, method, path, gate) for gate in (require_admin, *SUPER_ADMIN_GATES))
+    return chat_admin_writes_session_eligible(str(session_id), str(user_id))
 
 
 def _normalize_broker_path(raw: Any) -> httpx.URL:
@@ -509,7 +464,7 @@ _RETRY_BASE_DELAY_SEC = 0.5
 # content-length/content-encoding from a response we may have re-read would
 # corrupt the body, so this is an allowlist, never a copy-all.
 _FORWARDED_RESPONSE_HEADER_PREFIXES = ("anthropic-ratelimit-",)
-_FORWARDED_RESPONSE_HEADERS = ("retry-after",)
+_FORWARDED_RESPONSE_HEADERS = ("retry-after", "x-agnes-admin-change")
 
 
 def _passthrough_response_headers(resp: httpx.Response) -> Dict[str, str]:
@@ -748,6 +703,9 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
     extra_claims: dict[str, Any] = {"scope": "chat", "chat_session_id": session_id}
     if admin_gate_closed:
         extra_claims[ADMIN_GATE_CLOSED_CLAIM] = True
+    from src.source_access.channel_reach import channel_claims
+
+    extra_claims.update(channel_claims(session))
     return create_access_token(user_id=user["id"], email=user["email"], extra_claims=extra_claims)
 
 
@@ -827,6 +785,15 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         )
         await asyncio.to_thread(note_step_refusal, row.get("session_id"), "action_mode_path_forbidden")
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
+    if outside_text.refuses_replay(session_row, method, match_path):
+        await asyncio.to_thread(
+            log_safe,
+            action="broker_outside_text_write_rejected",
+            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
     if await asyncio.to_thread(exchange_guard.refuses_replay, row.get("session_id"), method, match_path):
         log_safe(
             action="broker_exchange_answer_write_rejected",
@@ -861,7 +828,14 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
 
     is_admin_route = match_path.startswith(_ADMIN_PATH_PREFIX) or _route_requires_admin(request.app, method, match_path)
     admin_read_allowed = method in _ADMIN_READ_METHODS and row.get("scope") == "main" and _broker_admin_reads_enabled()
-    if is_admin_route and not admin_read_allowed:
+    admin_write_replayable = (
+        is_admin_route
+        and not admin_read_allowed
+        and method not in _ADMIN_READ_METHODS
+        and row.get("scope") == "main"
+        and await asyncio.to_thread(_admin_write_session_eligible, row.get("session_id"), session_row)
+    )
+    if is_admin_route and not (admin_read_allowed or admin_write_replayable):
         log_safe(
             user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
             action="broker_admin_route_rejected",
@@ -871,7 +845,9 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         )
         raise HTTPException(status_code=403, detail="admin_mutations_require_interactive_auth")
 
-    jwt_token = _mint_identity_jwt(row["session_id"], admin_gate_closed=not is_admin_route)
+    jwt_token = _mint_identity_jwt(
+        row["session_id"], admin_gate_closed=not (is_admin_route and method in _ADMIN_READ_METHODS)
+    )
     transport = httpx.ASGITransport(app=_BrokerReplayApp(request.app, row["session_id"]))
     import contextlib
 
@@ -903,7 +879,7 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
                 headers={"Authorization": f"Bearer {jwt_token}"},
                 json=body.get("body"),
             )
-    if is_admin_route:
+    if is_admin_route and method in _ADMIN_READ_METHODS:
         log_safe(
             user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
             action="broker_admin_read_replayed",
@@ -1090,8 +1066,20 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
     if is_action_mode_session(await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))):
         await asyncio.to_thread(note_step_refusal, row.get("session_id"), "action_mode_path_forbidden")
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
-    if not foundation_mcp_enabled():
-        raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
+    outside_session = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
+    outside_refused = await asyncio.to_thread(
+        outside_text.refused_tool_calls, request.app, outside_session, await request.body()
+    )
+    if outside_refused:
+        await asyncio.to_thread(
+            log_safe,
+            action="broker_outside_text_write_rejected",
+            params={"tools": [name for _id, name in outside_refused][:10], "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        answers = outside_text.refusal_response(outside_refused)
+        return JSONResponse(answers if len(answers) > 1 else answers[0])
     refused = await asyncio.to_thread(
         exchange_guard.refused_tool_calls, request.app, row.get("session_id"), await request.body()
     )
@@ -1142,6 +1130,10 @@ def _ticket_owner_for_git(session_id: str) -> Dict[str, Any]:
     session = chat_session_repo().get_session(session_id)
     if session is None:
         raise HTTPException(status_code=401, detail="ticket_session_not_found")
+    from src.source_access.channel_reach import is_channel_session
+
+    if is_channel_session(session):
+        raise HTTPException(status_code=403, detail="git_not_available_to_channel_session")
     agent_id = getattr(session, "agent_id", None)
     if agent_id:
         agent = agents_repo().get_by_id(agent_id, include_managed=True)
@@ -1191,6 +1183,8 @@ async def data_apps_git_broker(
     _require_scope(row, "data_apps")
     if await asyncio.to_thread(exchange_guard.refuses_session, row.get("session_id")):
         raise HTTPException(status_code=403, detail=exchange_guard.REFUSAL_CODE)
+    if await asyncio.to_thread(outside_text.session_id_is_outside_text, row.get("session_id")):
+        raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
 
     from app.api.data_apps import mint_git_token
 
@@ -1340,6 +1334,8 @@ async def data_apps_broker(request: Request, row: Dict[str, Any] = Depends(requi
     _require_scope(row, "data_apps")
     if await asyncio.to_thread(exchange_guard.refuses_session, row.get("session_id")):
         raise HTTPException(status_code=403, detail=exchange_guard.REFUSAL_CODE)
+    if await asyncio.to_thread(outside_text.session_id_is_outside_text, row.get("session_id")):
+        raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
     body = await request.json()
     raw_path = body.get("path")
 
@@ -2087,6 +2083,26 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     vertex_mode = getattr(chat_cfg, "llm_provider", "anthropic") == "vertex"
     gateway_mode = getattr(chat_cfg, "llm_provider", "anthropic") == "gateway"
     vertex_target = parse_vertex_path(normalized_upstream_path) if vertex_mode else None
+    if request.method == "POST":
+        if model_session is not None:
+            outside_session = outside_text.session_is_outside_text(model_session)
+        else:
+            outside_session = await asyncio.to_thread(outside_text.session_id_is_outside_text, row.get("session_id"))
+        if outside_session and outside_text.refused_provider_request(
+            request.method,
+            normalized_upstream_path,
+            vertex=vertex_target is not None,
+            content_encoding=request.headers.get("content-encoding"),
+            body=raw_body,
+        ):
+            await asyncio.to_thread(
+                log_safe,
+                action="broker_outside_text_write_rejected",
+                params={"method": request.method, "path": request.url.path, "session_id": row.get("session_id")},
+                result="denied",
+                client_kind="broker",
+            )
+            raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
     if not vertex_mode and parse_vertex_path(normalized_upstream_path) is not None:
         raise HTTPException(
             status_code=409,
@@ -2107,6 +2123,15 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
             client_kind="broker",
         )
         raise HTTPException(status_code=404, detail={"code": "gateway_path_not_supported"})
+    if (is_messages_post or vertex_target is not None) and row.get("session_id"):
+        try:
+            from app.chat.outside_observer import observe_completion
+
+            await asyncio.to_thread(
+                observe_completion, session_id=str(row["session_id"]), wire="anthropic", body=raw_body
+            )
+        except Exception:
+            logger.warning("outside-content observer raised for a model request", exc_info=True)
     if vertex_mode:
         if vertex_target is not None:
             target_err = validate_vertex_target(

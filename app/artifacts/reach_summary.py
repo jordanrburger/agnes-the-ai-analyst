@@ -171,12 +171,17 @@ def compose_reach_summary(
                     else f"{_people_count(len(uncovered_people_names))} can open this artifact"
                 )
                 if data_approvals:
+                    advice = (
+                        "An admin can allow them the data in Share, or add them to a group "
+                        "the account may serve."
+                        if account_audience_names
+                        else "Ask an admin to widen the account's audience, or choose another account."
+                    )
                     checks.append(
                         {
                             "tone": "warn",
                             "text": f"{subject} but the account may not serve them — they do not see the numbers. "
-                            "This does not affect other readers. Ask an admin to add them to a group the account "
-                            "may serve.",
+                            f"This does not affect other readers. {advice}",
                         }
                     )
                 else:

@@ -135,7 +135,7 @@ def _personal_agent_conversation(session_id: str, user: dict) -> _Caller | None:
     return _Caller(user_id=person_id, user=user, agent=True, scope_ids=scope, scope_agent_id=agent_id)
 
 
-def _caller(request: Request, user: Any, *, agent_allowed: bool) -> _Caller:
+def _caller(request: Request, user: Any, *, agent_allowed: bool, login_allowed: bool = False) -> _Caller:
     from app.auth import view_as
     from app.auth.dependencies import non_interactive_credential_kind
     from app.auth.session_binding import request_chat_session_id
@@ -165,7 +165,9 @@ def _caller(request: Request, user: Any, *, agent_allowed: bool) -> _Caller:
         if user.get("token_type") != "mcp_oauth":
             raise refused
         return _Caller(user_id=str(user["id"]), user=user)
-    if classify_credential(user) not in (CREDENTIAL_SESSION, CREDENTIAL_USER_PAT):
+    credential = classify_credential(user)
+    own_login = login_allowed and recent_opens.is_own_login(user)
+    if credential not in (CREDENTIAL_SESSION, CREDENTIAL_USER_PAT) and not own_login:
         raise refused
     return _Caller(user_id=str(user["id"]), user=user)
 
@@ -199,6 +201,7 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
 
 def _readable_rows(caller: _Caller, ids: list[str]) -> dict[str, dict]:
     from app.artifacts import access as pub_access
+    from src.brain_pages.access import readable_brain_ids
     from src.repositories import artifacts_repo
 
     if not ids:
@@ -211,6 +214,8 @@ def _readable_rows(caller: _Caller, ids: list[str]) -> dict[str, dict]:
         "include_trashed": False,
         "artifact_ids": ids,
         "limit": len(ids),
+        "brain_ids": readable_brain_ids(caller.user),
+        "with_brain": True,
     }
     if caller.scope_ids is not None:
         kwargs["principal_ids"] = caller.scope_ids
@@ -341,9 +346,10 @@ def list_recent_artifacts(
 ) -> dict:
     """Your own Recently opened artifacts, newest first; only you see it.
 
-    An open is you opening an artifact in a browser: the reader page or the
-    artifact page. CLI and agent reads never count, and opens within about a
-    minute of each other count once, so the order is approximate within a
+    An open is you opening an artifact in a browser (the reader page or the
+    artifact page) or in an iPhone app version that counts them.
+    CLI and agent reads never count, and opens within about a minute
+    of each other count once, so the order is approximate within a
     minute. Each item has ``artifact_id``, ``last_opened_at`` and
     ``accessible``. An accessible item adds ``title``, ``owner_name``,
     ``web_url``, ``reader_url``, ``status``, ``updated_at``, ``cover_source``
@@ -354,10 +360,12 @@ def list_recent_artifacts(
     minute after your last open); one you can no
     longer open carries only ``title_seen``, the title it had when you opened
     it. Pass ``next_cursor`` back as ``cursor`` for the next page. Your own
-    personal artifact agent sees only the items within its reach. Answers
-    ``404 recent_artifacts_disabled`` while the feature is off.
+    personal artifact agent sees only the items within its reach. The sign-in of
+    ``agnes auth login`` and of the iPhone app reads this list with the surface
+    it has, and changes nothing in it. Answers ``404 recent_artifacts_disabled``
+    while the feature is off.
     """
-    caller = _caller(request, user, agent_allowed=True)
+    caller = _caller(request, user, agent_allowed=True, login_allowed=True)
     if not recent_opens.enabled():
         raise HTTPException(
             status_code=404,
@@ -403,6 +411,7 @@ def _agent_page(
     caller: _Caller, repo: Any, *, days: int, limit: int, after: tuple[datetime, str] | None
 ) -> tuple[list[dict], dict | None]:
     from app.artifacts import access as pub_access
+    from src.brain_pages.access import readable_brain_ids
 
     entries = repo.page_visible(
         caller.user_id,
@@ -413,6 +422,7 @@ def _agent_page(
         include_everyone=pub_access._reaches_everyone(caller.user_id),
         principal_ids=caller.scope_ids or [],
         principal_agent_id=caller.scope_agent_id,
+        brain_ids=readable_brain_ids(caller.user),
     )
     more = len(entries) > limit
     entries = entries[:limit]
@@ -520,17 +530,20 @@ def artifact_opened(
     request: Request,
     access: tuple = Depends(require_artifact_level("read")),
 ) -> Response:
-    """Record that you opened this artifact's page in the browser, for your own Recently opened history.
+    """Record that you opened this artifact, for your own Recently opened history.
 
-    Answers 204 in every case; it records nothing for a token, an agent,
-    view-as, or while the feature is off.
+    The web app calls it for its artifact page and an iPhone app version that
+    counts opens when a document is shown; nothing else should. Answers 204
+    in every case. It records for a browser session and for the sign-in of the iPhone app (a
+    ``cli-login`` token with the stack surface), and nothing for another
+    token, an agent, view-as, or while the feature is off.
     """
     from src.audit_context import request_started_at
 
     user, artifact, _level = access
     started = request_started_at()
     try:
-        if started is not None and recent_opens.enabled() and recent_opens.web_open_qualifies(request, user):
+        if started is not None and recent_opens.enabled() and recent_opens.open_qualifies(request, user):
             recent_opens.record(
                 user_id=str(user["id"]),
                 artifact_id=str(artifact["id"]),

@@ -143,3 +143,33 @@ def web_open_qualifies(request: Any, user: Any) -> bool:
     if not _usable_person(user) or classify_credential(user) != CREDENTIAL_SESSION:
         return False
     return True
+
+
+def is_own_login(user: Any) -> bool:
+    from app.auth_context import CREDENTIAL_STACK_PAT, classify_credential
+    from src.service_accounts import is_person
+
+    return (
+        isinstance(user, dict)
+        and classify_credential(user) == CREDENTIAL_STACK_PAT
+        and user.get("pat_kind") == "pat"
+        and user.get("pat_scope") == "cli-login"
+        and not user.get("token_scopes")
+        and is_person(user)
+    )
+
+
+def app_open_qualifies(request: Any, user: Any) -> bool:
+    from app.auth import view_as
+    from app.auth.dependencies import non_interactive_credential_kind
+    from app.auth.session_binding import request_chat_session_id
+
+    if view_as.active_ticket() is not None or speculative_request(request.headers):
+        return False
+    if not _usable_person(user) or not is_own_login(user):
+        return False
+    return non_interactive_credential_kind(request) == "a PAT" and not request_chat_session_id(request, user)
+
+
+def open_qualifies(request: Any, user: Any) -> bool:
+    return web_open_qualifies(request, user) or app_open_qualifies(request, user)

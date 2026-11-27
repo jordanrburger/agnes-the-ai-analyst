@@ -539,3 +539,74 @@ class TestFolderScopingForANonAdminCaller:
         # above is about the grant, not a mis-seeded fixture.
         as_admin = _search(seeded_app, admin, "statement of work", path_prefix="90_Confidential/")
         assert [r["filename"] for r in as_admin["results"]] == ["secret-sow.md"]
+
+
+class TestEmptyResultCountsCollectionsOnFirstSync:
+    def test_a_collection_with_nothing_indexed_yet_is_counted(self, seeded_app):
+        from src.repositories import corpus_files_repo
+
+        tok = seeded_app["admin_token"]
+        col = _make_collection_with_file(seeded_app, tok, "Syncing", "alpha bravo charlie")
+        for row in corpus_files_repo().list_for_corpus(col["id"]):
+            corpus_files_repo().set_status(row["id"], status="pending")
+
+        body = _search(seeded_app, tok, "nosuchwordanywhere", corpus_id=col["id"])
+        assert body["results"] == []
+        assert body.get("still_indexing") == 1
+        assert body.get("still_indexing_names") == ["Syncing"]
+        assert "first sync" in body["hint"]
+
+    def test_a_partly_indexed_collection_is_not_counted(self, seeded_app):
+        from src.repositories import corpus_files_repo
+
+        tok = seeded_app["admin_token"]
+        col = _make_collection_with_file(seeded_app, tok, "Mostly indexed", "alpha bravo charlie")
+        rows = corpus_files_repo().list_for_corpus(col["id"])
+        corpus_files_repo().set_status(rows[0]["id"], status="indexed")
+        up = seeded_app["client"].post(
+            f"/api/collections/{col['id']}/files",
+            files={"files": ("later.md", b"delta echo", "text/markdown")},
+            headers=_auth(tok),
+        )
+        assert up.status_code == 201, up.text
+        for row in corpus_files_repo().list_for_corpus(col["id"]):
+            if row["filename"] == "later.md":
+                corpus_files_repo().set_status(row["id"], status="pending")
+
+        body = _search(seeded_app, tok, "nosuchwordanywhere", corpus_id=col["id"])
+        assert "still_indexing" not in body
+
+    def test_images_that_cannot_be_read_do_not_count_as_indexing(self, seeded_app):
+        from src.repositories import corpus_files_repo
+
+        tok = seeded_app["admin_token"]
+        col = _make_collection_with_file(seeded_app, tok, "Scans only", "alpha bravo charlie")
+        for row in corpus_files_repo().list_for_corpus(col["id"]):
+            corpus_files_repo().set_status(
+                row["id"], status="pending", detail={"tier": 2, "kind": "image", "note": "disabled"}
+            )
+
+        body = _search(seeded_app, tok, "nosuchwordanywhere", corpus_id=col["id"])
+        assert "still_indexing" not in body
+
+
+class TestSearchSaysWhereItLooked:
+    def test_hits_carry_their_path_and_the_response_names_the_collections(self, seeded_app):
+        tok = seeded_app["admin_token"]
+        col = _make_collection_with_file(seeded_app, tok, "Deals", "riveronium compound notes")
+
+        body = _search(seeded_app, tok, "riveronium", corpus_id=col["id"])
+        assert body["results"]
+        assert all("path" in hit for hit in body["results"])
+        assert {hit["collection_slug"] for hit in body["results"]} == {col["slug"]}
+        assert {hit["collection_name"] for hit in body["results"]} == {"Deals"}
+        assert body["searched_in"]["count"] == 1
+        assert body["searched_in"]["names"] == ["Deals"]
+        assert body["searched_in"]["path_prefix"] is None
+
+    def test_an_empty_search_still_names_where_it_looked(self, seeded_app):
+        tok = seeded_app["admin_token"]
+        col = _make_collection_with_file(seeded_app, tok, "Finance", "alpha bravo")
+
+        body = _search(seeded_app, tok, "nosuchwordanywhere", corpus_id=col["id"], path_prefix="Q4/")
+        assert body["searched_in"] == {"count": 1, "names": ["Finance"], "path_prefix": "Q4/"}

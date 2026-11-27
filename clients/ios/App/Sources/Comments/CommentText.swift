@@ -45,6 +45,7 @@ enum CommentText {
   static let earlierPosted = "Your earlier text was already posted. Post to add what is in the box as another comment."
   static let tooManyMentions = "You can mention at most \(CommentLimits.mentions) people in one comment."
   static let savedText = "Your unsent text"
+  static let back = "Back"
   static let done = "Done"
   static let passageRefused = "The quoted passage is not in this version's text. Your text is kept."
   static let replyInstead = "Reply instead"
@@ -52,6 +53,8 @@ enum CommentText {
   static let documentBusy = "Your comment on the whole document is still being posted. Try again in a moment."
   static let mentionsConflict =
     "The two comments mention people under the same name, so they were not joined. Both are kept; delete those names from the text of one."
+  static let otherVersion =
+    "Your unsent comment on the whole document is about another version, so the two were not joined. Both are kept; post or discard that one first."
   static let tooManyToJoin =
     "Together the two comments mention more than 20 people, so they were not joined. Both are kept; remove some mentions."
   static let comment = "Comment"
@@ -68,6 +71,30 @@ enum CommentText {
     "This passage is not visible on screen now. It may be in another language or in a closed section."
   static let unsentPassages = "Unsent on passages"
   static let linkUnresolved = "The linked comment could not be found here. These are the comments of this Page."
+  static let send = "Send"
+  static let sendsWhenOnline = "Sends when you are online."
+  static let keptUnconfirmed = "Your text is kept. An earlier attempt may have been sent, so open it and press Post when you are online."
+  static let notQueued = "Not queued: this iPhone could not save it. Your text is still in the box; try again."
+  static let laterOff = "Sending comments written without a connection is turned off on this server. Open it and press Post."
+  static let tooManyLater = "Too many comments for now. It is sent again later."
+  static let waitingTitle = "Waiting to be posted"
+  static let waitingHint = "A comment that says Not sent is posted only after you open it and press Post."
+  static let waitingOffline = "A comment that says Not sent is sent only after you open it and press Send."
+  static let waitingSoon = "Being sent soon"
+  static let mayHaveBeenSentShort = "May not have been sent."
+  static let mayHaveBeenSent = "May not have been sent. Open it to check and to post it."
+  static let notSent = "Not sent"
+  static let notQueuedHint = "Not sent. Press Send to send it when you are online."
+  static let sentDiscardTitle = "It may already have been posted. Discard the text on this iPhone?"
+  static let discardFailed = "It could not be removed from this iPhone. Try again."
+  static let discard = "Discard"
+  static let copyText = "Copy text"
+  static let noneWaiting = "No comments are waiting."
+  static let discardTitle = "Discard this unsent comment?"
+  static let passageGone = "The passage is not in the text on screen now."
+  static let keepForLater = "Keep for later"
+  static let otherPage = "On another Page"
+  static let reply = "Reply"
   static let tooLong = "This comment is too long."
 
   static func action(_ action: CommentAction) -> String {
@@ -81,9 +108,9 @@ enum CommentText {
 
   static func empty(_ status: CommentStatus) -> String { "No \(status.title.lowercased()) comments." }
 
-  static func buttonLabel(_ open: Int?) -> String {
-    guard let open else { return title }
-    return "Comments, \(open) open"
+  static func buttonLabel(_ open: Int?, waiting count: Int = 0) -> String {
+    ([open.map { "\(title), \($0) open" } ?? title] + (count > 0 ? ["\(count) waiting to be posted"] : []))
+      .joined(separator: ", ")
   }
 
   static func replies(_ count: Int) -> String { count == 1 ? "1 reply" : "\(count) replies" }
@@ -91,6 +118,32 @@ enum CommentText {
   static func onThisPassage(_ count: Int) -> String {
     count == 1 ? "1 comment on this passage" : "\(count) comments on this passage"
   }
+
+  static func state(_ state: WaitingComment.State, offline: Bool) -> String {
+    switch state {
+    case .notSent: notSent
+    case .queued(let reason): reason ?? (offline ? sendsWhenOnline : waitingSoon)
+    case .sending: sending
+    case .unconfirmed(let reason): reason.map { "\(mayHaveBeenSentShort) \($0)" } ?? mayHaveBeenSent
+    case .refused(let reason): reason
+    }
+  }
+
+  static func sentByItself(_ count: Int) -> String {
+    count == 1 ? "1 comment written without a connection was posted." : "\(count) comments written without a connection were posted."
+  }
+
+  static func refusedByItself(_ count: Int) -> String {
+    count == 1
+      ? "1 comment written without a connection could not be posted. Its text is kept with the artifact."
+      : "\(count) comments written without a connection could not be posted. Their text is kept with the artifacts."
+  }
+
+  static func signOutRemoves(_ count: Int) -> String {
+    count == 1 ? "1 comment that was not posted will be removed." : "\(count) comments that were not posted will be removed."
+  }
+
+  static func waiting(_ count: Int) -> String { count == 1 ? "1 comment waiting" : "\(count) comments waiting" }
 
   static func version(_ number: Int) -> String { "version \(number)" }
 
@@ -105,7 +158,7 @@ enum CommentText {
   }
 
   static func startedOn(_ started: Int, shown: Int) -> String {
-    "You started this on version \(started). Version \(shown) is on screen."
+    "Written on version \(started), you are reading version \(shown)."
   }
 
   static func useVersion(_ number: Int) -> String { "Comment on version \(number) instead" }

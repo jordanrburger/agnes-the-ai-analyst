@@ -11,6 +11,7 @@ import pytest
 
 from app.auth.scheduler_token import SCHEDULER_USER_EMAIL
 from app.auth.system_users import (
+    BRAIN_USER_EMAIL,
     MEMORY_CHECK_RUNNER_USER_EMAIL,
     MEMORY_CURATOR_USER_EMAIL,
     SEMANTIC_DRAFTER_USER_EMAIL,
@@ -79,6 +80,7 @@ def test_none_is_nobody():
         SEMANTIC_DRAFTER_USER_EMAIL,
         MEMORY_CURATOR_USER_EMAIL,
         MEMORY_CHECK_RUNNER_USER_EMAIL,
+        BRAIN_USER_EMAIL,
     ],
 )
 def test_every_seeded_identity_is_recognised_by_its_address(email):
@@ -104,6 +106,14 @@ def test_the_migration_inlines_the_same_addresses():
     assert set(SYSTEM_IDENTITY_EMAILS) - set(mod.SYSTEM_IDENTITY_EMAILS) == {
         "memory-check-runner@system.local",
         "agnes@system.local",
+        "brain@system.local",
     }
     assert mod.SYSTEM_IDENTITY_KIND == SYSTEM_IDENTITY_KIND
     assert mod.HUMAN_KIND == HUMAN_KIND
+
+
+def test_the_brain_identity_is_a_system_identity():
+    row = {"email": "brain@system.local", "kind": HUMAN_KIND}
+    assert "brain@system.local" in SYSTEM_IDENTITY_EMAILS
+    assert is_system_identity(row)
+    assert not is_person(row)

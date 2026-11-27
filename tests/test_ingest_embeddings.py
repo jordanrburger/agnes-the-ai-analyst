@@ -155,27 +155,47 @@ def test_encode_threads_take_half_the_container_cpus_up_to_four(tmp_path, monkey
 
 
 @pytest.mark.parametrize(
-    ("configured", "postgres", "key", "dimension", "min_cosine"),
+    ("configured", "switch", "postgres", "key", "dimension", "min_cosine"),
     [
-        (None, True, "bge-m3", 1024, 0.5),
-        (" BGE-M3 ", True, "bge-m3", 1024, 0.5),
-        ("bge-small", True, "bge-small", 384, 0.58),
-        ("not-a-model", True, "bge-m3", 1024, 0.5),
-        ("bge-m3", False, "bge-small", 384, 0.58),
+        (None, False, True, "bge-small", 384, 0.58),
+        (None, True, True, "bge-m3", 1024, 0.5),
+        (" BGE-M3 ", False, True, "bge-m3", 1024, 0.5),
+        ("bge-small", True, True, "bge-small", 384, 0.58),
+        ("not-a-model", False, True, "bge-small", 384, 0.58),
+        ("not-a-model", True, True, "bge-m3", 1024, 0.5),
+        ("bge-m3", True, False, "bge-small", 384, 0.58),
     ],
 )
-def test_the_built_in_model_follows_the_setting(monkeypatch, configured, postgres, key, dimension, min_cosine):
+def test_the_built_in_model_follows_the_setting_and_the_switch(
+    monkeypatch, configured, switch, postgres, key, dimension, min_cosine
+):
     import src.ingest.embeddings as embeddings
 
     monkeypatch.setattr(
         "app.instance_config.get_value",
         lambda *keys, default=None: configured if keys[-1] == "builtin_model" else default,
     )
+    monkeypatch.setattr("src.ingest.embeddings._m3_default_on", lambda: switch)
     monkeypatch.setattr("src.repositories.use_pg", lambda: postgres)
+    monkeypatch.setattr(embeddings, "transition_enabled", lambda: False)
 
     assert embeddings.builtin_model_key() == key
     assert embeddings.embedding_dimension() == dimension
     assert embeddings.default_min_cosine() == min_cosine
+
+
+@pytest.mark.parametrize(("configured", "percent"), [(None, 25), (50, 50), (0, 1), ("x", 25), (500, 100)])
+def test_the_background_cpu_cap_is_clamped(monkeypatch, configured, percent):
+    import src.ingest.embeddings as embeddings
+
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *keys, default=None: (
+            configured if keys[-1] == "background_cpu_percent" and configured is not None else default
+        ),
+    )
+
+    assert embeddings.background_cpu_percent() == percent
 
 
 def test_changing_the_setting_loads_the_other_model(monkeypatch):
@@ -299,7 +319,7 @@ def test_notes_sessions_and_memory_never_reach_the_endpoint(monkeypatch, embeddi
     assert len(embeddings.embed_builtin_query("a question about it")) == embeddings.builtin_dimension()
 
     assert len(vectors[0]) == embeddings.builtin_dimension() != embeddings.embedding_dimension()
-    assert embeddings.builtin_model_name() == "BAAI/bge-m3"
+    assert embeddings.builtin_model_name() == "BAAI/bge-small-en-v1.5"
     assert served["requests"] == []
 
 

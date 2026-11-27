@@ -76,6 +76,11 @@ function commentFacet(kind: string): CommentFacet {
   return COMMENT_FACETS.get(kind) ?? UNKNOWN_FACET
 }
 
+export function commentBadgeLabel(comment: IssueComment): string {
+  if (comment.automated) return 'Automated'
+  return comment.author_team ?? commentFacet(comment.author_kind).label
+}
+
 export function issueDetailTitle(detail: IssueDetail | undefined): string {
   return detail ? issueRef(detail) + ' ' + detail.title : 'Report'
 }
@@ -237,7 +242,7 @@ function CommentItem({
     <li className={'tw:flex tw:flex-col tw:gap-1 ' + facet.align} style={facet.style}>
       <div className="tw:flex tw:items-center tw:gap-2" style={COMMENT_META}>
         <span style={COMMENT_AUTHOR}>{authorName(comment)}</span>
-        <Badge variant="pill">{comment.author_team ?? facet.label}</Badge>
+        <Badge variant="pill">{commentBadgeLabel(comment)}</Badge>
         <Timestamp value={comment.created_at} />
       </div>
       {comment.body ? (
@@ -490,6 +495,15 @@ export function IssueDetailSheetBody({
             onEscalate={onEscalate}
             escalating={escalating}
           />
+        )}
+
+        {detail.via?.thread_url && (
+          <p id="iss-detail-thread" style={REPORTER}>
+            {'Discussed in '}
+            <AppLink href={detail.via.thread_url} external>
+              {detail.via.name}
+            </AppLink>
+          </p>
         )}
 
         {reply && (

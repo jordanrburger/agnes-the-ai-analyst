@@ -17,7 +17,8 @@ _QUERY_COLUMNS = (
 )
 _CERT_COLUMNS = (
     "id, certified_query_id, definition_hash, reference_owner_user_id, reference_params, expected_result, "
-    "tolerance, certified_by, certified_at, admin_override, revoked_at, revoked_by, revoke_reason"
+    "tolerance, input_fingerprints, certified_by, certified_at, admin_override, revoked_at, revoked_by, "
+    "revoke_reason"
 )
 _UPDATABLE = frozenset(
     {"title", "question", "sql", "parameters", "inputs", "metric_id", "definition", "definition_hash", "canon_version"}
@@ -205,6 +206,7 @@ class CertifiedQueriesPgRepository:
         tolerance: dict[str, Any],
         certified_by: str,
         admin_override: bool,
+        input_fingerprints: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         from src.repositories.jobs_pg import insert_job_row, notify_job_waiters
         from src.semantic.certified_query import part_hashes
@@ -237,12 +239,13 @@ class CertifiedQueriesPgRepository:
                     """
                     INSERT INTO certified_query_certifications
                       (id, certified_query_id, definition_hash, reference_owner_user_id, reference_params,
-                       expected_result, tolerance, certified_by, certified_at, admin_override,
+                       expected_result, tolerance, input_fingerprints, certified_by, certified_at, admin_override,
                        part_hashes)
                     VALUES
                       (:id, :query_id, :definition_hash, :owner, CAST(:reference_params AS JSONB),
-                       CAST(:expected_result AS JSONB), CAST(:tolerance AS JSONB), :certified_by,
-                       clock_timestamp(), :admin_override, CAST(:part_hashes AS JSONB))
+                       CAST(:expected_result AS JSONB), CAST(:tolerance AS JSONB),
+                       CAST(:input_fingerprints AS JSONB), :certified_by, clock_timestamp(), :admin_override,
+                       CAST(:part_hashes AS JSONB))
                     """
                 ),
                 {
@@ -253,6 +256,7 @@ class CertifiedQueriesPgRepository:
                     "reference_params": json.dumps(reference_params),
                     "expected_result": json.dumps(expected_result),
                     "tolerance": json.dumps(tolerance),
+                    "input_fingerprints": json.dumps(input_fingerprints) if input_fingerprints is not None else None,
                     "certified_by": certified_by,
                     "admin_override": admin_override,
                     "part_hashes": json.dumps(part_hashes(current["definition"])),
@@ -361,7 +365,16 @@ class CertifiedQueriesPgRepository:
             conn.execute(
                 sa.text(
                     """
-                    SELECT a.id, a.title, a.share_id
+                    SELECT a.id, a.title, a.share_id, COALESCE((
+                      SELECT bool_and(l.artifact_id IS NOT NULL)
+                      FROM certified_query_certifications c
+                      JOIN artifact_certified_query_usage u
+                        ON u.certified_query_id = c.certified_query_id AND u.artifact_id = n.artifact_id
+                      LEFT JOIN artifact_certified_locks l
+                        ON l.artifact_id = u.artifact_id AND l.query_name = u.query_name
+                       AND l.certified_query_id = u.certified_query_id
+                      WHERE c.id = n.certification_id
+                    ), FALSE) AS locked
                     FROM certified_query_recertification_notices n
                     JOIN artifacts a ON a.id = n.artifact_id
                     WHERE n.certification_id = :id AND n.notified_at IS NULL AND a.owner_user_id = :owner
@@ -401,6 +414,25 @@ class CertifiedQueriesPgRepository:
             .first()
         )
         return dict(row) if row else None
+
+    def certifications(self, certification_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not certification_ids:
+            return {}
+        with self._engine.connect() as conn:
+            return self.certifications_in(conn, certification_ids)
+
+    def certifications_in(self, conn: Connection, certification_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not certification_ids:
+            return {}
+        rows = (
+            conn.execute(
+                sa.text(f"SELECT {_CERT_COLUMNS} FROM certified_query_certifications WHERE id = ANY(:ids)"),
+                {"ids": certification_ids},
+            )
+            .mappings()
+            .all()
+        )
+        return {r["id"]: dict(r) for r in rows}
 
     def newest_active_certifications(self, query_ids: list[str]) -> dict[str, dict[str, Any]]:
         if not query_ids:

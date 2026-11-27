@@ -38,6 +38,7 @@ from app.chat import (
     approval_policy,
     approval_preview,
     artifact_state_notes,
+    brain_page_note,
     crash_recovery,
     data_app_edit_notes,
     early_admission,
@@ -47,6 +48,7 @@ from app.chat import (
     runner,
     runtime_handoff,
     share_request,
+    slack_post_approval,
     turn_record,
 )
 from app.chat.action_mode import (
@@ -101,7 +103,6 @@ from app.chat.config import (
     ChatConfig,
     concurrency_cap_for,
     daily_spend_cap_for,
-    foundation_mcp_enabled,
     sandbox_rails_url,
 )
 from app.chat.context_clear import is_clear_command
@@ -171,6 +172,7 @@ from src.product_events.schema import client_kind_for_surface
 from src.repositories import (
     RequiresPostgresBackend,
     agents_repo,
+    chat_cap_refusals_repo,
     chat_turns_repo,
     llm_usage_repo,
     ticket_repo,
@@ -185,6 +187,8 @@ from src.repositories.chat_turns_pg import FINALIZE_ALREADY, FINALIZE_APPLIED, F
 from src.sharepoint_access.turn_marks import TurnMarksUnavailable
 from src.source_access import session_audience
 from src.source_access.refusals import SourceAccessRefusal
+from src.source_access.outside_text import ENV_FLAG as OUTSIDE_TEXT_ENV
+from src.source_access.outside_text import session_id_is_outside_text, session_is_outside_text
 from src.source_access.session_origin import inherited_origin
 from src.standing_instructions import capture as standing_capture
 
@@ -387,6 +391,26 @@ _CRASH_LOG_KINDS = frozenset(
         "engine_approval_failed",
         "rate_limited",
         "turn_paused",
+    }
+)
+_RUNNER_EXCEPTION_TYPES = frozenset(
+    {
+        "CLIJSONDecodeError",
+        "CLIConnectionError",
+        "CLINotFoundError",
+        "ProcessError",
+        "MessageParseError",
+        "ResultError",
+        "ClaudeSDKError",
+        "ExceptionGroup",
+        "RuntimeError",
+        "TimeoutError",
+        "ConnectionError",
+        "OSError",
+        "ValueError",
+        "TypeError",
+        "KeyError",
+        "AttributeError",
     }
 )
 _UNPERSISTED_TURN_ERRORS = frozenset(
@@ -1351,14 +1375,17 @@ class LiveSession:
     #: Cleared on respawn: the request_id belongs to the dead runner.
     pending_approvals: dict = field(default_factory=dict)
     prompt_free_approvals: set = field(default_factory=set)
+    slack_post_approvals: dict[str, str] = field(default_factory=dict)
     critical_approvals: set = field(default_factory=set)
     critical_consents: set = field(default_factory=set)
     sharing_approvals: set = field(default_factory=set)
     critical_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     artifact_states_told: dict = field(default_factory=dict)
     memory_notes_told: dict = field(default_factory=dict)
+    brain_page_told: bool = False
     standing_instructions_version: str | None = None
     own_settings_version: str | None = None
+    settings_card_outcomes_told: dict = field(default_factory=dict)
     tool_set_fingerprint: str | None = None
     artifact_ids_seen: list = field(default_factory=list)
     #: Question cards (AskUserQuestion round-trip) raised but not yet
@@ -1702,7 +1729,7 @@ _LOGIN_SCRUB_CACHE_SECONDS = 5.0
 
 
 def computer_browser_env(computer: dict, agent_id: str | None = None) -> dict[str, str]:
-    from src.computers.config import browser_enabled, screens_enabled, site_link_enabled
+    from src.computers.config import browser_enabled
 
     if not browser_enabled():
         return {}
@@ -1710,7 +1737,7 @@ def computer_browser_env(computer: dict, agent_id: str | None = None) -> dict[st
     env = {"AGNES_COMPUTER_BROWSER": "1", "AGNES_COMPUTER_ID": str(computer["id"])}
     if sites:
         env["AGNES_COMPUTER_ALLOWED_SITES"] = ";".join(sites)
-    if sites and site_link_enabled():
+    if sites:
         from urllib.parse import quote
 
         from app.auth.public_url import shareable_origin
@@ -1721,7 +1748,7 @@ def computer_browser_env(computer: dict, agent_id: str | None = None) -> dict[st
     from src.computers.logins import extension_env
 
     env.update(extension_env(computer))
-    if screens_enabled() and "AGNES_COMPUTER_LOGIN_TOKEN" in env:
+    if "AGNES_COMPUTER_LOGIN_TOKEN" in env:
         from src.computers.screens import profile_key
 
         env["AGNES_COMPUTER_SCREENS"] = "1"
@@ -2202,6 +2229,7 @@ class ChatManager:
         self._harvest_gates: dict[str, _HarvestGate] = {}
         self._agent_job_turns = agent_job_turns.BoundTurns()
         self._cancel_evidence_tasks: set[asyncio.Task] = set()
+        self._fast_path_tasks: set[asyncio.Task] = set()
         self._run_dispatch: dict[tuple[str, str], tuple[str, str | None]] = {}
 
     @staticmethod
@@ -2836,6 +2864,13 @@ class ChatManager:
         task = asyncio.create_task(asyncio.to_thread(agent_run_cancel.confirm_cancel, run_id))
         self._cancel_evidence_tasks.add(task)
         task.add_done_callback(self._cancel_evidence_tasks.discard)
+
+    def _schedule_fast_path(self, live: LiveSession) -> None:
+        from app.worker.kinds_brain_fast_path import CHAT, enqueue_fast_path
+
+        task = asyncio.create_task(asyncio.to_thread(enqueue_fast_path, CHAT, live.chat_id))
+        self._fast_path_tasks.add(task)
+        task.add_done_callback(self._fast_path_tasks.discard)
 
     def _follow_up_mergeable(self, live: LiveSession, turn_id: str | None) -> bool:
         if live.surface != Surface.WEB.value or not turn_id or turn_id in live.run_for_turn:
@@ -3976,6 +4011,7 @@ class ChatManager:
             sinks = list(live.sinks) if live is not None else []
             if not await self._restart_runtime_locked(chat_id, session, reason="context_cleared"):
                 raise ContextClearRefused("restart_failed", RESTART_FAILED_MESSAGE)
+            await asyncio.to_thread(self._reset_outside_content, chat_id)
             if self._current_runtime() == "kai-agent":
                 await asyncio.to_thread(runtime_handoff.start_fresh_engine_period, chat_id)
             sender = sender_email or session.user_email
@@ -4008,7 +4044,26 @@ class ChatManager:
             if renewed is not None:
                 await self._broadcast(renewed, cleared_frame(marker))
                 await self._broadcast(renewed, {"type": "done"})
+                if await asyncio.to_thread(self._admin_writes_on):
+                    await self._deliver_outside_content(renewed)
             return getattr(marker, "id", None)
+
+    @staticmethod
+    def _admin_writes_on() -> bool:
+        from app.auth.admin_gate import chat_admin_writes_on
+
+        return chat_admin_writes_on()
+
+    @staticmethod
+    def _reset_outside_content(chat_id: str) -> None:
+        from src.repositories import chat_outside_content_repo
+
+        try:
+            chat_outside_content_repo().reset(chat_id)
+        except RequiresPostgresBackend:
+            return
+        except Exception:
+            logger.warning("outside content could not be reset for %s", chat_id, exc_info=True)
 
     async def create_action_session(self, *, user_email: str, agent_id: str, title: str | None = None) -> ChatSession:
         from src.agent_action_policy import ACTION_MODE_PROFILE
@@ -4922,6 +4977,8 @@ class ChatManager:
         # Unanswered approval cards replay alongside the turn buffer: they
         # are separate state precisely because they outlive the turn, so
         # they must be re-sent explicitly rather than ridden along.
+        if await self._restore_parked_approvals(live, announce=False):
+            self._publish_status(live)
         await self._replay_pending_approvals_to(live, ws)
         for frame in list(live.turn_buffer):
             await ws.send_json(frame)
@@ -4947,6 +5004,7 @@ class ChatManager:
             stamp_frame(live.chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight, "heartbeat": True})
         )
         await self._send_runtime_ready_snapshot(live, ws)
+        await self._replay_admin_state_to(live, ws, live.user_email)
 
     def _has_current_runtime_confirmation(
         self, live: LiveSession, confirmation: tuple[SandboxHandle, int, int | None, int, str | None]
@@ -5424,7 +5482,9 @@ class ChatManager:
             )
             early_admission.mark_startup("resolve_persona_done")
         claude_md_override = None
-        if agent_row and prof is None:
+        from src.source_access.channel_reach import is_channel_session
+
+        if (agent_row or is_channel_session(session)) and prof is None:
             claude_md_override = self._workdir_mgr.agent_workspace_prompt_override(session, agent_row)
         previously_profiled = prof is None and bool(getattr(session, "profile", None))
         early_admission.mark_startup("prepare_session_dir_begin")
@@ -5841,6 +5901,125 @@ class ChatManager:
             with contextlib.suppress(Exception):
                 await sink.send_json({**frame, "attended": attended})
 
+    @staticmethod
+    def _admin_change_owner_id(live: LiveSession) -> str | None:
+        owner = users_repo().get_by_email(live.user_email)
+        return str(owner["id"]) if owner is not None and owner.get("id") else None
+
+    @staticmethod
+    def _admin_change_frame(row: dict, now: datetime) -> dict:
+        from app.chat import admin_changes
+
+        view = admin_changes.public_view(row, now)
+        preview = view.get("preview") if isinstance(view.get("preview"), dict) else {}
+        if row.get("policy") == "allow":
+            return {
+                "type": "admin_change_done",
+                "request_id": view["request_id"],
+                "summary": preview.get("summary"),
+                "category": view.get("category"),
+                "status": view.get("result_status"),
+                "failed": view["state"] == "failed",
+                "turn_id": view.get("turn_id"),
+            }
+        if view["state"] == "pending":
+            return {
+                "type": "admin_change_request",
+                "request_id": view["request_id"],
+                "digest": view.get("digest"),
+                "expires_at": view.get("expires_at"),
+                "preview": view.get("preview"),
+                "turn_id": view.get("turn_id"),
+            }
+        return {
+            "type": "admin_change_resolved",
+            "request_id": view["request_id"],
+            "state": view["state"],
+            "result_status": view.get("result_status"),
+            "state_reason": view.get("state_reason"),
+            "turn_id": view.get("turn_id"),
+        }
+
+    def _admin_change_frames_for(self, live: LiveSession, change_id: str) -> list[dict]:
+        from src.repositories import chat_admin_changes_repo
+
+        row = chat_admin_changes_repo().get(change_id)
+        if row is None or str(row.get("chat_session_id")) != live.chat_id:
+            return []
+        if str(row.get("user_id")) != self._admin_change_owner_id(live):
+            return []
+        return [self._admin_change_frame(row, datetime.now(UTC))]
+
+    def _admin_state_for_attach(self, live: LiveSession) -> list[dict]:
+        from app.auth.admin_gate import chat_admin_writes_on
+        from app.chat import admin_changes
+        from src.repositories import chat_admin_changes_repo, chat_outside_content_repo
+
+        if not chat_admin_writes_on():
+            return []
+        user_id = self._admin_change_owner_id(live)
+        if user_id is None:
+            return []
+        now = datetime.now(UTC)
+        frames: list[dict] = []
+        rows = chat_admin_changes_repo().list_for_session(live.chat_id, user_id)
+        for row in reversed(rows):
+            state = admin_changes.effective_state(row, now)
+            if row.get("policy") != "ask":
+                if state in ("executed", "failed"):
+                    frames.append(self._admin_change_frame(row, now))
+                continue
+            if state == "pending":
+                frames.append(self._admin_change_frame(row, now))
+            elif state == "approved":
+                pending_row = {**row, "state": "pending", "expires_at": None}
+                frames.append(self._admin_change_frame(pending_row, now))
+                frames.append(self._admin_change_frame(row, now))
+            elif state in ("executed", "failed", "declined", "expired"):
+                frames.append(self._admin_change_frame(row, now))
+        marks = chat_outside_content_repo().uncleared(live.chat_id)
+        if marks:
+            frames.append(self._outside_content_frame(marks))
+        return frames
+
+    @staticmethod
+    def _outside_content_frame(marks: list[dict]) -> dict:
+        sources = []
+        for mark in marks:
+            first_seen = mark.get("first_seen_at")
+            sources.append(
+                {
+                    "source_kind": mark.get("source_kind"),
+                    "source_label": mark.get("source_label"),
+                    "first_seen_at": first_seen.isoformat() if isinstance(first_seen, datetime) else first_seen,
+                }
+            )
+        return {"type": "outside_content", "tainted": bool(sources), "sources": sources}
+
+    async def _replay_admin_state_to(self, live: LiveSession, sink, participant_email: str) -> None:
+        if live.surface != Surface.WEB.value or participant_email != live.user_email:
+            return
+        with contextlib.suppress(Exception):
+            for frame in await asyncio.to_thread(self._admin_state_for_attach, live):
+                await sink.send_json(stamp_frame(live.chat_id, frame))
+
+    async def _deliver_admin_change(self, live: LiveSession, change_id: str) -> None:
+        if not change_id or live.surface != Surface.WEB.value:
+            return
+        for frame in await asyncio.to_thread(self._admin_change_frames_for, live, change_id):
+            await self._broadcast(live, frame, only_to=live.user_email)
+
+    def _outside_content_marks(self, live: LiveSession) -> list[dict]:
+        from src.repositories import chat_outside_content_repo
+
+        return chat_outside_content_repo().uncleared(live.chat_id)
+
+    async def _deliver_outside_content(self, live: LiveSession) -> None:
+        if live.surface != Surface.WEB.value:
+            return
+        marks = await asyncio.to_thread(self._outside_content_marks, live)
+        await self._broadcast(live, self._outside_content_frame(marks), only_to=live.user_email)
+
     async def _renotify_unattended_approvals(self, live: LiveSession) -> None:
         """Re-derive attendance for every pending card and nudge if it lapsed.
 
@@ -5875,7 +6054,7 @@ class ChatManager:
                 if poster is not None:
                     with contextlib.suppress(Exception):
                         await poster(frame)
-            if frame.get("type") != "confirmation_required":
+            if frame.get("type") != "confirmation_required" and not frame.get("parked"):
                 await self._resolve_if_unattended(live, frame)
 
     async def detach_sink(self, chat_id: str, ws) -> None:
@@ -5908,13 +6087,11 @@ class ChatManager:
             self._accepted_msg_ids.popitem(last=False)
 
     async def _fast_preparation_candidate(self, chat_id: str, user_email: str) -> bool:
-        from app.chat.config import foundation_mcp_enabled
         from app.chat.copilot_policy import fast_conversation_allowed, fast_conversation_fresh, selected_copilot
 
         if (
             self._shutting_down
             or not selected_copilot(self._config)
-            or not foundation_mcp_enabled()
             or self._config.provider != "docker"
             or self._config.harness != "copilot"
             or self._is_kai_session(chat_id) is True
@@ -5936,13 +6113,11 @@ class ChatManager:
         return await self._preparation_owner_free(chat_id)
 
     async def _runtime_preparation_candidate(self, chat_id: str, user_email: str) -> bool:
-        from app.chat.config import foundation_mcp_enabled
         from app.chat.copilot_policy import copilot_enabled, selected_copilot
 
         if (
             self._shutting_down
             or not selected_copilot(self._config)
-            or not foundation_mcp_enabled()
             or self._config.provider != "docker"
             or self._config.harness != "copilot"
             or self._is_kai_session(chat_id) is True
@@ -7588,6 +7763,7 @@ class ChatManager:
             stamp_frame(chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight, "heartbeat": True})
         )
         await self._send_runtime_ready_snapshot(live, sink)
+        await self._replay_admin_state_to(live, sink, participant_email)
 
     # Per-message and total character budgets for the restored-conversation
     # transcript. Generous enough to carry a real working session, bounded so
@@ -7964,8 +8140,6 @@ class ChatManager:
                 env["AGNES_GIT_BROKER"] = "1"
             if await asyncio.to_thread(knowledge_repository_sandbox.offered, session):
                 env["AGNES_KNOWLEDGE_REPOSITORY"] = "1"
-        if not foundation_mcp_enabled():
-            env["AGNES_FOUNDATION_MCP"] = "0"
         from app.chat.tool_search import tool_search_enabled
 
         if tool_search_enabled():
@@ -7979,6 +8153,10 @@ class ChatManager:
             validate_action_session(session)
             env[ACTION_MODE_ENV] = "1"
             env["AGNES_FOUNDATION_MCP"] = "0"
+            env.pop("AGNES_GIT_BROKER", None)
+            env.pop("AGNES_KNOWLEDGE_REPOSITORY", None)
+        if session_is_outside_text(session):
+            env[OUTSIDE_TEXT_ENV] = "1"
             env.pop("AGNES_GIT_BROKER", None)
             env.pop("AGNES_KNOWLEDGE_REPOSITORY", None)
         if getattr(session, "channel_thread_id", None):
@@ -8099,6 +8277,8 @@ class ChatManager:
         extra = {"sandbox_template": sandbox_template} if sandbox_template else {}
         server_url = agnes_server_url()
         browser = await asyncio.to_thread(computer_browser_env, computer, getattr(session, "agent_id", None))
+        if session_is_outside_text(session):
+            browser = {}
         browser_missing = False
         if browser:
             from src.computers.screens import image_has_browser
@@ -8138,6 +8318,7 @@ class ChatManager:
             self._computer_provider is None
             or getattr(session, "channel_thread_id", None)
             or is_action_mode_session(session)
+            or session_is_outside_text(session)
             or self._current_runtime() != "docker"
         ):
             return None
@@ -8406,8 +8587,7 @@ class ChatManager:
         scopes["data_apps"] = "data_apps"
         if fixed:
             scopes["model"] = FAST_CONVERSATION_SCOPE
-        if foundation_mcp_enabled():
-            scopes["foundation_mcp"] = "foundation_mcp"
+        scopes["foundation_mcp"] = "foundation_mcp"
         agent_id = getattr(live, "agent_id", None)
         if agent_id and _agent_uses_git_broker(agent_id):
             scopes["git"] = "git"
@@ -8950,6 +9130,9 @@ class ChatManager:
                 continue
             if live.handle is not handle or live.runner_generation != generation:
                 return
+            exception_type = frame.pop("exception_type", None)
+            if frame.get("type") == "error" and frame.get("kind") == "runner_exception":
+                self._log_runner_exception_type(live, exception_type)
             if live.chat_id in self._login_scrub_computers and frame.get("type") in _LOGIN_SCRUBBED_FRAMES:
                 frame = await self._scrub_saved_logins(live.chat_id, frame)
             if frame.get("type") == "runner_ready":
@@ -9042,6 +9225,8 @@ class ChatManager:
                 # replays carries it too.
                 frame["allow_session"] = False
             if frame.get("type") == "approval_request":
+                if not await self._admit_slack_post_approval(live, frame):
+                    continue
                 await self._mark_critical(live, frame)
             if frame.get("type") == "approval_request" and await self._allow_without_prompt(live, frame):
                 continue
@@ -9049,6 +9234,8 @@ class ChatManager:
                 live.prompt_free_approvals.discard(frame.get("request_id"))
                 if frame.get("decision") in ("allow", "allow_session"):
                     continue
+            if frame.get("type") == "approval_request" and frame.get("durable") and self._streams_turns(live):
+                frame["timeout_seconds"] = int(self._config.approval_timeout_seconds)
             if frame.get("type") == "approval_request":
                 engine = self._is_kai_session(live) is True
                 plain_arguments = approval_plain.arguments_for_sentence(frame)
@@ -9122,6 +9309,8 @@ class ChatManager:
                     pending = live.pending_approvals if ftype == "approval_request" else live.pending_questions
                     pending[rid] = frame
                     self._card_facts.card_opening(live.chat_id, frame, card_raised_at)
+            if ftype == "tool_call":
+                await self._taint_on_call(live, frame)
             if ftype == "tool_call" and live.unpaired_approvals:
                 _apply_unpaired_approval(live.unpaired_approvals, frame)
                 apply_held_action(live.unpaired_timeout_actions, frame)
@@ -9149,6 +9338,7 @@ class ChatManager:
                 live.turn_buffer[:] = [f for f in live.turn_buffer if f.get("type") != "token"]
             elif ftype == "approval_resolved":
                 retired_request = live.pending_approvals.pop(frame.get("request_id"), None)
+                live.slack_post_approvals.pop(str(frame.get("request_id") or ""), None)
                 live.critical_consents.discard(frame.get("request_id"))
                 live.sharing_approvals.discard(frame.get("request_id"))
                 if frame.get("request_id") in live.critical_approvals:
@@ -9183,6 +9373,8 @@ class ChatManager:
             elif ftype == "question_resolved":
                 live.pending_questions.pop(frame.get("request_id"), None)
             elif ftype == "error":
+                if frame.get("kind") == "approval_not_delivered" and frame.get("request_id"):
+                    self._card_answers.reopen(live.chat_id, str(frame["request_id"]))
                 # The turn span's status (spec 3.2). The KIND only — an error
                 # message can quote a model, a file or a user.
                 live.turn_error_kind = str(frame.get("kind") or "error")
@@ -9273,8 +9465,14 @@ class ChatManager:
                         if poster is not None:
                             with contextlib.suppress(Exception):
                                 await poster(frame)
+                resolved = False
                 if ftype != "confirmation_required" and not frame.get("attended"):
-                    await self._resolve_if_unattended(live, frame)
+                    resolved = await self._resolve_if_unattended(live, frame)
+                if ftype == "approval_request" and frame.get("durable") and not resolved:
+                    if self._streams_turns(live):
+                        self._spawn_background(self._expire_unparked(live, str(frame.get("request_id") or "")))
+                    else:
+                        self._park_approval(live, frame)
             if ftype in ("approval_request", "question_request"):
                 card_recipient = self._turn_actor_email(live, live.turn_sender_email)
                 self._push.card_pending(live, frame, card_recipient)
@@ -9423,6 +9621,7 @@ class ChatManager:
                 # see _schedule_artifact_harvest.
                 self._schedule_artifact_harvest(live, finished_turn_id)
                 self._schedule_bound_outcome(live.chat_id, finished_turn_id)
+                self._schedule_fast_path(live)
                 if live.turns_undone:
                     next_turn_id = live.turns_undone[0]
                     deferred = live.deferred_turn_opens.pop(next_turn_id, None)
@@ -9455,6 +9654,27 @@ class ChatManager:
                 # pair (both of which end the same turn) exactly one idle
                 # frame, and makes a no-op frame free.
                 self._publish_status(live)
+
+    async def _taint_on_call(self, live: LiveSession, frame: dict) -> None:
+        from app.chat import outside_observer
+        from app.chat.outside_content import BASH_TOOLS, FETCH_TOOLS, canonical_tool_name
+
+        if live.surface != Surface.WEB.value:
+            return
+        tool = canonical_tool_name(str(frame.get("tool") or ""), wire="openai")
+        if tool not in BASH_TOOLS and tool not in FETCH_TOOLS:
+            return
+        args = frame.get("args")
+        turn_id = _executing_turn_id(live)
+        outside_observer.begin_pending_call(live.chat_id)
+        try:
+            await asyncio.to_thread(
+                outside_observer.taint_for_call, live.chat_id, turn_id, tool, args if isinstance(args, dict) else {}
+            )
+        except Exception:
+            logger.warning("outside content taint for a call was not recorded for %s", live.chat_id, exc_info=True)
+        finally:
+            outside_observer.end_pending_call(live.chat_id)
 
     # ------------------------------------------------------------------
     # chat.tool_call audit — one row per call, timed call → result
@@ -9940,7 +10160,7 @@ class ChatManager:
             max_read_bytes=CHAT_ARTIFACT_MAX_BYTES,
         )
 
-    async def _broadcast(self, live: LiveSession, frame: dict) -> None:
+    async def _broadcast(self, live: LiveSession, frame: dict, *, only_to: str | None = None) -> None:
         """Send a frame to every sink, snapshotting the list first so a
         concurrent add/remove can't mutate it mid-iteration. Dead sinks are
         removed and closed after the loop. A failing sink never aborts the
@@ -10001,6 +10221,8 @@ class ChatManager:
             for entry in list(live.sinks):
                 if getattr(live, "channel_seat", False) and not isinstance(entry.sink, ChannelBufferSink):
                     continue
+                if only_to is not None and entry.participant_email != only_to:
+                    continue
                 try:
                     await entry.sink.send_json(frame)
                 except Exception:
@@ -10008,12 +10230,13 @@ class ChatManager:
                     dead.append(entry)
         # wave-2F task 3, latency-fix note above: append AFTER the lock is
         # released — never raises (best-effort, see append_frame).
-        if not getattr(live, "channel_seat", False):
-            await append_frame(live.chat_id, frame)
-        self._push.card_resolved(live, frame)
-        if frame.get("type") in ("approval_resolved", "question_resolved") and frame.get("request_id"):
-            self._card_inbox.card_resolved(live, frame)
-            self._card_answers.card_closed(live.chat_id, str(frame["request_id"]))
+        if only_to is None:
+            if not getattr(live, "channel_seat", False):
+                await append_frame(live.chat_id, frame)
+            self._push.card_resolved(live, frame)
+            if frame.get("type") in ("approval_resolved", "question_resolved") and frame.get("request_id"):
+                self._card_inbox.card_resolved(live, frame)
+                self._card_answers.card_closed(live.chat_id, str(frame["request_id"]))
         for entry in dead:
             if entry in live.sinks:
                 live.sinks.remove(entry)
@@ -10330,6 +10553,15 @@ class ChatManager:
                     "session %s: the terminal frame for a lost runner could not be sent", live.chat_id, exc_info=True
                 )
 
+    def _log_runner_exception_type(self, live: LiveSession, exception_type: object) -> None:
+        logger.warning(
+            "session %s: runner reported an unhandled exception of type %s",
+            live.chat_id,
+            exception_type
+            if isinstance(exception_type, str) and exception_type in _RUNNER_EXCEPTION_TYPES
+            else "other",
+        )
+
     def _log_runner_crash_detail(self, live: LiveSession) -> None:
         kind = str(live.turn_error_kind or "")
         logger.warning(
@@ -10599,8 +10831,11 @@ class ChatManager:
         if session_counts_toward_cap(chat_id, live):
             return False
         async with self._get_cap_lock(sender):
-            open_ids, _ = self._open_session_ids(sender)
-            active_ids = self._cap_counted_ids(open_ids)
+            active_ids = (
+                await asyncio.to_thread(self.cap_counted_session_ids, sender)
+                if use_pg()
+                else self.cap_counted_session_ids(sender)
+            )
             active = len(active_ids)
             cap = concurrency_cap_for(self._config, sender)
             if active >= cap:
@@ -10709,6 +10944,7 @@ class ChatManager:
         response_format: dict | None = None,
         continuation_note: str = "",
         pending_admission: dict[str, Any] | None = None,
+        approval_resume: dict[str, str] | None = None,
     ) -> None:
         """Write ``text`` as a ``user_msg`` stdin frame to ``live``'s runner
         and update local turn-state.
@@ -10789,6 +11025,7 @@ class ChatManager:
         recent_messages = await self._recent_messages(live)
         artifact_states = await self._artifact_states(live, recent_messages)
         note_states = await self._memory_note_states(live, recent_messages)
+        brain_page = await self._brain_page_note(live, text, recent_messages)
         app_edits = await self._data_app_edits(live)
         routed_runner = await self._wait_for_routing_readiness(
             live,
@@ -10804,10 +11041,18 @@ class ChatManager:
                 else _ROUTING_READY_TIMEOUT_SEC
             ),
         )
+        if approval_resume is None:
+            await self._supersede_parked_approvals(live)
         original_text = text
         standing_session: Any = None
         standing_version: str | None = None
         standing_note = ""
+        setup_version: str | None = None
+        outcomes_to_tell: dict[str, str] = {}
+        computer_notice: str | None = None
+        states_to_tell: dict = {}
+        notes_to_tell: dict = {}
+        posts_consumed_upto: Any = None
         queued_turn_id: str | None = None
         new_turn_id: str | None = None
         opened_own_turn = False
@@ -10830,13 +11075,19 @@ class ChatManager:
                     message_id = claimed.message_id
                     sender_email = claimed.sender_email
                 mark_delivery("pending_claim_complete")
-                text = await self._plugin_command_text(live, text)
-                artifact_states = await self._fresh_artifact_states(live, artifact_states)
-                text, states_to_tell = self._with_artifact_state_note(live, text, artifact_states)
-                if app_edits:
-                    text = data_app_edit_notes.note_for(app_edits) + text
-                text, notes_to_tell = self._with_memory_state_note(live, text, note_states)
-                text, posts_consumed_upto = await self._with_agent_posts_note(live, text)
+                if approval_resume is None:
+                    text = await self._plugin_command_text(live, text)
+                    artifact_states = await self._fresh_artifact_states(live, artifact_states)
+                    text, states_to_tell = self._with_artifact_state_note(live, text, artifact_states)
+                    if app_edits:
+                        text = data_app_edit_notes.note_for(app_edits) + text
+                    text, notes_to_tell = self._with_memory_state_note(live, text, note_states)
+                    text, posts_consumed_upto = await self._with_agent_posts_note(live, text)
+                    if brain_page and not live.brain_page_told:
+                        text = brain_page + text
+                        live.brain_page_told = True
+                else:
+                    app_edits = []
                 # Turn bookkeeping runs INSIDE the lock, immediately before
                 # the write it describes. `LiveSession` holds exactly one
                 # turn — one id, one span, one `agent_runs` row — so
@@ -10879,32 +11130,38 @@ class ChatManager:
                     self._open_turn(live, message_id=message_id, prompt=text, sender_email=sender_email)
                 # The turn id rides the frame so a turn-targeted cancel can
                 # name a turn the runner has queued rather than started.
-                wire_text = await self._text_with_voice_handoff(live, text)
+                wire_text = text if approval_resume is not None else await self._text_with_voice_handoff(live, text)
                 if continuation_note:
                     wire_text = f"{continuation_note}\n{wire_text}"
-                standing_session, standing_version, standing_note = await self._standing_instructions_turn(
-                    live,
-                    turn_id=new_turn_id,
-                    message_id=message_id,
-                    sender_email=self._turn_actor_email(live, sender_email),
-                )
-                if standing_note:
-                    wire_text = f"{standing_note}\n{wire_text}"
-                setup_version, setup_note = await self._own_settings_turn(live)
-                if setup_note:
-                    wire_text = f"{setup_note}\n{wire_text}"
-                computer_notice = self._computer_notices.get(live.chat_id)
-                if computer_notice:
-                    wire_text = f"{computer_notice}\n{wire_text}"
-                opening_note = await self._agent_setup_turn(live)
-                if opening_note:
-                    wire_text = f"{opening_note}\n{wire_text}"
+                if approval_resume is None:
+                    standing_session, standing_version, standing_note = await self._standing_instructions_turn(
+                        live,
+                        turn_id=new_turn_id,
+                        message_id=message_id,
+                        sender_email=self._turn_actor_email(live, sender_email),
+                    )
+                    if standing_note:
+                        wire_text = f"{standing_note}\n{wire_text}"
+                    setup_version, setup_note = await self._own_settings_turn(live)
+                    if setup_note:
+                        wire_text = f"{setup_note}\n{wire_text}"
+                    outcomes_to_tell, outcomes_note = await self._settings_card_outcomes_turn(live)
+                    if outcomes_note:
+                        wire_text = f"{outcomes_note}\n{wire_text}"
+                    computer_notice = self._computer_notices.get(live.chat_id)
+                    if computer_notice:
+                        wire_text = f"{computer_notice}\n{wire_text}"
+                    opening_note = await self._agent_setup_turn(live)
+                    if opening_note:
+                        wire_text = f"{opening_note}\n{wire_text}"
                 mark_delivery("notes_complete")
                 frame: dict[str, Any] = {
                     "type": "user_msg",
                     "text": wire_text,
                     "turn_id": live.turn_id,
                 }
+                if approval_resume is not None:
+                    frame["approval_resume"] = approval_resume
                 if self._is_kai_session(live) is not True:
                     if getattr(self._config, "harness", "claude-code") == "copilot":
                         frame.update(await self._copilot_live_policy(live))
@@ -10971,6 +11228,7 @@ class ChatManager:
                     live.standing_instructions_version = standing_version
                 if setup_version is not None:
                     live.own_settings_version = setup_version
+                live.settings_card_outcomes_told.update(outcomes_to_tell)
                 live.artifact_states_told.update(states_to_tell)
                 if app_edits:
                     await asyncio.to_thread(data_app_edit_notes.mark_told, live.chat_id, app_edits)
@@ -11225,9 +11483,9 @@ class ChatManager:
         return self._answered_delivery(chat_id, request_id, "approval", answered)
 
     def _retire_open_cards(self, live: LiveSession) -> None:
-        cards = [("approval_resolved", rid) for rid in live.pending_approvals] + [
-            ("question_resolved", rid) for rid in live.pending_questions
-        ]
+        cards = [
+            ("approval_resolved", rid) for rid, card in live.pending_approvals.items() if not card.get("parked")
+        ] + [("question_resolved", rid) for rid in live.pending_questions]
         for frame_type, request_id in cards:
             self._push.card_resolved(live, {"type": frame_type, "request_id": request_id})
             self._card_inbox.card_retired(live, frame_type, str(request_id))
@@ -11325,7 +11583,13 @@ class ChatManager:
                 # B5c: an AFFIRMATIVE continuation of a companion turn is
                 # gated like the turn itself; a deny always lands.
                 return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
-            ok = await self._deliver_person_decision(live, request_id, decision, by_person=by_person, change=change)
+            if (live.pending_approvals.get(request_id) or {}).get("parked"):
+                return await self._resume_parked_approval(
+                    live, request_id, decision, by_person=by_person, change=change, sender_email=sender_email
+                )
+            ok = await self._deliver_person_decision(
+                live, request_id, decision, by_person=by_person, change=change, sender_email=sender_email
+            )
             return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
         # No local runner. Forward over the inbound control stream ONLY if
         # another gateway positively owns the session (mirror the kill/cancel
@@ -11698,8 +11962,10 @@ class ChatManager:
         live.turns_undone.clear()
         live.deferred_turn_opens.clear()
         live.run_bindings.clear()
-        retired = list(live.pending_approvals)
-        live.pending_approvals.clear()
+        retired = [request_id for request_id, card in live.pending_approvals.items() if not card.get("durable")]
+        for request_id in retired:
+            live.pending_approvals.pop(request_id, None)
+            live.slack_post_approvals.pop(request_id, None)
         live.prompt_free_approvals.clear()
         live.approvals_shadowed = False
         for request_id in retired:
@@ -11732,11 +11998,106 @@ class ChatManager:
         # one's budget count, so there is nothing left for a client to be
         # told about.
         live.pending_confirmation = None
-        if retired or retired_questions:
+        restored = await self._restore_parked_approvals(live) if handle is not None else False
+        if retired or retired_questions or restored:
             # The cards this session was waiting on are gone, so the rail row
             # must stop asking for input. Guarded on an actual retirement:
             # every handle swap lands here, including a pause (handle=None)
             # and a clean resume, and neither of those changes the status.
+            self._publish_status(live)
+
+    def _streams_turns(self, live: LiveSession) -> bool:
+        from app.chat.headless import HeadlessSink
+        from app.chat.streaming_sink import StreamingSink
+
+        return any(isinstance(entry.sink, StreamingSink | HeadlessSink) for entry in live.sinks)
+
+    async def _expire_unparked(self, live: LiveSession, request_id: str) -> None:
+        await asyncio.sleep(self._config.approval_timeout_seconds)
+        card = live.pending_approvals.get(request_id)
+        if card is not None and not card.get("parked") and live.handle is not None:
+            await self._deliver_local_approval(live, request_id, "timeout")
+
+    def _park_approval(self, live: LiveSession, frame: dict) -> None:
+        request_id = str(frame.get("request_id") or "")
+        if not request_id or request_id not in live.pending_approvals:
+            return
+        frame["parked"] = True
+        self._card_facts.card_parked(
+            live.chat_id,
+            {
+                **{key: value for key, value in frame.items() if key not in ("seq", "id")},
+                "critical": request_id in live.critical_approvals,
+                "sharing": request_id in live.sharing_approvals,
+                **(
+                    {"slack_post_approval": live.slack_post_approvals[request_id]}
+                    if request_id in live.slack_post_approvals
+                    else {}
+                ),
+            },
+        )
+        if live.handle is not None:
+            self._spawn_background(self._deliver_park(live, request_id))
+
+    async def _deliver_park(self, live: LiveSession, request_id: str) -> None:
+        payload = json.dumps({"type": "approval_park", "request_id": request_id}) + "\n"
+        handle = live.handle
+        if handle is None:
+            return
+        try:
+            async with live._stdin_lock:
+                handle.stdin.write(payload.encode("utf-8"))
+                await asyncio.wait_for(handle.stdin.drain(), timeout=_STDIN_DELIVERY_TIMEOUT_S)
+        except Exception:
+            logger.warning("approval park for %s could not be written to the sandbox", live.chat_id, exc_info=True)
+
+    async def _restore_parked_approvals(self, live: LiveSession, *, announce: bool = True) -> bool:
+        facts = getattr(self, "_card_facts", None)
+        if facts is None or getattr(self._config, "harness", "") != "copilot" or is_action_mode_session(live):
+            return False
+        cards = await asyncio.to_thread(facts.parked_cards, live.chat_id)
+        restored = False
+        for card in cards:
+            request_id = str(card.get("request_id") or "")
+            if not request_id or request_id in live.pending_approvals:
+                continue
+            if card.pop("critical", False):
+                live.critical_approvals.add(request_id)
+            if card.pop("sharing", False):
+                live.sharing_approvals.add(request_id)
+            approval_digest = card.pop("slack_post_approval", None)
+            if isinstance(approval_digest, str):
+                live.slack_post_approvals[request_id] = approval_digest
+            card.pop("seq", None)
+            card.pop("id", None)
+            live.pending_approvals[request_id] = {**card, "durable": True, "parked": True}
+            if announce:
+                await self._broadcast(live, live.pending_approvals[request_id])
+            restored = True
+        return restored
+
+    async def _supersede_parked_approvals(self, live: LiveSession) -> None:
+        parked = [request_id for request_id, card in live.pending_approvals.items() if card.get("parked")]
+        for request_id in parked:
+            await self._broadcast(
+                live,
+                {
+                    "type": "approval_resolved",
+                    "request_id": request_id,
+                    "decision": runner.SUPERSEDED,
+                    "reason": "a newer message was sent instead of an answer",
+                },
+            )
+            live.pending_approvals.pop(request_id, None)
+            live.slack_post_approvals.pop(request_id, None)
+            live.critical_approvals.discard(request_id)
+            live.sharing_approvals.discard(request_id)
+            frame = {"type": "approval_resolved", "request_id": request_id, "decision": runner.SUPERSEDED}
+            self._push.card_resolved(live, frame)
+            self._card_inbox.card_resolved(live, frame)
+            self._card_facts.card_resolved(live.chat_id, frame, self._card_answers.winning_surface)
+            self._card_answers.card_closed(live.chat_id, request_id)
+        if parked:
             self._publish_status(live)
 
     async def _companion_continuation_allowed(self, live: LiveSession, sender_email: str | None) -> bool:
@@ -11750,7 +12111,7 @@ class ChatManager:
             return False
         return True
 
-    async def _resolve_if_unattended(self, live: LiveSession, frame: dict) -> None:
+    async def _resolve_if_unattended(self, live: LiveSession, frame: dict) -> bool:
         """Answer an ``approval_request`` that nobody can ever answer.
 
         Called only for a request no attached sink can respond to (``frame
@@ -11783,19 +12144,19 @@ class ChatManager:
             and not getattr(live, "channel_seat", False)
             and not self._only_programmatic_sinks(live)
         ):
-            return
+            return False
         request_id = str(frame.get("request_id", ""))
         if request_id:
             self._card_facts.card_unattended(live.chat_id, request_id)
         if not request_id or live.handle is None:
-            return
+            return False
         is_question = frame.get("type") == "question_request"
         if (
             not is_question
             and not getattr(live, "channel_seat", False)
             and await self._auto_allow_if_approved(live, frame, request_id)
         ):
-            return
+            return True
         logger.info(
             "%s request %s on %s auto-resolved — agent-API session has no client that can answer",
             "question" if is_question else "approval",
@@ -11811,6 +12172,7 @@ class ChatManager:
             await self._deliver_local_question(live, request_id, unattended=True)
         else:
             await self._deliver_local_approval(live, request_id, runner.UNATTENDED)
+        return True
 
     def _only_programmatic_sinks(self, live: LiveSession) -> bool:
         from app.chat.agent_conversations import is_agent_thread
@@ -11838,7 +12200,14 @@ class ChatManager:
         ``agent_tool_approvals``) is "not approved" and falls through to the
         unattended deny; this runs inside the pump and never raises.
         """
-        if not live.agent_id or frame.get("plan") or is_action_mode_session(live):
+        if (
+            not live.agent_id
+            or frame.get("plan")
+            or is_action_mode_session(live)
+            or request_id in live.slack_post_approvals
+        ):
+            return False
+        if await asyncio.to_thread(session_id_is_outside_text, live.chat_id):
             return False
         if is_designer_session(live) and not await self._designer_still_allowed(live):
             return False
@@ -11936,6 +12305,28 @@ class ChatManager:
         told.update({k: v for k, v in live.memory_notes_told.items() if k in told})
         return told, current
 
+    async def _brain_page_note(self, live: LiveSession, text: str, messages: list[Any] | None) -> str:
+        if live.brain_page_told or getattr(live, "channel_seat", False) or not brain_page_note.first_turn(messages):
+            return ""
+        stopped = threading.Event()
+
+        def noted() -> brain_page_note.PageNote | None:
+            note = brain_page_note.page_note(live.chat_id, live.user_email, text)
+            if note is None or stopped.is_set():
+                return None
+            brain_page_note.record_page_note(live.chat_id, note)
+            return note
+
+        try:
+            note = await asyncio.wait_for(asyncio.to_thread(noted), brain_page_note.NOTE_TIMEOUT_S)
+            return note.text if note is not None else ""
+        except TimeoutError:
+            stopped.set()
+            return ""
+        except Exception:
+            logger.warning("brain page note failed for session %s", live.chat_id, exc_info=True)
+            return ""
+
     @staticmethod
     def _with_memory_state_note(live: LiveSession, text: str, states: tuple[dict, dict]) -> tuple[str, dict]:
         told, current = states
@@ -12023,6 +12414,17 @@ class ChatManager:
             logger.warning("own settings note could not be prepared for %s", live.chat_id, exc_info=True)
             return None, ""
         return version, note
+
+    async def _settings_card_outcomes_turn(self, live: LiveSession) -> tuple[dict[str, str], str]:
+        if getattr(live, "channel_seat", False):
+            return {}, ""
+        from app.api.agent_settings_outcomes import outcomes_turn
+
+        try:
+            return await asyncio.to_thread(outcomes_turn, live.chat_id, dict(live.settings_card_outcomes_told))
+        except Exception:
+            logger.warning("settings card outcomes not read for session %s", live.chat_id, exc_info=True)
+            return {}, ""
 
     async def _standing_instructions_turn(
         self, live: LiveSession, *, turn_id: str | None, message_id: str | None, sender_email: str | None
@@ -12223,6 +12625,29 @@ class ChatManager:
         await self._deliver_local_approval(live, request_id, "deny")
         return False
 
+    async def _admit_slack_post_approval(self, live: LiveSession, frame: dict) -> bool:
+        request_id = str(frame.get("request_id") or "")
+        if not request_id:
+            return True
+        try:
+            approval_digest = await asyncio.to_thread(slack_post_approval.frame_digest, frame)
+        except slack_post_approval.InvalidPostArguments as exc:
+            await self._deliver_local_approval(live, request_id, "deny", change=str(exc))
+            return False
+        except Exception:
+            logger.warning("Slack post approval lookup failed for session %s", live.chat_id, exc_info=True)
+            await self._deliver_local_approval(live, request_id, "deny", change=slack_post_approval.LOOKUP_REFUSAL)
+            return False
+        if approval_digest is None:
+            return True
+        if not approval_digest:
+            await self._deliver_local_approval(live, request_id, "deny", change=slack_post_approval.PREVIEW_REFUSAL)
+            return False
+        frame["allow_session"] = False
+        frame["always_asks"] = True
+        live.slack_post_approvals[request_id] = approval_digest
+        return True
+
     async def _mark_critical(self, live: LiveSession, frame: dict) -> None:
         request_id = str(frame.get("request_id") or "")
         if frame.get("tool") == "Bash":
@@ -12244,6 +12669,7 @@ class ChatManager:
         if critical:
             live.critical_approvals.add(request_id)
             frame["allow_session"] = False
+            frame["always_asks"] = True
         if sharing:
             live.sharing_approvals.add(request_id)
 
@@ -12254,12 +12680,23 @@ class ChatManager:
             live, str(entry.get("sender") or "") or None
         ):
             return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
+        request_id = str(entry.get("request_id", ""))
+        if (live.pending_approvals.get(request_id) or {}).get("parked"):
+            return await self._resume_parked_approval(
+                live,
+                request_id,
+                decision,
+                by_person=entry.get("by_person") is True,
+                change=str(entry.get("change") or ""),
+                sender_email=str(entry.get("sender") or "") or None,
+            )
         ok = await self._deliver_person_decision(
             live,
-            str(entry.get("request_id", "")),
+            request_id,
             decision,
             by_person=entry.get("by_person") is True,
             change=str(entry.get("change") or ""),
+            sender_email=str(entry.get("sender") or "") or None,
         )
         return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
 
@@ -12279,9 +12716,92 @@ class ChatManager:
         )
         return Delivery(DeliveryOutcome.ACCEPTED_LOCAL if ok else DeliveryOutcome.FAILED)
 
+    async def _resume_parked_approval(
+        self,
+        live: LiveSession,
+        request_id: str,
+        decision: str,
+        *,
+        by_person: bool,
+        change: str = "",
+        sender_email: str | None = None,
+    ) -> Delivery:
+        card = live.pending_approvals.get(request_id) or {}
+        if decision == "allow_session" and (
+            approval_level.enabled()
+            or card.get("allow_session") is False
+            or request_id in live.critical_approvals
+            or is_artifact_profile(live.profile)
+        ):
+            decision = "allow"
+        turn_id = str(uuid4())
+        if (
+            by_person
+            and decision == "allow"
+            and request_id in live.critical_approvals
+            and request_id in live.sharing_approvals
+        ):
+            await asyncio.to_thread(critical_actions.grant_person_ok, live.chat_id, turn_id)
+        resume = {"request_id": request_id, "decision": decision, **({"change": change} if change else {})}
+        sender = sender_email or live.user_email
+        reserved = False
+        slack_permit = None
+        try:
+            try:
+                reserved = await self._enforce_concurrency_cap_on_resume(sender, live.chat_id, live)
+            except ConcurrencyCapHit:
+                return Delivery(DeliveryOutcome.FAILED, "concurrency_cap")
+            if decision == "allow" and request_id in live.slack_post_approvals:
+                if by_person and sender_email:
+                    slack_permit = await asyncio.to_thread(
+                        slack_post_approval.grant,
+                        live.chat_id,
+                        turn_id,
+                        sender_email,
+                        live.slack_post_approvals[request_id],
+                    )
+                if not slack_permit:
+                    return Delivery(DeliveryOutcome.FAILED, critical_actions.PERSON_REQUIRED)
+            await self._deliver_local_user_message(
+                live, "", turn_id=turn_id, sender_email=sender, approval_resume=resume
+            )
+        except Exception:
+            if slack_permit:
+                await asyncio.to_thread(slack_post_approval.revoke, slack_permit)
+            logger.warning("resuming parked approval %s in %s failed", request_id, live.chat_id, exc_info=True)
+            return Delivery(DeliveryOutcome.FAILED)
+        finally:
+            if reserved:
+                self._release_resume_reservation(live.chat_id)
+        return Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
+
     async def _deliver_person_decision(
-        self, live: LiveSession, request_id: str, decision: str, *, by_person: bool, change: str = ""
+        self,
+        live: LiveSession,
+        request_id: str,
+        decision: str,
+        *,
+        by_person: bool,
+        change: str = "",
+        sender_email: str | None = None,
     ) -> bool:
+        if request_id in live.slack_post_approvals and decision in ("allow", "allow_session"):
+            turn_id = _executing_turn_id(live)
+            if not by_person or not sender_email or not turn_id:
+                return False
+            permit = await asyncio.to_thread(
+                slack_post_approval.grant,
+                live.chat_id,
+                turn_id,
+                sender_email,
+                live.slack_post_approvals[request_id],
+            )
+            if not permit:
+                return False
+            delivered = await self._deliver_local_approval(live, request_id, "allow")
+            if not delivered:
+                await asyncio.to_thread(slack_post_approval.revoke, permit)
+            return delivered
         offered = (live.pending_approvals.get(request_id) or {}).get("allow_session") is not False
         if decision == "allow_session" and (approval_level.enabled() or not offered):
             decision = "allow"
@@ -12311,6 +12831,8 @@ class ChatManager:
     async def _unattended_level_grant(self, live: LiveSession, frame: dict) -> str | bool | None:
         if not approval_level.enabled():
             return None
+        if await asyncio.to_thread(session_id_is_outside_text, live.chat_id):
+            return False
         if str(frame.get("request_id") or "") in live.critical_approvals:
             return False
         actor = self._level_actor(live)
@@ -12328,7 +12850,9 @@ class ChatManager:
         request_id = str(frame.get("request_id") or "")
         if is_action_mode_session(live) or live.approvals_shadowed:
             return False
-        if not request_id or live.handle is None or frame.get("plan"):
+        if not request_id or live.handle is None or frame.get("plan") or request_id in live.slack_post_approvals:
+            return False
+        if await asyncio.to_thread(session_id_is_outside_text, live.chat_id):
             return False
         engine = self._is_kai_session(live) is True
         if is_artifact_profile(live.profile):
@@ -12339,10 +12863,13 @@ class ChatManager:
             if is_designer_session(live) and not await self._designer_still_allowed(live):
                 return False
             grant_key = await self._requested_share_grant(live, frame)
+            if grant_key is None:
+                grant_key = await self._admin_policy_grant(live, frame)
         api = live.surface == Surface.API.value
         if grant_key is None:
             grant_key = (
                 (None if api else await self._private_artifact_grant(live, frame, engine))
+                or (None if api else await self._autopilot_remember_grant(frame, engine))
                 or (None if api else await self._app_agent_handoff_grant(live, frame, engine))
                 or (await self._live_level_grant(live, frame, engine))
             )
@@ -12365,6 +12892,32 @@ class ChatManager:
             },
         )
         return True
+
+    @staticmethod
+    def _admin_policy_grant_sync(live: LiveSession, tool: str) -> str | None:
+        from app.auth.admin_gate import chat_admin_writes_session_eligible
+
+        owner = users_repo().get_by_email(live.user_email)
+        user_id = str(owner["id"]) if owner is not None and owner.get("id") else ""
+        if user_id and chat_admin_writes_session_eligible(live.chat_id, user_id):
+            return "server_admin_policy"
+        return None
+
+    async def _admin_policy_grant(self, live: LiveSession, frame: dict) -> str | None:
+        from app.chat.outside_content import FOUNDATION_CLAUDE_PREFIX
+        from src.chat_admin_categories import ADMIN_WRITE_TOOL_CATEGORIES
+
+        tool = str(frame.get("tool") or "")
+        if not tool.startswith(FOUNDATION_CLAUDE_PREFIX) or live.surface != Surface.WEB.value:
+            return None
+        name = tool[len(FOUNDATION_CLAUDE_PREFIX) :]
+        if name not in ADMIN_WRITE_TOOL_CATEGORIES or str(frame.get("request_id") or "") in live.critical_approvals:
+            return None
+        try:
+            return await asyncio.to_thread(self._admin_policy_grant_sync, live, name)
+        except Exception:
+            logger.warning("admin policy check failed for session %s", live.chat_id, exc_info=True)
+            return None
 
     async def _working_copy_edit_grant(self, live: LiveSession, frame: dict, engine: bool) -> str | None:
         if live.profile != ARTIFACT_DISCUSS_SLUG or not live.artifact_bound or live.surface != Surface.WEB.value:
@@ -12431,6 +12984,19 @@ class ChatManager:
             logger.warning("approval policy check failed for session %s", live.chat_id, exc_info=True)
             return None
         return "private_artifact" if allowed else None
+
+    async def _autopilot_remember_grant(self, frame: dict, engine: bool) -> str | None:
+        tool = approval_preview.bare_tool_name(frame.get("tool"), engine=engine)
+        if tool != approval_policy.REMEMBER_TOOL:
+            return None
+        try:
+            allowed = await asyncio.to_thread(
+                approval_policy.autopilot_remember, tool, approval_preview.arguments_of(frame)
+            )
+        except Exception:
+            logger.warning("brain autopilot remember check failed", exc_info=True)
+            return None
+        return "brain_autopilot_remember" if allowed else None
 
     async def _app_agent_handoff_grant(self, live: LiveSession, frame: dict, engine: bool) -> str | None:
         tool = approval_preview.bare_tool_name(frame.get("tool"), engine=engine)
@@ -13465,6 +14031,16 @@ class ChatManager:
                                     logger.exception("inbound consumer: approval delivery failed for %s", chat_id)
                             else:
                                 logger.info("inbound consumer: dropping approval for %s (no live runner)", chat_id)
+                        elif command == "admin_change":
+                            try:
+                                await self._deliver_admin_change(live, str(entry.get("request_id") or ""))
+                            except Exception:
+                                logger.exception("inbound consumer: admin change delivery failed for %s", chat_id)
+                        elif command == "outside_content":
+                            try:
+                                await self._deliver_outside_content(live)
+                            except Exception:
+                                logger.exception("inbound consumer: outside content delivery failed for %s", chat_id)
                         elif command == "question":
                             # Question answer forwarded from a non-owning
                             # gateway — same posture as "approval" above. The
@@ -16023,19 +16599,37 @@ def frame_spend_usd(frame: dict) -> float:
     return _to_micro_usd(usd) / 1_000_000
 
 
-def daily_spend_usd(repo: ChatRepository, sender: str) -> float:
+def daily_spend_usd(repo: ChatRepository, sender: str, *, strict: bool = False) -> float:
     key = ChatManager._daily_spend_key(sender)
     try:
         micro = coordination().incr(key, amount=0, ttl_s=_DAILY_SPEND_TTL_SEC)
     except CoordinationUnavailable:
+        if strict:
+            raise
         logger.warning(
             "daily spend cap check: coordination backend unavailable; treating %s as 0 spent today",
             sender,
         )
         return 0.0
     if micro == 0:
-        micro = _seed_daily_spend_from_db_if_needed(repo, sender, key)
+        micro = _db_spend_micro(repo, sender) if strict else _seed_daily_spend_from_db_if_needed(repo, sender, key)
     return micro / 1_000_000
+
+
+def _db_spend_micro(repo: ChatRepository, user_email: str) -> int:
+    return sum(
+        _to_micro_usd(row["spend_usd"])
+        + _to_micro_usd(
+            turn_spend_usd(
+                row["model"],
+                tokens_in=row["tokens_in"],
+                tokens_out=row["tokens_out"],
+                cache_read_tokens=row["cache_read_tokens"],
+                cache_creation_tokens=row["cache_creation_tokens"],
+            )
+        )
+        for row in repo.daily_usage_by_model(user_email)
+    )
 
 
 def _seed_daily_spend_from_db_if_needed(repo: ChatRepository, user_email: str, key: str) -> int:
@@ -16058,19 +16652,7 @@ def _seed_daily_spend_from_db_if_needed(repo: ChatRepository, user_email: str, k
     try:
         if coordination().kv_get(seeded_marker_key) is not None:
             return 0
-        micro = sum(
-            _to_micro_usd(row["spend_usd"])
-            + _to_micro_usd(
-                turn_spend_usd(
-                    row["model"],
-                    tokens_in=row["tokens_in"],
-                    tokens_out=row["tokens_out"],
-                    cache_read_tokens=row["cache_read_tokens"],
-                    cache_creation_tokens=row["cache_creation_tokens"],
-                )
-            )
-            for row in repo.daily_usage_by_model(user_email)
-        )
+        micro = _db_spend_micro(repo, user_email)
         seeded = coordination().incr(key, amount=micro, ttl_s=_DAILY_SPEND_TTL_SEC) if micro else 0
         coordination().kv_set(seeded_marker_key, "1", ttl_s=_DAILY_SPEND_TTL_SEC)
         return seeded
@@ -16269,6 +16851,15 @@ def session_token_budget_message(used: int, cap: int) -> str:
     )
 
 
+def record_cap_refusal(harness: str, sender: str, chat_id: str, cap: float, spent: float) -> None:
+    if not use_pg():
+        return
+    try:
+        chat_cap_refusals_repo().record(sender, chat_id, cap, spent, harness)
+    except Exception:
+        logger.warning("daily-cap refusal for chat %s was not recorded", chat_id, exc_info=True)
+
+
 async def enforce_sender_limits(
     repo: ChatRepository,
     config: ChatConfig,
@@ -16277,6 +16868,7 @@ async def enforce_sender_limits(
     *,
     text: str | None = None,
     on_limit=None,
+    harness: str | None = None,
 ) -> None:
     """Sender-keyed daily-budget / per-session-token / rate-limit gate —
     the module-level implementation behind
@@ -16295,8 +16887,14 @@ async def enforce_sender_limits(
         raise RuntimeError(refusal["kind"])
     spend_cap = daily_spend_cap_for(config, sender)
     if spend_cap > 0:
+        from app.chat.config import daily_topup_usd
+
+        spend_cap += await asyncio.to_thread(daily_topup_usd, sender)
         spent_usd = daily_spend_usd(repo, sender)
         if spent_usd >= spend_cap:
+            recorded = asyncio.create_task(
+                asyncio.to_thread(record_cap_refusal, harness or config.harness, sender, chat_id, spend_cap, spent_usd)
+            )
             if on_limit is not None:
                 await on_limit(
                     {
@@ -16305,6 +16903,7 @@ async def enforce_sender_limits(
                         "message": f"Daily spend cap of ${spend_cap:.2f} reached. Try again tomorrow.",
                     }
                 )
+            await recorded
             raise RuntimeError("daily_budget_exhausted")
     # Per-conversation token budget — the CUMULATIVE tokens billed over the
     # whole conversation (chat_messages tokens_in + tokens_out + cache

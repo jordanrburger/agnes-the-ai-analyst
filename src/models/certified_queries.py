@@ -54,6 +54,7 @@ class CertifiedQueryCertification(Base):
     reference_params: Mapped[dict] = mapped_column(JSONB, nullable=False)
     expected_result: Mapped[dict] = mapped_column(JSONB, nullable=False)
     tolerance: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    input_fingerprints: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     certified_by: Mapped[str] = mapped_column(String, nullable=False)
     certified_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
@@ -92,6 +93,29 @@ class CertifiedQueryRecertificationNotice(Base):
     )
     artifact_id: Mapped[str] = mapped_column(String, primary_key=True)
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ArtifactCertifiedLock(Base):
+    __tablename__ = "artifact_certified_locks"
+
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    query_name: Mapped[str] = mapped_column(String, primary_key=True)
+    certified_query_id: Mapped[str] = mapped_column(
+        String, ForeignKey("certified_queries.id", ondelete="CASCADE"), nullable=False
+    )
+    certification_id: Mapped[str] = mapped_column(
+        String, ForeignKey("certified_query_certifications.id", ondelete="CASCADE"), nullable=False
+    )
+    definition_hash: Mapped[str] = mapped_column(String, nullable=False)
+    sql: Mapped[str] = mapped_column(Text, nullable=False)
+    parameters: Mapped[list] = mapped_column(JSONB, nullable=False)
+    inputs: Mapped[list] = mapped_column(JSONB, nullable=False)
+    locked_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    locked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (Index("ix_artifact_certified_locks_certified_query_id", "certified_query_id"),)
 
 
 class ArtifactCertifiedQueryUsage(Base):

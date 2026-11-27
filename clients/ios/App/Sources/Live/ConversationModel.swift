@@ -28,7 +28,10 @@ final class ConversationModel {
   let readTarget: AgentThreadTarget
 
   private(set) var items: [TranscriptItem] = []
-  private(set) var connection: Connection = .idle
+  private(set) var connection: Connection = .idle {
+    didSet { if connection == .connected { patience.answered() } }
+  }
+  private(set) var patience = ServerPatience()
   private(set) var turnRunning = false
   private(set) var nextCursor: String?
   private(set) var loadingEarlier = false
@@ -50,6 +53,7 @@ final class ConversationModel {
   @ObservationIgnored private let onRead: (String, Int) -> Void
   @ObservationIgnored private let onVisibilityChange: (String, Bool) -> Void
   @ObservationIgnored private let drafts: DraftStore?
+  @ObservationIgnored private let pause: @Sendable (TimeInterval) async -> Void
   @ObservationIgnored private var draftOwner = 0
   @ObservationIgnored private var reducer = TranscriptReducer()
   @ObservationIgnored private var adapter = ChatFrameAdapter()
@@ -60,6 +64,7 @@ final class ConversationModel {
   @ObservationIgnored private var flushTask: Task<Void, Never>?
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var failedAttempts = 0
+  @ObservationIgnored private var awayFor: TimeInterval?
   @ObservationIgnored private var active = false
   @ObservationIgnored private var reconcileOnIdleReady = false
   @ObservationIgnored private var turnOpID: String?
@@ -72,8 +77,10 @@ final class ConversationModel {
   init(
     sessionID: String, readTarget: AgentThreadTarget, api: any ConversationBackend,
     onUnauthorized: @escaping () -> Void, onRead: @escaping (String, Int) -> Void,
-    onVisibilityChange: @escaping (String, Bool) -> Void = { _, _ in }, drafts: DraftStore? = nil
+    onVisibilityChange: @escaping (String, Bool) -> Void = { _, _ in }, drafts: DraftStore? = nil,
+    pause: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
   ) {
+    self.pause = pause
     self.sessionID = sessionID
     self.readTarget = readTarget
     self.api = api
@@ -658,11 +665,25 @@ final class ConversationModel {
     failedAttempts += 1
     connection = failedAttempts > Self.reconnectDelays.count ? .offline : .reconnecting
     let delay = immediate ? 0 : Self.reconnectDelays[min(failedAttempts - 1, Self.reconnectDelays.count - 1)]
+    let away = awayFor
+    awayFor = nil
     reconnectTask = Task {
-      if delay > 0 { try? await Task.sleep(nanoseconds: delay * 1_000_000_000) }
+      if let away {
+        await pause(away)
+      } else if delay > 0 {
+        try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
+      }
       guard !Task.isCancelled, current == generation, active else { return }
+      if let away { patience.waited(away) }
       await recover()
     }
+  }
+
+  func serverReturned() {
+    guard active, !halted, reconnectTask != nil else { return }
+    reconnectTask?.cancel()
+    reconnectTask = nil
+    Task { await recover() }
   }
 
   private func closeSocket() {
@@ -713,8 +734,10 @@ final class ConversationModel {
 
   @discardableResult
   private func handleFailure(_ error: Error) -> Bool {
-    guard let apiError = error as? APIError else {
-      loadError = APIError.transport(error.localizedDescription).userMessage
+    let apiError = error as? APIError ?? .transport(error.localizedDescription)
+    awayFor = halted ? nil : patience.refused(apiError)
+    guard error is APIError else {
+      loadError = apiError.userMessage
       return true
     }
     switch apiError {

@@ -128,7 +128,7 @@ beforeEach(() => {
   inStack = false
   sections = null
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-    const req = new Request(input, init)
+    const req = new Request(typeof input === 'string' ? new URL(input, location.href) : input, init)
     const url = new URL(req.url)
     calls.push({ method: req.method, path: url.pathname })
     if (url.pathname === '/api/library/page')
@@ -140,6 +140,46 @@ beforeEach(() => {
         files: [{ id: 'f1', name: 'Interview notes', detail_path: '/library/f1', page: page() }],
         total: 1,
         hidden: 0,
+      })
+    if (url.pathname === '/api/collections/search' && url.searchParams.get('q') === 'orchid')
+      return json({
+        results: [
+          { file_id: 'cf9', filename: 'orchid.pdf', matched_on: 'filename' },
+          {
+            file_id: 'cf8',
+            filename: 'greenhouse.md',
+            path: 'Garden/greenhouse.md',
+            text: 'The orchid shelf needs shade.',
+            matched_on: 'body',
+          },
+        ],
+        searched_in: { count: 2, names: ['Policies', 'Sales'], path_prefix: null },
+      })
+    if (url.pathname === '/api/collections/col9/files/cf1/preview')
+      return json({
+        kind: 'text',
+        text: '# Travel\nThe finance policy covers travel and expenses.',
+        reason: null,
+        offset: 0,
+        truncated: false,
+        ...(url.searchParams.get('find') === 'The finance policy covers travel and expenses.'
+          ? { match: { start: 9, end: 55 } }
+          : {}),
+      })
+    if (url.pathname === '/api/collections/search')
+      return json({
+        results: [
+          {
+            file_id: 'cf1',
+            corpus_id: 'col9',
+            filename: 'Finance_policy_v2.docx',
+            path: 'Policies/Finance/Finance_policy_v2.docx',
+            source_url: 'https://example.com/finance-policy',
+            text: 'The finance policy covers travel and expenses.',
+            matched_on: 'body',
+          },
+        ],
+        searched_in: { count: 2, names: ['Policies', 'Sales'], path_prefix: null },
       })
     if (url.pathname === '/api/marketplace/curated/team/weekly-digest')
       return json({
@@ -179,7 +219,7 @@ function mount(path = '/library', pluginsDestination = true) {
       { path: '/library', spa: true },
       { path: '/plugins', spa: true },
     ],
-    switches: { plugins_destination: pluginsDestination, agents_inbox_next: false },
+    switches: { plugins_destination: pluginsDestination },
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
   render(
@@ -362,6 +402,49 @@ describe('Library page', () => {
         current: 'page',
       }),
     ).toHaveTextContent(/^All/)
+  })
+
+  it('finds words inside files across the Library, with the folder and a source link', async () => {
+    mount('/library?q=finance')
+    expect(await screen.findByText('Policies › Finance', {}, { timeout: 5000 })).toBeInTheDocument()
+    const found = screen.getByRole('region', { name: 'Found inside files' })
+    expect(within(found).getByText(/Searched Policies, Sales/)).toBeInTheDocument()
+    expect(within(found).getByRole('link', { name: /Finance_policy_v2/ })).toHaveAttribute(
+      'href',
+      'https://example.com/finance-policy',
+    )
+  })
+
+  it('previews an inside-files result over the page, with the passage marked', async () => {
+    mount('/library?q=finance')
+    expect(await screen.findByText('Policies › Finance', {}, { timeout: 5000 })).toBeInTheDocument()
+    const found = screen.getByRole('region', { name: 'Found inside files' })
+    const preview = within(found).getByRole('button', { name: /Preview/ })
+    await userEvent.click(preview)
+    const sheet = await screen.findByRole('dialog', { name: /Finance_policy_v2/ })
+    const mark = await within(sheet).findByText('The finance policy covers travel and expenses.', {
+      selector: 'mark',
+    })
+    expect(mark).toBeInTheDocument()
+    expect(within(sheet).getByRole('button', { name: /Ask about this file/ })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(preview).toHaveFocus())
+    const row = within(found).getByText('The finance policy covers travel and expenses.')
+    await userEvent.click(row)
+    await screen.findByRole('dialog', { name: /Finance_policy_v2/ })
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(row.closest('li')).toHaveFocus())
+  })
+
+  it('keeps files that matched only by name out of the inside-files results', async () => {
+    mount('/library?q=orchid')
+    const found = () => screen.getByRole('region', { name: 'Found inside files' })
+    await waitFor(() => expect(within(found()).getByText(/greenhouse\.md/)).toBeInTheDocument(), {
+      timeout: 5000,
+    })
+    expect(within(found()).queryByText(/orchid\.pdf/)).not.toBeInTheDocument()
   })
 
   it('arrives on a section and highlights a new row', async () => {

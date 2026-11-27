@@ -32,10 +32,6 @@ export function inlineKind(item: NotificationItem): InlineKind | null {
   return null
 }
 
-export function decidedOnlyHere(item: NotificationItem): boolean {
-  return item.kind === CONNECTION_ACCESS
-}
-
 export function requester(item: NotificationItem): string {
   const { event, details } = bodyParts(item.body)
   return /wants access/i.test(event) ? (details[0] ?? '') : ''
@@ -309,6 +305,7 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
     answering,
     setAnswering,
     leave,
+    restore,
     decide,
     confirmDecision,
     retryTask,

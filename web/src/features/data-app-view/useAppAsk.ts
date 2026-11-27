@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { withAskContext } from '../../patterns/askContext'
-import { chatApi } from '../chat/api'
+import { chatApi, type ChatApi } from '../chat/api'
 import { EMPTY_TAKEN } from '../chat/attachments'
 import { createJourneys } from '../chat/journeys'
 import { useChatSession, type ChatSession } from '../chat/useChatSession'
@@ -9,6 +9,7 @@ import { appAskContext, askTabId, type AskTab } from './askModel'
 
 export interface AppAsk {
   session: ChatSession
+  client: ChatApi
   chatId: string | null
   value: string
   setValue: (value: string) => void
@@ -89,6 +90,7 @@ export function useAppAsk({ api, brand, viewerEmail, slug, appName, tab }: Optio
 
   return {
     session,
+    client,
     chatId,
     value,
     setValue,

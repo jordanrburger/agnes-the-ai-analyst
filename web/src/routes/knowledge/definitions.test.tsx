@@ -119,7 +119,6 @@ function mount(path: string, user: Partial<Bootstrap['user']> = {}) {
     routes: [{ path: path.split('?')[0]!, spa: true }],
     switches: {
       plugins_destination: true,
-      agents_inbox_next: false,
       knowledge: true,
       metric_governance: true,
     },
@@ -212,12 +211,12 @@ describe('Knowledge definitions', () => {
     expect(await screen.findByText('Approved by')).toBeInTheDocument()
     expect(screen.getByText(/^Petra Novak,/)).toBeInTheDocument()
     const nav = screen.getByRole('navigation', { name: 'Brain' })
-    expect(within(nav).getByRole('link', { name: 'Definitions' })).toHaveAttribute(
+    expect(within(nav).getByRole('link', { name: 'Semantic layer' })).toHaveAttribute(
       'aria-current',
       'page',
     )
     const back = screen
-      .getAllByRole('link', { name: /Definitions/ })
+      .getAllByRole('link', { name: /Semantic layer/ })
       .filter((a) => !nav.contains(a))
     expect(back[0]).toHaveAttribute('href', '/knowledge/definitions')
     expect(screen.getByRole('button', { name: 'Report or ask' })).toBeInTheDocument()

@@ -248,7 +248,7 @@ describe('who will see the live data', () => {
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     expect(await dialog.findByText('Bo was not added, needs data approval')).toBeVisible()
     expect(dialog.getByText('Some people were not added')).toBeVisible()
-    expect(dialog.getByText(/Ask an admin to add them to a group/)).toBeVisible()
+    expect(dialog.getByText(/An admin can allow them the data in Share/)).toBeVisible()
     expect(calls[0]?.body).toMatchObject({ skip_uncovered: true, expected_share_generation: 1 })
     await userEvent.click(dialog.getByRole('button', { name: 'Dismiss the note about Bo' }))
     expect(dialog.queryByText('Bo was not added, needs data approval')).toBeNull()

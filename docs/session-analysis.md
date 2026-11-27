@@ -243,7 +243,7 @@ with `agnes admin config apply` is still read.
 | `interval_minutes` | `60` | The same cadence, in minutes — kept working for configs written before `interval` existed. Clamped to `[5, 10080]`. Prefer `interval`: it is the only spelling that can say `1 week`. |
 | `max_conversations_per_run` | `500` | Clamped to `[1, 10000]`. Applies per scheduler tick, per corpus — it is the chat driver's page size, and the analyst driver's per-tick attempt cap. On the analyst side the platform-wide `SESSION_PROCESSOR_MAX_PER_RUN` env ceiling (default 50) still applies and the **tighter of the two wins**, so lowering this knob always bounds a run but raising it above the env ceiling does not. A non-numeric value falls back to the default rather than raising. |
 | `quiet_minutes` | `5` | Read by `session_analysis_quiet_minutes()` on every chat walk, not by `get_session_analysis_config()`. Clamped to `[5, 1440]`; the walk lags by the larger of this and the export's 5-minute settle window. Chat corpus only: a conversation is analysed once its newest message is at least this old, and again, one more call, whenever it changes after that. A conversation that goes quiet for more than the wait and then continues is therefore billed once per burst; raising the wait merges bursts into one call, at the price of the facets and memory signals of a fresh conversation appearing that much later. The default is the 5-minute floor the export's settle window already imposed. To see whether it pays on an instance, compare the `session_facets` calls with the distinct `subject_id`s in `llm_calls` over a week: the ratio is the re-analysis rate. The analyst corpus keeps its own 30-minute quiet window. |
-| `max_concurrent` | `8` | Clamped to `[1, 32]`. In-flight LLM calls for the **chat** driver's per-tick page (extracted concurrently via a bounded thread pool). The analyst driver has no equivalent: the session-pipeline framework walks its sessions one at a time, and this knob does not change that. |
+| `max_concurrent` | `8` | Clamped to `[1, 32]`. In-flight LLM calls per tick, for both drivers: the **chat** driver's page and the **analyst** driver's uploaded files are each extracted through a bounded thread pool of this size, inside the same per-tick time budget. The analyst pass runs in the API process, so its workers are capped at a third of that process's database connection pool (5 workers with the default pool of 5 + 10; no cap when overflow is unlimited). A worker can hold two connections at once while it stores a result, so the pass uses at most two thirds of the pool. Two files with the same name never run at once. On the DuckDB backend the analyst files are still walked one at a time. |
 
 `get_session_analysis_config()` (`app/instance_config.py`) is the single
 place these are resolved. It returns `None` — not a dict with
@@ -940,8 +940,7 @@ as received, token included, for their 7 days; no route reads them.
 ## Workspace export policy and live telemetry
 
 `session_content_export: false` in a workspace's
-`.claude/agnes/content-export.json` always governed `agnes push`. With
-`features.telemetry_honours_content_export` on it also reaches telemetry, with no
+`.claude/agnes/content-export.json` always governed `agnes push`. It also reaches telemetry, with no
 server pipeline of its own: the workspace's session-start hook runs the existing
 `agnes mark-private`, and the session is then treated as any private session.
 
@@ -971,9 +970,9 @@ and telemetry alike:
   /api/admin/sessions/{username}/{session_file}/transcript` and its `download`
   answer `403 transcript_private`. The sessions search shows no snippet of a
   marked file, and embeddings (`iter_text_facets`) leave the row out.
-- **How the CLI learns it:** the switch is advertised as the
+- **How the CLI learns it:** the server advertises the
   `telemetry-honours-content-export` token of `X-Agnes-Accepts`, cached by
-  `agnes update`. Without the token (switch off, or an older server) no Claude Code
+  `agnes update`. Without the token (an older server) no Claude Code
   hook is written, the Codex hook does nothing, and `agnes telemetry status` says
   nothing about it. The hook itself reads only the cache and never calls the server
   in the foreground.
@@ -1124,6 +1123,10 @@ or statement, never a `user_stated_self` reference, and only the kind on a
 `quote_not_in_user_turn`, `personal_audience`). A drop is deterministic for
 that result, so it is logged and recorded, not retried.
 
+With `features.brain_autopilot` on, a `user_corrected` or `user_taught` signal
+is kept rather than dropped for its quote or an empty statement (see
+`docs/corporate-memory-v2.md` → *Capture under Brain autopilot*).
+
 One dispatcher (`src/corporate_memory/signal_routing.py`, `route_signal`)
 decides where each draft goes: organisation, organisation plus the named
 agent's lesson, an open question, the person's notebook, or nowhere. A personal
@@ -1211,9 +1214,7 @@ leaves `SIGNALS_PROMPT_VERSION` alone, such as a `PERSONAL_SIGNALS_PROMPT_VERSIO
 bump or turning personal capture on or off, re-extracts every conversation and
 captures it again at the same end and version, which replaces the stored signals
 without settling the evidence they backed, so proposals keep evidence whose
-wording no stored signal holds and used lessons come back unused. With
-`memory_keep_unchanged_capture` (`corporate_memory_v2.keep_unchanged_capture`)
-on, a capture of a chat conversation that is not an explicit recapture keeps the
+wording no stored signal holds and used lessons come back unused. A capture of a chat conversation that is not an explicit recapture keeps the
 stored signals of a
 completed capture at the same end and version: nothing is replaced, and the
 signal pass is not called unless personal capture applies to the conversation,
@@ -3035,7 +3036,7 @@ Both gates are `_clustering_availability`, called with and without
 - **Only the built-in models' weights are in the image.** The image
   downloads `BAAI/bge-m3` and `BAAI/bge-small-en-v1.5` at build time into
   `HF_HOME`, so both load with no network. `search.embeddings.builtin_model`
-  picks one of them; a bare-metal install with an
+  picks one of them (`bge-small` unless set or the switch `bge_m3_default` is on); one assign run embeds for about 300 s; a bare-metal install with an
   empty cache, downloads weights from the Hugging Face Hub on first use. On
   an egress-restricted host that download fails, and `embed_texts` degrades
   exactly like a real encode failure would: the cached model latches to

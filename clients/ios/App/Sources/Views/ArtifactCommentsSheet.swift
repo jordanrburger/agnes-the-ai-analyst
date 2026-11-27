@@ -9,89 +9,167 @@ enum CommentRoute: Hashable {
 }
 
 struct ArtifactCommentsSheet: View {
-  let model: ArtifactCommentsModel
-  var passages: PassageReader?
-  let notice: String?
-  let onShow: (String) -> Void
-  let onLink: (URL) -> Void
-
-  @Environment(\.dismiss) private var dismiss
-  @Environment(\.scenePhase) private var scenePhase
-  @State private var path: [CommentRoute]
-  @State private var status: CommentStatus = .open
-  @State private var link: URL?
-
-  init(
-    model: ArtifactCommentsModel, passages: PassageReader?, start: [CommentRoute], notice: String?,
-    onShow: @escaping (String) -> Void, onLink: @escaping (URL) -> Void
-  ) {
-    self.model = model
-    self.passages = passages
-    self.notice = notice
-    self.onShow = onShow
-    self.onLink = onLink
-    _path = State(initialValue: start)
-  }
+  let panel: CommentsPanel
 
   var body: some View {
-    NavigationStack(path: $path) {
-      CommentListView(model: model, passages: passages, notice: notice, path: $path, status: $status)
+    CommentsContent(panel: panel, container: .sheet)
+      .presentationDetents([.medium, .large])
+      .presentationDragIndicator(.visible)
+      .onAppear { panel.sheetAppeared() }
+      .onDisappear { panel.sheetDismissed() }
+  }
+}
+
+struct CommentsContent: View {
+  let panel: CommentsPanel
+  let container: CommentsContainer
+  var edges: Edge.Set = []
+
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var settled = false
+  @AccessibilityFocusState private var titleFocused: Bool
+
+  var body: some View {
+    @Bindable var panel = panel
+    VStack(spacing: 0) {
+      if container == .column { header }
+      NavigationStack(path: Binding(get: { panel.path }, set: { panel.setPath($0, from: container) })) {
+        Group {
+          if let model = panel.model {
+            CommentListView(
+              model: model, panel: panel, container: container, status: $panel.status
+            )
+            .id(model.id)
+          } else {
+            ProgressView()
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+              .background(Paper.canvas)
+          }
+        }
+        .ignoresSafeArea(.container, edges: edges)
+        .modifier(bar)
         .navigationDestination(for: CommentRoute.self) { route in
-          switch route {
-          case .thread(let id):
-            CommentThreadView(model: model, passages: passages, threadID: id, onShow: onShow)
-          case .passage(let selection):
-            PassageComposeView(model: model, selection: selection) {
-              path.removeAll()
-              status = .open
-            } onDocument: {
-              path = [.compose]
-            }
-          case .compose:
-            CommentComposeView(model: model) {
-              path.removeAll()
-              status = .open
-            }
+          if let model = panel.model {
+            destination(route, model)
+              .id(route)
+              .ignoresSafeArea(.container, edges: edges)
+              .modifier(bar)
           }
         }
-        .toolbar {
-          ToolbarItem(placement: .topBarTrailing) {
-            Button(CommentText.done) { dismiss() }
-          }
-        }
+      }
     }
     .tint(Paper.action)
     .environment(
       \.openURL,
       OpenURLAction { url in
-        if CommentMarkdown.mayOpen(url) { link = url }
+        if CommentMarkdown.mayOpen(url) { panel.link = url }
         return .handled
       }
     )
     .alert(
-      link.map { PhoneText.openDestination(ArtifactReading.destination($0)) } ?? "",
-      isPresented: Binding(get: { link != nil }, set: { if !$0 { link = nil } }),
-      presenting: link
+      panel.link.map { PhoneText.openDestination(ArtifactReading.destination($0)) } ?? "",
+      isPresented: Binding(
+        get: { settled && panel.container == container && panel.link != nil },
+        set: { if !$0, panel.container == container { panel.link = nil } }),
+      presenting: panel.link
     ) { url in
       Button(PhoneText.cancel, role: .cancel) {}
-      Button(PhoneText.open) { onLink(url) }
+      Button(PhoneText.open) { panel.request = .link(url) }
     }
-    .presentationDetents([.medium, .large])
-    .presentationDragIndicator(.visible)
     .onChange(of: scenePhase) { _, phase in
-      if phase != .active { model.flushDrafts() }
+      if phase != .active { panel.model?.flushDrafts() }
     }
-    .onDisappear { model.flushDrafts() }
+    .onDisappear { panel.model?.flushDrafts() }
+    .task {
+      guard container == .column else { return }
+      try? await Task.sleep(for: .milliseconds(300))
+      titleFocused = true
+    }
+    .task {
+      try? await Task.sleep(for: CommentsPanel.settle)
+      settled = true
+    }
+  }
+
+  private var bar: CommentsBar {
+    CommentsBar(hidden: container == .column) { panel.request = .done }
+  }
+
+  private var header: some View {
+    HStack(spacing: 8) {
+      if !panel.path.isEmpty {
+        Button {
+          panel.setPath(Array(panel.path.dropLast()), from: container)
+        } label: {
+          Image(systemName: "chevron.backward")
+            .font(.body.weight(.semibold))
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(CommentText.back)
+      }
+      Text(title)
+        .font(.headline)
+        .foregroundStyle(Paper.text)
+        .lineLimit(2)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityFocused($titleFocused)
+      Spacer(minLength: 8)
+      if panel.path.isEmpty {
+        Button(CommentText.done) { panel.request = .done }
+          .frame(minWidth: 44, minHeight: 44)
+      }
+    }
+    .padding(.leading, panel.path.isEmpty ? 20 : 8)
+    .padding(.trailing, 20)
+    .padding(.vertical, 12)
+    .background(Paper.canvas.ignoresSafeArea())
+  }
+
+  private var title: String {
+    switch panel.path.last {
+    case nil, .thread: CommentText.title
+    case .compose: CommentText.commentOnDocument
+    case .passage: CommentText.commentOnPassage
+    }
+  }
+
+  @ViewBuilder
+  private func destination(_ route: CommentRoute, _ model: ArtifactCommentsModel) -> some View {
+    switch route {
+    case .thread(let id):
+      CommentThreadView(model: model, panel: panel, container: container, threadID: id)
+    case .passage(let selection):
+      PassageComposeView(model: model, panel: panel, selection: selection) { panel.setPath([.compose], from: container) }
+    case .compose:
+      CommentComposeView(model: model)
+    }
+  }
+
+}
+
+private struct CommentsBar: ViewModifier {
+  let hidden: Bool
+  let onDone: () -> Void
+
+  func body(content: Content) -> some View {
+    content
+      .toolbar(hidden ? .hidden : .automatic, for: .navigationBar)
+      .toolbar {
+        if !hidden {
+          ToolbarItem(placement: .topBarTrailing) { Button(CommentText.done, action: onDone) }
+        }
+      }
   }
 }
 
 private struct CommentListView: View {
   let model: ArtifactCommentsModel
-  let passages: PassageReader?
-  let notice: String?
-  @Binding var path: [CommentRoute]
+  let panel: CommentsPanel
+  let container: CommentsContainer
   @Binding var status: CommentStatus
   @State private var unsent: [PassageAnchor] = []
+  @State private var discarding: WaitingComment?
 
   private func title(of status: CommentStatus) -> String {
     let open = model.listing?.openCount ?? 0
@@ -100,8 +178,34 @@ private struct CommentListView: View {
 
   var body: some View {
     List {
+      if !model.waiting.isEmpty {
+        Section {
+          ForEach(model.waiting) { comment in
+            Button {
+              panel.request = .waiting(comment)
+            } label: {
+              WaitingCommentRow(comment: comment, here: model.isHere(comment), offline: model.savesForLater)
+            }
+            .buttonStyle(.plain)
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+              if comment.state != .sending { discardButton(comment) }
+            }
+            .contextMenu { if comment.state != .sending { discardButton(comment) } }
+          }
+        } header: {
+          Text(CommentText.waitingTitle)
+        } footer: {
+          VStack(alignment: .leading, spacing: 4) {
+            if model.discardFailed { Text(CommentText.discardFailed).foregroundStyle(Paper.dangerInk) }
+            if model.waiting.contains(where: { $0.state == .notSent }) {
+              Text(model.savesForLater ? CommentText.waitingOffline : CommentText.waitingHint)
+            }
+          }
+        }
+        .listRowBackground(Paper.surface)
+      }
       Section {
-        if let notice {
+        if let notice = panel.notice {
           Text(notice).font(.footnote).foregroundStyle(Paper.warnInk)
         }
         Picker(CommentText.filter, selection: $status) {
@@ -110,6 +214,14 @@ private struct CommentListView: View {
           }
         }
         .pickerStyle(.segmented)
+        if model.isSaved, model.phase == .loaded {
+          VStack(alignment: .leading, spacing: 4) {
+            ForEach(OfflineText.comments(model.saved, shown: model.target.version), id: \.self) { Text($0) }
+          }
+          .font(.footnote)
+          .foregroundStyle(Paper.infoInk)
+          .accessibilityElement(children: .combine)
+        }
         if let listing = model.listing {
           if !listing.seesEveryone {
             Text(CommentText.ownOnly).font(.footnote).foregroundStyle(Paper.textSecondary)
@@ -119,7 +231,7 @@ private struct CommentListView: View {
               Label(CommentText.commentOnDocument, systemImage: "square.and.pencil")
                 .foregroundStyle(Paper.action)
             }
-            if let passages { PhraseButton(passages: passages) { path.append(.passage($0)) } }
+            if let passages = panel.passages { PhraseButton(passages: passages, panel: panel, container: container) }
           } else {
             Text(CommentText.notAllowed).font(.footnote).foregroundStyle(Paper.textSecondary)
           }
@@ -127,9 +239,7 @@ private struct CommentListView: View {
       }
       .listRowBackground(Paper.surface)
       if case .failed(let text) = model.phase {
-        ListMessage(title: nil, message: text, tone: Paper.dangerInk, actionTitle: PhoneText.tryAgain) {
-          Task { await model.reload() }
-        }
+        LoadFailure(message: text, prefix: nil) { Task { await model.reload() } }
         .listRowBackground(Paper.surface)
       } else if model.phase == .unavailable {
         ListMessage(title: nil, message: CommentText.unavailable)
@@ -160,8 +270,28 @@ private struct CommentListView: View {
     .navigationTitle(CommentText.title)
     .navigationBarTitleDisplayMode(.inline)
     .refreshable { await model.reload() }
-    .onAppear { unsent = model.unsentPassages() }
+    .onAppear {
+      unsent = model.unsentPassages()
+      model.readWaiting()
+    }
+    .confirmationDialog(
+      discarding?.mayHaveBeenSent == true ? CommentText.sentDiscardTitle : CommentText.discardTitle,
+      isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),
+      titleVisibility: .visible, presenting: discarding
+    ) { comment in
+      Button(CommentText.discard, role: .destructive) { model.discard(comment) }
+      Button(PhoneText.cancel, role: .cancel) {}
+    }
     .task { await model.reload() }
+  }
+
+  private func discardButton(_ comment: WaitingComment) -> some View {
+    Button {
+      discarding = comment
+    } label: {
+      Label(CommentText.discard, systemImage: "trash")
+    }
+    .tint(Paper.dangerInk)
   }
 
   @ViewBuilder
@@ -174,6 +304,38 @@ private struct CommentListView: View {
       }
       .listRowBackground(Paper.surface)
     }
+  }
+}
+
+struct WaitingCommentRow: View {
+  let comment: WaitingComment
+  let here: Bool
+  let offline: Bool
+
+  private var ink: Color {
+    switch comment.state {
+    case .refused: Paper.dangerInk
+    case .unconfirmed: Paper.warnInk
+    default: Paper.textSecondary
+    }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      if let anchor = comment.anchor { CommentQuote(quote: anchor.exact, stale: false, lines: 2) }
+      Text(comment.text.prefix(400))
+        .font(.subheadline)
+        .foregroundStyle(Paper.text)
+        .lineLimit(3)
+      let kind = metaLine([
+        comment.place.threadID == nil ? nil : CommentText.reply, here ? nil : CommentText.otherPage,
+      ])
+      if !kind.isEmpty { Text(kind).font(.caption).foregroundStyle(Paper.textMuted) }
+      Text(CommentText.state(comment.state, offline: offline)).font(.caption).foregroundStyle(ink)
+    }
+    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .combine)
   }
 }
 
@@ -228,21 +390,19 @@ struct CommentQuote: View {
 
 private struct CommentThreadView: View {
   let model: ArtifactCommentsModel
-  let passages: PassageReader?
+  let panel: CommentsPanel
+  let container: CommentsContainer
   let threadID: String
-  let onShow: (String) -> Void
 
-  @State private var asking: CommentAction?
-  @State private var version: Int?
-  @State private var note = ""
+  @State private var settled = false
 
   var body: some View {
     ScrollView {
       if let thread = model.thread(threadID) {
         VStack(alignment: .leading, spacing: 16) {
           if let quote = thread.quote { CommentQuote(quote: quote, stale: thread.stale) }
-          if thread.isPassage, let passages {
-            PassagePlaceView(place: passages.places[thread.id]) { onShow(thread.id) }
+          if thread.isPassage, let passages = panel.passages {
+            PassagePlaceView(place: passages.places[thread.id]) { panel.request = .show(thread.id) }
           }
           if let title = thread.title {
             Text(title).font(.headline).foregroundStyle(Paper.text).accessibilityAddTraits(.isHeader)
@@ -278,26 +438,37 @@ private struct CommentThreadView: View {
       .background(Paper.surface)
     }
     .task { await model.refresh(threadID: threadID) }
+    .task {
+      try? await Task.sleep(for: CommentsPanel.settle)
+      settled = true
+    }
     .refreshable { await model.refresh(threadID: threadID) }
-    .alert(
-      title(asking), isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking
-    ) { action in
-      if action == .markAddressed || action == .dismiss {
-        TextField(CommentText.note, text: $note)
+    .alert(title(asking), isPresented: askShown, presenting: asking) { ask in
+      if ask.action == .markAddressed || ask.action == .dismiss {
+        TextField(CommentText.note, text: Binding(get: { model.askNote }, set: { model.askNote = $0 }))
       }
       Button(PhoneText.cancel, role: .cancel) {}
-      Button(CommentText.action(action)) {
-        let version = version
-        let note = note
-        Task { await model.change(action, threadID: threadID, version: version, note: note) }
+      Button(CommentText.action(ask.action)) {
+        let note = model.askNote
+        Task { await model.change(ask.action, threadID: threadID, version: ask.version, note: note) }
       }
     }
   }
 
-  private func title(_ action: CommentAction?) -> String {
-    guard let action else { return "" }
-    if action == .markAddressed, let version { return CommentText.markAddressedIn(version) }
-    return CommentText.action(action)
+  private var asking: CommentAsk? {
+    model.asking.flatMap { $0.threadID == threadID ? $0 : nil }
+  }
+
+  private var askShown: Binding<Bool> {
+    Binding(
+      get: { settled && panel.container == container && asking != nil },
+      set: { if !$0, panel.container == container { model.asking = nil } })
+  }
+
+  private func title(_ ask: CommentAsk?) -> String {
+    guard let ask else { return "" }
+    if ask.action == .markAddressed, let version = ask.version { return CommentText.markAddressedIn(version) }
+    return CommentText.action(ask.action)
   }
 
   @ViewBuilder
@@ -342,17 +513,17 @@ private struct CommentThreadView: View {
   }
 
   private func ask(_ action: CommentAction) async {
-    note = ""
-    version = nil
+    model.askNote = ""
+    let turn = panel.turn
     switch action {
     case .reopen:
       await model.change(.reopen, threadID: threadID)
     case .markAddressed:
       guard let head = await model.headVersion(for: threadID) else { return }
-      version = head
-      asking = action
+      guard panel.turn == turn else { return }
+      model.asking = CommentAsk(threadID: threadID, action: action, version: head)
     case .dismiss, .withdraw:
-      asking = action
+      model.asking = CommentAsk(threadID: threadID, action: action)
     }
   }
 }
@@ -376,7 +547,6 @@ private struct CommentMessage: View {
 
 private struct CommentComposeView: View {
   let model: ArtifactCommentsModel
-  let onPosted: () -> Void
 
   var body: some View {
     let composer = model.composer(threadID: nil)
@@ -411,7 +581,6 @@ private struct CommentComposeView: View {
       .padding(12)
       .background(Paper.surface)
     }
-    .onChange(of: composer.postedCount) { _, _ in onPosted() }
   }
 }
 
@@ -440,7 +609,7 @@ struct ClosedComposerView: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .task { composer.restore() }
+    .task(id: ObjectIdentifier(composer)) { composer.restore() }
   }
 }
 
@@ -473,12 +642,16 @@ struct CommentComposerView: View {
         controls.fixedSize(horizontal: tight, vertical: false)
       }
     }
-    .task {
+    .task(id: ObjectIdentifier(composer)) {
       composer.restore()
       if focusesOnOpen { focused = true }
     }
+    .onChange(of: composer.savedCount) { _, _ in
+      focused = false
+      announce(composer.isQueued ? CommentText.sendsWhenOnline : CommentText.keptUnconfirmed)
+    }
     .onDisappear { composer.flush() }
-    .onChange(of: composer.postedCount) { _, _ in announce(CommentText.posted) }
+    .onChange(of: composer.postedCount) { _, _ in if composer.threadID != nil { announce(CommentText.posted) } }
     .onChange(of: composer.phase) { _, _ in if let text = phaseText { announce(text) } }
   }
 
@@ -551,6 +724,13 @@ struct CommentComposerView: View {
     if let text = phaseText {
       Text(text).font(.footnote).foregroundStyle(Paper.textSecondary)
     }
+    if composer.savesForLater, composer.phase == .editing, composer.hasText, !composer.draftFailed {
+      Text(
+        composer.isQueued
+          ? CommentText.sendsWhenOnline
+          : composer.mayHaveBeenSent ? CommentText.keptUnconfirmed : CommentText.notQueuedHint
+      ).font(.footnote).foregroundStyle(Paper.textSecondary)
+    }
   }
 
   private var phaseText: String? {
@@ -568,9 +748,19 @@ struct CommentComposerView: View {
         Button(CommentText.edit) { composer.editAgain() }
         Spacer()
         Button(PhoneText.tryAgain) { composer.tryAgain() }
+          .disabled(composer.savesForLater)
           .buttonStyle(.borderedProminent)
           .tint(Paper.actionFill)
           .foregroundStyle(Paper.actionInk)
+      } else if composer.savesForLater {
+        Spacer()
+        if !composer.isQueued {
+          Button(CommentText.send) { composer.sendLater() }
+            .buttonStyle(.borderedProminent)
+            .tint(Paper.actionFill)
+            .foregroundStyle(Paper.actionInk)
+            .disabled(!composer.canSave)
+        }
       } else {
         Button {
           composer.startMention()

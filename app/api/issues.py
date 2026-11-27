@@ -71,6 +71,7 @@ from src.issue_duplicates import (
     REFUSED_SAME_REPORT,
 )
 from src.issue_participants import MAX_PARTICIPANTS, may_see
+from src.issue_connectors import SCREENSHOT_WAIT_SECONDS
 from src.issue_privacy import AUDIT_RIGHT, TRANSCRIPT_RIGHT, issue_right, restricted_page_sql, withheld_from_sinks
 from src.issue_responders import MAX_REASSIGN_REASON_CHARS, active_rubric, live_targets, responds_to, scope_for
 from src.issue_triage import (
@@ -158,7 +159,7 @@ _MEDIA_TYPE_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}/[A-Za-z0-9][A-Z
 #: about to upload, before posting the summary without one. Comfortably longer
 #: than a page capture (measured ~10 s on a heavy page) and far shorter than a
 #: person's patience for the message to appear in chat.
-_SCREENSHOT_WAIT_SEC = 20.0
+_SCREENSHOT_WAIT_SEC = SCREENSHOT_WAIT_SECONDS
 _SCREENSHOT_POLL_SEC = 1.0
 
 
@@ -391,6 +392,11 @@ class IssueRelinkView(BaseModel):
     answered_at: datetime | None = None
 
 
+DuplicateRefusal = Literal[
+    "not_triaged", "report_resolved", "has_duplicates", "relink_pending", "withdraw_not_available"
+]
+
+
 class IssueTriageView(BaseModel):
     """Who has the report and how it got there. Only the report's responders and admins get it."""
 
@@ -412,6 +418,10 @@ class IssueTriageView(BaseModel):
     relink: IssueRelinkView | None = None
     marks_duplicate: bool = Field(
         default=False, description="The caller can mark it a duplicate of another report now."
+    )
+    duplicate_refusal: DuplicateRefusal | None = Field(
+        default=None,
+        description="Why it cannot be marked a duplicate now: the `409` the mark would answer. Null when it can.",
     )
 
 
@@ -458,6 +468,7 @@ class IssueCommentVia(BaseModel):
 
 class IssueVia(IssueCommentVia):
     connector_id: str
+    thread_url: str | None = Field(default=None, description="The web address of the connector's thread, when known.")
 
 
 class IssueExternalReporter(BaseModel):
@@ -533,7 +544,8 @@ class IssueComment(BaseModel):
     pending_attachments: list[IssueAttachmentRef] = []
     via: IssueCommentVia | None = Field(default=None, description="Set when an Issue Connector posted the comment.")
     automated: bool = Field(
-        default=False, description="True for the answer-first connector's automated answer to the report."
+        default=False,
+        description="True for the answer-first connector's automated answer to the report or a follow-up answer.",
     )
 
 
@@ -896,10 +908,12 @@ def _reporter(user: Any) -> tuple[str, str | None]:
             raise _err(403, "reporter_unidentified", "This credential has no user identity to file a report under.")
         return uid, user.get("email")
 
-    from app.auth.session_principal import AgentPrincipal
+    from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal
 
     if isinstance(user, AgentPrincipal):
         return (user.caller_user_id or user.owner_user_id, user.caller_email or user.owner_email)
+    if isinstance(user, ChannelAnswerPrincipal) and len(user.participant_user_ids) == 1:
+        return user.participant_user_ids[0], (user.participant_emails[0] if user.participant_emails else None)
     raise _err(
         403,
         "reporter_unidentified",
@@ -2229,7 +2243,7 @@ async def get_issue(
     from app.services.issue_responders import staff_view
 
     admin = _is_admin(user)
-    triage = staff_view(row, user, is_admin=admin)
+    triage = await run_in_threadpool(staff_view, row, user, is_admin=admin)
     staff = admin or triage is not None
     participants, history = _participants_view(repo, row, user, staff=staff)
     duplicate_of = repo.duplicate_of(row["id"])
@@ -2285,7 +2299,7 @@ def _connector_view(
 def _via_fields(row: dict, link: dict | None, *, staff: bool) -> tuple[dict | None, dict | None]:
     if link is None:
         return None, None
-    via = {"connector_id": link["connector_id"], "name": link["name"]}
+    via = {"connector_id": link["connector_id"], "name": link["name"], "thread_url": link["thread_url"]}
     if staff and link["reporter_name"] and row["created_by"] == link["service_account_id"]:
         return via, {"name": link["reporter_name"]}
     return via, None

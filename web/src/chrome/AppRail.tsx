@@ -705,7 +705,7 @@ export function AppRail({ nav }: { nav: Nav }) {
               {knowledge ? (
                 <Row
                   id="nav-knowledge"
-                  href="/knowledge"
+                  href={can.brain_pages ? '/artifacts?origin=brain' : '/knowledge'}
                   on={is('knowledge')}
                   icon={icon('library', is('knowledge'))}
                   label="Brain"

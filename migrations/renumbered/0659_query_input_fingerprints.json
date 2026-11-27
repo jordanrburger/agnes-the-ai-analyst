@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0659_mcp_oauth_rejected_at"
+  ],
+  "stamp": "0660_query_input_fingerprints"
+}

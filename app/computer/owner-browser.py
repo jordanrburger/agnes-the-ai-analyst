@@ -11,6 +11,8 @@ EXTENSION_SOURCE = "/usr/local/lib/agnes-vault-extension"
 EXTENSION_DIR = f"{HOME}/.agnes-owner-extension"
 CONFIG_SOURCE = f"{HOME}/.agnes-owner-extension.json"
 PROFILE = f"{HOME}/.agnes-browser/owner"
+PROXY_FILE = f"{HOME}/.agnes-owner-browser-proxy"
+SAVED = "--saved"
 BROWSER_GLOBS = (
     "chromium-*/chrome-linux64/chrome",
     "chromium-*/chrome-linux-arm64/chrome",
@@ -37,8 +39,30 @@ def running():
     return result.returncode == 0
 
 
+def saved_proxy():
+    try:
+        with open(PROXY_FILE, encoding="utf-8") as handle:
+            return handle.read().strip()
+    except OSError:
+        return ""
+
+
+def remember_proxy(proxy):
+    try:
+        descriptor = os.open(PROXY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(proxy + "\n")
+    except OSError:
+        pass
+
+
 def main():
-    proxy = sys.argv[1] if len(sys.argv) > 1 else ""
+    argument = sys.argv[1] if len(sys.argv) > 1 else ""
+    if argument == SAVED:
+        proxy = saved_proxy()
+    else:
+        proxy = argument
+        remember_proxy(proxy)
     executable = browser_path()
     if executable is None:
         print("no_browser", file=sys.stderr)

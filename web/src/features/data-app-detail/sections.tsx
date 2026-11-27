@@ -73,6 +73,7 @@ import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
 import { AgentAccessBlock } from './AgentAccess'
+import { SignalsBlock } from './Signals'
 import { GRANTS_WORDS, IDENTITY_COPY, OWNER_SHARED_WARNING, identityKind } from './identityCopy'
 import { collaboratorLabel, useCollaborators } from './collaborators'
 import {
@@ -139,13 +140,28 @@ function formatIdleTimeout(seconds: number): string {
   return pluralize(minutes, 'minute')
 }
 
-const IDLE_TIMEOUT_OPTIONS: SelectOption[] = [
-  ...IDLE_TIMEOUT_PRESETS.map((seconds) => ({
-    value: String(seconds),
-    label: formatIdleTimeout(seconds),
-  })),
-  { value: IDLE_TIMEOUT_CUSTOM, label: 'Custom…' },
-]
+const ADMIN_ONLY = 'Only an admin can set it'
+
+function idleTimeoutOptions(ownerMaxSeconds: number | null, current: number): SelectOption[] {
+  return [
+    ...IDLE_TIMEOUT_PRESETS.map((seconds) => ({
+      value: String(seconds),
+      label: formatIdleTimeout(seconds),
+      unavailable:
+        ownerMaxSeconds !== null && seconds > ownerMaxSeconds && seconds !== current
+          ? ADMIN_ONLY
+          : null,
+    })),
+    { value: IDLE_TIMEOUT_CUSTOM, label: 'Custom…' },
+  ]
+}
+
+function sleepModeOptions(pauseLocked: boolean): SelectOption[] {
+  return SLEEP_MODE_OPTIONS.map((option) => ({
+    ...option,
+    unavailable: pauseLocked && option.value === 'pause' ? ADMIN_ONLY : null,
+  }))
+}
 
 function idleTimeoutChoice(seconds: number): string {
   return IDLE_TIMEOUT_PRESETS.includes(seconds) ? String(seconds) : IDLE_TIMEOUT_CUSTOM
@@ -674,6 +690,13 @@ function SettingsSection({
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const currentIdleSeconds = app.idle_timeout_s ?? IDLE_TIMEOUT_DEFAULT
+  const limits = isAdmin ? null : (app.sleep_limits ?? null)
+  const ownerMaxSeconds = limits ? limits.max_idle_timeout_s : null
+  const customMaxMinutes =
+    ownerMaxSeconds === null
+      ? IDLE_TIMEOUT_MAX_MINUTES
+      : Math.max(Math.floor(ownerMaxSeconds / 60), Math.round(currentIdleSeconds / 60))
+  const pauseLocked = !!limits && !limits.owner_pause_allowed && app.sleep_mode !== 'pause'
 
   return (
     <>
@@ -695,7 +718,7 @@ function SettingsSection({
               name: 'idle_timeout_choice',
               label: 'Put the app to sleep after',
               required: true,
-              options: IDLE_TIMEOUT_OPTIONS,
+              options: idleTimeoutOptions(ownerMaxSeconds, currentIdleSeconds),
               help: 'How long the app can go without a visit before it is put to sleep to save resources. It starts again on the next visit, which takes a moment.',
             },
             {
@@ -704,8 +727,11 @@ function SettingsSection({
               label: 'Custom time (minutes)',
               required: true,
               min: 1,
-              max: IDLE_TIMEOUT_MAX_MINUTES,
-              help: 'Between 1 minute and 48 hours (2880 minutes).',
+              max: customMaxMinutes,
+              help:
+                ownerMaxSeconds === null
+                  ? 'Between 1 minute and 48 hours (2880 minutes).'
+                  : `Up to ${pluralize(Math.floor(ownerMaxSeconds / 60), 'minute')}; the time the app has now stays until you change it. An admin can set a longer time.`,
               visibleWhen: (values) => values.idle_timeout_choice === IDLE_TIMEOUT_CUSTOM,
             },
             {
@@ -713,7 +739,7 @@ function SettingsSection({
               name: 'sleep_mode',
               label: 'Sleep mode',
               required: true,
-              options: SLEEP_MODE_OPTIONS,
+              options: sleepModeOptions(pauseLocked),
               help: SLEEP_MODE_HELP,
             },
             {
@@ -1429,6 +1455,24 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       meta: 'Which agents can read this app',
       collapsible: 'closed',
       body: <AgentAccessBlock api={ctx.api} slug={app.slug} isAdmin={ctx.isAdmin} />,
+    })
+  }
+  if (app.kind === 'hosted' && ctx.agentAccess && !app.is_draft) {
+    sections.push({
+      id: 'signals',
+      icon: <Bell aria-hidden size={16} />,
+      title: 'Signals',
+      meta: 'Which signals from this app reach your Inbox and Home',
+      collapsible: 'closed',
+      body: (
+        <SignalsBlock
+          api={ctx.api}
+          slug={app.slug}
+          appName={app.name}
+          canManage={ctx.canManage}
+          canChat={ctx.canChat}
+        />
+      ),
     })
   }
   if (app.kind === 'hosted') {

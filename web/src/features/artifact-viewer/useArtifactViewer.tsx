@@ -1,7 +1,7 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { ChevronLeftIcon, MessageSquare, SquareArrowOutUpRight } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRouter, useRouterState } from '@tanstack/react-router'
+import { useBlocker, useRouter, useRouterState } from '@tanstack/react-router'
 import {
   lazy,
   Suspense,
@@ -66,6 +66,7 @@ import {
   Lead,
   editLabel,
   Marks,
+  onlyOwnerCanOpen,
   ShareButton,
   VersionChip,
   versionWhen,
@@ -121,6 +122,9 @@ import {
   navigateRequest,
   openHref,
   openRequest,
+  bpReport,
+  parseBpEdge,
+  parseBpMarks,
   samePageLink,
   postToFrame as sendToFrame,
   requestId,
@@ -129,6 +133,8 @@ import {
   spaceTrailFor,
   translatedOf,
   userActivation,
+  type BpMark,
+  type BpSentence,
   type NavigateRequest,
 } from './bridge'
 import type { DataProgress, DataStatus } from './liveData'
@@ -152,12 +158,28 @@ import {
 import type { AskAnswer } from '../ask-dock/useAskThread'
 import { ChangePill, LeaveComment, cantChange, commentFromQuestion } from './agnesExtras'
 import {
+  BRAIN_SUGGESTIONS_PANEL,
+  BrainSuggestionsPanel,
+  SUGGESTED_TEXT,
+  suggestionsNotice,
+  useBrainSuggestions,
+} from './BrainSuggestionsPanel'
+import {
+  SOURCE_PANEL,
+  ScrollFeed,
+  SourceCardPanel,
+  SourceNoteLayer,
+  useBrainSentences,
+  useSourceCard,
+} from './SourceNotes'
+import {
   AnswerEdits,
   changeWords,
   changesOf,
   refetchForTurn,
   headOf,
   readersSee,
+  turnFates,
   useWorkingCopy,
   useWorkingCopyTools,
   type Publisher,
@@ -308,6 +330,9 @@ export function useArtifactViewer(
   const data = artifact.data
   const viewer = data?.viewer ?? null
   const trashed = data?.status === 'trashed'
+  const brain = viewer?.is_brain === true && !trashed
+  const brainRef = useRef(brain)
+  brainRef.current = brain
   const manage = at(viewer?.level, 'manage')
   const [openedFullPage, setOpenedFullPage] = useState<boolean | null>(null)
   const fullPage = openedFullPage ?? (data ? data.open_as === 'full_page' : null)
@@ -816,6 +841,7 @@ export function useArtifactViewer(
   const [classicOpen, setClassicOpen] = useState(false)
   const [frameHeld, setFrameHeld] = useState(false)
   const [typedBusy, setTypedBusy] = useState(false)
+  const [tipShown, setTipShown] = useState(false)
   const [hintSeen, setHintSeen] = useState(() => ({
     html: editHintSeen('html'),
     markdown: editHintSeen('markdown'),
@@ -837,6 +863,13 @@ export function useArtifactViewer(
   useEffect(() => {
     if (embedding && savedState === 'saved') void refetchCopy()
   }, [embedding, savedState, savedRevision, refetchCopy])
+  const [typedHere, setTypedHere] = useState(false)
+  const copyKey = wc.copy?.id ?? null
+  useEffect(() => {
+    if (!handle) setTypedHere(false)
+    else if (savedState === 'saving' && !editorHeld) setTypedHere(true)
+  }, [handle, savedState, editorHeld])
+  useEffect(() => setTypedHere(false), [copyKey])
   const agnesOutcomes = useAgnesOutcomes(id)
   const agnesThread = useRef<Parameters<typeof lastTurnId>[0] | null>(null)
   const noteOutcome = (text: string) => {
@@ -869,13 +902,16 @@ export function useArtifactViewer(
     client: wc.client,
     brand,
     publisher,
+    onlyYou: !!data && onlyOwnerCanOpen(data, bootstrap.artifacts?.public_links !== false),
     onPublished: (version) => {
+      agnesOutcomes.recordFates(turnFates(wc.kept, { published: version }))
       noteOutcome(`Published as v${version}`)
       setPicked(null)
       setShownHead(version)
       void refresh()
     },
     onDiscarded: () => {
+      agnesOutcomes.recordFates(turnFates(wc.kept, 'discarded'))
       noteOutcome('Changes discarded')
       setPicked(null)
       setComparing(null)
@@ -887,7 +923,10 @@ export function useArtifactViewer(
     editor:
       embedTarget && handle
         ? {
-            status: handle.status.state === 'saved' && !wc.copy ? null : savedWord(handle.status),
+            status:
+              handle.status.state === 'saved' && (!wc.copy || !typedHere)
+                ? null
+                : savedWord(handle.status),
             publish: handle.publish,
             discard: handle.discard,
             rebase: handle.rebase,
@@ -934,6 +973,7 @@ export function useArtifactViewer(
           brand={brand}
           onRestored={() => void wc.query.refetch()}
           hold={embedTarget ? hold.around : undefined}
+          fate={answer.turnId ? agnesOutcomes.fates[answer.turnId] : undefined}
           past={
             answer !== thread.answer &&
             wc.query.isFetched &&
@@ -1003,6 +1043,7 @@ export function useArtifactViewer(
   }, [])
   const agnesOnRef = useRef(agnes.on)
   const copyShownRef = useRef(false)
+  const diffShownRef = useRef(true)
   agnesOnRef.current = agnes.on
   const openAgnes = () => {
     if (narrow) setPhoneContents(false)
@@ -1051,6 +1092,7 @@ export function useArtifactViewer(
     undo: undoOn,
     readonly: bootstrap.switches?.artifact_agnes_panel === true && !manage && !trashed,
     held: frameHeld && htmlKind && !embedTarget,
+    tipShown,
     editHint:
       !hintSeen[htmlKind ? 'html' : 'markdown'] && (beginOn || (agnesEdits && htmlKind && !onPage)),
     edit:
@@ -1061,6 +1103,7 @@ export function useArtifactViewer(
       picked === null &&
       (!!wc.copy || showing === head),
     quick: quickOn ? Object.keys(QUICK_PROMPTS) : [],
+    suggest: brain,
   }
   const typed = useTypedEdits({
     api,
@@ -1105,11 +1148,48 @@ export function useArtifactViewer(
   const scrollTo = useRef<number | null>(null)
   const typedRef = useRef(typed)
   typedRef.current = typed
+  useBlocker({
+    shouldBlockFn: async () => {
+      if (handleRef.current) {
+        await handleRef.current.flush().catch(() => false)
+        return false
+      }
+      if (!typedRef.current.editing && !typedRef.current.busy) return false
+      postToFrame({ type: 'pub-edit-flush' })
+      for (let waited = 0; waited < 5000; waited += 100) {
+        await new Promise((done) => window.setTimeout(done, 100))
+        if (!typedRef.current.editing && !typedRef.current.busy) break
+      }
+      return false
+    },
+    enableBeforeUnload: () =>
+      typedRef.current.editing ||
+      typedRef.current.busy ||
+      (handleRef.current !== null && handleRef.current.status.state !== 'saved'),
+  })
   useEffect(() => setTypedBusy(typed.busy), [typed.busy])
+  useEffect(() => {
+    const peek = (on: boolean) => sendToFrame(frameRef.current, { type: 'pub-peek', on })
+    const down = (event: KeyboardEvent) => {
+      if (event.key === 'Alt' && !event.ctrlKey && !event.metaKey) peek(true)
+    }
+    const up = (event: KeyboardEvent) => {
+      if (event.key === 'Alt') peek(false)
+    }
+    const blur = () => peek(false)
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', blur)
+    }
+  }, [])
   const frameExtraRef = useRef(frameExtra)
   frameExtraRef.current = frameExtra
   const frameExtraKey = JSON.stringify(frameExtra)
-  const askLabel = agnes.on ? (agnesEdits ? `Change with ${brand}` : `Ask ${brand} about this`) : ''
+  const askLabel = agnes.on ? `Ask ${brand}` : ''
   const askLabelRef = useRef(askLabel)
   askLabelRef.current = askLabel
   const hides = readerHides(data, viewer?.level)
@@ -1153,6 +1233,35 @@ export function useArtifactViewer(
       null)
     : null
   const shownPage = onPage && viewedPage ? viewedPage.id : null
+  const brainArtifact = brain && !onPage ? id : null
+  const suggestions = useBrainSuggestions(api, brainArtifact)
+  const suggestionCount =
+    brainArtifact && !suggestions.isError ? (suggestions.data?.length ?? 0) : 0
+  const suggestionsGone = suggestions.isError || (suggestions.isSuccess && suggestionCount === 0)
+  useEffect(() => {
+    if (panel === BRAIN_SUGGESTIONS_PANEL && (brainArtifact === null || suggestionsGone))
+      setPanel(null)
+  }, [panel, brainArtifact, suggestionsGone])
+  const [sourceSid, setSourceSid] = useState<string | null>(null)
+  const [bpMarks, setBpMarks] = useState<{ marks: BpMark[]; edge: number | null } | null>(null)
+  const scrollFeed = useMemo(() => new ScrollFeed(), [])
+  const sourceCard = useSourceCard(api, id, brainArtifact ? sourceSid : null, showing, head)
+  const brainSentences = useBrainSentences(api, brainArtifact, showing, head)
+  const bpSentencesRef = useRef<BpSentence[] | null>(null)
+  bpSentencesRef.current = brainSentences.data ?? null
+  useEffect(() => {
+    if (panel === null) setSourceSid(null)
+    else if (panel === SOURCE_PANEL && (brainArtifact === null || sourceSid === null))
+      setPanel(null)
+  }, [panel, brainArtifact, sourceSid])
+  const openSource = (sid: string) => {
+    if (panel === SOURCE_PANEL && sourceSid === sid) {
+      setPanel(null)
+      return
+    }
+    setSourceSid(sid)
+    setPanel(SOURCE_PANEL)
+  }
   const pageMissing = onPage && pageList.isSuccess && !viewedPage
   const pageVersion =
     viewedPage && search.page_version && search.page_version <= (viewedPage.latest_version ?? 0)
@@ -1290,7 +1399,7 @@ export function useArtifactViewer(
   }, [anchors])
   const commentsCtxRef = useRef(commentsCtx)
   commentsCtxRef.current = commentsCtx
-  const { setPassage, setOffer, focus, showAll, setPlaces } = comments
+  const { setPassage, setOffer, setDraft, focus, showAll, setPlaces } = comments
   useEffect(() => setPlaces(null), [askedPage, setPlaces])
   const selectPassage = useRef(comments.select)
   selectPassage.current = comments.select
@@ -1324,10 +1433,15 @@ export function useArtifactViewer(
   }, [showing, setPassage, setOffer])
   const onFrameReady = useRef(() => {})
   onFrameReady.current = () => {
+    setFrameSelecting(false)
+    setBpMarks(null)
+    scrollFeed.set(0)
+    if (brainRef.current) postToFrame(bpReport(bpSentencesRef.current))
     postToFrame({ type: 'pub-anchors', anchors: anchorsRef.current })
     postToFrame({
       type: 'pub-config',
-      comment: mayComment.current === true && !copyShownRef.current,
+      comment: mayComment.current === true && (!copyShownRef.current || diffShownRef.current),
+      commentChanged: !copyShownRef.current,
       link: passageRef.current !== null && !copyShownRef.current,
       ask: askLabelRef.current,
       ...frameExtraRef.current,
@@ -1359,8 +1473,10 @@ export function useArtifactViewer(
       if (msg.type === 'pub-ready') onFrameReady.current()
       else if (msg.type === 'pub-comment') {
         const quote = framePassage(msg)
-        if (!quote || mayComment.current !== true || copyShownRef.current) return
+        if (!quote || mayComment.current !== true || msg.changed === true) return
         setPassage(quote)
+        if (msg.suggest === true && brainRef.current)
+          setDraft((now) => (now.trim() ? now : SUGGESTED_TEXT))
         setPanel('comments')
       } else if (msg.type === 'pub-ask') {
         const asked = framePassage(msg)
@@ -1372,15 +1488,18 @@ export function useArtifactViewer(
         }
         setAgnesPassage(asked)
         openAgnesRef.current()
+      } else if (msg.type === 'pub-select-clear') {
+        setFrameSelecting(false)
       } else if (msg.type === 'pub-select') {
         if (msg.pending === true) return
+        setFrameSelecting(true)
         const selected = framePassage(msg)
         if (!selected) return
         if (panelNow.current === AGNES_PANEL) {
           if (agnesOnRef.current && msg.page == null) setAgnesPassage(selected)
           return
         }
-        if (panelNow.current !== 'comments' || mayComment.current !== true || copyShownRef.current)
+        if (panelNow.current !== 'comments' || mayComment.current !== true || msg.changed === true)
           return
         selectPassage.current(selected)
       } else if (msg.type === 'pub-passage-link') {
@@ -1404,8 +1523,16 @@ export function useArtifactViewer(
         }
       } else if (msg.type === 'pub-edit-hint-shown') {
         markHintSeen()
+      } else if (msg.type === 'pub-edit-tip-shown') {
+        setTipShown(true)
       } else if (msg.type === 'pub-scroll') {
-        scrolled.current = Number(msg.y) || 0
+        const y = Number(msg.y)
+        scrolled.current = Number.isFinite(y) && y > 0 ? y : 0
+        scrollFeed.set(scrolled.current)
+      } else if (msg.type === 'pub-bp-marks') {
+        if (msg.page != null) return
+        const marks = parseBpMarks(msg)
+        if (marks) setBpMarks({ marks, edge: parseBpEdge(msg) })
       } else if (msg.type === 'pub-open' && typeof msg.tid === 'string') {
         focus(msg.tid)
         setPanel('comments')
@@ -1413,7 +1540,7 @@ export function useArtifactViewer(
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [setPassage, focus, setPlaces])
+  }, [setPassage, setDraft, focus, setPlaces, scrollFeed])
   const shownPageRef = useRef<string | null>(null)
   shownPageRef.current = shownPage
   const securityContext = `${bootstrap.user.id ?? ''}`
@@ -1850,6 +1977,7 @@ export function useArtifactViewer(
     else pick(n)
   }
   const framed = useRef<{ id: string; revision: number } | null>(null)
+  const [frameSelecting, setFrameSelecting] = useState(false)
   const copyShown =
     !!wc.copy &&
     !onPage &&
@@ -1859,10 +1987,11 @@ export function useArtifactViewer(
     !embedTarget &&
     !(typed.editing && framed.current === null)
   copyShownRef.current = copyShown
+  diffShownRef.current = diffShown
   if (!wc.copy || !copyShown) framed.current = null
   else if (
     framed.current?.id !== wc.copy.id ||
-    (wc.copy.revision !== framed.current.revision && !typed.editing)
+    (wc.copy.revision !== framed.current.revision && !typed.editing && !frameSelecting)
   )
     framed.current = { id: wc.copy.id, revision: wc.copy.revision }
   const frameRevision = framed.current?.revision ?? 0
@@ -1943,6 +2072,19 @@ export function useArtifactViewer(
         />
       ),
     },
+    ...(brainArtifact && suggestionCount > 0
+      ? [
+          {
+            value: BRAIN_SUGGESTIONS_PANEL,
+            label: 'Suggested changes',
+            count: suggestionCount,
+            body: <BrainSuggestionsPanel api={api} artifactId={brainArtifact} />,
+          },
+        ]
+      : []),
+    ...(brainArtifact && sourceSid
+      ? [{ value: SOURCE_PANEL, label: 'Source', body: <SourceCardPanel query={sourceCard} /> }]
+      : []),
     ...(agnes.panel
       ? [
           classicOpen && embedTarget && handle?.classicBody
@@ -1976,6 +2118,12 @@ export function useArtifactViewer(
           lang,
         )
   const preparedKey = early ? readingFrameKey(early.version, null, 0, early.lang) : null
+  useEffect(() => {
+    setSourceSid(null)
+  }, [showing])
+  useEffect(() => {
+    if (brainArtifact) sendToFrame(frameRef.current, bpReport(brainSentences.data))
+  }, [brainArtifact, brainSentences.data])
   const frameless =
     artifact.isError ||
     (!!data &&
@@ -2019,7 +2167,11 @@ export function useArtifactViewer(
                 onHandle: setHandle,
                 onAgnes: askAgnes,
                 onComments: () => setPanel('comments'),
-                onPublished: () => {
+                onPublished: (version) => {
+                  if (version != null && wc.kept) {
+                    agnesOutcomes.recordFates(turnFates(wc.kept, { published: version }))
+                    noteOutcome(`Published as v${version}`)
+                  }
                   setPicked(null)
                   void refresh().then(() => setShownHead(null))
                 },
@@ -2031,6 +2183,10 @@ export function useArtifactViewer(
                   void wc.query.refetch()
                 },
                 onLeave: (reason) => {
+                  if (reason === 'discarded' && wc.kept) {
+                    agnesOutcomes.recordFates(turnFates(wc.kept, 'discarded'))
+                    noteOutcome('Changes discarded')
+                  }
                   const left = embedTarget.id
                   setEmbed(null)
                   setHandle(null)
@@ -2186,7 +2342,6 @@ export function useArtifactViewer(
       ) : undefined,
       tools: trashed ? undefined : (
         <>
-          {wcTools.node}
           {a.viewer?.edit && !editInPlace && editToolShown(a.viewer.edit, agnes.on && !onPage) && (
             <EditTool
               edit={a.viewer.edit}
@@ -2226,13 +2381,22 @@ export function useArtifactViewer(
             Restore
           </Button>
         ) : undefined
-      ) : at(a.viewer?.level, 'owner') ? (
-        <ShareButton
-          artifact={a}
-          publicLinks={bootstrap.artifacts?.public_links !== false}
-          instanceName={bootstrap.instance.name}
-          onClick={() => setSharing(true)}
-        />
+      ) : at(a.viewer?.level, 'owner') || wcTools.node ? (
+        <>
+          {at(a.viewer?.level, 'owner') && (
+            <ShareButton
+              artifact={a}
+              publicLinks={bootstrap.artifacts?.public_links !== false}
+              instanceName={bootstrap.instance.name}
+              onClick={() => setSharing(true)}
+            />
+          )}
+          {wcTools.node && (
+            <span className="record-bar__tools record-bar__wide record-bar__commit">
+              {wcTools.node}
+            </span>
+          )}
+        </>
       ) : undefined,
       menu: [
         ...(embedVisible && handle
@@ -2357,6 +2521,9 @@ export function useArtifactViewer(
           <NoticeSlot
             items={[
               ...offerItems(a.ownership_transfer, at(a.viewer?.level, 'owner'), offerDecision),
+              ...(panel === BRAIN_SUGGESTIONS_PANEL
+                ? []
+                : suggestionsNotice(suggestionCount, () => setPanel(BRAIN_SUGGESTIONS_PANEL))),
               ...bannerItems({
                 draftBar:
                   !at(a.viewer?.level, 'manage') &&
@@ -2498,6 +2665,7 @@ export function useArtifactViewer(
             bare
             title={`${a.title || 'Untitled artifact'}, unpublished changes`}
             seed={a.id}
+            swap
             loadKey={`wc:${wc.copy.id}:${frameRevision}:${diffShown ? 'changes' : ''}:${reloadTick}`}
             load={() => {
               const copy = wc.copy
@@ -2566,6 +2734,17 @@ export function useArtifactViewer(
             accessHref={accessRequestHref(a.url)}
             loadKey={readingKey}
             prepared={readingKey === preparedKey ? prepared : null}
+            overlay={
+              brainArtifact && bpMarks ? (
+                <SourceNoteLayer
+                  feed={scrollFeed}
+                  marks={bpMarks.marks}
+                  edge={bpMarks.edge}
+                  active={panel === SOURCE_PANEL ? sourceSid : null}
+                  onOpen={openSource}
+                />
+              ) : undefined
+            }
             onState={(next) => {
               if (next === 'blocked' || next === 'failed') settleFrame()
             }}
@@ -2904,14 +3083,13 @@ function savedWord(status: SaveStatus): string {
   return statusWord(status)
 }
 
-const EDIT_HINT_KEY = 'artifact-viewer:edit-hint-seen'
+const EDIT_HINT_KEY = 'artifact-viewer:edit-peek-hint-seen'
 
 type EditHintKind = 'html' | 'markdown'
 
 function editHintSeen(kind: EditHintKind): boolean {
   try {
-    if (window.localStorage.getItem(`${EDIT_HINT_KEY}:${kind}`) === '1') return true
-    return kind === 'html' && window.localStorage.getItem(EDIT_HINT_KEY) === '1'
+    return window.localStorage.getItem(`${EDIT_HINT_KEY}:${kind}`) === '1'
   } catch {
     return false
   }

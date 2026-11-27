@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from app import switches
 from app.auth import sso_presets
+from app.auth.group_names import GROUP_NAME_MAX_LENGTH, find_name_clash
 from app.auth.super_admin import is_reserved_group_name
 from app.auth.token_scopes import OWN_GROUPS_SCOPE, USER_LOOKUP_SCOPE, job_audit_context, require_token_scope
 from src import owned_groups
@@ -20,7 +21,7 @@ router = APIRouter(tags=["own-groups"])
 
 
 class OwnGroupCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=120)
+    name: str = Field(..., min_length=1, max_length=GROUP_NAME_MAX_LENGTH)
     description: str | None = Field(None, max_length=500)
 
 
@@ -101,12 +102,15 @@ def create_own_group(payload: OwnGroupCreate, user: dict = Depends(manage_own_gr
         raise HTTPException(
             status_code=409, detail={"code": "group_name_reserved", "message": f"The name {name!r} is reserved."}
         )
+    taken = HTTPException(
+        status_code=409, detail={"code": "group_name_taken", "message": f"A group named {name!r} exists."}
+    )
+    if find_name_clash(name):
+        raise taken
     try:
         group = owned_groups.create(name, payload.description, user["id"], user, job_audit_context(user))
     except owned_groups.GroupNameTaken as exc:
-        raise HTTPException(
-            status_code=409, detail={"code": "group_name_taken", "message": f"A group named {name!r} exists."}
-        ) from exc
+        raise taken from exc
     return OwnGroup(id=group["id"], name=group["name"], description=group.get("description"))
 
 
