@@ -933,12 +933,15 @@ class TestAgentAccessRoutes:
         )
         total = [10]
         down = [False]
+        broken_from = [None]
 
         def handler(request: httpx.Request) -> httpx.Response:
             if down[0]:
                 raise httpx.ConnectError("down")
             q = dict(request.url.params)
             offset, limit = int(q["offset"]), int(q["limit"])
+            if broken_from[0] is not None and offset >= broken_from[0]:
+                return httpx.Response(500, json={"error": "boom"})
             rows = [{"n": i, "g": "a" if i % 2 else "b"} for i in range(offset, min(offset + limit, total[0]))]
             return httpx.Response(200, json={"rows": rows})
 
@@ -956,7 +959,7 @@ class TestAgentAccessRoutes:
         total[0] = 10
         big = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h).json()
         snap = big["snapshot"]
-        assert snap["row_count"] == 10 and "expires_at" in snap
+        assert snap["row_count"] == 10 and "expires_at" in snap and snap["partial"] is False
         assert big["table"]["row_count"] == 4 and big["table"]["truncated"] is True
         q = api.post(
             f"/api/data-apps/demo/snapshots/{snap['id']}/query",
@@ -974,6 +977,11 @@ class TestAgentAccessRoutes:
 
         again = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h).json()
         assert again["snapshot"]["id"] != snap["id"] and "stale" not in again["snapshot"]
+
+        broken_from[0] = 4
+        cut = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h).json()
+        assert cut["snapshot"]["row_count"] == 4 and cut["snapshot"]["partial"] is True
+        broken_from[0] = None
 
         down[0] = True
         refused = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h)

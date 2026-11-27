@@ -430,19 +430,22 @@ async def query_data_app_snapshot(
     snapshot_id: str,
     payload: _SnapshotQueryBody,
     user: Any = Depends(get_current_user),
+    row: dict = Depends(reachable_data_app),
 ):
     from src.data_apps import snapshots
 
     _gate()
     _refuse_restricted_principal(user)
-    row = _get_row_or_404(slug, user=user)
-    _authorize(user, row)
     client_kind = client_kind_from_user(user)
     surface = await run_in_threadpool(_surface, user, client_kind)
     caller_user_id = views_service.caller_person_id(user)
     try:
-        await run_in_threadpool(views_service.require_agent_ready, row)
+        declaration = await run_in_threadpool(views_service.require_agent_ready, row)
         meta = await run_in_threadpool(snapshots.get, str(row["id"]), snapshot_id, caller_user_id or "")
+        action = declaration.get_action(meta.action)
+        if action is None or not action.read_only or action.snapshot is None:
+            raise snapshots.SnapshotError("snapshot_not_found", 404)
+        await run_in_threadpool(views_service.resolve_acting_identity, row, user)
         out = await run_in_threadpool(snapshots.query, meta, payload.sql, limit=payload.limit)
     except ViewsError as exc:
         raise _views_error(exc) from exc
@@ -452,19 +455,21 @@ async def query_data_app_snapshot(
         raise HTTPException(status_code=exc.status, detail={"error": exc.code, **exc.detail}) from exc
     rows = [[views_service._json_safe(v) for v in r] for r in out["fetched"]]
     public = meta.public()
-    log_safe(
-        user_id=caller_user_id,
-        action="data_app.agent_snapshot_query",
-        resource=f"data_app:{slug}",
-        params={
-            "snapshot_id": snapshot_id,
-            "agent_id": _agent_id(user),
-            "surface": surface,
-            "row_count": len(rows),
-            "truncated": out["truncated"],
-        },
-        result="success",
-        client_kind=client_kind,
+    await run_in_threadpool(
+        lambda: log_safe(
+            user_id=caller_user_id,
+            action="data_app.agent_snapshot_query",
+            resource=f"data_app:{slug}",
+            params={
+                "snapshot_id": snapshot_id,
+                "agent_id": _agent_id(user),
+                "surface": surface,
+                "row_count": len(rows),
+                "truncated": out["truncated"],
+            },
+            result="success",
+            client_kind=client_kind,
+        )
     )
     return {
         "app": slug,

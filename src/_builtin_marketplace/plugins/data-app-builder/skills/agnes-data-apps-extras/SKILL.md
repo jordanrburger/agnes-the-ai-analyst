@@ -413,7 +413,9 @@ the same shape. Then finish the setup yourself by tool call: publish,
 `data_app_agent_access_set(slug, enabled=true)` (the owner approves the card),
 `data_app_agent_access_sync(slug)`, and `data_app_agent_info(slug)` until it
 answers `ready`. A failed sync lists its `problems`: fix them, deploy, sync
-again. Never ask the person to click anything for it.
+again. Repeat the sync and the `ready` check after every later deploy of an
+app with agent access on, whether or not `views.json` changed. Never ask the
+person to click anything for it.
 
 ## 14. After it works: alerts, query cache, cost
 

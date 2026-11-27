@@ -551,6 +551,11 @@ def run_action(
     return result, identity
 
 
+def _empty_rows(body: Any) -> bool:
+    rows = body.get("rows") if isinstance(body, dict) else body
+    return isinstance(rows, list) and not rows
+
+
 def _tabular(body: Any) -> dict[str, Any] | None:
     rows = body.get("rows") if isinstance(body, dict) else body
     if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
@@ -568,6 +573,7 @@ def _tabular(body: Any) -> dict[str, Any] | None:
 
 
 SNAPSHOT_PREVIEW_ROWS = 50
+SNAPSHOT_BUDGET_S = 40
 
 
 def _snapshot_result(result: dict[str, Any], meta: Any, *, partial: bool) -> dict[str, Any]:
@@ -636,16 +642,21 @@ def read_action(
     columns = list(table["columns"])
     rows = list(table["rows"])
     offset = len(rows)
-    while len(rows) < spec.max_rows:
+    budget = monotonic() + SNAPSHOT_BUDGET_S
+    complete = False
+    while len(rows) < spec.max_rows and monotonic() < budget:
         nxt = page(offset)
         nxt_table = nxt.get("table")
-        if not nxt["ok"] or nxt_table is None:
+        if nxt["ok"] and nxt_table is None and _empty_rows(nxt.get("body")):
+            complete = True
             break
-        rows.extend(nxt_table["rows"] if nxt_table["columns"] == columns else [])
+        if not nxt["ok"] or nxt_table is None or nxt_table["columns"] != columns:
+            break
+        rows.extend(nxt_table["rows"])
         offset += nxt_table["row_count"]
-        if nxt_table["row_count"] < spec.page_size or nxt_table["columns"] != columns:
+        if nxt_table["row_count"] < spec.page_size:
+            complete = True
             break
-    complete = len(rows) < spec.max_rows
     rows = rows[: spec.max_rows]
     meta = snapshots.create(
         app_id=app_id,

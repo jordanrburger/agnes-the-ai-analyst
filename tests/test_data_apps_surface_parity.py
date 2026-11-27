@@ -78,6 +78,11 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
     "ui_command": ("POST /api/data-apps/{slug}/ui-commands", "app ui run", "data_app_ui_command"),
     "action_read": ("POST /api/data-apps/{slug}/actions/{action}/call", "app actions call", "data_app_action_read"),
     "ui_step": ("POST /api/data-apps/{slug}/ui-commands", "app ui run", "data_app_ui_step"),
+    "snapshot_query": (
+        "POST /api/data-apps/{slug}/snapshots/{snapshot_id}/query",
+        "app snapshots query",
+        "data_app_snapshot_query",
+    ),
     "ui_commands_poll": (
         "GET /api/data-apps/{slug}/ui-commands",
         "exempt: the open viewer page long-polls its own queue, a browser-only channel with no terminal use",
@@ -232,6 +237,7 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "ui_command": ("", "exempt: UI commands are sent by agents, the person watches them run in the viewer"),
     "action_read": ("", "exempt: an agent's read-only action call, the person sees nothing change"),
     "ui_step": ("", "exempt: UI steps are sent by agents, the person watches them run in the viewer"),
+    "snapshot_query": ("", "exempt: an agent queries the one-hour saved copy of a read, the person sees nothing change"),
     "ui_commands_poll": ("web/src/features/data-app-view/useAppUiCommands.ts", "ui-commands"),
     "ui_command_result": ("web/src/features/data-app-view/useAppUiCommands.ts", "ui-commands"),
     "agent_info": ("web/src/features/data-app-detail/AgentAccess.tsx", "AgentAccessBlock"),

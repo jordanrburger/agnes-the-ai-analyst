@@ -1546,7 +1546,7 @@ def snapshots_query(
 ):
     """Run SQL against the temporary copy a read-only action saved for you.
 
-    Only the person who read it can query it, and Agnes keeps it for days; the answer says how old it is.
+    Only the person who read it can query it, and Agnes keeps it for one hour.
     Server-only: there is no --scope. Text output ends with `source: server`.
     """
     resp = api_post(

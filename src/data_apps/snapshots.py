@@ -15,6 +15,7 @@ from typing import Any
 import duckdb
 from sqlglot import exp
 
+from src.duckdb_conn import _open_duckdb
 from src.data_apps.views import HARD_MAX_ROW_LIMIT, ViewsError, parse_view_sql
 from src.sql_ident import quote_ident
 
@@ -137,7 +138,7 @@ def create(
         source = Path(scratch) / "rows.json"
         source.write_text(json.dumps(records, default=str))
         target = base / f"{snapshot_id}.parquet"
-        conn = duckdb.connect(":memory:")
+        conn = _open_duckdb(":memory:")
         try:
             conn.execute(
                 f"COPY (SELECT * FROM read_json_auto(?, format='array')) TO {_literal(str(target))} (FORMAT PARQUET)",
@@ -206,7 +207,7 @@ def query(meta: SnapshotMeta, sql: str, *, limit: int = 1000) -> dict[str, Any]:
     path = _dir(meta.app_id) / f"{meta.id}.parquet"
     if not path.is_file():
         raise SnapshotError("snapshot_not_found", 404)
-    conn = duckdb.connect(":memory:")
+    conn = _open_duckdb(":memory:")
     timer = threading.Timer(QUERY_TIMEOUT_S, conn.interrupt)
     try:
         conn.execute(f"CREATE TABLE {quote_ident(SNAPSHOT_TABLE)} AS SELECT * FROM read_parquet({_literal(str(path))})")

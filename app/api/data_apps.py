@@ -5122,8 +5122,10 @@ async def purge_trashed_data_apps(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     _feature_gate()
+    from src.data_apps import snapshots
     from src.data_apps.trash import retention_days
 
+    await run_in_threadpool(snapshots.purge_expired)
     days = retention_days()
     if not use_pg() or days <= 0:
         return DataAppTrashCleanupOut(skipped=True, retention_days=days)
