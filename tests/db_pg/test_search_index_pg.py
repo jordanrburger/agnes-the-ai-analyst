@@ -45,7 +45,9 @@ def test_a_changed_document_loses_its_vectors_and_an_unchanged_one_keeps_them(pg
         "a": hashlib.sha256(b"alpha text").hexdigest(),
         "b": hashlib.sha256(b"beta changed").hexdigest(),
     }
-    assert repo.documents_missing("bge-m3", 10) == [(ids["b"], "beta changed")]
+    assert repo.documents_missing("bge-m3", 10) == [
+        (ids["b"], "beta changed", hashlib.sha256(b"beta changed").hexdigest())
+    ]
     assert repo.has_missing_embeddings("bge-m3") is True
     repo.set_vectors("bge-m3", [(ids["b"], [0.0, 1.0])])
     assert repo.has_missing_embeddings("bge-m3") is False
@@ -53,7 +55,7 @@ def test_a_changed_document_loses_its_vectors_and_an_unchanged_one_keeps_them(pg
     repo.upsert_documents("note_chunk", [_doc("a", "alpha rewritten")])
     assert repo.known_hashes("collection_chunk", ["a"]) == {"a": hashlib.sha256(b"alpha text").hexdigest()}
     assert repo.has_missing_embeddings("bge-m3") is True
-    assert repo.documents_missing("bge-m3", 10) == [(ids["a"], "alpha rewritten")]
+    assert [row[:2] for row in repo.documents_missing("bge-m3", 10)] == [(ids["a"], "alpha rewritten")]
     assert repo.delete_documents("note_chunk", ["a"]) == 1
     assert repo.known_hashes("collection_chunk", ["a"]) != {}
     assert len(repo.vector_candidates("bge-m3", [1.0, 0.0], OwnerRefScope({"collection_chunk": None}), 5)) == 1
@@ -176,3 +178,18 @@ def test_a_blank_query_and_the_limit_hold(two_owners):
     assert two_owners.word_candidates("   ", everyone, 5) == []
     assert len(two_owners.word_candidates("budget", everyone, 2)) == 2
     assert len(two_owners.vector_candidates("bge-m3", [1.0, 0.0], everyone, 2)) == 2
+
+
+def test_a_late_vector_for_replaced_content_is_not_stored(pg_app):
+    repo = search_index_repo()
+    ids = repo.upsert_documents("note_chunk", [_doc("a", "first text")])
+    (doc_id, _, seen_hash) = repo.documents_missing("bge-m3", 5)[0]
+    repo.upsert_documents("note_chunk", [_doc("a", "second text")])
+
+    assert repo.set_vectors("bge-m3", [(doc_id, [1.0, 0.0])], {doc_id: seen_hash}) == 0
+    assert repo.stored_models() == set()
+    assert repo.has_missing_embeddings("bge-m3") is True
+
+    (_, _, fresh_hash) = repo.documents_missing("bge-m3", 5)[0]
+    assert repo.set_vectors("bge-m3", [(ids["a"], [1.0, 0.0])], {ids["a"]: fresh_hash}) == 1
+    assert repo.has_missing_embeddings("bge-m3") is False

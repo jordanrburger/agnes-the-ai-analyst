@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -88,18 +88,41 @@ class SearchIndexPgRepository:
                 ).rowcount
         return deleted
 
-    def set_vectors(self, model: str, rows: Sequence[tuple[int, Sequence[float]]]) -> int:
+    def set_vectors(
+        self, model: str, rows: Sequence[tuple[int, Sequence[float]]], expected_hashes: Mapping[int, str] | None = None
+    ) -> int:
         written = 0
         with self._engine.begin() as conn:
             for batch in _batches(list(rows)):
-                conn.execute(
-                    sa.text(
-                        "INSERT INTO search_vectors (doc_id, model, embedding) VALUES (:doc_id, :model, :embedding) "
-                        "ON CONFLICT (doc_id, model) DO UPDATE SET embedding = EXCLUDED.embedding"
-                    ),
-                    [{"doc_id": doc_id, "model": model, "embedding": [float(x) for x in vec]} for doc_id, vec in batch],
-                )
-                written += len(batch)
+                if expected_hashes is None:
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO search_vectors (doc_id, model, embedding) "
+                            "VALUES (:doc_id, :model, :embedding) "
+                            "ON CONFLICT (doc_id, model) DO UPDATE SET embedding = EXCLUDED.embedding"
+                        ),
+                        [
+                            {"doc_id": doc_id, "model": model, "embedding": [float(x) for x in vec]}
+                            for doc_id, vec in batch
+                        ],
+                    )
+                    written += len(batch)
+                    continue
+                for doc_id, vec in batch:
+                    written += conn.execute(
+                        sa.text(
+                            "INSERT INTO search_vectors (doc_id, model, embedding) "
+                            "SELECT d.id, :model, :embedding FROM search_documents d "
+                            "WHERE d.id = :doc_id AND d.content_hash = :hash "
+                            "ON CONFLICT (doc_id, model) DO UPDATE SET embedding = EXCLUDED.embedding"
+                        ),
+                        {
+                            "doc_id": doc_id,
+                            "model": model,
+                            "embedding": [float(x) for x in vec],
+                            "hash": expected_hashes.get(doc_id, ""),
+                        },
+                    ).rowcount
         return written
 
     def stored_models(self) -> set[str]:
@@ -118,17 +141,17 @@ class SearchIndexPgRepository:
                 ).scalar()
             )
 
-    def documents_missing(self, model: str, limit: int, after_id: int = 0) -> list[tuple[int, str]]:
+    def documents_missing(self, model: str, limit: int, after_id: int = 0) -> list[tuple[int, str, str]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT d.id, d.content FROM search_documents d WHERE d.id > :after AND NOT EXISTS "
+                    "SELECT d.id, d.content, d.content_hash FROM search_documents d WHERE d.id > :after AND NOT EXISTS "
                     "(SELECT 1 FROM search_vectors v WHERE v.doc_id = d.id AND v.model = :model) "
                     "ORDER BY d.id LIMIT :limit"
                 ),
                 {"model": model, "limit": int(limit), "after": int(after_id)},
             )
-            return [(row.id, row.content) for row in rows]
+            return [(row.id, row.content, row.content_hash) for row in rows]
 
     def delete_other_models(self, keep: Sequence[str]) -> int:
         with self._engine.begin() as conn:
