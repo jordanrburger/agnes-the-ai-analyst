@@ -3591,6 +3591,7 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     out["can_edit"] = out["my_role"] != "viewer"
     owner = users_repo().get_by_id(row["owner_user_id"])
     out["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
+    out["owner_name"] = (owner or {}).get("name") or None
     out["visibility"] = visibility_for(ResourceType.DATA_APP.value, slug)
     person_id = _person_id(user)
     if person_id:

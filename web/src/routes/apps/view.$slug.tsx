@@ -411,9 +411,11 @@ function DataAppViewRoute() {
                   visibility: entity.visibility,
                   dataIdentity: entity.data_identity,
                   serviceAccountName: entity.service_account?.name ?? null,
+                  serviceAccountActive: entity.service_account?.active ?? null,
                   ownerName: ownerLabel(entity.owner_name, entity.owner_email),
                   isOwner: entity.my_role === 'owner',
                   canManage: ownsAccess,
+                  canEdit: canManage,
                   agents: access.data
                     ? {
                         enabled: access.data.enabled,

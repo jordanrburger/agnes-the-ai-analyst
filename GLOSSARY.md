@@ -1036,8 +1036,12 @@ A hosted App before its first Deployment: it has a name, an address and settings
 _Avoid_: Empty app, created app, not deployed
 
 **Reads as** (an App):
-How an App's access chip names whose data access the App uses: reads as you or as the owner for an App that reads as its owner, reads as the Service account for a Service app, and reads with each person's access when every viewer sees their own data. The owner, Collaborators and Admins see which; everyone else sees only whether they get their own data, the owner's or shared read-only data. Not a Data identity, which is an Artifact's setting.
-_Avoid_: Runs as, run-as user, data owner
+How an App's header, its Who sees what panel and the Apps list details panel name whose data a hosted App reads, for its owner, Collaborators and Admins: Reads as you, Reads as <owner>, Reads as each person or Reads as <service account>. Everyone else reads You see <owner>'s data, You see your own data or You see shared read-only data instead. When the App's Service account is deactivated, both say the App can't read data. Not a Data identity, which is an Artifact's setting.
+_Avoid_: Runs as, run-as user, data owner, reads with each person's access
+
+**Can see** (an App):
+What People & access and the Share dialog call a person or group that may open an App without changing it, beside Collaborators, who can also change it. It is the App's sharing, not its data: what they see inside the App still depends on how the App reads data (see Reads as). Agents shared the same way are listed as Can use.
+_Avoid_: Can open, viewer access, read access
 
 **App conversation** (an App):
 A conversation a person starts from the Ask bar of an App opened inside Agnes, kept with their account and private to them. It also appears among their chats, marked as asked in that App.

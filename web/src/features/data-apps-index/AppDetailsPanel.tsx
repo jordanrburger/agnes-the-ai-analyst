@@ -17,7 +17,7 @@ import { unwrap } from '../../api/errors'
 import { AppLink, OverflowMenu, SidePanel, Timestamp, type OverflowMenuItem } from '../../patterns'
 import { copyText } from '../../patterns/useCopy'
 import { dataAppDetailApi } from '../data-app-detail/api'
-import { GRANTS_WORDS, identityKind } from '../data-app-detail/identityCopy'
+import { ownerNameOf, readsAs, whatYouSee, whoCanOpen } from '../data-app-detail/accessWords'
 import type { DataAppDeployment, DataAppDetail } from '../data-app-detail/types'
 import { AppThumb } from './appArt'
 import { stateBadge } from './columns'
@@ -34,21 +34,31 @@ const SECTION_STYLE = {
   paddingTop: 20,
 } as const
 
-function dataAndFiles(row: DataAppRow, fileCount: number | undefined): string {
-  const parts = [GRANTS_WORDS[identityKind(row.data_identity)]]
+function dataAndFiles(
+  row: DataAppRow,
+  app: DataAppDetail | undefined,
+  fileCount: number | undefined,
+): string {
+  const account = app?.service_account ?? row.service_account
+  const parts = [
+    (row.can_edit ? readsAs : whatYouSee)({
+      dataIdentity: row.data_identity,
+      isOwner: row.my_role === 'owner',
+      ownerName: ownerNameOf(row),
+      serviceAccountName: account?.name ?? null,
+      serviceAccountActive: account?.active ?? null,
+    }),
+  ]
   if (fileCount !== undefined) parts.push(pluralize(fileCount, 'file'))
   return parts.join(' · ')
 }
 
 function accessOf(app: DataAppDetail | undefined): { icon: ReactNode; label: string } | null {
   if (!app) return null
-  if (app.visibility === 'workspace') {
-    return { icon: <Building2 aria-hidden size={ICON} />, label: 'Everyone signed in' }
-  }
-  if (app.visibility === 'shared') {
-    return { icon: <Users aria-hidden size={ICON} />, label: 'Specific groups' }
-  }
-  return { icon: <Lock aria-hidden size={ICON} />, label: 'Only the owner' }
+  const label = whoCanOpen(app.visibility)
+  if (app.visibility === 'workspace') return { icon: <Building2 aria-hidden size={ICON} />, label }
+  if (app.visibility === 'shared') return { icon: <Users aria-hidden size={ICON} />, label }
+  return { icon: <Lock aria-hidden size={ICON} />, label }
 }
 
 interface ActivityItem {
@@ -238,7 +248,9 @@ export function AppDetailsPanel({
             )}
             {owner && <Property label="Owner">{owner}</Property>}
             {hosted && (
-              <Property label="Data and files">{dataAndFiles(row, files.data?.count)}</Property>
+              <Property label="Data and files">
+                {dataAndFiles(row, app, files.data?.count)}
+              </Property>
             )}
             {opens && (
               <Property label="Opens">

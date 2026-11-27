@@ -1,13 +1,15 @@
 import { pluralize } from '../../patterns/pluralize'
-import { SHARING_LABEL } from '../../patterns/sharing'
+import { readsAs, whatYouSee, whoCanOpen } from '../data-app-detail/accessWords'
 
 export interface AccessChipInput {
   visibility: 'private' | 'shared' | 'workspace' | string
   dataIdentity: 'owner' | 'viewer' | 'service_account' | string
   serviceAccountName?: string | null
+  serviceAccountActive?: boolean | null
   ownerName: string
   isOwner: boolean
   canManage: boolean
+  canEdit?: boolean
   agents?: { enabled: boolean; ready: boolean; allowed: number | null } | null
 }
 
@@ -19,22 +21,12 @@ export interface AccessChip {
   section: 'identity' | 'access'
 }
 
-function whoText(app: AccessChipInput): string {
-  if (app.visibility === 'workspace') return SHARING_LABEL.everyone
-  if (app.visibility === 'shared') return SHARING_LABEL.groups
-  if (app.isOwner || app.canManage) return SHARING_LABEL.private
-  return `Only ${app.ownerName}`
+function lower(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1)
 }
 
 function dataText(app: AccessChipInput): string {
-  if (app.dataIdentity === 'viewer')
-    return app.canManage ? "reads with each person's access" : 'you see your own data'
-  if (app.dataIdentity === 'service_account')
-    return app.canManage
-      ? `reads as ${app.serviceAccountName || 'a service account'}`
-      : 'shared read-only data'
-  if (app.canManage) return app.isOwner ? 'reads as you' : `reads as ${app.ownerName}`
-  return `you see ${app.ownerName}'s data`
+  return lower((app.canEdit ?? app.canManage) ? readsAs(app) : whatYouSee(app))
 }
 
 function agentsText(agents: AccessChipInput['agents']): string | null {
@@ -45,7 +37,7 @@ function agentsText(agents: AccessChipInput['agents']): string | null {
 }
 
 export function accessChip(app: AccessChipInput): AccessChip {
-  const who = whoText(app)
+  const who = whoCanOpen(app.visibility)
   const parts = [who, dataText(app)]
   const agents = app.canManage ? agentsText(app.agents) : null
   if (agents) parts.push(agents)
