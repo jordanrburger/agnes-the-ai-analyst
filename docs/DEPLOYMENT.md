@@ -1193,15 +1193,18 @@ page. An admin can fill them in with `POST /api/jobs` and
 deletes, re-chunks or re-embeds anything, so search works unchanged while it
 runs. It runs in one-minute slices on the extraction lane until it has visited
 every file, and a file whose stored text no longer matches its chunks keeps no
-page. It is not scheduled. If the worker restarts before the job finishes, start it
-again: files that already have pages are not touched twice. PDFs synced from SharePoint are held back unless the
+page. It is not scheduled. A worker restart does not stop it: the queued or
+interrupted slice is picked up again, so check the job list before starting
+another run. Files that already have pages are never touched twice. PDFs synced from SharePoint are held back unless the
 admin starts it with `{"kind": "corpus-chunks-pages", "payload":
 {"scan_ocr_never_used": true}}`: a scan transcribed by scan OCR before page
 numbers shipped can hold a rule line that reads as a page break, and nothing
 on file says which PDFs were scans. Send that only if scan OCR has never been
 switched on for this instance; a run without it reports how many PDFs it held
 back. Even with it, PDFs marked as triaged transcripts, and every SharePoint
-PDF while scan OCR is switched on, keep no page.
+PDF while scan OCR is switched on, keep no page. The same caution applies to
+re-indexing: a re-indexed SharePoint PDF keeps no page until the sync converts
+it again or a confirmed run of this job fills it.
 
 The model encodes on half the CPUs of the container it runs in, at most
 four threads: one thread on the default two-CPU app container, four on a

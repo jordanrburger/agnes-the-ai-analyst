@@ -26,12 +26,13 @@ import logging
 import os
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from src.ingest.chunking import chunk_text
 from src.ingest.convert import docling_capability
 from src.ingest.document import SourceDocument, extract_document
-from src.ingest.pages import source_kind, stored_source_name
+from src.ingest.pages import pdf_page_starts, source_kind, stored_source_name
 from src.repositories import corpus_chunks_repo, corpus_files_repo, jobs_repo
 
 logger = logging.getLogger(__name__)
@@ -54,7 +55,6 @@ def _ext_of(filename: str, file_type: str | None) -> str:
 
 
 def _is_a_known_transcript(storage_path: str) -> bool:
-    """A triaged transcript carries a marker; scan OCR switched on now means any could be one."""
     from src.ingest import scan_ocr
 
     if scan_ocr.scan_ocr_enabled():
@@ -79,16 +79,19 @@ def page_one_file(file_id: str, *, scan_ocr_never_used: bool = False) -> tuple[s
     storage_path = row.get("storage_path")
     if not storage_path or not os.path.isfile(storage_path) or os.path.getsize(storage_path) > MAX_FILE_BYTES:
         return "unreadable", 0
-    if kind == "pdf" and ext in _STORED_MARKDOWN_EXTS:
-        if not scan_ocr_never_used:
-            return "held_back", 0
+    stored_pdf = kind == "pdf" and ext in _STORED_MARKDOWN_EXTS
+    if stored_pdf:
         if _is_a_known_transcript(storage_path):
             return "no_pages", 0
+        if not scan_ocr_never_used:
+            return "held_back", 0
     try:
         extracted = extract_document(SourceDocument(name=name, file_type=row.get("file_type"), path=storage_path))
-    except Exception as exc:  # noqa: BLE001 — a file that will not re-read keeps its NULL pages
+    except Exception as exc:  # noqa: BLE001
         logger.info("page backfill: %s could not be re-read (%s)", file_id, type(exc).__name__)
         return "unreadable", 0
+    if stored_pdf:
+        extracted = replace(extracted, page_starts=pdf_page_starts(extracted.full_text))
     if not extracted.page_starts:
         return "no_pages", 0
 
@@ -148,6 +151,6 @@ def continue_backfill(result: dict[str, Any] | None) -> bool:
         KIND,
         {"after_file_id": result["after_file_id"], "scan_ocr_never_used": bool(result.get("scan_ocr_never_used"))},
         priority=CONTINUATION_PRIORITY,
-        idempotency_key=KIND,
+        idempotency_key=f"{KIND}:scan-ocr-never-used" if result.get("scan_ocr_never_used") else KIND,
     )
     return bool(row) and not row.get("deduped")
