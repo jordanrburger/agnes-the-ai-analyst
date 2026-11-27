@@ -200,14 +200,22 @@ def _routing_state(issue_id: str) -> tuple:
     )
 
 
-@pytest.mark.parametrize(("email", "routes_to"), [("member@x.org", "default"), (None, "data")])
-def test_an_escalation_names_where_it_goes_before_and_after_the_answer(env, email, routes_to):
+@pytest.mark.parametrize(
+    ("email", "gone", "routes_to"), [("member@x.org", False, "default"), (None, False, "data"), (None, True, "default")]
+)
+def test_an_escalation_names_where_it_goes_before_and_after_the_answer(env, email, gone, routes_to):
     fake, client = env["fake"], env["client"]
     path = f"/api/admin/issue-connectors/{env['connector']['id']}"
     assert client.patch(path, json={"match_email_domains": ["x.org"]}, headers=env["admin"]).status_code == 200
     thread = fake.file({**ANA, "email": email} if email else ANA, "Numbers are off")
     issue_id = thread.report_id
     assert run_triage(issue_id) == {"state": "decided", "responder_id": "data", "held": True}
+    if gone:
+        from src.repositories import user_group_members_repo, user_groups_repo
+
+        group_id = env["rubric"]["responders"][1]["group_id"]
+        user_group_members_repo().remove_member("member1", group_id)
+        user_groups_repo().delete(group_id)
     before = _routing_state(issue_id)
 
     [requested] = fake.poll()

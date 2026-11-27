@@ -22,6 +22,7 @@ from src.issue_triage import (
     REFUSED_WITHDRAW,
     REFUSED_WITHDRAW_PENDING,
     REASON_REPORTER_ALONE,
+    REASON_RESPONDER_GONE,
     REASON_TRACKER_REFUSED,
     SUPPORT_MOVES,
     Responder,
@@ -150,6 +151,8 @@ def answer_redirect(
     responder = resolve_responder(rubric, responder_id)
     if "support_tracker" in (responder_kind, responder.kind):
         return (default_responder(rubric), REASON_TRACKER_REFUSED) if tracker_refusal(row) is not None else None
+    if responder.id != responder_id:
+        return responder, REASON_RESPONDER_GONE
     alone = past_reporter(rubric, responder, row)
     return None if alone is None else (alone, REASON_REPORTER_ALONE)
 

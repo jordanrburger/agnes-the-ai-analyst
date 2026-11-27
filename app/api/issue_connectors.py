@@ -1071,7 +1071,7 @@ class ConnectorAnswered(BaseModel):
     replayed: bool = False
     responder: dict[str, Any] | None = Field(
         default=None,
-        description="The responder an `escalate` answer routed the report to, as on the feed; null with `solved`.",
+        description="The responder an `escalate` answer routed the report to, as on the feed; null with `solved` or when it cannot be read.",
     )
 
 
@@ -1161,7 +1161,11 @@ async def answer_connector_report(
         )
         _notify_answer(background, done, answered)
     responders = Responders(people=bool(connector["shares_people"]))
-    responder = await run_in_threadpool(responders.view, routed_id, routed_kind, done)
+    try:
+        responder = await run_in_threadpool(responders.view, routed_id, routed_kind, done)
+    except Exception:
+        logger.warning("issue %s: could not name the responder an answer routed to", issue_id, exc_info=True)
+        responder = None
     return ConnectorAnswered(report=_report_ref(done, base_url), responder=responder, **answered)
 
 
