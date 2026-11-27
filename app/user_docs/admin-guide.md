@@ -529,8 +529,9 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   asks the person for one. If you are an admin and the service can sign
   people in with their own account (OAuth), the card also tells you so, with
   **Set up sign-in**. The button opens the source to change, or another
-  source for the same service that already signs in with OAuth but still
-  needs its **Member Access**. People who are not admins don't see this.
+  source at the same address that already signs in with OAuth but still
+  needs its **Member Access**. People who are not admins, and admins who
+  paused Admin mode, don't see this.
 
   Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
   on its own page and in `agnes admin mcp source list` / `show`: whether the

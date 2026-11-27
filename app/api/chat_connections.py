@@ -150,7 +150,9 @@ def chat_connection_card(
 
     `kind`: `connect` (sign in; `href` starts it and returns to the chat; when the connection takes a token but its
     service can sign in with OAuth, `oauth_setup_href` is set for an admin and opens the source in MCP sources
-    where that is set up: another source for the same service that already signs in with OAuth, else this one),
+    where that is set up: another source at the same endpoint that already signs in with OAuth, else this one when
+    its endpoint is a catalog service that signs in with OAuth; an admin who paused Admin mode in this browser
+    gets none),
     `attach` (connected, the agent does not
     use it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),
     `request_access` (ask an admin; with `admin` true the person is an admin who can approve their own request
