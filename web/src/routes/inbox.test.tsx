@@ -2367,6 +2367,7 @@ describe('Inbox admin checks', () => {
     await lastClient!.refetchQueries({ queryKey: ['home-dashboard', 'signals'] })
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Admin checks' })).toBeNull())
     expect(pane).toBeInTheDocument()
+    expect(pane).toHaveAttribute('data-signal-cleared')
     expect(pane.querySelector('.index-page')).toBe(page)
   })
 

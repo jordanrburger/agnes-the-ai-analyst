@@ -88,6 +88,7 @@ export function SignalPane({
       aria-label={day ? day.title : 'Admin check'}
       data-pane="detail"
       data-signal-pane={day?.signal.key ?? ''}
+      data-signal-cleared={cleared || undefined}
       className="tw:flex tw:flex-col"
       style={PANE_STYLE}
     >
