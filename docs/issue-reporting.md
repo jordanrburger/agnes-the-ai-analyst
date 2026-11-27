@@ -1219,7 +1219,9 @@ null and the held responder under `answer`.
 
 The connector can add follow-up answers to a report it answered, with or
 without a body (`POST /followups`). Each is stored like the first answer and, while the hold
-is `solved`, restarts the seven working days below.
+is `solved`, restarts the seven working days below. On a report already filed with the support
+tracker it is sent there straight away, as a person's reply is, unless an older reply is still waiting
+to go; then it follows that reply.
 
 While a hold is `solved`, the reporter's or a participant's reply decides, in
 the comment's own transaction. A reply through a connector with a `verdict`

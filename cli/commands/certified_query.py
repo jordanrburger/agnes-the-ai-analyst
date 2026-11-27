@@ -42,7 +42,7 @@ def _read_json(path: Path, what: str) -> Any:
         return json_lib.loads(decode_user_text(path))
     except (OSError, ValueError) as e:
         typer.echo(f"Error: cannot read {what}: {e}", err=True)
-        raise typer.Exit(2)
+        raise typer.Exit(2) from e
 
 
 def _read_text(path: Path, what: str) -> str:
@@ -50,7 +50,7 @@ def _read_text(path: Path, what: str) -> str:
         return read_user_text(path)
     except OSError as e:
         typer.echo(f"Error: cannot read {what}: {e}", err=True)
-        raise typer.Exit(2)
+        raise typer.Exit(2) from e
 
 
 def _ref(query_id: str) -> str:

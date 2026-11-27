@@ -284,8 +284,8 @@ async def relay_git(host: str, owner: str, repo: str, path: str, request: Reques
         try:
             if int(declared) > MAX_GIT_REQUEST_BYTES:
                 return _too_large()
-        except ValueError:
-            raise HTTPException(status_code=400, detail="invalid_content_length")
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail="invalid_content_length") from err
 
     auth_extra: dict[str, Any] = {}
     token = access.secret
@@ -351,7 +351,7 @@ async def relay_git(host: str, owner: str, repo: str, path: str, request: Reques
             status=502,
             **auth_extra,
         )
-        raise HTTPException(status_code=502, detail="git_upstream_unreachable")
+        raise HTTPException(status_code=502, detail="git_upstream_unreachable") from exc
     except BaseException:
         # Ownership of `client` only transfers to the response/`_close` below
         # once `send()` returns — an `asyncio.CancelledError` from a client

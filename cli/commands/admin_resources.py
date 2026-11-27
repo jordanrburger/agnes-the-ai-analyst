@@ -68,7 +68,7 @@ def resources(
         resp = api_get("/api/admin/dashboard/resources")
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     if resp.status_code == 401:
         typer.echo("[err] authentication required — run `agnes auth login` or import a PAT", err=True)
         raise typer.Exit(1)

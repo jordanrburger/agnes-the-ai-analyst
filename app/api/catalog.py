@@ -469,4 +469,4 @@ def refresh_profile(
             return {"status": "ok", **restricted}
         return {"status": "ok", "table": table_name, "columns": len(profile.get("columns", {}))}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Profile failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Profile failed: {e}") from e

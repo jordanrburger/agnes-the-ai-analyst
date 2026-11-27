@@ -1027,7 +1027,7 @@ def _execute_internal_statement(
             plan_only=plan_only,
         )
     except InternalAccessError as exc:
-        raise _refused("internal_access", f"Internal query rejected: {exc}")
+        raise _refused("internal_access", f"Internal query rejected: {exc}") from exc
     except InternalQueryBusy as exc:
         raise _refused(
             "internal_busy",
@@ -1039,7 +1039,7 @@ def _execute_internal_statement(
         interrupted = f"Query error: {interrupted_reason()}"
         raise _refused("interrupted", interrupted, error=interrupted) from exc
     except duckdb.Error as exc:
-        raise _refused("duckdb_error", f"DuckDB error: {without_catalog_suggestion(str(exc))}")
+        raise _refused("duckdb_error", f"DuckDB error: {without_catalog_suggestion(str(exc))}") from exc
     return columns, rows, truncated, is_admin, _internal_row_scope(scoped_refs, shared_refs)
 
 
@@ -2328,9 +2328,9 @@ def _policy_errors_as_http(sql: str, conn, user, allowed):
         raise HTTPException(
             status_code=400,
             detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
-        )
+        ) from exc
     except PolicyIdentityUnresolvable as identity_exc:
-        raise HTTPException(status_code=403, detail=identity_exc.detail())
+        raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
     except PolicyError as exc:
         _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
 
@@ -2737,9 +2737,9 @@ def run_catalog_query(
                     "table": exc.table_id,
                     "fix": "rename your CTE",
                 },
-            )
+            ) from exc
         except PolicyIdentityUnresolvable as identity_exc:
-            raise HTTPException(status_code=403, detail=identity_exc.detail())
+            raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
         except PolicyError as exc:
             # Never fall back to the unfiltered table (§17). The raw
             # engine/parse detail is deliberately not surfaced (§16) — a
@@ -2777,9 +2777,9 @@ def run_catalog_query(
                 raise HTTPException(
                     status_code=400,
                     detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
-                )
+                ) from exc
             except PolicyIdentityUnresolvable as identity_exc:
-                raise HTTPException(status_code=403, detail=identity_exc.detail())
+                raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
             except PolicyError as exc:
                 _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
 
@@ -2929,9 +2929,9 @@ def run_catalog_query(
                     raise HTTPException(
                         status_code=400,
                         detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
-                    )
+                    ) from exc
                 except PolicyIdentityUnresolvable as identity_exc:
-                    raise HTTPException(status_code=403, detail=identity_exc.detail())
+                    raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
                 except PolicyError as exc:
                     _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
                 columns, rows, truncated = _arrow_table_to_rows(table, request.limit, result_bytes_cap)
@@ -2998,9 +2998,9 @@ def run_catalog_query(
                                 "table": exc.table_id,
                                 "fix": "rename your CTE",
                             },
-                        )
+                        ) from exc
                     except PolicyIdentityUnresolvable as identity_exc:
-                        raise HTTPException(status_code=403, detail=identity_exc.detail())
+                        raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
                     except PolicyError as exc:
                         _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
                     columns, rows, truncated = _arrow_table_to_rows(table, request.limit, result_bytes_cap)
@@ -3266,7 +3266,7 @@ def run_catalog_query(
             logger.exception("audit_log write failed for query (exception path); continuing")
         raise CategorizedHTTPException(
             400, helpful or f"Query error: {msg}", failure_category=execution_failure_category(e)
-        )
+        ) from e
     finally:
         if _deadline is not None:
             _deadline.cancel()
@@ -4729,7 +4729,7 @@ def _databricks_remote_plan(sql: str, sql_lower: str, sys_conn, user, allowed):
     try:
         engine = resolve_single_engine(referenced_remote_rows(sql, sql_lower))
     except CrossEngineError as exc:
-        raise HTTPException(status_code=400, detail=exc.detail())
+        raise HTTPException(status_code=400, detail=exc.detail()) from exc
     if engine != "databricks":
         return None
 
@@ -4800,7 +4800,7 @@ def _databricks_remote_plan(sql: str, sql_lower: str, sys_conn, user, allowed):
             raise HTTPException(status_code=status, detail=blocked)
         native_sql = rewrite_to_native(sql, name_lookups, default_catalog)
     except DatabricksRemoteError as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.detail())
+        raise HTTPException(status_code=exc.status, detail=exc.detail()) from exc
 
     return {
         "sql": native_sql,
@@ -5291,7 +5291,7 @@ def _apply_databricks_policies(plan: dict, sql: str, principal, *, expected_ids=
     except _PolicyResolutionFailed as exc:
         raise PolicyError(exc.table_id) from exc
     except DatabricksRemoteError as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.detail())
+        raise HTTPException(status_code=exc.status, detail=exc.detail()) from exc
 
     plan["sql"] = native_sql
     # The entries are already in the API's shape (see `_databricks_policy_resolver`);
@@ -5349,7 +5349,7 @@ def _execute_databricks_plan(plan: dict, limit: int, user_id: str, *, timeout_s:
     except PolicyError as exc:
         # §16: a policy failure names the table and nothing else — never the
         # engine's own message, which can quote literals out of the policy body.
-        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
     except QuotaExceededError as exc:
         raise HTTPException(
             status_code=429,
@@ -5360,9 +5360,9 @@ def _execute_databricks_plan(plan: dict, limit: int, user_id: str, *, timeout_s:
                 "limit": exc.limit,
                 "retry_after_seconds": exc.retry_after_seconds,
             },
-        )
+        ) from exc
     except DatabricksRemoteError as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.detail())
+        raise HTTPException(status_code=exc.status, detail=exc.detail()) from exc
 
 
 # `_assert_no_policied_remote_engine` lived here and refused any policied read
@@ -6004,11 +6004,11 @@ def _materialize_databricks_select(
             raise HTTPException(
                 status_code=400,
                 detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
-            )
+            ) from exc
         except PolicyIdentityUnresolvable as identity_exc:
-            raise HTTPException(status_code=403, detail=identity_exc.detail())
+            raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
         except PolicyError as exc:
-            raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+            raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
         if policy_info is not None:
             policy_info["policied_table_ids"] = list(policied_table_ids)
 
@@ -6031,7 +6031,7 @@ def _materialize_databricks_select(
             _assert_databricks_policy_columns_unique(plan, table.column_names)
             return table
     except PolicyError as exc:
-        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
     except QuotaExceededError as exc:
         raise HTTPException(
             status_code=429,
@@ -6042,9 +6042,9 @@ def _materialize_databricks_select(
                 "limit": exc.limit,
                 "retry_after_seconds": exc.retry_after_seconds,
             },
-        )
+        ) from exc
     except DatabricksRemoteError as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.detail())
+        raise HTTPException(status_code=exc.status, detail=exc.detail()) from exc
 
 
 @dataclasses.dataclass(frozen=True)
@@ -6107,9 +6107,9 @@ def _estimate_remote_select(
                 raise HTTPException(
                     status_code=400,
                     detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
-                )
+                ) from exc
             except PolicyIdentityUnresolvable as identity_exc:
-                raise HTTPException(status_code=403, detail=identity_exc.detail())
+                raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
             except PolicyError as exc:
                 _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
             query_parameters = bq_query_parameters_from_policy_params(policy_params)
@@ -6473,7 +6473,7 @@ def _bq_quota_and_cap_guard(
             with quota.acquire(user_id):
                 yield None
         except QuotaExceededError as exc:
-            raise _concurrent_slot_http(exc)
+            raise _concurrent_slot_http(exc) from exc
         return
 
     _assert_googlesql_reading_agrees(sql)
@@ -6488,7 +6488,7 @@ def _bq_quota_and_cap_guard(
                 "message": exc.message,
                 **(exc.details or {}),
             },
-        )
+        ) from exc
 
     cap_bytes = _default_remote_query_cap_bytes()
 
@@ -6536,7 +6536,7 @@ def _bq_quota_and_cap_guard(
                             "message": exc.message,
                             **(exc.details or {}),
                         },
-                    )
+                    ) from exc
                 # Log the rejected SQL itself. Dry-run BQ jobs are not
                 # retained by BigQuery, so once the request is over this
                 # WARNING is the ONLY surviving evidence of what BQ was
@@ -6563,7 +6563,7 @@ def _bq_quota_and_cap_guard(
                                 "message": exc2.message,
                                 **(exc2.details or {}),
                             },
-                        )
+                        ) from exc2
                     raise HTTPException(
                         status_code=400,
                         detail={
@@ -6590,7 +6590,7 @@ def _bq_quota_and_cap_guard(
                             "underlying": exc.message,
                             "underlying_original": exc2.message,
                         },
-                    )
+                    ) from exc2
 
             # Distribute the total to dry_run_set so the caller's
             # `record_bytes(sum(...))` stays correct. Per-table breakdown
@@ -6628,7 +6628,7 @@ def _bq_quota_and_cap_guard(
         # Only KIND_CONCURRENT can land here (daily-budget already mapped
         # above; record_bytes never raises). Map to 429 with structured
         # detail consistent with the daily-budget shape.
-        raise _concurrent_slot_http(exc)
+        raise _concurrent_slot_http(exc) from exc
 
 
 def _check_daily_budget_http(quota, user_id: str) -> None:
@@ -6644,7 +6644,7 @@ def _check_daily_budget_http(quota, user_id: str) -> None:
                 "limit": exc.limit,
                 "retry_after_seconds": exc.retry_after_seconds,
             },
-        )
+        ) from exc
 
 
 def _quota_exceeded_http(exc: QuotaExceededError) -> HTTPException:
@@ -6797,9 +6797,9 @@ def run_remote_select_to_arrow(
                     "table": exc.table_id,
                     "fix": "rename your CTE",
                 },
-            )
+            ) from exc
         except PolicyIdentityUnresolvable as identity_exc:
-            raise HTTPException(status_code=403, detail=identity_exc.detail())
+            raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
         except PolicyError as exc:
             _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
 
@@ -6821,7 +6821,7 @@ def run_remote_select_to_arrow(
         try:
             _engine = resolve_single_engine(referenced_remote_rows(sql, sql_lower))
         except CrossEngineError as exc:
-            raise HTTPException(status_code=400, detail=exc.detail())
+            raise HTTPException(status_code=400, detail=exc.detail()) from exc
         if _engine == "databricks":
             if not bq_routing.databricks:
                 local_gate.enforce()
@@ -6986,9 +6986,9 @@ def run_remote_select_to_arrow(
                             "table": exc.table_id,
                             "fix": "rename your CTE",
                         },
-                    )
+                    ) from exc
                 except PolicyIdentityUnresolvable as identity_exc:
-                    raise HTTPException(status_code=403, detail=identity_exc.detail())
+                    raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
                 except PolicyError as exc:
                     _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
             else:

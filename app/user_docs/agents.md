@@ -298,7 +298,13 @@ agnes agent instruction-artifact <slug> --clear          # back to the typed ins
   Create, only you can do it, and a proposal expires after a day. The agent
   must be ready (not a draft or paused), and proposals work in a web chat
   only, not in Slack or Teams. Your time zone is the one in your personal
-  agent settings, else the instance default.
+  agent settings, else the instance default. In a chat with the default
+  assistant (a new chat, not one of your named agents) you can ask the same
+  way, for example "send me the actual ARR every morning". Each run of that
+  schedule then shows as a run card in the chat where you asked for it, and
+  a later change to it from another chat moves its next runs there. If you
+  delete that chat for good, the next run opens a new chat named after the
+  schedule and its runs show up there.
 
 - **Ask your agent to change them:** where the chat card is switched on, say
   in plain words what you want about the agent's schedules: "move the morning

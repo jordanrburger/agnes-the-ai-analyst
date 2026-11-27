@@ -486,4 +486,4 @@ def system_status(
     except Exception as e:
         typer.echo(f"Cannot reach server: {e}", err=True)
         typer.echo("Use --local for offline status.")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e

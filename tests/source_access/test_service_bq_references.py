@@ -693,7 +693,7 @@ def _bigquery_rejects(sql):
     try:
         raise error
     except gax.GoogleAPICallError as exc:
-        raise translate_bq_error(exc, BqProjects(billing=PROJECT, data=PROJECT), bad_request_status="client_error")
+        raise translate_bq_error(exc, BqProjects(billing=PROJECT, data=PROJECT), bad_request_status="client_error")  # noqa: B904
 
 
 def _dry_run_rejecting(monkeypatch, rejected, *, unreported=()):
@@ -756,7 +756,7 @@ def test_a_view_over_a_table_that_requires_a_partition_filter_is_probed_with_tha
                     "'booked_on' that can be used for partition elimination"
                 )
             except gax.BadRequest as exc:
-                raise translate_bq_error(
+                raise translate_bq_error(  # noqa: B904
                     exc, BqProjects(billing=PROJECT, data=PROJECT), bad_request_status="client_error"
                 )
         return [] if sql == f"{SVC_VIEW_PROBE} WHERE `booked_on` IS NOT NULL" and unreported else [RAW_BASE_REF]

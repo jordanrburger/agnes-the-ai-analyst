@@ -346,7 +346,7 @@ function SheetWorkspace({
         display: 'flex',
         flexDirection: 'column',
         minHeight: 0,
-        height: height ? `${height}px` : '100dvh',
+        height: height ?? '100dvh',
       }}
     >
       <SheetTopBar

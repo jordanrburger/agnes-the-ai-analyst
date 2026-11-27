@@ -520,6 +520,17 @@ def _target_agent(agent_id: str, owner_id: str) -> dict[str, Any]:
     return agent
 
 
+def _home_schedules(
+    agent: dict[str, Any], change_id: str | None, held: list[dict[str, Any]], items: list[dict[str, Any]]
+) -> None:
+    from app.chat.schedule_home import home_changed_schedules, reports_in_chat
+
+    if not change_id or not reports_in_chat(agent):
+        return
+    change = agent_settings_changes_repo().get(change_id.removeprefix("undo-"))
+    home_changed_schedules(agent, (change or {}).get("session_id"), held, items)
+
+
 def apply_values(agent: dict[str, Any], values: dict[str, Any], ctx: Ctx, change_id: str | None = None) -> None:
     ctx.template = dict(values.get("_template") or {})
     from app.api.agent_self_settings import _replace_schedules
@@ -531,7 +542,9 @@ def apply_values(agent: dict[str, Any], values: dict[str, Any], ctx: Ctx, change
     if "priorities" in values:
         agent_settings_versions_repo().set_priorities(str(agent["id"]), values["priorities"] or "")
     if "schedules" in values:
+        held = agent_schedules_repo().list_for_agent(str(agent["id"]))
         _replace_schedules(agent, values["schedules"], datetime.now(UTC))
+        _home_schedules(agent, change_id, held, values["schedules"])
     if any(key in values for key in PLACE_FIELDS):
         from src.people.place import apply_place
 

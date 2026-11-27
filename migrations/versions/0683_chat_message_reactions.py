@@ -1,7 +1,7 @@
 """chat_message_reactions: a person's emoji reaction on one bubble of an agent's answer
 
-Revision ID: 0682_chat_message_reactions
-Revises: 0681_search_fp_no_endpoint
+Revision ID: 0683_chat_message_reactions
+Revises: 0682_agent_schedule_home_chat
 Create Date: 2026-11-27
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0682_chat_message_reactions"
-down_revision: str | Sequence[str] | None = "0681_search_fp_no_endpoint"
+revision: str = "0683_chat_message_reactions"
+down_revision: str | Sequence[str] | None = "0682_agent_schedule_home_chat"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

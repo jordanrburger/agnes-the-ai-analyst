@@ -464,7 +464,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         re.compile("|".join(patterns))
     except re.error as exc:
-        raise SystemExit(f"--pattern does not compile: {exc}")
+        raise SystemExit(f"--pattern does not compile: {exc}") from exc
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)

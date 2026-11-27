@@ -1262,6 +1262,9 @@ async def add_connector_followup(
         resource=issue_id,
         params={"connector_id": connector["id"], "comment_id": added["comment_id"]},
     )
+    from app.services.support_sender import deliver_comment_by_id
+
+    background.add_task(deliver_comment_by_id, added["comment_id"])
     background.add_task(_notify_followup, repo, issue_id, added["comment_id"])
     return ConnectorFollowupAdded(**added)
 

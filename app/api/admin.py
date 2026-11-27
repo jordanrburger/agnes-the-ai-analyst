@@ -194,8 +194,8 @@ def _validate_url_not_private(url: str, field_name: str = "url") -> None:
     """
     try:
         parsed = _urlparse(url)
-    except Exception:
-        raise HTTPException(status_code=400, detail=f"Invalid {field_name}: not a valid URL")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid {field_name}: not a valid URL") from exc
     host = parsed.hostname or ""
     if not host:
         raise HTTPException(status_code=400, detail=f"Invalid {field_name}: missing hostname")
@@ -223,11 +223,11 @@ def _validate_url_not_private(url: str, field_name: str = "url") -> None:
     # Resolve hostname to IP addresses and check each one
     try:
         addrinfos = _socket.getaddrinfo(host, None, proto=_socket.IPPROTO_TCP)
-    except Exception:
+    except Exception as exc:
         raise HTTPException(
             status_code=400,
             detail=f"Invalid {field_name}: could not resolve hostname",
-        )
+        ) from exc
 
     for family, _type, _proto, _canonname, sockaddr in addrinfos:
         ip_str = sockaddr[0]
@@ -17073,7 +17073,7 @@ class RegisterTableRequest(BaseModel):
         try:
             return parse_filters(v)
         except InvalidFilterError as e:
-            raise ValueError(str(e))
+            raise ValueError(str(e)) from e
 
     @model_validator(mode="after")
     def _check_strategy_invariants(self):
@@ -17216,7 +17216,7 @@ def _verify_keboola_source_table(request: "RegisterTableRequest") -> list[str]:
             raise HTTPException(
                 status_code=422,
                 detail=f"Keboola table '{table_id}' was not found in the project; check the bucket and table name.",
-            )
+            ) from exc
         return [f"Keboola table '{table_id}' could not be verified (HTTP {exc.status}); registered anyway."]
     except Exception as exc:
         logger.warning("keboola source-table check for %s failed: %s", table_id, type(exc).__name__)
@@ -18396,7 +18396,7 @@ class UpdateTableRequest(BaseModel):
         try:
             return parse_filters(v)
         except InvalidFilterError as e:
-            raise ValueError(str(e))
+            raise ValueError(str(e)) from e
 
     @model_validator(mode="after")
     def _check_mode_query_coherence(self):
@@ -18592,7 +18592,7 @@ async def discover_tables(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Discovery failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Discovery failed: {e}") from e
 
 
 def _discover_bigquery(dataset: str | None) -> dict[str, Any]:
@@ -18615,7 +18615,7 @@ def _discover_bigquery(dataset: str | None) -> dict[str, Any]:
         raise HTTPException(
             status_code=BqAccessError.HTTP_STATUS.get(e.kind, 500),
             detail={"error": e.message, "kind": e.kind, "details": e.details},
-        )
+        ) from e
 
     try:
         if dataset is None:
@@ -18658,12 +18658,12 @@ def _discover_bigquery(dataset: str | None) -> dict[str, Any]:
         # so wrap in HTTPException to keep the JSON-shape contract.
         try:
             err = translate_bq_error(e, bq.projects, bad_request_status="upstream_error")
-        except Exception:
-            raise HTTPException(status_code=502, detail=f"BQ discovery failed: {e}")
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"BQ discovery failed: {e}") from exc
         raise HTTPException(
             status_code=BqAccessError.HTTP_STATUS.get(err.kind, 502),
             detail={"error": err.message, "kind": err.kind, "details": err.details},
-        )
+        ) from e
 
 
 # Bound automatic dashboard reads across tabs without changing the contract
@@ -19606,7 +19606,7 @@ def register_table(
         try:
             parse_bq_fqn(request.bq_fqn)
         except ValueError as e:
-            raise HTTPException(status_code=422, detail=str(e))
+            raise HTTPException(status_code=422, detail=str(e)) from e
 
     # §3.2 (table access policies design doc) — the physical-source twin.
     # Must run against the fully-normalized request (after the BQ coercion
@@ -19678,7 +19678,7 @@ def register_table(
             raise HTTPException(
                 status_code=500,
                 detail={"reason": "access_policy_revision_purge_failed", "table": table_id},
-            )
+            ) from e
 
         repo.register(
             id=table_id,
@@ -21456,7 +21456,7 @@ def apply_table_update(
                     try:
                         parse_bq_fqn(merged["bq_fqn"])
                     except ValueError as e:
-                        raise HTTPException(status_code=422, detail=str(e))
+                        raise HTTPException(status_code=422, detail=str(e)) from e
             else:
                 # Non-BQ row carrying bq_fqn is nonsensical — reject the same
                 # way register-table does.
@@ -22159,14 +22159,14 @@ def _policy_preview_native(row: dict, user: dict, bq: BqAccess, policy_sql: str,
             referenced=referenced,
             sample_limit=_POLICY_PREVIEW_SAMPLE_LIMIT,
         )
-    except PolicyError:
+    except PolicyError as err:
         raise HTTPException(
             status_code=422,
             detail=(
                 "policy_preview_transpile_failed: this policy body does not transpile to "
                 "bigquery SQL, which is what a live read of this remote table actually runs"
             ),
-        )
+        ) from err
     except NativePreviewRefused as exc:
         raise HTTPException(status_code=422, detail=f"{exc.reason}: {exc.detail}") from exc
 
@@ -22723,7 +22723,7 @@ def preview_table_policy(
 
         try:
             transpiled_sql = transpile_policy_sql(policy_sql, table_id=table_id, dialect=preview_dialect)
-        except PolicyError:
+        except PolicyError as err:
             # Fail-soft (§16: no engine detail leaked): a CANDIDATE body on
             # a currently-remote table is already caught earlier by
             # `validate_policy_sql`'s `for_remote` transpile check above, so
@@ -22739,7 +22739,7 @@ def preview_table_policy(
                     f"policy_preview_transpile_failed: this policy body does not transpile to "
                     f"{preview_dialect} SQL, which is what a live read of this remote table actually runs"
                 ),
-            )
+            ) from err
         transpiled = {"dialect": preview_dialect, "relation_sql": transpiled_sql}
 
     # Persona resolution -- exactly one of as_user / as_groups was required
@@ -23415,14 +23415,14 @@ def preview_table_policy_matrix(
 
         try:
             transpiled_sql = transpile_policy_sql(policy_sql, table_id=table_id, dialect=preview_dialect)
-        except PolicyError:
+        except PolicyError as err:
             raise HTTPException(
                 status_code=422,
                 detail=(
                     f"policy_preview_transpile_failed: this policy body does not transpile to "
                     f"{preview_dialect} SQL, which is what a live read of this remote table actually runs"
                 ),
-            )
+            ) from err
         transpiled = {"dialect": preview_dialect, "relation_sql": transpiled_sql}
 
     mapping_warning = _policy_preview_mapping_warning(policy_sql, table_id=table_id, table_name=row.get("name"))
@@ -24366,7 +24366,7 @@ def unregister_table(
             raise HTTPException(
                 status_code=500,
                 detail={"reason": "access_policy_revision_purge_failed", "table": table_id},
-            )
+            ) from e
 
         cascade = repo.unregister(table_id)
 
@@ -24573,7 +24573,7 @@ def configure_instance(
             client.test_connection()
         except Exception as e:
             logger.error("Keboola connection validation failed: %s", e)
-            raise HTTPException(status_code=400, detail="Keboola connection failed. Check your token and URL.")
+            raise HTTPException(status_code=400, detail="Keboola connection failed. Check your token and URL.") from e
 
     elif request.data_source == "bigquery":
         if not request.bigquery_project:
@@ -25195,7 +25195,7 @@ def discover_and_register(
         )
         return result
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Discovery and registration failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Discovery and registration failed: {e}") from e
 
 
 # ---------------------------------------------------------------------------
@@ -25865,7 +25865,7 @@ async def admin_list_store_submissions(
         # can show the operator a meaningful message instead of 500.
         msg = str(e)
         if msg.startswith("invalid_sort_key"):
-            raise HTTPException(status_code=400, detail="invalid_sort_key")
+            raise HTTPException(status_code=400, detail="invalid_sort_key") from e
         raise
     return {
         "items": items,
@@ -26300,14 +26300,14 @@ async def admin_override_store_submission(
 def _claim_review_slot(submission_id: str) -> str:
     try:
         token = review_marker.mark_scheduled(submission_id)
-    except CoordinationUnavailable:
+    except CoordinationUnavailable as exc:
         raise HTTPException(
             status_code=503,
             detail={
                 "code": "review_state_unavailable",
                 "hint": "Cannot tell whether a review is already running for this submission. Try again shortly.",
             },
-        )
+        ) from exc
     if token is None:
         raise HTTPException(
             status_code=409,

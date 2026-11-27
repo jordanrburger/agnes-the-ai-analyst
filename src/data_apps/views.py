@@ -39,7 +39,7 @@ UI_TARGET_KINDS = ("navigate", "open", "fill", "click")
 UI_KEYS = frozenset({"targets"})
 UI_TARGET_KEYS = frozenset({"name", "description", "kind", "parameters", "destructive", "tab"})
 MAX_IDENTITY_HEADERS = 10
-ACTION_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+ACTION_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 IDENTITY_FIELDS = ("email", "name", "id", "agent", "acting_as")
 
 _NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}")
@@ -599,6 +599,8 @@ def _parse_action(raw: Any) -> ActionDeclaration:
     read_only = raw.get("read_only", False)
     if not isinstance(read_only, bool):
         raise _invalid("action_invalid", action=name, field="read_only")
+    if method.upper() == "GET" and not read_only:
+        raise _invalid("action_get_requires_read_only", action=name)
     return ActionDeclaration(
         name=name,
         description=description,

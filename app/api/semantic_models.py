@@ -830,7 +830,7 @@ def grant_semantic_drafter_access(body: DrafterAccessRequest, user: dict = Depen
     try:
         result = grant_drafter_access(table_ids, assigned_by=user.get("email"))
     except DrafterGroupNotExclusive as exc:
-        raise HTTPException(status_code=409, detail={"code": "drafter_group_not_exclusive", "message": str(exc)})
+        raise HTTPException(status_code=409, detail={"code": "drafter_group_not_exclusive", "message": str(exc)}) from exc
     log_safe(
         user_id=user.get("id"),
         action="semantic_drafter.access_grant",
@@ -1841,7 +1841,7 @@ async def get_semantic_model_overview(
     try:
         return build_semantic_model_overview(slug, tab=tab, q=q, model_id=model_id, user=user, conn=conn)
     except SemanticModelNotFound as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=404, detail=str(e)) from e
 
 
 @router.get("/api/semantic-layer/overview", response_model=SemanticLayerList)

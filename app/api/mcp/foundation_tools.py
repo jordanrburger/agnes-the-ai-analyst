@@ -3007,7 +3007,7 @@ def feature_hidden_tool_names() -> frozenset[str]:
             "data_app_signals_refresh",
             "data_app_ui_command",
             "data_app_action_read",
-            "data_app_ui_step",
+                    "data_app_ui_step",
             "data_app_agent_info",
             "data_app_agent_access_set",
             "data_app_agent_access_sync",
@@ -16128,7 +16128,11 @@ def register_foundation_tools(
 
         Returns ``{app, action, acting_as: {kind, label}, status_code, ok, body, truncated,
         untrusted_data, notice}``. ``ok`` is false when the app answered with an error status,
-        and ``body`` then says why. Mirrors ``POST /api/data-apps/{slug}/actions/{action}/call``
+        and ``body`` then says why. A sleeping app is started by the call; while it is not up the call
+        answers ``app_waking`` (it was asleep) or ``app_starting`` (it was already starting) with
+        ``retry_after_seconds`` 30: tell the person, then call the same action again after about 30
+        seconds, and keep doing so while it answers those; ``app_not_running`` means the owner has to
+        start it, do not retry. Mirrors ``POST /api/data-apps/{slug}/actions/{action}/call``
         and ``agnes app actions call``.
         """
         async with _self_call_client() as c:
@@ -16192,7 +16196,7 @@ def register_foundation_tools(
             action: A ``read_only`` action name from ``data_app_agent_info``.
             parameters: The action's parameters as an object. Omit when it declares none.
 
-        Returns the same object as ``data_app_action_call``. Mirrors
+        Returns the same object as ``data_app_action_call``; a sleeping or starting app answers ``app_waking`` / ``app_starting`` and you retry after 30 seconds as described there. Mirrors
         ``POST /api/data-apps/{slug}/actions/{action}/call`` with ``require_read_only`` and
         ``agnes app actions call --read-only``.
         """

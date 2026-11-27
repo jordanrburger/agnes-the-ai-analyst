@@ -427,6 +427,42 @@ def test_the_conversation_before_routing_goes_with_the_filing_and_is_not_sent_ag
     assert [p["comment"]["id"] for p in sent[1:]] == [reply_id]
 
 
+def test_a_followup_on_a_filed_report_reaches_the_tracker_at_once_and_in_order(env, monkeypatch):
+    import app.services.support_sender as sender
+
+    env["picks"].responder_id = "support"
+    fake = env["fake"]
+    thread = fake.file(ANA, "Login loops")
+    issue_id = thread.report_id
+    run_triage(issue_id)
+    sent: list[str] = []
+
+    def _post(payload, *, op):
+        sent.append(payload["comment"]["id"])
+        return {"external_comment_id": f"C-{payload['comment']['id']}"}
+
+    monkeypatch.setattr(sender, "_post", _post)
+    assert (
+        _answer(fake, report_id=issue_id, message_id="A1", body="Clear cookies.", verdict="solved").status_code == 200
+    )
+    held = _followup(fake, report_id=issue_id, message_id="F1", body="Then sign in again.")
+    assert held.status_code == 201, held.text
+    assert sent == [] and env["filed"] == []
+
+    staff = env["client"].post(f"/api/issues/{issue_id}/comments", json={"body": "On it."}, headers=env["admin"])
+    assert staff.status_code == 201, staff.text
+    run_route(issue_id)
+    assert env["filed"] == [issue_id]
+    for pending in repo().list_pending_comments():
+        sender.deliver_comment(pending)
+    sent.clear()
+
+    followup = _followup(fake, report_id=issue_id, message_id="F2", body="Also clear the cache.")
+    assert followup.status_code == 201, followup.text
+    reply = fake.send(thread, ANA, "still looping")
+    assert sent == [followup.json()["comment_id"], reply["comment_id"]]
+
+
 def test_answers_are_refused_late_and_from_another_connector(env):
     client, admin, fake = env["client"], env["admin"], env["fake"]
     created = client.post("/api/admin/issue-connectors", json={"name": "Help desk"}, headers=admin)

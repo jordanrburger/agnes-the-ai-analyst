@@ -122,7 +122,7 @@ def parse_data_description(project_root: Path) -> Tuple[List[Dict], Dict[str, st
                 if 'tables' in config_data:
                     table_configs.extend(config_data['tables'])
             except yaml.YAMLError as e:
-                raise ValueError(f"Failed to parse YAML in {md_file.name}: {e}")
+                raise ValueError(f"Failed to parse YAML in {md_file.name}: {e}") from e
 
     if not table_configs:
         raise ValueError("No tables found in YAML configuration")
