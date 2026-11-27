@@ -851,25 +851,13 @@ async def test_copilot_mcp_gate_normalizes_and_refuses_unknown(tmp_path):
     unknown = await bridge.pre_tool({"toolName": "remote-catalog", "toolArgs": {}}, {})
     assert unknown["permissionDecision"] == "deny"
     assert frames[-1] == {"type": "tool_denied", "turn_id": "t", "tool": "remote-catalog", "reason": "unknown_tool"}
-    bridge.lazy_tools = SimpleNamespace(registered={"catalog": {}})
-    bridge.mcp_servers = frozenset({"browser"})
-    bridge.native_session_id = "native"
-    for tool_name in ("agnes-marketplace-search", "agnes-foundation-marketplace_lookup"):
-        lazy_unknown = await bridge.pre_tool({"toolName": tool_name, "toolArgs": {}, "sessionId": "native"}, {})
-        assert "agnes_tools_search" in lazy_unknown["permissionDecisionReason"]
-        assert frames[-1]["reason"] == "unknown_tool"
+    assert "Use a tool from the list" in unknown["permissionDecisionReason"]
     project = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 4)
     project.mcp_servers = frozenset({"agnes-foundation-team"})
-    project.lazy_tools = SimpleNamespace(registered={})
     project.native_session_id = "native"
     project.begin("p", "claude-opus-5-5", "high")
     await project.pre_tool({"toolName": "agnes-foundation-team-lookup", "toolArgs": {}, "sessionId": "native"}, {})
     assert frames.pop()["reason"] == "unpaired"
-    child_unknown = await bridge.pre_tool(
-        {"toolName": "agnes-marketplace-search", "toolArgs": {}, "agentId": "sub", "parentAgentId": "native"}, {}
-    )
-    assert "agnes_tools_search" not in child_unknown["permissionDecisionReason"]
-    bridge.lazy_tools = None
     bridge.native_session_id = None
     bridge.mcp_servers = frozenset({"agnes", "agnes-foundation", "browser"})
     known = bridge.known_servers()
