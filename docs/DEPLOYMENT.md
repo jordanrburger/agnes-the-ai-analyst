@@ -1193,7 +1193,8 @@ page. An admin can fill them in with `POST /api/jobs` and
 deletes, re-chunks or re-embeds anything, so search works unchanged while it
 runs. It runs in one-minute slices on the extraction lane until it has visited
 every file, and a file whose stored text no longer matches its chunks keeps no
-page. It is not scheduled. On an instance with scan OCR switched on, stored
+page. It is not scheduled. If the worker restarts before the job finishes, start it
+again: files that already have pages are not touched twice. On an instance with scan OCR switched on, stored
 PDF conversions are skipped, because an older transcript cannot be told apart
 from a text PDF.
 

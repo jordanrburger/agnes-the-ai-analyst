@@ -34,8 +34,6 @@ TIME_BUDGET_SECONDS = 60.0
 CONTINUATION_PRIORITY = -1
 
 _STORED_MARKDOWN_EXTS = {"md", "markdown"}
-# Re-reading is extraction work; a file this large is skipped rather than
-# holding a worker slot well past the slice's time budget.
 MAX_FILE_BYTES = 50 * 1024 * 1024
 _OCR_MARKER = "<!-- scan_ocr:"
 _OUTCOMES = ("paged", "no_pages", "changed", "unreadable")
@@ -77,8 +75,6 @@ def page_one_file(file_id: str) -> tuple[str, int]:
     if kind is None:
         return "no_pages", 0
     if ext not in _STORED_MARKDOWN_EXTS and docling_capability():
-        # An upload on a Docling image was read by Docling, which writes no
-        # page markers; re-reading it here could only come back page-less.
         return "no_pages", 0
     storage_path = row.get("storage_path")
     if not storage_path or not os.path.isfile(storage_path) or os.path.getsize(storage_path) > MAX_FILE_BYTES:
