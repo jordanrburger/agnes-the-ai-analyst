@@ -256,11 +256,14 @@ file link, a preview or viewer grant, an OAuth access and refresh pair, a CLI
 session) stores its parent, and its redemption path refuses it once the parent
 is revoked or deleted; whether the parent's natural expiry also ends it is
 decided per credential kind and written down (a telemetry token outlives its
-PAT's expiry). A general bearer token, and a data-app preview token through its
-opt-in scope, is decided in `resolve_token_to_user` (`app/auth/pat_resolver.py`);
-a file link in `app/auth/agent_file_link.py`, a preview grant in
-`app/render/grants.py`, an OAuth refresh token in `app/auth/mcp_oauth.py`, each
-keeping its own audience, expiry and, where it has one, one-time-use check. Either way the decision lives in one function, never in one transport,
+PAT's expiry). The parent check is one shared decision per kind: for a general
+bearer token, and a data-app preview token through its opt-in scope,
+`resolve_token_to_user` (`app/auth/pat_resolver.py`); for a file link, a preview
+grant or an OAuth refresh token, the module that verifies it
+(`app/auth/agent_file_link.py`, `app/render/grants.py`, `app/auth/mcp_oauth.py`).
+That decision only says the parent is live: the consumer still checks the
+credential's audience and the resource it is bound to (a preview's app slug, a
+file link's session owner), its expiry and, where it has one, one-time use. Either way the decision lives in one function, never in one transport,
 so REST, MCP and the CLI agree; a refresh that races a revocation or sign-out
 ends revoked. Credentials issued by different actors never share a
 storage slot, and a client's logout attempts to revoke every credential that
@@ -314,6 +317,6 @@ named `password`; a caller-supplied path opened without containment; a new
 `ATTACH … TOKEN` without `is_attach_host_allowed`; a state-changing GET route;
 `_resolve_env_refs` applied to admin-written config; an
 `os.environ.get(<a name read from config>)` with no `is_*_env_allowed` check;
-`detail=str(e` in an error body; a browser route that sets a session cookie
-without `web_csrf_ok`; a new derived-credential mint with no
+`detail=str(e` in an error body; a main-origin session created without
+`web_csrf_ok` outside the section 10 exceptions; a new derived-credential mint with no
 parent.

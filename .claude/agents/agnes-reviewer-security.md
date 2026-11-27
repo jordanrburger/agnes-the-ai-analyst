@@ -31,17 +31,20 @@ Otherwise return `OUT_OF_SCOPE` and stop.
    secrets on argv or in URLs, credential egress, client IP, CSRF, CLI output,
    cookies.
 2. A new or changed derived-credential issuer, redemption, revocation or
-   logout: the credential stores its parent and its kind's one redemption
-   function (security.md section 14 names them) refuses it once the parent is
-   revoked, on REST, MCP and CLI alike.
+   logout: the credential stores its parent, the one shared parent check for
+   its kind refuses it once the parent is revoked, on REST, MCP and CLI alike,
+   and the consumer still checks audience and resource binding (security.md
+   section 14).
 3. Error paths: no exception text in a response; refusals of an invisible
    resource answer as missing unless `docs/RBAC.md` names the exception
    (section 15).
 4. A changed account, credential or access policy: `git grep` the policy
-   function and its raw check across `app/` and `cli/`, and report every entry
+   function and its raw check across the repository (`git grep` over tracked
+   production code), and report every entry
    point (REST, web form, CLI, MCP, bulk and single route) that does not call
    it; an admin bypass on a read path must use `is_unrestricted_admin` /
-   `admin_reach` (`app/auth/access.py`, `app/auth/elevation.py`).
+   `admin_reach` with the user dict, never the id (`app/auth/access.py`,
+   `app/auth/elevation.py`).
 5. A main-origin browser request (form or JSON) that creates a session (sign-in, reset,
    setup, email-link confirmation) passes `web_csrf_ok`, signed-out included, and an
    email-link GET never signs in; OAuth and SSO callbacks rely on their `state`
@@ -49,7 +52,8 @@ Otherwise return `OUT_OF_SCOPE` and stop.
 
 ## Output
 
-One Markdown section per finding: `## <CLASS>`, the `file:line`, the
+One Markdown section per finding: `## <CLASS>`, a severity (`BLOCKING` for a
+violation of `REVIEW.md` section 4 or 11, otherwise `ADVISORY`), the `file:line`, the
 security.md section, the concrete input that reaches the sink, and the
 sibling sites. End with `OVERALL: N findings`. Do not report code the diff
 does not touch unless the change makes it inconsistent.

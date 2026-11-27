@@ -44,7 +44,9 @@ def detail(plugin_id: str,
 
 ## Request and response models
 
-- An application-owned JSON request body is a pydantic model with `extra='forbid'`; every
+- A closed application-owned JSON request body is a pydantic model with
+  `extra='forbid'` (a documented extension field with its own refusal, such as
+  `ShareStopRequest`, stays `extra='allow'`); every
   free-text field has `max_length` and refuses the control and bidi characters
   its content does not need (multiline text and SQL keep line breaks and tabs);
   a shared password has a minimum length; an admin-writable config value has a
