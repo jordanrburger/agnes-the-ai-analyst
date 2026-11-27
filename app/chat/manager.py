@@ -12197,17 +12197,21 @@ class ChatManager:
     async def _brain_page_note(self, live: LiveSession, text: str, messages: list[Any] | None) -> str:
         if live.brain_page_told or getattr(live, "channel_seat", False) or not brain_page_note.first_turn(messages):
             return ""
+        stopped = threading.Event()
+
+        def noted() -> brain_page_note.PageNote | None:
+            note = brain_page_note.page_note(live.chat_id, live.user_email, text)
+            if note is None or stopped.is_set():
+                return None
+            brain_page_note.record_page_note(live.chat_id, note)
+            return note
+
         try:
-            note = await asyncio.wait_for(
-                asyncio.to_thread(brain_page_note.page_note, live.chat_id, live.user_email, text),
-                brain_page_note.NOTE_TIMEOUT_S,
-            )
-            if note is None:
-                return ""
-            task = asyncio.create_task(asyncio.to_thread(brain_page_note.record_page_note, live.chat_id, note))
-            self._background_tasks.add(task)
-            task.add_done_callback(self._background_tasks.discard)
-            return note.text
+            note = await asyncio.wait_for(asyncio.to_thread(noted), brain_page_note.NOTE_TIMEOUT_S)
+            return note.text if note is not None else ""
+        except TimeoutError:
+            stopped.set()
+            return ""
         except Exception:
             logger.warning("brain page note failed for session %s", live.chat_id, exc_info=True)
             return ""

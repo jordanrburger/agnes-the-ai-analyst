@@ -80,7 +80,13 @@ def _page_from(
     in_short = [s for s in ordered if s.get("section") == IN_SHORT_SECTION]
     body = tuple((int(s.get("section") or 0), _plain(s.get("text"))) for s in ordered if s not in in_short)
     short_items = tuple(dict.fromkeys(str(i) for s in in_short for i in s.get("item_ids") or []))
-    items = {str(k): int(v or 0) for k, v in (record.get("items") or {}).items() if str(k) not in dismissed}
+    cited = {str(i) for s in sentences.values() if isinstance(s, dict) for i in s.get("item_ids") or []}
+    kept = {str(i) for s in ordered for i in s.get("item_ids") or []}
+    items = {
+        str(k): int(v or 0)
+        for k, v in (record.get("items") or {}).items()
+        if str(k) not in dismissed and (str(k) in kept or str(k) not in cited)
+    }
     return Page(
         artifact_id=str(artifact["id"]),
         title=_plain(artifact.get("title")) or _plain(topic.get("title")) or "Untitled page",
@@ -193,6 +199,13 @@ def build_index(pages: Sequence[Page], budget_tokens: int | None) -> PageIndex |
     unlisted = len(pages) - len(listed)
     tail = f"\n{INDEX_SHORT_NOTE.format(n=unlisted)}\n" if unlisted else ""
     text = head + "".join(lines) + tail
+    while unlisted and budget_tokens is not None and lines and tokens_for(text) > budget_tokens:
+        lines.pop()
+        dropped = listed.pop()
+        summarised = [p for p in summarised if p is not dropped]
+        unlisted += 1
+        tail = f"\n{INDEX_SHORT_NOTE.format(n=unlisted)}\n"
+        text = head + "".join(lines) + tail
     covered: dict[str, int] = {}
     for page in pages:
         for item_id, revision in page.items.items():
