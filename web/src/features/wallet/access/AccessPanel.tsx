@@ -16,10 +16,12 @@ import { ACCESS_COLUMNS } from './columns'
 import { accessName, mergeAccessPages } from './model'
 import { ConfirmAccessAction, type SharingAction } from './ConfirmAccessAction'
 import { RevokeAccess } from './RevokeAccess'
+import { useUrlSearchTerm } from '../../../patterns/listState'
 
 export interface AccessPanelProps {
   client: AccessApi
   canControl: boolean
+  q?: string
 }
 
 type Action = 'revoke' | SharingAction
@@ -59,15 +61,16 @@ function rowActions(a: FinanceAccess, start: (action: Action) => void): RowActio
   ]
 }
 
-export function AccessPanel({ client, canControl }: AccessPanelProps) {
+export function AccessPanel({ client, canControl, q }: AccessPanelProps) {
   const queryClient = useQueryClient()
   const invalidateWallet = useInvalidateWallet()
   const [pending, setPending] = useState<Pending | null>(null)
   const [outcome, setOutcome] = useState<AccessOutcome | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
+  const { term, setTerm } = useUrlSearchTerm()
   const accesses = useInfiniteQuery({
-    queryKey: accessKeys.all,
-    queryFn: ({ pageParam }) => client.accesses(pageParam),
+    queryKey: accessKeys.list(q),
+    queryFn: ({ pageParam }) => client.accesses(pageParam, q),
     initialPageParam: 0,
     getNextPageParam: (last) => last.next_offset ?? undefined,
   })
@@ -83,7 +86,7 @@ export function AccessPanel({ client, canControl }: AccessPanelProps) {
         invalidateWallet(),
       ])
       if (after) return after
-      const data = queryClient.getQueryData<InfiniteData<FinanceAccessList>>(accessKeys.all)
+      const data = queryClient.getQueryData<InfiniteData<FinanceAccessList>>(accessKeys.list(q))
       const latest = data ? mergeAccessPages(data.pages) : []
       return (
         latest.find((row) => row.access_id === access.access_id) ?? {
@@ -92,7 +95,7 @@ export function AccessPanel({ client, canControl }: AccessPanelProps) {
         }
       )
     },
-    [queryClient, invalidateWallet],
+    [queryClient, invalidateWallet, q],
   )
 
   const finish = useCallback(
@@ -126,6 +129,13 @@ export function AccessPanel({ client, canControl }: AccessPanelProps) {
       )}
       <IndexSection
         title="Purchased access"
+        search={{
+          label: 'Search purchased access',
+          placeholder: 'Service, agent or person…',
+          value: term,
+          onChange: setTerm,
+          server: true,
+        }}
         query={{
           data: rows,
           isPending: accesses.isPending,

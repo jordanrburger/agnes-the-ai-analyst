@@ -820,12 +820,17 @@ def access_buy(
 @access_app.command("list")
 def access_list(
     adapter: str | None = typer.Option(None, "--adapter", help="Only this Access Adapter"),
+    search: str | None = typer.Option(
+        None, "--search", help="Only accesses whose service holds every word"
+    ),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="Most accesses shown, newest first"),
     offset: int = typer.Option(0, "--offset", min=0, help="Accesses to skip (the next page)"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Purchased Accesses you manage or that are shared with you, newest first (server-side; no credentials)."""
     params: dict = {"adapter": adapter} if adapter else {}
+    if search:
+        params["q"] = search
     params.update({"limit": limit, "offset": offset})
     resp = api_get(f"{_API}/access", params=params)
     if resp.status_code != 200:
