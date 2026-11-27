@@ -62,7 +62,6 @@ export function SignalPane({
   const denied = !!native && deniedHref === native.href
   const [current, setCurrent] = useState<{ from: string; at: string } | null>(null)
   const fullHref = native && current?.from === native.href ? current.at : href
-  const pad = fullScreen ? '16px' : '20px 24px'
   return (
     <section
       id={PANE_ID}
@@ -74,23 +73,17 @@ export function SignalPane({
       style={PANE_STYLE}
     >
       <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          height: fullScreen ? 52 : 48,
-          flex: '0 0 auto',
-          padding: fullScreen ? '0 8px' : '0 16px',
-          borderBottom: '1px solid var(--ds-border)',
-          boxSizing: 'border-box',
-        }}
+        className={`tw:box-border tw:flex tw:shrink-0 tw:items-center tw:gap-2 tw:border-b tw:border-solid tw:border-border ${
+          fullScreen ? 'tw:h-13 tw:px-2' : 'tw:h-12 tw:px-4'
+        }`}
       >
         {fullScreen && (
           <Button
             variant="invisible"
             size="icon-sm"
             aria-label="Back"
-            style={{ width: 44, height: 44, ...ICON_STYLE }}
+            className="tw:size-11"
+            style={ICON_STYLE}
             onClick={onClose}
           >
             <ChevronLeftIcon aria-hidden size={20} />
@@ -158,7 +151,7 @@ export function SignalPane({
             message="This admin check is clear now, or it is no longer in your Inbox."
           />
         ) : native ? (
-          <div style={{ padding: pad }}>
+          <div className={fullScreen ? 'tw:p-4' : 'tw:px-6 tw:py-5'}>
             <div className="tw:mb-4 tw:flex tw:flex-col tw:items-start tw:gap-3">
               <p className="tw:m-0 tw:text-sm tw:text-muted-foreground" data-signal-why>
                 {signalWhy(day)}
