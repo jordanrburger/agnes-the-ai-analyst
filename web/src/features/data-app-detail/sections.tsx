@@ -1236,6 +1236,8 @@ interface AsideContext {
   isOwner: boolean
   instanceName: string
   openShare?: () => void
+  onIdentity?: () => void
+  onAccess?: () => void
 }
 
 function Block({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
@@ -1274,8 +1276,13 @@ function checkOf(app: DataAppDetail): { tone: 'warn' | 'neutral'; text: string }
     return { tone: 'warn', text: app.state_detail || 'The last deploy failed.' }
   if (app.state === 'sleeping')
     return { tone: 'neutral', text: 'OK — asleep; it wakes on the next visit.' }
+  if (app.state === 'deploying' && app.state_detail === 'waking')
+    return { tone: 'neutral', text: 'Starting now.' }
   if (app.state === 'deploying') return { tone: 'neutral', text: 'Deploying now.' }
-  return { tone: 'neutral', text: 'Not running yet — deploy it to open it.' }
+  if (app.state === 'stopped')
+    return { tone: 'warn', text: 'Stopped. Nobody can open it until it is started again.' }
+  if (app.state === 'failed') return { tone: 'warn', text: 'The last deploy failed.' }
+  return { tone: 'neutral', text: 'Not published yet. Deploy it to open it.' }
 }
 
 const ROLE_LABELS = {
@@ -1349,9 +1356,15 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
           )}
           {ctx.canManage && app.my_role !== 'collaborator' && (
             <span>
-              <Link to="/apps/detail/$slug" params={{ slug: app.slug }} hash="identity">
-                Change who the data is read as
-              </Link>
+              {ctx.onIdentity ? (
+                <ButtonInline type="button" onClick={ctx.onIdentity}>
+                  Change who the data is read as
+                </ButtonInline>
+              ) : (
+                <Link to="/apps/detail/$slug" params={{ slug: app.slug }} hash="identity">
+                  Change who the data is read as
+                </Link>
+              )}
             </span>
           )}
         </Block>
@@ -1380,9 +1393,15 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
       {ctx.canManage && app.visibility === 'private' && (
         <span style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
           Not shared with any group yet — see{' '}
-          <Link to="/apps/detail/$slug" params={{ slug: app.slug }} hash="access">
-            People &amp; access
-          </Link>
+          {ctx.onAccess ? (
+            <ButtonInline type="button" onClick={ctx.onAccess}>
+              People &amp; access
+            </ButtonInline>
+          ) : (
+            <Link to="/apps/detail/$slug" params={{ slug: app.slug }} hash="access">
+              People &amp; access
+            </Link>
+          )}
           .
         </span>
       )}

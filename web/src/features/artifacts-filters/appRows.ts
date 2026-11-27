@@ -41,6 +41,18 @@ export function needsStandaloneOpen(
   return canOpenApp(app) && !isIsolatedOrigin(app.url) && app.my_role !== 'owner'
 }
 
+export function appSettingsInAgnesHref(
+  app: Pick<DataAppRow, 'slug' | 'kind' | 'reachable' | 'url' | 'my_role'> & {
+    is_draft?: boolean | null
+    trashed_at?: string | null
+  },
+  inAgnes: boolean,
+  hash?: string,
+): string | null {
+  const open = app.trashed_at ? null : appOpenHref(app, inAgnes)
+  return open && (!hash || hash === 'labels') ? `${open}?settings=about` : null
+}
+
 export function appOpenHref(
   app: Pick<DataAppRow, 'slug' | 'kind' | 'reachable' | 'url' | 'my_role'> & {
     is_draft?: boolean | null

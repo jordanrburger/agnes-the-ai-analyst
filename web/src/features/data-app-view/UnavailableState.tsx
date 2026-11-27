@@ -11,6 +11,8 @@ export interface UnavailableStateProps {
   ownerName: string
   ownerEmail: string | null | undefined
   settingsHref: string
+  logsHref: string
+  pageHref: string
   starting: boolean
   onStart: () => void
   retrying?: boolean
@@ -24,6 +26,8 @@ export function UnavailableState({
   ownerName,
   ownerEmail,
   settingsHref,
+  logsHref,
+  pageHref,
   starting,
   onStart,
   retrying = false,
@@ -76,12 +80,16 @@ export function UnavailableState({
       </Button>
     ) : view.action === 'settings' || view.action === 'logs' || view.action === 'draft' ? (
       <Button asChild variant="secondary">
-        <AppLink href={view.action === 'logs' ? `${settingsHref}#logs` : settingsHref}>
+        <AppLink
+          href={
+            view.action === 'logs' ? logsHref : view.action === 'draft' ? pageHref : settingsHref
+          }
+        >
           {view.action === 'logs'
             ? 'Open logs'
             : view.action === 'draft'
               ? 'Open draft'
-              : 'App settings'}
+              : 'Settings'}
         </AppLink>
       </Button>
     ) : undefined

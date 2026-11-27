@@ -13,6 +13,17 @@ import { agentViewsSwitchedOff, dataAppDetailApi } from '../../features/data-app
 import { AGENT_ACCESS_QUERY_KEY, DETAIL_QUERY_KEY } from '../../features/data-app-detail/keys'
 import { startLastWorking } from '../../features/data-app-detail/lastWorking'
 import { appState, linkedBadge } from '../../features/data-app-detail/present'
+import {
+  AppSettingsSheet,
+  isAppSheetSection,
+  type AppSheetSection,
+} from '../../features/data-app-detail/AppSettingsSheet'
+import { useDataAppHeaderActions } from '../../features/data-app-detail/headerActions'
+import {
+  AppOperations,
+  isAppOpsTab,
+  type AppOpsTab,
+} from '../../features/data-app-detail/AppOperations'
 import { AppCanvas, LoadFailed } from '../../features/data-app-view/AppCanvas'
 import { AccessChip } from '../../features/data-app-view/AccessChip'
 import { accessChip } from '../../features/data-app-view/accessSummary'
@@ -54,12 +65,16 @@ import { LeaveGuard } from '../../patterns/leaveGuard'
 interface ViewSearch {
   tab?: string
   chat?: string
+  settings?: AppSheetSection
+  ops?: AppOpsTab
 }
 
 export const Route = createFileRoute('/apps/view/$slug')({
   validateSearch: (raw: Record<string, unknown>): ViewSearch => ({
     ...(typeof raw.tab === 'string' && raw.tab ? { tab: raw.tab.slice(0, 128) } : {}),
     ...(typeof raw.chat === 'string' && raw.chat ? { chat: raw.chat.slice(0, 128) } : {}),
+    ...(isAppSheetSection(raw.settings) ? { settings: raw.settings } : {}),
+    ...(isAppOpsTab(raw.ops) ? { ops: raw.ops } : {}),
   }),
   remountDeps: ({ params }) => params.slug,
   component: DataAppViewRoute,
@@ -131,7 +146,14 @@ function DataAppViewRoute() {
     if (app) document.title = `${app.name} — ${bootstrap.instance.name}`
   }, [app, bootstrap.instance.name])
 
-  const detailHref = `/apps/detail/${encodeURIComponent(slug)}`
+  const sheetHref = (section: AppSheetSection) => {
+    const params = new URLSearchParams()
+    if (search.tab) params.set('tab', search.tab)
+    if (search.chat) params.set('chat', search.chat)
+    params.set('settings', section)
+    return `/apps/view/${encodeURIComponent(slug)}?${params.toString()}`
+  }
+  const pageHref = `/apps/detail/${encodeURIComponent(slug)}`
   const notFound = <StateView size="page" state="not_found" message="This app no longer exists." />
 
   const declared = tabsOf(access.data?.tabs, app?.name ?? 'App')
@@ -144,6 +166,27 @@ function DataAppViewRoute() {
     if (startTabId)
       void navigate({ search: (prev) => ({ ...prev, tab: startTabId }), replace: true })
   }, [startTabId, navigate])
+  const appParams = new URLSearchParams()
+  if (search.tab) appParams.set('tab', search.tab)
+  if (search.chat) appParams.set('chat', search.chat)
+  const appQuery = appParams.toString()
+  const appHref = `/apps/view/${encodeURIComponent(slug)}${appQuery ? `?${appQuery}` : ''}`
+  const setOps = (tab: AppOpsTab) =>
+    void navigate({
+      search: (prev) => {
+        const { settings: _closed, ...rest } = prev
+        return { ...rest, ops: tab }
+      },
+      replace: search.ops !== undefined,
+    })
+  const setSheet = (section: AppSheetSection | null) =>
+    void navigate({
+      search: (prev) => {
+        const { settings: _closed, ...rest } = prev
+        return section ? { ...rest, settings: section } : rest
+      },
+      replace: search.settings !== undefined,
+    })
   const pinItems = usePinMenu({
     enabled: pinsOn && running,
     slug,
@@ -368,6 +411,16 @@ function DataAppViewRoute() {
   })
   const canManage = app?.can_edit ?? (app?.my_role === 'owner' || app?.my_role === 'admin')
   const ownsAccess = app?.my_role === 'owner' || app?.my_role === 'admin'
+  const headerActions = useDataAppHeaderActions(
+    api,
+    slug,
+    app,
+    canManage,
+    bootstrap.user.can_chat !== false && app?.can_author !== false,
+    bootstrap.switches?.data_app_trash === true,
+    bootstrap.artifacts?.viewer === true,
+    on,
+  )
   const start = useMutation({
     mutationFn: () => startLastWorking(client, slug, app?.deployed_sha),
     meta: { success: { inPlace: true } },
@@ -377,7 +430,7 @@ function DataAppViewRoute() {
   const availability = askAvailability({
     accessStatus: access.data?.status,
     accessFailed: access.isError,
-    settingsHref: detailHref,
+    settingsHref: sheetHref('agents'),
     brand,
     canManage,
   })
@@ -392,6 +445,7 @@ function DataAppViewRoute() {
       }}
       bar={(entity) => {
         const state = appState(entity)
+        const settingsHref = entity.trashed_at ? pageHref : sheetHref('about')
         return {
           back: { href: '/apps', label: 'All apps' },
           lead: <KindTile kind="app" size={20} />,
@@ -428,11 +482,11 @@ function DataAppViewRoute() {
                 })}
                 href={
                   ownsAccess
-                    ? `${detailHref}#${
+                    ? sheetHref(
                         entity.visibility !== 'private' && entity.data_identity === 'owner'
-                          ? 'identity'
-                          : 'access'
-                      }`
+                          ? 'data'
+                          : 'access',
+                      )
                     : null
                 }
               />
@@ -441,12 +495,34 @@ function DataAppViewRoute() {
             ...(canOpenApp(entity)
               ? [{ label: 'Open in a new tab', href: entity.url, external: true }]
               : []),
-            { label: 'App settings', href: detailHref },
+            { label: canManage ? 'Settings' : 'Details', href: settingsHref },
             ...pinItems,
+            ...(headerActions?.menu ?? []).filter(
+              (item) => !('label' in item) || item.label !== 'Open in a new tab',
+            ),
           ],
+          primaryAction:
+            canManage &&
+            entity.kind === 'hosted' &&
+            !entity.is_draft &&
+            (entity.trashed_at || entity.state === 'created')
+              ? headerActions?.primaryAction
+              : undefined,
         }
       }}
       canvas={(entity) => {
+        if (search.ops && canManage && entity.kind === 'hosted' && !entity.trashed_at) {
+          return (
+            <AppOperations
+              api={api}
+              app={entity}
+              tab={search.ops}
+              isAdmin={bootstrap.user.is_admin}
+              canChat={bootstrap.user.can_chat === true}
+              backHref={appHref}
+            />
+          )
+        }
         const owner = ownerLabel(entity.owner_name, entity.owner_email)
         const blocked = unavailableView({
           name: entity.name,
@@ -474,7 +550,9 @@ function DataAppViewRoute() {
               url={entity.url}
               ownerName={owner}
               ownerEmail={entity.owner_email}
-              settingsHref={detailHref}
+              settingsHref={entity.trashed_at ? pageHref : sheetHref('about')}
+              logsHref={`${appHref}${appQuery ? '&' : '?'}ops=logs`}
+              pageHref={pageHref}
               starting={start.isPending}
               onStart={() => start.mutate()}
               retrying={silent.checking}
@@ -586,6 +664,30 @@ function DataAppViewRoute() {
       loading="Loading app…"
       failed={<LoadFailed onRetry={() => void query.refetch()} />}
       notFound={notFound}
-    />
+    >
+      {app && search.settings && !app.trashed_at && (
+        <AppSettingsSheet
+          api={api}
+          app={app}
+          section={search.settings}
+          canManage={canManage}
+          isAdmin={bootstrap.user.is_admin}
+          isOwner={app.my_role === 'owner'}
+          canBindServiceAccount={
+            bootstrap.user.is_admin && bootstrap.switches?.data_app_service_identity === true
+          }
+          canChat={bootstrap.user.can_chat === true}
+          agentAccess={agentAccessOn}
+          instanceName={bootstrap.instance.name}
+          openShare={headerActions?.openShare}
+          onStart={() => start.mutate()}
+          starting={start.isPending}
+          onSection={setSheet}
+          onOps={setOps}
+          onClose={() => setSheet(null)}
+        />
+      )}
+      {headerActions?.dialog}
+    </ViewerPage>
   )
 }
