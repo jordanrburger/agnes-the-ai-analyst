@@ -330,7 +330,7 @@ export function signalNeedItem(signal: AdminSignal): DayItem {
     signal,
     title: keepAcronyms(signal.failed ? `${signal.title}: couldn’t check` : signal.title),
     context: signal.blurb,
-    action: { label: 'Fix', href: signal.href || '/admin' },
+    action: { label: 'Review', href: signal.href || '/admin' },
     source: AGNES_SOURCE,
   }
 }

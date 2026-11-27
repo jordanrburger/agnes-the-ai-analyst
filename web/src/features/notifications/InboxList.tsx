@@ -35,7 +35,7 @@ export interface InboxGroup {
 export interface InboxLeadGroup {
   key: string
   label: string
-  rows: { key: string; node: ReactNode; href: string }[]
+  rows: { key: string; node: ReactNode; href: string; open?: (replace?: boolean) => void }[]
 }
 
 export interface InboxListProps {
@@ -92,7 +92,7 @@ function RowTime({ at, now }: { at: string; now: Date }) {
   )
 }
 
-function useRowHref(search: InboxSearch, id: string): string {
+export function useRowHref(search: InboxSearch, id: string): string {
   const router = useRouter()
   return router.buildLocation({ to: '/inbox', search: { ...search, item: id } }).href
 }
@@ -283,33 +283,63 @@ export function InboxLeadRow({
   now,
   phone,
   action,
+  selected,
+  onOpen,
+  paneHref,
 }: {
   item: DayItem
   now: Date
   phone: boolean
   action?: ReactNode
+  selected?: boolean
+  onOpen?: () => void
+  paneHref?: string
 }) {
   const at = 'at' in item ? item.at : ''
+  const label = `${item.action.label}: ${item.title}`
+  const button = action ? (
+    action
+  ) : onOpen ? (
+    <Button
+      type="button"
+      variant="secondary"
+      size="small"
+      aria-label={label}
+      onClick={(event) => {
+        event.stopPropagation()
+        onOpen()
+      }}
+    >
+      {item.action.label}
+    </Button>
+  ) : (
+    <Button asChild variant="secondary" size="small">
+      <AppLink href={item.action.href} aria-label={label}>
+        {item.action.label}
+      </AppLink>
+    </Button>
+  )
+  const target = onOpen
+    ? {
+        href: paneHref ?? item.action.href,
+        selected,
+        onClick: (event: MouseEvent<HTMLAnchorElement>) => {
+          if (!plainClick(event)) return
+          event.preventDefault()
+          onOpen()
+        },
+      }
+    : { href: item.action.href }
   return (
     <ListRow
       size="large"
-      href={item.action.href}
+      {...target}
       mark={<LeadMark item={item} />}
       title={item.title}
       sub={item.context}
       clamp={phone ? 2 : 1}
       meta={at ? <RowTime at={at} now={now} /> : undefined}
-      action={
-        phone ? undefined : action ? (
-          action
-        ) : (
-          <Button asChild variant="secondary" size="small">
-            <AppLink href={item.action.href} aria-label={`${item.action.label}: ${item.title}`}>
-              {item.action.label}
-            </AppLink>
-          </Button>
-        )
-      }
+      action={phone ? undefined : button}
     />
   )
 }

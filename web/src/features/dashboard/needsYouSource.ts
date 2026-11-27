@@ -61,6 +61,7 @@ export function useNeedsYou(
     queryKey: SIGNALS_KEY,
     queryFn: home.signals,
     enabled: isAdmin,
+    ...timing,
   })
   const items = useMemo(
     () => notifications.data?.pages.flatMap((page) => page.items),
@@ -100,6 +101,7 @@ export function useNeedsYou(
     group,
     total: settled ? total : undefined,
     failed,
+    signalsFailed: isAdmin && (signals.isError || signals.failureCount > 0),
     retryAgents: () => {
       if (!agentsOn) return
       void agents.refetch()
