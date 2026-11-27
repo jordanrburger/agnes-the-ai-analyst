@@ -58,8 +58,10 @@ def detail(plugin_id: str,
   bulk, import and every other transport path that writes it call the same
   validator with the same limits. An upload's type is decided by its content,
   never by the client's declared type.
-- Resolve every referenced object (404) before any state check (409); a write and
-  its preview share one version check.
+- An operation that needs a live reference resolves it (404) before any state
+  check (409); a documented idempotent outcome (a replayed receipt, a delete of
+  an already-absent row) stays a success. A write and its preview share one
+  version check.
 - A write that returns the resource's ordinary representation uses the response
   model and mapper of its read route; an operation-specific envelope (a one-time
   secret on create or rotate) stays its own model.

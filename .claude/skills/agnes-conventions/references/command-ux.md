@@ -240,7 +240,9 @@ next correct step, not just echo the server error:
   tool-output cap after serialization
   (a typed error when the cap cannot hold one part);
   its description says how to continue and how the end is marked. Verify by
-  reading the longest real document to the end.
+  reading a multi-part document inside the read window to its end, and, where
+  a source can exceed the window, that its last part says it is incomplete and
+  offers no continuation.
 
 ## Web search surfaces
 

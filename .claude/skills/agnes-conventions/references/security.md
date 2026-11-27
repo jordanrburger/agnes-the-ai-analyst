@@ -256,11 +256,12 @@ file link, a preview or viewer grant, an OAuth access and refresh pair, a CLI
 session) stores its parent, and its redemption path refuses it once the parent
 is revoked or deleted; whether the parent's natural expiry also ends it is
 decided per credential kind and written down (a telemetry token outlives its
-PAT's expiry). The parent check is one shared decision per kind: for a general
-bearer token, and a data-app preview token through its opt-in scope,
-`resolve_token_to_user` (`app/auth/pat_resolver.py`); for a file link, a preview
-grant or an OAuth refresh token, the module that verifies it
-(`app/auth/agent_file_link.py`, `app/render/grants.py`, `app/auth/mcp_oauth.py`).
+PAT's expiry). The parent check is one shared decision per kind: for a PAT, and
+a data-app preview token through its opt-in scope, `resolve_token_to_user`
+(`app/auth/pat_resolver.py`); for an issued OAuth access or refresh token,
+`app/auth/mcp_oauth.py` (REST delegates to it through `issued_access_token`);
+for a file link or a preview grant, the module that verifies it
+(`app/auth/agent_file_link.py`, `app/render/grants.py`).
 That decision only says the parent is live: the consumer (or the shared
 verifier for it) keeps every other check that kind defines, such as an audience
 or bound resource (a preview's app slug, a file link's session owner), an expiry
@@ -271,8 +272,9 @@ storage slot, and a client's logout attempts to revoke every credential that
 session stores and reports any revocation it could not confirm.
 An issuance request with a constraint the issuer does not support is refused
 before anything is minted. A change that narrows what may be issued also decides
-what happens to credentials already issued (refused at resolution or migrated),
-and the PR says which. Check: review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodies-and-untrusted-sinks)).
+what happens to credentials already issued (refused at resolution, migrated, or
+kept under their previous contract for their remaining lifetime), and the PR
+says which and for how long. Check: review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodies-and-untrusted-sinks)).
 
 ## 15. Error and refusal bodies
 
