@@ -148,11 +148,11 @@ export function dataAppDetailApi(api: ApiClient) {
           body: payload,
         }),
       ),
-    deploy: (slug: string, isDraft: boolean): Promise<DataAppDeployResult> =>
+    deploy: (slug: string, isDraft: boolean, sha?: string | null): Promise<DataAppDeployResult> =>
       unwrap(
         api.POST('/api/data-apps/{slug}/deploy', {
           params: { path: { slug } },
-          body: isDraft ? { mode: 'dev' } : {},
+          body: isDraft ? { mode: 'dev' } : sha ? { sha } : {},
         }),
       ),
     start: (slug: string, sha: string): Promise<DataAppDeployResult> =>
@@ -209,10 +209,14 @@ export function dataAppDetailApi(api: ApiClient) {
           params: { path: { slug: parentSlug, draft_slug: draftSlug } },
         }),
       ),
-    readiness: (slug: string): Promise<DataAppReadiness> =>
+    readiness: (
+      slug: string,
+      opts: { serving?: boolean; signal?: AbortSignal } = {},
+    ): Promise<DataAppReadiness> =>
       unwrap(
         api.GET('/api/data-apps/{slug}/readiness', {
-          params: { path: { slug } },
+          params: { path: { slug }, query: opts.serving ? { serving: true } : undefined },
+          signal: opts.signal,
         }) as unknown as Promise<{ data?: DataAppReadiness; error?: unknown; response: Response }>,
       ),
     secrets: (slug: string): Promise<DataAppSecretsList> =>

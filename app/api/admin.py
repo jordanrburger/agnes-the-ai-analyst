@@ -10615,6 +10615,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "with no fallback. Read on every run, no restart."
             ),
         },
+        "brain_pages_model": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Model that writes Brain Pages and checks every sentence against the memory behind it. "
+                "Blank: the instance's standard (Sonnet) tier model. Read on every run, no restart."
+            ),
+        },
         "approval_policy": {
             "kind": "select",
             "options": ["review", "auto"],
@@ -13004,6 +13012,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Score each new message on the server and analyse a conversation at once when a person corrects "
                 "Agnes or teaches a fact, so the fact can reach others in minutes. OFF by default. Takes effect on "
                 "the next turn."
+            ),
+        },
+        "brain_autopilot": {
+            "kind": "bool",
+            "default": _flag_default("features", "brain_autopilot", False),
+            "hint": (
+                "Company memory runs on its own: capture keeps every correction, Agnes approves or rejects each "
+                "proposal with one model call (no checks, no domains), conflicts go to the people behind them as "
+                "decision cards, and conversations get company memory as Brain pages. OFF by default. Takes "
+                "effect on the next call."
             ),
         },
         "agent_instruction_proposals": {

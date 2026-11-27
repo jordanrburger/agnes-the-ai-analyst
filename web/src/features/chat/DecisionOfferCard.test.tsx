@@ -32,6 +32,7 @@ const offer: DecisionOffer = {
   reading: null,
   waits_for_review: false,
   binding: true,
+  settles_by_agreement: false,
 }
 
 const makeClient = (overrides: Partial<DecisionOfferClient> = {}): DecisionOfferClient => ({

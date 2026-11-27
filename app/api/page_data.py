@@ -202,6 +202,7 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
     from app.chat.agent_conversations import conversations_enabled
     from app.instance_config import chat_message_max_chars, get_agent_profiles_enabled
     from app.switches import switch_value
+    from src.company_decisions.offers import on as decision_offers_on
     from app.web.page_flags import (
         chat_pin_to_home_enabled,
         voice_enabled,
@@ -222,11 +223,7 @@ def chat_page_data(request: Request, user: dict = Depends(get_current_user)):
         "merge_follow_ups": bool(switch_value("chat_merge_follow_ups")),
         "quick_choices": bool(switch_value("quick_choices")),
         "question_offers": bool(switch_value("corporate_memory_v2") and switch_value("memory_question_offers")),
-        "decision_offers": bool(
-            switch_value("corporate_memory_v2")
-            and switch_value("company_decisions")
-            and switch_value("memory_decision_offers")
-        ),
+        "decision_offers": decision_offers_on(),
         "message_max_chars": chat_message_max_chars(),
     }
 

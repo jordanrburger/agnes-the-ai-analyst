@@ -16006,7 +16006,7 @@
                 "type": "null"
               }
             ],
-            "description": "Where it came from: person, agent, confluence or notion.",
+            "description": "Where it came from: person, agent, confluence, notion or brain.",
             "title": "Origin"
           },
           "original_created_at": {
@@ -18345,7 +18345,7 @@
                 "type": "null"
               }
             ],
-            "description": "Where it came from: person, agent, confluence or notion.",
+            "description": "Where it came from: person, agent, confluence, notion or brain.",
             "title": "Origin"
           },
           "original_created_at": {
@@ -22035,7 +22035,7 @@
                 "type": "null"
               }
             ],
-            "description": "Where it came from: person, agent, confluence or notion.",
+            "description": "Where it came from: person, agent, confluence, notion or brain.",
             "title": "Origin"
           },
           "original_created_at": {
@@ -23578,7 +23578,7 @@
                 "type": "null"
               }
             ],
-            "description": "Where it came from: person, agent, confluence or notion.",
+            "description": "Where it came from: person, agent, confluence, notion or brain.",
             "title": "Origin"
           },
           "original_created_at": {
@@ -28482,6 +28482,12 @@
             "title": "Is Admin",
             "type": "boolean"
           },
+          "is_brain": {
+            "default": false,
+            "description": "Agnes Brain publishes it (a Brain Space or Brain Page) and the brain_pages switch is on: a Brain Page carries Suggested changes for people who may decide them and a source note beside each sentence, and readers can suggest text.",
+            "title": "Is Brain",
+            "type": "boolean"
+          },
           "last_read": {
             "anyOf": [
               {
@@ -32673,6 +32679,340 @@
           "notes"
         ],
         "title": "BpmnReportOut",
+        "type": "object"
+      },
+      "BrainPageEntryOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "in_short": {
+            "items": {
+              "type": "string"
+            },
+            "title": "In Short",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "in_short"
+        ],
+        "title": "BrainPageEntryOut",
+        "type": "object"
+      },
+      "BrainPageOut": {
+        "properties": {
+          "id": {
+            "description": "The page's artifact id.",
+            "title": "Id",
+            "type": "string"
+          },
+          "in_short": {
+            "description": "The page's \"In short\" lines.",
+            "items": {
+              "type": "string"
+            },
+            "title": "In Short",
+            "type": "array"
+          },
+          "text": {
+            "description": "The whole page as Markdown.",
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the page opens in the reader; null when no reader host is set.",
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "in_short",
+          "text"
+        ],
+        "title": "BrainPageOut",
+        "type": "object"
+      },
+      "BrainPageReadOut": {
+        "properties": {
+          "page": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrainPageOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page asked for; null when nothing matched."
+          },
+          "pages": {
+            "description": "Every page the caller may read, when `ref` is empty or matched nothing.",
+            "items": {
+              "$ref": "#/components/schemas/BrainPageEntryOut"
+            },
+            "title": "Pages",
+            "type": "array"
+          }
+        },
+        "title": "BrainPageReadOut",
+        "type": "object"
+      },
+      "BrainPageSuggestionOut": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "check_state": {
+            "title": "Check State",
+            "type": "string"
+          },
+          "current_statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Statement"
+          },
+          "evaluation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryEvaluationSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The proposal's latest check evaluation, as Review shows it; null before any check ran."
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "needs_person": {
+            "anyOf": [
+              {
+                "enum": [
+                  "budget_too_small",
+                  "checks_never_ran",
+                  "revise_statement",
+                  "recheck_failed",
+                  "checks_out_of_tries",
+                  "group_unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why its checks wait for a person, as Review's `needs_person`; null otherwise.",
+            "title": "Needs Person"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "proposed_statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Statement"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "item_id",
+          "action",
+          "proposed_statement",
+          "current_statement",
+          "check_state"
+        ],
+        "title": "BrainPageSuggestionOut",
+        "type": "object"
+      },
+      "BrainPageSuggestionsOut": {
+        "properties": {
+          "suggestions": {
+            "items": {
+              "$ref": "#/components/schemas/BrainPageSuggestionOut"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "suggestions"
+        ],
+        "title": "BrainPageSuggestionsOut",
+        "type": "object"
+      },
+      "BrainSentenceOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "title": "BrainSentenceOut",
+        "type": "object"
+      },
+      "BrainSentencesOut": {
+        "properties": {
+          "sentences": {
+            "description": "The page's sentences in page order.",
+            "items": {
+              "$ref": "#/components/schemas/BrainSentenceOut"
+            },
+            "title": "Sentences",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sentences"
+        ],
+        "title": "BrainSentencesOut",
+        "type": "object"
+      },
+      "BrainSourceCardOut": {
+        "properties": {
+          "review_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The item in Review; only for an admin or a curator of one of the item's domains.",
+            "title": "Review Url"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/BrainSourceOut"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sources"
+        ],
+        "title": "BrainSourceCardOut",
+        "type": "object"
+      },
+      "BrainSourceOut": {
+        "properties": {
+          "conversation_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the caller may open the conversation; null when they may not.",
+            "title": "Conversation Url"
+          },
+          "their_words": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What they said; null unless the caller curates the item or is an admin.",
+            "title": "Their Words"
+          },
+          "when": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "When"
+          },
+          "who": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Who"
+          }
+        },
+        "required": [
+          "who",
+          "when"
+        ],
+        "title": "BrainSourceOut",
         "type": "object"
       },
       "BrainUseKindRow": {
@@ -60173,6 +60513,12 @@
             },
             "title": "Readings",
             "type": "array"
+          },
+          "settles_by_agreement": {
+            "default": false,
+            "description": "True under Brain autopilot when the caller's answer is a vote that settles the item once both sides pick the same reading.",
+            "title": "Settles By Agreement",
+            "type": "boolean"
           },
           "subject": {
             "title": "Subject",
@@ -99554,6 +99900,128 @@
           "action"
         ],
         "title": "MemoryActionRequest",
+        "type": "object"
+      },
+      "MemoryAutopilotResultOut": {
+        "properties": {
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "outcome": {
+            "enum": [
+              "approved",
+              "rejected",
+              "held",
+              "skipped",
+              "error"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "seconds": {
+            "title": "Seconds",
+            "type": "number"
+          },
+          "trimmed": {
+            "default": false,
+            "title": "Trimmed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "outcome",
+          "reason",
+          "item_id",
+          "seconds"
+        ],
+        "title": "MemoryAutopilotResultOut",
+        "type": "object"
+      },
+      "MemoryAutopilotRunIn": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": 20,
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "rejected": {
+            "default": false,
+            "title": "Rejected",
+            "type": "boolean"
+          }
+        },
+        "title": "MemoryAutopilotRunIn",
+        "type": "object"
+      },
+      "MemoryAutopilotRunOut": {
+        "properties": {
+          "approved": {
+            "title": "Approved",
+            "type": "integer"
+          },
+          "error": {
+            "title": "Error",
+            "type": "integer"
+          },
+          "held": {
+            "title": "Held",
+            "type": "integer"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "rejected": {
+            "title": "Rejected",
+            "type": "integer"
+          },
+          "remaining": {
+            "title": "Remaining",
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryAutopilotResultOut"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "open",
+          "remaining",
+          "approved",
+          "rejected",
+          "held",
+          "skipped",
+          "error",
+          "results"
+        ],
+        "title": "MemoryAutopilotRunOut",
         "type": "object"
       },
       "MemoryCheckAnswerOut": {
@@ -251952,6 +252420,309 @@
         ]
       }
     },
+    "/api/brain-pages/pages/{artifact_id}/sentences": {
+      "get": {
+        "operationId": "page_sentences_api_brain_pages_pages__artifact_id__sentences_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainSentencesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Page Sentences",
+        "tags": [
+          "brain-pages"
+        ]
+      }
+    },
+    "/api/brain-pages/pages/{artifact_id}/sentences/{sentence_id}": {
+      "get": {
+        "operationId": "source_card_api_brain_pages_pages__artifact_id__sentences__sentence_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sentence_id",
+            "required": true,
+            "schema": {
+              "title": "Sentence Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainSourceCardOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Source Card",
+        "tags": [
+          "brain-pages"
+        ]
+      }
+    },
+    "/api/brain-pages/pages/{artifact_id}/suggestions": {
+      "get": {
+        "operationId": "page_suggestions_api_brain_pages_pages__artifact_id__suggestions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainPageSuggestionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Page Suggestions",
+        "tags": [
+          "brain-pages"
+        ]
+      }
+    },
+    "/api/brain-pages/read": {
+      "get": {
+        "operationId": "read_page_api_brain_pages_read_get",
+        "parameters": [
+          {
+            "description": "A page id or title; empty lists every page you may read.",
+            "in": "query",
+            "name": "ref",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "A page id or title; empty lists every page you may read.",
+              "maxLength": 300,
+              "title": "Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrainPageReadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Page",
+        "tags": [
+          "brain-pages"
+        ]
+      }
+    },
     "/api/broker/agnes-api": {
       "post": {
         "description": "Replay a main-CLI request under the ticket's resolved identity.",
@@ -255163,6 +255934,25 @@
               "description": "Show only the newest of several conversations that asked the same single question, as the web sidebar does. Off by default, so every conversation is listed",
               "title": "Collapse",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "With profile=data-app-ask: answer only this conversation, when it is the caller's live conversation about that app, so a link resolves even when it is not among the newest",
+            "in": "query",
+            "name": "chat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With profile=data-app-ask: answer only this conversation, when it is the caller's live conversation about that app, so a link resolves even when it is not among the newest",
+              "title": "Chat"
             }
           },
           {
@@ -263752,6 +264542,16 @@
             "schema": {
               "title": "Slug",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "serving",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Serving",
+              "type": "boolean"
             }
           }
         ],
@@ -286931,6 +287731,72 @@
           }
         },
         "summary": "Admin Detection Runs",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/autopilot/runs": {
+      "post": {
+        "description": "Let Agnes judge open memory proposals now. Admins only; `404` while `brain_autopilot` is off.\n\nGoes through every open memory proposal, oldest first, and judges up to `limit` of them with one model call\neach: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,\na proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead\n(a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.\nWith `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.",
+        "operationId": "run_memory_autopilot_api_memory_autopilot_runs_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryAutopilotRunIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryAutopilotRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Memory Autopilot",
         "tags": [
           "memory"
         ]

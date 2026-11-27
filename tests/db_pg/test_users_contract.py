@@ -1382,3 +1382,20 @@ def test_search_recent_active_filter_applies_before_the_limit(users_repo):
     _make_user(repo, id="u-here", email="here@example.com", name="Ann Here")
     found = repo.search_recent(limit=1, search="ann", active=True)
     assert [u["id"] for u in found] == ["u-here"]
+
+
+def test_ensure_brain_user_is_idempotent_and_a_system_identity(users_repo, monkeypatch):
+    repo, _, _ = users_repo
+    import src.repositories as repositories
+    from app.auth.system_users import BRAIN_USER_EMAIL, BRAIN_USER_NAME, ensure_brain_user
+    from src.service_accounts import SYSTEM_IDENTITY_KIND
+
+    monkeypatch.setattr(repositories, "users_repo", lambda: repo)
+    first = ensure_brain_user()
+    second = ensure_brain_user()
+    assert first["id"] == second["id"]
+    assert second["email"] == BRAIN_USER_EMAIL == "brain@system.local"
+    assert second["name"] == BRAIN_USER_NAME == "Agnes Brain"
+    assert repo.get_by_email(BRAIN_USER_EMAIL)["id"] == first["id"]
+    if second.get("kind") is not None:
+        assert second["kind"] == SYSTEM_IDENTITY_KIND

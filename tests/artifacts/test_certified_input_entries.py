@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -18,6 +19,7 @@ from app.services.passthrough_call import (
 )
 from src.artifacts import certified_entries, certified_input_live
 from src.artifacts.errors import ArtifactError
+from src.artifacts.mcp_fetch import _default_call as real_default_call
 from src.semantic import certified_query_inputs as query_inputs
 from tests.artifacts.test_certified_entries import (  # noqa: F401
     ENTRY,
@@ -43,8 +45,9 @@ PLAIN_SQL = "SELECT SUM(amount) AS total FROM subs WHERE amount > $n"
 BAD = PassthroughOutcome(UPSTREAM_ERROR, "upstream_failed", "down", source_id="src-gh")
 
 
-def _input(tool: str = "search_issues") -> dict:
+def _input(tool: str = "search_issues", **extra) -> dict:
     return {
+        **extra,
         "name": "issues",
         "source": "github",
         "tool": tool,
@@ -418,10 +421,10 @@ def test_a_view_as_session_and_an_agent_never_fetch(live, pub, upstream, monkeyp
     assert upstream.calls == []
 
 
-def _second_query(joined) -> None:
+def _second_query(joined, tool: str = "search_prs", **extra) -> None:
     from src.semantic import certified_query as binder
 
-    stored = query_inputs.stored(query_inputs.normalize_inputs([_input("search_prs")]))
+    stored = query_inputs.stored(query_inputs.normalize_inputs([_input(tool, **extra)]))
     specs = binder.normalize_parameters([{"name": "n", "type": "int"}])
     snapshot = binder.definition_snapshot(binder.parse_template(SQL).canonical_sql(), specs, None, stored)
     second = joined["repo"].create(
@@ -723,3 +726,106 @@ def test_freshness_never_loads_the_rows_and_rows_belong_to_their_run(live, pub, 
     assert live.snapshot(pub, "big", viewer=VIEWER) is None
     assert live.refresh_viewer(pub, viewer=VIEWER)["refreshed"] is True
     assert live.snapshot(pub, "big", viewer=VIEWER)["rows"] == [["new"]]
+
+
+def test_the_entries_of_one_refresh_share_its_calls_and_no_other_refresh_does(
+    svc, repos, live, joined, upstream, monkeypatch
+):
+    from src.artifacts import mcp_fetch, run_dispatch
+
+    _second_query(joined)
+    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BOTH))
+    seen: list = []
+
+    async def call(*args, **kwargs):
+        seen.append(run_dispatch.active())
+        return await upstream.call(*args, **kwargs)
+
+    monkeypatch.setattr(mcp_fetch, "_default_call", call)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    live.refresh_viewer(pub, viewer=OTHER)
+    assert len(seen) == 4 and None not in seen
+    assert seen[0] is seen[1] and seen[2] is seen[3] and seen[0] is not seen[2]
+    assert run_dispatch.active() is None
+
+
+CURSOR = {"paging": {"cursor_arg": "after", "next_cursor_path": "next"}, "max_pages": 2}
+
+
+@pytest.mark.parametrize(
+    ("paging", "run_bytes", "upstream_calls"),
+    [({}, None, 1), (CURSOR, None, 2), ({}, 60, 2)],
+    ids=["shared", "cursor_paged_unshared", "past_the_byte_budget_unshared"],
+)
+def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_audits_each_entry(
+    svc, repos, live, joined, registry, runner, monkeypatch, paging, run_bytes, upstream_calls
+):
+    from app import instance_config
+    from app.services import passthrough_call
+    from connectors.mcp.client import ToolCallResult
+    from src.artifacts import mcp_fetch
+
+    if paging:
+        joined["check"](joined["recertify"](SQL, inputs=[_input(**paging)]))
+    _second_query(joined, tool="search_issues", **paging)
+    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BOTH))
+    sent: list = []
+    charged: list = []
+    audited: list = []
+    answer = json.dumps({"items": [{"id": 900001}], "next": None})
+
+    async def call_tool_async(source, tool_name, arguments=None, **kwargs):
+        sent.append((tool_name, kwargs["caller_user_id"]))
+        return ToolCallResult(text=answer, data=json.loads(answer), is_error=False, response_bytes=len(answer))
+
+    def gate(tool_id, arguments, ctx, *, consume_rate_limit):
+        tool = registry.tools.get(tool_id)
+        return passthrough_call._Plan(tool, registry.sources.get(tool["source_id"]), ctx.authority.user_id, None)
+
+    if run_bytes is not None:
+        monkeypatch.setattr(live, "viewer_query_workers", lambda: 1)
+        configured = instance_config.artifacts_limits
+        monkeypatch.setattr(
+            instance_config, "artifacts_limits", lambda: {**configured(), "max_fetch_run_bytes": run_bytes}
+        )
+    monkeypatch.setattr(mcp_fetch, "_default_call", real_default_call)
+    monkeypatch.setattr(mcp_fetch, "reserve_fetch_call", lambda key, *_a, **_k: charged.append(key) or True)
+    monkeypatch.setattr(passthrough_call, "_gate", gate)
+    monkeypatch.setattr(passthrough_call, "prepare_guard", lambda *_a, **_k: None)
+    monkeypatch.setattr(passthrough_call, "call_tool_async", call_tool_async)
+    monkeypatch.setattr(passthrough_call, "_audit_call", lambda ctx, tool_id, *_a: audited.append(tool_id))
+    results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
+    assert results["big"]["rows"] == results["other"]["rows"] == [[1]]
+    assert sent == [("search_issues", VIEWER["id"])] * upstream_calls
+    assert len(charged) == 2 and audited == ["t-search_issues"] * 2
+    assert [call["inputs"]["issues"].rows for call in runner.calls] == [((900001,),)] * 2
+
+
+def test_plain_sql_entries_run_while_the_certified_entries_fetch(
+    svc, repos, live, joined, upstream, runner, monkeypatch
+):
+    plain = {"name": "amounts", "sql": "SELECT amount FROM subs", "description": None}
+    pub = _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY), plain])
+    overlapped: list[bool] = []
+    released: list[bool] = []
+    real = runner.run
+
+    class Gate(threading.Event):
+        def wait(self, timeout=None):
+            released.append(super().wait(timeout))
+            return released[-1]
+
+    upstream.hold = Gate()
+
+    def run(sql, **kwargs):
+        if kwargs.get("inputs") is None:
+            overlapped.append(upstream.entered.wait(10))
+            upstream.hold.set()
+        return real(sql, **kwargs)
+
+    monkeypatch.setattr(runner, "run", run)
+    results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
+    assert overlapped == [True]
+    assert released == [True]
+    assert results["big"]["rows"] == [[1]]
+    assert results["amounts"]["rows"] == [[1]]

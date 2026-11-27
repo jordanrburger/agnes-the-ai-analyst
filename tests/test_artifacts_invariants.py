@@ -148,6 +148,7 @@ ACTOR_SITES: dict[str, frozenset[tuple[str, str]]] = {
             ("src/artifacts/composed_publish.py", "ComposedArtifacts.create"),
             ("src/artifacts/working_copies.py", "WorkingCopies._publish_row"),
             ("src/artifacts/sheets/drafts.py", "SheetDrafts.create"),
+            ("src/brain_pages/publish.py", "Publisher.create"),
             ("src/workflows/service.py", "create_workflow"),
         }
     ),

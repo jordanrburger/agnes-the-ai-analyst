@@ -6,9 +6,19 @@ from typing import Any
 from src.chat_admin_policy import patch_touches_protected
 
 
+def _destructive_payload(kind: str, payload: Any) -> bool:
+    if kind == "brain-pages-sync":
+        from src.brain_pages.sync import is_reset_payload
+
+        return is_reset_payload(payload)
+    return False
+
+
 def _jobs_body_category(body: Any) -> str:
     kind = body.get("kind") if isinstance(body, dict) else None
     if not isinstance(kind, str):
+        return "deletes_and_purges"
+    if _destructive_payload(kind, body.get("payload") or {}):
         return "deletes_and_purges"
     if kind in FIXED_JOB_KINDS:
         return f"fixed:{FIXED_JOB_KINDS[kind]}"
@@ -443,6 +453,7 @@ ROUTE_CATEGORIES: dict[str, str] = {
     "POST /api/marketplaces/{marketplace_id}/sync": "jobs_routine",
     "POST /api/memory/proposals/{proposal_id}/promotion": "knowledge",
     "POST /api/memory/proposals/{proposal_id}/retargeting": "knowledge",
+    "POST /api/memory/autopilot/runs": "knowledge",
     "POST /api/memory/use-report/judge": "knowledge",
     "POST /api/scripts/deploy": "other_admin",
     "POST /api/scripts/run": "other_admin",
@@ -569,6 +580,9 @@ _ROUTINE = frozenset(
         "artifacts-index",
         "artifacts-summarize",
         "artifacts-usage-daily",
+        "brain-pages-audit",
+        "brain-pages-settle",
+        "brain-pages-sync",
         "certified-queries-check",
         "chat-upload-pdf-convert",
         "client-session-projection",

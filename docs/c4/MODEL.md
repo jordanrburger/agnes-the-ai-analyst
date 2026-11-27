@@ -1495,6 +1495,7 @@ ArtifactsService, the single place artifact state changes (publish and build, ve
   - ← `gwArtifactChat` Ask Agnes in artifacts — Reads the published version to ground a selection [in-process]
   - ← `wkMonitoring` Indicator evaluation — Reads shared artifact context under the evaluation authority [in-process]
   - ← `wkPersonalAgent` Personal artifact agent — Reads the event feed and artifact text, diffs, comments and versions as the owner without admin rights [in-process]
+  - ← `wkBrainPages` Brain pages — Publishes Brain Pages and Brain Spaces with origin brain (access is read live from the Brain, no shares are copied), writes the Space index and replies in comment threads as the Agnes Brain identity [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Reads version content and records review state [in-process]
 
 ##### Artifacts sharing — `apiArtifactsSharing`
@@ -2639,6 +2640,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkSessionCollector` Session collector — session-collector [in-process]
   - → `wkKnowledgePackaging` Knowledge packaging and digests — knowledge-packaging [in-process]
   - → `wkGraphRecords` Record Route sweep — graph-record-reconcile [in-process]
+  - → `wkBrainPages` Brain pages — brain-pages-sync, brain-pages-settle and brain-pages-audit [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — artifacts blob delete, reconcile, summarize, code-review, usage, visit-closing and thumbnail-fill jobs [in-process]
   - → `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge-repository-index [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — artifacts-refresh under a per-artifact lease [in-process]
@@ -3143,6 +3145,7 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
   - ← `wkMemoryCapture` Corporate memory capture — Signal extraction and improvement proposals [in-process]
   - ← `wkSessionAnalysis` Session facet analysis — Facet extraction, Conversation Topic naming, skill drafting and route comparison [in-process]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Digest regeneration [in-process]
+  - ← `wkBrainPages` Brain pages — Subject assignment, page writing and sentence checking, comment classification and the on-demand audit [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Summary and code-review prompts [in-process]
   - ← `cliAdminData` Admin commands for data, access and the instance — agnes admin autodoc generates table descriptions [in-process]
 
@@ -3191,6 +3194,7 @@ Corporate memory capture and review: the signal pass over analysed conversations
   - ← `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — Repository-derived personal notes through the capture dispatcher (personal_repo, personal_note only) [in-process]
   - ← `wkMemoryChecks` Corporate memory checks — Reads proposals and items; an applied proposal's checks become its item's checks; a failing or stale item gets an update or retire proposal [in-process]
   - ← `wkSessionAnalysis` Session facet analysis — session-facets captures memory signals [in-process]
+  - ← `wkBrainPages` Brain pages — Records item_report and explicit_capture signals for classified comments on a page and queues a direct-only improvement run; reads proposals and items [in-process]
 
 ##### Corporate memory checks — `wkMemoryChecks`
 
@@ -3329,6 +3333,20 @@ Artifacts background work: draining the two-phase blob-deletion outbox, expiring
   - ← `apiArtifacts` Artifacts API — Suggests a summary on request, sends the telemetry test batch, reads and resets review state [in-process]
   - ← `apiArtifactsService` Artifacts service — Queues summarize and the security review for each head version [job queue]
   - ← `wkRuntime` Job runtime — artifacts blob delete, reconcile, summarize, code-review, usage, visit-closing and thumbnail-fill jobs [in-process]
+
+##### Brain pages — `wkBrainPages`
+
+*Component*
+
+Behind the brain_pages switch: the brain-pages-sync job (every five minutes; payloads full, reset and revert_restructure) assigns each reach's active memory items a subject, has a model write one Markdown Brain Page per subject from at least three items (fewer when one is a procedure) and check every sentence, and publishes the pages and one Brain Space per Brain (Company, or a memory domain shared with groups) as the Agnes Brain identity with origin brain, so a page never shows more than a session would receive; an item in two domains appears in both Brains and access is read live from the Brain. The brain-pages-settle job (every two minutes) classifies each comment on a Brain Space or Brain Page as a correction, new knowledge, a structure request or nothing, and replies in the thread once the proposal behind it is decided and the page has been republished. The brain-pages-audit job (run on demand, not scheduled) re-reads a sample of pages against their memory with a stronger model and queues rewrites. Comments on a Brain artifact become item_report or explicit_capture signals through the artifact comment hook; they never get owner or auto trust. Postgres-only.
+
+- Uses:
+  - → `apiArtifactsService` Artifacts service — Publishes Brain Pages and Brain Spaces with origin brain (access is read live from the Brain, no shares are copied), writes the Space index and replies in comment threads as the Agnes Brain identity [in-process]
+  - → `wkMemoryCapture` Corporate memory capture — Records item_report and explicit_capture signals for classified comments on a page and queues a direct-only improvement run; reads proposals and items [in-process]
+  - → `wkLlmClient` LLM extraction client — Subject assignment, page writing and sentence checking, comment classification and the on-demand audit [in-process]
+  - → `appState` App state — Subjects, item assignments, restructure history, per-sentence sources, comment links and audit findings; reads memory items and proposals [SQL]
+- Used by:
+  - ← `wkRuntime` Job runtime — brain-pages-sync, brain-pages-settle and brain-pages-audit [in-process]
 
 ### Scheduler — `scheduler`
 
@@ -3852,6 +3870,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkGraphRecords` Record Route sweep — Tables, metrics and artifacts it reads, and the Claims and source anchors it writes [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]
+  - ← `wkBrainPages` Brain pages — Subjects, item assignments, restructure history, per-sentence sources, comment links and audit findings; reads memory items and proposals [SQL]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Blob-deletion outbox, reserved versions, counters, usage records, the search index and its heading sections, closing silent visits and their pending engagement webhooks, card thumbnail copies [SQL]
   - ← `cliAdminData` Admin commands for data, access and the instance — Break-glass grants, metric import and database repair on the server host [SQL]
 

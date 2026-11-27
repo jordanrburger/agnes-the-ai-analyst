@@ -1619,6 +1619,26 @@ tr.is-expired,
   }
 }
 
+.pattern-facts[data-layout='stacked'] {
+  gap: 12px;
+  font-size: var(--fs-14, 14px);
+  line-height: var(--lhr-14);
+}
+
+.pattern-facts[data-layout='stacked'] .pattern-facts__row {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pattern-facts[data-layout='stacked'] .pattern-facts__value {
+  font-weight: var(--fw-400, 400);
+  text-align: left;
+  overflow-wrap: break-word;
+}
+
 .pattern-row-actions {
   display: flex;
   flex-wrap: nowrap;

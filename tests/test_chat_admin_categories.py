@@ -186,6 +186,29 @@ def test_credential_returning_user_routes_are_fixed_deny_while_a_plain_create_is
     assert create(None) == "fixed:durable_credential"
 
 
+def test_a_brain_pages_reset_is_a_delete_while_a_plain_sync_is_routine():
+    jobs = BODY_CLASSIFIERS["POST /api/jobs"]
+    assert jobs({"kind": "brain-pages-sync"}) == "jobs_routine"
+    assert jobs({"kind": "brain-pages-sync", "payload": {}}) == "jobs_routine"
+    assert jobs({"kind": "brain-pages-sync", "payload": {"full": True}}) == "jobs_routine"
+    assert jobs({"kind": "brain-pages-sync", "payload": {"revert_restructure": "r1"}}) == "jobs_routine"
+    assert jobs({"kind": "brain-pages-sync", "payload": {"reset": True}}) == "deletes_and_purges"
+    assert jobs({"kind": "brain-pages-sync", "payload": {"reset": "yes"}}) == "jobs_routine"
+    assert jobs({"kind": "brain-pages-sync", "payload": {"reset": 1}}) == "jobs_routine"
+
+
+@pytest.mark.parametrize(
+    ("payload", "resets"),
+    [({"reset": True}, True), ({"reset": "yes"}, False), ({"reset": 1}, False), ({"reset": False}, False), ({}, False)],
+)
+def test_a_brain_pages_sync_is_filed_by_the_reset_check_the_job_runs(payload, resets):
+    from src.brain_pages.sync import is_reset_payload
+
+    assert is_reset_payload(payload) is resets
+    category = BODY_CLASSIFIERS["POST /api/jobs"]({"kind": "brain-pages-sync", "payload": payload})
+    assert category == ("deletes_and_purges" if resets else "jobs_routine")
+
+
 @pytest.mark.parametrize("raw", [False, "off", "denied", 0, ["deny"]])
 def test_an_invalid_policy_value_never_resolves_past_ask(monkeypatch, raw):
     from src import chat_admin_policy

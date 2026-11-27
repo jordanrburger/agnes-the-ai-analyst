@@ -33,6 +33,7 @@ export interface DecisionOffer {
   reading: string | null
   waits_for_review: boolean
   binding: boolean
+  settles_by_agreement: boolean
 }
 
 export interface DecisionSentTo {

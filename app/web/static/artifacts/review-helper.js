@@ -800,6 +800,7 @@
 
   var reported = false;
   var mayComment = false;
+  var maySuggest = false;
   var mayLink = false;
   var askLabel = "";
   var chip = null;
@@ -1185,6 +1186,12 @@
         dropSelection();
         post(onPage({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix, before: quote.before, after: quote.after }));
       }));
+      if (maySuggest) {
+        bar.appendChild(chipAction(chipButton("Suggest text", "Suggest new text for the selected statement"), function () {
+          hideChip();
+          post(onPage({ type: "pub-comment", exact: quote.exact, prefix: quote.prefix, suffix: quote.suffix, suggest: true }));
+        }));
+      }
     }
     if (fragment) {
       bar.appendChild(chipAction(chipButton("Copy link", "Copy a link to the selected text"), function () {
@@ -1365,8 +1372,221 @@
   }
   window.addEventListener("scroll", function () {
     if (scrollTimer !== null) { return; }
-    scrollTimer = window.setTimeout(reportScroll, SCROLL_THROTTLE_MS);
+    scrollTimer = bpLive && window.requestAnimationFrame ?
+      window.requestAnimationFrame(reportScroll) : window.setTimeout(reportScroll, SCROLL_THROTTLE_MS);
   }, true);
+
+  var BP_SID = /^bs_[0-9a-f]{16}$/;
+  var BP_MAX = 2000;
+  var BP_LINE_PX = 12;
+  var BP_DOT_PX = 18;
+  var BP_GUTTER_BASE_PX = 14;
+  var BP_GUTTER_DOTS = 4;
+  var bpLive = false;
+  var bpAsked = false;
+  var bpTimer = null;
+  var bpGutter = null;
+  var bpSentences = null;
+  var bpRanges = null;
+  var BP_TEXT_MAX = 2000;
+  var BP_SKIP = { SCRIPT: true, STYLE: true, NOSCRIPT: true, TEMPLATE: true, H1: true, H2: true, H3: true,
+    H4: true, H5: true, H6: true };
+  var BP_BLOCK = "p,li,blockquote,dd,dt,td,th,figcaption,pre,section,article,main,div,body";
+  var BP_COLUMN = "main,article,[role=main]";
+  var BP_COLUMN_ATTR = "data-pub-bp-column";
+  var bpColumnEl = null;
+  var bpColumnBase = 0;
+  function bpSentencesOf(value) {
+    if (!value || typeof value.length !== "number") { return null; }
+    var out = [];
+    for (var i = 0; i < value.length && out.length < BP_MAX; i++) {
+      var row = value[i];
+      if (!row || typeof row.sid !== "string" || !BP_SID.test(row.sid) || typeof row.text !== "string") { continue; }
+      var text = row.text.slice(0, BP_TEXT_MAX).replace(/\s+/g, " ").trim();
+      if (text) { out.push({ sid: row.sid, text: text }); }
+    }
+    return out;
+  }
+  function bpSkipped(node) {
+    for (var el = node.parentNode; el && el.nodeType === 1; el = el.parentNode) {
+      if (BP_SKIP[el.nodeName]) { return true; }
+      if (el.hasAttribute("data-pub-chip") || el.hasAttribute("data-agnes-chrome")) { return true; }
+    }
+    return false;
+  }
+  function bpTextIndex() {
+    var root = document.body || document.documentElement;
+    var index = { text: "", nodes: [], owner: [], at: [] };
+    if (!root) { return index; }
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    var parts = [];
+    var space = true;
+    var node;
+    while ((node = walker.nextNode())) {
+      var value = node.nodeValue || "";
+      if (!value || bpSkipped(node)) { continue; }
+      var n = index.nodes.length;
+      index.nodes.push(node);
+      for (var j = 0; j < value.length; j++) {
+        var ch = value.charAt(j);
+        if (/\s/.test(ch)) {
+          if (space) { continue; }
+          ch = " ";
+          space = true;
+        } else {
+          space = false;
+        }
+        parts.push(ch);
+        index.owner.push(n);
+        index.at.push(j);
+      }
+    }
+    index.text = parts.join("");
+    return index;
+  }
+  function bpMatch() {
+    var index = bpTextIndex();
+    var found = [];
+    var cursor = 0;
+    for (var i = 0; i < bpSentences.length; i++) {
+      var sentence = bpSentences[i];
+      var start = index.text.indexOf(sentence.text, cursor);
+      if (start < 0) { continue; }
+      var end = start + sentence.text.length - 1;
+      try {
+        var range = document.createRange();
+        range.setStart(index.nodes[index.owner[start]], index.at[start]);
+        range.setEnd(index.nodes[index.owner[end]], index.at[end] + 1);
+        found.push({ sid: sentence.sid, range: range, text: sentence.text });
+      } catch (err) {
+        continue;
+      }
+      cursor = end + 1;
+    }
+    return found;
+  }
+  function bpStale(entry) {
+    var range = entry.range;
+    if (range.collapsed || !range.startContainer.isConnected || !range.endContainer.isConnected) { return true; }
+    return String(range.toString()).replace(/\s+/g, " ").trim() !== entry.text;
+  }
+  function bpRanged() {
+    if (!bpRanges || bpRanges.some(bpStale)) { bpRanges = bpMatch(); }
+    return bpRanges;
+  }
+  function bpSpans() {
+    var spans = [];
+    try { spans = document.querySelectorAll("[data-bp]"); } catch (err) { spans = []; }
+    var found = [];
+    for (var i = 0; i < spans.length && found.length < BP_MAX; i++) {
+      var sid = String(spans[i].getAttribute("data-bp") || "");
+      if (BP_SID.test(sid)) { found.push({ sid: sid, range: spans[i] }); }
+    }
+    return found;
+  }
+  function bpTop(target) {
+    var rects = target.getClientRects ? target.getClientRects() : null;
+    var rect = rects && rects.length ? rects[0] : (target.getBoundingClientRect ? target.getBoundingClientRect() : null);
+    return rect ? Number(rect.top) : NaN;
+  }
+  function bpBlock(target) {
+    var node = target.nodeType === 1 ? target.parentElement : target.startContainer;
+    var el = node && node.nodeType === 1 ? node : node && node.parentElement;
+    if (!el) { return null; }
+    return el.closest ? (el.closest(BP_BLOCK) || el) : el;
+  }
+  function bpColumn(found) {
+    var common = null;
+    for (var i = 0; i < found.length; i++) {
+      var block = bpBlock(found[i].range);
+      if (!block) { continue; }
+      if (!common) { common = block; continue; }
+      while (common && !common.contains(block)) { common = common.parentElement; }
+    }
+    var body = document.body || null;
+    if (!common) { return body; }
+    return (common.closest && common.closest(BP_COLUMN)) || body || common;
+  }
+  function bpPadRight(el) {
+    try {
+      return parseFloat(window.getComputedStyle(el).paddingRight) || 0;
+    } catch (err) { return 0; }
+  }
+  function bpColumnRight(column) {
+    if (!column || !column.getBoundingClientRect) { return Infinity; }
+    var box = column.getBoundingClientRect();
+    if (!box || !(Number(box.width) > 0)) { return Infinity; }
+    return Number(box.right) - bpPadRight(column);
+  }
+  function reserveGutter(found, column) {
+    var tops = [];
+    for (var k = 0; k < found.length; k++) {
+      var at = bpTop(found[k].range);
+      if (isFinite(at)) { tops.push(at); }
+    }
+    tops.sort(function (a, b) { return a - b; });
+    var most = 0;
+    var run = 0;
+    var lineTop = -Infinity;
+    for (var i = 0; i < tops.length; i++) {
+      if (tops[i] - lineTop < BP_LINE_PX) { run += 1; } else { lineTop = tops[i]; run = 1; }
+      if (run > most) { most = run; }
+    }
+    var width = BP_GUTTER_BASE_PX + BP_DOT_PX * Math.min(Math.max(most, 1), BP_GUTTER_DOTS);
+    if (!bpGutter) {
+      bpGutter = document.createElement("style");
+      (document.head || document.documentElement).appendChild(bpGutter);
+    }
+    if (column !== bpColumnEl) {
+      if (bpColumnEl && bpColumnEl.removeAttribute) { bpColumnEl.removeAttribute(BP_COLUMN_ATTR); }
+      bpGutter.textContent = "";
+      bpColumnEl = column;
+      bpColumnBase = column ? bpPadRight(column) : 0;
+      if (column && column.setAttribute) { column.setAttribute(BP_COLUMN_ATTR, ""); }
+    }
+    var rule = "html [" + BP_COLUMN_ATTR + "]{padding-right:" + (bpColumnBase + width) + "px!important}";
+    if (bpGutter.textContent !== rule) { bpGutter.textContent = rule; }
+  }
+  function reportMarks() {
+    bpTimer = null;
+    if (!VIEWER) { return; }
+    var found = bpSentences && bpSentences.length ? bpRanged() : [];
+    if (!found.length) { found = bpSpans(); }
+    if (!found.length) { return; }
+    var column = bpColumn(found);
+    if (bpAsked) { reserveGutter(found, column); }
+    var y = 0;
+    try {
+      y = window.pageYOffset || (document.documentElement || {}).scrollTop || 0;
+    } catch (err) { y = 0; }
+    var marks = [];
+    var edge = 0;
+    for (var i = 0; i < found.length && marks.length < BP_MAX; i++) {
+      var top = bpTop(found[i].range) + (Number(y) || 0);
+      if (!isFinite(top)) { continue; }
+      marks.push({ sid: found[i].sid, top: Math.max(0, top) });
+      var block = bpBlock(found[i].range);
+      var right = block ? Number(block.getBoundingClientRect().right) : 0;
+      if (isFinite(right) && right > edge) { edge = right; }
+    }
+    if (!marks.length) { return; }
+    edge = Math.min(edge, bpColumnRight(column));
+    bpLive = true;
+    post({ type: "pub-bp-marks", marks: marks, edge: edge });
+  }
+  function scheduleMarks() {
+    if (bpTimer !== null) { return; }
+    bpTimer = window.setTimeout(reportMarks, SCROLL_THROTTLE_MS);
+  }
+  function watchFonts() {
+    try {
+      if (document.fonts && document.fonts.ready) { document.fonts.ready.then(scheduleMarks); }
+    } catch (err) { return; }
+  }
+  if (VIEWER) {
+    window.addEventListener("resize", scheduleMarks);
+    watchFonts();
+  }
 
   var lastDirty = false;
   function controlHoldsInput(el) {
@@ -1421,6 +1641,7 @@
     if (data.type === "pub-config" && event.source === window.parent && event.origin === ORIGIN) {
       mayComment = data.comment === true;
       commentChanged = data.commentChanged !== false;
+      maySuggest = VIEWER && data.suggest === true;
       mayLink = data.link === true;
       askLabel = typeof data.ask === "string" ? data.ask.slice(0, 60) : "";
       quickKeys = VIEWER ? quickList(data.quick) : [];
@@ -1459,6 +1680,15 @@
       window.scrollTo(0, Math.max(0, data.y));
     }
     if (data.type === "pub-active") { markActive(typeof data.tid === "string" ? data.tid : ""); }
+    if (data.type === "pub-bp-report" && event.source === window.parent && event.origin === ORIGIN) {
+      bpAsked = true;
+      var listed = bpSentencesOf(data.sentences);
+      if (listed) {
+        bpSentences = listed;
+        bpRanges = null;
+      }
+      reportMarks();
+    }
   });
 
   var activeTid = "";
@@ -3059,4 +3289,5 @@
 
   post({ type: "pub-ready" });
   reportScroll();
+  reportMarks();
 })();

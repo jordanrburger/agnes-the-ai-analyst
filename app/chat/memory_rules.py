@@ -125,8 +125,13 @@ def decisions_payload(subject: Any, user_email: str, now: datetime | None) -> di
 
 
 def _rendered(bundle: dict, decisions: dict | None = None) -> dict[str, str]:
+    pages = bundle.get("pages")
     return render_rule_files(
-        bundle.get("mandatory") or [], bundle.get("approved") or [], writer=WRITER_SANDBOX, decisions=decisions
+        bundle.get("mandatory") or [],
+        bundle.get("approved") or [],
+        writer=WRITER_SANDBOX,
+        decisions=decisions,
+        pages=pages if isinstance(pages, dict) else None,
     )
 
 

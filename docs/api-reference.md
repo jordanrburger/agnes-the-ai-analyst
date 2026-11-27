@@ -7454,7 +7454,7 @@ from MCP (`artifact_*`, `design_system_*`, `admin_artifacts_*`) — see the
 CLI cheat sheet and MCP tool table in `docs/artifacts.md`. The
 browser-only routes are `embed-codes` (the compare modal's visual side-by-side and the chat's docked artifact frame) and `people` (the "Add person" sharing picker's type-ahead).
 
-- /api/artifacts — `GET` lists one page for the caller: `view=mine|shared|all|instance` (default `all`; `instance` is admin-only, and super-admin-only while super admin mode is on: `403 super_admin_required` for a Content admin, with a `message` and a `hint` pointing to `GET /api/me/super-admins`; `403 admin_required` for anyone else), `q` (title, owner name/email, the caller's own tags, the head version's summary and keywords, the text of the head document and the artifact's recorded decisions (title, statement, rationale); ranked, with a `search_snippet` per row), `tag` (one of the caller's tags), `keyword` (one keyword of the head version, exact; `400 invalid_content` when over 40 characters), `owner` (exact `owner_user_id` — unlike `q`, never a name/email substring; an unknown id or one with nothing visible to the caller returns the same empty page, never `404`), `status`, `has_live_data`, `include_trashed`, `sort=updated|created|opens|title|relevance|spaces_first` (default `relevance` with `q`). The web list requests `spaces_first` for the default browse order; it sorts Spaces first and then sorts each group by update time, falling back to `updated` where Spaces are disabled, `limit`/`offset`. Returns `{data, total, limit, offset, view}`; each row adds `owner_name`, `owner_email`, `via_group_ids` (the caller's groups it is reachable through, `everyone` for everyone-scoped/instance-wide), `open_comments`, `open_proposals`, `opens_total`/`opens_unique` (`null` unless readership is on and the caller is owner, manager or admin; with the rollout switch `open_counts` on, set on every row for every caller), `my_tags` and `head_summary`/`head_keywords`/`head_summary_source` (the head version's summary). `POST` creates; it and the version submit below accept optional `summary` (≤2000 characters) and `keywords` (≤20, each ≤40; trimmed, lower-cased, de-duplicated) for the new version — `400 invalid_content` over a bound. `GET /api/artifacts/{artifact_id}` adds the same three `head_*` fields. Every artifact row and page item also carries `original_created_at`, `original_updated_at`, `last_edited_at` (null unless the artifact was imported) and `effective_created_at`, `effective_updated_at`: with the rollout switch `confluence_import` on, the dates the list sorts and shows (an imported artifact keeps its source dates until a real publish moves `last_edited_at`); with it off they equal `created_at` and `updated_at`. Also `id` (one exact artifact id, still subject to the caller's visibility), `origin` (`person`, `agent`, `confluence` or `notion`; `404 confluence_import_disabled` while the rollout switch `confluence_import` is off; every row carries its `origin`, and `GET /api/artifacts/facets` adds `origins` counts that ignore `origin`, absent while the switch is off), `agent` (exact creating-agent id), `made_by_agents` (the caller's own artifacts made by an agent) and `watching` (artifacts the caller watches) and `report` (only reports: artifacts whose current version holds at least one query bound to an approved metric or certified query; ignored while metric governance is off); `keyword` matches the normalized topic. Each row adds `head_topics` (up to two), `access_label` (`only_owner`, `selected`, `everyone`, `public`) and `created_by_agent_name`, `verifiable_numbers` (the count of the current version's bound queries; `0` while metric governance is off), and `capabilities` (`{edit, share, ask_agnes}`: the caller may change the artifact's settings, may change who can open it, and the instance allows Ask Agnes in artifacts). An agent or shared-session credential gets `400 person_only_filter` for `tag`, `watching` and `made_by_agents`.
+- /api/artifacts — `GET` lists one page for the caller: `view=mine|shared|all|instance` (default `all`; `instance` is admin-only, and super-admin-only while super admin mode is on: `403 super_admin_required` for a Content admin, with a `message` and a `hint` pointing to `GET /api/me/super-admins`; `403 admin_required` for anyone else), `q` (title, owner name/email, the caller's own tags, the head version's summary and keywords, the text of the head document and the artifact's recorded decisions (title, statement, rationale); ranked, with a `search_snippet` per row), `tag` (one of the caller's tags), `keyword` (one keyword of the head version, exact; `400 invalid_content` when over 40 characters), `owner` (exact `owner_user_id` — unlike `q`, never a name/email substring; an unknown id or one with nothing visible to the caller returns the same empty page, never `404`), `status`, `has_live_data`, `include_trashed`, `sort=updated|created|opens|title|relevance|spaces_first` (default `relevance` with `q`). The web list requests `spaces_first` for the default browse order; it sorts Spaces first and then sorts each group by update time, falling back to `updated` where Spaces are disabled, `limit`/`offset`. Returns `{data, total, limit, offset, view}`; each row adds `owner_name`, `owner_email`, `via_group_ids` (the caller's groups it is reachable through, `everyone` for everyone-scoped/instance-wide), `open_comments`, `open_proposals`, `opens_total`/`opens_unique` (`null` unless readership is on and the caller is owner, manager or admin; with the rollout switch `open_counts` on, set on every row for every caller), `my_tags` and `head_summary`/`head_keywords`/`head_summary_source` (the head version's summary). `POST` creates; it and the version submit below accept optional `summary` (≤2000 characters) and `keywords` (≤20, each ≤40; trimmed, lower-cased, de-duplicated) for the new version — `400 invalid_content` over a bound. `GET /api/artifacts/{artifact_id}` adds the same three `head_*` fields. Every artifact row and page item also carries `original_created_at`, `original_updated_at`, `last_edited_at` (null unless the artifact was imported) and `effective_created_at`, `effective_updated_at`: with the rollout switch `confluence_import` on, the dates the list sorts and shows (an imported artifact keeps its source dates until a real publish moves `last_edited_at`); with it off they equal `created_at` and `updated_at`. Also `id` (one exact artifact id, still subject to the caller's visibility), `origin` (`person`, `agent`, `confluence`, `notion` or `brain`; `404 confluence_import_disabled` while the rollout switch `confluence_import` is off, except `origin=brain`, which needs only `brain_pages`: it lists the Brain pages the caller may read and is empty while `brain_pages` is off; without an `origin`, Brain pages are left out of the list, the facets and search (the MCP tool `artifact_list` and `agnes artifact list` then ask `origin=brain` with the same `q`, `limit=5` on a first-page search with no other filter and return the hits apart as `brain_pages`); a Brain page's `access_label` and viewer `sharing` give the Brain's live audience (Company `everyone`, a domain Brain its memory domain's groups, closed `private`); every row carries its `origin`, and `GET /api/artifacts/facets` adds `origins` counts that ignore `origin`, absent while the switch is off), `agent` (exact creating-agent id), `made_by_agents` (the caller's own artifacts made by an agent) and `watching` (artifacts the caller watches) and `report` (only reports: artifacts whose current version holds at least one query bound to an approved metric or certified query; ignored while metric governance is off); `keyword` matches the normalized topic. Each row adds `head_topics` (up to two), `access_label` (`only_owner`, `selected`, `everyone`, `public`) and `created_by_agent_name`, `verifiable_numbers` (the count of the current version's bound queries; `0` while metric governance is off), and `capabilities` (`{edit, share, ask_agnes}`: the caller may change the artifact's settings, may change who can open it, and the instance allows Ask Agnes in artifacts). An agent or shared-session credential gets `400 person_only_filter` for `tag`, `watching` and `made_by_agents`.
 - /api/artifacts/facets — `GET` the counts behind the list sidebar, under the same filters as `GET /api/artifacts`, including `report` (`view=instance` stays admin-only on a full-surface credential, and super-admin-only while super admin mode is on: `403 super_admin_required` for a Content admin, `403 admin_required` for anyone else, a `surface='stack'` admin credential included): `{status: {draft, final, trashed}, topics: [{topic, count}] (top 20, per distinct artifact), owners: [{user_id, name, count}], agents: [{agent_id, name, count}], made_by_my_agents, my_labels: [{tag, count}] | null, total}`. The `status` counts ignore `status` and `include_trashed`; every other count honours all filters, so a count equals the total paging returns with that value added as a filter. `my_labels` is the caller's private labels over the visible, filtered rows and is `null` for an agent or shared-session credential. CLI `agnes artifact facets [--json]`, MCP `artifact_facets`.
 - Semantic artifact search (rollout switch `better_search`): with `q` ranked by relevance, `GET /api/artifacts` adds `search_mode` to the response: `semantic` when the embedding model configured under `search.embeddings` ranked the results by meaning (best section similarity among the artifacts the caller may list, fused with word matching, then optionally re-ranked by `search.reranker`; paging covers at most 200 results, and a row may carry `best_section: {heading, snippet, page_id, page_title, section_id, revision, section_sha256, address_unavailable}`, where `page_id` names the artifact Page the section came from and is null for the home document; for the first five results the re-ranking model picks the best section among up to eight matching windows, capped at `search.reranker.top_n` windows per search. With `artifact_knowledge_spaces` on, `section_id` at `revision` is the section address, readable through `GET /api/artifacts/{id}/pages/{page_id or home}/sections/{section_id}?version={revision}`, and `section_sha256` is the whole-section hash a Markdown section replace takes as `expected_sha256`; they are set only when the caller (the real principal, never an agent's human) may read the section source and the index matches the current revision. Otherwise they are null and `address_unavailable` is `no_markdown`, `too_many_sections`, `not_a_section` (decision log or Page description), `no_source_access`, `stale` (reindexing queued) or `unavailable` (switch off, deadline spent, or an index fallback). A match from a revision that is no longer the head carries no `best_section`, and when the address check cannot finish no Page `best_section` is shown. The address is a locator for that revision, not a permission), `degraded` when the model is not configured, not reachable or slower than `search.deadline_ms` and the list fell back to word matching. A `semantic` answer also carries `reranked`: `false` when the re-ranking model is not configured, failed or ran out of time and the results keep the fused order. Both modes carry `partial`: `true` when the search deadline or a busy model slot skipped or cut a stage (the meaning ranking, re-ranking or the match snippets). With the switch off, none of these fields appears. CLI `agnes artifact list <query>` prints the best section's Page title and heading under a row, with `[<section_id> @ revision N]` or `[no address: <reason>]`; MCP `artifact_list` returns the same fields.
 - /api/artifacts/tags — `GET` the caller's own private tags with artifact counts.
@@ -7464,7 +7464,7 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id} — expiry-reminder settings on `PATCH` (Editor): `expiry_reminder_days` (1-365, `0` off, `null` the instance default; `409 expiry_reminder_enforced` while `artifacts.expiry_reminders.enforce` is on, `422 invalid_reminder_days` out of range), `expiry_remind_editors` (bool) and `expiry_reminder_agent_id` (an agent the owner may run, `null` none); the artifact row adds `effective_expiry_reminder_days` and `expiry_reminder_enforced`.
 - /api/artifacts/{artifact_id} — "Ask Agnes" settings on `PATCH` (Editor): `chat_enabled` (bool, the artifact's opt-in) and `chat_agent_id` (slug or id of an agent the SETTING user owns, whose instructions the companion adopts; explicit `null` clears the pin, an omitted key leaves it). Both answer `409 artifact_chat_disabled` while the instance switch `artifacts.chat.enabled` is off; the pin also `403 chat_agent_not_owned` (someone else's agent, or a restricted principal) and `422 invalid_chat_agent` (no live agent by that slug or id). Every artifact row carries `chat_enabled` and `chat_available` (the instance switch AND the opt-in — what the reader menu's "Ask Agnes" item and the detail page's Ask button show on); `chat_agent_id` and `chat_agent_name` (resolved server-side, `null` when unpinned or the agent is gone) are manager-only and omitted for a Reader.
 - /api/artifacts/{artifact_id} — suggested questions on `PATCH` (Editor): `chat_suggested_questions`, a list of at most 5 one-line questions of at most 200 characters each (trimmed, blank and duplicate items dropped; `422 invalid_chat_questions` otherwise; `[]` or an explicit `null` clears, an omitted key leaves them; setting a non-empty list answers `409 artifact_chat_disabled` while `artifacts.chat.enabled` is off, clearing is allowed). Every artifact row carries `chat_suggested_questions` (a list, possibly empty; empty for every reader while `artifacts.chat.enabled` is off, the stored list kept) for every reader — the artifact's conversation in the chat offers them as chips that put the question in the composer for the reader to send, until the conversation has a message; returned regardless of the instance switch (only the writes are gated). Mirrors MCP `artifact_settings(chat_suggested_questions=[...])` and `agnes artifact settings --chat-question … / --no-chat-questions`.
-- /api/artifacts/{artifact_id} — `GET ?include=viewer` adds `viewer`, what the artifact viewer needs about the caller. Its `may_start_chat` and `ask_url` follow the reader host's menu: the caller can start a chat, is not an admin's view-as, and the artifact has a share id the chat can open it by. `status_bars` is `{draft_mode: "badge" | "full", expiry_warning_days}`, the instance's `artifacts.status_bars.draft` and `artifacts.status_bars.expiry_warning_days`, read on every request.
+- /api/artifacts/{artifact_id} — `GET ?include=viewer` adds `viewer`, what the artifact viewer needs about the caller. Its `may_start_chat` and `ask_url` follow the reader host's menu: the caller can start a chat, is not an admin's view-as, and the artifact has a share id the chat can open it by. `status_bars` is `{draft_mode: "badge" | "full", expiry_warning_days}`, the instance's `artifacts.status_bars.draft` and `artifacts.status_bars.expiry_warning_days`, read on every request. `is_brain` is true for an artifact Agnes Brain publishes (owned by `brain@system.local`) while the `brain_pages` switch is on; the viewer then offers Suggest text and, on a Page, asks `GET /api/brain-pages/pages/{artifact_id}/suggestions`.
 - /api/artifacts/{artifact_id}/tags — `PUT {tags?, add?, remove?}` sets the caller's private tags on an artifact they can read (`404 artifact_not_found` otherwise); tags are trimmed, lower-cased, 1-40 characters, at most 20 per artifact (`400 invalid_tag`). Returns `{artifact_id, tags}`.
 - /api/artifacts/access-requests — `POST {share_id, message?}` asks the owner of the artifact behind a share link for Reader access (any signed-in person; an agent or other restricted credential gets `403`, a view-as session `404`): `{id, status, created_at}` with `201`, or `200` and the existing request when one from the caller is already pending. `404 not_found` when the link is not the artifact's current one, the artifact is in the bin, or the caller may not ask, so nothing about the artifact is revealed; `409 request_declined_recently` inside 7 days of a decline; `422 message_too_long` past 1000 characters; `429 quota_exceeded` past 150 requests a day. The owner is notified by email and chat after the response. `GET ?artifact_id=&status=pending&limit=&offset=` lists the requests for artifacts the caller owns (an Admin sees all): `{items: [{id, artifact_id, artifact_title, requester: {id, name, email}, message, status, created_at, decided_at}]}`; a pending request whose requester already has access, was deactivated, or whose artifact is in the bin is left out; `status` is `pending|approved|declined|resolved|cancelled`; the read is audited. CLI `agnes artifact access-requests list`, MCP `artifact_access_requests`. `GET ?request_id=` returns that one pending request or an empty list; each pending row carries `data_outcome` (`data`, `reason`, `approvable`, `blockers`: what approving would give, null when the caller may not grant).
 - /api/artifacts/access-requests/mine — `GET ?share_id=` the caller's own state for a share link: `{state: form|pending|declined|has_access, request: {id, created_at} | null, reader_url, context}`, sent with `Cache-Control: no-store`. `context` is `{owner_name, recipient: owner|admins, updated_at}` for `form`, `pending` and `declined` while the rollout switch `artifact_access_request_context` is on, otherwise `null`: `owner_name` is the owner's display name, `null` when missing or shaped like an email (never an email); `recipient` is `admins` when the owner is deactivated, missing or not a person account; `updated_at` is the date the reader shows. The read is audited as `artifact.access_request.view`. `404 not_found` when the link is not current or the caller may not ask. Backs the request page; no CLI or MCP tool.
@@ -9808,6 +9808,11 @@ read cannot flood a context window; paging is how the rest is reached. A
 plain-text upload is read from disk up to 512 KiB: `total_chars` counts that
 window, and when the file continues past it the last page still says
 `truncated: true` with no `next_offset`.
+With `find`, the page opens at the passage and marks it (`match`). When a
+textual file's own bytes do not contain the passage (HTML whose indexed text
+lost its tags), the page comes from the indexed text instead and says
+`source: "extracted"`; its offsets count that text, so a reader paging on
+from it keeps sending `find`.
 
 `POST …/files/{file_id}/publish` (spec 2026-09-15) is the Library file
 detail page's "Publish" action: reads the SAME blob `preview`/`raw` do,
@@ -11486,6 +11491,10 @@ metered server-side.
   Conversation on an agent they own; the session's agent notes come back as
   `agent` / `agent note`. A note never reaches another person's search, and
   admins get no exception.
+  While the `brain_pages` switch is on, an `organisation` hit on a Brain page
+  carries `page_url`, the reader link of that page, so an answer can cite it;
+  the field is absent otherwise, and while the item's audience no longer
+  matches the page it was last placed on.
   Params: `q` (required, 1–2,000 characters; longer queries answer `422`
   validation error), `k` (1–50,
   default 10), `client_session_id` (optional, `[A-Za-z0-9_-]{1,150}`, else
@@ -12554,11 +12563,59 @@ it. `POST /api/decision-offers/claude-code/shown` with `{"item_id",
 - /api/decision-offers/stop
 - /api/decision-offers/claude-code/shown
 
+### `/api/brain-pages` — Brain pages
+
+Behind the `brain_pages` switch: `404` while it is off, on the DuckDB backend
+or while corporate memory is off. Both need a person's own sign-in or personal
+access token.
+
+- /api/brain-pages/pages/{artifact_id}/sentences
+  The sentences of a Brain Page in page order, `{sentences: [{id, text}]}`, as
+  of the page revision in `?revision=` (default the head). The viewer sends
+  them to the page frame, which finds each sentence's text in the rendered
+  Markdown page and places its margin dot. Same access as the page: `404` when
+  the caller may not read it, it is not a live Brain page or the revision has
+  no record.
+- /api/brain-pages/pages/{artifact_id}/sentences/{sentence_id}
+  The source card a Brain Page's margin dot opens: `{sources: [{who, when,
+  their_words, conversation_url}], review_url}` for one sentence, as of the
+  page revision in `?revision=` (default the head). A source is what a person
+  said that the sentence rests on, only from items the caller receives;
+  `their_words` is `null` unless the caller curates one of the item's domains or
+  is an admin (other readers get `who` and `when`); `conversation_url` is set only when the caller may open that conversation
+  (`/chat?session=…` for the session owner, the transcript for an admin who may
+  read transcripts) and `review_url` (`/knowledge/memory?sel=<item>`) only for
+  an admin or a Domain Owner of one of the item's domains. `404` when the caller may
+  not read the page, it is not a live Brain page, the revision has no record or
+  the sentence is not in it (`sentence_id` is `bs_` and 16 hex characters).
+- /api/brain-pages/pages/{artifact_id}/suggestions
+  The Domain Owner panel of a Brain page: `{suggestions: [{proposal_id, item_id,
+  action, proposed_statement, current_statement, check_state, evaluation,
+  needs_person}]}` (`check_state` is the proposal's status; `evaluation` and
+  `needs_person` are the same fields Review's proposal list carries), the open
+  memory proposals that target an item on the page, plus open `create`
+  proposals made from comments on the page, that the caller may decide.
+  Admin-only proposals, proposals passed to Decision Owners and proposals
+  whose scope or domains would give the item a different audience than the
+  page's stay on the Review page. Empty for anyone who may decide none and for a Brain Space; `404` for an artifact the
+  caller may not read or that Agnes Brain did not publish. Decide them with `PATCH /api/memory/proposals/{proposal_id}`.
+- /api/brain-pages/read
+  One Brain page for an agent or person to read whole: `?ref=` is a page id or
+  title (an exact title, or a part that matches one title only) and the answer
+  is `{page: {id, title, url, in_short, text}, pages: []}`, with the page as
+  Markdown in `text`. An empty `ref`, or one that matches nothing, answers
+  `{page: null, pages: [{id, title, url, in_short}]}`: every page the caller may
+  read. Only Brain pages the caller may read are found. A page read inside a web
+  chat conversation is recorded as that conversation's use of the memory items
+  on it. `404` unless `brain_pages` and `brain_autopilot` are both on. CLI:
+  `agnes memory page [REF]`; MCP: `brain_page`.
+
 ### `/api/memory` — Corporate memory (knowledge base)
 
 - /api/memory-domain-suggestions
 - /api/memory-domain-suggestions/mine
 - /api/memory/admin/detection-runs
+- /api/memory/autopilot/runs
 - /api/memory/bundle
   The token-budgeted bundle of memory items that reach the caller, selected
   from memory items — see `docs/corporate-memory-v2.md` → *Delivery (M3)*;
@@ -13277,6 +13334,23 @@ names the semantic one, and queues its memory checks. The new proposal is
 admin-only. Errors: `404 proposal_not_found`, `422 unsupported_target_kind`
 for a memory proposal, `409 proposal_not_open` for a decided one and
 `422 empty_statement`. Audited as `memory.proposal_retargeted`.
+
+`POST /api/memory/autopilot/runs` lets Agnes judge the open memory proposals
+now, for an admin only, while `brain_autopilot` is on (`404 not_found`
+otherwise). Body: `{"limit"?}` (default 20, at most 200). It goes through every
+open memory proposal, oldest first, and judges up to `limit` of them with one
+model call each: an approved one is stored with `decided_by`
+`agnes-autopilot` (shown as Agnes), a rejected one closes as `rejected` with the
+reason in `decision_note`. A conflict, a proposal naming an agreed metric or
+glossary term, or one that widens an item is held for people instead (a
+conflict also gets its decision request). With `"rejected": true` it instead
+reopens up to `limit` proposals Agnes rejected and judges them again. The answer counts `approved`,
+`rejected`, `held`, `skipped` and `error`, gives `open` and `remaining` (open
+proposals this run did not reach) and one row per proposal in `results`
+(`proposal_id`, `outcome`, `reason`, `item_id`, `seconds`, and `trimmed` when
+Agnes stored a statement shortened to the person's own words). CLI:
+`agnes admin memory autopilot run`, which repeats the call until nothing is
+left. Audited as `memory.autopilot_run`.
 
 `PUT /api/memory/proposals/{proposal_id}/statement` rewrites the statement of a
 waiting memory proposal and checks it again. Body: `{"statement",

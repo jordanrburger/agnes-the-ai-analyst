@@ -12,6 +12,7 @@ import { ProseBlock } from '../../patterns/ProseView'
 import { canOpenAccess } from './access'
 import type { ImprovementApi } from './api'
 import { checkState } from './check-state'
+import { agnesDecision, autopilotOn } from './autopilot'
 import { CheckMark } from './CheckMark'
 import { ChecksList, evaluationFacts } from './checks'
 import { DomainCell } from './DomainCell'
@@ -126,6 +127,7 @@ export function proposalHeader(
   reviewHref: string,
 ): DetailHeader {
   const open = isOpen(proposal)
+  const agnes = agnesDecision(proposal)
   const semantic = proposal.target_kind === 'semantic_model'
   const gap = proposal.target_kind === 'source_gap'
   const step = gap
@@ -142,6 +144,7 @@ export function proposalHeader(
     (proposal.target_kind === 'memory' ||
       (proposal.target_kind === 'skill' && handlers.skillApply === true)) &&
     REEVALUABLE.includes(proposal.status) &&
+    !autopilotOn() &&
     !requeueIsRecommended
   )
     menu.push({ label: 'Re-run checks', onSelect: handlers.requeue })
@@ -165,12 +168,13 @@ export function proposalHeader(
       ? { label: 'Moved to memory', tone: 'stopped' }
       : { label: label(STATUS_LABELS, proposal.status), tone: statusTone(proposal.status) },
     facts: [
-      ...((proposal.target_kind === 'memory' &&
-        !(proposal.effects && proposal.action === 'retire')) ||
-      (proposal.target_kind === 'skill' && handlers.skillApply)
+      ...(!autopilotOn() &&
+      ((proposal.target_kind === 'memory' && !(proposal.effects && proposal.action === 'retire')) ||
+        (proposal.target_kind === 'skill' && handlers.skillApply))
         ? [{ label: 'Check', value: <CheckMark proposal={proposal} /> }]
         : []),
       { label: 'Why', value: proposal.effects?.reason ?? whyText(proposal) },
+      ...(agnes?.reason ? [{ label: "Agnes's reason", value: agnes.reason }] : []),
       { label: 'Created', value: <Timestamp value={proposal.created_at} /> },
       ...(proposal.decided_at
         ? [{ label: 'Decided', value: <Timestamp value={proposal.decided_at} /> }]
@@ -183,6 +187,7 @@ export function proposalHeader(
 }
 
 export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: ProposalHandlers) {
+  const agnes = agnesDecision(proposal)
   const step =
     proposal.target_kind === 'source_gap'
       ? null
@@ -255,11 +260,14 @@ export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: P
           )}
         </Note>
       )}
-      {proposal.decision_note && proposal.status !== 'merged' && !movedToMemory(proposal) && (
-        <Note tone="neutral" heading="Decision note">
-          {proposal.decision_note}
-        </Note>
-      )}
+      {!agnes &&
+        proposal.decision_note &&
+        proposal.status !== 'merged' &&
+        !movedToMemory(proposal) && (
+          <Note tone="neutral" heading="Decision note">
+            {proposal.decision_note}
+          </Note>
+        )}
     </>
   )
 }
@@ -363,6 +371,7 @@ function semanticSection(proposal: Proposal, readable: boolean): DetailSection |
 
 function checksSection(proposal: Proposal, client: ImprovementApi): DetailSection | null {
   if (proposal.target_kind !== 'memory' && proposal.target_kind !== 'skill') return null
+  if (autopilotOn()) return null
   if (proposal.effects && proposal.action === 'retire') return null
   const evaluation = proposal.verification
   return {
@@ -644,17 +653,21 @@ export function proposalAside(
                   ...(showHint
                     ? [{ label: 'Audience hint', value: <AudienceHintNote proposal={proposal} /> }]
                     : []),
-                  {
-                    label: 'Domain',
-                    value: (
-                      <DomainCell
-                        domainIds={proposal.domain_ids}
-                        unsharedIds={proposal.shared_with.unshared_domains}
-                        domains={domains}
-                        emptyText="None (admins decide it)"
-                      />
-                    ),
-                  },
+                  ...(autopilotOn()
+                    ? []
+                    : [
+                        {
+                          label: 'Domain',
+                          value: (
+                            <DomainCell
+                              domainIds={proposal.domain_ids}
+                              unsharedIds={proposal.shared_with.unshared_domains}
+                              domains={domains}
+                              emptyText="None (admins decide it)"
+                            />
+                          ),
+                        },
+                      ]),
                 ]),
             ...effectFacts(proposal),
             ...(proposal.topic

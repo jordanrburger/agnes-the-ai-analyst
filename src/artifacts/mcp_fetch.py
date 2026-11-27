@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import functools
 import hashlib
@@ -16,6 +17,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Context, Decimal
 from typing import Any, Awaitable, Callable, Iterable
 
+from src.artifacts import run_dispatch
 from src.artifacts.queries import (
     MAX_DECIMAL_PRECISION,
     MAX_FETCH_COLUMNS,
@@ -727,9 +729,11 @@ async def _default_call(
     *,
     before_dispatch: Callable[[], Any] | None = None,
 ) -> Any:
-    from app.services.passthrough_call import call_passthrough
+    from app.services import passthrough_call
 
-    return await call_passthrough(tool_id, arguments, ctx, before_dispatch=before_dispatch)
+    sharing = run_dispatch.active()
+    forward = {"call": sharing.forwarding(passthrough_call.call_tool_async)} if sharing is not None else {}
+    return await passthrough_call.call_passthrough(tool_id, arguments, ctx, before_dispatch=before_dispatch, **forward)
 
 
 def _default_context(principal: Any, attribution: Any) -> Any:
@@ -797,12 +801,13 @@ async def _page(
                 max(0, state.limits.max_fetch_bytes - tally.bytes),
                 max(0, state.limits.max_run_bytes - state.run_bytes),
             )
-            outcome = await call(
-                tool_id,
-                arguments,
-                replace(ctx, max_response_bytes=page_cap, executor=state.pool, sessions=state.sessions),
-                before_dispatch=reserve,
-            )
+            with run_dispatch.unshared() if "cursor_arg" in (spec.paging or {}) else contextlib.nullcontext():
+                outcome = await call(
+                    tool_id,
+                    arguments,
+                    replace(ctx, max_response_bytes=page_cap, executor=state.pool, sessions=state.sessions),
+                    before_dispatch=reserve,
+                )
         _check_deadline(state)
         wait = state.retry_wait(outcome)
         if wait is None:

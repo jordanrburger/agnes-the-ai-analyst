@@ -108,7 +108,8 @@ can use chat and hold the **Build apps** permission described in
 
 ## Sharing an app
 
-You choose who can open an app: only you, specific groups, or everyone. As
+You choose who can open an app: **Private** (only you and the people you add
+as collaborators), **Groups**, or **Everyone**. As
 the owner, change it from the app's detail page (reached from its row in
 [Artifacts](/apps)), or ask {{ brand }} in chat.
 
@@ -121,6 +122,16 @@ Decide how the app **reads data** before you share it widely:
 | **Service account** | The app reads data as a [service account](/documentation/service-accounts) an admin bound it to. Everyone who opens the app sees what the account may see, and the app keeps running when you leave. Only an admin chooses it (see *Running an app as a service account* below). Available where your admin has turned on **Service apps**. |
 
 On the app's page the **Data** block in the **Who sees what** panel has an (i) icon with the same explanation. If you can only view the app, or can edit it but not change its data identity, the panel shows a short sentence instead of the icon and the separate **Data identity** section is not shown. {{ brand }} warns you when you pick Owner for an app that is shared with anyone but you: everyone who can open this app sees what you can see.
+
+The app's header, the **Who sees what** panel and the details panel in the
+Apps list use the same words. Who can open it reads **Private**, **Groups** or
+**Everyone**, as in the Share dialog. Whose data it reads is **Reads as you**,
+**Reads as** the owner's name, **Reads as each person** or **Reads as** the
+service account's name for the owner, collaborators and admins; people who
+only open the app read **You see** the owner's **data** or **You see your own
+data**. When the app's service account is deactivated, these places say the
+app can't read data. **People & access** lists the groups that can open the
+app as **Can see**, like the Share dialog.
 
 If an app shows data not everyone should see, switch it to **Viewer** before
 you share it with a broad group. For the same reason, {{ brand }} may ask
@@ -303,6 +314,14 @@ trash**) are in its menu. An app that is not running has **Deploy** in the
 header instead, and a stopped app has **Start**, which brings back the last
 version that ran without deploying newer code (if no version has run yet, it
 asks you to deploy). Starting or deploying needs the Build apps permission.
+Redeploying an app that already has a live version asks first. The dialog
+names what ships: the live commit again, or the newest commit on `main` with
+the commits since the live one. It warns that the app restarts, and the deploy
+ships exactly the commit it named. An app that clones an external Git
+repository says it deploys whatever is on its branch at that moment. When
+{{ brand }} cannot check what ships, the dialog says so and **Deploy anyway**
+ships whatever is newest on `main`. A first
+deploy, a draft deploy and **Start** need no confirmation.
 Deleting permanently asks you to type the app's slug first. A section that needs the Postgres backend, or a file store
 your admin has not set up, says so instead of showing an error. Someone the app
 is only shared with sees the app's details but none of these sections, and a
@@ -358,7 +377,13 @@ page, and a tab the app does not declare opens the app's start page. An
 app that was asleep starts first, and the page says so while it opens. A draft, a
 stopped app or a linked app is not shown here and the page tells you why; if the
 app can't be shown inside {{ brand }}, the page says so and offers **Open in a new
-tab**. An app that has no address of its own shows inside {{ brand }} only for its
+tab**. An app that is marked running but doesn't send a page back (its address
+accepts the connection and then stays silent counts too) shows **Not answering** in
+the bar after a second look (a page that is still loading gets about 25 seconds to finish first), and the page offers **Try again**, which reopens the
+app and starts it again if it shut down; people who manage the app also get **Open
+logs**, everyone else can email its owner. {{ brand }} checks again every minute,
+and never says an app is not answering when it could not reach the service that
+runs apps. An app that has no address of its own shows inside {{ brand }} only for its
 owner; everyone else opens it at its address in a new tab, when the
 instance is set up to serve apps at its own address.
 
@@ -367,10 +392,15 @@ instance is set up to serve apps at its own address.
 An app opened inside {{ brand }} has an **Ask {{ brand }}** bar at the bottom of
 the page, when you can use chat. Type a question about what the app shows and
 send it. The answer is written in a panel under the app, which stays visible above it,
-and you can keep asking in the bar at the foot of the panel. The conversation
-has a row of small chat icons for your earlier conversations about this app
-(hover one for its title and a trash icon that deletes it), a button for a
-new one and a close button. In the bar, a
+and you can keep asking in the bar at the foot of the panel. The panel has a
+row of tabs for your conversations about this app, each named after its
+question, a button for a new one and a close button. It shows your 20 newest
+and says so when there are more; a link you saved to an older one still opens it. Your conversations are saved with your account, so they are
+there on another device too. Hover a tab,
+or open it, for an **Archive** button; the confirmation names the conversation
+and offers **Undo** for ten seconds, which brings you back into it. The address
+carries the open conversation (`?chat=<id>`), so a reload or a link you saved opens
+it again; a link to an archived or deleted conversation says so. In the bar, a
 small chip names the agent that responded, and an icon after the send arrow
 opens the conversation in the full chat; **Show
 conversation** opens it again. Drag the edge between the app and the

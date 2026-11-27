@@ -3931,6 +3931,16 @@ FIELDS: dict[str, _Field] = {
         "what they can decide now first. On by default. Off: separate Check and Next step columns, newest first.",
         "control": "toggle",
     },
+    "features.brain_pages": {
+        "label": "Brain pages",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Agnes publishes company memory as pages in Artifacts, one set per audience, with each statement's "
+        "sources. Comments on a page become suggestions for the memory. Needs Artifact knowledge for agents, "
+        "Published Spaces and the artifact viewer. Off: the pages cannot be opened and comments are not taken.",
+        "control": "toggle",
+    },
     "features.learned_check_results": {
         "label": "Show check results on Brain › Company memory",
         "area": "knowledge",
@@ -5164,6 +5174,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Scores each new message on the server. When a person corrects Agnes or teaches a fact, the "
         "conversation is analysed at once instead of after the quiet period, so the fact can reach others in "
         "minutes. Approval rules do not change. Off by default.",
+        "control": "toggle",
+    },
+    "features.brain_autopilot": {
+        "label": "Brain autopilot",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "Company memory runs on its own: Agnes keeps every correction, approves or rejects each change itself, "
+        "sends conflicts to the people behind them as decision cards, and gives conversations company memory as "
+        "Brain pages. No memory checks run and memory domains no longer limit who receives a fact. Off by default.",
         "control": "toggle",
     },
     "features.memory_team_hint_scope": {
@@ -8526,6 +8546,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The AI model that turns conversations into memory proposals and drafts their checks. "
         "Blank uses Claude Haiku 5.5, or the analysis model when Haiku 5.5 isn't available.",
+        "control": "model",
+    },
+    "corporate_memory_v2.brain_pages_model": {
+        "label": "Brain Pages model",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The AI model that writes Brain Pages and checks every sentence against the memory behind it. "
+        "Blank uses the instance's Sonnet model.",
         "control": "model",
     },
     "corporate_memory_v2.approval_policy": {
