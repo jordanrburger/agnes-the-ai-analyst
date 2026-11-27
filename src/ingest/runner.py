@@ -20,6 +20,7 @@ from src.ingest.collection_lock import (
 )
 from src.ingest.document import SourceDocument, embed_chunks, extract_document
 from src.ingest.embeddings import embedding_dimension
+from src.ingest.formats import TABULAR_EXTS
 from src.ingest.pages import pdf_page_starts, stored_source_name
 from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
 from src.ingest.tabular import EmptyExtraction, TabularIngest, UnsupportedTabular, ingest_tabular_detailed
@@ -28,7 +29,6 @@ from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora
 
 logger = logging.getLogger(__name__)
 
-TABULAR_EXTS = {"csv", "tsv", "parquet", "json", "jsonl", "xlsx", "xlsm", "xls"}
 # Only formats the vision API (src/ingest/vision._EXT_MEDIA) can actually read.
 # tif/tiff/bmp would route to vision but always return None → stuck 'pending'
 # with a misleading reason, so they fall through to the text path and get an
