@@ -1607,6 +1607,28 @@ in the trailing 10 minutes (`graph_ingest_runs`) for the connection's own
 collections. A connection whose backlog never needs more than one partition
 shows nothing extra.
 
+### Scan OCR daily spend cap (TEAG-3005)
+
+`extraction.scan_ocr.daily_spend_cap_usd` caps what scan OCR may spend in one UTC
+day. The figure is the sum of `llm_calls` for workload `ocr`, purposes `scan_ocr`
+and `scan_ocr_retry` (the page transcriptions and the triage call), read at most
+every 5 seconds. An empty value means 25 US dollars; `0` means no scan OCR; a value
+that is not a number of 0 or more stops scan OCR until it is fixed, and so does a
+ledger that cannot be read, so a failure never turns into unlimited spend. The
+check is made before each document, so documents already in flight finish and the
+overshoot is bounded by the crawl's parallel documents.
+
+At the cap the run pauses the way a permanent provider refusal does: no render and
+no call for the rest of the run, every skipped document lands in the ordinary
+`convert_empty` backlog, never `convert_failed`, and `extraction/retry-empty`
+replays it. The pause is reported as `daily_spend_cap` (or
+`daily_spend_cap_unreadable`) in the run's `scan_ocr` block, and it persists the
+same fleet-level `provider_limit` condition under the reason `ocr_daily_spend_cap`
+with a retry time at the next 00:00 UTC, so the extraction page shows it. An
+interactive upload that hits the cap fails with the cap message, since an upload
+has no backlog to replay from. The cap needs the Postgres app-state backend; on
+DuckDB scan OCR is not capped.
+
 ### Provider limits (TCRD-296 synthesis F.25)
 
 A live incident hit two shapes of "the provider will refuse EVERY call, not

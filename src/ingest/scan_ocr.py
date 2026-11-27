@@ -112,11 +112,13 @@ import base64
 import fnmatch
 import io
 import logging
+import math
 import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
@@ -439,6 +441,80 @@ def scan_ocr_enabled() -> bool:
     operator who turns this off mid-run means it.
     """
     return _config_value("extraction", "scan_ocr", "enabled", default=False) is True
+
+
+DEFAULT_DAILY_SPEND_CAP_USD = 25.0
+OCR_SPEND_PURPOSES = ("scan_ocr", "scan_ocr_retry")
+STOP_DAILY_SPEND_CAP = "daily_spend_cap"
+STOP_DAILY_SPEND_UNREADABLE = "daily_spend_cap_unreadable"
+_SPEND_CHECK_INTERVAL_S = 5.0
+_spend_reading: Optional[tuple[float, str, float]] = None
+
+
+def daily_spend_cap_usd() -> float:
+    raw = _config_value("extraction", "scan_ocr", "daily_spend_cap_usd", default=None)
+    if raw is None or raw == "":
+        return DEFAULT_DAILY_SPEND_CAP_USD
+    try:
+        cap = float(raw)
+    except (TypeError, ValueError):
+        return float("nan")
+    return cap if cap >= 0 else float("nan")
+
+
+def _utc_day_start(now: datetime) -> datetime:
+    return now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _ocr_spent_today(now: datetime) -> float:
+    global _spend_reading
+    from src.repositories import llm_calls_repo
+
+    day = _utc_day_start(now)
+    reading = _spend_reading
+    if (
+        reading is not None
+        and reading[1] == day.isoformat()
+        and time.monotonic() - reading[0] < _SPEND_CHECK_INTERVAL_S
+    ):
+        return reading[2]
+    spent = llm_calls_repo().cost_usd_since(workload="ocr", purposes=OCR_SPEND_PURPOSES, since=day)
+    _spend_reading = (time.monotonic(), day.isoformat(), spent)
+    return spent
+
+
+def daily_cap_stop(now: Optional[datetime] = None) -> Optional[tuple[str, str, float]]:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return None
+    now = now or datetime.now(timezone.utc)
+    resets_in = (_utc_day_start(now) + timedelta(days=1) - now).total_seconds()
+    cap = daily_spend_cap_usd()
+    if math.isnan(cap):
+        return (
+            STOP_DAILY_SPEND_UNREADABLE,
+            "extraction.scan_ocr.daily_spend_cap_usd is not a usable amount (a number of US dollars, 0 or more). "
+            "Scan OCR is stopped until it is fixed.",
+            resets_in,
+        )
+    try:
+        spent = _ocr_spent_today(now)
+    except Exception:  # noqa: BLE001 — an unreadable ledger must not become unlimited spend
+        logger.warning("scan OCR: could not read today's OCR spend", exc_info=True)
+        return (
+            STOP_DAILY_SPEND_UNREADABLE,
+            "Today's scan OCR spend could not be read, so scan OCR is stopped until it can be.",
+            resets_in,
+        )
+    if spent < cap:
+        return None
+    return (
+        STOP_DAILY_SPEND_CAP,
+        f"Scan OCR has spent {spent:.2f} of its {cap:.2f} US dollars for today (UTC). It resumes at 00:00 UTC, "
+        "or when an admin raises extraction.scan_ocr.daily_spend_cap_usd.",
+        resets_in,
+    )
 
 
 # --------------------------------------------------------------------------
@@ -1483,6 +1559,21 @@ class ScanTranscriber:
         if self.run_scoped and run_disabled() is not None:
             return ""
 
+        capped = daily_cap_stop()
+        if capped is not None:
+            reason, message, retry_after_s = capped
+            if not self.run_scoped:
+                raise ScanOcrUnavailable(message)
+            _mark_run_disabled(
+                reason=reason,
+                message=message,
+                provider=self._resolved_provider or "anthropic",
+                model=self.settings.model,
+                region=self._resolved_region,
+                retry_after_s=retry_after_s,
+            )
+            return ""
+
         pdfium = _import_pdfium()
         # Probed up front, not per page: a missing Pillow is a deployment
         # fault that would otherwise be reported as N identical page failures.
@@ -1810,7 +1901,15 @@ def run_disabled() -> Optional[dict[str, str]]:
         return dict(_RUN_DISABLED) if _RUN_DISABLED is not None else None
 
 
-def _mark_run_disabled(*, reason: str, message: str, provider: str, model: str, region: Optional[str]) -> None:
+def _mark_run_disabled(
+    *,
+    reason: str,
+    message: str,
+    provider: str,
+    model: str,
+    region: Optional[str],
+    retry_after_s: Optional[float] = None,
+) -> None:
     """Pause scan OCR for the REST of this run — the FIRST permanent
     provider refusal wins; a later one (from a concurrent page, or the next
     document) is a no-op, since the condition is already recorded and every
@@ -1837,7 +1936,7 @@ def _mark_run_disabled(*, reason: str, message: str, provider: str, model: str, 
                 return
             _RUN_DISABLED = {"disabled_reason": reason, "provider_error": message}
         logger.warning(
-            "scan OCR: provider refused (%s) — pausing scan OCR for the rest of this run: %s",
+            "scan OCR: pausing for the rest of this run (%s): %s",
             reason,
             message,
         )
@@ -1850,7 +1949,7 @@ def _mark_run_disabled(*, reason: str, message: str, provider: str, model: str, 
                 model=model,
                 region=region,
                 message=message,
-                retry_after_s=None,
+                retry_after_s=retry_after_s,
             )
         except Exception:  # noqa: BLE001 — observability, never load-bearing
             logger.debug("scan OCR: could not persist the provider_limit condition — continuing", exc_info=True)

@@ -2548,6 +2548,7 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         rules[("chat", "marketplace_delivery", key)] = (int, 1, None)
     rules[("extraction", "scan_ocr", "max_pages")] = (int, 1, SCAN_OCR_MAX_PAGES_CEILING)
     rules[("extraction", "scan_ocr", "concurrency")] = (int, 1, SCAN_OCR_MAX_CONCURRENCY)
+    rules[("extraction", "scan_ocr", "daily_spend_cap_usd")] = (float, 0, None)
     rules[("extraction", "scan_ocr", "triage", "preview_pages")] = (int, 1, None)
     for key in ("min_pages", "max_pages_for_preview"):
         rules[("extraction", "scan_ocr", "triage", key)] = (int, 0, None)
