@@ -148,9 +148,22 @@ const QUERY_FILLER: ReadonlySet<string> = new Set([
   'your',
 ])
 
-const coverageTerms = (query: string): string[] => [
-  ...new Set(wordsOf(query).filter((word) => !QUERY_FILLER.has(word) && !STOP_WORDS.has(word))),
-]
+const ACRONYM = /^\p{Lu}{2,}$/u
+
+const coverageTerms = (query: string): string[] => {
+  const mixedCase = /\p{Ll}/u.test(query)
+  return [
+    ...new Set(
+      (query.replace(/['’]s\b/giu, '').match(WORD) ?? [])
+        .filter(
+          (word) =>
+            (mixedCase && ACRONYM.test(word)) ||
+            !(QUERY_FILLER.has(word.toLowerCase()) || STOP_WORDS.has(word.toLowerCase())),
+        )
+        .map((word) => word.toLowerCase()),
+    ),
+  ]
+}
 
 const sentencesOf = (body: string) =>
   [...body.matchAll(/[^.!?\n]+[.!?]?/g)].map((match) => ({

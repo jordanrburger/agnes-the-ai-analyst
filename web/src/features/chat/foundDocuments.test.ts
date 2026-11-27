@@ -126,6 +126,25 @@ describe('found documents', () => {
     ])
   })
 
+  it('keeps acronyms and ignores possessive endings when judging full matches', () => {
+    const can = documentsOf({
+      ...search([
+        { file_id: 'f1', filename: 'a.md', text: 'CAN bus wiring.' },
+        { file_id: 'f2', filename: 'b.md', text: 'School bus maintenance.' },
+      ]),
+      args: { query: 'CAN bus' },
+    })
+    expect(can.map((d) => [d.name, d.partial])).toEqual([
+      ['a.md', false],
+      ['b.md', true],
+    ])
+    const owner = documentsOf({
+      ...search([{ file_id: 'f1', filename: 'a.md', text: 'Customer account setup.' }]),
+      args: { query: 'customer’s account' },
+    })
+    expect(owner.map((d) => d.partial)).toEqual([false])
+  })
+
   it('drops filler words from the search terms', () => {
     expect(searchTerms('What is the renewal fee for Acme?')).toEqual(['renewal', 'fee', 'acme'])
   })
