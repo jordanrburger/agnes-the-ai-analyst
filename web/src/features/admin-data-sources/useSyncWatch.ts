@@ -1,7 +1,8 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useMemo, useState } from 'react'
+import { ApiError } from '../../api/errors'
+import { currentIdentity } from '../../api/identityChange'
 import type { AdminDataSourcesClient } from './api'
-import { SYNC_WATCH_LIMIT_MS, SYNC_WATCH_MS } from './googleDrive'
 import type { SourceConnection } from './types'
 
 export interface SyncRecord {
@@ -24,36 +25,101 @@ export function syncRecord(connection: SourceConnection | undefined): SyncRecord
   return sync && typeof sync === 'object' ? (sync as SyncRecord) : {}
 }
 
+type WatchedSync = {
+  phase: 'in-flight' | 'unrecorded' | 'superseded' | 'finished'
+  sync?: SyncRecord
+}
+
+function inaccessible(error: unknown) {
+  return error instanceof ApiError && [401, 403, 404].includes(error.status)
+}
+
 export function useSyncWatch(
   client: AdminDataSourcesClient,
   connectionId: string | null,
-  jobId: string | null,
+  requestedJobId: string | null,
 ) {
   const queryClient = useQueryClient()
-  const [expired, setExpired] = useState(false)
+  const identity = currentIdentity()
+  const receiptKey = useMemo(
+    () => ['active-collection-sync', identity, connectionId],
+    [identity, connectionId],
+  )
+  const requested = useMemo(
+    () => ({ id: requestedJobId, identity: currentIdentity(), connectionId }),
+    [requestedJobId, connectionId],
+  )
+  const { data: sharedJobId } = useQuery<string | null>({
+    queryKey: receiptKey,
+    queryFn: skipToken,
+    gcTime: Infinity,
+  })
+  const issuedId = requested.identity === identity ? requested.id : null
+  const observedId = issuedId ?? sharedJobId ?? null
+  const [seen, setSeen] = useState({ key: receiptKey, id: observedId })
+  if (seen.key !== receiptKey || (observedId !== null && observedId !== seen.id))
+    setSeen({ key: receiptKey, id: observedId })
+  const jobId = observedId ?? (seen.key === receiptKey ? seen.id : null)
   useEffect(() => {
-    setExpired(false)
-    if (jobId === null) return
-    const timer = setTimeout(() => setExpired(true), SYNC_WATCH_LIMIT_MS)
-    return () => clearTimeout(timer)
-  }, [jobId])
+    if (issuedId && connectionId) queryClient.setQueryData(receiptKey, issuedId)
+  }, [issuedId, connectionId, receiptKey, queryClient])
   const watching = connectionId !== null && jobId !== null
   const query = useQuery({
-    queryKey: ['admin-source-connection', connectionId],
-    queryFn: () => client.connection(connectionId ?? ''),
+    queryKey: ['collection-sync-job', identity, connectionId, jobId],
     enabled: watching,
-    refetchInterval: (q) =>
-      expired || syncRecord(q.state.data).last_job_id === jobId ? false : SYNC_WATCH_MS,
+    retry: false,
+    queryFn: async (): Promise<WatchedSync> => {
+      const job = await client.documentReaderJob(jobId!)
+      if (job.status === 'queued' || job.status === 'running') return { phase: 'in-flight' }
+      if (job.status === 'failed') {
+        return {
+          phase: 'finished',
+          sync: {
+            last_job_id: job.id,
+            last_run_at: job.finished_at ?? undefined,
+            last_error: job.error || 'The sync job failed.',
+          },
+        }
+      }
+      const connection = await client.connection(connectionId!)
+      if (currentIdentity() === identity)
+        queryClient.setQueryData(['admin-source-connection', connectionId], connection)
+      const sync = syncRecord(connection)
+      if (sync.last_job_id === job.id) return { phase: 'finished', sync }
+      const newer =
+        sync.last_job_id &&
+        sync.last_run_at &&
+        job.finished_at &&
+        Date.parse(sync.last_run_at) > Date.parse(job.finished_at)
+      return { phase: newer ? 'superseded' : 'unrecorded' }
+    },
+    refetchInterval: ({ state }) => {
+      if (state.error) return inaccessible(state.error) ? false : 30_000
+      if (state.data?.phase === 'in-flight') return state.dataUpdateCount < 12 ? 5000 : 30_000
+      return false
+    },
   })
-  const sync = syncRecord(query.data)
-  const finished = watching && sync.last_job_id === jobId
+  const phase = query.data?.phase
+  const finished = watching && !query.isError && phase === 'finished'
+  const expired = watching && (query.isPaused || query.isError)
+  const superseded = watching && !query.isError && phase === 'superseded'
+  const unrecorded = watching && !query.isError && phase === 'unrecorded'
+  const running = watching && !expired && (!phase || phase === 'in-flight')
   useEffect(() => {
-    if (finished) void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
-  }, [finished, queryClient])
+    if (!finished && !superseded && !unrecorded && !inaccessible(query.error)) return
+    queryClient.setQueryData<string | null>(receiptKey, (current) =>
+      current === jobId ? null : current,
+    )
+    void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+  }, [finished, superseded, unrecorded, query.error, receiptKey, jobId, queryClient])
   return {
-    sync,
+    sync: query.data?.sync ?? {},
     finished,
-    running: watching && !finished && !expired,
-    expired: watching && expired,
+    superseded,
+    unrecorded,
+    running,
+    pending:
+      running || (watching && (query.isPaused || (query.isError && !inaccessible(query.error)))),
+    expired,
   }
 }

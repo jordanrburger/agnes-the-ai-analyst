@@ -73,6 +73,12 @@ in Google Drive, see [Making files available](/documentation/files-and-access).
    agnes admin jobs enqueue document-source-sync --payload '{"connection_id": "<connection-id>"}'
    ```
 
+In the connection details, **Destination Collection** shows how many documents
+in the Collection have been indexed. The total counts documents already in the
+Collection. People who can manage sharing can select **Manage sharing** to see
+who has access. While you watch a sync, the status follows that specific run
+through completion, including first runs that take more than three minutes.
+
 The connection's details show the folder, the Collection, the schedule, the time and
 result of the last sync (added, updated, unchanged, removed, failed) and, when
 the last run failed, why. **Edit** changes the folder, the Collection, the

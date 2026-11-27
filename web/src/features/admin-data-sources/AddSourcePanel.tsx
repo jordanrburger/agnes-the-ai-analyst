@@ -125,6 +125,7 @@ import {
   type DocumentSourceType,
 } from './documentSources'
 import { DocumentSourceFields, useSharePointFolders } from './DocumentSourceFields'
+import { providerLogo, providerSeed } from './providers'
 
 type Family =
   | Exclude<DocumentSourceType, 'google_drive_documents' | 'sharepoint_documents'>
@@ -147,12 +148,14 @@ const CONNECTION_METHODS = {
       {
         value: 'native',
         title: 'Use a service account',
-        description: 'Syncs pages from one space. People with Collection access can read them.',
+        description:
+          'Reads one space as an Atlassian service account. Everyone with access to the destination Collection sees the synced pages.',
       },
       {
         value: 'reader',
         title: 'Use each reader’s Atlassian account',
-        description: 'Each reader can see only the documents their Atlassian account can open.',
+        description:
+          'Reads as each reader’s own Atlassian account. Each reader sees only the pages their account can open.',
       },
     ],
   },
@@ -163,12 +166,13 @@ const CONNECTION_METHODS = {
         value: 'native',
         title: 'Use a service account',
         description:
-          'Syncs Google Docs from one folder. People with Collection access can read them.',
+          'Reads one folder as a Google service account. Everyone with access to the destination Collection sees the synced Google Docs.',
       },
       {
         value: 'reader',
         title: 'Use each reader’s Google account',
-        description: 'Each reader can see the files their Google account can open.',
+        description:
+          'Reads as each reader’s own Google account. Each reader sees only the files their account can open.',
       },
     ],
   },
@@ -178,13 +182,14 @@ const CONNECTION_METHODS = {
       {
         value: 'native',
         title: 'Connect a SharePoint tenant',
-        description: 'Choose the sites, libraries or folders to sync and configure reader access.',
+        description:
+          'Reads selected sites, libraries or folders as a Microsoft Entra app. Choose Collection sharing or keep SharePoint document permissions.',
       },
       {
         value: 'reader',
         title: 'Use an existing SharePoint folder',
         description:
-          'Requires a confirmed folder on an existing connection. Each reader sees only what their Microsoft account can open.',
+          'Reads a confirmed folder of an existing connection as each reader’s own Microsoft account. Each reader sees only what their account can open.',
       },
     ],
   },
@@ -312,6 +317,10 @@ function bundleLabel(plan: Plan | null): string {
     added > 0 ? `${made > 0 ? 'add' : 'Add'} to ${added} existing` : '',
   ].filter(Boolean)
   return `${parts.join(' · ')} & continue`
+}
+
+function ProviderMark({ name, type }: { name: string; type: string }) {
+  return <LogoOrMonogram name={name} src={providerLogo(type)} seed={providerSeed(type)} size={32} />
 }
 
 function tablesCount(source: DataSource | undefined): string {
@@ -1215,32 +1224,32 @@ export function AddSourcePanel({
       value: 'keboola' as Choice,
       title: browsable.length > 0 ? 'Connect a new Keboola project' : 'Keboola project',
       description: 'Buckets & tables, synced copies or live',
-      leading: <LogoOrMonogram name="Keboola" seed="keboola" size={24} />,
+      leading: <ProviderMark name="Keboola" type="keboola" />,
     },
     ...browsable.map((c) => ({
       value: projectChoice(c.id),
       title: `Add tables from ${c.name}`,
       description: `Keboola · ${tablesCount(sources.find((s) => s.id === c.id))}`,
-      leading: <LogoOrMonogram name={c.name} seed="keboola" size={24} />,
+      leading: <ProviderMark name={c.name} type="keboola" />,
       searchText: c.name,
     })),
     {
       value: 'bigquery' as Choice,
       title: 'BigQuery',
       description: 'Live queries, no copy',
-      leading: <LogoOrMonogram name="BigQuery" seed="bigquery" size={24} />,
+      leading: <ProviderMark name="BigQuery" type="bigquery" />,
     },
     {
       value: 'snowflake' as Choice,
       title: 'Snowflake',
       description: 'Live or saved queries, SQL warehouse',
-      leading: <LogoOrMonogram name="Snowflake" seed="snowflake" size={24} />,
+      leading: <ProviderMark name="Snowflake" type="snowflake" />,
     },
     {
       value: 'databricks' as Choice,
       title: 'Databricks',
       description: 'Saved queries · Unity Catalog',
-      leading: <LogoOrMonogram name="Databricks" seed="databricks" size={24} />,
+      leading: <ProviderMark name="Databricks" type="databricks" />,
     },
     ...(sharePoint || sharePointReaders
       ? [
@@ -1249,10 +1258,10 @@ export function AddSourcePanel({
             title: 'SharePoint',
             description: sharePointReaders
               ? sharePoint
-                ? 'Files from sites, libraries or folders'
+                ? 'Files from sites, libraries or folders, as a Microsoft Entra app or as each reader’s Microsoft account'
                 : CONNECTION_METHODS.sharepoint.items[1].description
               : CONNECTION_METHODS.sharepoint.items[0].description,
-            leading: <LogoOrMonogram name="SharePoint" seed="sharepoint" size={24} />,
+            leading: <ProviderMark name="SharePoint" type="sharepoint" />,
           },
         ]
       : []),
@@ -1262,9 +1271,11 @@ export function AddSourcePanel({
             value: 'confluence' as Choice,
             title: 'Confluence Cloud',
             description: confluenceReaders
-              ? DOCUMENT_SOURCES.confluence.description
+              ? nativeConfluence
+                ? 'Pages from selected spaces, as a service account or as each reader’s Atlassian account'
+                : CONNECTION_METHODS.confluence.items[1].description
               : CONNECTION_METHODS.confluence.items[0].description,
-            leading: <LogoOrMonogram name="Confluence Cloud" seed="confluence" size={24} />,
+            leading: <ProviderMark name="Confluence Cloud" type="confluence" />,
           },
         ]
       : []),
@@ -1274,7 +1285,7 @@ export function AddSourcePanel({
         value: kind,
         title: DOCUMENT_SOURCES[kind].name,
         description: DOCUMENT_SOURCES[kind].description,
-        leading: <LogoOrMonogram name={DOCUMENT_SOURCES[kind].name} seed={kind} size={24} />,
+        leading: <ProviderMark name={DOCUMENT_SOURCES[kind].name} type={kind} />,
       })),
     ...(claudeEnterprise
       ? [
@@ -1282,7 +1293,7 @@ export function AddSourcePanel({
             value: 'claude_enterprise' as Choice,
             title: 'Claude Enterprise',
             description: 'Token usage and activity per person',
-            leading: <LogoOrMonogram name="Claude Enterprise" seed="claude_enterprise" size={24} />,
+            leading: <ProviderMark name="Claude Enterprise" type="claude_enterprise" />,
             detail: (
               <p>
                 Reads usage from the Claude Enterprise Analytics API, never prompt content. Continue
@@ -1300,10 +1311,10 @@ export function AddSourcePanel({
             title: 'Google Drive',
             description: driveReaders
               ? googleDrive
-                ? 'Documents from Drive into a Collection'
+                ? 'Documents from Drive, as a service account or as each reader’s Google account'
                 : CONNECTION_METHODS.google_drive.items[1].description
-              : 'Google Docs from one folder, with Collection permissions',
-            leading: <LogoOrMonogram name="Google Drive" seed="google_drive" size={24} />,
+              : CONNECTION_METHODS.google_drive.items[0].description,
+            leading: <ProviderMark name="Google Drive" type="google_drive" />,
           },
         ]
       : []),
@@ -1311,14 +1322,14 @@ export function AddSourcePanel({
       value: 'csv' as Choice,
       title: 'CSV / files',
       description: 'Upload a file, nothing to connect',
-      leading: <LogoOrMonogram name="Files" seed="local" size={24} />,
+      leading: <ProviderMark name="Files" type="local" />,
       detail: <GuideCsv brand={brand} uploadsShared={uploadsShared} />,
     },
     {
       value: 'jira' as Choice,
       title: 'Jira',
       description: 'Real-time via webhooks',
-      leading: <LogoOrMonogram name="Jira" seed="jira" size={24} />,
+      leading: <ProviderMark name="Jira" type="jira" />,
       detail: <GuideJira />,
     },
   ]
