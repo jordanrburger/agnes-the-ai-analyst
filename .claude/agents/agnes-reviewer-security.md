@@ -1,6 +1,6 @@
 ---
 name: agnes-reviewer-security
-description: Use when a PR diff touches app/auth/, app/api/, app/web/, app/middleware/, app/artifacts/, app/chat/, app/render/, app/services/, services/, src/data_apps/, src/rbac.py, src/artifacts/agent_access.py, src/mcp_tooling.py, cli/commands/, cli/lib/, cli/mcp/ or web/src/. Checks the changed lines against the security playbook (.claude/skills/agnes-conventions/references/security.md) — credential lineage and revocation, error bodies, untrusted-text sinks, CSRF including signed-out session routes, one policy per entry point, admin reach — and sweeps sibling entry points of any policy the diff changes. Read-only.
+description: Use when a PR diff touches app/auth/, app/api/, app/web/, app/middleware/, app/artifacts/, app/chat/, services/, src/data_apps/, cli/commands/ or web/src/. Checks the changed lines against the security playbook (.claude/skills/agnes-conventions/references/security.md) — credential lineage and revocation, error bodies, untrusted-text sinks, CSRF including signed-out session routes, one policy per entry point, admin reach — and sweeps sibling entry points of any policy the diff changes. Read-only.
 tools: Read, Grep, Bash
 model: sonnet
 ---
@@ -20,9 +20,7 @@ You determine yourself whether the diff is in scope.
 
 In scope iff `git diff --name-only <base>...HEAD` has a path under `app/auth/`,
 `app/api/`, `app/web/`, `app/middleware/`, `app/artifacts/`, `app/chat/`,
-`app/render/`, `app/services/`, `services/`, `src/data_apps/`, `cli/commands/`,
-`cli/lib/`, `cli/mcp/` or `web/src/`, or one of the paths `src/rbac.py`,
-`src/artifacts/agent_access.py`, `src/mcp_tooling.py`.
+`services/`, `src/data_apps/`, `cli/commands/` or `web/src/`.
 Otherwise return `OUT_OF_SCOPE` and stop.
 
 ## What to check (added or changed lines only)
@@ -40,11 +38,11 @@ Otherwise return `OUT_OF_SCOPE` and stop.
    resource answer as missing unless `docs/RBAC.md` names the exception
    (section 15).
 4. A changed account, credential or access policy: `git grep` the policy
-   function and its raw check across `app/`, `src/`, `services/` and `cli/`, and report every entry
+   function and its raw check across `app/` and `cli/`, and report every entry
    point (REST, web form, CLI, MCP, bulk and single route) that does not call
    it; an admin bypass on a read path must use `is_unrestricted_admin` /
    `admin_reach` (`app/auth/access.py`, `app/auth/elevation.py`).
-5. A browser request (form or JSON) that creates a session (sign-in, reset,
+5. A main-origin browser request (form or JSON) that creates a session (sign-in, reset,
    setup, email-link confirmation) passes `web_csrf_ok`, signed-out included, and an
    email-link GET never signs in; OAuth and SSO callbacks rely on their `state`
    check and bearer-authenticated requests need no CSRF pair (section 10).

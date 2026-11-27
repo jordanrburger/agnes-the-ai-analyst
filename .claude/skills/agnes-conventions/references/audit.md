@@ -126,12 +126,13 @@ a length floor that treats a too-short secret as auth disabled — see
 half a fix leaves the key guessable through the other door.
 
 **A refused request is not a change.** A refused or failed request that the
-route's posture audits is recorded with its result, and a history view built
-from audit rows leaves out a row whose recorded HTTP status (`params.status`,
+route's posture audits is recorded with its result, and a history of successful
+changes built from audit rows leaves out a row whose recorded HTTP status (`params.status`,
 which the fallback may record alone) is 400 or more or that the shared
 classification (`classify_result` in `src/audit_helpers.py`) puts in `denied` or
-`error`, as `app/api/server_config_overview.py::_refused` does; a statusless
-save with no result is a change.
+`error`, as `app/api/server_config_overview.py::_refused` does; what remains
+still goes through the view's own change detection (an empty diff is no
+change).
 
 ## Non-HTTP surfaces
 

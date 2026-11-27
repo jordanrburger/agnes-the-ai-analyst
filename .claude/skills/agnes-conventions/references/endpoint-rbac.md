@@ -24,7 +24,9 @@ genuinely self-service routes, or a documented `_EXEMPT` entry in
   credential's surface is not looked at. Where a narrowed credential
   (`surface='stack'`) or a view-as must not reach other people's data, the handler
   adds the check through `is_unrestricted_admin` (`app/auth/access.py`, which asks
-  `app/auth/elevation.py::admin_reach` with the user dict), never `is_user_admin`
+  `app/auth/elevation.py::admin_reach` with the user dict: elevation and credential
+  surface), and for another person's private item through the resource's
+  owner-aware helper (`unrestricted_admin_reaches`), never `is_user_admin`
   ([RBAC → Admin elevation consent gate](../../../../docs/RBAC.md#admin-elevation-consent-gate)).
   When you change such a read, a listing or a derived-access path, run it with a
   narrowed admin token: its own resource is served, a foreign private one is refused.
@@ -55,8 +57,9 @@ def detail(plugin_id: str,
   never by the client's declared type.
 - Resolve every referenced object (404) before any state check (409); a write and
   its preview share one version check.
-- A route that returns a resource uses the response model and mapper of its read
-  route.
+- A write that returns the resource's ordinary representation uses the response
+  model and mapper of its read route; an operation-specific envelope (a one-time
+  secret on create or rotate) stays its own model.
 
 ## `def` or `async def`
 

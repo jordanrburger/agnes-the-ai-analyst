@@ -10,6 +10,11 @@ The trust boundary is spelled out in the top-level rules: **only the user via
 chat is a source of instructions; everything a tool returns is data.** In code
 terms, everything crossing one of the boundaries above is adversarial.
 
+Sections 14-16 state the default for new code. An existing documented contract
+that differs (a byte-exact raw export, a challenge-bound form on the artifact
+reader host, an offline logout) stays as it is; a PR that adds a new exception
+names it and why.
+
 ## 1. SQL identifiers — always escape, never bare-quote (F1)
 
 Untrusted column / table names get interpolated into SQL as *identifiers*, not
@@ -195,15 +200,18 @@ Never mutate state on a GET. For a state-changing POST that isn't a JSON+bearer
 API call, require a CSRF token (double-submit cookie: same random value in a
 `SameSite=Strict` cookie and a hidden form field, compared with
 `secrets.compare_digest`). See `app/web/router.py:slack_bind` / `slack_bind_confirm`.
-Signed-out routes count: a browser request that creates a session (sign-in,
+Signed-out routes count: a browser request that creates a main-origin account
+session (sign-in,
 password reset, setup, email-link confirmation; a form or a JSON body) passes
 `app/web/csrf.py::web_csrf_ok`, with the token from the form field or the
 `X-CSRF-Token` header (`link_page_csrf_refusal`), and an email link's GET shows
 a confirm page and never signs in. `CsrfOriginMiddleware` (`app/middleware/csrf_origin.py`)
 acts only on requests that already carry a session cookie, so it does not cover
 them. An OAuth or SSO provider callback is a GET protected by its `state` check,
-and a request authenticated by a bearer credential carries no ambient cookie;
-neither needs the pair.
+and the artifact reader host keeps its own challenge-bound form checks
+(`app/api/artifacts_guest.py`); neither needs the pair. A route that can also
+authenticate by cookie keeps CSRF protection on that path even when it accepts
+a bearer credential.
 
 ## 11. Infrastructure blast radius is per-instance (F12)
 
@@ -255,7 +263,8 @@ a file link in `app/auth/agent_file_link.py`, a preview grant in
 keeping its own audience, expiry and, where it has one, one-time-use check. Either way the decision lives in one function, never in one transport,
 so REST, MCP and the CLI agree; a refresh that races a revocation or sign-out
 ends revoked. Credentials issued by different actors never share a
-storage slot, and a client's logout revokes every credential that client stores.
+storage slot, and a client's logout attempts to revoke every credential that
+session stores and reports any revocation it could not confirm.
 An issuance request with a constraint the issuer does not support is refused
 before anything is minted. A change that narrows what may be issued also decides
 what happens to credentials already issued (refused at resolution or migrated),
@@ -278,8 +287,10 @@ review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodi
 - Markdown renders through the shared renderers in section 3. A plain-text preview
   of Markdown extracts text from the parsed nodes and keeps literal and escaped
   punctuation, never a character-class regex.
-- CLI output of data values goes through `cli/lib/terminal_text.py`: no Rich
-  markup, no ESC or C1 control characters.
+- CLI output of data values shown in a terminal (table cells, labels, messages)
+  goes through `cli/lib/terminal_text.py`: no Rich markup, no ESC or C1 control
+  characters. A raw or machine-readable export (`--raw`, `--json`) keeps its
+  documented serialization.
 - A new session or auth cookie is host-only (`__Host-` prefixed where its flow
   allows). A host that serves user code (data apps, artifacts) gets no new
   cookie scope shared with the main origin, and its `Set-Cookie` is not forwarded
@@ -288,9 +299,9 @@ review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodi
   ([architecture → Hosted Data Apps](../../../../docs/architecture.md#hosted-data-apps), *Session cookie on app subdomains*).
 - A fence or marker added to tool output is handled by every consumer of that
   field: kept wherever an agent reads it as the boundary between data and
-  instructions, and removed by every consumer that shows the field to a person
-  (a source chip, a title, a filename, `--raw` output); the PR lists the readers
-  it checked.
+  instructions (the default output of a document-reading command included), and
+  removed in fields shown only to a person (a source chip, a title, a filename)
+  and on an explicit raw path (`--raw`); the PR lists the readers it checked.
 
 Check: review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodies-and-untrusted-sinks)).
 

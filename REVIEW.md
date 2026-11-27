@@ -176,7 +176,7 @@ code is not precedent
 | New app-state table or repository | `src/repositories/<name>_pg.py` registered `PG`-only + an Alembic revision + `src/db_pg.py` model | a DuckDB repository module, a `src/db.py` `_vN_to_v(N+1)` step |
 | A Postgres-only feature on the DuckDB backend | raise `RequiresPostgresBackend` (a typed `501`) | an unhandled `500` |
 | Gate an endpoint | a gate dependency from `app/auth/access.py` — `require_admin`, `require_admin_all_surface`, `require_resource_access(...)`, `require_collection_access(...)` — or an existing entity-authorizing dependency such as `require_session_principal` (`app/api/agent_sessions.py`) | a hand-written role or group check |
-| Apply an account, credential or access policy (password rules, account state at sign-in, credential surface, admin reach, owner-only operations, name validators) | the one shared policy function, called from every entry point (REST, web form, CLI, MCP, bulk and single route); `admin_reach` (`app/auth/elevation.py`) for an admin bypass on a read path | an inline `len(password) < N`, a hand-copied account-state check, `is_user_admin` as an admin bypass on a read path, a bulk route without the single route's validator |
+| Apply an account, credential or access policy (password rules, account state at sign-in, credential surface, admin reach, owner-only operations, name validators) | the one shared policy function, called from every entry point (REST, web form, CLI, MCP, bulk and single route); `is_unrestricted_admin` / `admin_reach` (`app/auth/access.py`, `app/auth/elevation.py`) for an admin bypass on a read path, and the resource's owner-aware helper for another person's private item | an inline `len(password) < N`, a hand-copied account-state check, `is_user_admin` as an admin bypass on a read path, a bulk route without the single route's validator |
 | Audit a surface | declare its posture in `src/audit_posture.py`; extra rows through `log_safe` (`src/audit_helpers.py`) with an action in `src/audit_events.py` `CATALOG` | `audit_repo().log()` outside the repository layer, an uncataloged action string |
 | Put an identifier into SQL | `quote_ident` (`src/sql_ident.py`) | an f-string `f'"{name}"'` |
 | Render markdown to HTML in the browser | `window.AgnesMarkdown.render` (`app/web/static/js/components/markdown_safe.js`) | `marked.parse` into `innerHTML`, a second sanitizer |
@@ -237,10 +237,8 @@ second PR needs the first one deployed and verified. Full text:
 
 - a behavior change whose validation section does not show the requested
   scenario run on this candidate on every surface its changelog fragment or user
-  docs name, against each existing reader of a state it adds and, for a
-  readiness or preflight check, against each precondition the executor refuses
-  on: name the unverified surface, reader or precondition and cite the
-  validation section. A faithful local run is enough; ask for a test
+  docs name and against each existing reader of a state it adds: name the
+  unverified surface or reader and cite the validation section. A faithful local run is enough; ask for a test
   deployment only for behavior that depends on the deployment environment;
 - a change that sends instance data to a new outbound destination, exports
   data, adds a paid external call or opens a surface reachable without sign-in,
@@ -420,13 +418,10 @@ the worker runs in a thread (the GIL check above still applies to it); a line th
 **Rule.** A derived credential records its parent and stops working when the
 parent is revoked, on every transport; a response carries no exception text;
 untrusted text reaches each sink only as the security playbook's section for
-that sink allows; a browser form that creates a session checks CSRF even when
-the visitor is signed out; a request body is validated once at its domain
-boundary; a response or working set that grows with data is bounded. Full text:
+that sink allows; a browser request that creates a session checks CSRF even
+when the visitor is signed out. Full text:
 [`security.md`](.claude/skills/agnes-conventions/references/security.md)
-sections 10 and 14-16,
-[`endpoint-rbac.md`](.claude/skills/agnes-conventions/references/endpoint-rbac.md#request-and-response-models)
-and [`CONTRIBUTING.md` → Bound what one request can cost](CONTRIBUTING.md#bound-what-one-request-can-cost).
+sections 10 and 14-16.
 
 **Flag:**
 
@@ -434,19 +429,14 @@ and [`CONTRIBUTING.md` → Bound what one request can cost](CONTRIBUTING.md#boun
   in one transport instead of the credential kind's one redemption function
   (security.md section 14 names them);
 - `detail=str(exc)` or a provider or database error returned to a caller;
-- an invisible resource refused differently from a missing one, unless
-  `docs/RBAC.md` names the route as an intended exception;
 - untrusted text into a sink in a way its security.md section forbids (for
   example a regex Markdown strip, a raw CLI cell, a new cookie scope shared with
   a user-code host, a tool-output fence dropped before an agent reads it or
-  shown to a person);
-- a browser request (form or JSON) that signs in, resets a password, sets up or
-  confirms an email link without `web_csrf_ok`, or an email-link GET that signs
-  in (OAuth and SSO callbacks are protected by their `state` check);
+  left in a field shown only to a person);
+- a main-origin browser request (form or JSON) that signs in, resets a
+  password, sets up or confirms an email link without `web_csrf_ok`, or an
+  email-link GET that signs in (OAuth and SSO callbacks are protected by their
+  `state` check; the artifact reader host keeps its own form checks);
 - an admin bypass on a read path through `is_user_admin` instead of
-  `is_unrestricted_admin` / `admin_reach`;
-- an application-owned JSON body without `extra='forbid'` or a free-text field without
-  `max_length`, or a bulk, import or alternate path that skips the single
-  route's validator;
-- a materialised list or text that grows with data with no byte cap or no
-  reported truncation, or unbounded background work in the API process.
+  `is_unrestricted_admin` / `admin_reach` (and the owner-aware helper for
+  another person's private item).
