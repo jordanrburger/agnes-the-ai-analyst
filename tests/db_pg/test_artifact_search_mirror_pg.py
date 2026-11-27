@@ -654,6 +654,7 @@ def test_a_sweep_that_fills_its_retirement_budget_queues_the_next_one(
     texts = [f"section {i}" for i in range(links.SWEEP_BATCH * 50 + 1)]
     assert _write(repo, made, small, texts, keep=large)
     assert _old_model_rows(pg_engine, made, large) == len(texts)
+    assert [m for _, m in _vectors(pg_engine, made)].count(small) == len(texts)
 
     assert links.run_index_job({})["continued"] is True
     assert len(_queued_continuations()) == 1
@@ -663,4 +664,5 @@ def test_a_sweep_that_fills_its_retirement_budget_queues_the_next_one(
     assert "continued" not in links.run_index_job({})
     assert _queued_continuations() == []
     assert _old_model_rows(pg_engine, made, large) == 0
+    assert small not in [m for _, m in _vectors(pg_engine, made)]
     assert repo.artifacts_out_of_sync_with_search_index(10) == []
