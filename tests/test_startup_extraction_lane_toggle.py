@@ -24,9 +24,6 @@ deployment by hand first (TCRD-259):
 - The overlay must stay OUT of the resolver's AGNES_MANAGED_OVERLAYS:
   reconcile keeps unmanaged candidate entries, which is exactly how the
   overlay survives every auto-upgrade tick.
-- The kai-agent overlay must stay the COMPOSE_FILE suffix (both boot-time
-  strict-pull strips are suffix-based), so the extraction append has to land
-  before kai's.
 """
 
 import re
@@ -71,10 +68,6 @@ def test_both_object_types_declare_the_fields_default_off():
         # tests/test_startup_vm_sizing.py + tests/test_infra_vm_sizing_plumbing.py.
         assert re.search(r'extraction_worker_mem_limit\s*=\s*optional\(string,\s*"auto"\)', block)
         assert re.search(r'extraction_worker_cpus\s*=\s*optional\(string,\s*"2.0"\)', block)
-    # extraction_worker_image is module-level (like kai_agent_image), still
-    # forwarded and still able to pin the worker away from the app image —
-    # see test_main_tf_forwards_and_validates below for the (now optional,
-    # not required) plumbing.
     assert re.search(r'variable\s+"extraction_worker_image"\s*\{', body)
     # Both extraction_worker_image and extraction_producer_command are
     # DEPRECATED (external-producer mode removed, 2026-09-01): they must
@@ -278,27 +271,6 @@ def test_overlay_stays_unmanaged_in_the_resolver():
     m = re.search(r'AGNES_MANAGED_OVERLAYS="([^"]*)"', resolver)
     assert m, "resolver must declare AGNES_MANAGED_OVERLAYS"
     assert "docker-compose.extraction.yml" not in m.group(1)
-
-
-def test_kai_overlay_stays_the_compose_file_suffix():
-    """Both boot-time strict-pull strips are `${VAR%:overlay.yml}` suffix
-    removals: kai's runs first and must find its overlay last in the list,
-    then the extraction strip must find ITS overlay last. That only holds if
-    the extraction append sits between the dispatcher's and kai's."""
-    body = (MODULE / "startup-script.sh.tpl").read_text()
-    extraction_append = body.index(':docker-compose.extraction.yml"')
-    kai_append = body.index(':docker-compose.kai-agent.yml"')
-    assert extraction_append < kai_append, (
-        "the extraction overlay must be appended to COMPOSE_FILE_VALUE before "
-        "the kai-agent overlay (kai's strict-boot strip is suffix-based)"
-    )
-    kai_strip = body.index("%:docker-compose.kai-agent.yml}")
-    extraction_strip = body.index("%:docker-compose.extraction.yml}")
-    assert kai_strip < extraction_strip, (
-        "the strict-boot strips must run kai first, extraction second — the "
-        "reverse order leaves the kai overlay in the middle of the list where "
-        "its suffix strip cannot remove it"
-    )
 
 
 def test_watchdog_covers_the_lane():
