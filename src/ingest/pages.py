@@ -9,8 +9,6 @@ writes into the markdown it stores:
 * PDF — :data:`src.ingest.convert.PAGE_BREAK` between every page, from both
   the structure pass and scan OCR. An unreadable or blank page still
   contributes its (empty) slot, so the n-th separator always opens page n+1.
-  Read only from the converter's fresh output: a stored copy read back from
-  disk may be a scan transcript from before rules inside a page were escaped.
 * PowerPoint — markitdown's ``<!-- Slide number: N -->`` before each slide.
 
 Which of the two applies is decided by the document's source type, never by
