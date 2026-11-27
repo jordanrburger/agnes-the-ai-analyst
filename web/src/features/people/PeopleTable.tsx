@@ -43,12 +43,14 @@ export interface PeopleLinks {
 export function PersonFace({
   person,
   size = 24,
+  neutral,
 }: {
   person: { name?: string | null; email?: string | null }
   size?: number
+  neutral?: boolean
 }) {
   const label = person.name?.trim() || person.email?.split('@')[0] || '?'
-  return <LogoOrMonogram name={label} seed={person.email ?? label} size={size} />
+  return <LogoOrMonogram name={label} seed={person.email ?? label} size={size} neutral={neutral} />
 }
 
 export function AgentBadge() {
