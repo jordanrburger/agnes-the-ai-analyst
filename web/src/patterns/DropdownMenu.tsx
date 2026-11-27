@@ -36,7 +36,7 @@ export const clickEndsMousePress = (
   clickAt: number,
 ): boolean => !isTouchOrPen(clickType) && pressAt !== null && clickAt - pressAt < PRESS_TO_CLICK_MS
 
-export const clickEndsTouchTap = (openedAt: number | null, clickAt: number): boolean =>
+export const followsTouchTap = (openedAt: number | null, clickAt: number): boolean =>
   openedAt !== null && clickAt >= openedAt && clickAt - openedAt < TAP_TO_CLICK_MS
 
 const releasedInside = (event: PointerEvent<HTMLElement>): boolean => {
@@ -76,6 +76,7 @@ function Trigger({
   onPointerDown,
   onPointerUp,
   onPointerCancel,
+  onMouseDown,
   onClick,
   ...props
 }: ComponentProps<typeof Base.Trigger>) {
@@ -100,6 +101,10 @@ function Trigger({
     onPointerCancel?.(event)
     if (tap) tap.touchPointer.current = null
   }
+  const mousePressed = (event: MouseEvent<HTMLButtonElement>) => {
+    onMouseDown?.(event)
+    if (tap && followsTouchTap(tap.touchOpenedAt.current, event.timeStamp)) event.preventDefault()
+  }
   const clicked = (event: MouseEvent<HTMLButtonElement>) => {
     onClick?.(event)
     if (!tap || event.detail === 0 || event.defaultPrevented) return
@@ -107,7 +112,7 @@ function Trigger({
     const tappedAt = tap.touchOpenedAt.current
     tap.mousePressAt.current = null
     tap.touchOpenedAt.current = null
-    if (clickEndsTouchTap(tappedAt, event.timeStamp)) return
+    if (followsTouchTap(tappedAt, event.timeStamp)) return
     if (clickEndsMousePress(clickPointerType(event), pressAt, event.timeStamp)) return
     tap.setOpen(!tap.open)
   }
@@ -117,6 +122,7 @@ function Trigger({
       onPointerDown={pressed}
       onPointerUp={released}
       onPointerCancel={cancelled}
+      onMouseDown={mousePressed}
       onClick={clicked}
     />
   )
