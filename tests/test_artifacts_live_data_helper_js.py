@@ -518,19 +518,26 @@ Object.assign(scenarios, {
 
   async withheld_kpi_names_its_reason() {
     routes = {
-      'GET /': [[200, {mode: 'viewer', queries: [{name: 'a'}], refresh_min_interval_s: 60}]],
+      'GET /': [[200, {mode: 'viewer', queries: [{name: 'a'}, {name: 'b'}], refresh_min_interval_s: 60}]],
       'GET /a': [[200, {columns: [], rows: [], row_count: null, truncated: false,
         last_error: 'synthetic withheld reason 4711',
         verification: {status: 'lapsed', reason: 'definition_changed'}}]],
+      'GET /b': [[200, {columns: [], rows: [], row_count: 0, truncated: false,
+        last_error: 'synthetic refused reason 4712',
+        verification: {status: 'unverified', reason: 'feature_disabled'}}]],
     };
     const defined = loadComponents();
     await settle();
-    const kpi = new defined['agnes-kpi']();
-    kpi.setAttribute('query', 'a');
-    kpi.setAttribute('value', 'value');
-    kpi.connectedCallback();
-    await settle();
-    return {text: kpi.textContent};
+    const texts = {};
+    for (const name of ['a', 'b']) {
+      const kpi = new defined['agnes-kpi']();
+      kpi.setAttribute('query', name);
+      kpi.setAttribute('value', 'value');
+      kpi.connectedCallback();
+      await settle();
+      texts[name] = kpi.textContent;
+    }
+    return texts;
   },
 });
 
@@ -781,6 +788,6 @@ def test_bind_marks_an_element_with_its_query_and_row_key():
 
 
 def test_a_withheld_kpi_shows_why_instead_of_a_missing_column():
-    """A tile whose rows the server withholds shows the server's reason, not a missing column."""
-    text = _run("withheld_kpi_names_its_reason")["text"]
-    assert "synthetic withheld reason 4711" in text.lower()
+    texts = _run("withheld_kpi_names_its_reason")
+    assert "synthetic withheld reason 4711" in texts["a"].lower()
+    assert "synthetic refused reason 4712" in texts["b"].lower()
