@@ -1373,7 +1373,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_runs": "List An Agent's Runs",
     "agent_attention": "List Runs Waiting On You",
     "agent_schedules": "List Your Scheduled Runs",
-    "agent_schedule_propose": "Propose A Schedule Change For The Owner To Apply",
+    "agent_schedule_propose": "Create Or Change This Agent's Schedules",
     "agent_schedule_list": "List This Agent's Schedules And Proposals",
     "agent_computer": "Show The Computer An Agent Works On",
     "computer_request_person": "Ask Your Owner To Take Over The Computer",

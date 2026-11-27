@@ -25391,6 +25391,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/schedule-proposals/{proposal_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["undo_schedule_proposal_api_v1_schedule_proposals__proposal_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{session_id}": {
         parameters: {
             query?: never;
@@ -49021,6 +49037,7 @@ export interface components {
             agent_id: string;
             agent_name?: string | null;
             agent_slug?: string | null;
+            applied_in_turn: boolean;
             before?: components["schemas"]["ScheduleTermsOut"] | null;
             changed_fields: string[];
             confirm_url?: string | null;
@@ -49039,6 +49056,8 @@ export interface components {
             status: string;
             target_schedule_id?: string | null;
             timezone: string;
+            undoable: boolean;
+            undone_at?: string | null;
         };
         ScheduleRowOut: {
             agent_id: string;
@@ -53956,6 +53975,11 @@ export interface components {
             instruction_id: string;
             status: "active" | "removed";
             text?: string | null;
+        };
+        UndoScheduleProposalOut: {
+            proposal: components["schemas"]["ScheduleProposalOut"];
+            schedule?: components["schemas"]["ScheduleOut"] | null;
+            undone: boolean;
         };
         UnfreezeBody: {
             reason?: string | null;
@@ -141958,6 +141982,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScheduleProposalOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_schedule_proposal_api_v1_schedule_proposals__proposal_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndoScheduleProposalOut"];
                 };
             };
             401: {

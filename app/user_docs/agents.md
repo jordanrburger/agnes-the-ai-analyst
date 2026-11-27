@@ -289,20 +289,22 @@ agnes agent instruction-artifact <slug> --clear          # back to the typed ins
   **Run now** tests it once without moving its next run.
 
 - **Ask your agent for one:** in a web chat with your own agent, say what
-  you want and when, for example "warn me every working day at 9:00". The
-  agent writes a proposal in your time zone and gives you a link. Open it to
-  see the exact cadence, the next run times and the full prompt, then press
-  **Create schedule**, or **Decline**. Where the chat card is switched on, the
-  same terms appear in a card under the agent's reply and you press the
-  buttons there. The proposal page links back to the conversation. Nothing is scheduled until you press
-  Create, only you can do it, and a proposal expires after a day. The agent
-  must be ready (not a draft or paused), and proposals work in a web chat
-  only, not in Slack or Teams. Your time zone is the one in your personal
-  agent settings, else the instance default. In a chat with the default
-  assistant (a new chat, not one of your named agents) you can ask the same
-  way, for example "send me the actual ARR every morning". Each run of that
-  schedule then shows as a run card in the chat where you asked for it, and
-  a later change to it from another chat moves its next runs there. If you
+  you want and when, for example "warn me every working day at 9:00". Where
+  the chat card is switched on and your approval level for that agent is
+  **Everything** or **Everything except critical**, the schedule is created at
+  once in your time zone and a card under the agent's reply shows it (the
+  cadence, the next runs and the full prompt) with **Undo**. Undo deletes it
+  again; only you can press it, in your browser. At **Always ask** the agent
+  writes a proposal instead: the card (or, without the chat card, a link to the
+  proposal page) shows the same terms, and nothing is scheduled until you press
+  **Create schedule**, or **Decline**. A proposal expires after a day. The
+  agent must be ready (not a draft or paused), and this works in a web chat
+  only, not in Slack, Teams or a scheduled run. Your time zone is the one in
+  your personal agent settings, else the instance default. In a chat with the
+  default assistant (a new chat, not one of your named agents) you can ask the
+  same way, for example "send me the actual ARR every morning". Each run of
+  that schedule then shows as a run card in the chat where you asked for it,
+  and a later change to it from another chat moves its next runs there. If you
   delete that chat for good, the next run opens a new chat named after the
   schedule and its runs show up there.
 
@@ -310,17 +312,22 @@ agnes agent instruction-artifact <slug> --clear          # back to the typed ins
   in plain words what you want about the agent's schedules: "move the morning
   report to 8:16", "pause the weekly digest", "resume it", "delete the Friday
   check", "run it in Prague time". The agent looks at the agent's schedules
-  first; if your words could mean several, it asks you once which one, then
-  puts one card under its reply. The card says what it will do (Change
-  schedule, Pause, Resume or Delete), shows each changed field as before and
-  after, and the next runs after the change. Press **Apply change**, **Pause**,
-  **Resume** or **Delete schedule**, or **Decline**; the list on the Agents
-  page updates by itself. Nothing changes until you press the button. If the
-  schedule was edited after the card appeared, or the agent proposed again for
-  the same schedule, the card says so and has no buttons: ask the agent again.
-  A deleted schedule stops future runs; a run already queued or running
-  finishes and the run history stays. Pausing and deleting also work while the
-  agent is paused.
+  first; if your words could mean several, it asks you once which one. At
+  **Everything** or **Everything except critical** the change is made at once
+  and the card under its reply says what was done (Changed, Paused, Resumed or
+  Deleted) with each changed field as before and after, and **Undo**. Undo
+  puts the earlier terms back, resumes what was paused, pauses what was
+  resumed, or brings a deleted schedule back as a new schedule (its earlier
+  run history stays with the deleted one). If the schedule was changed again
+  after that, Undo changes nothing and says so; change it on the Agents page
+  instead. At **Always ask** the card is a proposal: press **Apply change**,
+  **Pause**, **Resume** or **Delete schedule**, or **Decline**, and nothing
+  changes until you press the button. If the schedule was edited after a
+  proposal appeared, or the agent proposed again for the same schedule, the
+  card says so and has no buttons: ask the agent again. The list on the Agents
+  page updates by itself. A deleted schedule stops future runs; a run already
+  queued or running finishes and the run history stays. Pausing and deleting
+  also work while the agent is paused.
 
 **Results in your conversation.** When automatic scheduled results are enabled,
 a successful check saves its final answer in your main conversation with the
