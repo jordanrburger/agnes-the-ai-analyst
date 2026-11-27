@@ -685,12 +685,18 @@ async def read_memo_scope(request: Request) -> AsyncIterator[None]:
         _request_reads.set(None)
 
 
+def _memo_switched_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("request_read_memo"))
+
+
 class ReadMemoMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope.get("method") not in ("GET", "HEAD"):
+        if scope["type"] != "http" or scope.get("method") not in ("GET", "HEAD") or not _memo_switched_on():
             await self.app(scope, receive, send)
             return
         store = _ReadStore()

@@ -5985,6 +5985,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Most data one preview on BigQuery may process, estimated before it runs. "
         "Default 10 GiB; 0 removes the cap.",
     },
+    "features.request_read_memo": {
+        "label": "Remember repeated reads in a request",
+        "area": "server",
+        "group": "Server",
+        "tier": "advanced",
+        "help": "Pages that load many pieces at once read each repeated row from the database once per "
+        "request. Turn off only if a page ever shows data that is out of date. On by default.",
+        "control": "toggle",
+    },
     "features.admin_server_resources": {
         "label": "Show server resources to admins",
         "area": "server",
