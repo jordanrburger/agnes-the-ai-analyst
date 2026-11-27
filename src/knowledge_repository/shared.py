@@ -24,6 +24,7 @@ from src.knowledge_repository.search import (
     _plain,
     _snippet,
     normalize_path,
+    query_vector,
 )
 
 SWITCH = "knowledge_repository_sharing"
@@ -614,7 +615,6 @@ def list_shared(reader_user_id: str, *, owner: str | None, session_id: str | Non
 
 
 def _search_view(view: _OwnerView, query: str, prefix: str | None, k: int) -> tuple[list[tuple[float, dict]], str]:
-    from src.ingest.embeddings import embed_builtin_query
     from src.ingest.retrieval import rank_chunks
 
     candidates = _index().search_candidates(reader=view.reader, query=query, path_prefix=prefix)
@@ -639,7 +639,7 @@ def _search_view(view: _OwnerView, query: str, prefix: str | None, k: int) -> tu
                 }
             )
     return (
-        rank_chunks(current, query, k=k, q_vec=embed_builtin_query(query), builtin_vectors=True)
+        rank_chunks(current, query, k=k, q_vec=query_vector(query, current), builtin_vectors=True)
         if current
         else ([], "low")
     )

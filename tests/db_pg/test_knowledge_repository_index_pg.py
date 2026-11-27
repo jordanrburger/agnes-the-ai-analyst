@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import inspect
 import json
-import os
 from pathlib import Path
 
 import pytest
-import yaml
 
 from app.chat.types import Surface
 from src.ingest.embeddings import builtin_dimension, builtin_model_key
@@ -644,14 +642,12 @@ def test_the_stored_vectors_of_a_chunk_follow_its_text(vault, monkeypatch):
     assert victim not in left and len(left) == len(_chunk_hashes()) - 1
 
 
-def _read_notes_from_the_index() -> None:
-    from app import instance_config
-
-    path = Path(os.environ["DATA_DIR"]) / "state" / "instance.yaml"
-    config = yaml.safe_load(path.read_text(encoding="utf-8"))
-    config["features"] = {"knowledge_repository_search_index": True}
-    path.write_text(yaml.dump(config), encoding="utf-8")
-    instance_config.reset_cache()
+def _read_notes_from_the_index(world, on: bool = True) -> None:
+    sections = {"features": {"knowledge_repository_search_index": on}}
+    response = world.client.post(
+        "/api/admin/server-config", headers=_bearer(world.tokens.admin), json={"sections": sections}
+    )
+    assert response.status_code == 200, response.text
 
 
 def test_search_from_the_one_index_finds_the_same_chunks_and_vectors_for_each_reader(vault, monkeypatch):
@@ -660,6 +656,7 @@ def test_search_from_the_one_index_finds_the_same_chunks_and_vectors_for_each_re
 
     index = knowledge_repository_index_repo()
     served = (builtin_model_key(), "fp-served", builtin_dimension())
+    monkeypatch.setattr("src.ingest.embeddings.embed_builtin_query", lambda text: [0.5] * served[2])
     fingerprints = [("not-served", "fp-other", 7), served]
     monkeypatch.setattr(search_mirror, "_fingerprints", lambda: fingerprints)
     _mirror(f"UPDATE knowledge_repository_chunks SET embedding = array_fill(0.5::real, ARRAY[{served[2]}])")
@@ -682,21 +679,30 @@ def test_search_from_the_one_index_finds_the_same_chunks_and_vectors_for_each_re
             for search in searches
         ]
 
-    before = found()
-    assert all(before[:3]) and before[0][0][-1]
-    assert len({row[0] for row in before[0]}) > len({row[0] for row in before[3]}) > 0
-    _read_notes_from_the_index()
+    def answered(query: str = "the") -> list[tuple]:
+        response = _search(vault, _bearer(vault.tokens.owner), query)
+        assert response.status_code == 200, response.text
+        return sorted((hit["path"], str(hit["section"]), hit["score"]) for hit in response.json()["results"])
 
-    assert found() == before
+    before, answered_before = found(), answered()
+    assert all(before[:3]) and before[0][0][-1] and answered_before
+    assert len({row[0] for row in before[0]}) > len({row[0] for row in before[3]}) > 0
+    _read_notes_from_the_index(vault)
+
+    assert found() == before and answered() == answered_before
+    _mirror("DELETE FROM search_vectors")
+    assert answered("discount alpha bravo charlie delta")
     _mirror("DELETE FROM search_documents WHERE kind = 'note_chunk'")
     assert not any(found())
+    _read_notes_from_the_index(vault, on=False)
+    assert found() == before
 
 
 def test_search_from_the_one_index_never_crosses_people_or_trusts_a_stale_copy(vault):
     from src.repositories import knowledge_repository_index_repo
 
     index = knowledge_repository_index_repo()
-    _read_notes_from_the_index()
+    _read_notes_from_the_index(vault)
 
     def found(reader) -> list[dict]:
         return index.search_candidates(reader=reader, query=CANARY)
