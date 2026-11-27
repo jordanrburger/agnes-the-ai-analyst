@@ -38,5 +38,5 @@ a8452a68961abe6a96588df148e383e31ba23b58ba202c12a74dded2c8269995  .codex/agents/
 25ba2da023d769354af2636f360808cfa101d5c0f15921c93c01aa72c80f0eeb  .codex/agents/agnes-reviewer-parity.toml
 0888cedb9efec76096487d48f26e21f37c3003d37279de8ddf5c607d865a462a  .codex/agents/agnes-reviewer-rbac.toml
 5a0334b9026fc920e11ddee18f47e80d2ac23a674542b5c6283b882abec5fabf  .codex/agents/agnes-reviewer-rules.toml
-ddadcce79a14447c89785658cc273b9357c4298fd9ca5503a668a8bd199380a4  .codex/agents/agnes-reviewer-security.toml
+3fa014ba1d22b7f097eec0b52d924e945bd91f7f1b2baeb3cb7bdf861319e1c7  .codex/agents/agnes-reviewer-security.toml
 bdf078d7ba2f6363ca078ca0d57e0ea8b472b11207660175db1c795828c315e7  .codex/agents/agnes-reviewer-ui.toml

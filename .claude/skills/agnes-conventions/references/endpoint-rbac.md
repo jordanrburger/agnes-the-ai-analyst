@@ -19,11 +19,14 @@ genuinely self-service routes, or a documented `_EXEMPT` entry in
 - **`require_resource_access(ResourceType.X, "{path_param}")`**
   (`app/auth/access.py::require_resource_access`) — entity-scoped access. It's a FACTORY returning a
   dependency; the 2nd arg is a format string resolved against the route's
-  path params at request time. Only an admin with full reach passes without a grant:
-  an admin bypass you add asks `app/auth/elevation.py::admin_reach` with the user dict,
-  never `is_user_admin`, so a narrowed credential (`surface='stack'`), a paused admin
-  and a view-as are decided like a member ([RBAC → Admin elevation consent gate](../../../../docs/RBAC.md#admin-elevation-consent-gate)).
-  When you change a protected read, a listing or a derived-access path, run it with a
+  path params at request time. Its admin short-circuit (`can_access`) is decided
+  on the user id: an elevated admin passes, a paused admin does not, and the
+  credential's surface is not looked at. Where a narrowed credential
+  (`surface='stack'`) or a view-as must not reach other people's data, the handler
+  adds the check through `is_unrestricted_admin` (`app/auth/access.py`, which asks
+  `app/auth/elevation.py::admin_reach` with the user dict), never `is_user_admin`
+  ([RBAC → Admin elevation consent gate](../../../../docs/RBAC.md#admin-elevation-consent-gate)).
+  When you change such a read, a listing or a derived-access path, run it with a
   narrowed admin token: its own resource is served, a foreign private one is refused.
   Examples: `app/api/marketplace.py::curated_detail` (interpolated), `app/api/chat.py::require_chat_access` (fixed id).
 
@@ -39,9 +42,11 @@ def detail(plugin_id: str,
 
 ## Request and response models
 
-- A request body is a pydantic model with `extra='forbid'`; every free-text field
-  has `max_length` and refuses control and bidi characters; a shared password has
-  a minimum length; an admin-writable config value has a format validator.
+- A structured JSON request body is a pydantic model with `extra='forbid'`; every
+  free-text field has `max_length` and refuses the control and bidi characters
+  its content does not need (multiline text and SQL keep line breaks and tabs);
+  a shared password has a minimum length; an admin-writable config value has a
+  format validator. Uploads stay multipart and streamed.
 - A field is validated once, server-side, at its domain boundary: the single,
   bulk, import and every other transport path that writes it call the same
   validator with the same limits. An upload's type is decided by its content,

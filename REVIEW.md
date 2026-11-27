@@ -237,8 +237,10 @@ second PR needs the first one deployed and verified. Full text:
 
 - a behavior change whose validation section does not show the requested
   scenario run on this candidate on every surface its changelog fragment or user
-  docs name and against each existing reader of a state it adds: name the
-  unverified surface or reader and cite the validation section. A faithful local run is enough; ask for a test
+  docs name, against each existing reader of a state it adds and, for a
+  readiness or preflight check, against each precondition the executor refuses
+  on: name the unverified surface, reader or precondition and cite the
+  validation section. A faithful local run is enough; ask for a test
   deployment only for behavior that depends on the deployment environment;
 - a change that sends instance data to a new outbound destination, exports
   data, adds a paid external call or opens a surface reachable without sign-in,
@@ -415,20 +417,35 @@ the worker runs in a thread (the GIL check above still applies to it); a line th
 
 ## 11. Credentials, error bodies and untrusted sinks
 
-**Rule.** A credential records its parent and stops working when the parent is
-revoked, on every transport; a response carries no exception text; untrusted
-text reaches only the sinks the security playbook names; a route that creates a
-session checks CSRF even when the visitor is signed out. Full text:
+**Rule.** A derived credential records its parent and stops working when the
+parent is revoked, on every transport; a response carries no exception text;
+untrusted text reaches each sink only as the security playbook's section for
+that sink allows; a browser form that creates a session checks CSRF even when
+the visitor is signed out; a request body is validated once at its domain
+boundary; a response or working set that grows with data is bounded. Full text:
 [`security.md`](.claude/skills/agnes-conventions/references/security.md)
-sections 10 and 14-16.
+sections 10 and 14-16,
+[`endpoint-rbac.md`](.claude/skills/agnes-conventions/references/endpoint-rbac.md#request-and-response-models)
+and [`CONTRIBUTING.md` → Bound what one request can cost](CONTRIBUTING.md#bound-what-one-request-can-cost).
 
 **Flag:**
 
-- a mint path with no stored parent, or a revocation or expiry check in one
-  transport instead of `resolve_token_to_user`;
+- a derived-credential mint with no stored parent, or a revocation or expiry
+  check in one transport instead of the credential's one redemption function
+  (`resolve_token_to_user` for a general bearer token);
 - `detail=str(exc)` or a provider or database error returned to a caller;
-- untrusted text into a sink outside security.md sections 3 and 16 (a regex
-  Markdown strip, a raw CLI cell, a cookie shared with a user-code host);
-- a sign-in, reset, setup or email-link route without `web_csrf_ok`, or a GET
-  that signs in;
-- an admin bypass on a read path through `is_user_admin` instead of `admin_reach`.
+- an invisible resource refused differently from a missing one, unless
+  `docs/RBAC.md` names the route as an intended exception;
+- untrusted text into a sink in a way its security.md section forbids (for
+  example a regex Markdown strip, a raw CLI cell, a new cookie scope shared with
+  a user-code host, a tool-output fence dropped before an agent reads it);
+- a browser form POST that signs in, resets a password, sets up or confirms an
+  email link without `web_csrf_ok`, or an email-link GET that signs in (OAuth
+  and SSO callbacks are protected by their `state` check);
+- an admin bypass on a read path through `is_user_admin` instead of
+  `is_unrestricted_admin` / `admin_reach`;
+- a structured JSON body without `extra='forbid'` or a free-text field without
+  `max_length`, or a bulk, import or alternate path that skips the single
+  route's validator;
+- a materialised list or text that grows with data with no byte cap or no
+  reported truncation, or unbounded background work in the API process.

@@ -125,9 +125,12 @@ a length floor that treats a too-short secret as auth disabled — see
 `app/auth/scheduler_token.py`. Fix both directions of a shared secret at once;
 half a fix leaves the key guessable through the other door.
 
-**A refused request is not a change.** A refused or failed request is audited
-with its result, and a history view built from audit rows shows only
-`result = success` rows as changes.
+**A refused request is not a change.** A refused or failed request that the
+route's posture audits is recorded with its result, and a history view built
+from audit rows counts as changes only rows the shared classification
+(`classify_result` / `RESULT_CLASS_CASE_SQL` in `src/audit_helpers.py`) puts in
+`success` and whose recorded HTTP status is below 400
+(`app/api/server_config_overview.py::_refused`).
 
 ## Non-HTTP surfaces
 

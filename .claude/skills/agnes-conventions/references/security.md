@@ -195,11 +195,14 @@ Never mutate state on a GET. For a state-changing POST that isn't a JSON+bearer
 API call, require a CSRF token (double-submit cookie: same random value in a
 `SameSite=Strict` cookie and a hidden form field, compared with
 `secrets.compare_digest`). See `app/web/router.py:slack_bind` / `slack_bind_confirm`.
-Signed-out routes count: sign-in, password reset, setup and email-link
-confirmation create a session and need the same pair (`app/web/csrf.py::web_csrf_ok`),
-and an email link's GET shows a confirm page and never signs in.
-`CsrfOriginMiddleware` (`app/middleware/csrf_origin.py`) acts only on requests
-that already carry a session cookie, so it does not cover them.
+Signed-out routes count: a browser form POST that creates a session (sign-in,
+password reset, setup, email-link confirmation) needs the same pair
+(`app/web/csrf.py::web_csrf_ok`), and an email link's GET shows a confirm page
+and never signs in. `CsrfOriginMiddleware` (`app/middleware/csrf_origin.py`)
+acts only on requests that already carry a session cookie, so it does not cover
+them. An OAuth or SSO provider callback is a GET protected by its `state` check,
+and a request authenticated by a bearer credential carries no ambient cookie;
+neither needs the pair.
 
 ## 11. Infrastructure blast radius is per-instance (F12)
 
@@ -241,11 +244,14 @@ write-time one is what stops a silently dead config.
 
 A credential minted from, alongside or on behalf of another one (a bundle PAT, a
 file link, a preview or viewer grant, an OAuth access and refresh pair, a CLI
-session) stores its parent, and `resolve_token_to_user`
-(`app/auth/pat_resolver.py`) refuses it once the parent is revoked or expired.
-Revocation and expiry are decided in that shared resolver, never in one
-transport, so REST, MCP and the CLI agree; a refresh that races a revocation or
-sign-out ends revoked. Credentials issued by different actors never share a
+session) stores its parent, and its redemption path refuses it once the parent
+is revoked or expired. A general bearer token is decided in
+`resolve_token_to_user` (`app/auth/pat_resolver.py`); a purpose-bound one (a
+file link, a preview grant, an OAuth refresh token) in its own redemption code,
+which keeps its audience, expiry and one-time-use checks and adds the parent
+check. Either way the decision lives in one function, never in one transport,
+so REST, MCP and the CLI agree; a refresh that races a revocation or sign-out
+ends revoked. Credentials issued by different actors never share a
 storage slot, and a client's logout revokes every credential that client stores.
 An issuance request with a constraint the issuer does not support is refused
 before anything is minted. A change that narrows what may be issued also decides
@@ -271,11 +277,16 @@ review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodi
   punctuation, never a character-class regex.
 - CLI output of data values goes through `cli/lib/terminal_text.py`: no Rich
   markup, no ESC or C1 control characters.
-- A session or auth cookie is `__Host-` prefixed. A host that serves user code
-  (data apps, artifacts) never shares a cookie scope with the main origin, and
-  its `Set-Cookie` is not forwarded for the parent domain.
-- A fence or marker added to tool output is stripped by every consumer of that
-  field; the PR lists the readers it checked.
+- A new session or auth cookie is host-only (`__Host-` prefixed where its flow
+  allows). A host that serves user code (data apps, artifacts) gets no new
+  cookie scope shared with the main origin, and its `Set-Cookie` is not forwarded
+  for the parent domain. The session cookie hosted data apps read on their
+  subdomain is the documented exception, with the proxy's cookie filtering
+  ([architecture → Hosted Data Apps](../../../../docs/architecture.md#hosted-data-apps), *Session cookie on app subdomains*).
+- A fence or marker added to tool output is handled by every consumer of that
+  field: kept wherever an agent reads it as the boundary between data and
+  instructions, removed only where the consumer's contract asks for raw text
+  (a `--raw` flag); the PR lists the readers it checked.
 
 Check: review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodies-and-untrusted-sinks)).
 
@@ -288,5 +299,6 @@ named `password`; a caller-supplied path opened without containment; a new
 `ATTACH … TOKEN` without `is_attach_host_allowed`; a state-changing GET route;
 `_resolve_env_refs` applied to admin-written config; an
 `os.environ.get(<a name read from config>)` with no `is_*_env_allowed` check;
-`detail=str(e` in an error body; a `_set_login_cookie` call without
-`web_csrf_ok`; a new token mint with no parent column.
+`detail=str(e` in an error body; a browser form POST that calls
+`_set_login_cookie` without `web_csrf_ok`; a new derived-credential mint with no
+parent.
