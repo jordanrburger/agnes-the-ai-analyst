@@ -193,8 +193,8 @@ async def approve_suggestion(
             color=payload.color,
             created_by=user.get("email") or user["id"],
         )
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        raise HTTPException(status_code=409, detail="slug_exists")
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+        raise HTTPException(status_code=409, detail="slug_exists") from exc
     sugg_repo.resolve(
         sid,
         status="approved",

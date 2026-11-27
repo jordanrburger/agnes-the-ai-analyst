@@ -2432,7 +2432,7 @@ def _try_open_system_db(db_path: str) -> duckdb.DuckDBPyConnection:
                 f"(v{snapshot_version} vs target v{SCHEMA_VERSION}); "
                 f"auto-recovery refused. Broken DB at {broken}. "
                 f"Manual recovery: cp {snapshot} {db_path}"
-            )
+            ) from e
 
         logger.warning(
             "WAL replay failed (%s) — auto-restoring from pre-migrate "

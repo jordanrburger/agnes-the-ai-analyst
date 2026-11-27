@@ -2830,7 +2830,7 @@ def _resolve_report(
                 f"If no tracker holds it any more: agnes admin issue unlink {row['number']} --reason '<why>'"
             ),
         ) from owned
-    except IssueAlreadyResolved:
+    except IssueAlreadyResolved as exc:
         # Re-read: `row` was fetched while the report was still open, so it
         # carries no resolver and no timestamp. Formatting the conflict from
         # it told the losing admin "#42 was already resolved by None at None"
@@ -2840,7 +2840,7 @@ def _resolve_report(
         by, at = winner.get("resolved_by"), winner.get("resolved_at")
         detail = f" by {by}" if by else ""
         when = f" at {at}" if at else ""
-        raise _err(409, "already_resolved", f"#{row['number']} was already resolved{detail}{when}")
+        raise _err(409, "already_resolved", f"#{row['number']} was already resolved{detail}{when}") from exc
 
     if done is None:
         raise _not_found(row["id"])

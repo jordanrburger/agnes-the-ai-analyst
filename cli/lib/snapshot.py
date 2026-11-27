@@ -196,13 +196,13 @@ def create_snapshot_core(
     if ttl is not None and ttl.strip().lower() != "none":
         try:
             parse_duration(ttl)
-        except ValueError:
+        except ValueError as exc:
             raise SnapshotError(
                 f"Error: invalid --ttl {ttl!r}. Use a duration like 7d, 24h, or 90m.",
                 code="invalid_ttl",
                 exit_code=2,
                 hint="Use a duration like 7d, 24h, or 90m, or 'none'.",
-            )
+            ) from exc
     if not is_safe_name(name):
         raise SnapshotError(
             f"Error: snapshot name {name!r} is not a safe identifier. "

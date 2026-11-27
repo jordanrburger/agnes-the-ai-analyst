@@ -42,16 +42,16 @@ def telegram_verify(
     """Verify a code to link Telegram account."""
     try:
         chat_id = link_account(user["id"], request.code)
-    except PairingThrottled:
+    except PairingThrottled as exc:
         raise HTTPException(
             status_code=429,
             detail="Too many failed code attempts; wait a few minutes and try again",
-        )
-    except ChatLinkedElsewhere:
+        ) from exc
+    except ChatLinkedElsewhere as exc:
         raise HTTPException(
             status_code=409,
             detail="This Telegram chat is linked to another account; unlink it there, then send /start for a new code",
-        )
+        ) from exc
     if chat_id is None:
         raise HTTPException(status_code=400, detail="Invalid or expired code")
 

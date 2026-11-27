@@ -292,7 +292,7 @@ def _validated_schedules(
         try:
             cadence = _cadence_of(item, stored.get(name), (zone, shown), now, kept_zone)
         except ScheduleNotConvertible as exc:
-            raise _err(400, "invalid_schedule", f"schedule '{name}': {exc}")
+            raise _err(400, "invalid_schedule", f"schedule '{name}': {exc}") from exc
         items.append(
             {
                 "name": name,

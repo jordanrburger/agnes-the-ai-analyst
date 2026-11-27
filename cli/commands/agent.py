@@ -1955,13 +1955,13 @@ def _poll_job(job_id: str, timeout_s: float, *, budget_s: int | None = None) -> 
         except AgnesTransportError as exc:
             resp = None
             last_error = str(exc)
-        except KeyboardInterrupt:
+        except KeyboardInterrupt as err:
             typer.echo(
                 f"Stopped waiting for job {job_id}. The run keeps going server-side and is not cancelled. "
                 f"Check it later with: agnes agent job {job_id} --wait",
                 err=True,
             )
-            raise typer.Exit(130)
+            raise typer.Exit(130) from err
         if resp is not None:
             if resp.status_code != 200:
                 _fail(resp)
@@ -1974,13 +1974,13 @@ def _poll_job(job_id: str, timeout_s: float, *, budget_s: int | None = None) -> 
         if attempt < max_attempts - 1:
             try:
                 time.sleep(_POLL_INTERVAL_S)
-            except KeyboardInterrupt:
+            except KeyboardInterrupt as err:
                 typer.echo(
                     f"Stopped waiting for job {job_id}. The run keeps going server-side and is not cancelled. "
                     f"Check it later with: agnes agent job {job_id} --wait",
                     err=True,
                 )
-                raise typer.Exit(130)
+                raise typer.Exit(130) from err
     if last_error:
         typer.echo(f"The last status check failed: {last_error}", err=True)
     waited = (
@@ -2248,9 +2248,9 @@ def agent_file(
         raise typer.Exit(1)
     try:
         written = api_get_stream(download_path, str(target), overwrite=force, path=path)
-    except FileExistsError:
+    except FileExistsError as err:
         typer.echo(refusal, err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from err
     except V2ClientError as exc:
         _fail_stream(exc)
         return
