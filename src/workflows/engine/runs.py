@@ -679,10 +679,15 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
         )
         definitions[tree_run["id"]] = (row or {}).get("definition") or {}
     shown = [s for s in steps if not internal_step(s["step_path"])]
+    bodies = {run_id: _step_bodies(definition) for run_id, definition in definitions.items()}
     result: dict[str, Any] = {
         "run": _summary(tree[0]),
         "runs": [_summary(r) | {"parent_run_id": r["parent_run_id"], "depth": r["depth"]} for r in tree],
-        "steps": [_step_view(s) for s in shown],
+        "steps": [
+            _step_view(s)
+            | {"agent_text_fields": agent_text_fields(bodies.get(s["run_id"], {}).get(s["step_path"]), s.get("output"))}
+            for s in shown
+        ],
         "invocations": invocations,
         "paths": paths_report(tree, definitions, steps, tree[0]["mode"]),
     }
@@ -724,6 +729,29 @@ def _approvals_by_invocation(root_run_id: str) -> dict[str, list[dict[str, Any]]
 
 def internal_step(step_path: str) -> bool:
     return step_path in INTERNAL_STEPS or step_path.endswith(INTERNAL_STEP_SUFFIXES)
+
+
+def _step_bodies(definition: dict[str, Any]) -> dict[str, Any]:
+    from src.workflows.validator import iter_steps
+
+    found: dict[str, Any] = {}
+    for name, body in iter_steps(definition.get("do") or []):
+        found.setdefault(name, body)
+    return found
+
+
+def agent_text_fields(body: Any, output: Any) -> list[str] | None:
+    if not isinstance(body, dict) or "agent" not in body:
+        return None
+    schema = body.get("output_schema")
+    if not isinstance(schema, dict) or not isinstance(output, dict):
+        return []
+    names = [
+        key.removesuffix("?")
+        for key, kind in schema.items()
+        if isinstance(key, str) and isinstance(kind, str) and kind.strip() == "string"
+    ]
+    return [name for name in names if isinstance(output.get(name), str)]
 
 
 def _step_view(step: dict[str, Any]) -> dict[str, Any]:

@@ -136,6 +136,7 @@ export function decisionAnswer(
 export interface AnswerRow {
   label: string
   value: string
+  kind: 'text' | 'markdown' | 'json'
 }
 
 const MAX_ANSWER_ROWS = 20
@@ -146,20 +147,27 @@ function scalarText(value: string | number | boolean | null): string {
   return typeof value === 'number' ? formatNumber(value) : value
 }
 
-export function answerRows(output: unknown): AnswerRow[] | null {
+export function answerRows(output: unknown, agentText?: ReadonlySet<string>): AnswerRow[] | null {
   if (output === null || typeof output !== 'object' || Array.isArray(output)) return null
   const entries = Object.entries(output as Record<string, unknown>)
   if (entries.length === 0 || entries.length > MAX_ANSWER_ROWS) return null
   const rows: AnswerRow[] = []
   for (const [name, value] of entries) {
-    if (
-      value !== null &&
-      typeof value !== 'string' &&
-      typeof value !== 'number' &&
-      typeof value !== 'boolean'
-    )
+    const label = humanise(name)
+    if (typeof value === 'string' && agentText?.has(name) && value.trim() !== '') {
+      rows.push({ label, value, kind: 'markdown' })
+    } else if (
+      value === null ||
+      typeof value === 'string' ||
+      typeof value === 'number' ||
+      typeof value === 'boolean'
+    ) {
+      rows.push({ label, value: scalarText(value), kind: 'text' })
+    } else if (agentText) {
+      rows.push({ label, value: JSON.stringify(value, null, 2), kind: 'json' })
+    } else {
       return null
-    rows.push({ label: humanise(name), value: scalarText(value) })
+    }
   }
   return rows
 }
