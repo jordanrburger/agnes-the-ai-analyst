@@ -448,6 +448,23 @@ def _policied_sample_key(table_id: str, n: int, relation: PoliciedRelation) -> s
     return f"{table_id}|{n}|policy:{digest}"
 
 
+def _no_access_scope(table_id: str, user, conn) -> dict | None:
+    from app.services.restricted_tables import NO_ACCESS, policy_restricted_tables, table_restriction
+
+    restriction = table_restriction(table_id, user)
+    if restriction is None or restriction["state"] != NO_ACCESS:
+        return None
+    entries = policy_restricted_tables([table_id], user, conn) or [
+        {
+            "table": table_id,
+            "restricted_by": "policy",
+            "state": NO_ACCESS,
+            "request_access_packages": [],
+        }
+    ]
+    return row_scope_payload([table_id], entries)
+
+
 def build_sample(
     conn: duckdb.DuckDBPyConnection,
     user: dict,
@@ -472,6 +489,10 @@ def build_sample(
     refuse_materialized_bigquery(user, row)
 
     source_type = row.get("source_type") or ""
+
+    blocked = _no_access_scope(table_id, user, conn)
+    if blocked is not None:
+        return {"table_id": table_id, "rows": [], "source": source_type, "row_scope": blocked}
 
     # Internal source — never cache. Sample rows here are RBAC-scoped per
     # caller (alice sees alice's rows; admin sees all), so a shared cache

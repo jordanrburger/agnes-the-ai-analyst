@@ -21,7 +21,7 @@ from cli.lib.query_scope import (
 )
 from cli.lib.terminal_text import terminal_plain
 from cli.profile import WorkspaceProfileMismatch
-from cli.query_hints import refuse_profile_mismatch, remote_table_hint, row_scope_note
+from cli.query_hints import refuse_profile_mismatch, remote_table_hint, restricted_line, row_scope_note
 
 # Default TTL for auto-snapshots created by the --auto-snapshot fallback
 # (#616). Reused if still fresh, rebuilt once elapsed.
@@ -587,6 +587,9 @@ def _query_remote(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False
     scope_note = row_scope_note(data.get("row_scope"))
     if scope_note:
         typer.echo(scope_note, err=True)
+    restricted = restricted_line(data.get("row_scope"))
+    if restricted:
+        typer.echo(restricted, err=True)
     # Soft-enforce semantic advisory: present only when the server's semantic
     # layer had something to say about this statement (an error-severity
     # constraint violation, or a used metric with no expression for the engine

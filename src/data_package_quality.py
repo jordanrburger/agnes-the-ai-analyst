@@ -229,7 +229,12 @@ def table_quality(table_id: str, user: Any, conn: Any = None) -> list[dict[str, 
             {
                 "package": {"id": pkg["id"], "slug": pkg["slug"], "name": pkg["name"]},
                 "table": mark,
-                "report": summary,
+                "report": {
+                    **summary,
+                    "recommendations": (report.get("recommendations") or [])[:3],
+                    "recommendation_count": len(report.get("recommendations") or []),
+                    "finding_count": len(report.get("findings") or []),
+                },
                 "full_report": package_page_url(pkg["slug"]),
             }
         )
