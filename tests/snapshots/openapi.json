@@ -46422,6 +46422,17 @@
             "title": "Name",
             "type": "string"
           },
+          "oauth_setup_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oauth Setup Href"
+          },
           "owner": {
             "default": false,
             "title": "Owner",
@@ -188428,7 +188439,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.47.0"
+    "version": "2026.48.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -318836,7 +318847,7 @@
     },
     "/api/v1/chat-connections/card": {
       "get": {
-        "description": "The card a chat shows for one connection, by `source_id` or by a service name (`service`).\n\n`kind`: `connect` (sign in; `href` starts it and returns to the chat), `attach` (connected, the agent does not\nuse it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),\n`request_access` (ask an admin; with `admin` true the person is an admin who can approve their own request\nnow, which leaves out an admin who paused Admin mode in this browser; `admin` is only ever set for the\nperson's own credential, never for the chat's, which cannot know the browser's Admin mode), `requested`,\n`setup_needed` (the person is an admin, the connection is not shared with them, and its member access or\ntools have to be set up before a card can give access; with `admin` true `href` opens that setup, and for an\nadmin who paused Admin mode in this browser `admin` is false and `href` is where they turn it back on; the\nchat's credential always gets `admin` true), or\n`not_registered` (no such service; `admin` says whether the person can add it at `href`). The state is the\none the chat has: a chat acts without the person's admin rights, so an admin needs access through a group\nlike everyone else. Called by the `connection_offer` tool and by the card itself in the browser with\n`?session=`.",
+        "description": "The card a chat shows for one connection, by `source_id` or by a service name (`service`).\n\n`kind`: `connect` (sign in; `href` starts it and returns to the chat; when the connection takes a token but its\nservice can sign in with OAuth, `oauth_setup_href` is set for an admin and opens the source in MCP sources\nwhere that is set up: another source at the same endpoint that already signs in with OAuth, else this one when\nits endpoint is a catalog service that signs in with OAuth; an admin who paused Admin mode in this browser\ngets none),\n`attach` (connected, the agent does not\nuse it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),\n`request_access` (ask an admin; with `admin` true the person is an admin who can approve their own request\nnow, which leaves out an admin who paused Admin mode in this browser; `admin` is only ever set for the\nperson's own credential, never for the chat's, which cannot know the browser's Admin mode), `requested`,\n`setup_needed` (the person is an admin, the connection is not shared with them, and its member access or\ntools have to be set up before a card can give access; with `admin` true `href` opens that setup, and for an\nadmin who paused Admin mode in this browser `admin` is false and `href` is where they turn it back on; the\nchat's credential always gets `admin` true), or\n`not_registered` (no such service; `admin` says whether the person can add it at `href`). The state is the\none the chat has: a chat acts without the person's admin rights, so an admin needs access through a group\nlike everyone else. Called by the `connection_offer` tool and by the card itself in the browser with\n`?session=`.",
         "operationId": "chat_connection_card_api_v1_chat_connections_card_get",
         "parameters": [
           {
