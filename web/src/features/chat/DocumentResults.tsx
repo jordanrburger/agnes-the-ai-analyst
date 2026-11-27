@@ -86,6 +86,21 @@ const changePart = (document: FoundDocument): ReactNode => {
   )
 }
 
+const metaText = (document: FoundDocument, showCollection: boolean) => {
+  const page = document.snippet && document.page ? `p. ${document.page}` : ''
+  const when = document.modifiedAt ? changedWhen(document.modifiedAt) : ''
+  const changed =
+    when || document.modifiedBy
+      ? ['Changed', when, document.modifiedBy ? `by ${document.modifiedBy}` : '']
+          .filter(Boolean)
+          .join(' ')
+      : ''
+  const where = [showCollection ? document.collection : '', document.folder]
+    .filter(Boolean)
+    .join(' › ')
+  return [page, changed, where].filter(Boolean).join(' · ')
+}
+
 export const searchAgainMessage = (asked: string) => asked.trim() || 'Search my documents again.'
 
 export const documentSearchText = (search: DocumentSearch) => {
@@ -290,7 +305,9 @@ const FoundList = ({
               document.folder || null
             )
           const parts = [pagePart(document), changePart(document), where].filter(Boolean)
-          return parts.length > 0 ? joined(parts) : undefined
+          return parts.length > 0 ? (
+            <span title={metaText(document, showCollection)}>{joined(parts)}</span>
+          ) : undefined
         })(),
         snippet: document.snippet || undefined,
         onOpen: canPreview(document) ? () => onPreview?.(document, anchor) : undefined,
