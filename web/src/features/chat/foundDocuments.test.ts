@@ -126,23 +126,23 @@ describe('found documents', () => {
     ])
   })
 
-  it('keeps acronyms and ignores possessive endings when judging full matches', () => {
-    const can = documentsOf({
-      ...search([
-        { file_id: 'f1', filename: 'a.md', text: 'CAN bus wiring.' },
-        { file_id: 'f2', filename: 'b.md', text: 'School bus maintenance.' },
-      ]),
-      args: { query: 'CAN bus' },
-    })
-    expect(can.map((d) => [d.name, d.partial])).toEqual([
-      ['a.md', false],
-      ['b.md', true],
-    ])
+  it('ignores possessive endings but keeps a quoted letter when judging full matches', () => {
     const owner = documentsOf({
       ...search([{ file_id: 'f1', filename: 'a.md', text: 'Customer account setup.' }]),
       args: { query: 'customer’s account' },
     })
     expect(owner.map((d) => d.partial)).toEqual([false])
+    const shares = documentsOf({
+      ...search([
+        { file_id: 'f1', filename: 'a.md', text: 'Class S shares vest.' },
+        { file_id: 'f2', filename: 'b.md', text: 'Class A shares vest.' },
+      ]),
+      args: { query: "Class 'S' shares" },
+    })
+    expect(shares.map((d) => [d.name, d.partial])).toEqual([
+      ['a.md', false],
+      ['b.md', true],
+    ])
   })
 
   it('drops filler words from the search terms', () => {
