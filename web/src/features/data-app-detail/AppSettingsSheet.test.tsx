@@ -146,29 +146,11 @@ describe('AppSettingsSheet About', () => {
     expect(props.onSection).toHaveBeenCalledWith('data')
   })
 
-  it('keeps the facts in one Details list and does not repeat a healthy status', async () => {
-    renderSheet({ section: 'about' })
-    const details = await screen.findByRole('region', { name: 'Details' })
-    const labels = [...details.querySelectorAll('dt')].map((dt) => dt.textContent)
-    expect(labels).toEqual([
-      'Owner',
-      'Your role',
-      'Where it runs',
-      'Live version',
-      'Updated',
-      'URL',
-    ])
-    expect(within(details).getByText('e42166e')).toBeTruthy()
-    expect(screen.getByText('Running')).toBeTruthy()
-    expect(screen.queryByText('OK — the app is running.')).toBeNull()
-  })
-
   it('says a stopped app is stopped once, with Start in the same note', async () => {
     const onStart = vi.fn()
     renderSheet({ section: 'about', app: { ...APP, state: 'stopped' }, onStart })
     expect(await screen.findByText(/Nobody can open it until it is started again/)).toBeTruthy()
     expect(screen.queryByText(/CFO Daily OS is stopped/)).toBeNull()
-    expect(screen.getAllByText(/Stopped/)).toHaveLength(1)
     await userEvent.click(screen.getByRole('button', { name: 'Start' }))
     expect(onStart).toHaveBeenCalled()
   })

@@ -1,4 +1,4 @@
-import { Button, ButtonInline } from '@keboola/design'
+import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { FactList, InfoTip, Note, SidePanelSection, Timestamp, type Fact } from '../../patterns'
@@ -62,7 +62,6 @@ export function AppAbout({
   const state = appState(app)
   const check = checkOf(app)
   const startable = canManage && onStart && app.state === 'stopped' && Boolean(app.deployed_sha)
-  // A running hosted app's check only repeats the status word next to it.
   const checkLine = check.tone === 'neutral' && !(hosted && app.state === 'running')
   const collaborators = useCollaborators(api, app.slug, canManage)
   const names = (collaborators.data?.collaborators ?? []).map(collaboratorLabel)
@@ -103,29 +102,22 @@ export function AppAbout({
           />
         </div>
         {startable ? (
-          <Note tone="neutral">
+          <Note
+            tone="neutral"
+            actions={[
+              { label: starting ? 'Starting…' : 'Start', onClick: () => !starting && onStart?.() },
+            ]}
+          >
             Nobody can open it until it is started again. Start brings back the version that was
             live.
-            <Button
-              type="button"
-              variant="secondary"
-              size="small"
-              disabled={starting}
-              onClick={onStart}
-            >
-              {starting ? 'Starting…' : 'Start'}
-            </Button>
           </Note>
         ) : (
           check.tone === 'warn' && (
-            <Note tone="warn">
+            <Note
+              tone="warn"
+              actions={onLogs ? [{ label: 'View logs', onClick: onLogs }] : undefined}
+            >
               {check.text}
-              {onLogs && ' '}
-              {onLogs && (
-                <ButtonInline type="button" color="link" onClick={onLogs}>
-                  View logs
-                </ButtonInline>
-              )}
             </Note>
           )
         )}

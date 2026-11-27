@@ -380,7 +380,11 @@ page, and its **...** menu has **Open in a new tab** and **Settings** (**Details
 if you only view the app); for an app you manage it also has Deploy, Share, Copy
 link, Stop and Move to trash. Settings opens in a panel beside the app, grouped
 as About, Access, Data, Agents, Operations, Variables & secrets, Runtime and
-Alerts, and the address keeps the open section. Details shows About and the
+Alerts, and the address keeps the open section. About starts with the app's status, with **Start** when
+it is stopped and **View logs** when it failed. **Who sees what** says who can open
+the app (**Change sharing**), who can change it (**See everyone** opens Access)
+and whose data it reads (**Change data access** opens Data); a list of details
+follows. Details shows About and the
 app's Code; the other groups are for people who manage the app, as on the
 app's own page. Operations opens deployments,
 logs, jobs and usage full width in place of the app, with **Back** to the app;

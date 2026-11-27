@@ -1007,10 +1007,21 @@ function DataTablesSection({ api, app }: { api: ApiClient; app: DataAppDetail })
         rows={list.data?.tables ?? []}
         rowKey={(t) => t.id}
         state={
-          list.isPending ? 'loading' : (list.data?.tables ?? []).length === 0 ? 'empty' : 'ready'
+          list.isPending
+            ? 'loading'
+            : list.isError
+              ? 'failed'
+              : (list.data?.tables ?? []).length === 0
+                ? 'empty'
+                : 'ready'
         }
+        onRetry={() => void list.refetch()}
         tableClassName="ds-table"
-        messages={{ loading: 'Loading…', empty: 'No tables declared yet.' }}
+        messages={{
+          loading: 'Loading…',
+          empty: 'No tables declared yet.',
+          failed: list.isError ? `Couldn't load the tables: ${errMessage(list.error)}` : undefined,
+        }}
         view="table"
       />
     </div>
@@ -1156,10 +1167,21 @@ export function FilesSection({
           rows={list.data?.files ?? []}
           rowKey={(f) => f.path}
           state={
-            list.isPending ? 'loading' : (list.data?.files ?? []).length === 0 ? 'empty' : 'ready'
+            list.isPending
+              ? 'loading'
+              : list.isError
+                ? 'failed'
+                : (list.data?.files ?? []).length === 0
+                  ? 'empty'
+                  : 'ready'
           }
+          onRetry={() => void list.refetch()}
           tableClassName="ds-table"
-          messages={{ loading: 'Loading…', empty: 'No files yet.' }}
+          messages={{
+            loading: 'Loading…',
+            empty: 'No files yet.',
+            failed: list.isError ? `Couldn't load the files: ${errMessage(list.error)}` : undefined,
+          }}
           view="table"
         />
       )}
