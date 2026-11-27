@@ -703,7 +703,7 @@ def _matches_with_attributes(index: _AnchorIndex, needle: str) -> bool:
         if needle in value:
             return True
         starts = 0
-        at = value.find(needle[0], 1)
+        at = value.find(needle[0], max(1, len(value) - len(needle) + 1))
         while at != -1:
             if needle.startswith(value[at:]):
                 starts |= 1 << (len(value) - at)
