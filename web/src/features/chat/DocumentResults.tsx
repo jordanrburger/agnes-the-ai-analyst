@@ -1,11 +1,20 @@
 import { Button, Tooltip } from '@keboola/design'
-import { Copy, FileSearch } from '@keboola/design/icons'
-import { memo, useState } from 'react'
+import { Copy, Eye, FileSearch } from '@keboola/design/icons'
+import { Fragment, memo, useState } from 'react'
 import { AppLink } from '../../patterns/AppLink'
 import { ChatCaption, ChatThingList, type ChatThingTone } from '../../patterns/ChatBlocks'
 import { pluralize, pluralWord } from '../../patterns/pluralize'
-import { copyText } from '../../patterns/useCopy'
-import { documentLinks, type FoundDocument } from './foundDocuments'
+import { copyText, copyTitledLinks } from '../../patterns/useCopy'
+import { searchedInText, type DocumentSearch } from './documentSearch'
+import {
+  documentLinks,
+  documentLinksPlain,
+  folderLabel,
+  type FoundDocument,
+} from './foundDocuments'
+import { retriesSearch, searchOutcomeCopy } from './searchOutcome'
+import { previewId } from './documentPreview'
+import { previewable } from './useDocumentPane'
 
 export const DOCUMENTS_SHOWN = 5
 
@@ -23,79 +32,242 @@ const KINDS: Readonly<Record<string, ChatThingTone>> = {
   CSV: 'sheet',
 }
 
-export const DocumentResults = memo(function DocumentResults({
+const breakable = (name: string) =>
+  name.split(/(?<=[_.-])/).map((part, index) => (
+    <Fragment key={index}>
+      {index > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ))
+
+export const searchAgainMessage = (asked: string) => asked.trim() || 'Search my documents again.'
+
+export const documentSearchText = (search: DocumentSearch) => {
+  if (search.outcome) {
+    const copy = searchOutcomeCopy(search.outcome)
+    return `${copy.title}. ${copy.body}`
+  }
+  return documentLinks(search.documents)
+}
+
+const copyLinks = (documents: readonly FoundDocument[]) => {
+  const linked = documents.filter((document) => document.url).length
+  return copyTitledLinks(
+    documents.flatMap((document) =>
+      document.url ? [{ href: document.url, title: document.name }] : [],
+    ),
+    documentLinksPlain(documents),
+    { copied: `${pluralize(linked, 'link', 'links')} copied` },
+  )
+}
+
+const FoundList = ({
   documents,
+  where,
+  onAskAbout,
+  detailsHref,
+  showCollection = false,
+  onPreview,
+  previewing,
+  anchor,
 }: {
   documents: readonly FoundDocument[]
-}) {
+  where: string
+  onAskAbout?: (chosen: readonly FoundDocument[]) => void
+  detailsHref?: (document: FoundDocument) => string | null
+  showCollection?: boolean
+  onPreview?: (document: FoundDocument, anchor: string) => void
+  previewing: string | null
+  anchor: string
+}) => {
   const [open, setOpen] = useState(false)
-  const shown = open ? documents : documents.slice(0, DOCUMENTS_SHOWN)
-  const linked = documents.filter((document) => document.url).length
+  const [selecting, setSelecting] = useState(false)
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
+  const shown = open || selecting ? documents : documents.slice(0, DOCUMENTS_SHOWN)
+  const linked = documents.filter((document) => document.url)
+  const chosen = documents.filter((document) => picked.has(document.key))
+  const chosenLinked = chosen.filter((document) => document.url)
+  const canPreview = (document: FoundDocument) => Boolean(onPreview) && previewable(document)
+  const isPreviewing = (document: FoundDocument) => previewing === previewId(anchor, document)
+  const stopSelecting = () => {
+    setSelecting(false)
+    setPicked(new Set())
+  }
+  const toggle = (key: string, checked: boolean) =>
+    setPicked((current) => {
+      const next = new Set(current)
+      if (checked) next.add(key)
+      else next.delete(key)
+      return next
+    })
+  const meta = [
+    linked.length === 0
+      ? ''
+      : linked.length < documents.length
+        ? pluralize(linked.length, 'with a link', 'with links')
+        : '',
+    where,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const actions = selecting ? (
+    <>
+      <Button variant="invisible" size="small" onClick={stopSelecting}>
+        Cancel
+      </Button>
+      {linked.length > 0 && (
+        <Button
+          variant="invisible"
+          size="small"
+          disabled={chosenLinked.length === 0}
+          disabledReason={chosenLinked.length === 0 ? 'Pick at least one file' : undefined}
+          onClick={() => void copyLinks(chosenLinked)}
+        >
+          <Copy aria-hidden size={13} />
+          {chosenLinked.length === 0
+            ? 'Copy links'
+            : pluralWord(chosenLinked.length, 'Copy link', `Copy ${chosenLinked.length} links`)}
+        </Button>
+      )}
+      {onAskAbout && (
+        <Button
+          variant="secondary"
+          size="small"
+          disabled={chosen.length === 0}
+          disabledReason={chosen.length === 0 ? 'Pick at least one file' : undefined}
+          onClick={() => {
+            onAskAbout(chosen)
+            stopSelecting()
+          }}
+        >
+          Ask about these
+        </Button>
+      )}
+    </>
+  ) : (
+    <>
+      {onAskAbout && documents.length === 1 && documents[0] ? (
+        <Button
+          variant="invisible"
+          size="small"
+          onClick={() => documents[0] && onAskAbout([documents[0]])}
+        >
+          Ask about it
+        </Button>
+      ) : (
+        (onAskAbout ? documents.length > 1 : linked.length > 1) && (
+          <Button variant="invisible" size="small" onClick={() => setSelecting(true)}>
+            Choose files
+          </Button>
+        )
+      )}
+      {linked.length > 0 && (
+        <Button variant="invisible" size="small" onClick={() => void copyLinks(linked)}>
+          <Copy aria-hidden size={13} />
+          {pluralWord(linked.length, 'Copy link', `Copy ${linked.length} links`)}
+        </Button>
+      )}
+    </>
+  )
   return (
     <ChatThingList
+      variant="documents"
       label={pluralize(documents.length, 'document', 'documents')}
       caption={
         <ChatCaption
           icon={<FileSearch />}
-          title={pluralize(documents.length, 'file', 'files')}
-          meta={
-            linked === 0
-              ? 'No links'
-              : linked < documents.length
-                ? pluralize(linked, 'with a link', 'with links')
-                : undefined
+          title={
+            selecting
+              ? chosen.length === 0
+                ? `Choose from ${pluralize(documents.length, 'file', 'files')}`
+                : `${chosen.length} selected`
+              : `Found ${pluralize(documents.length, 'file', 'files')}`
           }
-          actions={
-            linked > 0 && (
-              <Button
-                variant="invisible"
-                size="small"
-                onClick={() =>
-                  void copyText(documentLinks(documents), {
-                    copied: `${pluralize(linked, 'link', 'links')} copied`,
-                  })
-                }
-              >
-                <Copy aria-hidden size={13} />
-                {pluralWord(linked, 'Copy link', `Copy ${linked} links`)}
-              </Button>
-            )
-          }
+          meta={selecting ? undefined : meta || undefined}
+          actions={actions}
         />
       }
       items={shown.map((document) => ({
         key: document.key,
         kind: extension(document.name),
         tone: KINDS[extension(document.name)],
-        name: document.url ? (
-          <AppLink href={document.url} external externalMark={false}>
-            {document.name}
-          </AppLink>
-        ) : (
-          document.name
-        ),
+        select:
+          selecting && (document.url || onAskAbout)
+            ? {
+                checked: picked.has(document.key),
+                onChange: (checked: boolean) => toggle(document.key, checked),
+                label: `Select ${document.name}`,
+              }
+            : undefined,
+        name: (() => {
+          const href = selecting ? null : (document.url ?? detailsHref?.(document) ?? null)
+          if (!href) return <span>{breakable(document.name)}</span>
+          return document.url ? (
+            <AppLink href={href} external>
+              {breakable(document.name)}
+            </AppLink>
+          ) : (
+            <AppLink href={href}>{breakable(document.name)}</AppLink>
+          )
+        })(),
         hint:
           [
-            linked > 0 && !document.url ? 'No link' : '',
+            linked.length > 0 && !document.url ? 'No link' : '',
             document.nameOnly ? 'Matched by name only' : '',
           ]
             .filter(Boolean)
             .join(' · ') || undefined,
+        meta:
+          showCollection && document.collection ? (
+            <>
+              {document.collectionSlug && !selecting ? (
+                <AppLink href={`/library/${encodeURIComponent(document.collectionSlug)}`}>
+                  {document.collection}
+                </AppLink>
+              ) : (
+                document.collection
+              )}
+              {document.folder ? ` › ${document.folder}` : ''}
+            </>
+          ) : (
+            document.folder || undefined
+          ),
         snippet: document.snippet || undefined,
-        hoverActions: document.url ? (
-          <Tooltip tooltip="Copy link" placement="top" triggerAsChild>
-            <Button
-              variant="invisible"
-              size="icon-xs"
-              aria-label={`Copy link to ${document.name}`}
-              onClick={() => void copyText(document.url ?? '', { copied: 'Link copied' })}
-            >
-              <Copy aria-hidden />
-            </Button>
-          </Tooltip>
-        ) : undefined,
+        onOpen: canPreview(document) ? () => onPreview?.(document, anchor) : undefined,
+        current: !selecting && isPreviewing(document),
+        hoverActions:
+          selecting || (!canPreview(document) && !document.url) ? undefined : (
+            <>
+              {canPreview(document) && (
+                <Tooltip tooltip="Preview" placement="top" triggerAsChild>
+                  <Button
+                    variant="invisible"
+                    size="icon-xs"
+                    aria-label={`Preview ${document.name}`}
+                    aria-pressed={isPreviewing(document)}
+                    onClick={() => onPreview?.(document, anchor)}
+                  >
+                    <Eye aria-hidden />
+                  </Button>
+                </Tooltip>
+              )}
+              {document.url && (
+                <Tooltip tooltip="Copy link" placement="top" triggerAsChild>
+                  <Button
+                    variant="invisible"
+                    size="icon-xs"
+                    aria-label={`Copy link to ${document.name}`}
+                    onClick={() => void copyText(document.url ?? '', { copied: 'Link copied' })}
+                  >
+                    <Copy aria-hidden />
+                  </Button>
+                </Tooltip>
+              )}
+            </>
+          ),
       }))}
       footer={
+        !selecting &&
         documents.length > DOCUMENTS_SHOWN && (
           <Button
             variant="invisible"
@@ -107,6 +279,81 @@ export const DocumentResults = memo(function DocumentResults({
           </Button>
         )
       }
+    />
+  )
+}
+
+export const DocumentResults = memo(function DocumentResults({
+  search,
+  onRetry,
+  onAskAbout,
+  detailsHref,
+  retryDisabledReason,
+  showCollection,
+  onPreview,
+  previewing = null,
+  anchor = '',
+}: {
+  search: DocumentSearch
+  onRetry?: () => void
+  onAskAbout?: (chosen: readonly FoundDocument[]) => void
+  detailsHref?: (document: FoundDocument) => string | null
+  retryDisabledReason?: string
+  showCollection?: boolean
+  onPreview?: (document: FoundDocument, anchor: string) => void
+  previewing?: string | null
+  anchor?: string
+}) {
+  const where = search.searchedIn
+    ? searchedInText(search.searchedIn)
+    : search.tried
+      ? `Tried ${folderLabel(search.tried)}`
+      : ''
+  if (!search.outcome)
+    return (
+      <FoundList
+        documents={search.documents}
+        where={where}
+        onAskAbout={onAskAbout}
+        detailsHref={detailsHref}
+        showCollection={showCollection}
+        onPreview={onPreview}
+        previewing={previewing}
+        anchor={anchor}
+      />
+    )
+  const copy = searchOutcomeCopy(search.outcome)
+  const retry = onRetry && retriesSearch(search.outcome)
+  return (
+    <ChatThingList
+      variant="documents"
+      label="Document search"
+      tone={copy.tone === 'warn' ? 'warn' : undefined}
+      caption={
+        <ChatCaption
+          icon={<FileSearch />}
+          tone={copy.tone === 'warn' ? 'warn' : undefined}
+          title={copy.title}
+          meta={where || undefined}
+        />
+      }
+      status={
+        <>
+          <p>{copy.body}</p>
+          {retry && (
+            <Button
+              variant="secondary"
+              size="small"
+              disabled={retryDisabledReason !== undefined}
+              disabledReason={retryDisabledReason}
+              onClick={onRetry}
+            >
+              Search again
+            </Button>
+          )}
+        </>
+      }
+      items={[]}
     />
   )
 })

@@ -26,7 +26,7 @@ def _closed_payload(token: str) -> Optional[dict]:
     return payload
 
 
-def _closed_subject(token: str) -> Optional[str]:
+def closed_subject_of(token: str) -> Optional[str]:
     payload = _closed_payload(token)
     return str(payload["sub"]) if payload else None
 

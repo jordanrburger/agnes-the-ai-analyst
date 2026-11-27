@@ -261,3 +261,96 @@ def mask_secret_headers(value: Any) -> Any:
             out = dict(value)
         out[key] = masked_item
     return out
+
+
+HIDDEN_FIELD_VALUE = "(hidden)"
+
+
+_NAME_WORD_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
+_CREDENTIAL_WORDS = frozenset(
+    {
+        "token",
+        "tokens",
+        "secret",
+        "secrets",
+        "password",
+        "passwords",
+        "passwd",
+        "passphrase",
+        "credential",
+        "credentials",
+        "authorization",
+        "cookie",
+        "signature",
+        "bearer",
+        "pat",
+        "jwt",
+    }
+)
+_CREDENTIAL_PAIRS = frozenset(
+    {
+        ("api", "key"),
+        ("private", "key"),
+        ("access", "key"),
+        ("secret", "key"),
+        ("client", "key"),
+        ("signing", "key"),
+        ("auth", "key"),
+        ("service", "key"),
+        ("account", "key"),
+    }
+)
+_URL_USERINFO_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/\s@?#]+@")
+_URL_QUERY_CREDENTIAL_RE = re.compile(
+    r"([?&;][^=&;\s#]*(?:token|secret|password|passwd|passphrase|key|signature|sig|auth|credential|jwt|bearer)"
+    r"[^=&;\s#]*=)[^&;\s#]*",
+    re.IGNORECASE,
+)
+_PAIR_NAME_KEYS = ("name", "key", "header", "field")
+
+
+def is_credential_key(name: str) -> bool:
+    if _is_credential_name(name):
+        return True
+    words = [w.lower() for w in _NAME_WORD_RE.findall(name)]
+    if any(w in _CREDENTIAL_WORDS for w in words):
+        return True
+    return any(pair in _CREDENTIAL_PAIRS for pair in zip(words, words[1:], strict=False)) or "".join(words) in {
+        "apikey",
+        "privatekey",
+        "accesskey",
+    }
+
+
+def mask_url_credentials(text: str) -> tuple[str, int]:
+    masked, userinfo = _URL_USERINFO_RE.subn(lambda m: f"{m.group(1)}{HIDDEN_FIELD_VALUE}@", text)
+    masked, query = _URL_QUERY_CREDENTIAL_RE.subn(lambda m: f"{m.group(1)}{HIDDEN_FIELD_VALUE}", masked)
+    return masked, userinfo + query
+
+
+def _pair_names_credential(node: dict) -> bool:
+    if "value" not in node:
+        return False
+    return any(isinstance(node.get(k), str) and is_credential_key(node[k]) for k in _PAIR_NAME_KEYS)
+
+
+def mask_credential_fields(value: Any) -> tuple[Any, int]:
+    if isinstance(value, str):
+        return mask_url_credentials(value)
+    if isinstance(value, dict):
+        out: dict[Any, Any] = {}
+        hidden = 0
+        pair = _pair_names_credential(value)
+        for key, child in value.items():
+            if isinstance(key, str) and (is_credential_key(key) or (pair and key == "value")):
+                out[key] = HIDDEN_FIELD_VALUE
+                hidden += 1
+                continue
+            masked, count = mask_credential_fields(child)
+            out[key] = masked
+            hidden += count
+        return out, hidden
+    if isinstance(value, (list, tuple)):
+        items = [mask_credential_fields(child) for child in value]
+        return [item for item, _ in items], sum(count for _, count in items)
+    return value, 0

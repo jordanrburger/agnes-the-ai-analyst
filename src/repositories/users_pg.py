@@ -575,6 +575,27 @@ class UsersPgRepository:
                 {"now": datetime.now(UTC), "user_id": user_id},
             )
             conn.execute(
+                sa.text(
+                    "UPDATE oauth_access_tokens SET revoked_at = :now WHERE subject = :user_id AND revoked_at IS NULL"
+                ),
+                {"now": datetime.now(UTC), "user_id": user_id},
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE oauth_refresh_tokens SET revoked_at = COALESCE(revoked_at, :now), rotated_at = NULL "
+                    "WHERE subject = :user_id AND (revoked_at IS NULL OR rotated_at IS NOT NULL)"
+                ),
+                {"now": datetime.now(UTC), "user_id": user_id},
+            )
+            conn.execute(
+                sa.text("DELETE FROM mcp_user_oauth_tokens WHERE user_id = :user_id"),
+                {"user_id": user_id},
+            )
+            conn.execute(
+                sa.text("DELETE FROM mcp_user_secrets WHERE user_id = :user_id"),
+                {"user_id": user_id},
+            )
+            conn.execute(
                 sa.text("DELETE FROM users WHERE id = :user_id"),
                 {"user_id": user_id},
             )

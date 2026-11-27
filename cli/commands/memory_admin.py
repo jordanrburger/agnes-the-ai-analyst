@@ -46,6 +46,13 @@ memory_admin_app.add_typer(checks_app, name="checks", rich_help_panel=_SECTION_R
 
 memory_admin_app.add_typer(notes_app, name="notes", rich_help_panel=_SECTION_REVIEW)
 
+autopilot_app = typer.Typer(help="Let Agnes approve or reject memory proposals (Brain autopilot).", no_args_is_help=True)
+memory_admin_app.add_typer(autopilot_app, name="autopilot", rich_help_panel=_SECTION_REVIEW)
+
+_AUTOPILOT_BATCH = 20
+_AUTOPILOT_TIMEOUT_SECONDS = 600.0
+_AUTOPILOT_REJUDGE_LIMIT = 200
+
 
 def _plain_excerpt(value: object) -> str:
     """A note's own words, with nothing that can rewrite the admin's terminal.
@@ -972,6 +979,15 @@ def memory_pipeline(
             f"questions offered in chat: {offers['asked']}  answered={offers['answered']}  "
             f"not_me={offers['not_me']}  unanswered={offers['unanswered']}"
         )
+    cards = body.get("decision_offers")
+    if cards:
+        hours = cards.get("median_hours_to_settled")
+        typer.echo(
+            f"decision cards: {cards['shown']}  settled={cards['settled']}  disagreed={cards['disagreed']}  "
+            f"asked={cards['asked']}  not_sure={cards['not_sure']}  not_me={cards['not_me']}  "
+            f"stopped={cards['stopped']}  open={cards['open']}  "
+            f"median_to_settled={'—' if hours is None else f'{hours:.1f}h'}"
+        )
     embeddings = body["embeddings"]
     typer.echo("embeddings: on" if embeddings["available"] else f"embeddings: {embeddings['fallback']} fallback")
     for kind, count in sorted(body["signals"]["by_kind"].items()):
@@ -1281,3 +1297,57 @@ def memory_use_judge_result(
             f"{item['judged_candidates']}, confirmed misses {item['confirmed_misses']}; unanswered {item['unanswered']}"
         )
     typer.echo("source: server")
+
+
+@autopilot_app.command("run")
+def autopilot_run(
+    limit: int = typer.Option(0, "--limit", help="Judge at most this many proposals; 0 judges every open one"),
+    rejected: bool = typer.Option(False, "--rejected", help="Judge again the proposals Agnes rejected"),
+    as_json: bool = typer.Option(False, "--json", help="Print the raw results"),
+):
+    """Let Agnes judge the open memory proposals now.
+
+    Agnes stores or rejects each one; conflicts stay with people.
+    """
+    totals = {"approved": 0, "rejected": 0, "held": 0, "skipped": 0, "error": 0}
+    results: list[dict] = []
+    held: set[str] = set()
+    left = limit
+    while True:
+        batch = min(_AUTOPILOT_BATCH, left) if limit else _AUTOPILOT_BATCH
+        if rejected:
+            batch = limit or _AUTOPILOT_REJUDGE_LIMIT
+        resp = api_post(
+            "/api/memory/autopilot/runs",
+            json={"limit": batch, "rejected": rejected},
+            timeout=_AUTOPILOT_TIMEOUT_SECONDS,
+        )
+        if resp.status_code == 404:
+            typer.echo("Failed to run the autopilot: brain_autopilot is off on this instance.", err=True)
+            raise typer.Exit(1)
+        if resp.status_code != 200:
+            _fail(resp, "run the autopilot")
+        run = resp.json()
+        results.extend(r for r in run["results"] if r["outcome"] != "held" or r["proposal_id"] not in held)
+        held.update(r["proposal_id"] for r in run["results"] if r["outcome"] == "held")
+        for key in ("approved", "rejected", "skipped", "error"):
+            totals[key] += int(run.get(key) or 0)
+        totals["held"] = len(held)
+        judged = int(run["approved"]) + int(run["rejected"]) + int(run["error"])
+        if limit:
+            left -= judged
+        if rejected or not run["remaining"] or not judged or (limit and left <= 0):
+            break
+    if as_json:
+        _echo_json({**totals, "remaining": run["remaining"], "results": results})
+        return
+    for row in results:
+        if row["outcome"] in ("approved", "rejected", "error"):
+            trimmed = ", trimmed" if row.get("trimmed") else ""
+            typer.echo(
+                f"{row['proposal_id']}: {row['outcome']}{trimmed} ({row['seconds']}s) {_plain_excerpt(row['reason'])}"
+            )
+    typer.echo(
+        f"approved {totals['approved']}, rejected {totals['rejected']}, held for people {totals['held']}, "
+        f"errors {totals['error']}, not reached {run['remaining']}"
+    )

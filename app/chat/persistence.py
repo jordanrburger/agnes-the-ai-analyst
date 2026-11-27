@@ -595,6 +595,11 @@ class ChatRepository:
             return set()
         return self._sessions_pg.repository_touched_ids(chat_ids)
 
+    def private_ids(self, chat_ids: list[str]) -> set[str]:
+        if self._sessions_pg is None:
+            return set()
+        return self._sessions_pg.private_ids(chat_ids)
+
     def may_claim_private(
         self,
         chat_id: str,
@@ -1552,6 +1557,13 @@ class ChatRepository:
     def find_profile_sessions(self, user_email: str, profile: str, profile_subject_id: str) -> list[ChatSession]:
         if self._sessions_pg is not None:
             return self._sessions_pg.find_profile_sessions(user_email, profile, profile_subject_id)
+        return []
+
+    def list_profile_conversations(
+        self, user_email: str, profile: str, profile_subject_id: str, limit: int = 20
+    ) -> list[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.list_profile_conversations(user_email, profile, profile_subject_id, limit)
         return []
 
     def recently_active_session_ids(self, user_email: str, since: datetime) -> list[tuple[str, str | None]]:

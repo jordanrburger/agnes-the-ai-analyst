@@ -545,8 +545,7 @@ def _seed_http_passthrough_tool(
     conn.close()
 
 
-def test_invoke_switch_on_by_default_refused_url_returns_409(seeded_app, monkeypatch):
-    monkeypatch.delenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", raising=False)
+def test_invoke_refused_url_returns_409(seeded_app):
     _seed_http_passthrough_tool(url="http://169.254.169.254/mcp")
     client = seeded_app["client"]
     with _patch_upstream_call(text="LEAK") as mock:
@@ -561,24 +560,7 @@ def test_invoke_switch_on_by_default_refused_url_returns_409(seeded_app, monkeyp
     mock.assert_not_called()
 
 
-def test_invoke_switch_explicitly_off_refused_url_still_forwards(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE", "false")
-    _seed_http_passthrough_tool(url="http://169.254.169.254/mcp")
-    client = seeded_app["client"]
-    with _patch_upstream_call(text="ok") as mock:
-        r = client.post(
-            "/api/mcp/passthrough/tools/url-rest.lookup/call",
-            headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
-            json={"arguments": {}},
-        )
-    assert r.status_code == 200, r.text
-    mock.assert_awaited_once()
-
-
-def test_invoke_switch_on_refused_url_returns_409_and_does_not_forward(seeded_app, monkeypatch):
-    import app.instance_config as ic
-
-    monkeypatch.setattr(ic, "get_mcp_source_url_runtime_enforce", lambda: True)
+def test_invoke_refused_url_returns_409_and_does_not_forward(seeded_app):
     _seed_http_passthrough_tool(
         source_id="src_url_rest_refused",
         tool_id="url-rest.refused",
@@ -606,13 +588,10 @@ def test_invoke_switch_on_refused_url_returns_409_and_does_not_forward(seeded_ap
     mock.assert_not_called()
 
 
-def test_invoke_switch_on_refused_url_gives_an_admin_the_routing_facts(seeded_app, monkeypatch):
-    """The operator-routing facts (reason / admin report / switch) still reach
-    an ADMIN caller — withholding them from everyone would leave the operator
+def test_invoke_refused_url_gives_an_admin_the_routing_facts(seeded_app):
+    """The operator-routing facts (reason / admin report) still reach an
+    ADMIN caller — withholding them from everyone would leave the operator
     with a dead tool call and no pointer (Devin Review on PR #1301)."""
-    import app.instance_config as ic
-
-    monkeypatch.setattr(ic, "get_mcp_source_url_runtime_enforce", lambda: True)
     _seed_http_passthrough_tool(
         source_id="src_url_rest_refused_admin",
         tool_id="url-rest.refused-admin",
@@ -631,14 +610,10 @@ def test_invoke_switch_on_refused_url_gives_an_admin_the_routing_facts(seeded_ap
     assert detail["error"] == "mcp_source_url_refused"
     assert "blocked_range" in detail["reason"]
     assert "would_refuse" in detail["admin_report"]
-    assert detail["switch"] == "mcp.source_url_runtime_enforce"
     mock.assert_not_called()
 
 
-def test_invoke_switch_on_clean_url_still_forwards(seeded_app, monkeypatch):
-    import app.instance_config as ic
-
-    monkeypatch.setattr(ic, "get_mcp_source_url_runtime_enforce", lambda: True)
+def test_invoke_clean_url_still_forwards(seeded_app):
     _seed_http_passthrough_tool(
         source_id="src_url_rest_clean",
         tool_id="url-rest.clean",

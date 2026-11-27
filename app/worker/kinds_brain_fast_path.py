@@ -10,6 +10,7 @@ from typing import Any
 from app.instance_config import get_memory_config, get_session_analysis_config, memory_fast_path_catch_target
 from app.switches import switch_value
 from app.worker.registry import Deferred
+from src.corporate_memory.autopilot import autopilot_on
 from src.corporate_memory.fast_path import Scoring, Window, score, windows
 from src.session_analysis.record import ConversationRecord
 
@@ -21,6 +22,8 @@ TELEMETRY = "telemetry"
 TELEMETRY_DELAY = timedelta(seconds=30)
 READY_WAIT = timedelta(seconds=60)
 READY_WAITS = 15
+RATED_WAIT = timedelta(seconds=20)
+RATED_WAITS = 45
 NOT_READY = "not_ready"
 BUDGET_SECONDS = 240
 _NOT_QUEUED = (
@@ -163,10 +166,16 @@ def _early(
 
     deadline = time.monotonic() + BUDGET_SECONDS
     status = _analyse(source, record, context, deadline)
-    if status == NOT_READY and attempt < READY_WAITS:
-        return Deferred(
-            datetime.now(UTC) + READY_WAIT, {"source": source, "key": key, "turn": turn, "attempt": attempt + 1}
-        )
+    autopilot = autopilot_on()
+    if status == NOT_READY and attempt < (RATED_WAITS if autopilot else READY_WAITS):
+        wait = READY_WAIT
+        if autopilot:
+            from app.worker.kinds_session_sensitivity import enqueue_rating_now
+
+            if attempt == 0:
+                enqueue_rating_now(record.source, record.thread_id)
+            wait = RATED_WAIT
+        return Deferred(datetime.now(UTC) + wait, {"source": source, "key": key, "turn": turn, "attempt": attempt + 1})
     decisions = fast_path_decisions_repo()
     signals = _fast_signals(record) if status == "analysed" else []
     decisions.mark_analysed(

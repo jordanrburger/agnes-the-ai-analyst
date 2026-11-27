@@ -930,7 +930,8 @@ participant tables themselves are not exposed.
 With responder queues on, a responder of a report, or an admin, marks it a
 **duplicate** of another report, its original, with a reason
 (`POST /api/issues/{id}/duplicate`, the Mark as duplicate form on the responder
-panel in `/me/issues`, `agnes issue duplicate <report> --of <original>
+panel in `/me/issues` and `/admin/issues`, which looks the original up with
+`GET /api/issues/{issue_id}` (a report number works there) and shows it before the mark, `agnes issue duplicate <report> --of <original>
 --reason ... --version N`, MCP `issue_mark_duplicate`). The reporter cannot mark
 their own report. The caller must also see the original and be allowed to add
 people to it (its reporter, a responder of it, or an admin;
@@ -941,7 +942,9 @@ duplicate answers `409 original_is_duplicate` (naming its original when the
 caller can see it), and a report other duplicates are tracked in cannot become a
 duplicate itself (`409 has_duplicates`: mark the other report a duplicate of it
 instead). `version` is the duplicate's `triage.version`, checked like a
-reassign.
+reassign. While it cannot be marked, `triage.duplicate_refusal` names the `409`
+the mark would answer, and on an open report the panel says why in place of the
+action.
 
 **What happens, in one transaction.**
 - The duplicate is resolved here with the note "Tracked in #N". Its reporter
@@ -1186,16 +1189,21 @@ its own. The connector answers once, with a verdict (`POST /answer`, see the
 [API reference](api-reference.md#issue-connector-api)); a late answer is refused
 and nothing is stored. The answer is stored as a staff comment named after the
 connector and marked automated. It reaches the report's other connector threads
-as any comment does and, once the report has been routed and filed, the support
-tracker as an ordinary staff comment. With `solved`, the report moves to
+as any comment does. When the report is filed with the support tracker, the
+conversation while it was held (each comment written here up to the end of the
+hold, oldest first, stopping at the first one with files) goes with the filing as `before_routing:
+{connector, comments: [{id, body, created_at, author_kind, author_display_name,
+automated}]}`; the comments the tracker lists in `before_routing_ids` are
+marked delivered and never sent again, and the rest are sent as ordinary
+comments. With `solved`, the report moves to
 waiting on its reporter, the hold stays active (state `solved`, with an
 `answer_solved` history move), and the reporter and participants get **Waiting
 for your reply**. With `escalate`, the hold ends and routes the report, and a
 body reaches them as **New reply**. While held, a connector sees `responder`
 null and the held responder under `answer`.
 
-The connector can add follow-up answers to a report it answered with a body
-(`POST /followups`). Each is stored like the first answer and, while the hold
+The connector can add follow-up answers to a report it answered, with or
+without a body (`POST /followups`). Each is stored like the first answer and, while the hold
 is `solved`, restarts the seven working days below.
 
 While a hold is `solved`, the reporter's or a participant's reply decides, in

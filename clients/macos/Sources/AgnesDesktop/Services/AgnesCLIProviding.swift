@@ -37,6 +37,7 @@ public protocol AgnesCLIProviding: Sendable {
   func authStatus(executable: URL) async throws -> AuthStatus
   func authLogin(executable: URL, target: SignInTarget?) async throws
   func authLogout(executable: URL) async throws -> AuthLogoutResult
+  func profileList(executable: URL) async throws -> CLIProfileList
 
   // Library (spec 5.1, 5.2, 5.10)
   func libraryList(executable: URL, query: LibraryQuery) async throws -> LibraryModel
@@ -214,19 +215,25 @@ public enum AgnesCLIError: Error, LocalizedError, Equatable, Sendable {
 public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
   private let runner: any AgnesCLIProcessRunning
   private let log: CLIInvocationLog
+  private let profiles: CLIProfileSelection
 
   public init() {
     runner = SystemAgnesCLIProcessRunner()
     log = .shared
+    profiles = .shared
   }
 
-  init(runner: any AgnesCLIProcessRunning, log: CLIInvocationLog = .shared) {
+  init(
+    runner: any AgnesCLIProcessRunning, log: CLIInvocationLog = .shared,
+    profiles: CLIProfileSelection = .shared
+  ) {
     self.runner = runner
     self.log = log
+    self.profiles = profiles
   }
 
   public func version(executable: URL) async throws -> String {
-    let output = try await run(executable: executable, arguments: ["--version"])
+    let output = try await run(executable: executable, arguments: ["--version"], profile: .unbound)
     return output.standardOutput.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
@@ -244,7 +251,8 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
     agentSlug: String,
     prompt: String
   ) async throws -> AgentRunResult {
-    let arguments = ["chat", "--agent", agentSlug, "--once", prompt, "--json"]
+    let arguments = CLIProfileSelection.bound(
+      ["chat", "--agent", agentSlug, "--once", prompt, "--json"], to: profiles.current)
     let token = log.begin(arguments: arguments)
     let output: AgnesCLIProcessOutput
     do {
@@ -375,16 +383,23 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
   /// Browser-based; the CLI owns the whole flow and the desktop never sees a
   /// token. It returns when the CLI process exits.
   public func authLogin(executable: URL, target: SignInTarget?) async throws {
-    _ = try await run(executable: executable, arguments: Self.authLoginArguments(target))
+    _ = try await run(
+      executable: executable, arguments: Self.authLoginArguments(target),
+      profile: target?.profile.map(CLIProfileBinding.named) ?? .active)
   }
 
   static func authLoginArguments(_ target: SignInTarget?) -> [String] {
     var arguments = ["auth", "login"]
     guard let target else { return arguments }
-    if let profile = target.profile { arguments += ["--profile", profile] }
     arguments += ["--server", target.server.canonical]
     if target.replace { arguments.append("--replace") }
     return arguments
+  }
+
+  public func profileList(executable: URL) async throws -> CLIProfileList {
+    let output = try await run(
+      executable: executable, arguments: ["profile", "list", "--json"], profile: .unbound)
+    return try AgnesCLIOutputParser.decode(CLIProfileList.self, from: output.standardOutput)
   }
 
   public func authLogout(executable: URL) async throws -> AuthLogoutResult {
@@ -919,10 +934,17 @@ public final class AgnesCLIClient: AgnesCLIProviding, @unchecked Sendable {
   /// while a Chat discovery listing hangs left that child running. The
   /// runner keeps a cancel that lands before `Process.run()` and escalates
   /// SIGINT to SIGTERM to SIGKILL on a bounded timer either way.
-  private func run(executable: URL, arguments: [String], acceptingFailure: Bool = false)
-    async throws -> AgnesCLIProcessOutput
-  {
+  private func run(
+    executable: URL, arguments unbound: [String], acceptingFailure: Bool = false,
+    profile binding: CLIProfileBinding = .active
+  ) async throws -> AgnesCLIProcessOutput {
     try Task.checkCancellation()
+    let arguments: [String]
+    switch binding {
+    case .active: arguments = CLIProfileSelection.bound(unbound, to: profiles.current)
+    case .unbound: arguments = unbound
+    case .named(let name): arguments = CLIProfileSelection.bound(unbound, to: name)
+    }
     let requestID = UUID()
     let runner = self.runner
     let token = log.begin(arguments: arguments)

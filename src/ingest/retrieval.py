@@ -7,7 +7,7 @@ cosine similarity, fuse the two, and return the top-k with citations.
 Brute-force keeps the door open for an indexed strategy (DuckDB
 ``vss``/HNSW) later behind this same ``search`` interface.
 
-RBAC is carried by the ``ReadScope`` the caller passes: collections and the
+RBAC is carried by the ``RetrievalScope`` the caller passes: collections and the
 SharePoint rule are applied inside every candidate query. A scope reaching no
 collection → empty result (fail-closed) — never "search all".
 
@@ -96,7 +96,7 @@ from src.search.words import words as _tokenize
 from src.source_links import source_urls_for_files
 
 if TYPE_CHECKING:
-    from src.sharepoint_access.scope import ReadScope
+    from src.search.scope import RetrievalScope
 
 #: Default cap on the number of candidate chunks a single search loads,
 #: overridable via ``knowledge.retrieval.max_candidate_chunks`` (see
@@ -235,7 +235,7 @@ class SearchQueryTooBroad(Exception):
         super().__init__(f"{detail} on {corpus} (cap {cap}) — narrow the query or the collection")
 
 
-def _chunk_count_or_none(chunks_repo: Any, scope: ReadScope) -> int | None:
+def _chunk_count_or_none(chunks_repo: Any, scope: RetrievalScope) -> int | None:
     try:
         return int(chunks_repo.count_for_corpora(scope))
     except sa.exc.OperationalError as exc:
@@ -792,17 +792,18 @@ def _lexical_shortlist_ids(chunks: list[dict[str, Any]], query: str, *, limit: i
     return {chunks[i].get("id") for i in ranked[:limit]}
 
 
-def reaches_collections(scope: ReadScope) -> bool:
+def reaches_collections(scope: RetrievalScope) -> bool:
     readable = scope.accessible_collection_ids
     return readable is None or bool(readable)
 
 
 def _search_with_meta(
-    scope: ReadScope,
+    scope: RetrievalScope,
     query: str,
     *,
     k: int = 10,
     path_prefix: str | None = None,
+    body_only: bool = False,
 ) -> dict[str, Any]:
     """``search()``'s full contract, including the candidate-set metadata
     ``search()`` itself folds into ``SearchResults.capped``.
@@ -898,7 +899,11 @@ def _search_with_meta(
     # cannot possibly trigger the fallback (bare stopwords/extensions)
     # doesn't pay for the extra bounded query.
     terms = list(_content_terms(query))[:_MAX_FILENAME_TERMS]
-    name_chunks = chunks_repo.search_by_filename(scope, terms, limit=cap, path_prefix=path_prefix) if terms else []
+    name_chunks = (
+        chunks_repo.search_by_filename(scope, terms, limit=cap, path_prefix=path_prefix)
+        if terms and not body_only
+        else []
+    )
     name_capped = len(name_chunks) >= cap
     truncated = body_capped or name_capped
     # WHICH path filled the cap, because the two mean opposite things to a
@@ -997,16 +1002,18 @@ def _search_with_meta(
     # `fallback_pool` (body candidates + filename candidates), and
     # `_load_pool_names` resolves names for exactly that pool — never an
     # unbounded full corpus listing.
-    top, confidence, filename_ids = apply_filename_fallback(
-        fallback_pool,
-        query,
-        _filename,
-        top,
-        confidence,
-        k=k,
-        prepare=_load_pool_names,
-        body_unavailable=body_timed_out and not body_chunks,
-    )
+    filename_ids: set = set()
+    if not body_only:
+        top, confidence, filename_ids = apply_filename_fallback(
+            fallback_pool,
+            query,
+            _filename,
+            top,
+            confidence,
+            k=k,
+            prepare=_load_pool_names,
+            body_unavailable=body_timed_out and not body_chunks,
+        )
 
     source_urls = source_urls_for_files(scope, (ch.get("file_id") for _score, ch in top))
     results: list[dict[str, Any]] = []
@@ -1050,21 +1057,22 @@ def _search_with_meta(
 
 
 def search_with_meta(
-    scope: ReadScope,
+    scope: RetrievalScope,
     query: str,
     *,
     k: int = 10,
     path_prefix: str | None = None,
+    body_only: bool = False,
 ) -> dict[str, Any]:
     reset = _TOKEN_MEMO.set({})
     try:
-        return _search_with_meta(scope, query, k=k, path_prefix=path_prefix)
+        return _search_with_meta(scope, query, k=k, path_prefix=path_prefix, body_only=body_only)
     finally:
         _TOKEN_MEMO.reset(reset)
 
 
 def search(
-    scope: ReadScope,
+    scope: RetrievalScope,
     query: str,
     *,
     k: int = 10,

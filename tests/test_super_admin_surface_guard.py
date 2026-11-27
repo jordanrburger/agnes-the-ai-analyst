@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app.api.broker import _route_depends_on
+from app.auth.admin_routes import route_depends_on as _route_depends_on
 from app.auth.access import require_admin
 from app.auth.super_admin import (
     INTERNAL_DATA_RIGHTS,
@@ -192,7 +192,6 @@ ADMIN_CHECKS_WITHOUT_PRIVATE_CONTENT: dict[str, str] = {
     "app/api/artifacts_admin.py:precheck": "the same re-check under the lock, moved into the shared transfer helper",
     "app/api/artifacts_handover.py:_transfer_one": "moves through guard_ownership_transfer and returns an outcome, an error and warning codes, never a title; titles come from the read-aware title view",
     "app/api/artifacts_handover.py:precheck": "the same re-check under the lock for each artifact of a bulk reassign",
-    "app/api/collections.py:_maybe_auto_share_admin_upload": "the admin's own upload",
     "app/api/data_apps.py:_require_owner_or_admin": "delete, no content returned",
     "app/api/data_apps.py:_require_admin_for_size": "runtime size of the caller's app",
     "app/api/data_apps.py:_require_admin_for_sleep_setting": "idle timeout and sleep mode of an app the caller already edits, no content returned",

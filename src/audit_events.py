@@ -512,6 +512,51 @@ CATALOG: dict[str, AuditEvent] = {
         "An agent conversation's sandbox was renewed between turns after a runtime limit was reached.",
     ),
     "chat.tool_call": AuditEvent("chat.tool_call", "mutation", "A chat sandbox tool call ran."),
+    "chat.admin_change.run": AuditEvent(
+        "chat.admin_change.run",
+        "mutation",
+        "An admin change made by a chat ran, either allowed by policy or after the person approved it.",
+    ),
+    "chat.admin_change.request": AuditEvent(
+        "chat.admin_change.request",
+        "mutation",
+        "A chat asked to make an admin change and is waiting for the person to decide.",
+    ),
+    "chat.admin_change.approve": AuditEvent(
+        "chat.admin_change.approve",
+        "mutation",
+        "A person approved an admin change a chat had asked for.",
+    ),
+    "chat.admin_change.decline": AuditEvent(
+        "chat.admin_change.decline",
+        "mutation",
+        "A person declined an admin change a chat had asked for.",
+    ),
+    "chat.admin_change.expire": AuditEvent(
+        "chat.admin_change.expire",
+        "mutation",
+        "An admin change a chat had asked for expired before the person decided.",
+    ),
+    "chat.admin_change.refuse": AuditEvent(
+        "chat.admin_change.refuse",
+        "mutation",
+        "An admin change a chat attempted was refused.",
+    ),
+    "chat.admin_change.read": AuditEvent(
+        "chat.admin_change.read",
+        "read",
+        "A person or a chat read the result of an admin change a chat had asked for.",
+    ),
+    "chat.outside_content.taint": AuditEvent(
+        "chat.outside_content.taint",
+        "mutation",
+        "A chat conversation read content from outside Agnes, so its admin changes now ask the person.",
+    ),
+    "chat.outside_content.clear": AuditEvent(
+        "chat.outside_content.clear",
+        "mutation",
+        "A person confirmed they had checked the outside content a chat conversation read.",
+    ),
     "co_session_fork": AuditEvent("co_session_fork", "mutation", "A co-presence chat session was forked."),
     # --- node graph (2026-09-22 vocabulary alignment) --------------------
     # The retired `facts.*` keys further down stay in this CATALOG,
@@ -1350,6 +1395,11 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "The broker refused a write from a run that prepares an answer for another person's agent.",
     ),
+    "broker_outside_text_write_rejected": AuditEvent(
+        "broker_outside_text_write_rejected",
+        "system",
+        "The broker refused a write from a run started by text from outside Agnes (a webhook or an artifact watch).",
+    ),
     "broker_action_mode_path_rejected": AuditEvent(
         "broker_action_mode_path_rejected",
         "system",
@@ -1475,6 +1525,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "agent.settings_change.decline": AuditEvent(
         "agent.settings_change.decline", "mutation", "An agent's owner declined a proposed settings change."
+    ),
+    "agent.settings_change.withdraw": AuditEvent(
+        "agent.settings_change.withdraw",
+        "mutation",
+        "An agent withdrew a settings change it proposed in its owner's live chat; nothing changed.",
     ),
     "agent.settings_change.read": AuditEvent(
         "agent.settings_change.read",
@@ -2341,6 +2396,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A human marked an agent run's question or failure as seen.",
     ),
+    "agent_run.unacknowledge": AuditEvent(
+        "agent_run.unacknowledge",
+        "mutation",
+        "A human took back their dismissal of an agent run, so it asks for them again.",
+    ),
     "agent_run.cancel": AuditEvent(
         "agent_run.cancel",
         "mutation",
@@ -2453,6 +2513,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "agent.avatar.reset": AuditEvent(
         "agent.avatar.reset", "mutation", "An agent's owner cleared the hand-picked avatar so Agnes chooses it again."
+    ),
+    "agent.listing.update": AuditEvent(
+        "agent.listing.update",
+        "mutation",
+        "A person added an agent shared with them to their Agents list, or took it off; the share is unchanged.",
     ),
     "home.day.brief": AuditEvent(
         "home.day.brief",
@@ -2946,6 +3011,9 @@ CATALOG: dict[str, AuditEvent] = {
     "semantic_source.sync": AuditEvent(
         "semantic_source.sync", "mutation", "A semantic-layer source was manually synced."
     ),
+    "semantic_source.preview": AuditEvent(
+        "semantic_source.preview", "read", "The models a semantic-layer source would import were previewed."
+    ),
     "semantic_model.validate_query": AuditEvent(
         "semantic_model.validate_query",
         "read",
@@ -3226,6 +3294,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A reviewer read memory proposals, including cross-user conversation quotes as evidence.",
     ),
+    "memory.evidence_opened": AuditEvent(
+        "memory.evidence_opened",
+        "read",
+        "A person opened the source card behind a sentence of a Brain Page, or the conversation it links to, or was refused it.",
+    ),
     "memory.user_summary_read": AuditEvent(
         "memory.user_summary_read", "read", "An admin read the counts of one person's personal memory."
     ),
@@ -3386,6 +3459,12 @@ CATALOG: dict[str, AuditEvent] = {
         "A reviewer merged one waiting memory proposal into another: the kept proposal took both evidence sets "
         "and a combined statement, and the other closed as merged.",
     ),
+    "memory.autopilot_run": AuditEvent(
+        "memory.autopilot_run",
+        "mutation",
+        "An admin let Agnes judge open memory proposals now: approved ones were stored by Agnes, rejected ones "
+        "closed with a reason, and conflicts were held for people.",
+    ),
     "memory.proposal_retargeted": AuditEvent(
         "memory.proposal_retargeted",
         "mutation",
@@ -3453,6 +3532,61 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.question_offer_declined",
         "mutation",
         "A person said an open knowledge question offered to them in chat is not for them.",
+    ),
+    "decision.offer_requested": AuditEvent(
+        "decision.offer_requested",
+        "mutation",
+        "A person's web chat asked, after a finished turn, whether to offer them a decision card on something the company knowledge has not settled; params say whether one was offered.",
+    ),
+    "decision.offer_opened": AuditEvent(
+        "decision.offer_opened",
+        "mutation",
+        "A person opened a decision card for one open item from a link, Claude Code or their list of open items.",
+    ),
+    "decision.offer_answered": AuditEvent(
+        "decision.offer_answered",
+        "mutation",
+        "A person answered a decision card with one of its readings; params name the reading and the outcome (settled or disagreed).",
+    ),
+    "decision.offer_not_sure": AuditEvent(
+        "decision.offer_not_sure",
+        "mutation",
+        "A person said they do not know the answer to a decision card.",
+    ),
+    "decision.offer_not_me": AuditEvent(
+        "decision.offer_not_me",
+        "mutation",
+        "A person said a decision card is not for them.",
+    ),
+    "decision.offer_forwarded": AuditEvent(
+        "decision.offer_forwarded",
+        "mutation",
+        "A person forwarded a decision card to a colleague they picked; the colleague sees it under their next Agnes chat answer and in the chat app they linked, and the inbox keeps a record.",
+    ),
+    "decision.offers_preference": AuditEvent(
+        "decision.offers_preference",
+        "mutation",
+        "A person turned decision cards on or off for themselves.",
+    ),
+    "decision.offer_shown_claude_code": AuditEvent(
+        "decision.offer_shown_claude_code",
+        "mutation",
+        "The Claude Code hook showed a person a decision card in a session.",
+    ),
+    "decision.open_items_read": AuditEvent(
+        "decision.open_items_read",
+        "read",
+        "A person listed the open items they may settle.",
+    ),
+    "decision.offer_read": AuditEvent(
+        "decision.offer_read",
+        "read",
+        "A person read one of their decision cards, with the company statements and colleague notes it compares.",
+    ),
+    "decision.offer_people_read": AuditEvent(
+        "decision.offer_people_read",
+        "read",
+        "A person read the colleagues who may know the answer to one of their decision cards, with each one's name, title and reason.",
     ),
     "user.question_offers.update": AuditEvent(
         "user.question_offers.update",
@@ -3832,6 +3966,18 @@ CATALOG: dict[str, AuditEvent] = {
         "Params carry the action name, the status the app answered with, the agent id when an agent "
         "asked, the person it acted for, the identity it ran as and the surface, never the parameters or the answer. "
         "A refused call carries the refusal code.",
+    ),
+    "data_app.signals_published": AuditEvent(
+        "data_app.signals_published",
+        "mutation",
+        "A hosted data app, or its owner, published the signals that need a person. Params carry the credential "
+        "it came through and the counts of open, added, changed and resolved signals, never their text.",
+    ),
+    "data_app.signals_follow_changed": AuditEvent(
+        "data_app.signals_follow_changed",
+        "mutation",
+        "A person chose which kinds of a hosted data app's signals reach their Inbox and Home. Params carry the "
+        "chosen kinds.",
     ),
     "data_app.agent_ui_command": AuditEvent(
         "data_app.agent_ui_command",
@@ -6266,6 +6412,21 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "A Copilot conversation's pre-tool policy refused a tool call before it ran; the tool name and a "
         "reason class, never the arguments.",
+    ),
+    "admin.user_daily_budget_read": AuditEvent(
+        "admin.user_daily_budget_read",
+        "read",
+        "An admin read one person's daily AI budget, today's top-up and what they spent today.",
+    ),
+    "user.daily_budget_topup.set": AuditEvent(
+        "user.daily_budget_topup.set",
+        "mutation",
+        "An admin gave one person extra AI budget for the rest of the current UTC day.",
+    ),
+    "user.daily_budget_topup.remove": AuditEvent(
+        "user.daily_budget_topup.remove",
+        "mutation",
+        "An admin removed the extra AI budget given to one person for the current UTC day.",
     ),
 }
 

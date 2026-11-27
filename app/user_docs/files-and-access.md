@@ -55,7 +55,7 @@ There are two ways:
 | A spreadsheet, CSV or JSON file with data | Upload it to a collection too; it becomes a **table** | You get answers by querying it, not by text search. See [Spreadsheets and CSV files as tables](/documentation/finding-data#spreadsheets-and-csv-files-as-tables) |
 | Data that a system already keeps (a CRM, a data warehouse, Keboola) | A **data package**: an admin registers the tables | An exported file is right on the day you export it and wrong a month later, and {{ brand }} cites it with the same confidence either way |
 | A file for one question in one chat | **Attach it to the chat** | It is for that conversation; see [Files in a chat](#files-in-a-chat) |
-| A rule, a definition or a fact the whole organization should know | **Corporate memory** | See [Corporate memory](/documentation/corporate-memory) |
+| A rule, a definition or a fact the whole organization should know | **Company memory** | See [Company memory](/documentation/corporate-memory) |
 
 To decide between a collection and a data package, ask: *when this changes,
 who updates it in {{ brand }}?* If a person does, use a collection. If a

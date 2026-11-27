@@ -6,14 +6,14 @@ import unicodedata
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationInfo, field_validator
 
 logger = logging.getLogger(__name__)
 
 SCHEMA_V1 = "quality-report/v1"
 MAX_DOCUMENT_BYTES = 256 * 1024
 
-_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f​-‏‪-‮⁦-⁩]")
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 
 
 def _clean(value: Any, limit: int) -> Any:
@@ -90,6 +90,13 @@ class QualityComponent(_Model):
     max: float | None = Field(default=None, gt=0)
     note: Short | None = None
     items: list[QualityItem] = Field(default_factory=list, max_length=40)
+
+    @field_validator("share")
+    @classmethod
+    def _share_is_a_percentage(cls, value: float | None, info: ValidationInfo) -> float | None:
+        if value is not None and (info.context or {}).get("ingest") and not 0 <= value <= 100:
+            raise ValueError("share is a percentage from 0 to 100")
+        return value
 
 
 class QualityRecommendation(_Model):
@@ -204,3 +211,31 @@ def report_summary(report: dict[str, Any] | None) -> dict[str, Any] | None:
         else None,
         "measured_at": report.get("measured_at"),
     }
+
+
+def table_quality(table_id: str, user: Any, conn: Any = None) -> list[dict[str, Any]]:
+    if not reports_shown():
+        return []
+    from app.services.restricted_tables import package_page_url, readable_packages_of_table
+
+    out = []
+    for pkg in readable_packages_of_table(user, table_id, conn):
+        report = stored_report(pkg["id"])
+        summary = report_summary(report)
+        if not report or not summary:
+            continue
+        mark = next((t for t in report.get("tables") or [] if t.get("table_id") == table_id), None)
+        out.append(
+            {
+                "package": {"id": pkg["id"], "slug": pkg["slug"], "name": pkg["name"]},
+                "table": mark,
+                "report": {
+                    **summary,
+                    "recommendations": (report.get("recommendations") or [])[:3],
+                    "recommendation_count": len(report.get("recommendations") or []),
+                    "finding_count": len(report.get("findings") or []),
+                },
+                "full_report": package_page_url(pkg["slug"]),
+            }
+        )
+    return out

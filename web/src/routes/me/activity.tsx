@@ -38,6 +38,7 @@ function MeActivityRoute() {
   const { days = 30, view = 'sessions', rhythm = 'tokens' } = Route.useSearch()
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
+  const adminChanges = bootstrap.flags?.guards.chat_admin_writes === true
   const query = useQuery({
     queryKey: ['me-activity', 'summary', days],
     queryFn: () => meActivityApi(api).summary(days),
@@ -67,6 +68,9 @@ function MeActivityRoute() {
       header={(summary) => ({
         eyebrow: lookNext ? undefined : 'You',
         title: 'Activity center',
+        menu: adminChanges
+          ? [{ label: 'Admin changes by your chats', href: '/me/admin-changes' }]
+          : undefined,
         subtitle: summary.leaderboard
           ? 'Small habits, shared momentum: your progress, your team, and a little friendly competition.'
           : `Small habits add up: how often you show up with ${bootstrap.instance.brand_short || bootstrap.instance.brand}, what your sessions reach for, and what they cost.`,

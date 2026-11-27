@@ -45,7 +45,21 @@ EXCLUDED_FROM_SWEEP = {
         "do not hold; covered by tests/db_pg/test_unit_groups_pg.py"
     ),
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
-    "chat_admin_reads": "only changes what a chat sandbox's own credential may read; the personas hold person tokens, so there is nothing to probe; covered by tests/test_native_foundation_mcp.py",
+    "chat_admin_writes": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
+    "chat_admin_policy_data_apps": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
+    "chat_admin_policy_tables": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
+    "chat_admin_policy_jobs_routine": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
+    "chat_admin_policy_knowledge": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
+    "chat_admin_policy_semantic": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
+    "chat_admin_policy_other_peoples_content": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
+    "chat_admin_policy_ownership_transfers": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
+    "chat_admin_policy_authority_graph": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
+    "chat_admin_policy_accounts": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
+    "chat_admin_policy_secrets_and_sign_in": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
+    "chat_admin_policy_instance_config": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
+    "chat_admin_policy_audit_trail": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
+    "chat_admin_policy_deletes_and_purges": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
+    "chat_admin_policy_other_admin": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "session_sensitivity_http_gzip": (
         "gates no page or route, only how the rating job encodes its request to an HTTP provider; covered by "
         "tests/session_sensitivity/test_http_provider.py and tests/session_analysis/test_sensitivity.py"
@@ -60,13 +74,8 @@ EXCLUDED_FROM_SWEEP = {
     "artifact_space_reader": "requires seeded Spaces and Pages with the parent knowledge gate; covered by artifact reader acceptance",
     "computers": "starts machines on the host and needs the runner sidecar; covered by computers acceptance",
     "computer_browser": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
-    "computer_logins": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
-    "computer_snapshots": "needs a computer with a machine on the runner sidecar; covered by computers acceptance",
-    "computer_teach": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
-    "computer_screens": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
-    "computer_site_link": "only reaches conversations that run in a computer, which need the runner sidecar; covered by computers acceptance",
+    "brain_pages": "gates a background sync that publishes artifacts and has no page or route to probe yet",
     "access_policies": "changes table visibility that the RBAC tests assert",
-    "library_auto_share_admin_uploads": "the seeder needs admin uploads to stay private",
     "stack_auto_membership": "the RBAC decision table depends on it",
     "keboola_token_header": "an auth surface, not toggled on a shared instance",
     "mcp_edge_identity": "an auth surface, not toggled on a shared instance",
@@ -103,9 +112,7 @@ EXCLUDED_FROM_SWEEP = {
     "semantic_annotations": "a semantic import while it is on stores annotation-enriched metric projections",
     "semantic_ossie_0_3": "a semantic import while it is on stores 0.3.0 documents and lifted dataset metrics",
     "semantic_dataset_links": "a semantic import while it is on writes projections under the tables the stored links point to",
-    "semantic_source_vault_token": "a semantic source sync while it is on clones with a vault token ahead of the env var",
     "chat_data_overview": "a chat session prepared while it is on keeps the overview files in its workspace",
-    "chat_user_memory": "a chat session prepared while it is on keeps the person's notes in its workspace",
     "company_decisions": "a chat session prepared while it is on keeps the decisions in its rule files",
     "usage_visible_to_everyone": "decides whether agnes_sessions_everyone exists, which the RBAC tests assert",
     "voice_say_voice_follow_agent": "changes the voice of the opening lines of real phone calls",
@@ -280,12 +287,7 @@ SWEEP: dict[str, SweptFlag] = {
     "extraction_facts_table_row_edges": SweptFlag(("extraction", "facts", "table_row_edges_enabled")),
     "extraction_facts_table_reask": SweptFlag(("extraction", "facts", "table_reask_enabled")),
     "extraction_facts_attribute_detail": SweptFlag(("extraction", "facts", "attribute_detail_enabled")),
-    "mcp_query_param_token": SweptFlag(
-        ("mcp", "allow_query_param_token"),
-        (ReasonProbe("anonymous", "/api/mcp/sse?token={slug_prefix}bogus", "no_token"),),
-    ),
     "mcp_source_url_strict": SweptFlag(("mcp", "source_url_strict")),
-    "mcp_source_url_runtime_enforce": SweptFlag(("mcp", "source_url_runtime_enforce")),
     "claude_http_mcp": SweptFlag(("features", "claude_http_mcp")),
     "mcp_fast_start_windows": SweptFlag(("features", "mcp_fast_start_windows")),
     "agnes_private_everywhere": SweptFlag(("features", "agnes_private_everywhere")),
@@ -339,11 +341,6 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "agent_run_cancel": SweptFlag(("features", "agent_run_cancel")),
     "agent_topics": SweptFlag(("features", "agent_topics_enabled"), inert_while_off=("agent_conversations",)),
-    "agents_inbox_next": SweptFlag(
-        ("features", "agents_inbox_next_enabled"),
-        (StatusProbe("analyst_a", "/api/v1/agent-runs/recent?since=2026-01-01T00:00:00Z", (404,), (200,)),),
-        surface_needs_on=("agent_profiles",),
-    ),
     "agent_workflows": SweptFlag(
         ("features", "agent_workflows"),
         (StatusProbe("analyst_a", "/api/workflows/{slug_prefix}none", (404,), (404,), off_code="feature_disabled"),),
@@ -447,7 +444,6 @@ SWEEP: dict[str, SweptFlag] = {
     "owned_groups": SweptFlag(("features", "owned_groups")),
     "data_app_service_identity": SweptFlag(("features", "data_app_service_identity")),
     "agent_data_app_access": SweptFlag(("features", "agent_data_app_access")),
-    "claude_enterprise_analytics": SweptFlag(("features", "claude_enterprise_analytics")),
     "artifact_reader_version": SweptFlag(("features", "artifact_reader_version")),
     "jobs_retention": SweptFlag(("features", "jobs_retention")),
     "telemetry_identity_hints": SweptFlag(("features", "telemetry_identity_hints")),
@@ -473,6 +469,10 @@ SWEEP: dict[str, SweptFlag] = {
     "home_dashboard": SweptFlag(
         ("features", "home_dashboard_enabled"),
         (StatusProbe("analyst_a", "/dashboard", REDIRECTS, (200,)),),
+    ),
+    "home_focus_layout": SweptFlag(
+        ("features", "home_focus_layout"),
+        surface_needs_on=("home_dashboard",),
     ),
     "home_numbers_guided_add": SweptFlag(
         ("features", "home_numbers_guided_add"),
@@ -508,7 +508,9 @@ SWEEP: dict[str, SweptFlag] = {
     "agent_chat_setup": SweptFlag(("features", "agent_chat_setup")),
     "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
     "chat_passthrough_read_only_autoallow": SweptFlag(("features", "chat_passthrough_read_only_autoallow")),
+    "agent_opens_ready": SweptFlag(("features", "agent_opens_ready")),
     "plain_approval_cards": SweptFlag(("features", "plain_approval_cards")),
+    "settings_card_outcomes": SweptFlag(("features", "settings_card_outcomes")),
     "approval_levels": SweptFlag(
         ("features", "approval_levels"),
         (StatusProbe("admin", "/api/me/preferences/approval-level", (404,), (200,)),),
@@ -540,6 +542,7 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_team_hint_scope": SweptFlag(
         ("features", "memory_team_hint_scope"), inert_while_off=("corporate_memory_v2",)
     ),
+    "brain_autopilot": SweptFlag(("features", "brain_autopilot"), inert_while_off=("corporate_memory_v2",)),
     "memory_use_judge": SweptFlag(("corporate_memory_v2", "use_judge"), inert_while_off=("corporate_memory_v2",)),
     "memory_use_report": SweptFlag(("corporate_memory_v2", "use_report"), inert_while_off=("corporate_memory_v2",)),
     "memory_question_routing": SweptFlag(
@@ -558,6 +561,15 @@ SWEEP: dict[str, SweptFlag] = {
     "memory_question_offers": SweptFlag(
         ("corporate_memory_v2", "question_offers"), inert_while_off=("corporate_memory_v2",)
     ),
+    "memory_decision_offers": SweptFlag(
+        ("corporate_memory_v2", "decision_offers"),
+        (StatusProbe("analyst_a", "/api/decision-offers", (404,), (200, 501), off_code="decision_offers_disabled"),),
+        inert_while_off=("corporate_memory_v2", "company_decisions"),
+    ),
+    "memory_decision_offers_claude_code": SweptFlag(
+        ("corporate_memory_v2", "decision_offers_claude_code"),
+        inert_while_off=("corporate_memory_v2", "company_decisions", "memory_decision_offers"),
+    ),
     "memory_question_decide": SweptFlag(
         ("corporate_memory_v2", "question_decide"), inert_while_off=("corporate_memory_v2",)
     ),
@@ -575,7 +587,7 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "personal_memory_capture": SweptFlag(
         ("features", "personal_memory_capture"),
-        inert_while_off=("corporate_memory_v2", "session_analysis", "chat_user_memory"),
+        inert_while_off=("corporate_memory_v2", "session_analysis"),
     ),
     "personal_notes_sensitive_screen": SweptFlag(("features", "personal_notes_sensitive_screen")),
     "graph_merge_tools": SweptFlag(("features", "graph_merge_tools")),
@@ -609,7 +621,7 @@ SWEEP: dict[str, SweptFlag] = {
         ("features", "knowledge_repository_sharing"), inert_while_off=("knowledge_repository",)
     ),
     "knowledge_repository_capture": SweptFlag(
-        ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository", "chat_user_memory")
+        ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository",)
     ),
     "telemetry_health": SweptFlag(
         ("features", "telemetry_health"),

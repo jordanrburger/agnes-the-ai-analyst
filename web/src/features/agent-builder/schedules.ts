@@ -141,6 +141,13 @@ export function dispatchBadge(row: Pick<AgentSchedule, 'last_status'>): Dispatch
       label: 'Could not queue',
       title: 'The last due tick could not queue a run — check the server logs.',
     }
+  if (status === 'owner_deactivated')
+    return {
+      tone: 'stopped',
+      label: 'Owner deactivated',
+      title:
+        "The schedule is not running because the agent owner's account is deactivated. An admin can reactivate the account or transfer the agent.",
+    }
   return {
     tone: status === 'enqueued' ? 'running' : 'draft',
     label: status === 'enqueued' ? 'Queued' : status.replace(/_/g, ' '),

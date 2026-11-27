@@ -117,7 +117,14 @@ from src.data_apps.packages import (
     broad_share_risk,
     declared_package_ids_of,
 )
-from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, plain_text_line, up_timeout
+from src.data_apps.runner_client import (
+    RunnerClient,
+    RunnerError,
+    RunnerUnavailable,
+    comes_back_on_wake,
+    plain_text_line,
+    up_timeout,
+)
 from src.data_apps.service_sharing import bind_confirmation_detail
 from src.data_apps.slug_check import slug_conflict, slug_format_refusal
 from src.data_apps.spec import (
@@ -201,7 +208,16 @@ _DEPLOY_RECOVER_AFTER_S = 60
 # the spacing that keeps Docker's restart backoff from reading as a dead app.
 _RECONCILE_PENDING = "reconcile-pending"
 CONTAINER_GONE_DETAIL = "container gone; the app starts again on its next visit"
-_GONE_ERROR_DETAILS = frozenset({"container absent while state=running", "container absent", "absent"})
+CONTAINER_STOPPED_DETAIL = "container stopped; the app starts again on its next visit"
+_DOWN_ERROR_DETAILS = frozenset(
+    {
+        "container absent while state=running",
+        "container absent",
+        "absent",
+        "container stopped while state=running",
+        "container stopped",
+    }
+)
 
 # Fallback values for keys instance.yaml's `data_apps:` block may omit —
 # mirrors the documented defaults in config/instance.yaml.example so an
@@ -834,6 +850,15 @@ def _purge_app_nav_pins(slug: str) -> None:
         return
     except Exception as exc:
         logger.warning("_purge_app_nav_pins: delete failed for app %s: %s", slug, exc)
+
+
+def _purge_app_signals(app_id: str) -> None:
+    from src.data_apps import signals_service
+
+    try:
+        signals_service.purge_app(app_id)
+    except Exception as exc:
+        logger.warning("_purge_app_signals: cleanup failed for app %s: %s", app_id, exc)
 
 
 def _last_deployment_summary(app_id: str, *, viewer: bool) -> dict | None:
@@ -3566,6 +3591,7 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     out["can_edit"] = out["my_role"] != "viewer"
     owner = users_repo().get_by_id(row["owner_user_id"])
     out["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
+    out["owner_name"] = (owner or {}).get("name") or None
     out["visibility"] = visibility_for(ResourceType.DATA_APP.value, slug)
     person_id = _person_id(user)
     if person_id:
@@ -4611,6 +4637,7 @@ async def _delete_data_app_row(
             repo.delete(row["id"])
             await run_in_threadpool(_purge_app_collaborators, row["id"])
             await run_in_threadpool(_purge_app_nav_pins, slug)
+            await run_in_threadpool(_purge_app_signals, row["id"])
             _audit(
                 conn,
                 user["id"],
@@ -4656,6 +4683,7 @@ async def _delete_data_app_row(
         await run_in_threadpool(_purge_app_deployments, row["id"])
         await run_in_threadpool(_purge_app_collaborators, row["id"])
         await run_in_threadpool(_purge_app_nav_pins, slug)
+        await run_in_threadpool(_purge_app_signals, row["id"])
 
         _audit(
             conn,
@@ -4819,7 +4847,7 @@ def _readiness_cors_headers(request: Request, slug: str) -> dict[str, str]:
 
 
 @router.get("/{slug}/readiness")
-async def get_data_app_readiness(slug: str, request: Request, response: Response):
+async def get_data_app_readiness(slug: str, request: Request, response: Response, serving: bool = False):
     """Runner-backed readiness probe. Doubles as the wake-completion flip:
     when a `deploying` app's runner reports `ready`, this call itself
     transitions the row to `running` — the ingress proxy's holding page
@@ -4865,16 +4893,27 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
     # Subdomain-mode poll: let THIS app's own origin read the answer.
     response.headers.update(_readiness_cors_headers(request, slug))
 
-    state, ready = await run_in_threadpool(settle_readiness, row)
-    return {"state": state, "ready": ready}
+    state, ready, checked = await run_in_threadpool(settle_readiness_checked, row, serving)
+    return {"state": state, "ready": ready, "checked": checked}
 
 
 def settle_readiness(row: dict) -> tuple[str, bool]:
+    state, ready, _checked = settle_readiness_checked(row)
+    return state, ready
+
+
+def settle_readiness_checked(row: dict, serving: bool = False) -> tuple[str, bool, bool]:
     state = row["state"]
     ready = False
+    checked = False
     if state in ("running", "deploying"):
         try:
-            ready = bool(_runner().status(row["slug"]).get("ready"))
+            if serving and state == "running":
+                status = _runner().status(row["slug"], serving=True)
+                ready = bool(status.get("ready")) and bool(status.get("serving"))
+            else:
+                ready = bool(_runner().status(row["slug"]).get("ready"))
+            checked = True
         except (RunnerUnavailable, RunnerError):
             ready = False
     if state == "deploying" and ready:
@@ -4882,7 +4921,7 @@ def settle_readiness(row: dict) -> tuple[str, bool]:
         state = "running"
     if ready:
         _finish_pending_deployment(row)
-    return state, ready
+    return state, ready, checked
 
 
 # Actions apps-runner may report through `record_runner_event` below — a
@@ -5093,11 +5132,30 @@ async def purge_trashed_data_apps(
     return DataAppTrashCleanupOut(skipped=False, retention_days=days, deleted=deleted, failed=failed)
 
 
-def _sleep_if_still_gone(repo: Any, app_id: str) -> bool:
+_PAUSE_REFUSAL_PREFIXES = ("docker_error:", "reap-idle stop failed: docker_error:")
+_PAUSE_REFUSALS = (("/unpause: ", "is not paused"), ("/pause: ", "is not running"))
+
+
+def _pause_refused(detail: str) -> bool:
+    return detail.startswith(_PAUSE_REFUSAL_PREFIXES) and any(
+        call in detail and refusal in detail for call, refusal in _PAUSE_REFUSALS
+    )
+
+
+def _down_error(row: dict) -> bool:
+    detail = row.get("state_detail") or ""
+    return detail in _DOWN_ERROR_DETAILS or (row.get("sleep_mode") == "pause" and _pause_refused(detail))
+
+
+def _down_detail(status: dict) -> str:
+    return CONTAINER_GONE_DETAIL if status.get("container") == "absent" else CONTAINER_STOPPED_DETAIL
+
+
+def _sleep_if_still_down(repo: Any, app_id: str, detail: str) -> bool:
     fresh = repo.get(app_id)
-    if fresh is None or fresh["state"] != "error" or fresh.get("state_detail") not in _GONE_ERROR_DETAILS:
+    if fresh is None or fresh["state"] != "error" or not _down_error(fresh):
         return False
-    repo.set_state(app_id, "sleeping", CONTAINER_GONE_DETAIL)
+    repo.set_state(app_id, "sleeping", detail)
     return True
 
 
@@ -5220,28 +5278,6 @@ async def reap_idle_data_apps(
         logger.warning("reap-idle: %s stuck in deploying past %ds; marked error", row["slug"], _DEPLOY_STALE_TIMEOUT_S)
         timed_out.append(row["slug"])
 
-    # Reconcile `running` rows whose container is actually dead. A first-deploy
-    # crash loop is written to `running` (not `deploying`, see deploy_data_app),
-    # so the stale-deploying scan above never catches it: readiness reports
-    # ready:false forever and nothing flips the row. Bounded by the same start
-    # grace as the deploying scan (`updated_at` older than _DEPLOY_STALE_TIMEOUT_S)
-    # so a container that only just started is never second-guessed — a healthy
-    # running container still reports "running" here regardless of age, so only a
-    # genuinely dead ("stopped"/"absent") container is flipped to error.
-    #
-    # This works under the runtime's bounded `on-failure` policy
-    # (`MaximumRetryCount: 3`, see `services/apps_runner/api.py::up`), which is
-    # what ships today: while the daemon is still spending that retry budget a
-    # crash-looping container alternates between Docker `running` and
-    # `restarting`, and the runner folds `restarting` into "stopped", so the
-    # loop is caught mid-flight; once the budget is exhausted the doomed
-    # container settles as `exited` and reads "stopped" for good. A single
-    # transient restart also reads dead either way, which is why a dead reading
-    # still has to be confirmed by a second sweep before `error` is written
-    # (below). The bounded policy also means Docker does not bring a container
-    # back after a daemon or host restart, so a previously-live app settles as
-    # `exited` after a reboot, is reconciled to `error` here, and needs an
-    # explicit redeploy — the ingress proxy wakes only `sleeping` rows.
     reconciled: list[str] = []
     gone: list[str] = []
     for row in repo.list(state="running", limit=100000):
@@ -5358,9 +5394,9 @@ async def reap_idle_data_apps(
                     container,
                 )
                 continue
-            if container == "absent":
-                await run_in_threadpool(repo.set_state, row["id"], "sleeping", CONTAINER_GONE_DETAIL)
-                logger.info("reap-idle: %s state=running but its container is gone; put to sleep", row["slug"])
+            if comes_back_on_wake(status):
+                await run_in_threadpool(repo.set_state, row["id"], "sleeping", _down_detail(status))
+                logger.info("reap-idle: %s state=running but container %s; put to sleep", row["slug"], container)
                 gone.append(row["slug"])
                 continue
             await run_in_threadpool(
@@ -5376,7 +5412,7 @@ async def reap_idle_data_apps(
             release_op_lease(row["slug"], holder)
 
     for row in await run_in_threadpool(repo.list, state="error", limit=100000):
-        if row.get("state_detail") not in _GONE_ERROR_DETAILS:
+        if not _down_error(row):
             continue
         if row.get("trashed_at") is not None or row.get("last_deploy_at") is None:
             continue
@@ -5385,14 +5421,14 @@ async def reap_idle_data_apps(
         except (RunnerUnavailable, RunnerError) as exc:
             logger.warning("reap-idle: status check failed for %s: %s", row["slug"], exc)
             continue
-        if status.get("container") != "absent":
+        if not comes_back_on_wake(status):
             continue
         acquired, holder = await run_in_threadpool(try_acquire_op_lease, row["slug"])
         if not acquired:
             continue
         try:
-            if await run_in_threadpool(_sleep_if_still_gone, repo, row["id"]):
-                logger.info("reap-idle: %s was in error because its container was gone; put to sleep", row["slug"])
+            if await run_in_threadpool(_sleep_if_still_down, repo, row["id"], _down_detail(status)):
+                logger.info("reap-idle: %s was in error because its container was down; put to sleep", row["slug"])
                 gone.append(row["slug"])
         finally:
             await run_in_threadpool(release_op_lease, row["slug"], holder)

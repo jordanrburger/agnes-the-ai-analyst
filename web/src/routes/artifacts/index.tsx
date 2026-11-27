@@ -96,6 +96,7 @@ function ArtifactsFiltersRoute() {
       canChat={bootstrap.user.can_chat !== false}
       agentProfiles={bootstrap.flags?.guards.agent_profiles !== false}
       recentlyOpened={recentlyOpened}
+      appsInAgnes={bootstrap.switches?.data_app_viewer === true}
       onSearch={(next, options) => {
         const chosen = nextSearch(next)
         const toAll = !options?.replace && Object.keys(chosen).length === 0

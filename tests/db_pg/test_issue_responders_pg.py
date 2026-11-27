@@ -1012,7 +1012,11 @@ def test_a_responder_marks_a_duplicate_its_people_join_the_original_and_it_takes
     n = original["number"]
     version = _version(env, duplicate["id"], env["member"])
     body = {"of": f"#{n}", "reason": "same broken table", "version": version}
-    assert _staff_triage(env, duplicate["id"])["marks_duplicate"] is True
+    for token in (env["member"], env["admin_token"]):
+        triage = _get(env, f"/api/issues/{duplicate['id']}", token).json()["triage"]
+        assert (triage["marks_duplicate"], triage["duplicate_refusal"]) == (True, None)
+    untriaged = _staff_triage(env, file_report(env["client"], env["analyst_token"])["id"])
+    assert (untriaged["marks_duplicate"], untriaged["duplicate_refusal"]) == (False, "not_triaged")
     assert _mark(env, duplicate["id"], people["dup0"], **body).status_code == 404
     assert _mark(env, duplicate["id"], env["member"], **{**body, "of": duplicate["id"]}).json()["detail"]["error"] == (
         "same_report"
@@ -1056,9 +1060,11 @@ def test_a_responder_marks_a_duplicate_its_people_join_the_original_and_it_takes
         "same broken table",
         "Data team",
     )
-    assert staff["marks_duplicate"] is False
-    merged = _staff_triage(env, original["id"])["moves"][-1]
+    assert (staff["marks_duplicate"], staff["duplicate_refusal"]) == (False, "report_resolved")
+    tracked = _staff_triage(env, original["id"])
+    merged = tracked["moves"][-1]
     assert (merged["move"], merged["related_number"]) == ("duplicate_received", duplicate["number"])
+    assert (tracked["marks_duplicate"], tracked["duplicate_refusal"]) == (False, "has_duplicates")
     history = _get(env, f"/api/issues/{original['id']}", env["admin_token"]).json()["participant_history"]
     assert [(h["event"], h["user_id"], h["actor_id"]) for h in history] == [
         ("added", "dup0", "member1"),

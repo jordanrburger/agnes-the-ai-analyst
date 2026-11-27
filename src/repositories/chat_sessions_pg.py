@@ -548,6 +548,25 @@ class ChatSessionPgRepository:
             )
         return [_row_to_session(row) for row in (current, earlier) if row is not None]
 
+    def list_profile_conversations(
+        self, user_email: str, profile: str, profile_subject_id: str, limit: int = 20
+    ) -> list[ChatSession]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM chat_sessions WHERE user_email = :user_email AND profile = :profile "
+                        "AND profile_subject_id = :subject AND archived = FALSE "
+                        "AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = chat_sessions.id) "
+                        "ORDER BY COALESCE(last_message_at, started_at) DESC, id DESC LIMIT :limit"
+                    ),
+                    {"user_email": user_email, "profile": profile, "subject": profile_subject_id, "limit": limit},
+                )
+                .mappings()
+                .all()
+            )
+        return [_row_to_session(row) for row in rows]
+
     def release_profile_subject(self, profile_subject_id: str) -> int:
         """Let go of the sessions that were building ``profile_subject_id``.
 
@@ -923,6 +942,16 @@ class ChatSessionPgRepository:
                 sa.text(
                     "SELECT id FROM chat_sessions WHERE id = ANY(:ids) AND knowledge_repository_touched_at IS NOT NULL"
                 ),
+                {"ids": list(chat_ids)},
+            ).all()
+        return {row[0] for row in rows}
+
+    def private_ids(self, chat_ids: list[str]) -> set[str]:
+        if not chat_ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id FROM chat_sessions WHERE id = ANY(:ids) AND private_since IS NOT NULL"),
                 {"ids": list(chat_ids)},
             ).all()
         return {row[0] for row in rows}

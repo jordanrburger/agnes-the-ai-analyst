@@ -655,7 +655,8 @@ FIELDS: dict[str, _Field] = {
         "area": "access",
         "group": "Access policies",
         "tier": "advanced",
-        "help": "An https address. It can contain {package}, {package_id}, {table}, {user_email} and {reason}.",
+        "help": "An https address. It can contain {package} (the package name), {package_slug}, {package_id}, {table}, "
+        "{user_email} and {reason}.",
         "control": "text",
     },
     "access_requests.webhook_url": {
@@ -1234,35 +1235,6 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifacts",
         "tier": "advanced",
         "help": "Cursor connections on one app process still waiting for their ticket. Above it, new ones are refused.",
-    },
-    "artifacts.read_aloud.model_url": {
-        "label": "Read aloud model download address",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "Where the voice model is downloaded from once; {revision} and {file} are filled in, and every file is "
-        "checked against its pinned checksum. Point it at an internal mirror on an instance without internet access.",
-    },
-    "artifacts.read_aloud.cpu_threads": {
-        "label": "Read aloud decoder threads",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "Threads the voice engine's audio decoder uses while it makes audio in the background. The model itself uses up to 4 cores; everything runs at low priority.",
-    },
-    "artifacts.read_aloud.cache_max_mb": {
-        "label": "Read aloud audio storage (MB)",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "Most disk space kept for made audio; the versions heard least recently are removed first.",
-    },
-    "artifacts.read_aloud.download_deadline_s": {
-        "label": "Read aloud model download time limit (s)",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "Longest the one-off model download may take; past it the download is retried by the next job.",
     },
     "artifacts.readable_link.burst": {
         "label": "Readable link lookups before the slowdown",
@@ -3635,6 +3607,24 @@ FIELDS: dict[str, _Field] = {
         "Left unset, it comes with the new look. Off: people land in Chat.",
         "control": "toggle",
     },
+    "features.home_focus_layout": {
+        "label": "Home in one column",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Home opens with one sentence about the week over the moving colour, then what needs each "
+        "person, what their agents are working on and what is coming up, their numbers shaped by their "
+        "data, and the week's agent work as a timeline. Off: the classic Home.",
+        "control": "toggle",
+    },
+    "features.home_focus_layout_groups": {
+        "label": "Home in one column for these groups",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "While Home in one column is on, only members of these groups get it; everyone else keeps "
+        "the classic Home. Empty means everyone.",
+    },
     "features.home_numbers_guided_add": {
         "label": "Guided number adding on Home",
         "area": "look",
@@ -3690,19 +3680,11 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
     },
     "features.knowledge_enabled": {
-        "label": "Knowledge page",
+        "label": "Brain page",
         "area": "look",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "Definitions, decisions and company memory get one Knowledge place; the Library keeps data and files.",
-        "control": "toggle",
-    },
-    "features.agents_inbox_next_enabled": {
-        "label": "Resolve in Inbox",
-        "area": "look",
-        "group": "Optional pages",
-        "tier": "advanced",
-        "help": "Approve, retry and fix from the Inbox with Undo, plus a Today digest of agent runs.",
+        "help": "The semantic layer, decisions and company memory get one place, Brain; the Library keeps data and files.",
         "control": "toggle",
     },
     "features.library_knowledge_map": {
@@ -3784,7 +3766,7 @@ FIELDS: dict[str, _Field] = {
     "features.knowledge_digests_enabled": {
         "label": "Show knowledge digests page",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Shows the knowledge digests admin page and its menu entry. "
         "Off by default. Digests themselves keep working either "
@@ -3876,7 +3858,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Semantic layer",
         "tier": "advanced",
         "help": "Lets admins paste the access token of a private-repository semantic source on the source "
-        "instead of naming a server environment variable. Off by default.",
+        "instead of naming a server environment variable. On by default.",
         "control": "toggle",
     },
     "features.data_app_autoscaling_enabled": {
@@ -3943,18 +3925,28 @@ FIELDS: dict[str, _Field] = {
     "features.review_status_column": {
         "label": "Review list worked out for each reviewer",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "The Review list shows one Status per proposal, the next step for the person viewing, and lists "
         "what they can decide now first. On by default. Off: separate Check and Next step columns, newest first.",
         "control": "toggle",
     },
-    "features.learned_check_results": {
-        "label": "Show check results on Brain › Learned",
+    "features.brain_pages": {
+        "label": "Brain pages",
         "area": "knowledge",
         "group": "Corporate memory",
         "tier": "advanced",
-        "help": "Each waiting proposal on Brain › Learned shows its check result, and Approve appears only on "
+        "help": "Agnes publishes company memory as pages in Artifacts, one set per audience, with each statement's "
+        "sources. Comments on a page become suggestions for the memory. Needs Artifact knowledge for agents, "
+        "Published Spaces and the artifact viewer. Off: the pages cannot be opened and comments are not taken.",
+        "control": "toggle",
+    },
+    "features.learned_check_results": {
+        "label": "Show check results on Brain › Company memory",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "Each waiting proposal on Brain › Company memory shows its check result, and Approve appears only on "
         "verified ones. Review no longer leads with Approve on failed or unchecked proposals. Off by default.",
         "control": "toggle",
     },
@@ -4050,15 +4042,6 @@ FIELDS: dict[str, _Field] = {
         "and an empty list allows only the person's own computer. HTTP(S) callbacks to "
         "localhost, 127.0.0.1 or ::1 are always allowed.",
     },
-    "mcp.allow_query_param_token": {
-        "label": "Accept MCP token in URL",
-        "area": "integrations",
-        "group": "MCP access",
-        "tier": "advanced",
-        "help": "Accepts an MCP access token in the web address as well as the "
-        "header. Off by default because addresses leak into logs and "
-        "browser history.",
-    },
     "mcp.refresh_reuse_ends_grant": {
         "label": "Disconnect a tool that reuses an old token",
         "area": "integrations",
@@ -4139,14 +4122,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows the pages where people connect AI tools via MCP. On by default. "
         "Turn off if your instance is intranet-only and cloud tools cannot "
         "reach it.",
-    },
-    "mcp.source_url_runtime_enforce": {
-        "label": "Check MCP address on every call",
-        "area": "server",
-        "group": "Integrations",
-        "tier": "advanced",
-        "help": "Re-checks an MCP source's address every time it is called with "
-        "a credential, not only when saved. On by default.",
     },
     "features.mcp_edge_identity": {
         "label": "Trust an edge proxy's identity",
@@ -4460,7 +4435,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session telemetry",
         "tier": "advanced",
         "help": "Processes up to 32 stored telemetry batches at a time instead of one, so the background worker "
-        "keeps up with many more clients. The stored sessions are the same. Off by default.",
+        "keeps up with many more clients. The stored sessions are the same. On by default.",
         "control": "toggle",
     },
     "features.table_retirement": {
@@ -4479,13 +4454,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets the tools and the CLI of an admin's own web chat read with that admin's rights, so the "
         "chat can look up admin-only data and reports itself as admin. Changes that need admin rights stay "
-        "refused from a chat. Needs Admin reads inside chat sandbox on. Off by default.",
+        "refused from a chat. Needs Admin reads inside chat sandbox on. On by default.",
         "control": "toggle",
     },
     "features.data_request_source_hints": {
         "label": "Where the missing data lives, on Data Requests",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Keeps what the person said about where missing data lives (the system, the table, a report that "
         "already uses it) on the Data Request with their own words, so the admin knows where to look, and lets "
@@ -5153,9 +5128,9 @@ FIELDS: dict[str, _Field] = {
         "is most compatible.",
     },
     "corporate_memory_v2.enabled": {
-        "label": "Turn on rebuilt corporate memory",
+        "label": "Turn on rebuilt company memory",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "basic",
         "help": "Captures what users teach, correct or find missing in "
         "conversations as memory signals; needs session analysis on and "
@@ -5185,7 +5160,7 @@ FIELDS: dict[str, _Field] = {
     "features.memory_defined_term_guard": {
         "label": "Keep changes to agreed definitions out of automatic approval",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Knowledge naming an agreed metric or glossary term waits for a person, is not proposed to everyone, "
         "and is offered to the metric's owner as a suggested change. On by default.",
@@ -5194,17 +5169,27 @@ FIELDS: dict[str, _Field] = {
     "features.brain_fast_path": {
         "label": "Fast path for corrections",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Scores each new message on the server. When a person corrects Agnes or teaches a fact, the "
         "conversation is analysed at once instead of after the quiet period, so the fact can reach others in "
         "minutes. Approval rules do not change. Off by default.",
         "control": "toggle",
     },
+    "features.brain_autopilot": {
+        "label": "Brain autopilot",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "Company memory runs on its own: Agnes keeps every correction, approves or rejects each change itself, "
+        "sends conflicts to the people behind them as decision cards, and gives conversations company memory as "
+        "Brain pages. No memory checks run and memory domains no longer limit who receives a fact. Off by default.",
+        "control": "toggle",
+    },
     "features.memory_team_hint_scope": {
         "label": "Keep one team's knowledge with that team",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "New knowledge hinted as one team's reaches only the author's group, and only a person can widen it. "
         "An author in several groups waits for a person to choose. Review also shows the hint and flags knowledge "
@@ -5214,7 +5199,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.knowledge_groups": {
         "label": "Groups that keep their own knowledge",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "For example one group per company in a group of companies. Someone in several of them waits "
         "for a person to choose; someone in none stays organization-wide, and admins are told.",
@@ -5223,7 +5208,7 @@ FIELDS: dict[str, _Field] = {
     "features.memory_check_backfill": {
         "label": "Check items applied without a memory check",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Applied items that have no memory check get one drafted, one item per re-check tick within the "
         "daily check budget, and are then re-checked like any other item.",
@@ -5232,7 +5217,7 @@ FIELDS: dict[str, _Field] = {
     "features.memory_check_measured_estimate": {
         "label": "Pace memory check recovery by measured cost",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Checks that waited for budget are queued again by what recent checks really cost, not by the "
         "most a check could cost, so more of them run each day. The daily check budget still stops spending.",
@@ -5241,7 +5226,7 @@ FIELDS: dict[str, _Field] = {
     "memory.rules_budget_tokens": {
         "label": "Memory budget per conversation",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "unit": "tokens",
         "help": "How much memory one chat session receives: the organisation's items, the person's notes "
@@ -5250,28 +5235,28 @@ FIELDS: dict[str, _Field] = {
     "memory.rules_share_organisation": {
         "label": "Organisation share of the memory budget",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "The part kept for the organisation's items, from 0 to 1. Room a part leaves unused goes to the others.",
     },
     "memory.rules_share_personal": {
         "label": "Personal share of the memory budget",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "The part kept for a person's own notes, from 0 to 1. Room a part leaves unused goes to the others.",
     },
     "memory.rules_share_agent": {
         "label": "Agent share of the memory budget",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "The part kept for an agent's notes, from 0 to 1. Room a part leaves unused goes to the others.",
     },
     "memory.rules_share_repository": {
         "label": "Repository part of the personal share",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "The part of a person's share kept for notes drawn from their Personal Knowledge Repository, from 0 "
         "to 1. The rest stays for the notes they saved themselves.",
@@ -5279,7 +5264,7 @@ FIELDS: dict[str, _Field] = {
     "memory.promotion_enabled": {
         "label": "Suggest notes for everyone",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "A note's owner can send a general version of it to the organisation's reviewers while the note "
         "stays theirs. Off: suggesting answers 404; a suggestion already sent can still be withdrawn.",
@@ -5483,6 +5468,15 @@ FIELDS: dict[str, _Field] = {
         "Off by default.",
         "control": "toggle",
     },
+    "features.agent_opens_ready": {
+        "label": "New agents open ready to use",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "A new agent opens its conversation with its greeting instead of asking what to do and what to "
+        "check before acting. A check-before rule is set while creating it or later. Off by default.",
+        "control": "toggle",
+    },
     "features.approval_levels": {
         "label": "Choose how much agents may do without asking",
         "area": "ai",
@@ -5539,10 +5533,20 @@ FIELDS: dict[str, _Field] = {
         "and sandbox command; the raw call stays under Details. Off by default.",
         "control": "toggle",
     },
+    "features.settings_card_outcomes": {
+        "label": "Agents know what happened to their settings cards",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "On its next turn an agent is told which settings cards it proposed were applied, declined or "
+        "expired, and it can withdraw a card it proposed by mistake in the same chat instead of asking you to "
+        "decline it. Off by default.",
+        "control": "toggle",
+    },
     "features.semantic_drafter_access": {
         "label": "Show tables the auto-draft sweep cannot read",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Semantic layer Health and the admin overview list the uncovered tables the semantic auto-draft "
         "sweep cannot read, with a button that grants the drafter their Data Package. Off by default.",
@@ -5551,7 +5555,7 @@ FIELDS: dict[str, _Field] = {
     "semantic_layer.annotations_enabled": {
         "label": "Turn on semantic annotations",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "basic",
         "help": "Lets admins approve reviewed caveats and corrections to semantic "
         "models a source owns; every reader of the model then receives them. "
@@ -5561,7 +5565,7 @@ FIELDS: dict[str, _Field] = {
     "semantic_layer.ossie_0_3_enabled": {
         "label": "Accept Ossie 0.3.0 semantic models",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Lets admins import semantic models written in the current Apache Ossie schema (0.3.0), "
         "for example from the Power BI converter, and adds the Power BI import (model.bim or TMDL project) as a semantic source. "
@@ -5571,7 +5575,7 @@ FIELDS: dict[str, _Field] = {
     "semantic_layer.dataset_links_enabled": {
         "label": "Turn on dataset links",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "basic",
         "help": "Lets admins link a semantic model's dataset to a registered table "
         "when the automatic match finds none, and shows datasets that stay "
@@ -5704,6 +5708,16 @@ FIELDS: dict[str, _Field] = {
         "help": "How many blocked or failed-review uploads one person can have "
         "in 24 hours. Stops a script from endlessly retrying.",
     },
+    "guardrails.dryrun_reviews_per_hour": {
+        "label": "Automated reviews before upload per person per hour",
+        "area": "knowledge",
+        "group": "Marketplace & Store",
+        "tier": "advanced",
+        "unit": "reviews/hour",
+        "help": "How many new automated reviews one person can start in an hour by checking "
+        "an upload before submitting it. Checking the same upload again does not "
+        "count. 0 turns the limit off.",
+    },
     "guardrails.blocked_bundle_ttl_days": {
         "label": "Keep blocked uploads for",
         "area": "knowledge",
@@ -5729,15 +5743,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Items made by colleagues but not checked by your team get a visible label.",
         "control": "toggle",
         "essential": 30,
-    },
-    "library.auto_share_admin_uploads": {
-        "label": "Share admin uploads with everyone",
-        "area": "knowledge",
-        "group": "Library",
-        "tier": "advanced",
-        "help": "Shares collections an admin creates with everyone when they "
-        "are made. Off by default. It can still be revoked per "
-        "collection.",
     },
     "features.connection_agent_tool_grants": {
         "label": "Show which connection tools agents get",
@@ -6526,14 +6531,6 @@ FIELDS: dict[str, _Field] = {
         "display_scale": 1024,
         "help": "The longest query text the server accepts. Longer queries are refused before they run.",
     },
-    "chat.foundation_mcp_enabled": {
-        "label": "Give chat sandboxes the built-in tools server",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Lets chat sandboxes use Agnes's built-in tools; turn off to cut "
-        "that access, including for chats already running.",
-    },
     "features.mcp_skill_read": {
         "label": "Read skills over MCP",
         "area": "integrations",
@@ -6887,6 +6884,18 @@ FIELDS: dict[str, _Field] = {
         "unit": "milliseconds",
         "control": "number",
     },
+    "collections.search_any_term_max_terms": {
+        "label": "Words of the any-word Collections pass",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "How many words of a question the second, any-word pass of a Collections search may use when the "
+        "all-words pass finds too little. The default, 8, uses the first eight different words. A lower number, at least 1 "
+        "(a smaller one counts as 1), keeps the longest of the first 64 different words instead. Common filler words are left out in both cases. Lower it where a long "
+        "question runs past the 10 second limit of that pass on a very large corpus. Applies to every search that "
+        "uses the Collections index, including the documents gathered for monitored indicators. Postgres only.",
+        "control": "number",
+    },
     "search.nearby_min_score": {
         "label": "Nearby artifacts minimum score",
         "area": "integrations",
@@ -6990,15 +6999,6 @@ FIELDS: dict[str, _Field] = {
         "instead of its owner's.",
         "control": "toggle",
     },
-    "features.claude_enterprise_analytics": {
-        "label": "Claude Enterprise usage sync",
-        "area": "data",
-        "group": "Data sources",
-        "tier": "advanced",
-        "help": "Tables from a Claude Enterprise connection refresh on the sync schedule with per-user token usage "
-        "and engagement. Off: they are skipped and keep what they hold.",
-        "control": "toggle",
-    },
     "features.service_accounts_v2": {
         "label": "Service accounts for automations",
         "area": "access",
@@ -7059,16 +7059,6 @@ FIELDS: dict[str, _Field] = {
         "published Sheets stay readable.",
         "control": "toggle",
     },
-    "features.artifact_read_aloud": {
-        "label": "Read aloud",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "advanced",
-        "help": "A speaker button on an artifact page reads it aloud in an open voice that runs on this instance, in the "
-        "document's language or one the reader picks. The text never leaves the instance; each voice is downloaded once. "
-        "Off: the button is hidden.",
-        "control": "toggle",
-    },
     "features.artifact_content_and_design_separation": {
         "label": "Edit operations for HTML artifacts",
         "area": "integrations",
@@ -7122,7 +7112,7 @@ FIELDS: dict[str, _Field] = {
         "area": "chat",
         "group": "Chat",
         "tier": "basic",
-        "help": "Chat can keep notes about a person, with their approval, and use them next time.",
+        "help": "Chat keeps notes about a person and uses them next time. Each person can undo a note or turn it off.",
         "control": "toggle",
         "essential": 9,
     },
@@ -7601,56 +7591,6 @@ FIELDS: dict[str, _Field] = {
         "computer can limit which sites it opens. Needs Computers.",
         "control": "toggle",
         "essential": 47,
-    },
-    "features.computer_logins_enabled": {
-        "label": "Saved logins for a computer",
-        "area": "computers",
-        "group": "What agents get",
-        "tier": "basic",
-        "help": "The owner saves a site's username and password on a computer and the agent has it filled without ever "
-        "seeing the password. Needs Computers and the agent browser.",
-        "control": "toggle",
-        "essential": 48,
-    },
-    "features.computer_teach_enabled": {
-        "label": "Teach a task",
-        "area": "computers",
-        "group": "What agents get",
-        "tier": "basic",
-        "help": "While the owner holds a computer's screen, the browser records the steps (never passwords or "
-        "screenshots) and saves them as a private draft skill. Needs Computers and the agent browser.",
-        "control": "toggle",
-        "essential": 49,
-    },
-    "features.computer_snapshots_enabled": {
-        "label": "Computer snapshots",
-        "area": "computers",
-        "group": "What agents get",
-        "tier": "basic",
-        "help": "The owner takes snapshots of a computer (the newest five are kept) and restores one to put the "
-        "computer back as it was. Needs Computers.",
-        "control": "toggle",
-        "essential": 51,
-    },
-    "features.computer_screens_enabled": {
-        "label": "A screen for each agent",
-        "area": "computers",
-        "group": "What agents get",
-        "tier": "basic",
-        "help": "Each agent working in a computer gets its own screen and browser profile, carrying in the sites the owner "
-        "signed in to. Needs Computers and the agent browser.",
-        "control": "toggle",
-        "essential": 50,
-    },
-    "features.computer_site_link": {
-        "label": "Link to allow a blocked site",
-        "area": "computers",
-        "group": "What agents get",
-        "tier": "advanced",
-        "help": "When a computer's browser refuses a site that is not among its allowed sites, the agent gives the "
-        "person a link that opens Add an allowed site with that site filled in, for them to confirm. Needs Computers "
-        "and the agent browser.",
-        "control": "toggle",
     },
     "computers.backend": {
         "label": "Computer backend",
@@ -8592,16 +8532,25 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.model": {
         "label": "Memory model",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "The AI model that turns conversations into memory proposals and drafts their checks. "
         "Blank uses Claude Haiku 5.5, or the analysis model when Haiku 5.5 isn't available.",
         "control": "model",
     },
+    "corporate_memory_v2.brain_pages_model": {
+        "label": "Brain Pages model",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The AI model that writes Brain Pages and checks every sentence against the memory behind it. "
+        "Blank uses the instance's Sonnet model.",
+        "control": "model",
+    },
     "corporate_memory_v2.approval_policy": {
         "label": "Who applies memory proposals",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Automatic approval applies a new or changed item once its memory check verifies it and enough "
         "people agree, and settles a verified conflict only when its decision owner stated the newer version themselves. "
@@ -8614,7 +8563,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.min_distinct_users": {
         "label": "People who must agree",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "unit": "people",
         "help": "How many different people's conversations must support a proposal before "
@@ -8623,7 +8572,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.auto_audience_hints": {
         "label": "Knowledge applied automatically",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Which knowledge automatic approval may apply, by who it was learned to concern. Knowledge "
         "about one person always waits for a reviewer. An item applied this way reaches who its proposal "
@@ -8637,7 +8586,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.trust_upstream_approval": {
         "label": "Trust notes Kai already approved",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Apply a note a Keboola Kai admin already approved without a second person, "
         "once its memory check passes.",
@@ -8646,7 +8595,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.check_early_stop": {
         "label": "Stop memory checks that cannot succeed",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "End a memory check as soon as the proposal can no longer be verified, instead of paying for every "
         "remaining attempt. The proposal ends as unverified with the reason no lift.",
@@ -8655,7 +8604,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.settle_unproven": {
         "label": "Settle proposals checks show no gain for",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Under automatic approval, close a new item the assistant already answers right without, and draft "
         "checks again once when they fail with and without it.",
@@ -8664,7 +8613,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.proposal_merge": {
         "label": "Merge related memory proposals",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
         "task, and let reviewers merge two waiting proposals of one domain.",
@@ -8673,15 +8622,15 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.question_domain_coverage": {
         "label": "Confident domain: wording covered",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "How much of a domain's wording an open question must cover before its suggested domain reaches the "
-        "domain's curators without an admin confirming it. Between 0.5 and 1.0.",
+        "domain owners without an admin confirming it. Between 0.5 and 1.0.",
     },
     "corporate_memory_v2.question_domain_margin": {
         "label": "Confident domain: lead over the next",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "How many times the next domain's score the best domain must reach for a confident suggestion. "
         "Between 1.0 and 10.0.",
@@ -8689,33 +8638,33 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.question_routing": {
         "label": "Ask the person most likely to know",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
-        "help": "Ask each open question's metric owner, a person who taught on its topic, its domain's curators or an "
+        "help": "Ask each open question's metric owner, a person who taught on its topic, its domain owners or an "
         "admin, in their inbox, with Answer, Not me and Dismiss. Three asks a week at most per person.",
         "control": "toggle",
     },
     "corporate_memory_v2.business_owner_routing": {
         "label": "Route to business owners",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
-        "help": "Ask each domain's curators, then its Decision Owners, about open questions; let curators ask the "
+        "help": "Ask each domain's owners, then its Decision Owners, about open questions; let domain owners ask the "
         "Decision Owners to decide a question or proposal; send each owner a digest of what waits on them.",
         "control": "toggle",
     },
     "corporate_memory_v2.owner_digest_days": {
         "label": "Owner digest every (days)",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "How often each owner gets the digest of what waits on them. Between 1 and 30 days.",
         "control": "number",
     },
     "corporate_memory_v2.curator_routing": {
-        "label": "Route open questions and source gaps to curators",
+        "label": "Route open questions and source gaps to domain owners",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Suggest a domain for every open question and source gap for admins to confirm, sort questions by "
         "how many people asked, offer duplicates for merging, and let admins resolve or dismiss source gaps.",
@@ -8724,16 +8673,35 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.gap_merge_complete_linkage": {
         "label": "Merge only source gaps that are all alike",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Suggest merging source gaps only when every gap in a group is worded like every other one, so a "
-        "chain of look-alike pairs does not join unrelated gaps. Needs curator routing on.",
+        "chain of look-alike pairs does not join unrelated gaps. Needs routing to domain owners on.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.decision_offers": {
+        "label": "Ask people to settle open knowledge in chat",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "When a person's chat is on a topic the company knowledge has not settled, show a card under the "
+        "finished answer. Someone with decision rights settles it; anyone else's answer goes to them. Needs "
+        "Turn on rebuilt corporate memory and Company decision log on.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.decision_offers_claude_code": {
+        "label": "Show those cards in Claude Code",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Show the same cards in Claude Code in Agnes workspaces, as a note to the person after the answer. "
+        "Needs Ask people to settle open knowledge in chat on.",
         "control": "toggle",
     },
     "corporate_memory_v2.question_offers": {
         "label": "Offer open knowledge questions in chat",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "When a person's chat is on the topic of an open knowledge question they may know, show the question under a "
         "finished answer with Answer and Not me. Once per conversation, three times a week at most.",
@@ -8742,7 +8710,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.question_decide": {
         "label": "Decide open questions in place",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Show who asked an open question, draft an answer with Agnes, approve it as a memory item, a decision "
         "or a metric note in one step, tell the people who asked, and export the Improvement Summary for a period.",
@@ -8751,7 +8719,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.use_judge": {
         "label": "Memory use judge",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Let a super admin price, and then start, one paid run that asks the session analysis model whether "
         "each loaded or possibly missed item applied to a conversation and was used in its final answer. Each run "
@@ -8761,7 +8729,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.use_report": {
         "label": "Memory use report",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Turn on GET /api/memory/use-report and agnes admin memory use-report: per approved item, the "
         "conversations it was loaded into, searched for and cited in, the context it cost, and conversations where "
@@ -8771,7 +8739,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.check_daily_budget_usd": {
         "label": "Memory check budget per day",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "unit": "USD",
         "help": "How much memory checks may spend per UTC day, drafting and runs together. "
@@ -8780,14 +8748,14 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.check_runs_per_arm": {
         "label": "Runs per memory check",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "How many times each memory check runs without the proposal and again with it. Between 1 and 10.",
     },
     "corporate_memory_v2.check_margin": {
         "label": "Required improvement",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "How much higher the pass rate with the proposal must be than without it "
         "for the proposal to count as verified. Between 0.1 and 1.0.",
@@ -8795,7 +8763,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.check_parallel_attempts": {
         "label": "Memory check attempts at once",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "How many attempts of one proposal's memory check run at the same time. The check runner may hold "
         "this many chat sessions at once. Between 1 and 16.",
@@ -8803,7 +8771,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.recheck_interval_days": {
         "label": "Re-check memory items every",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Days between re-runs of each memory item's checks, within the daily check budget. A check that "
         "stops passing opens a proposal to update the item. 0 re-checks only when one is requested. Between 0 and "
@@ -8812,7 +8780,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.fast_path_catch_target": {
         "label": "Share of corrections the fast path catches",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "The share of conversations with a correction or a taught fact that should be analysed early. "
         "0.9 catches about 9 in 10 and analyses about half of all conversations early. Between 0.5 and 0.99.",
@@ -8820,7 +8788,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.keep_quoted_min_chars": {
         "label": "Shortest quote that keeps evidence",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "unit": "characters",
         "help": "When a re-read misses a lesson, its evidence stays only if the quote is still in the conversation "
@@ -8829,7 +8797,7 @@ FIELDS: dict[str, _Field] = {
     "corporate_memory_v2.stale_after_days": {
         "label": "Propose retiring unused items after",
         "area": "knowledge",
-        "group": "Corporate memory",
+        "group": "Company memory",
         "tier": "advanced",
         "help": "Days without use and without a passing re-check before an item is proposed for retirement. A "
         "person decides each proposal. 0 never proposes it. Between 0 and 3650.",
@@ -8843,6 +8811,82 @@ FIELDS: dict[str, _Field] = {
         "type the agent's four-digit extension. Empty turns the switchboard off.",
     },
 }
+
+_CHAT_ADMIN_GROUP = "Chat admin rights"
+_CHAT_ADMIN_POLICY_LABELS: dict[str, list[str]] = {
+    "allow": ["Run at once", "The chat makes the change, shows it, and tells the person"],
+    "ask": ["Ask the person", "The change waits for the person to approve it on a card in their browser"],
+    "deny": ["Refuse", "The chat is told to make the change in the web app instead"],
+}
+_CHAT_ADMIN_CATEGORY_LABELS: dict[str, str] = {
+    "data_apps": "Data apps",
+    "tables": "Tables",
+    "jobs_routine": "Routine jobs",
+    "knowledge": "Knowledge",
+    "semantic": "Semantic layer",
+    "other_peoples_content": "Other people's content",
+    "ownership_transfers": "Ownership transfers",
+    "authority_graph": "Groups, grants and access",
+    "accounts": "Accounts",
+    "secrets_and_sign_in": "Secrets and sign-in",
+    "instance_config": "Instance settings",
+    "audit_trail": "Audit trail",
+    "deletes_and_purges": "Deletes and purges",
+    "other_admin": "Other admin changes",
+}
+
+FIELDS["features.chat_admin_writes"] = {
+    "label": "Admin writes in an admin's own chat",
+    "area": "chat",
+    "group": _CHAT_ADMIN_GROUP,
+    "tier": "advanced",
+    "help": "Lets an admin's own web chat make admin changes with a share of that admin's rights. Each change "
+    "falls into a category below, and the category decides whether it runs at once, waits for the person's "
+    "approval or is refused. A fixed core stays closed whatever you choose. Needs Admin reads in an admin's "
+    "own chat and Admin reads inside chat sandbox on, and cannot be turned on while data apps run on the "
+    "main origin. Off by default.",
+    "control": "toggle",
+}
+for _category, _label in _CHAT_ADMIN_CATEGORY_LABELS.items():
+    FIELDS[f"chat_admin_policy.{_category}"] = {
+        "label": _label,
+        "area": "chat",
+        "group": _CHAT_ADMIN_GROUP,
+        "tier": "advanced",
+        "help": "What the chat does when it wants to make this kind of change. Content the chat read from an "
+        "untrusted source turns Run at once into Ask the person.",
+        "control": "radio",
+        "option_labels": _CHAT_ADMIN_POLICY_LABELS,
+    }
+_CHAT_ADMIN_TRUST_FIELDS: dict[str, tuple[str, str]] = {
+    "trusted_connectors": (
+        "Trusted connectors",
+        "Connected tools whose results the chat may read without the conversation becoming untrusted. "
+        "Use the source's name as it is registered.",
+    ),
+    "mail_connectors": (
+        "Mail connectors",
+        "Connected tools that read mail. Mail from a trusted email domain is trusted; any other mail makes "
+        "the conversation untrusted.",
+    ),
+    "trusted_email_domains": (
+        "Trusted email domains",
+        "Sender domains whose mail the chat trusts. Left unset, it is the sign-in domains.",
+    ),
+    "trusted_web_prefixes": (
+        "Trusted web addresses",
+        "Address prefixes, such as https://docs.example.com/, whose pages the chat trusts.",
+    ),
+}
+for _key, (_label, _help) in _CHAT_ADMIN_TRUST_FIELDS.items():
+    FIELDS[f"chat_admin_trust.{_key}"] = {
+        "label": _label,
+        "area": "chat",
+        "group": _CHAT_ADMIN_GROUP,
+        "tier": "advanced",
+        "help": _help,
+        "control": "chips",
+    }
 
 
 class _OnlyWhen(TypedDict):
@@ -8869,6 +8913,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("render.previews.",), {"key": "features.artifact_static_previews", "values": [True]}),
     (("search.",), {"key": "features.better_search", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
+    (("chat_admin_policy.", "chat_admin_trust."), {"key": "features.chat_admin_writes", "values": [True]}),
     (("mcp_edge_identity.",), {"key": "features.mcp_edge_identity", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
@@ -8882,11 +8927,6 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (
         (
             "features.computer_browser_enabled",
-            "features.computer_logins_enabled",
-            "features.computer_teach_enabled",
-            "features.computer_screens_enabled",
-            "features.computer_snapshots_enabled",
-            "features.computer_site_link",
             "computers.",
         ),
         {"key": "features.computers_enabled", "values": [True]},

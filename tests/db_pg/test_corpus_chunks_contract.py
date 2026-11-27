@@ -391,6 +391,35 @@ def test_search_candidates_finds_each_word_of_a_non_ascii_query(repo, first, sec
     assert {r["text"] for r in rows} == {first, second}
 
 
+@pytest.mark.parametrize(
+    ("cap", "expected"),
+    [(None, {"budget memo"}), (2, {"indemnification clause"})],
+)
+def test_search_candidates_any_word_pass_uses_the_longest_words_of_the_whole_query_under_the_cap(
+    pg_repo, monkeypatch, cap, expected
+):
+    from app import instance_config
+
+    original = instance_config.get_value
+    monkeypatch.setattr(
+        instance_config,
+        "get_value",
+        lambda *path, **kw: (
+            cap if path == ("collections", "search_any_term_max_terms") and cap is not None else original(*path, **kw)
+        ),
+    )
+    for i, text in enumerate(["indemnification clause", "budget memo", "unrelated text"]):
+        pg_repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": i, "text": text}])
+
+    rows = pg_repo.search_candidates(
+        collection_scope([CORPUS_ID]),
+        "quarterly finance budget vendor audit invoice ledger report indemnification",
+        limit=10,
+    )
+
+    assert {r["text"] for r in rows} == expected
+
+
 def test_search_candidates_empty_when_no_lexical_match(repo):
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "alpha bravo"}])
     assert repo.search_candidates(collection_scope([CORPUS_ID]), "nosuchwordanywhere", limit=10) == []

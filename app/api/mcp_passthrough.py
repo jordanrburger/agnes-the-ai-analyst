@@ -274,6 +274,16 @@ def _visible_passthrough_tools(
     if authority.action_mode:
         by_id = sources if sources is not None else _all_sources_by_id()
         rows = [t for t in rows if uses_personal_login(by_id.get(t.get("source_id")) or {})]
+    if authority.channel_answer:
+        from src.source_access.channel_reach import everyone_tool_ids
+
+        everyone_tools = everyone_tool_ids()
+        by_id = sources if sources is not None else _all_sources_by_id()
+        rows = [
+            t
+            for t in rows
+            if t.get("tool_id") in everyone_tools and not uses_personal_login(by_id.get(t.get("source_id")) or {})
+        ]
     if ignore_agent_policy:
         return rows
     return filter_by_agent_tool_policy(rows, authority)
@@ -384,8 +394,23 @@ def _resolve_agent_or_503(user: dict, request: Request) -> str | None:
         raise HTTPException(status_code=503, detail="agent_identity_unavailable") from None
 
 
+def _listing_as_a_call_sees_it(user: dict, request: Request) -> list:
+    from app.auth.admin_gate import run_with_gate_state
+    from app.auth.dependencies import bearer_token
+    from app.middleware.admin_gate_closed import closed_subject_of
+
+    agent_id = _resolve_agent_or_503(user, request)
+    token = bearer_token(request.headers.get("authorization", ""))
+    subject = closed_subject_of(token) if token and token.count(".") == 2 else None
+
+    def listing() -> list:
+        return docker_listing(agent_call_authority(user, agent_id)).entries
+
+    return listing() if subject is None else run_with_gate_state(subject, listing)
+
+
 @router.get("/tools", response_model=list[PassthroughToolDTO])
-async def list_passthrough_tools(
+def list_passthrough_tools(
     request: Request,
     user: dict = Depends(get_current_user),
 ) -> list[PassthroughToolDTO]:
@@ -397,9 +422,7 @@ async def list_passthrough_tools(
     passthrough agent's owner JWT with a ``chat_session_id`` claim) lists
     under the same restricted authority the call seam gates with.
     """
-    agent_id = _resolve_agent_or_503(user, request)
-    authority = agent_call_authority(user, agent_id)
-    return docker_listing(authority).entries
+    return _listing_as_a_call_sees_it(user, request)
 
 
 @router.get("/instructions", response_model=PassthroughInstructionsDTO)
@@ -413,8 +436,7 @@ def list_passthrough_instructions(
 
     if not mcp_source_instructions.enabled():
         raise HTTPException(status_code=404, detail="not_found")
-    authority = agent_call_authority(user, _resolve_agent_or_503(user, request))
-    entries = docker_listing(authority).entries
+    entries = _listing_as_a_call_sees_it(user, request)
     names = {entry.source_id: entry.source_name for entry in entries}
     rows = [{"source_id": entry.source_id, "exposed_name": entry.exposed_name} for entry in entries]
     visible = mcp_source_instructions.visible_sources(rows, names, prefixed=True)
@@ -442,6 +464,7 @@ _REST_STATUS = {
     "source_unavailable": 409,
     "source_url_refused": 409,
     "upstream_failed": 502,
+    "upstream_rate_limited": 502,
     "upstream_auth_rejected": 502,
     "response_too_large": 502,
 }

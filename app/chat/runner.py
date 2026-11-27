@@ -148,7 +148,8 @@ Rules, ordered by impact:
 3. START WITH A VERB.
 4. USE SPECIFIC NAMES from this conversation — table, metric, report, file.
 5. IMMEDIATELY ACTIONABLE with the tools you have. No waiting, no vague
-   exploration, nothing whose prerequisite is missing.
+   exploration, nothing whose prerequisite is missing (never offer to request
+   access when a tool said access requests are not set up).
 6. TWO DIFFERENT PATHS FORWARD, not two phrasings of one.
 7. AT MOST TEN WORDS EACH. These render as buttons, not as prose.
 
@@ -286,6 +287,7 @@ _READ_ONLY_AGNES_MCP_TOOLS = frozenset(
         "data_app_ui_step",
         "data_app_agent_info",
         "data_app_views_list",
+        "data_app_signals",
         "data_app_readiness",
         "data_app_secrets_list",
         "data_app_share_get",
@@ -439,6 +441,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "data_app_ui_step",
         "data_app_agent_info",
         "data_app_views_list",
+        "data_app_signals",
         "data_app_readiness",
         "data_app_secrets_list",
         "data_app_share_get",
@@ -471,6 +474,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "graph_neighbors",
         "graph_search",
         "graph_type_map",
+        "brain_page",
         "knowledge_search",
         "library_list",
         "library_show",
@@ -576,6 +580,55 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
 
 
 _AUTO_APPROVAL_SHADOWED_BY: tuple[str, ...] = ()
+
+_OUTSIDE_TEXT_ENV = "AGNES_OUTSIDE_TEXT"
+_OUTSIDE_TEXT_REFUSAL = (
+    "This run was started by text from outside Agnes (a webhook or an artifact watch), so it can read and "
+    "report to its owner but cannot do this. Tell the owner in your report what you wanted to do and why."
+)
+_OUTSIDE_TEXT_WEB_TOOLS = frozenset({"WebFetch", "WebSearch"})
+_OUTSIDE_TEXT_REFUSED_BUILTINS = frozenset(
+    {
+        "PushNotification",
+        "SendMessage",
+        "DesignSync",
+        "Workflow",
+        "CronCreate",
+        "CronDelete",
+    }
+)
+_OUTSIDE_TEXT_EGRESS_TOOL_PREFIXES = ("wallet_", "apify_")
+_OUTSIDE_TEXT_EGRESS_TOOLS = frozenset({"my_secret_test"})
+_OUTSIDE_TEXT_REPORTING_TOOLS = frozenset(
+    {"post_to_conversation", "task_continue", "task_wait", "agent_task_list", "ask_contact"}
+)
+
+
+def _outside_text_active() -> bool:
+    return os.environ.get(_OUTSIDE_TEXT_ENV, "").strip() == "1"
+
+
+def _outside_text_may_run_unasked(tool_name: str) -> bool:
+    bare = tool_name.rsplit("__", 1)[-1]
+    if bare in _OUTSIDE_TEXT_REPORTING_TOOLS:
+        return True
+    if bare.startswith(_OUTSIDE_TEXT_EGRESS_TOOL_PREFIXES) or bare in _OUTSIDE_TEXT_EGRESS_TOOLS:
+        return False
+    return bare.endswith(("_get", "_list"))
+
+
+def _outside_text_refuses(tool_name: str) -> bool:
+    if not _outside_text_active():
+        return False
+    if tool_name in _OUTSIDE_TEXT_WEB_TOOLS or tool_name in _OUTSIDE_TEXT_REFUSED_BUILTINS:
+        return True
+    parts = tool_name.split("__", 2)
+    if len(parts) != 3 or parts[0] != "mcp":
+        return False
+    server = parts[1]
+    if server in (_AGNES_MCP_SERVER_NAME, _FOUNDATION_MCP_SERVER_NAME):
+        return False
+    return True
 
 
 def _reserved_mcp_server_names() -> frozenset[str]:
@@ -970,7 +1023,7 @@ def _mcp_tool_is_read_only(tool_name: str) -> bool:
     closed here: the gate is the only thing standing between the model and
     a write it decided to make on its own.
     """
-    if _AUTO_APPROVAL_SHADOWED_BY:
+    if _AUTO_APPROVAL_SHADOWED_BY or _outside_text_refuses(tool_name):
         return False
     if tool_name in _NATIVE_READ_ONLY_WALLET_TOOLS:
         return True
@@ -1018,7 +1071,7 @@ _MANDATE_AUTHORIZED_TOOLS = frozenset(
 
 
 def _mandate_authorized_tool(tool_name: str) -> bool:
-    return not _AUTO_APPROVAL_SHADOWED_BY and tool_name in _MANDATE_AUTHORIZED_TOOLS
+    return not _AUTO_APPROVAL_SHADOWED_BY and not _outside_text_active() and tool_name in _MANDATE_AUTHORIZED_TOOLS
 
 
 _POSTING_TOOLS = frozenset(
@@ -1048,6 +1101,7 @@ _POSTING_TOOLS = frozenset(
         "agent_creation_undo",
         "agent_settings_update",
         "agent_settings_undo",
+        "agent_settings_withdraw",
         "agent_settings_get",
         "agent_responsibilities_propose",
         "capability_propose",
@@ -1059,7 +1113,9 @@ _POSTING_TOOLS = frozenset(
 
 
 def _posting_tool_ungated(tool_name: str) -> bool:
-    return not _AUTO_APPROVAL_SHADOWED_BY and tool_name in _POSTING_TOOLS
+    if _AUTO_APPROVAL_SHADOWED_BY or tool_name not in _POSTING_TOOLS:
+        return False
+    return not _outside_text_active() or _outside_text_may_run_unasked(tool_name)
 
 
 def _mcp_tool_display_name(tool_name: str) -> str:
@@ -1947,6 +2003,8 @@ class ApprovalGate:
         is short because every arm is one class's whole policy; the shared
         parts (the file hook, the round-trip) are the two helpers below.
         """
+        if _outside_text_refuses(tool_name):
+            return _hook_output("deny", _OUTSIDE_TEXT_REFUSAL)
         gate = classify_tool(tool_name)
         match gate:
             case ToolGate.UNGATED | ToolGate.ELSEWHERE:
@@ -4767,6 +4825,14 @@ async def _real_agent_loop(
     }
     if action_mode:
         options_kwargs.update(_action_mode_options(_agnes_mcp_servers()))
+    if _outside_text_active():
+        options_kwargs["disallowed_tools"] = sorted(
+            {
+                *options_kwargs.get("disallowed_tools", []),
+                *_OUTSIDE_TEXT_WEB_TOOLS,
+                *_OUTSIDE_TEXT_REFUSED_BUILTINS,
+            }
+        )
     spawn_model = os.environ.get(RUNNER_MODEL_ENV, "").strip() or None
     if spawn_model is not None:
         options_kwargs["model"] = spawn_model

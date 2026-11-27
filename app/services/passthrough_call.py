@@ -201,7 +201,6 @@ def source_url_refused_detail(
     if authority.is_admin:
         detail["reason"] = exc.reason
         detail["admin_report"] = exc.admin_report_hint
-        detail["switch"] = exc.switch
     return detail
 
 
@@ -340,13 +339,17 @@ def _response_bytes(result: ToolCallResult, limit: int | None) -> int:
     return response_size(result.text or "", structured, limit)
 
 
-def _failure(exc: BaseException) -> tuple[str, str]:
+def _failure(exc: BaseException) -> tuple[str, str, float | None]:
     from src import mcp_source_health
 
     diag = getattr(exc, "mcp_diagnosis", None) or mcp_source_health.diagnose(exc)
+    if diag is not None and getattr(diag, "fresh_credential_refused", False):
+        return UNAVAILABLE, "upstream_auth_rejected", None
     if diag is not None and getattr(diag, "personal_credential", False):
-        return NEEDS_CONNECTION, "upstream_auth_rejected"
-    return UPSTREAM_ERROR, "upstream_failed"
+        return NEEDS_CONNECTION, "upstream_auth_rejected", None
+    if diag is not None and getattr(diag, "http_status", None) == 429:
+        return THROTTLED, "upstream_rate_limited", getattr(diag, "retry_after", None)
+    return UPSTREAM_ERROR, "upstream_failed", None
 
 
 async def call_passthrough(
@@ -446,11 +449,12 @@ async def call_passthrough(
         )
     except Exception as exc:
         logger.exception("passthrough call to %s failed", tool_id)
-        kind, reason = _failure(exc)
+        kind, reason, retry_after = _failure(exc)
         return PassthroughOutcome(
             kind,
             reason,
             upstream_failure_text(exc, source, is_admin=authority.is_admin),
+            retry_after=retry_after,
             source_id=source_id,
             tool=tool,
         )

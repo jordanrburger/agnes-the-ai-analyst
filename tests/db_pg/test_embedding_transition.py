@@ -165,6 +165,47 @@ def test_a_collection_search_ranks_with_the_serving_model_before_and_after_the_f
     assert [r["chunk_id"] for r in after][0] == "ck1"
 
 
+def test_an_unreadable_serving_row_keeps_the_last_known_model_and_falls_back_to_the_target(world, monkeypatch):
+    _chunk(world, "ck1", SMALL)
+    assert emb.serving_model_key() == "bge-small"
+
+    def unreadable(target):
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(emb, "_stored_serving", unreadable)
+    monkeypatch.setattr(emb, "SERVING_TTL_S", 0.0)
+    assert emb.serving_model_key() == "bge-small"
+
+    emb.reset_serving_cache()
+    assert emb.serving_model_key() == "bge-m3"
+
+
+def test_only_the_active_sources_are_asked_and_each_answers_the_two_questions_it_depends_on(
+    pg_engine_at_head, monkeypatch
+):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
+    from src import db_pg
+
+    db_pg.dispose()
+    db_pg.get_engine()
+
+    assert len(emb._source_repos()) == 2
+
+    monkeypatch.setattr("src.knowledge_repository.settings.feature_enabled", lambda: True)
+    assert "VectorSource" in [type(source).__name__ for source in emb._source_repos()]
+    monkeypatch.setattr("src.knowledge_repository.settings.feature_enabled", lambda: False)
+    monkeypatch.setattr("app.instance_config.get_session_analysis_clustering_config", lambda: {})
+    assert "VectorSource" not in [type(source).__name__ for source in emb._source_repos()]
+    assert len(emb._source_repos()) == 3
+
+    monkeypatch.setattr("src.knowledge_repository.settings.feature_enabled", lambda: True)
+    sources = emb._source_repos()
+    assert len(sources) == 4
+    for source in sources:
+        assert isinstance(source.stored_models(), set), type(source).__name__
+        assert isinstance(source.has_missing_embeddings("bge-m3"), bool), type(source).__name__
+
+
 def test_the_package_fingerprint_changes_when_the_serving_model_flips(world):
     from src.knowledge_packaging import corpus_fingerprint
 

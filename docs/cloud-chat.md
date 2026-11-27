@@ -1139,7 +1139,7 @@ archive and the prompt are byte-for-byte what they were.
 
 ### User memory
 
-Off by default (`features.chat_user_memory`, `/admin/server-config`);
+On by default (`features.chat_user_memory`, `/admin/server-config`);
 both providers; needs a Postgres-backed instance and agent profiles.
 
 The note store is the user's own Memory Notes: memory items in the
@@ -1361,6 +1361,22 @@ the hook recognises, and a backslash-escaped or partly quoted name keeps the
 refusal. The refusal says so, so the agent can re-spell the path instead of
 concluding its own files are off limits. The relative spellings
 (`ls outputs`, `find ..`) were never matched by this rule and still are not.
+
+**Server policy versus the runner's gate.** The in-sandbox approval card and
+the hook above are conveniences, not a boundary for an admin's write: the relay
+serves every process in the sandbox, so a script the agent starts reaches the
+broker with no card. The sandbox never holds an API credential. The broker
+mints the replay identity per request, and the foundation tools call the API
+with a token only server-side code holds, so every chat request enters the API
+through code the server controls. With the `chat_admin_writes` rollout switch
+on, an admin's write from the person's own web chat is classified by
+`ChatAdminChangeMiddleware` and run, held for a card in the person's browser,
+or refused according to the instance's `chat_admin_policy`, and the broker
+replays an admin-route write on the `main` ticket only for such a chat (the
+`mcp` and `data_apps` tickets still refuse it). Content the chat reads is
+classified at the same broker's model leg, and untrusted content turns `allow`
+into `ask`. See [`RBAC.md`](RBAC.md#admin-rights-in-a-chat) and ADR
+[0019](adr/0019-chat-admin-delegation.md). Kai engine chats are not covered.
 
 The full trust model, the controls behind it, and the known limitations
 are in [`../SECURITY.md`](../SECURITY.md).
@@ -2860,7 +2876,7 @@ agent loop and the sandbox live.
 | Spawned per session | nothing — Agnes holds a connection | one container on the host daemon |
 | Workspace delivery | engine fetches a per-session tarball (`GET /api/kai/workspace`: rendered prompt + marketplace overlay + agent overlay, or the chat profile's persona and skill) | user's own workspace bind-mounted, writes persist |
 | Agent profiles / memories | persona, identity skill and memories ride the tarball; scoped tools enforced live; memory writes have no channel | fully supported (incl. memory writes) |
-| Agnes MCP tools | the HTTP foundation surface (`whoami`, …) through `/api/kai/mcp` (needs `KAI_BROKER_MCP_ENABLED`) | the same HTTP foundation surface as server `agnes-foundation` through the relay's `/agnes-foundation` prefix and the `foundation_mcp` ticket, beside the stdio `agnes mcp` server's local tools (server `agnes`); its credential carries no admin authority, so for an admin's chat `admin_*` tools answer `403 Admin access required` and the Admin group's god-mode over grants does not apply; an admin can turn it off with `chat.foundation_mcp_enabled` |
+| Agnes MCP tools | the HTTP foundation surface (`whoami`, …) through `/api/kai/mcp` (needs `KAI_BROKER_MCP_ENABLED`) | the same HTTP foundation surface as server `agnes-foundation` through the relay's `/agnes-foundation` prefix and the `foundation_mcp` ticket, beside the stdio `agnes mcp` server's local tools (server `agnes`); its credential carries no admin authority, so for an admin's chat `admin_*` tools answer `403 Admin access required` and the Admin group's god-mode over grants does not apply |
 | Token spend metering (`daily_anthropic_spend_usd`, `max_session_tokens`) | metered (broker-observed usage) | metered |
 | Per-tool knobs (`per_tool_call_seconds`, `tool_calls_per_turn_budget`) | inert (engine's own policies) | enforced |
 | Pause | bookkeeping (engine keeps transcript + sandbox) | `docker pause`; lost on daemon restart/reboot |

@@ -86,12 +86,14 @@ def at_least(level: str | None, required: str) -> bool:
 
 
 def human_id(user: Any) -> str:
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
+    from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal, DataAppViewerPrincipal
 
     if isinstance(user, AgentPrincipal):
         return str(user.caller_user_id or user.owner_user_id)
     if isinstance(user, DataAppViewerPrincipal):
         return str(user.viewer_user_id)
+    if isinstance(user, ChannelAnswerPrincipal):
+        return str(user.participant_user_ids[0])
     return str(user["id"])
 
 
@@ -263,6 +265,7 @@ def _principal_level(principal: Any, artifact: dict) -> str | None:
 
     if (
         isinstance(principal, AgentPrincipal)
+        and not principal.channel_answer
         and artifact.get("created_by_agent_id")
         and str(artifact["created_by_agent_id"]) == str(principal.agent_id)
         and artifact["owner_user_id"] == human_id(principal)
@@ -282,12 +285,39 @@ def effective_level(user: Any, artifact: dict) -> str | None:
     through here (and ``require_artifact_level``) 404s it uniformly, and
     ``ArtifactsPgRepository.list_view`` applies the same rule to lists.
     """
-    if artifact.get("import_state"):
+    if artifact.get("import_state") or brain_page_off(artifact):
         return None
-    level = _live_level(user, artifact)
+    level = _brain_level(user, artifact) if _is_brain(artifact) else _live_level(user, artifact)
     if artifact.get("status") == "trashed" and level not in ("owner", "admin"):
         return None
     return level
+
+
+def _is_brain(artifact: dict) -> bool:
+    from app.auth.system_users import is_brain_artifact
+
+    return is_brain_artifact(artifact)
+
+
+def brain_page_off(artifact: dict) -> bool:
+    if not _is_brain(artifact):
+        return False
+    from src.brain_pages.sync import enabled
+
+    return not enabled()
+
+
+def _brain_owner(user: Any, artifact: dict) -> bool:
+    return not isinstance(user, PRINCIPAL_TYPES) and artifact["owner_user_id"] == human_id(user)
+
+
+def _brain_level(user: Any, artifact: dict) -> str | None:
+    from src.brain_pages.access import brain_key_of, brain_read
+
+    if _brain_owner(user, artifact):
+        return "owner"
+    key = brain_key_of(str(artifact["id"]))
+    return "read" if key is not None and brain_read(user, key) else None
 
 
 def effective_levels(user: Any, artifacts: dict[str, dict], *, repo: Any = None) -> dict[str, str | None]:
@@ -300,14 +330,21 @@ def effective_levels(user: Any, artifacts: dict[str, dict], *, repo: Any = None)
     uid = human_id(user)
     reach = _reaches_everyone(uid)
     grants = repo.levels_for_artifacts(list(artifacts), uid, _group_ids(uid), include_everyone=reach)
+    brains: frozenset[str] | None = None
     levels: dict[str, str | None] = {}
     for key, artifact in artifacts.items():
-        if artifact.get("import_state"):
+        if artifact.get("import_state") or brain_page_off(artifact):
             levels[key] = None
         elif artifact["owner_user_id"] == uid:
             levels[key] = "owner"
         elif artifact.get("status") == "trashed":
             levels[key] = None
+        elif _is_brain(artifact):
+            if brains is None:
+                from src.brain_pages.access import readable_brain_ids
+
+                brains = readable_brain_ids(user)
+            levels[key] = "read" if str(artifact["id"]) in brains else None
         else:
             levels[key] = grants.get(key) or ("read" if reach and everyone_column_active(artifact) else None)
     return levels
@@ -317,12 +354,20 @@ def locked_level_reader(user: Any) -> Callable[[dict, Any], str | None]:
     if isinstance(user, PRINCIPAL_TYPES):
         return lambda artifact, conn: effective_level(user, artifact)
     if admin_sees_every_artifact(user):
-        return lambda artifact, conn: None if artifact.get("import_state") else "admin"
+
+        def admin_level(artifact: dict, conn: Any) -> str | None:
+            if _is_brain(artifact):
+                return effective_level(user, artifact)
+            return None if artifact.get("import_state") else "admin"
+
+        return admin_level
     uid = human_id(user)
 
     def level(artifact: dict, conn: Any) -> str | None:
-        if artifact.get("import_state"):
+        if artifact.get("import_state") or brain_page_off(artifact):
             return None
+        if _is_brain(artifact):
+            return effective_level(user, artifact)
         if artifact["owner_user_id"] == uid:
             return "owner"
         if artifact.get("status") == "trashed":
@@ -350,16 +395,25 @@ def readable_artifact_ids(user: Any) -> frozenset[str] | None:
     from app.auth.elevation import admin_reach
     from src.repositories import artifacts_repo
 
+    from src.brain_pages.access import readable_brain_ids
+
     restricted = restricted_principal_scope(user)
     if restricted is not None:
         ids, agent_id = restricted
         owner_id = human_id(user) if agent_id else None
-        return frozenset(artifacts_repo().live_ids_for_principal(ids, agent_id, owner_id))
+        repo = artifacts_repo()
+        brains = readable_brain_ids(user)
+        granted = set(ids) - set(repo.ids_with_origin("brain"))
+        return frozenset(repo.live_ids_for_principal(sorted(granted | brains), agent_id, owner_id))
     if admin_sees_every_artifact(user) and admin_reach(user):
-        return None
+        repo = artifacts_repo()
+        hidden = set(repo.ids_with_origin("brain")) - readable_brain_ids(user)
+        return frozenset(repo.ids_except(hidden)) if hidden else None
     uid = human_id(user)
     return frozenset(
-        artifacts_repo().reachable_ids_for_user(uid, _group_ids(uid), include_everyone=_reaches_everyone(uid))
+        artifacts_repo().reachable_ids_for_user(
+            uid, _group_ids(uid), include_everyone=_reaches_everyone(uid), brain_ids=readable_brain_ids(user)
+        )
     )
 
 

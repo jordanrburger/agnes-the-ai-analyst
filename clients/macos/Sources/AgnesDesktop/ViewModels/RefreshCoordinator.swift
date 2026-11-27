@@ -42,6 +42,8 @@ public final class RefreshCoordinator: ObservableObject {
   private let agentConversations: AgentConversationsModel?
   private let inbox: InboxModel?
   private let artifacts: ArtifactsModel?
+  private let artifactsHome: ArtifactsHomeModel?
+  private let reader: ArtifactReaderModel?
   private let channels: ChannelsModel?
   private let channel: ChannelModel?
   /// The rail search's owner. Optional only so a test that does not care
@@ -52,6 +54,7 @@ public final class RefreshCoordinator: ObservableObject {
   private let scheduler: any RefreshScheduling
   private let log: CLIInvocationLog
   private var announcedWorkspace: WorkspaceKey?
+  public var onCachesInvalidated: (@MainActor () -> Void)?
   private var timerTask: Task<Void, Never>?
   /// The last executable any `refreshAll` was given — what a mutation fired
   /// from a screen's own callback (which knows nothing about the current
@@ -102,6 +105,8 @@ public final class RefreshCoordinator: ObservableObject {
     agentConversations: AgentConversationsModel? = nil,
     inbox: InboxModel? = nil,
     artifacts: ArtifactsModel? = nil,
+    artifactsHome: ArtifactsHomeModel? = nil,
+    reader: ArtifactReaderModel? = nil,
     channels: ChannelsModel? = nil,
     channel: ChannelModel? = nil,
     processes: CLIProcessRegistry = .shared,
@@ -120,6 +125,8 @@ public final class RefreshCoordinator: ObservableObject {
     self.agentConversations = agentConversations
     self.inbox = inbox
     self.artifacts = artifacts
+    self.artifactsHome = artifactsHome
+    self.reader = reader
     self.channels = channels
     self.channel = channel
     self.scheduler = scheduler
@@ -336,6 +343,7 @@ public final class RefreshCoordinator: ObservableObject {
     channel?.invalidate()
     if app?.selectedDestination == .channel { app?.selectedDestination = .chat }
     chat.invalidateWorkspace()
+    onCachesInvalidated?()
   }
 
   /// Spec 3.9's one refresh path. Coalesces: a call while a sweep is
@@ -430,7 +438,9 @@ public final class RefreshCoordinator: ObservableObject {
   private func refreshArtifacts(executable: URL) async {
     guard let artifacts, account.identity?.features.state(.canArtifacts) == .on else { return }
     await artifacts.probeAvailability(executable: executable)
-    if app?.selectedDestination == .artifacts, artifacts.hasLoaded {
+    guard app?.selectedDestination == .artifacts else { return }
+    if let artifactsHome, reader?.isOpen != true { await artifactsHome.refreshInBackground() }
+    if artifacts.hasLoaded {
       await artifacts.refreshSharingInFlight(executable: executable)
     }
   }

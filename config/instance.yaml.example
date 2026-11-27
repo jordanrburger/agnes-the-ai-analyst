@@ -356,19 +356,6 @@ auth:
 #   # clients regardless. See docs/DEPLOYMENT.md. Env override:
 #   # AGNES_MCP_CONNECTOR_UI_ENABLED.
 #   connector_ui_enabled: true
-#
-#   # Accept the MCP bearer token as a `?token=` query parameter on the SSE
-#   # transport (/api/mcp/sse), for a legacy client that cannot set the
-#   # Authorization header on a GET. OFF by default (#1656 audit follow-up):
-#   # a token in the query string is captured by every request-logging
-#   # intermediary — reverse proxy, uvicorn access log, SIEM — and by browser
-#   # history (CWE-598). Prefer the Authorization header; every connection
-#   # snippet Agnes hands out (/mcp-connect) is header-based already. Turn
-#   # this on only for a documented client that genuinely cannot send a
-#   # header — Agnes still logs a one-time warning naming the exposure the
-#   # first time the fallback is actually used. Env override:
-#   # AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN.
-#   allow_query_param_token: false
 
 # --- Access control (optional) ---
 # access:
@@ -511,8 +498,10 @@ auth:
 #                          # analyst corpus the platform-wide
 #                          # SESSION_PROCESSOR_MAX_PER_RUN env ceiling also
 #                          # applies and the tighter of the two wins.
-#   max_concurrent: 8      # in-flight LLM calls — chat corpus only; the
-#                          # analyst corpus is walked one session at a time
+#   max_concurrent: 8      # in-flight LLM calls per corpus. On Postgres the
+#                          # analyst corpus runs at most a third of the API
+#                          # process's connection pool in workers (each may
+#                          # hold two connections); DuckDB walks it serially
 #   sensitivity:
 #     enabled: false
 #     provider: builtin
@@ -676,8 +665,6 @@ auth:
 #                                    # connections. Off (default): they stay in Library.
 #   knowledge_enabled: true          # A Knowledge page for definitions, decisions and
 #                                    # memory; Library keeps data and files. Off by default.
-#   agents_inbox_next_enabled: true  # Inbox resolve in place with Undo and keys, a
-#                                    # Today digest of agent runs. Off by default.
 #
 #   # Four surfaces the admin cleanup retired. All default false — the pages
 #   # and their APIs are intact, so setting one to true brings the surface
@@ -733,13 +720,6 @@ auth:
 # yaml/admin-overlay only.
 # library:
 #   show_unverified_trust: true      # 'Community' marker on unverified Store items
-#   auto_share_admin_uploads: true   # collections an ADMIN creates in the Library are
-#                                    # granted to Everyone at creation (workspace-visible
-#                                    # with no manual share step; still revocable per
-#                                    # collection in the share dialog). Default false —
-#                                    # an upgrade never changes who sees data. Analyst
-#                                    # uploads and chat file drops stay private. Env:
-#                                    # AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS
 #   rail_bands: true                 # Draw Marketplace, Data Packages and Memory as their
 #                                    # own rail rows beside Library. Default false — the
 #                                    # three sections stay reachable at /library?scope=
@@ -1167,6 +1147,12 @@ ai:
 #   # Per-submitter daily cap on inline-blocked uploads. Bounds disk +
 #   # admin-queue spam. Set to 0 to disable. Default 50.
 #   blocked_quota_per_day: 50
+#
+#   # Per-user cap on new LLM reviews started by the Library pre-submit
+#   # dry-run in any hour; half is available at once, the rest refills
+#   # evenly. A dry-run that reuses a verdict from the last 15 minutes
+#   # does not count. Set to 0 to disable. Default 30.
+#   dryrun_reviews_per_hour: 30
 #
 #   # How many days to keep blocked bundle bytes on disk before the
 #   # daily TTL job purges them. Submission row + sha256 + size always
@@ -2604,20 +2590,6 @@ studio:
 #     # server-side model is configured, independent of llm_enabled):
 #     suggest_per_minute: 10          # per-user calls per minute
 #     suggest_timeout_seconds: 60     # whole-call model budget
-#   read_aloud:
-#     # The play button on an artifact page (switch artifact_read_aloud, on by
-#     # default). The voice model (ZONOS3-Mini, Apache-2.0) runs on the
-#     # instance's CPU through the zonos3-server binary in the image, so the
-#     # document's text never leaves it. Audio is prepared by a background job
-#     # when a version is published and kept under DATA_DIR/read_aloud/audio.
-#     # The model (about 1.1 GB, pinned revision, checksum-verified) is fetched
-#     # once into DATA_DIR/read_aloud/models; point model_url at an internal
-#     # mirror on an instance without internet access ({revision} is the model
-#     # revision, {file} the file name: backbone-ptq.gguf, zac-keep2.gguf).
-#     model_url: https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/{revision}/gguf/{file}
-#     cpu_threads: 2                  # audio decoder threads (1 to 16); the model uses up to 4 cores, all at low priority
-#     cache_max_mb: 5000              # kept audio; the least recently read versions go first
-#     download_deadline_s: 1800       # longest the model download may take
 #   code_review:
 #     # "Each reader sees their own" (viewer) live data hands the reader's rows
 #     # to the author's script, so each version is security-checked first: a

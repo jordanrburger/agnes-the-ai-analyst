@@ -62,6 +62,8 @@ function idleLimit(seconds: number): string | null {
 }
 
 const MESSAGES: Record<string, Message> = {
+  full_data_access_required:
+    'This needs Full data access, which only a super admin grants. Ask one of them if your work needs it.',
   access_request_delivery_failed: 'The request could not be delivered. Try again in a few minutes.',
   access_request_destination_invalid:
     'The request form address is not set up correctly. Ask an admin to fix it.',
@@ -97,8 +99,6 @@ const MESSAGES: Record<string, Message> = {
   already_saved: 'That recording is already saved as a draft skill in your Library.',
   test_in_progress: 'A test run is already going on this computer. Wait for it to finish.',
   computer_browser_disabled: 'Computer browsers are not turned on for this instance.',
-  computer_teach_disabled: 'Teaching a task is not turned on for this instance.',
-  computer_logins_disabled: 'Saved logins are not turned on for this instance.',
   login_exists: 'That username is already saved for that site.',
   login_not_found: 'That saved login no longer exists.',
   too_many_logins: 'This computer holds as many saved logins as allowed. Remove one first.',

@@ -1,3 +1,4 @@
+import { autopilotOn } from '../improvement/autopilot'
 import type { ReactNode } from 'react'
 import type {
   Facet,
@@ -16,7 +17,7 @@ export const AREA_GROUPING = 'area'
 export const NEEDS_MY_ACTION = 'Needs you'
 export const CONFLICTS = 'Conflicts'
 export const NOT_CHECKED = 'Not reviewed'
-export const NO_AREA = 'No subject'
+export const NO_AREA = 'No domain'
 
 export const CONFLICT = 'Conflict'
 export const OUT_OF_DATE = 'Out of date'
@@ -67,7 +68,7 @@ export function memoryMark(
   if (item.settled_by && item.settled_by.status !== 'pending')
     return { tone: 'needs-you', label: OUT_OF_DATE }
   if (item.verification === 'failing') return { tone: 'needs-you', label: OUT_OF_DATE }
-  if (item.verification === 'verified')
+  if (item.verification === 'verified' && !autopilotOn())
     return { tone: 'nothing-new', label: words.checks ? VERIFIED : CHECKED }
   return null
 }
@@ -82,6 +83,7 @@ function rowMark(
   if (mark?.label === CONFLICT) return mark
   if (item.needs_action) return { tone: 'needs-you', label: WAITING_ON_YOU }
   if (mark) return mark
+  if (autopilotOn()) return { tone: 'nothing-new', label: IN_USE }
   if (words.checks && item.check_blocked) return { tone: 'draft', label: COULD_NOT_CHECK }
   return { tone: 'draft', label: words.checks ? APPLIED_WITHOUT_CHECKS : NOT_CHECKED }
 }
@@ -143,7 +145,7 @@ export const memoryGroupings = (
   },
   {
     id: AREA_GROUPING,
-    label: 'Subject',
+    label: 'Domain',
     groupOf: areaOf,
     head: (label) => ({ end: areaEnd(label) }),
   },
@@ -184,7 +186,7 @@ const MEMORY_FACETS: readonly Facet<KnowledgeMemoryRow>[] = [
   { key: 'status', label: 'Status', values: (row) => [row.state], order: [IN_USE, HISTORY] },
   {
     key: 'area',
-    label: 'Subject',
+    label: 'Domain',
     values: (row) => (row.areas.length > 0 ? row.areas : [NO_AREA]),
   },
   {

@@ -1430,12 +1430,6 @@ def get_knowledge_enabled() -> bool:
     return bool(switch_value("knowledge"))
 
 
-def get_agents_inbox_next_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("agents_inbox_next"))
-
-
 def graph_enabled() -> bool:
     from app.switches import switch_value
 
@@ -2632,6 +2626,36 @@ def get_allowed_domains() -> list:
     return []
 
 
+@dataclass(frozen=True)
+class ChatAdminTrust:
+    trusted_connectors: frozenset[str]
+    mail_connectors: frozenset[str]
+    trusted_email_domains: frozenset[str]
+    trusted_web_prefixes: tuple[str, ...]
+
+
+def _trust_list(value: Any, *, lower: bool = True) -> list[str]:
+    if isinstance(value, str):
+        value = value.split(",")
+    if not isinstance(value, (list, tuple, set, frozenset)):
+        return []
+    items = [str(item).strip() for item in value if isinstance(item, str) and item.strip()]
+    return [item.lower() for item in items] if lower else items
+
+
+def chat_admin_trust() -> ChatAdminTrust:
+    section = get_value("chat_admin_trust", default={})
+    if not isinstance(section, dict):
+        section = {}
+    domains = section.get("trusted_email_domains")
+    return ChatAdminTrust(
+        trusted_connectors=frozenset(_trust_list(section.get("trusted_connectors"), lower=False)),
+        mail_connectors=frozenset(_trust_list(section.get("mail_connectors"), lower=False)),
+        trusted_email_domains=frozenset(_trust_list(domains) if domains is not None else get_allowed_domains()),
+        trusted_web_prefixes=tuple(_trust_list(section.get("trusted_web_prefixes"), lower=False)),
+    )
+
+
 def get_theme() -> dict:
     return get_value("theme", default={})
 
@@ -3122,15 +3146,6 @@ def get_memory_rules_budget() -> RulesBudget:
     return RulesBudget.from_settings(section if isinstance(section, dict) else {})
 
 
-def get_mcp_source_url_runtime_enforce() -> bool:
-    return feature_enabled(
-        "mcp",
-        "source_url_runtime_enforce",
-        env_var="AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE",
-        default=True,
-    )
-
-
 def get_guardrails_blocked_quota_per_day() -> int:
     """Per-submitter cap on `blocked_llm` + `review_error` rows in the
     trailing 24h.
@@ -3148,6 +3163,14 @@ def get_guardrails_blocked_quota_per_day() -> int:
         return max(0, int(val))
     except (TypeError, ValueError):
         return 50
+
+
+def get_guardrails_dryrun_reviews_per_hour() -> int:
+    val = get_value("guardrails", "dryrun_reviews_per_hour", default=30)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 30
 
 
 def get_guardrails_blocked_bundle_ttl_days() -> int:

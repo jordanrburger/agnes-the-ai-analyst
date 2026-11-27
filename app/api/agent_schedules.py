@@ -40,7 +40,7 @@ from sqlalchemy import exc as sa_exc
 
 from app.api.agent_runtime import ScheduleRunOut
 from app.api.agent_settings_change_out import AgentSettingsChangeOut
-from app.api.agent_topics import require_posting_session
+from app.api.agent_topics import require_posting_session, require_reporting_session
 from app.auth.access import require_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.chat import agent_jobs
@@ -95,6 +95,7 @@ _INTERVAL_MAX_MINUTES = 365 * 24 * 60
 #: matches (`mode`, `owner_user_id`, `owner_email`, `agent_id`, `prompt`).
 _JOB_KIND = "agent_response"
 _RAN_STATUSES = frozenset({"enqueued", "backlogged"})
+_OWNER_DEACTIVATED_STATUS = "owner_deactivated"
 
 
 def _err(status_code: int, code: str, message: str) -> HTTPException:
@@ -149,7 +150,7 @@ class AgentSchedulesOut(BaseModel):
 
 def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     out = dict(row)
-    if out.get("last_status") not in _RAN_STATUSES:
+    if out.get("last_status") not in _RAN_STATUSES and out.get("last_status") != _OWNER_DEACTIVATED_STATUS:
         out["last_run_at"] = None
     for key in ("last_run_at", "created_at", "updated_at"):
         if out.get(key) is not None:
@@ -676,6 +677,14 @@ def _dispatch_if_due(row: dict[str, Any], now: datetime) -> bool:
     if not is_table_due(row["schedule"], last_run_iso, now=now, tz=row.get("timezone")):
         return False
 
+    owner = users_repo().get_by_id(agent["owner_user_id"])
+    if owner is not None and owner.get("active") is False:
+        if row.get("last_status") != _OWNER_DEACTIVATED_STATUS:
+            agent_schedules_repo().record_dispatch_result(
+                row["id"], _OWNER_DEACTIVATED_STATUS, job_id=row.get("last_job_id")
+            )
+        return False
+
     from app.auth.run_identity import dispatch_guard
 
     with dispatch_guard(agent["id"]) as paused:
@@ -873,7 +882,7 @@ def _own_serialize(row: dict[str, Any], zone_name: str, zone: Any, now: datetime
 
 
 @own_router.get("", response_model=OwnScheduleListOut)
-def list_own_schedules(principal: tuple[str, str, str] = Depends(require_posting_session)):
+def list_own_schedules(principal: tuple[str, str, str] = Depends(require_reporting_session)):
     """The schedules of the agent the calling session belongs to, for the agent itself: each row carries the stored cadence and `schedule_local` in the owner's time zone, or in the schedule's own time zone when it keeps one and the browser time zone switch is on (`timezone` names the zone of each row). Only a session of the agent's owner (`403 own_schedules_owner_only`, `409 own_schedules_require_agent_session`)."""
     agent, owner_id = _own_agent(principal)
     zone_name, zone = _own_zone(owner_id, None)

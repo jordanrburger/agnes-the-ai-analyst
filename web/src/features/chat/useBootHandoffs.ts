@@ -30,7 +30,7 @@ export const seededDraft = (question: string, draft: string) =>
   startsWithQuestion(draft, question) ? null : withLinkedQuestion(question, draft)
 
 export const handoffSends = (ask: HomeAsk | null, chatId: string | null, draft: string) => {
-  if (!ask) return false
+  if (!ask || ask.draft) return false
   const handedOff = ask.session != null && ask.session === chatId
   return (chatId === null || handedOff) && (draft === '' || ask.send)
 }
@@ -84,9 +84,10 @@ export const useBootHandoffs = (options: BootHandoffsOptions) => {
     latest.current.settled(autoSend && !!ask?.text)
     if (ask) {
       if (ask.about) setAbout({ about: ask.about, text: ask.text })
-      if (ask.text && !autoSend) setValue(withLinkedQuestion(ask.text, value))
+      if (ask.text && !autoSend)
+        setValue(withLinkedQuestion(ask.draft ? `${ask.text} ` : ask.text, value))
       if (ask.files > 0) {
-        void takeHomeFiles(mountedAt).then((files) => {
+        void takeHomeFiles(mountedAt, ask.slot).then((files) => {
           const { addFiles, submit } = latest.current
           const added = files.length > 0 ? addFiles(files) : 0
           const shortfall = homeFilesShortfall(added, ask.files)
@@ -107,5 +108,11 @@ export const useBootHandoffs = (options: BootHandoffsOptions) => {
     if (!tool) return
     if (tool.draft && !value && !ask?.text) setValue(tool.draft)
     latest.current.openTool(tool.tool)
+    if (tool.files > 0 && !ask?.files)
+      void takeHomeFiles(mountedAt, tool.slot).then((files) => {
+        const added = files.length > 0 ? latest.current.addFiles(files) : 0
+        const shortfall = homeFilesShortfall(added, tool.files)
+        if (shortfall !== 'none') toast.warning(SHORTFALL_COPY[shortfall], { timeout: 6000 })
+      })
   }, [ready, mountedAt])
 }

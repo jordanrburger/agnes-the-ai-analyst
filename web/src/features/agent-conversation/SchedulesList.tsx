@@ -99,6 +99,20 @@ function problem(
       text: STATUS_WORDS['needs-you'],
       action: h.onAnswer ? inlineAction('Answer', () => h.onAnswer?.(last.id)) : undefined,
     }
+  if (last.status === 'needs_attention') {
+    const fix = sectionFix(last.fix) ?? sectionFix(schedule.attention_summary?.fix)
+    return {
+      tone: 'needs-you',
+      text: STATUS_WORDS['needs-you'],
+      action: fix ? (
+        <ButtonInline variant="link-reverse" asChild>
+          <AppLink href={fix.href}>{fix.label}</AppLink>
+        </ButtonInline>
+      ) : h.onDetails ? (
+        inlineAction('See why', () => h.onDetails?.(last.id))
+      ) : undefined,
+    }
+  }
   return null
 }
 

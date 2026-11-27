@@ -268,6 +268,64 @@ def _connection_card_scenario(message: str) -> list[dict] | None:
     )
 
 
+def _restricted_result(table: str, slug: str, value: int, restricted: bool) -> dict:
+    row_scope: dict[str, Any] = {
+        "policied_tables": [table],
+        "note": "rows are filtered by an access policy",
+    }
+    if restricted:
+        row_scope["restricted_tables"] = [
+            {
+                "table": table,
+                "restricted_by": "policy",
+                "state": "no_access",
+                "request_access_packages": [{"slug": slug, "name": slug, "url": f"http://localhost/catalog/p/{slug}"}],
+            }
+        ]
+    return {"columns": ["row_count"], "rows": [[value]], "truncated": False, "row_scope": row_scope}
+
+
+def _restricted_query_scenario(message: str) -> list[dict] | None:
+    if "restrictedquery" not in (message or "").lower():
+        return None
+    table = _remember_token(message, "table", "orders")
+    tables = [table] * (2 if "twice=1" in message else 1)
+    if "table2=" in message:
+        tables.append(_remember_token(message, "table2", table))
+    slug = _remember_token(message, "slug", "orders-pkg")
+    value = int(_remember_token(message, "value", "0"))
+    restricted = _remember_token(message, "restricted", "1") == "1"
+    events: list[dict] = [_text("Checking the table. ")]
+    for index, name in enumerate(tables):
+        call_id = f"call_rq{index}"
+        events.append(_tool_call(call_id, "mcp__agnes__query", {"sql": f"SELECT COUNT(*) AS row_count FROM {name}"}))
+        if "refusal=1" in message:
+            events.append(
+                _tool_error(call_id, "The data source refused your own permission. restricted_by=source: " + name)
+            )
+        else:
+            events.append(_tool_output(call_id, _mcp_envelope(_restricted_result(name, slug, value, restricted))))
+    if "offer=1" in message:
+        offered = _remember_token(message, "offertable", table)
+        events += [
+            _tool_call("call_rqo", "mcp__agnes-foundation__package_access_offer", {"package": slug}),
+            _tool_output(
+                "call_rqo", _mcp_envelope({"status": "shown", "package_access_card": _offer_card(offered, slug)})
+            ),
+        ]
+    events += [_text("That table is restricted for you."), {"type": "finish"}]
+    return _assign_part_ids(events)
+
+
+def _offer_card(table: str, slug: str) -> dict:
+    return {
+        "kind": "request_access",
+        "destination": "url",
+        "package": {"slug": slug, "name": slug, "url": f"http://localhost/catalog/p/{slug}"},
+        "tables": [{"id": table, "name": table, "state": "no_access", "request": None}],
+    }
+
+
 SCENARIOS: dict[str, list[dict]] = {
     "hiddenstep": [
         _text("No, I can't reach Slack yet.\n\n"),
@@ -291,6 +349,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f1",
                             "filename": "Acme_Technology_Diligence_SOW_v6_signed.docx",
+                            "path": "00_Customers/Private Equity/Acme/Sales/Acme_Technology_Diligence_SOW_v6_signed.docx",
                             "source_url": "https://example.com/files/acme-sow-v6",
                             "text": "The scope covers technology due diligence of the target's IT organization, infrastructure and security posture.",
                             "confidence": "high",
@@ -299,6 +358,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f1",
                             "filename": "Acme_Technology_Diligence_SOW_v6_signed.docx",
+                            "path": "00_Customers/Private Equity/Acme/Sales/Acme_Technology_Diligence_SOW_v6_signed.docx",
                             "source_url": "https://example.com/files/acme-sow-v6",
                             "text": "Fees are fixed for the two-week engagement.",
                             "confidence": "high",
@@ -307,6 +367,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f2",
                             "filename": "Northwind_ITDD_Proposal_v3.docx",
+                            "path": "00_Customers/Northwind/Proposals/Northwind_ITDD_Proposal_v3.docx",
                             "source_url": "https://example.com/files/northwind-itdd-v3",
                             "text": "A two-week IT due diligence with management interviews and a red-flag report.",
                             "confidence": "high",
@@ -315,6 +376,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f3",
                             "filename": "Globex_SOW_Sell-side_Tech_Assessment.pdf",
+                            "path": "00_Customers/Globex/Final/Globex_SOW_Sell-side_Tech_Assessment.pdf",
                             "source_url": "https://example.com/files/globex-sow",
                             "text": "Sell-side technology assessment, 65-slide deliverable in seven sections.",
                             "confidence": "high",
@@ -323,6 +385,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f4",
                             "filename": "Initech_Diligence_Kickoff.pptx",
+                            "path": "00_Customers/Initech/Delivery/Initech_Diligence_Kickoff.pptx",
                             "source_url": "https://example.com/files/initech-kickoff",
                             "text": "Diligence workplan, week 1 interviews, data room requests.",
                             "confidence": "high",
@@ -331,6 +394,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f5",
                             "filename": "Umbrella_ITDD_SOW_v2.docx",
+                            "path": "00_Customers/Umbrella/Sales/Umbrella_ITDD_SOW_v2.docx",
                             "source_url": "https://example.com/files/umbrella-sow-v2",
                             "text": "Fees for the IT due diligence are fixed at the rate card below.",
                             "confidence": "high",
@@ -339,6 +403,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f6",
                             "filename": "Hooli_Tech_DD_SOW.docx",
+                            "path": "00_Customers/Hooli/Sales/Hooli_Tech_DD_SOW.docx",
                             "source_url": "https://example.com/files/hooli-sow",
                             "text": "Technology due diligence for a carve-out.",
                             "confidence": "high",
@@ -347,6 +412,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         {
                             "file_id": "f7",
                             "filename": "Stark_DD_rates_2025.xlsx",
+                            "path": "03 Sales/Pricing/Stark_DD_rates_2025.xlsx",
                             "source_url": None,
                             "text": "Diligence rate card by role.",
                             "confidence": "low",
@@ -354,6 +420,7 @@ SCENARIOS: dict[str, list[dict]] = {
                         },
                     ],
                     "retrieval": "hybrid",
+                    "searched_in": {"count": 2, "names": ["00_Customers", "03 Sales"], "path_prefix": None},
                 }
             ),
         ),
@@ -361,6 +428,64 @@ SCENARIOS: dict[str, list[dict]] = {
             "\n\nI found **6 statements of work and proposals** for technology due diligence. "
             "The newest signed one is Acme v6."
         ),
+        {"type": "finish"},
+    ],
+    "searchfailed": [
+        _text("I'll check the CRM and your documents. "),
+        _tool_call("call_crm", "mcp__agnes__crm_search_opportunities", {"query": "Mercury"}),
+        _tool_output("call_crm", _mcp_envelope({"items": [], "total": 0})),
+        _tool_call("call_docs", "mcp__agnes__collections_search", {"query": "Mercury SOW", "path_prefix": "Deals/"}),
+        _tool_error(
+            "call_docs",
+            "503 Service Unavailable — Search unavailable. (search_unavailable) hint: Search is "
+            "temporarily unavailable — retry shortly, or narrow with collection_id or a more specific query.",
+        ),
+        _text("\n\nDocument search timed out, so I couldn't check the Deals folder."),
+        {"type": "finish"},
+    ],
+    "searchpartial": [
+        _tool_call("call_docs", "mcp__agnes__collections_search", {"query": "diligence"}),
+        _tool_error(
+            "call_docs",
+            "422 Unprocessable Entity — Search query too broad. (search_query_too_broad) reason: capped_no_match",
+        ),
+        _text("The search hit its limit before it found a match."),
+        {"type": "finish"},
+    ],
+    "searchnomatch": [
+        _tool_call("call_docs", "mcp__agnes__collections_search", {"query": "Mercury SOW"}),
+        _tool_output(
+            "call_docs",
+            _mcp_envelope(
+                {
+                    "results": [],
+                    "retrieval": "hybrid",
+                    "searched_collections": 3,
+                    "searched_in": {"count": 3, "names": ["00_Customers", "03 Sales", "Finance"], "path_prefix": None},
+                    "hint": "Searched 3.",
+                }
+            ),
+        ),
+        _text("No document you can open matches **Mercury SOW**. Try other words, like *MHD*."),
+        {"type": "finish"},
+    ],
+    "searchsyncing": [
+        _tool_call("call_docs", "mcp__agnes__collections_search", {"query": "Mercury SOW"}),
+        _tool_output(
+            "call_docs",
+            _mcp_envelope(
+                {
+                    "results": [],
+                    "retrieval": "hybrid",
+                    "searched_collections": 2,
+                    "still_indexing": 1,
+                    "still_indexing_names": ["Deals 2026"],
+                    "searched_in": {"count": 2, "names": ["00_Customers", "Deals 2026"], "path_prefix": None},
+                    "hint": "1 of the searched collection(s) is still on its first sync.",
+                }
+            ),
+        ),
+        _text("Nothing matched yet. One collection is still being indexed for the first time."),
         {"type": "finish"},
     ],
     # The turn shape from #1504: text, a tool, more text, another tool, a
@@ -1038,6 +1163,56 @@ SCENARIOS: dict[str, list[dict]] = {
         {"type": "tool-approval-request", "toolCallId": "call_q2"},
         _tool_output("call_q2", {"answers": {}}),
         _text("\n\nThanks, calculating now."),
+        {"type": "finish"},
+    ],
+    "fouroptions": [
+        _text("Before I write any SQL, I need your decisions on the points below.\n\n"),
+        _tool_call(
+            "call_q4",
+            "AskUserQuestion",
+            {
+                "questions": [
+                    {
+                        "question": "What counts as a small or unknown group in the 'Other' bucket of section 1?",
+                        "header": "Other bucket",
+                        "options": [
+                            {
+                                "label": "Under 10 people/week (Recommended)",
+                                "description": "Instances with fewer than 10 active people in the week fall into 'Other'.",
+                            },
+                            {
+                                "label": "Under 5 people/week",
+                                "description": "A lower threshold keeps more instances named.",
+                            },
+                            {
+                                "label": "Top 8 named, rest Other",
+                                "description": "Rank-based cut: the eight largest instances stay named, the rest go into 'Other'.",
+                            },
+                            {"label": "No Other bucket", "description": "Name every instance, however small."},
+                        ],
+                        "multiSelect": False,
+                    },
+                    {
+                        "question": "How should internal people be identified for the with/without split?",
+                        "header": "Internal split",
+                        "options": [
+                            {
+                                "label": "By email domain (Recommended)",
+                                "description": "Users whose email domain is the company's own are internal; the rest are external.",
+                            },
+                            {
+                                "label": "By instance name",
+                                "description": "Treat specific instances as internal, which needs a list from you.",
+                            },
+                        ],
+                        "multiSelect": False,
+                    },
+                ]
+            },
+        ),
+        {"type": "tool-approval-request", "toolCallId": "call_q4"},
+        _tool_output("call_q4", {"answers": {}}),
+        _text("\n\nThanks, building the sections now."),
         {"type": "finish"},
     ],
     "planexit": [
@@ -2359,6 +2534,9 @@ def _pick_scenario(message: str) -> list[dict]:
     connection_turn = _connection_card_scenario(message)
     if connection_turn is not None:
         return connection_turn
+    restricted_turn = _restricted_query_scenario(message)
+    if restricted_turn is not None:
+        return restricted_turn
     low = (message or "").lower()
     for key, events in SCENARIOS.items():
         if key != "default" and key in low:
@@ -2604,14 +2782,69 @@ async def _edit_turn(
         await host.close()
 
 
+_SEARCH_REAL = re.compile(r"\bsearchreal\b:?\s*(?P<query>.*)", re.IGNORECASE | re.DOTALL)
+
+
+def _search_request(message: str) -> str | None:
+    found = _SEARCH_REAL.search(message)
+    if not found:
+        return None
+    return found.group("query").strip() or "statement of work"
+
+
+def _with_stub_links(envelope: dict) -> dict:
+    blocks = []
+    for block in envelope.get("content") or []:
+        try:
+            payload = json.loads(block.get("text", ""))
+        except (ValueError, TypeError):
+            blocks.append(block)
+            continue
+        for hit in payload.get("results") or [] if isinstance(payload, dict) else []:
+            if isinstance(hit, dict) and not hit.get("source_url") and hit.get("file_id"):
+                hit["source_url"] = f"https://example.sharepoint.com/sites/stub/{hit['file_id']}"
+        blocks.append({**block, "text": json.dumps(payload)})
+    return {"content": blocks}
+
+
+async def _search_turn(claims: dict, query: str) -> AsyncIterator[dict]:
+    base = os.environ.get("KAI_STUB_HOST_URL", "").strip()
+    credential = str(claims.get("downstream_credential") or "")
+    if not base or not credential:
+        yield _text("The stub cannot reach the host: set KAI_STUB_HOST_URL and keep KAI_STUB_REQUIRE_AUTH on.")
+        return
+    host = _Host(base, credential)
+    try:
+        await host.tickets()
+        await host.connect()
+        yield _text("I'll look through your documents. ")
+        args = {"query": query}
+        yield _tool_call("call_search", "mcp__host__collections_search", args)
+        found = await host.call("collections_search", args)
+        if found.get("isError"):
+            yield _tool_error("call_search", _error_text(found))
+            yield _text("\n\nThe search did not go through.")
+            return
+        yield _tool_output("call_search", _with_stub_links(_envelope_of(found)))
+        yield _text("\n\nHere is what I found.")
+    except _HostError as exc:
+        yield _text(f"\n\nI couldn't reach the documents: {exc}")
+    finally:
+        await host.close()
+
+
 def _edit_stream(
     chat_id: str, claims: dict, old: str, new: str, approvals_supported: bool, stop: asyncio.Event
 ) -> AsyncIterator[bytes]:
+    return _host_stream(_edit_turn(chat_id, claims, old, new, approvals_supported, stop), stop)
+
+
+def _host_stream(turn: AsyncIterator[dict], stop: asyncio.Event) -> AsyncIterator[bytes]:
     async def _stream() -> AsyncIterator[bytes]:
         yield _record({"type": "start"})
         part = 0
         previous_was_text = False
-        async for event in _edit_turn(chat_id, claims, old, new, approvals_supported, stop):
+        async for event in turn:
             if stop.is_set():
                 yield _record(_INTERRUPTED)
                 break
@@ -2677,6 +2910,11 @@ async def chat(request: Request, authorization: str | None = Header(default=None
     approvals_supported = bool(body.get("supportsApprovalRequestedEvent"))
     chat_id = str(body["id"])
     _touch_sandbox(chat_id)
+    search = _search_request(message)
+    if search is not None:
+        stop = asyncio.Event()
+        _stops[chat_id] = stop
+        return StreamingResponse(_host_stream(_search_turn(claims, search), stop), media_type="text/event-stream")
     edit = _edit_request(message)
     if edit is not None:
         stop = asyncio.Event()

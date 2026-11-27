@@ -20,7 +20,7 @@ export const StatusCell = ({ proposal, domains }: StatusCellProps) => {
         <StatusMark tone={status.tone} label={status.label} />
         {detail && <InfoTip label={`About: ${status.label}`}>{detail}</InfoTip>}
       </span>
-      <span className="tw:text-xs tw:text-muted-foreground">{status.note}</span>
+      {status.note && <span className="tw:text-xs tw:text-muted-foreground">{status.note}</span>}
     </span>
   )
 }

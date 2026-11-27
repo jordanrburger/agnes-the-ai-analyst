@@ -172,3 +172,47 @@ class DecisionRequestVote(Base):
         PrimaryKeyConstraint("request_id", "user_id", name="pk_decision_request_votes"),
         Index("ix_decision_request_votes_user", "user_id"),
     )
+
+
+class DecisionOffer(Base):
+    __tablename__ = "decision_offers"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    item_key: Mapped[str] = mapped_column(Text, nullable=False)
+    item_kind: Mapped[str] = mapped_column(String, nullable=False)
+    subject: Mapped[str] = mapped_column(Text, nullable=False)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    surface: Mapped[str] = mapped_column(String, nullable=False)
+    chat_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    match: Mapped[str | None] = mapped_column(String, nullable=True)
+    asked_by: Mapped[str | None] = mapped_column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    offered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+    outcome: Mapped[str | None] = mapped_column(String, nullable=True)
+    outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reading: Mapped[str | None] = mapped_column(String, nullable=True)
+    result_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "item_kind IN ('two_answers', 'rule_vs_definition', 'not_confirmed')", name="ck_decision_offers_kind"
+        ),
+        CheckConstraint("surface IN ('web', 'claude_code', 'link')", name="ck_decision_offers_surface"),
+        CheckConstraint(
+            "outcome IS NULL OR outcome IN ('settled', 'answered', 'disagreed', 'not_sure', 'asked', 'not_me', 'stopped', 'closed')",
+            name="ck_decision_offers_outcome",
+        ),
+        CheckConstraint("(outcome IS NULL) = (outcome_at IS NULL)", name="ck_decision_offers_outcome_at"),
+        Index("ix_decision_offers_user_offered", "user_id", "offered_at"),
+        Index("ix_decision_offers_item", "item_key"),
+        Index(
+            "uq_decision_offers_conversation",
+            "surface",
+            "chat_id",
+            unique=True,
+            postgresql_where=text("surface IN ('web', 'claude_code') AND chat_id IS NOT NULL"),
+        ),
+    )

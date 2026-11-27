@@ -2,20 +2,24 @@ from __future__ import annotations
 
 import base64
 import binascii
+import logging
 import re
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from app.auth.dependencies import require_session_or_user_pat
 from app.middleware.frame_embedding import frame_url_for
 from app.notifications import NEEDS_YOU_KINDS, admin_signal_count, agent_attention_count, inbox_reason, needs_you
 from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS, keep_acronyms
+from src.request_memo import memoized, request_memo
 from src.store_naming import humanize_name
 
 Section = Literal["needs_you", "updates"]
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/notifications", tags=["notifications"])
 
@@ -123,14 +127,21 @@ def _url(row: dict[str, Any]) -> str | None:
     return row.get("url")
 
 
-def _number_name(indicator: dict[str, Any], owner_id: str | None, user: dict) -> str:
+def _pin_description(owner_id: str, pin_id: str, user: dict) -> str:
     from app.api.home_pins import _view
     from src.repositories import home_pins_repo
 
+    pins = memoized(("inbox_owner_pins", owner_id), lambda: home_pins_repo().list_for_user(owner_id))
+    pin = next((row for row in pins if row["id"] == pin_id), None)
+    if not pin:
+        return ""
+    return memoized(("inbox_pin_description", pin_id), lambda: (_view(user, pin).query_description or "").strip())
+
+
+def _number_name(indicator: dict[str, Any], owner_id: str | None, user: dict) -> str:
     pin_id = (indicator.get("source") or {}).get("_home_pin_id")
     if pin_id and owner_id:
-        pin = next((row for row in home_pins_repo().list_for_user(owner_id) if row["id"] == pin_id), None)
-        described = ((_view(user, pin).query_description if pin else None) or "").strip()
+        described = _pin_description(owner_id, pin_id, user)
         if described and len(described) <= 40:
             return described
     words = " ".join(re.sub(r"[_-]+", " ", indicator.get("name") or "").split())
@@ -141,6 +152,7 @@ def _monitoring_text(row: dict[str, Any], user: dict, evaluations: dict[str, dic
     if row.get("target_type") != "monitoring_finding" or not row.get("target_id"):
         return None
     from app.services.monitoring import _finding
+    from src.monitoring.authority import may_read_set
     from src.monitoring.schemas import MonitoringRefused
     from src.repositories import monitoring_repo, users_repo
 
@@ -149,13 +161,23 @@ def _monitoring_text(row: dict[str, Any], user: dict, evaluations: dict[str, dic
     except (HTTPException, MonitoringRefused):
         return None
     repo = monitoring_repo()
-    indicator = repo.get_indicator(finding["indicator_id"]) or {}
-    checked = repo.get_set(finding["set_id"]) or {}
+    indicator = (
+        memoized(("inbox_indicator", finding["indicator_id"]), lambda: repo.get_indicator(finding["indicator_id"]))
+        or {}
+    )
+    checked = memoized(("inbox_set", finding["set_id"]), lambda: repo.get_set(finding["set_id"])) or {}
+    if checked and not memoized(("inbox_set_readable", checked["id"]), lambda: may_read_set(checked, user)):
+        return None
     body = finding["headline"].strip().rstrip(".")
     if checked.get("scope") == "shared":
         body += f" · From {checked['name']}"
         if checked.get("owner_user_id") != user["id"]:
-            owner = users_repo().get_by_id(checked["owner_user_id"]) or {}
+            owner = (
+                memoized(
+                    ("inbox_user", checked["owner_user_id"]), lambda: users_repo().get_by_id(checked["owner_user_id"])
+                )
+                or {}
+            )
             owner_name = (owner.get("name") or "").strip() or (owner.get("email") or "").split("@")[0]
             if owner_name:
                 body += f" · {owner_name}"
@@ -234,39 +256,42 @@ def list_notifications(
     last = rows[-1] if len(rows) == limit else None
     next_cursor = _encode_cursor(last["resolved_at"] or last["created_at"], last["id"]) if last else None
     evaluations: dict[str, dict] = {}
-    return NotificationList(items=[_item(r, user["id"], user, evaluations) for r in rows], next_cursor=next_cursor)
-
-
-def _needs_you_extras_on(request: Request) -> bool:
-    from app.instance_config import get_agents_inbox_next_enabled, get_home_dashboard_enabled
-
-    return get_home_dashboard_enabled(request) or get_agents_inbox_next_enabled()
+    with request_memo():
+        items = [_item(r, user["id"], user, evaluations) for r in rows]
+    return NotificationList(items=items, next_cursor=next_cursor)
 
 
 def _cached_admin_signals(user: dict) -> int | None:
+    from app.auth.access import is_admin_session
     from app.services.admin_dashboard import needs_fixing_if_cached
 
     if needs_fixing_if_cached() is None:
+        return None
+    try:
+        admin = is_admin_session(user)
+    except Exception:
+        logger.warning("admin check for the unread count failed for %s", user.get("id"), exc_info=True)
+        return None
+    if not admin:
         return None
     return admin_signal_count(user, wait=False)
 
 
 @router.get("/unread-count", response_model=UnreadCount, response_model_exclude_none=True)
-def unread_count(request: Request, user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> UnreadCount:
+def unread_count(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> UnreadCount:
     """What the bell shows.
 
     ``count`` is every unread, unhandled notification. ``needs_you`` is how
     many things still wait on you, read or not, an admin queue's roll-up row counting as its whole backlog,
     and ``needs_you_new`` how many items arrived or came back since you last called ``POST /seen``, such a row
     counting as one. ``needs_you_badge`` is ``needs_you_new`` without the roll-up rows, for an app icon.
-    ``updates_unread`` counts unread items that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,
+    ``updates_unread`` counts unread items that ask nothing of you. ``agents_need_you`` and, for an admin,
     ``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to
     ``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,
     so this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in
     epoch milliseconds of the read that counted ``needs_you_new`` and ``needs_you_badge``, so a client can drop an older count.
     """
     counts = repo.counts(user["id"], sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
-    extras = _needs_you_extras_on(request)
     return UnreadCount(
         count=counts["unread"],
         needs_you=counts["needs_you"],
@@ -274,8 +299,8 @@ def unread_count(request: Request, user: dict = Depends(_caller), repo: Any = De
         needs_you_badge=counts["needs_you_badge"],
         needs_you_new_as_of=counts["needs_you_new_as_of"],
         updates_unread=counts["updates_unread"],
-        agents_need_you=agent_attention_count(user["id"]) if extras else None,
-        admin_signals=_cached_admin_signals(user) if extras else None,
+        agents_need_you=agent_attention_count(user["id"]),
+        admin_signals=_cached_admin_signals(user),
     )
 
 

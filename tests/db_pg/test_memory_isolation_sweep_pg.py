@@ -403,6 +403,7 @@ def _argument(name, world, conn):
         "thread_ids": ["t-secret"],
         "keys": [("chat", "t-secret")],
         "owner_user_id": "analyst1",
+        "decided_by": "agnes-autopilot",
         "agent_id": world.agent["id"],
         "content_hash": "h-secret",
         "since": SINCE,
@@ -454,6 +455,9 @@ def _argument(name, world, conn):
             sa.text("SELECT id FROM memory_signals WHERE owner_user_id IS NOT NULL OR agent_id IS NOT NULL LIMIT 1")
         ).scalar(),
         "session_ids": ["t-secret"],
+        "target_ids": ["mi_personal", "mi_agent"],
+        "capture_id": f"artcomment:{SECRET}",
+        "capture_ids": [f"artcomment:{SECRET}"],
         "filters": ItemFilter(),
     }
     return values[name]

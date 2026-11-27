@@ -70,6 +70,7 @@ whole chain rather than each end accepting both.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from typing import Any
@@ -143,8 +144,19 @@ def _word_present(text: str, ident: str) -> bool:
     ident = (ident or "").strip()
     if not ident or not text:
         return False
-    pattern = r"(?<![A-Za-z0-9_])" + re.escape(ident) + r"(?![A-Za-z0-9_])"
-    return re.search(pattern, text, re.IGNORECASE) is not None
+    if len(ident) > _CACHED_IDENT_MAX_LEN:
+        return _compile_word_pattern(ident).search(text) is not None
+    return _cached_word_pattern(ident).search(text) is not None
+
+
+_CACHED_IDENT_MAX_LEN = 200
+
+
+def _compile_word_pattern(ident: str) -> re.Pattern[str]:
+    return re.compile(r"(?<![A-Za-z0-9_])" + re.escape(ident) + r"(?![A-Za-z0-9_])", re.IGNORECASE)
+
+
+_cached_word_pattern = functools.lru_cache(maxsize=8192)(_compile_word_pattern)
 
 
 def detect_used_objects(sql: str, document: dict[str, Any]) -> dict[str, list[str]]:

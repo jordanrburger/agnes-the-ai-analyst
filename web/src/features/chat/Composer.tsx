@@ -154,7 +154,11 @@ export const Composer = ({
     selfAgentId,
   )
   const overCap = overCapLabel(attachments.artifacts.length) !== ''
-  const hasContext = context.selection !== null || context.run !== null || codeAsk !== null
+  const hasContext =
+    context.selection !== null ||
+    context.run !== null ||
+    codeAsk !== null ||
+    context.about?.about.kind === 'documents'
   const pendingView = usePendingView(chatId)
   const tooLong = lengthOver(value, maxChars)
   const hint =
@@ -226,11 +230,11 @@ export const Composer = ({
           prefix={
             <div className="tw:flex tw:items-center tw:gap-1">
               <PlusMenu
-                brand={brand}
                 artifacts={canArtifacts}
                 connection={connect}
                 disabled={locked || sendHeld}
-                mediaHint={mediaUpload?.hint}
+                mediaAccept={mediaUpload?.accept}
+                onFiles={attachments.addFiles}
                 onChoose={(action) => onDialogChange(action)}
               />
               {call}

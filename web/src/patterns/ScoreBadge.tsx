@@ -1,5 +1,5 @@
 import { HoverCard } from '@keboola/design'
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { formatNumber } from './numberFormat'
 import './ScoreBadge.css'
 
@@ -102,6 +102,7 @@ export function ScoreBadge({
   onOpen,
 }: ScoreBadgeProps) {
   const [hovered, setHovered] = useState(false)
+  const clicked = useRef(false)
   const tone = grade.tone ?? 'neutral'
   const accessible = [name, scoreWords(score), grade.label, provisional ? provisionalLabel : null]
     .filter(Boolean)
@@ -141,7 +142,10 @@ export function ScoreBadge({
   return (
     <HoverCard
       open={hovered && Boolean(summary)}
-      onOpenChange={setHovered}
+      onOpenChange={(next) => {
+        if (next && clicked.current) return
+        setHovered(next)
+      }}
       openDelay={200}
       closeDelay={150}
     >
@@ -152,8 +156,12 @@ export function ScoreBadge({
           data-size={size}
           aria-label={accessible}
           aria-haspopup="dialog"
+          onPointerLeave={() => {
+            clicked.current = false
+          }}
           onClick={(event) => {
             event.currentTarget.focus()
+            clicked.current = true
             setHovered(false)
             onOpen()
           }}

@@ -1840,6 +1840,7 @@ def test_a_cancelled_tool_call_does_not_leak_the_upstream_client():
             closed.append(True)
 
     class _Request:
+        app = None
         headers = {"content-type": "application/json"}
 
         async def body(self):
@@ -1897,6 +1898,7 @@ def test_a_failing_response_close_still_releases_the_connection_pool():
             closed.append("client")
 
     class _Request:
+        app = None
         headers = {"content-type": "application/json"}
 
         async def body(self):

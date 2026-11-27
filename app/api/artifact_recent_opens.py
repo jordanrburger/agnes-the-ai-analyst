@@ -201,6 +201,7 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
 
 def _readable_rows(caller: _Caller, ids: list[str]) -> dict[str, dict]:
     from app.artifacts import access as pub_access
+    from src.brain_pages.access import readable_brain_ids
     from src.repositories import artifacts_repo
 
     if not ids:
@@ -213,6 +214,8 @@ def _readable_rows(caller: _Caller, ids: list[str]) -> dict[str, dict]:
         "include_trashed": False,
         "artifact_ids": ids,
         "limit": len(ids),
+        "brain_ids": readable_brain_ids(caller.user),
+        "with_brain": True,
     }
     if caller.scope_ids is not None:
         kwargs["principal_ids"] = caller.scope_ids
@@ -408,6 +411,7 @@ def _agent_page(
     caller: _Caller, repo: Any, *, days: int, limit: int, after: tuple[datetime, str] | None
 ) -> tuple[list[dict], dict | None]:
     from app.artifacts import access as pub_access
+    from src.brain_pages.access import readable_brain_ids
 
     entries = repo.page_visible(
         caller.user_id,
@@ -418,6 +422,7 @@ def _agent_page(
         include_everyone=pub_access._reaches_everyone(caller.user_id),
         principal_ids=caller.scope_ids or [],
         principal_agent_id=caller.scope_agent_id,
+        brain_ids=readable_brain_ids(caller.user),
     )
     more = len(entries) > limit
     entries = entries[:limit]

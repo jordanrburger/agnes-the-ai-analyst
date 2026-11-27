@@ -6,7 +6,7 @@ payload:
     title: Written to be heard
     description: Prose that a listener can follow when the artifact is read aloud, with spoken bridges between sections.
   purpose: Let a listener follow the text when it is read aloud, without seeing the page. Every sentence makes sense heard once, each section is joined to the next in words, and nothing depends on layout, symbols or a glance back up the page.
-  when_to_use: Artifacts people will listen to with Read aloud, briefings, updates and summaries meant to be heard on the go, and any text that should also work as a script.
+  when_to_use: Artifacts people will hear read out by a person or a screen reader, briefings, updates and summaries meant to be heard on the go, and any text that should also work as a script.
   when_not_to_use: Reference tables, code, specifications and other material that is scanned rather than read straight through.
   languages: [en]
   sentence:

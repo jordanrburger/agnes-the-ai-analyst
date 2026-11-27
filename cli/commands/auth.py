@@ -474,11 +474,13 @@ def logout(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
     """
     from cli.client import revoke_token
     from cli.config import _read_token_file, _token_server, base_token, elevation_token
+    from cli.lib.open_items import clear_cache
 
     token = base_token(get_token())
     elevated = elevation_token()
     elevated_server = _token_server(_read_token_file() or {})
     clear_token()
+    clear_cache()
     telemetry_token_state = _drop_telemetry_token(token)
     if elevated:
         revoke_token(elevated, server=elevated_server)

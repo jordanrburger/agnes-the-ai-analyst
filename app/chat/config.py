@@ -466,6 +466,23 @@ def daily_spend_cap_for(config: ChatConfig, user_email: str) -> float:
     return 0.0 if is_check_runner(user_email) else float(config.daily_anthropic_spend_usd)
 
 
+def daily_topup_usd(user_email: str) -> float:
+    if not user_email or is_check_runner(user_email):
+        return 0.0
+    from datetime import UTC, datetime
+
+    from src.repositories import daily_budget_topups_repo
+    from src.repository_errors import RequiresPostgresBackend
+
+    try:
+        return float(daily_budget_topups_repo().amount_for_email(user_email, datetime.now(UTC).date()))
+    except RequiresPostgresBackend:
+        return 0.0
+    except Exception:
+        logger.warning("daily budget top-up read failed for %s; counting none", user_email, exc_info=True)
+        return 0.0
+
+
 def _effective_chat_int(config_value: int, key: str, floor: int = 1) -> int:
     fallback = max(config_value, floor)
     try:
@@ -815,12 +832,6 @@ def resolved_host_scope(host: str, *, timeout: float = 2.0) -> str:
     # Mixed answers resolve toward "private": this feeds a refusal, so the
     # tie-break belongs on the side that keeps a working instance running.
     return "private" if "private" in scopes else "public"
-
-
-def foundation_mcp_enabled() -> bool:
-    from app.instance_config import feature_enabled
-
-    return feature_enabled("chat", "foundation_mcp_enabled", default=True)
 
 
 def sandbox_rails_url(provider: str = "") -> str:

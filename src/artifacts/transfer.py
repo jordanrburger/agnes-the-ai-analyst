@@ -1023,6 +1023,8 @@ def _check_original_dates(manifest: Manifest) -> None:
 
 
 def _check_origin(manifest: Manifest) -> None:
+    if manifest.artifact.origin == "brain":
+        raise ArtifactError("origin_not_allowed", 403, "An archive cannot create a Brain page.")
     if (manifest.artifact.origin != "person") != ("origin" in manifest.required_capabilities):
         raise _inconsistent("the archive's origin does not match its declared origin capability")
 

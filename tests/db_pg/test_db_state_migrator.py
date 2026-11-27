@@ -98,6 +98,32 @@ def test_verify_row_counts_match(tmp_path, pg_engine):
         assert pg.execute(sa.text("SELECT count(*) FROM memory_items WHERE id = 'm1'")).scalar_one() == 1
 
 
+def test_cutover_leaves_stored_profiles_behind(tmp_path, pg_engine):
+    import duckdb, sqlalchemy as sa
+    from src.db import _ensure_schema
+    from scripts.db_state_migrator import alembic_upgrade_head, copy_duckdb_to_pg, verify_row_counts
+
+    duck_path = tmp_path / "system.duckdb"
+    conn = duckdb.connect(str(duck_path))
+    _ensure_schema(conn)
+    conn.execute("INSERT INTO table_registry (id, name) VALUES ('in.crm.orders', 'orders'), ('orders', 'archive')")
+    conn.execute(
+        "INSERT INTO table_profiles (table_id, profile, profiled_at) VALUES "
+        "('orders', '{}', current_timestamp), ('gone', '{}', current_timestamp)"
+    )
+    conn.close()
+
+    alembic_upgrade_head(str(pg_engine.url))
+    summary = copy_duckdb_to_pg(duck_path, str(pg_engine.url))
+
+    assert summary["tables_failed"] == []
+    assert [t["table"] for t in summary["tables_not_copied"]] == ["table_profiles"]
+    assert verify_row_counts(duck_path, str(pg_engine.url)) == []
+    with pg_engine.connect() as pg:
+        assert pg.execute(sa.text("SELECT count(*) FROM table_registry")).scalar_one() == 2
+        assert pg.execute(sa.text("SELECT count(*) FROM table_profiles")).scalar_one() == 0
+
+
 def test_verify_row_counts_detects_mismatch(tmp_path, pg_engine):
     """When PG missing rows, verify returns table-level diff."""
     import duckdb

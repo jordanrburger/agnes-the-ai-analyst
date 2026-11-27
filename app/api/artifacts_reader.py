@@ -61,10 +61,11 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.datastructures import QueryParams
 from starlette.requests import HTTPConnection
 
-from app.artifacts import embed_support, pages, version_watch, viewer_links
+from app.artifacts import app_links, embed_support, pages, version_watch, viewer_links
 from app.artifacts.access import artifacts_enabled, person_label
 from app.artifacts.headers import (
     DESCRIBED_BY_LINK,
@@ -1687,7 +1688,7 @@ def _route_catalogue() -> list[dict]:
         if not isinstance(route, APIRoute):
             continue
         path = route.path[len(INTERNAL_PREFIX) :] or "/"
-        if path.startswith("/_"):
+        if path.startswith("/_") or path == app_links.ASSOCIATION_PATH:
             continue  # internal plumbing: /_handoff, /_static
         out.append(
             {
@@ -1790,6 +1791,17 @@ def favicon() -> Response:
     response = FileResponse(path, media_type=media_type)
     apply_static_headers(response)
     response.headers["cache-control"] = "public, max-age=300"
+    return response
+
+
+@router.get(app_links.ASSOCIATION_PATH, dependencies=[Depends(_require_host_scope)])
+def apple_app_site_association() -> Response:
+    payload = app_links.association()
+    if payload is None:
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    response = JSONResponse(payload)
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = app_links.CACHE_CONTROL
     return response
 
 
@@ -2163,6 +2175,14 @@ def _menu_tail(
                         f"Edit with {get_instance_brand_short() or 'Agnes'}" if entry.route == "agnes" else "Edit"
                     )
     context_query = pages.space_context_query(space_parent) if space_parent else {}
+    nearby_url = _nearby_url(ctx, page, context_query) if "nearby" not in hidden else None
+    from app.artifacts import similar
+
+    similar_token = (
+        similar.token_for(ctx, page, number if number is not None else pub.get("head_version"))
+        if "nearby" not in hidden and not space_home
+        else None
+    )
     if manage_url:
         manage_query = {**context_query, **({"page": str(page["id"])} if page is not None else {})}
         if number is not None and not head:
@@ -2203,6 +2223,7 @@ def _menu_tail(
         hidden=hidden,
         manage_url=manage_url,
         sharing_url=sharing_url,
+        nearby_url=nearby_url,
         edit_url=edit_url,
         edit_label=edit_label,
         brand=get_instance_brand_short(),
@@ -2215,6 +2236,7 @@ def _menu_tail(
         ),
         open_comments=open_comments,
         xlsx=page is None and _serves_sheet(ctx, number if number is not None else pub.get("head_version")),
+        similar_token=similar_token,
         page_id=str(page["id"]) if page is not None else None,
         pages_url=(
             "/p/"
@@ -2226,6 +2248,24 @@ def _menu_tail(
         else None,
     )
     return ("\n" + tag).encode("utf-8")
+
+
+def _nearby_url(ctx: ReaderContext, page: dict | None, context_query: dict) -> str | None:
+    from app.artifacts.access import at_least, effective_level
+    from app.switches import switch_value
+
+    if page is not None or ctx.actor is None or ctx.read_only or ctx.user is None:
+        return None
+    if not switch_value("better_search"):
+        return None
+    pub = ctx.artifact
+    if not at_least(effective_level(ctx.user, pub), "read"):
+        return None
+    origin = main_origin()
+    if not origin:
+        return None
+    query = urlencode({**context_query, "view": "connections"})
+    return f"{origin}/artifacts/{quote(str(pub['id']), safe='')}?{query}#pd-nearby"
 
 
 def _serves_sheet(ctx: ReaderContext, number: Any) -> bool:
@@ -3873,7 +3913,15 @@ def version_embed(
     elif mode == "view":
         tail = (
             (_data_tail(ctx, number, version=version) or b"")
-            + ("\n" + pages.review_helper_script_tag(parent)).encode("utf-8")
+            + (
+                "\n"
+                + pages.review_helper_script_tag(
+                    parent,
+                    similar_token=_view_similar_token(ctx, number),
+                    share_id=str(ctx.artifact["share_id"]),
+                    version=number,
+                )
+            ).encode("utf-8")
             + _view_frame_tail(ctx, parent)
         )
         if _viewer_reads_as_self(ctx):
@@ -3948,6 +3996,25 @@ def _draft_reader(ctx: ReaderContext) -> str:
     if not ctx.artifact.get("form_responses") or not guests_enabled():
         return ""
     return _reader_identity(ctx)
+
+
+def _is_space_home(ctx: ReaderContext) -> bool:
+    if not space_reader_enabled():
+        return False
+    from src.repositories import artifact_spaces_repo
+
+    return artifact_spaces_repo().get(ctx.artifact_id) is not None
+
+
+def _view_similar_token(ctx: ReaderContext, number: int) -> str | None:
+    from app.artifacts import similar
+
+    if not _viewer_reads_as_self(ctx) or "nearby" in (ctx.artifact.get("reader_menu_hidden") or []):
+        return None
+    token = similar.token_for(ctx, None, number)
+    if token is None or _is_space_home(ctx):
+        return None
+    return token
 
 
 def _viewer_reads_as_self(ctx: ReaderContext) -> bool:
@@ -4392,20 +4459,6 @@ def _preview_grant_context(share_id: str, number: int, token: str) -> ReaderCont
     )
 
 
-def _read_aloud_grant_context(share_id: str, number: int, token: str) -> ReaderContext | str:
-    from app.render.grants import read_aloud_binding, redeem_read_aloud
-
-    granted = redeem_read_aloud(token, share_id=share_id, number=number, host=_host())
-    if isinstance(granted, str):
-        return granted
-    return ReaderContext(
-        artifact=granted.artifact,
-        current_version=granted.artifact.get("head_version"),
-        read_only=True,
-        asset_binding=read_aloud_binding(granted),
-    )
-
-
 def _preview_data_tail(ctx: ReaderContext, number: int) -> bytes | None:
     from app.render.settings import GRANT_SLACK_S, preview_settings
     from src.repositories import artifacts_repo
@@ -4431,12 +4484,10 @@ def _preview_data_tail(ctx: ReaderContext, number: int) -> bytes | None:
 
 def _render_grant_context(share_id: str, number: int, token: str) -> ReaderContext | str:
     from app.artifacts.access import human_id
-    from app.render.grants import is_preview_token, is_read_aloud_token, redeem
+    from app.render.grants import is_preview_token, redeem
 
     if is_preview_token(token):
         return _preview_grant_context(share_id, number, token)
-    if is_read_aloud_token(token):
-        return _read_aloud_grant_context(share_id, number, token)
     granted = redeem(token, share_id=share_id, number=number, host=_host())
     if isinstance(granted, str):
         return granted
@@ -4580,9 +4631,25 @@ def _require_version_visibility(ctx: ReaderContext, number: int) -> dict:
     from src.repositories import artifacts_repo
 
     version = artifacts_repo().get_version(ctx.artifact_id, number)
-    if version is None or version["state"] != "live":
+    if version is None or version["state"] != "live" or not _brain_version_readable(ctx, number):
         raise NotFound(f"no such version: v{number}")
     return version
+
+
+def _brain_version_readable(ctx: ReaderContext, number: int) -> bool:
+    from src.brain_pages.access import version_shown
+
+    return version_shown(ctx.user, ctx.artifact, number)
+
+
+def _brain_readable_rows(ctx: ReaderContext, rows: list[dict]) -> list[dict]:
+    from app.auth.system_users import is_brain_artifact
+    from src.brain_pages.access import readable_versions
+
+    if not is_brain_artifact(ctx.artifact):
+        return rows
+    kept = readable_versions(ctx.user, ctx.artifact_id, [int(r["number"]) for r in rows])
+    return [r for r in rows if int(r["number"]) in kept]
 
 
 @router.get("/p/{share_id}/review/frame", dependencies=[Depends(_require_host_scope)])
@@ -4755,7 +4822,7 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
     from app.artifacts.access import at_least
     from src.repositories import artifacts_repo
 
-    rows = artifacts_repo().list_versions(ctx.artifact_id)
+    rows = _brain_readable_rows(ctx, artifacts_repo().list_versions(ctx.artifact_id))
     head = ctx.current_version if ctx.current_version is not None else ctx.artifact.get("head_version")
     names = _author_names(ctx.artifact_id, rows, signed_in=ctx.actor is not None)
     by_number = {r["number"]: r for r in rows}
@@ -6654,6 +6721,39 @@ def _presence_reader(request: Request, share_id: str):
     from app.artifacts import presence
 
     return presence.verify(request.headers.get("authorization") or "", share_id)
+
+
+class ReaderSimilarSectionsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    quote: str = Field(min_length=1, max_length=1000)
+    revision: int = Field(ge=1, le=1_000_000_000)
+
+
+@router.post("/p/{share_id}/similar", dependencies=[Depends(_require_host_scope)])
+def reader_similar_sections(request: Request, share_id: str, payload: ReaderSimilarSectionsRequest) -> Response:
+    """Sections of other artifacts similar to the section holding the quoted passage.
+
+    Authority is the purpose-only similar-sections token in ``Authorization``
+    and nothing else; no cookie is read. Every access rule and the
+    ``better_search`` switch are re-taken here.
+    """
+    from app.artifacts import similar
+
+    try:
+        reader = similar.verify(request.headers.get("authorization") or "", share_id)
+    except similar.SimilarRefused as refused:
+        return _presence_json({"error": refused.error}, refused.status)
+    if not _under_limit(similar.RATE_LIMIT, "artifact-similar-sections", reader.user_id):
+        return _presence_json({"error": "rate_limited"}, 429)
+    body = similar.results(reader, payload.quote, payload.revision)
+    log_safe(
+        user_id=reader.user_id,
+        action="artifact.read",
+        resource=f"artifact:{reader.artifact['id']}",
+        params={"route": "similar_sections", "status": body["status"], "results": len(body["data"])},
+    )
+    return _presence_json(body)
 
 
 @router.post("/p/{share_id}/presence/ticket", dependencies=[Depends(_require_host_scope)])

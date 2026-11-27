@@ -664,9 +664,14 @@ def _busy(ctx: Context) -> Batch:
 
 def _wait_for(cache: Any, lease: str, owner: str, deadline: float) -> None:
     done = threading.Event()
+
+    def finished(message: str) -> None:
+        if message == owner:
+            done.set()
+
     unsubscribe = None
     try:
-        unsubscribe = cache.subscribe(_done_channel(lease), lambda _message: done.set())
+        unsubscribe = cache.subscribe(_done_channel(lease), finished)
     except Exception:
         log.warning("artifacts: no completion channel for a fetch run; re-reading the lease", exc_info=True)
     try:

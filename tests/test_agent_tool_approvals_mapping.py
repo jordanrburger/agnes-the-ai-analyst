@@ -52,14 +52,15 @@ def _index(monkeypatch):
 
 
 class TestNativeRunnerNames:
-    def test_a_native_passthrough_name_maps_to_its_tool_and_source(self):
-        assert ta.tool_approval_keys_for_frame("mcp__agnes__github.create_pr", "ag_1") == [
-            "tool:t_gh_pr",
-            "source:src_gh",
-        ]
-
-    def test_a_native_foundation_name_maps_to_its_agnes_key(self):
-        assert ta.tool_approval_keys_for_frame("mcp__agnes__report_issue", "ag_1") == ["agnes:report_issue"]
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("mcp__agnes__github.create_pr", ["tool:t_gh_pr", "source:src_gh"]),
+            ("mcp__agnes__report_issue", ["agnes:report_issue"]),
+        ],
+    )
+    def test_a_native_name_maps_to_its_keys(self, name, expected):
+        assert ta.tool_approval_keys_for_frame(name, "ag_1") == expected
 
     def test_a_read_only_foundation_tool_is_never_a_candidate(self):
         # It never raises a card in the first place; an approval for it would
@@ -107,18 +108,11 @@ class TestEngineNames:
         assert ta.tool_approval_keys_for_frame(name, "ag_1", engine=True) == []
 
 
-@pytest.fixture
-def _foundation_on(monkeypatch):
-    state = {"on": True}
-    monkeypatch.setattr(ta, "native_foundation_approvals_available", lambda: state["on"])
-    return state
-
-
 class TestNativeFoundationServer:
-    def test_a_write_foundation_tool_maps_to_its_agnes_key(self, _foundation_on):
+    def test_a_write_foundation_tool_maps_to_its_agnes_key(self):
         assert ta.tool_approval_keys_for_frame("mcp__agnes-foundation__store_rate", "ag_1") == ["agnes:store_rate"]
 
-    def test_a_read_only_openworld_tool_that_asks_natively_is_approvable(self, _foundation_on):
+    def test_a_read_only_openworld_tool_that_asks_natively_is_approvable(self):
         from app.chat.runner import _READ_ONLY_FOUNDATION_MCP_TOOLS
 
         assert "my_secret_test" not in _READ_ONLY_FOUNDATION_MCP_TOOLS
@@ -140,7 +134,7 @@ class TestNativeFoundationServer:
             "catalog",
         ],
     )
-    def test_tools_the_native_gate_never_asks_about_are_not_approvable(self, _foundation_on, name):
+    def test_tools_the_native_gate_never_asks_about_are_not_approvable(self, name):
         assert name not in ta.approvable_native_foundation_tool_names()
         assert ta.tool_approval_keys_for_frame(f"mcp__agnes-foundation__{name}", "ag_1") == []
 
@@ -149,7 +143,7 @@ class TestNativeFoundationServer:
         [("my_secret_test", ["agnes:my_secret_test"]), ("store_rate", ["agnes:store_rate"]), ("whoami", [])],
     )
     def test_a_passthrough_named_like_a_foundation_tool_never_yields_passthrough_keys(
-        self, monkeypatch, _foundation_on, exposed, expected
+        self, monkeypatch, exposed, expected
     ):
         clash = dict(_TOOLS[0], tool_id="t_clash", exposed_name=exposed)
         monkeypatch.setattr(ta, "_passthrough_index", lambda: [*_TOOLS, clash])
@@ -157,34 +151,26 @@ class TestNativeFoundationServer:
         engine_keys = ta.tool_approval_keys_for_frame(f"mcp__host__{exposed}", "ag_1", engine=True)
         assert not any(k.startswith(("tool:", "source:")) for k in engine_keys)
 
-    def test_a_unique_non_foundation_passthrough_name_matches_by_bare_name(self, _foundation_on):
+    def test_a_unique_non_foundation_passthrough_name_matches_by_bare_name(self):
         assert ta.tool_approval_keys_for_frame("mcp__agnes-foundation__create_pr", "ag_1") == [
             "tool:t_gh_pr",
             "source:src_gh",
         ]
 
-    def test_an_ambiguous_passthrough_name_is_refused(self, _foundation_on):
+    def test_an_ambiguous_passthrough_name_is_refused(self):
         assert ta.tool_approval_keys_for_frame("mcp__agnes-foundation__search", "ag_1") == []
 
-    def test_a_foundation_only_name_under_the_stdio_server_stays_unmatched(self, _foundation_on):
+    def test_a_foundation_only_name_under_the_stdio_server_stays_unmatched(self):
         assert "store_rate" in ta.approvable_native_foundation_tool_names()
         assert ta.tool_approval_keys_for_frame("mcp__agnes__store_rate", "ag_1") == []
 
     @pytest.mark.parametrize(
         "name", ["mcp__other__store_rate", "mcp__plugin__create_pr", "mcp__agnes-wallet__store_rate"]
     )
-    def test_another_server_inherits_nothing(self, _foundation_on, name):
+    def test_another_server_inherits_nothing(self, name):
         assert ta.tool_approval_keys_for_frame(name, "ag_1") == []
 
-    def test_the_switch_is_read_on_every_call_with_a_warm_cache(self, _foundation_on):
-        name = "mcp__agnes-foundation__store_rate"
-        assert ta.tool_approval_keys_for_frame(name, "ag_1") == ["agnes:store_rate"]
-        _foundation_on["on"] = False
-        assert ta.tool_approval_keys_for_frame(name, "ag_1") == []
-        _foundation_on["on"] = True
-        assert ta.tool_approval_keys_for_frame(name, "ag_1") == ["agnes:store_rate"]
-
-    def test_an_unenumerable_foundation_surface_approves_nothing(self, _foundation_on, monkeypatch):
+    def test_an_unenumerable_foundation_surface_approves_nothing(self, monkeypatch):
         ta.approvable_native_foundation_tool_names.cache_clear()
         monkeypatch.setattr("app.api.mcp.foundation_tools.FOUNDATION_TOOL_NAMES", None)
         try:
@@ -193,24 +179,10 @@ class TestNativeFoundationServer:
             ta.approvable_native_foundation_tool_names.cache_clear()
 
 
-class TestApprovalOfferFollowsTheSwitch:
-    def test_native_offer_is_the_union_while_the_switch_is_on(self, monkeypatch):
-        from app.api import agent_tool_approvals as api
-
-        monkeypatch.setattr(ta, "native_foundation_approvals_available", lambda: True)
-        on = set(api._approvable_foundation_names(False))
-        monkeypatch.setattr(ta, "native_foundation_approvals_available", lambda: False)
-        off = set(api._approvable_foundation_names(False))
-        assert "store_rate" in on and "store_rate" not in off
-        assert off <= on
-        assert "post_to_conversation" not in on
-
-
 class TestAvailableMutatingFlag:
     def test_a_read_only_foundation_tool_is_not_labelled_mutating(self, monkeypatch):
         from app.api import agent_tool_approvals as api
 
-        monkeypatch.setattr(ta, "native_foundation_approvals_available", lambda: True)
         monkeypatch.setattr(api, "_reachable_passthrough_tools", lambda agent: [])
         monkeypatch.setattr(api, "mcp_sources_repo", lambda: type("R", (), {"list_all": lambda self, **kw: []})())
         offered = {e["key"]: e["mutating"] for e in api._available({"id": "ag_1"}, False) if e["kind"] == "agnes"}

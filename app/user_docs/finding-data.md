@@ -17,7 +17,7 @@ Open [Library](/library). It has a tab per kind and opens on the first one that 
 
 Skills, plugins and connections are in [Plugins](/plugins) (see [Skills and plugins](/documentation/skills-and-plugins)), and hosted apps on the [Apps](/apps) page.
 
-Tabs you have nothing in are hidden. **Definitions**, beside the tabs, opens the organization's metrics and glossary. Use the search box to find something by name or description, and the **Filter** menu to narrow the list. While you search, each tab shows how many matches it has; when the tab you are on has none, the page links to the tabs that do, to Definitions and to Plugins. Click a row to open its details beside the list: what it is, who owns it, who it is shared with, which of your agents use it, and its actions.
+Tabs you have nothing in are hidden. **Semantic layer**, beside the tabs, opens the organization's metrics and glossary. Use the search box to find something by name or description, and the **Filter** menu to narrow the list. While you search, each tab shows how many matches it has; when the tab you are on has none, the page links to the tabs that do, to Definitions and to Plugins. Click a row to open its details beside the list: what it is, who owns it, who it is shared with, which of your agents use it, and its actions.
 
 Search queries for document content and unified knowledge search can contain up to 2,000 characters. If a query is longer, shorten it before retrying; the API rejects it with a validation error.
 
@@ -81,7 +81,7 @@ An access policy can hide a table's rows or some of its columns from you. When a
 
 A table read with your own permissions in the source shows "Your own access in the source decides whether you can query it." That is a neutral notice, not a lock: {{ brand }} cannot tell in advance whether the source lets you read it. {{ brand }} marks a restriction only when it can tell without running your query, so a table whose policy depends on its data shows no mark.
 
-When your agent reads a restricted table, the answer starts with that the table is restricted for you, instead of an empty result or "no data", and points you to the package page. A refusal by the data source itself is reported the same way.
+When your agent reads a restricted table, the answer starts with that the table is restricted for you, instead of an empty result or "no data", and points you to the package page. Asking for a sample of a table you have no access to answers the same way, not with an empty sample, in the table's Sample data window too. A refusal by the data source itself is reported the same way.
 
 ### Requesting access
 
@@ -89,7 +89,7 @@ When your admin has set up a place for requests, a data package page shows **Req
 
 After you ask, the table shows **Requested** with the date and, if your organization's system gave one, a request number and a link to follow it. When your admin's setup opens a request form instead, the table shows **Request opened** and you finish the request in that form, and **Open request form** brings it back with your details filled in if you closed the tab. Asking for more tables while one request is open files a request for the new tables only. A request that was turned down shows **Declined** with the note your organization left, and you can ask again. Once you can read the table, the note goes away. On the **Not shared with you yet** page, the same button asks for the whole package; without a place for requests it keeps **Copy request for your admin**.
 
-In a chat, when your agent meets a restricted table, it shows a card with the restricted tables and the same **Request access** button.
+In a chat, when your agent meets a restricted table, whether through its data tool or by running a query in the terminal, it shows a card with the restricted tables and the same **Request access** button. When your admin hasn't set up a place for requests, the card only links the package page; ask the people who manage the data.
 
 ## Table detail pages
 
@@ -130,6 +130,8 @@ A collection you share with a group, or that an admin grants to one, gives that 
 - **Editor**: everything a Reader can do, and also upload files, replace a file by uploading another at the same path, move files in or out, delete files and re-ingest them.
 
 The collection's owner and admins can always do both. A group starts as a Reader. To make it an Editor, open the collection's **Share** dialog and pick **Editor** next to the group, or ask an admin to run `agnes admin grant create <group> collection <collection id> --level edit`. Sharing with Everyone can only give Reader. As a Reader you see no drop zone and no delete buttons on the collection's page, and an upload, move or delete from the command line or the chat is refused with a message that says so. Renaming or deleting the collection itself stays with its owner and admins; with super admin mode on, only a super admin renames or deletes a collection another person owns. An admin working from a chat, an MCP connector or a default `agnes init` workspace is treated like any other member there: on another person's collection shared with them they get the group's level, and the collection's page offers them no Share or Manage controls. The browser, a regular personal access token or `agnes init --as-admin` keep the admin controls.
+
+Deleting a file or a whole collection takes it out of search at once. Its text and the graph claims taken from it are then deleted for good (for a collection, in the background), and cannot be restored. The stored file goes too, unless another file in the collection uses the same copy; then it stays until that file is deleted.
 
 ## Bringing a SharePoint folder up to date
 

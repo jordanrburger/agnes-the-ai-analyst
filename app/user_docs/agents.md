@@ -356,6 +356,13 @@ with one next step:
 - **Raise the run budget** / **See its monthly token cap** open the part of
   the agent that sets them; a cause only an admin can fix says so.
 
+When one of your own agent's schedules has a problem you have not handled, the
+same notice with the same next steps sits at the top of its conversation, under
+the header, so you can fix it on a phone without opening the agent's panel.
+Mark it as handled with the × beside it. In the panel's **Schedules** list a run
+that waits for a tool approval reads **Needs you** with **Allow the tool** or
+**See why**.
+
 **Run details** on a card opens the run in the **Runs** tab of the agent's
 panel, with what happened and its full conversation. **Continue in chat**
 there opens that run's conversation in chat, so you can pick it up where it
@@ -400,13 +407,11 @@ fails, that failure needs you as usual.
 If the agents page tells you that you cannot chat yet, web chat has not been
 turned on for any of your groups — ask an admin.
 
-## What your agents did today
+## Fixing a run that failed or waits on you
 
-The [Agents](/agents) page opens with **Today**: what your own agents did since the start of your day, finished, failed, still running or waiting on you, newest first, with one line per schedule. A failed run or one that waits on you offers the same one-click fix as your [Inbox](/inbox) (Retry, Allow tool, Sign in again). Chat turns you had with an agent are not listed; Today is the work agents did on their own.
+A failed run or one that waits on you offers a one-click fix (Retry, Allow tool, Sign in again) on its card inside the conversation, and the same fix in your [Inbox](/inbox), so a run that needed a tool or lost a sign-in can be fixed where you read about it.
 
-A line opens its run on the agent's page. A run of {{ brand }} itself opens the conversation it ran in when {{ brand }} has no row of its own on the Agents page; such a run with no conversation you can open shows its details in a panel on the Agents page: how it ended, when, what it cost and what it did.
-
-The same fixes appear on a run's card inside the conversation, so a run that needed a tool or lost a sign-in can be fixed where you read about it.
+When {{ brand }} has no row of its own on the Agents page, a link to one of its runs shows that run's details in a panel on the Agents page: how it ended, when, what it cost and what it did.
 
 ## How an agent looks
 
@@ -499,7 +504,10 @@ Open a shared agent to see its **About** page. It is read-only and tells you:
 **Preview** on that page runs the saved agent, and **Chat** starts a
 conversation. If the owner's account is deactivated the agent is paused: it
 starts no new chats, turns or calls until an admin transfers it to someone else
-or deletes it, and its About page and past conversations stay readable.
+or deletes it, and its About page and past conversations stay readable. Its
+schedules start no runs and show **Owner deactivated**, and a delivery to one of
+its triggers is refused with `403 agent_owner_deactivated`; both resume when the
+account is active again or the agent has a new owner.
 
 To share one of your agents, open **Share** from the card's **⋮** menu, from
 the sharing status on the card, or from the builder header. Search for a group
@@ -532,10 +540,13 @@ In chat, in a Slack channel bound to the agent, through the agent API and
 when another agent delegates to it, colleagues use the agent with their own
 access, never yours. In a bound Slack channel, each person who mentions the
 agent gets their own conversation with it, and its reply is posted in the
-thread for everyone in the channel to read. The first reply in a new thread
-of a bound channel names the tables with an access policy and the SharePoint
-collections in the agent's data, as a reminder that the answer depends on who
-asked and the whole channel reads it. A scheduled run is the only way
+thread for everyone in the channel to read. A channel answer uses only data
+that the person who mentioned the agent can read, that the agent's data
+includes and that every person on the instance can read. Data limited to
+certain people, such as a table with an access policy, a SharePoint collection
+read by document permission, or a connection that signs in with a person's own
+account, is not used there; the agent offers to answer in a direct message
+instead. The first reply in a new thread of a bound channel says so. A scheduled run is the only way
 the agent runs as you, and only you can schedule or start one. For each person
 it reaches only what you attached **and** that person can see themselves: a
 colleague who cannot open a table you attached gets no answers from it through
@@ -580,6 +591,21 @@ cannot take. It is not refreshed during the run and it does not cover built-in
 tools. A tool or connection your groups may not see at all is counted, not
 named. If the check itself fails, every one of those places says so; that is
 never the same as "everything is available".
+
+A run started by an inbound trigger or by an artifact watch works from text that
+someone else wrote. It can read with your access and report to you, but
+approvals made in advance and approval levels never apply to it: it cannot change
+settings, create schedules or agents, hand work to another agent, write memory,
+use web access or tools of outside servers, or spend from a wallet. If a task it
+opened continues in a later run, that run is held to the same limits. It never
+runs in the agent's computer: it runs in an ordinary sandbox, so it cannot use
+the computer's open internet or its disk shared with later runs, and no web
+search or fetch of the AI provider reaches it. A question it asks you waits for
+you; it is never handed to your backup or up your manager line. A run that was
+not started by outside text cannot take over such a task and does not see the
+text it holds: the task shows only its state. It can still post to your
+conversation, ask one of your contacts and wait. Scheduled runs and **Run now**
+are not limited this way.
 
 In the chat, the general chat and any agent that uses every connection never
 show a warning when a conversation starts: when you ask for something that
@@ -643,6 +669,19 @@ unread** (**Mark as read** while it is unread) and, on your own agents,
 and opens its chat; with no name it gets one. The magnifier next to **+**
 opens a search box. The list shows no hint about **Admin → Agents** to
 admins.
+
+In this list, agents other people shared with you show only once you add
+them or write to them directly (in chat or a Slack or Teams DM), so it holds your own agents and the shared ones you
+use. **Shared
+with you** at the bottom of the list says how many agents are shared with you
+and how many of them are in your list; it opens all of them, each with
+**Add** or **Remove**. Click an agent's name there to open it without adding
+it. A shared agent in your list has **Remove from your list** in its **⋯**
+menu, and a shared agent you opened from a link has **Add to your list** in
+the menu at the top of its page. Removing an agent from your list changes
+only your list: the agent stays shared with you, its link still works and you
+can still reach it in chat, Slack or the CLI; writing to it again does not
+bring it back, only **Add** does.
 
 ## The compact agent panel
 
@@ -789,7 +828,7 @@ carrying it into every future run.
 
 Your default agent is the exception: its notebook holds what the chat
 remembers about you, and it saves automatically unless you choose otherwise
-on [Settings › Memory](/settings/memory). See
+on [Settings › My memory](/settings/memory). See
 [What the chat remembers about you](/documentation/chat-memory).
 
 An agent you own also reads those notes about you, in conversations that are
@@ -857,7 +896,7 @@ goes with it, including one saved automatically. Conversations
 with your own default chat are not affected, a Slack channel thread teaches the
 agent nothing, and an agent whose mode is `off` keeps nothing.
 
-Other agents have no memory page yet (your default agent's notes are on Settings › Memory): you review them, and see the current mode
+Other agents have no memory page yet (your default agent's notes are on Settings › My memory): you review them, and see the current mode
 (`agnes agent show <slug>`), with the CLI commands below. The listing shows who
 wrote each note and whether it is shared. The mode itself is changed through
 the agent API (`memory_write_mode`).
@@ -1074,7 +1113,8 @@ is checked and stored. See [API documentation](/documentation/api) for the schem
 another system) can call an agent with
 `POST {{ server_url }}/api/v1/agents/<slug>/responses` and a Bearer token.
 `agnes agent token <slug> --name <label>` issues an agent token that can act
-only as that agent. Tokens can be issued only for an agent whose scope is
+only as that agent. The label is plain text of at most 200 characters: line
+breaks, tabs and invisible formatting characters are refused. Tokens can be issued only for an agent whose scope is
 fully selected — never for the default agent or one that mirrors your whole
 stack — and the token is shown once. The full reference is at
 [API documentation](/documentation/api).

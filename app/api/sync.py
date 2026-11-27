@@ -49,6 +49,7 @@ from src.scheduler import (
     filter_due_tables,
     is_table_due,
 )
+from src.table_profile_owner import profile_owner_ids_by_name
 from src.sync_state_key import (
     KEY_KIND_UNKNOWN,
     fetch_sync_state_row_for_registry_row,
@@ -925,11 +926,6 @@ def _run_materialized_pass(
                     max_bytes=sf_max_bytes,
                 )
             elif row_source_type == "claude_enterprise":
-                from app.switches import switch_value
-
-                if not switch_value("claude_enterprise_analytics"):
-                    summary["skipped"].append({"table": ref_name, "reason": "feature_disabled"})
-                    continue
                 from connectors.claude_enterprise.extractor import materialize_query as ce_materialize_query
                 from connectors.claude_enterprise.settings import resolve_claude_enterprise_settings
 
@@ -2571,6 +2567,7 @@ def _run_sync(
             extracts_dir = data_dir / "extracts"
 
             profiles = profile_repo()
+            profile_owner_by_name = profile_owner_ids_by_name()
             profiled = 0
             for source_name, table_names in views.items():
                 for table_name in table_names[:10]:  # Limit per sync
@@ -2578,9 +2575,17 @@ def _run_sync(
                     pq_path = extracts_dir / source_name / "data" / f"{table_name}.parquet"
                     if not pq_path.exists():
                         continue
+                    owner_id = profile_owner_by_name.get(table_name)
+                    if owner_id is None:
+                        print(
+                            f"[SYNC] Profile {table_name}: skipped, no single registered table has this name",
+                            file=_sys.stderr,
+                            flush=True,
+                        )
+                        continue
                     try:
-                        profile = run_profiler_worker(table_name, table_name, str(pq_path), timeout_sec=600)
-                        profiles.save(table_name, profile)
+                        profile = run_profiler_worker(table_name, owner_id, str(pq_path), timeout_sec=600)
+                        profiles.save(owner_id, profile)
                         profiled += 1
                     except SubprocessJobError as pe:
                         # Worker-side failure — log subprocess stderr tail

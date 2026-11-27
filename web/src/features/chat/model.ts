@@ -93,6 +93,7 @@ export interface ApprovalCard {
   sending: boolean
   submitted?: ApprovalChoice
   sessionAllowed?: boolean
+  alwaysAsks?: boolean
   durable?: boolean
 }
 
@@ -105,7 +106,44 @@ export interface QuestionCard {
   sending: boolean
 }
 
-export type DecisionCard = ApprovalCard | QuestionCard
+export type AdminChangeOutcome = 'approved' | 'executed' | 'failed' | 'declined' | 'expired'
+
+export interface AdminChangeDecisionCard {
+  kind: 'admin_change'
+  requestId: string
+  digest: string
+  expiresAt?: string
+  summary: string
+  category: string
+  askReason: string[]
+  authority: string
+  askedBy: string
+  method: string
+  path: string
+  query: string[][]
+  body: string | null
+  bodyFields: number
+  hiddenFields: number
+  bodyTruncated: boolean
+  identicalRanAt?: string
+  decision: AdminChangeOutcome | null
+  resultStatus?: number
+  stateReason?: string
+  sending: boolean
+}
+
+export type DecisionCard = ApprovalCard | QuestionCard | AdminChangeDecisionCard
+
+export interface OutsideSource {
+  kind: string
+  label: string
+  firstSeenAt?: string
+}
+
+export interface OutsideContentState {
+  tainted: boolean
+  sources: OutsideSource[]
+}
 
 export type DeliveryStatus = 'sending' | 'failed'
 
@@ -151,6 +189,16 @@ export type TranscriptItem =
   | { kind: 'message'; message: ChatMessage }
   | { kind: 'notice'; notice: ChatNotice }
   | { kind: 'cleared'; cleared: ContextCleared }
+  | AdminChangeDoneItem
+
+export interface AdminChangeDoneItem {
+  kind: 'admin_change_done'
+  requestId: string
+  summary: string
+  status: number | null
+  failed: boolean
+  turnId?: string
+}
 
 export interface ContextCleared {
   id: string
@@ -179,6 +227,7 @@ export interface TranscriptState {
   title: string | null
   readOnly: boolean
   decisions: Readonly<Record<string, DecisionCard>>
+  outsideContent: OutsideContentState
   liveStanding: readonly LiveStanding[]
   artifacts: readonly ConversationArtifact[]
   companionClosed: string | null
@@ -193,6 +242,7 @@ export const emptyTranscript: TranscriptState = {
   title: null,
   readOnly: false,
   decisions: {},
+  outsideContent: { tainted: false, sources: [] },
   liveStanding: [],
   artifacts: [],
   companionClosed: null,

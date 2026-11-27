@@ -253,7 +253,7 @@ export function DefinitionBody({
         </SidePanelSection>
       ) : null}
       {queries.length > 0 ? (
-        <SidePanelSection title="Ready answers">
+        <SidePanelSection title="Certified queries">
           <ActivityRows rows={queries} ctx={ctx} run />
         </SidePanelSection>
       ) : null}

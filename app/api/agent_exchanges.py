@@ -6,7 +6,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from app.api.agent_topics import require_posting_session
+from app.api.agent_topics import require_posting_session, require_reporting_session
 from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import get_current_user, require_human_credential
 from src.agent_exchanges import service, settings
@@ -270,7 +270,7 @@ def delete_my_policy(user: dict = Depends(require_human_credential)) -> Response
 
 
 @router.get("/own-sharing-rules", response_model=PolicyOut)
-def get_own_sharing_rules(principal: tuple[str, str, str] = Depends(require_posting_session)) -> dict:
+def get_own_sharing_rules(principal: tuple[str, str, str] = Depends(require_reporting_session)) -> dict:
     """The calling agent's view of its owner's consent and Sharing Rules for questions from other people's agents. Only a session of the agent's owner (`403 exchange_owner_only`, `409 exchange_requires_agent_session`)."""
     session_id, caller_user_id, _email = principal
     try:

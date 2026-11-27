@@ -7,6 +7,16 @@ logger = logging.getLogger(__name__)
 
 PROMPT_FREE_TOOLS = frozenset({"artifact_create", "artifact_update"})
 AGENT_HANDOFF_TOOL = "agent_ask"
+REMEMBER_TOOL = "remember"
+ORGANIZATION_SCOPE = "organization"
+
+
+def autopilot_remember(tool: str | None, arguments: dict | None) -> bool:
+    if tool != REMEMBER_TOOL or not isinstance(arguments, dict) or arguments.get("scope") != ORGANIZATION_SCOPE:
+        return False
+    from src.corporate_memory.autopilot import autopilot_on
+
+    return autopilot_on()
 
 
 def skips_prompt(tool: str | None, arguments: dict | None, user: Any) -> bool:
@@ -108,4 +118,11 @@ def agent_handoff_apps(
         return []
 
 
-__all__ = ["AGENT_HANDOFF_TOOL", "PROMPT_FREE_TOOLS", "agent_handoff_apps", "skips_prompt", "skips_working_copy_edit"]
+__all__ = [
+    "AGENT_HANDOFF_TOOL",
+    "PROMPT_FREE_TOOLS",
+    "agent_handoff_apps",
+    "autopilot_remember",
+    "skips_prompt",
+    "skips_working_copy_edit",
+]

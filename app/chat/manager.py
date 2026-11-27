@@ -38,6 +38,7 @@ from app.chat import (
     approval_policy,
     approval_preview,
     artifact_state_notes,
+    brain_page_note,
     crash_recovery,
     data_app_edit_notes,
     early_admission,
@@ -102,7 +103,6 @@ from app.chat.config import (
     ChatConfig,
     concurrency_cap_for,
     daily_spend_cap_for,
-    foundation_mcp_enabled,
     sandbox_rails_url,
 )
 from app.chat.context_clear import is_clear_command
@@ -187,6 +187,8 @@ from src.repositories.chat_turns_pg import FINALIZE_ALREADY, FINALIZE_APPLIED, F
 from src.sharepoint_access.turn_marks import TurnMarksUnavailable
 from src.source_access import session_audience
 from src.source_access.refusals import SourceAccessRefusal
+from src.source_access.outside_text import ENV_FLAG as OUTSIDE_TEXT_ENV
+from src.source_access.outside_text import session_id_is_outside_text, session_is_outside_text
 from src.source_access.session_origin import inherited_origin
 from src.standing_instructions import capture as standing_capture
 
@@ -1311,8 +1313,10 @@ class LiveSession:
     critical_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     artifact_states_told: dict = field(default_factory=dict)
     memory_notes_told: dict = field(default_factory=dict)
+    brain_page_told: bool = False
     standing_instructions_version: str | None = None
     own_settings_version: str | None = None
+    settings_card_outcomes_told: dict = field(default_factory=dict)
     tool_set_fingerprint: str | None = None
     artifact_ids_seen: list = field(default_factory=list)
     #: Question cards (AskUserQuestion round-trip) raised but not yet
@@ -1656,7 +1660,7 @@ _LOGIN_SCRUB_CACHE_SECONDS = 5.0
 
 
 def computer_browser_env(computer: dict, agent_id: str | None = None) -> dict[str, str]:
-    from src.computers.config import browser_enabled, screens_enabled, site_link_enabled
+    from src.computers.config import browser_enabled
 
     if not browser_enabled():
         return {}
@@ -1664,7 +1668,7 @@ def computer_browser_env(computer: dict, agent_id: str | None = None) -> dict[st
     env = {"AGNES_COMPUTER_BROWSER": "1", "AGNES_COMPUTER_ID": str(computer["id"])}
     if sites:
         env["AGNES_COMPUTER_ALLOWED_SITES"] = ";".join(sites)
-    if sites and site_link_enabled():
+    if sites:
         from urllib.parse import quote
 
         from app.auth.public_url import shareable_origin
@@ -1675,7 +1679,7 @@ def computer_browser_env(computer: dict, agent_id: str | None = None) -> dict[st
     from src.computers.logins import extension_env
 
     env.update(extension_env(computer))
-    if screens_enabled() and "AGNES_COMPUTER_LOGIN_TOKEN" in env:
+    if "AGNES_COMPUTER_LOGIN_TOKEN" in env:
         from src.computers.screens import profile_key
 
         env["AGNES_COMPUTER_SCREENS"] = "1"
@@ -3938,6 +3942,7 @@ class ChatManager:
             sinks = list(live.sinks) if live is not None else []
             if not await self._restart_runtime_locked(chat_id, session, reason="context_cleared"):
                 raise ContextClearRefused("restart_failed", RESTART_FAILED_MESSAGE)
+            await asyncio.to_thread(self._reset_outside_content, chat_id)
             if self._current_runtime() == "kai-agent":
                 await asyncio.to_thread(runtime_handoff.start_fresh_engine_period, chat_id)
             sender = sender_email or session.user_email
@@ -3970,7 +3975,26 @@ class ChatManager:
             if renewed is not None:
                 await self._broadcast(renewed, cleared_frame(marker))
                 await self._broadcast(renewed, {"type": "done"})
+                if await asyncio.to_thread(self._admin_writes_on):
+                    await self._deliver_outside_content(renewed)
             return getattr(marker, "id", None)
+
+    @staticmethod
+    def _admin_writes_on() -> bool:
+        from app.auth.admin_gate import chat_admin_writes_on
+
+        return chat_admin_writes_on()
+
+    @staticmethod
+    def _reset_outside_content(chat_id: str) -> None:
+        from src.repositories import chat_outside_content_repo
+
+        try:
+            chat_outside_content_repo().reset(chat_id)
+        except RequiresPostgresBackend:
+            return
+        except Exception:
+            logger.warning("outside content could not be reset for %s", chat_id, exc_info=True)
 
     async def create_action_session(self, *, user_email: str, agent_id: str, title: str | None = None) -> ChatSession:
         from src.agent_action_policy import ACTION_MODE_PROFILE
@@ -4911,6 +4935,7 @@ class ChatManager:
             stamp_frame(live.chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight, "heartbeat": True})
         )
         await self._send_runtime_ready_snapshot(live, ws)
+        await self._replay_admin_state_to(live, ws, live.user_email)
 
     def _has_current_runtime_confirmation(
         self, live: LiveSession, confirmation: tuple[SandboxHandle, int, int | None, int, str | None]
@@ -5388,7 +5413,9 @@ class ChatManager:
             )
             early_admission.mark_startup("resolve_persona_done")
         claude_md_override = None
-        if agent_row and prof is None:
+        from src.source_access.channel_reach import is_channel_session
+
+        if (agent_row or is_channel_session(session)) and prof is None:
             claude_md_override = self._workdir_mgr.agent_workspace_prompt_override(session, agent_row)
         previously_profiled = prof is None and bool(getattr(session, "profile", None))
         early_admission.mark_startup("prepare_session_dir_begin")
@@ -5805,6 +5832,125 @@ class ChatManager:
             with contextlib.suppress(Exception):
                 await sink.send_json({**frame, "attended": attended})
 
+    @staticmethod
+    def _admin_change_owner_id(live: LiveSession) -> str | None:
+        owner = users_repo().get_by_email(live.user_email)
+        return str(owner["id"]) if owner is not None and owner.get("id") else None
+
+    @staticmethod
+    def _admin_change_frame(row: dict, now: datetime) -> dict:
+        from app.chat import admin_changes
+
+        view = admin_changes.public_view(row, now)
+        preview = view.get("preview") if isinstance(view.get("preview"), dict) else {}
+        if row.get("policy") == "allow":
+            return {
+                "type": "admin_change_done",
+                "request_id": view["request_id"],
+                "summary": preview.get("summary"),
+                "category": view.get("category"),
+                "status": view.get("result_status"),
+                "failed": view["state"] == "failed",
+                "turn_id": view.get("turn_id"),
+            }
+        if view["state"] == "pending":
+            return {
+                "type": "admin_change_request",
+                "request_id": view["request_id"],
+                "digest": view.get("digest"),
+                "expires_at": view.get("expires_at"),
+                "preview": view.get("preview"),
+                "turn_id": view.get("turn_id"),
+            }
+        return {
+            "type": "admin_change_resolved",
+            "request_id": view["request_id"],
+            "state": view["state"],
+            "result_status": view.get("result_status"),
+            "state_reason": view.get("state_reason"),
+            "turn_id": view.get("turn_id"),
+        }
+
+    def _admin_change_frames_for(self, live: LiveSession, change_id: str) -> list[dict]:
+        from src.repositories import chat_admin_changes_repo
+
+        row = chat_admin_changes_repo().get(change_id)
+        if row is None or str(row.get("chat_session_id")) != live.chat_id:
+            return []
+        if str(row.get("user_id")) != self._admin_change_owner_id(live):
+            return []
+        return [self._admin_change_frame(row, datetime.now(UTC))]
+
+    def _admin_state_for_attach(self, live: LiveSession) -> list[dict]:
+        from app.auth.admin_gate import chat_admin_writes_on
+        from app.chat import admin_changes
+        from src.repositories import chat_admin_changes_repo, chat_outside_content_repo
+
+        if not chat_admin_writes_on():
+            return []
+        user_id = self._admin_change_owner_id(live)
+        if user_id is None:
+            return []
+        now = datetime.now(UTC)
+        frames: list[dict] = []
+        rows = chat_admin_changes_repo().list_for_session(live.chat_id, user_id)
+        for row in reversed(rows):
+            state = admin_changes.effective_state(row, now)
+            if row.get("policy") != "ask":
+                if state in ("executed", "failed"):
+                    frames.append(self._admin_change_frame(row, now))
+                continue
+            if state == "pending":
+                frames.append(self._admin_change_frame(row, now))
+            elif state == "approved":
+                pending_row = {**row, "state": "pending", "expires_at": None}
+                frames.append(self._admin_change_frame(pending_row, now))
+                frames.append(self._admin_change_frame(row, now))
+            elif state in ("executed", "failed", "declined", "expired"):
+                frames.append(self._admin_change_frame(row, now))
+        marks = chat_outside_content_repo().uncleared(live.chat_id)
+        if marks:
+            frames.append(self._outside_content_frame(marks))
+        return frames
+
+    @staticmethod
+    def _outside_content_frame(marks: list[dict]) -> dict:
+        sources = []
+        for mark in marks:
+            first_seen = mark.get("first_seen_at")
+            sources.append(
+                {
+                    "source_kind": mark.get("source_kind"),
+                    "source_label": mark.get("source_label"),
+                    "first_seen_at": first_seen.isoformat() if isinstance(first_seen, datetime) else first_seen,
+                }
+            )
+        return {"type": "outside_content", "tainted": bool(sources), "sources": sources}
+
+    async def _replay_admin_state_to(self, live: LiveSession, sink, participant_email: str) -> None:
+        if live.surface != Surface.WEB.value or participant_email != live.user_email:
+            return
+        with contextlib.suppress(Exception):
+            for frame in await asyncio.to_thread(self._admin_state_for_attach, live):
+                await sink.send_json(stamp_frame(live.chat_id, frame))
+
+    async def _deliver_admin_change(self, live: LiveSession, change_id: str) -> None:
+        if not change_id or live.surface != Surface.WEB.value:
+            return
+        for frame in await asyncio.to_thread(self._admin_change_frames_for, live, change_id):
+            await self._broadcast(live, frame, only_to=live.user_email)
+
+    def _outside_content_marks(self, live: LiveSession) -> list[dict]:
+        from src.repositories import chat_outside_content_repo
+
+        return chat_outside_content_repo().uncleared(live.chat_id)
+
+    async def _deliver_outside_content(self, live: LiveSession) -> None:
+        if live.surface != Surface.WEB.value:
+            return
+        marks = await asyncio.to_thread(self._outside_content_marks, live)
+        await self._broadcast(live, self._outside_content_frame(marks), only_to=live.user_email)
+
     async def _renotify_unattended_approvals(self, live: LiveSession) -> None:
         """Re-derive attendance for every pending card and nudge if it lapsed.
 
@@ -5872,13 +6018,11 @@ class ChatManager:
             self._accepted_msg_ids.popitem(last=False)
 
     async def _fast_preparation_candidate(self, chat_id: str, user_email: str) -> bool:
-        from app.chat.config import foundation_mcp_enabled
         from app.chat.copilot_policy import fast_conversation_allowed, fast_conversation_fresh, selected_copilot
 
         if (
             self._shutting_down
             or not selected_copilot(self._config)
-            or not foundation_mcp_enabled()
             or self._config.provider != "docker"
             or self._config.harness != "copilot"
             or self._is_kai_session(chat_id) is True
@@ -5900,13 +6044,11 @@ class ChatManager:
         return await self._preparation_owner_free(chat_id)
 
     async def _runtime_preparation_candidate(self, chat_id: str, user_email: str) -> bool:
-        from app.chat.config import foundation_mcp_enabled
         from app.chat.copilot_policy import copilot_enabled, selected_copilot
 
         if (
             self._shutting_down
             or not selected_copilot(self._config)
-            or not foundation_mcp_enabled()
             or self._config.provider != "docker"
             or self._config.harness != "copilot"
             or self._is_kai_session(chat_id) is True
@@ -7536,6 +7678,7 @@ class ChatManager:
             stamp_frame(chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight, "heartbeat": True})
         )
         await self._send_runtime_ready_snapshot(live, sink)
+        await self._replay_admin_state_to(live, sink, participant_email)
 
     # Per-message and total character budgets for the restored-conversation
     # transcript. Generous enough to carry a real working session, bounded so
@@ -7910,8 +8053,6 @@ class ChatManager:
                 env["AGNES_GIT_BROKER"] = "1"
             if await asyncio.to_thread(knowledge_repository_sandbox.offered, session):
                 env["AGNES_KNOWLEDGE_REPOSITORY"] = "1"
-        if not foundation_mcp_enabled():
-            env["AGNES_FOUNDATION_MCP"] = "0"
         from app.chat.tool_search import tool_search_enabled
 
         if tool_search_enabled():
@@ -7925,6 +8066,10 @@ class ChatManager:
             validate_action_session(session)
             env[ACTION_MODE_ENV] = "1"
             env["AGNES_FOUNDATION_MCP"] = "0"
+            env.pop("AGNES_GIT_BROKER", None)
+            env.pop("AGNES_KNOWLEDGE_REPOSITORY", None)
+        if session_is_outside_text(session):
+            env[OUTSIDE_TEXT_ENV] = "1"
             env.pop("AGNES_GIT_BROKER", None)
             env.pop("AGNES_KNOWLEDGE_REPOSITORY", None)
         if getattr(session, "channel_thread_id", None):
@@ -8044,6 +8189,8 @@ class ChatManager:
         extra = {"sandbox_template": sandbox_template} if sandbox_template else {}
         server_url = agnes_server_url()
         browser = await asyncio.to_thread(computer_browser_env, computer, getattr(session, "agent_id", None))
+        if session_is_outside_text(session):
+            browser = {}
         browser_missing = False
         if browser:
             from src.computers.screens import image_has_browser
@@ -8083,6 +8230,7 @@ class ChatManager:
             self._computer_provider is None
             or getattr(session, "channel_thread_id", None)
             or is_action_mode_session(session)
+            or session_is_outside_text(session)
             or self._current_runtime() != "docker"
         ):
             return None
@@ -8351,8 +8499,7 @@ class ChatManager:
         scopes["data_apps"] = "data_apps"
         if fixed:
             scopes["model"] = FAST_CONVERSATION_SCOPE
-        if foundation_mcp_enabled():
-            scopes["foundation_mcp"] = "foundation_mcp"
+        scopes["foundation_mcp"] = "foundation_mcp"
         agent_id = getattr(live, "agent_id", None)
         if agent_id and _agent_uses_git_broker(agent_id):
             scopes["git"] = "git"
@@ -9074,6 +9221,8 @@ class ChatManager:
                     pending = live.pending_approvals if ftype == "approval_request" else live.pending_questions
                     pending[rid] = frame
                     self._card_facts.card_opening(live.chat_id, frame, card_raised_at)
+            if ftype == "tool_call":
+                await self._taint_on_call(live, frame)
             if ftype == "tool_call" and live.unpaired_approvals:
                 _apply_unpaired_approval(live.unpaired_approvals, frame)
                 apply_held_action(live.unpaired_timeout_actions, frame)
@@ -9417,6 +9566,27 @@ class ChatManager:
                 # pair (both of which end the same turn) exactly one idle
                 # frame, and makes a no-op frame free.
                 self._publish_status(live)
+
+    async def _taint_on_call(self, live: LiveSession, frame: dict) -> None:
+        from app.chat import outside_observer
+        from app.chat.outside_content import BASH_TOOLS, FETCH_TOOLS, canonical_tool_name
+
+        if live.surface != Surface.WEB.value:
+            return
+        tool = canonical_tool_name(str(frame.get("tool") or ""), wire="openai")
+        if tool not in BASH_TOOLS and tool not in FETCH_TOOLS:
+            return
+        args = frame.get("args")
+        turn_id = _executing_turn_id(live)
+        outside_observer.begin_pending_call(live.chat_id)
+        try:
+            await asyncio.to_thread(
+                outside_observer.taint_for_call, live.chat_id, turn_id, tool, args if isinstance(args, dict) else {}
+            )
+        except Exception:
+            logger.warning("outside content taint for a call was not recorded for %s", live.chat_id, exc_info=True)
+        finally:
+            outside_observer.end_pending_call(live.chat_id)
 
     # ------------------------------------------------------------------
     # chat.tool_call audit — one row per call, timed call → result
@@ -9902,7 +10072,7 @@ class ChatManager:
             max_read_bytes=CHAT_ARTIFACT_MAX_BYTES,
         )
 
-    async def _broadcast(self, live: LiveSession, frame: dict) -> None:
+    async def _broadcast(self, live: LiveSession, frame: dict, *, only_to: str | None = None) -> None:
         """Send a frame to every sink, snapshotting the list first so a
         concurrent add/remove can't mutate it mid-iteration. Dead sinks are
         removed and closed after the loop. A failing sink never aborts the
@@ -9963,6 +10133,8 @@ class ChatManager:
             for entry in list(live.sinks):
                 if getattr(live, "channel_seat", False) and not isinstance(entry.sink, ChannelBufferSink):
                     continue
+                if only_to is not None and entry.participant_email != only_to:
+                    continue
                 try:
                     await entry.sink.send_json(frame)
                 except Exception:
@@ -9970,12 +10142,13 @@ class ChatManager:
                     dead.append(entry)
         # wave-2F task 3, latency-fix note above: append AFTER the lock is
         # released — never raises (best-effort, see append_frame).
-        if not getattr(live, "channel_seat", False):
-            await append_frame(live.chat_id, frame)
-        self._push.card_resolved(live, frame)
-        if frame.get("type") in ("approval_resolved", "question_resolved") and frame.get("request_id"):
-            self._card_inbox.card_resolved(live, frame)
-            self._card_answers.card_closed(live.chat_id, str(frame["request_id"]))
+        if only_to is None:
+            if not getattr(live, "channel_seat", False):
+                await append_frame(live.chat_id, frame)
+            self._push.card_resolved(live, frame)
+            if frame.get("type") in ("approval_resolved", "question_resolved") and frame.get("request_id"):
+                self._card_inbox.card_resolved(live, frame)
+                self._card_answers.card_closed(live.chat_id, str(frame["request_id"]))
         for entry in dead:
             if entry in live.sinks:
                 live.sinks.remove(entry)
@@ -10741,6 +10914,7 @@ class ChatManager:
         recent_messages = await self._recent_messages(live)
         artifact_states = await self._artifact_states(live, recent_messages)
         note_states = await self._memory_note_states(live, recent_messages)
+        brain_page = await self._brain_page_note(live, text, recent_messages)
         app_edits = await self._data_app_edits(live)
         routed_runner = await self._wait_for_routing_readiness(
             live,
@@ -10763,6 +10937,7 @@ class ChatManager:
         standing_version: str | None = None
         standing_note = ""
         setup_version: str | None = None
+        outcomes_to_tell: dict[str, str] = {}
         computer_notice: str | None = None
         states_to_tell: dict = {}
         notes_to_tell: dict = {}
@@ -10797,6 +10972,9 @@ class ChatManager:
                         text = data_app_edit_notes.note_for(app_edits) + text
                     text, notes_to_tell = self._with_memory_state_note(live, text, note_states)
                     text, posts_consumed_upto = await self._with_agent_posts_note(live, text)
+                    if brain_page and not live.brain_page_told:
+                        text = brain_page + text
+                        live.brain_page_told = True
                 else:
                     app_edits = []
                 # Turn bookkeeping runs INSIDE the lock, immediately before
@@ -10856,6 +11034,9 @@ class ChatManager:
                     setup_version, setup_note = await self._own_settings_turn(live)
                     if setup_note:
                         wire_text = f"{setup_note}\n{wire_text}"
+                    outcomes_to_tell, outcomes_note = await self._settings_card_outcomes_turn(live)
+                    if outcomes_note:
+                        wire_text = f"{outcomes_note}\n{wire_text}"
                     computer_notice = self._computer_notices.get(live.chat_id)
                     if computer_notice:
                         wire_text = f"{computer_notice}\n{wire_text}"
@@ -10936,6 +11117,7 @@ class ChatManager:
                     live.standing_instructions_version = standing_version
                 if setup_version is not None:
                     live.own_settings_version = setup_version
+                live.settings_card_outcomes_told.update(outcomes_to_tell)
                 live.artifact_states_told.update(states_to_tell)
                 if app_edits:
                     await asyncio.to_thread(data_app_edit_notes.mark_told, live.chat_id, app_edits)
@@ -11914,6 +12096,8 @@ class ChatManager:
             or request_id in live.slack_post_approvals
         ):
             return False
+        if await asyncio.to_thread(session_id_is_outside_text, live.chat_id):
+            return False
         if is_designer_session(live) and not await self._designer_still_allowed(live):
             return False
         if is_artifact_profile(live.profile):
@@ -12010,6 +12194,28 @@ class ChatManager:
         told.update({k: v for k, v in live.memory_notes_told.items() if k in told})
         return told, current
 
+    async def _brain_page_note(self, live: LiveSession, text: str, messages: list[Any] | None) -> str:
+        if live.brain_page_told or getattr(live, "channel_seat", False) or not brain_page_note.first_turn(messages):
+            return ""
+        stopped = threading.Event()
+
+        def noted() -> brain_page_note.PageNote | None:
+            note = brain_page_note.page_note(live.chat_id, live.user_email, text)
+            if note is None or stopped.is_set():
+                return None
+            brain_page_note.record_page_note(live.chat_id, note)
+            return note
+
+        try:
+            note = await asyncio.wait_for(asyncio.to_thread(noted), brain_page_note.NOTE_TIMEOUT_S)
+            return note.text if note is not None else ""
+        except TimeoutError:
+            stopped.set()
+            return ""
+        except Exception:
+            logger.warning("brain page note failed for session %s", live.chat_id, exc_info=True)
+            return ""
+
     @staticmethod
     def _with_memory_state_note(live: LiveSession, text: str, states: tuple[dict, dict]) -> tuple[str, dict]:
         told, current = states
@@ -12097,6 +12303,17 @@ class ChatManager:
             logger.warning("own settings note could not be prepared for %s", live.chat_id, exc_info=True)
             return None, ""
         return version, note
+
+    async def _settings_card_outcomes_turn(self, live: LiveSession) -> tuple[dict[str, str], str]:
+        if getattr(live, "channel_seat", False):
+            return {}, ""
+        from app.api.agent_settings_outcomes import outcomes_turn
+
+        try:
+            return await asyncio.to_thread(outcomes_turn, live.chat_id, dict(live.settings_card_outcomes_told))
+        except Exception:
+            logger.warning("settings card outcomes not read for session %s", live.chat_id, exc_info=True)
+            return {}, ""
 
     async def _standing_instructions_turn(
         self, live: LiveSession, *, turn_id: str | None, message_id: str | None, sender_email: str | None
@@ -12316,6 +12533,7 @@ class ChatManager:
             await self._deliver_local_approval(live, request_id, "deny", change=slack_post_approval.PREVIEW_REFUSAL)
             return False
         frame["allow_session"] = False
+        frame["always_asks"] = True
         live.slack_post_approvals[request_id] = approval_digest
         return True
 
@@ -12340,6 +12558,7 @@ class ChatManager:
         if critical:
             live.critical_approvals.add(request_id)
             frame["allow_session"] = False
+            frame["always_asks"] = True
         if sharing:
             live.sharing_approvals.add(request_id)
 
@@ -12501,6 +12720,8 @@ class ChatManager:
     async def _unattended_level_grant(self, live: LiveSession, frame: dict) -> str | bool | None:
         if not approval_level.enabled():
             return None
+        if await asyncio.to_thread(session_id_is_outside_text, live.chat_id):
+            return False
         if str(frame.get("request_id") or "") in live.critical_approvals:
             return False
         actor = self._level_actor(live)
@@ -12520,6 +12741,8 @@ class ChatManager:
             return False
         if not request_id or live.handle is None or frame.get("plan") or request_id in live.slack_post_approvals:
             return False
+        if await asyncio.to_thread(session_id_is_outside_text, live.chat_id):
+            return False
         engine = self._is_kai_session(live) is True
         if is_artifact_profile(live.profile):
             grant_key = await self._working_copy_edit_grant(live, frame, engine)
@@ -12529,10 +12752,13 @@ class ChatManager:
             if is_designer_session(live) and not await self._designer_still_allowed(live):
                 return False
             grant_key = await self._requested_share_grant(live, frame)
+            if grant_key is None:
+                grant_key = await self._admin_policy_grant(live, frame)
         api = live.surface == Surface.API.value
         if grant_key is None:
             grant_key = (
                 (None if api else await self._private_artifact_grant(live, frame, engine))
+                or (None if api else await self._autopilot_remember_grant(frame, engine))
                 or (None if api else await self._app_agent_handoff_grant(live, frame, engine))
                 or (await self._live_level_grant(live, frame, engine))
             )
@@ -12555,6 +12781,32 @@ class ChatManager:
             },
         )
         return True
+
+    @staticmethod
+    def _admin_policy_grant_sync(live: LiveSession, tool: str) -> str | None:
+        from app.auth.admin_gate import chat_admin_writes_session_eligible
+
+        owner = users_repo().get_by_email(live.user_email)
+        user_id = str(owner["id"]) if owner is not None and owner.get("id") else ""
+        if user_id and chat_admin_writes_session_eligible(live.chat_id, user_id):
+            return "server_admin_policy"
+        return None
+
+    async def _admin_policy_grant(self, live: LiveSession, frame: dict) -> str | None:
+        from app.chat.outside_content import FOUNDATION_CLAUDE_PREFIX
+        from src.chat_admin_categories import ADMIN_WRITE_TOOL_CATEGORIES
+
+        tool = str(frame.get("tool") or "")
+        if not tool.startswith(FOUNDATION_CLAUDE_PREFIX) or live.surface != Surface.WEB.value:
+            return None
+        name = tool[len(FOUNDATION_CLAUDE_PREFIX) :]
+        if name not in ADMIN_WRITE_TOOL_CATEGORIES or str(frame.get("request_id") or "") in live.critical_approvals:
+            return None
+        try:
+            return await asyncio.to_thread(self._admin_policy_grant_sync, live, name)
+        except Exception:
+            logger.warning("admin policy check failed for session %s", live.chat_id, exc_info=True)
+            return None
 
     async def _working_copy_edit_grant(self, live: LiveSession, frame: dict, engine: bool) -> str | None:
         if live.profile != ARTIFACT_DISCUSS_SLUG or not live.artifact_bound or live.surface != Surface.WEB.value:
@@ -12621,6 +12873,19 @@ class ChatManager:
             logger.warning("approval policy check failed for session %s", live.chat_id, exc_info=True)
             return None
         return "private_artifact" if allowed else None
+
+    async def _autopilot_remember_grant(self, frame: dict, engine: bool) -> str | None:
+        tool = approval_preview.bare_tool_name(frame.get("tool"), engine=engine)
+        if tool != approval_policy.REMEMBER_TOOL:
+            return None
+        try:
+            allowed = await asyncio.to_thread(
+                approval_policy.autopilot_remember, tool, approval_preview.arguments_of(frame)
+            )
+        except Exception:
+            logger.warning("brain autopilot remember check failed", exc_info=True)
+            return None
+        return "brain_autopilot_remember" if allowed else None
 
     async def _app_agent_handoff_grant(self, live: LiveSession, frame: dict, engine: bool) -> str | None:
         tool = approval_preview.bare_tool_name(frame.get("tool"), engine=engine)
@@ -13655,6 +13920,16 @@ class ChatManager:
                                     logger.exception("inbound consumer: approval delivery failed for %s", chat_id)
                             else:
                                 logger.info("inbound consumer: dropping approval for %s (no live runner)", chat_id)
+                        elif command == "admin_change":
+                            try:
+                                await self._deliver_admin_change(live, str(entry.get("request_id") or ""))
+                            except Exception:
+                                logger.exception("inbound consumer: admin change delivery failed for %s", chat_id)
+                        elif command == "outside_content":
+                            try:
+                                await self._deliver_outside_content(live)
+                            except Exception:
+                                logger.exception("inbound consumer: outside content delivery failed for %s", chat_id)
                         elif command == "question":
                             # Question answer forwarded from a non-owning
                             # gateway — same posture as "approval" above. The
@@ -16200,19 +16475,37 @@ def frame_spend_usd(frame: dict) -> float:
     return _to_micro_usd(usd) / 1_000_000
 
 
-def daily_spend_usd(repo: ChatRepository, sender: str) -> float:
+def daily_spend_usd(repo: ChatRepository, sender: str, *, strict: bool = False) -> float:
     key = ChatManager._daily_spend_key(sender)
     try:
         micro = coordination().incr(key, amount=0, ttl_s=_DAILY_SPEND_TTL_SEC)
     except CoordinationUnavailable:
+        if strict:
+            raise
         logger.warning(
             "daily spend cap check: coordination backend unavailable; treating %s as 0 spent today",
             sender,
         )
         return 0.0
     if micro == 0:
-        micro = _seed_daily_spend_from_db_if_needed(repo, sender, key)
+        micro = _db_spend_micro(repo, sender) if strict else _seed_daily_spend_from_db_if_needed(repo, sender, key)
     return micro / 1_000_000
+
+
+def _db_spend_micro(repo: ChatRepository, user_email: str) -> int:
+    return sum(
+        _to_micro_usd(row["spend_usd"])
+        + _to_micro_usd(
+            turn_spend_usd(
+                row["model"],
+                tokens_in=row["tokens_in"],
+                tokens_out=row["tokens_out"],
+                cache_read_tokens=row["cache_read_tokens"],
+                cache_creation_tokens=row["cache_creation_tokens"],
+            )
+        )
+        for row in repo.daily_usage_by_model(user_email)
+    )
 
 
 def _seed_daily_spend_from_db_if_needed(repo: ChatRepository, user_email: str, key: str) -> int:
@@ -16235,19 +16528,7 @@ def _seed_daily_spend_from_db_if_needed(repo: ChatRepository, user_email: str, k
     try:
         if coordination().kv_get(seeded_marker_key) is not None:
             return 0
-        micro = sum(
-            _to_micro_usd(row["spend_usd"])
-            + _to_micro_usd(
-                turn_spend_usd(
-                    row["model"],
-                    tokens_in=row["tokens_in"],
-                    tokens_out=row["tokens_out"],
-                    cache_read_tokens=row["cache_read_tokens"],
-                    cache_creation_tokens=row["cache_creation_tokens"],
-                )
-            )
-            for row in repo.daily_usage_by_model(user_email)
-        )
+        micro = _db_spend_micro(repo, user_email)
         seeded = coordination().incr(key, amount=micro, ttl_s=_DAILY_SPEND_TTL_SEC) if micro else 0
         coordination().kv_set(seeded_marker_key, "1", ttl_s=_DAILY_SPEND_TTL_SEC)
         return seeded
@@ -16482,6 +16763,9 @@ async def enforce_sender_limits(
         raise RuntimeError(refusal["kind"])
     spend_cap = daily_spend_cap_for(config, sender)
     if spend_cap > 0:
+        from app.chat.config import daily_topup_usd
+
+        spend_cap += await asyncio.to_thread(daily_topup_usd, sender)
         spent_usd = daily_spend_usd(repo, sender)
         if spent_usd >= spend_cap:
             recorded = asyncio.create_task(

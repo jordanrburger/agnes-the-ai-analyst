@@ -34,6 +34,8 @@ export function TellSomeone({
   about,
   to = '',
   brand = 'Agnes',
+  message,
+  whoHint = 'Slack name or #channel',
   onCancel,
 }: {
   name: string
@@ -41,11 +43,13 @@ export function TellSomeone({
   about: string
   to?: string
   brand?: string
+  message?: string
+  whoHint?: string
   onCancel: () => void
 }) {
   const id = useId()
   const [who, setWho] = useState(to)
-  const [draft, setDraft] = useState(() => draftMessage(name, headline, to))
+  const [draft, setDraft] = useState(() => message ?? draftMessage(name, headline, to))
   const [edited, setEdited] = useState(false)
   const [missing, setMissing] = useState<string | null>(null)
   const whoField = useRef<HTMLInputElement>(null)
@@ -73,13 +77,13 @@ export function TellSomeone({
           ref={whoField}
           id={`${id}-who`}
           value={who}
-          placeholder="Slack name or #channel"
+          placeholder={whoHint}
           aria-invalid={missing?.startsWith('Say') || undefined}
           aria-describedby={missing ? `${id}-missing` : undefined}
           onChange={(event) => {
             setWho(event.target.value)
             setMissing(null)
-            if (!edited) setDraft(draftMessage(name, headline, event.target.value))
+            if (!edited && !message) setDraft(draftMessage(name, headline, event.target.value))
           }}
           autoFocus={!to}
         />
@@ -116,4 +120,8 @@ export function TellSomeone({
       </span>
     </form>
   )
+}
+
+export function adminMessage(agent: string, problem: string): string {
+  return `Hi, my agent ${agent} is stuck: ${sentence(problem)}. Only an admin can fix this. Could you take a look, or tell me what to use instead?`
 }

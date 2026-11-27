@@ -380,41 +380,6 @@ def test_a_foundation_ticket_reaches_the_foundation_transport_as_the_chat_user(s
     assert claims["typ"] == "session"
 
 
-@pytest.fixture
-def foundation_switch_off(monkeypatch):
-    from app import instance_config
-
-    real_get_value = instance_config.get_value
-
-    def get_value(*keys, default=None):
-        if keys == ("chat", "foundation_mcp_enabled"):
-            return False
-        return real_get_value(*keys, default=default)
-
-    monkeypatch.setattr(instance_config, "get_value", get_value)
-
-
-def test_the_foundation_route_refuses_cleanly_when_the_switch_is_off(seeded_app, forwarded, foundation_switch_off):
-    session_id = _native_session()
-    resp = seeded_app["client"].post(FOUNDATION_PATH, headers=_ticket(session_id, "foundation_mcp"), content=b"{}")
-    assert resp.status_code == 404
-    assert resp.json()["detail"] == "foundation_mcp_disabled"
-    assert [c for c in forwarded if "method" in c] == []
-
-
-def test_the_switch_does_not_soften_the_scope_check(seeded_app, foundation_switch_off):
-    session_id = _native_session()
-    resp = seeded_app["client"].post(FOUNDATION_PATH, headers=_ticket(session_id, "main"), content=b"{}")
-    assert resp.status_code == 401
-    assert resp.json()["detail"] == "ticket_scope_mismatch"
-
-
-def test_the_manager_mints_no_foundation_ticket_when_the_switch_is_off(e2e_env, foundation_switch_off):
-    frame = _foundation_ticket_push()
-    assert "foundation_mcp" not in frame
-    assert set(frame) >= {"main", "mcp", "data_apps"}
-
-
 def test_the_brokered_token_is_registered_for_the_foundation_transport_and_labelled_native(seeded_app):
     from app.api import sandbox_foundation as foundation
     from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID, AgnesMCPOAuthProvider
@@ -440,7 +405,7 @@ def test_the_brokered_token_resolves_to_the_chat_user_on_the_stack_surface_with_
     assert user["admin_gate_closed"] is True
 
 
-def test_an_admin_chat_user_reaches_no_require_admin_route_through_the_brokered_token(seeded_app):
+def test_an_admin_chat_user_reaches_no_require_admin_route_through_the_brokered_token(seeded_app, chat_admin_reads_off):
     from app.api import sandbox_foundation as foundation
 
     client = seeded_app["client"]
@@ -558,7 +523,7 @@ def test_the_live_foundation_surface_is_served_to_a_native_ticket(live_foundatio
         assert "analyst@test.com" in payload, "the tool must run as the chat's own user"
 
 
-def test_the_live_foundation_surface_refuses_admin_tools_to_an_admin_chat_user(live_foundation_stack):
+def test_the_live_foundation_surface_refuses_admin_tools_to_an_admin_chat_user(live_foundation_stack, chat_admin_reads_off):
     from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
 
     with live_foundation_stack["client"] as client:
@@ -592,7 +557,7 @@ def test_an_admin_gate_that_cannot_be_resolved_reads_as_closed():
     assert _admin_gate_is_closed(_boom) is True
 
 
-def test_the_brokered_token_reads_as_no_admin_anywhere_not_only_on_require_admin_routes(seeded_app):
+def test_the_brokered_token_reads_as_no_admin_anywhere_not_only_on_require_admin_routes(seeded_app, chat_admin_reads_off):
     from app.api import sandbox_foundation as foundation
 
     client = seeded_app["client"]
@@ -625,13 +590,13 @@ def test_the_admin_closure_is_subject_scoped_and_ends_with_the_request(seeded_ap
 
 
 def test_a_token_without_the_claim_leaves_the_admin_gate_open(seeded_app):
-    from app.middleware.admin_gate_closed import _closed_subject
+    from app.middleware.admin_gate_closed import closed_subject_of
 
-    assert _closed_subject(seeded_app["admin_token"]) is None
-    assert _closed_subject("not-a-jwt") is None
+    assert closed_subject_of(seeded_app["admin_token"]) is None
+    assert closed_subject_of("not-a-jwt") is None
 
 
-def test_the_bearer_scheme_is_read_the_same_way_by_the_gate_and_by_authentication(seeded_app):
+def test_the_bearer_scheme_is_read_the_same_way_by_the_gate_and_by_authentication(seeded_app, chat_admin_reads_off):
     from app.api import sandbox_foundation as foundation
 
     client = seeded_app["client"]
@@ -692,6 +657,14 @@ def chat_admin_reads_on(monkeypatch):
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "chat_admin_reads" else real(name))
 
 
+@pytest.fixture
+def chat_admin_reads_off(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chat_admin_reads" else real(name))
+
+
 def _chat_bearer(email: str, agent_id: str | None = None) -> dict:
     from app.api import sandbox_foundation as foundation
 
@@ -699,7 +672,7 @@ def _chat_bearer(email: str, agent_id: str | None = None) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_switch_off_an_admin_chat_says_the_person_is_admin_and_the_chat_acts_without_admin_rights(seeded_app):
+def test_switch_off_an_admin_chat_says_the_person_is_admin_and_the_chat_acts_without_admin_rights(seeded_app, chat_admin_reads_off):
     client = seeded_app["client"]
     auth = _chat_bearer("admin@test.com")
     me = client.get("/api/me", headers=auth).json()

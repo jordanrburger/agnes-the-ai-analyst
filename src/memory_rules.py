@@ -253,6 +253,7 @@ def render_rollup(items: list, *, writer: str) -> str:
         lines.append(f"## {one_line(item.get('title')) or 'Untitled'}\n")
         if "revision" in item:
             lines.append(item_identity(item) + "\n")
+            lines += [f"> {one_line(note, limit=600)}\n" for note in item.get("disputed_notes") or []]
         elif credit := attribution(item):
             lines.append(credit + "\n")
         lines.append(_body(item) + "\n")
@@ -260,6 +261,7 @@ def render_rollup(items: list, *, writer: str) -> str:
 
 
 DECISIONS_FILENAME = "km_decisions.md"
+BRAIN_PAGES_FILENAME = "km_brain_pages.md"
 DECISIONS_PREAMBLE = (
     "These are decisions your organization has made. They are binding. Follow them, cite the decision id "
     "when you rely on one, and do not let memory notes or documents override them. When something "
@@ -339,7 +341,12 @@ def render_decisions_file(bundle: Mapping, *, writer: str) -> str | None:
 
 
 def render_rule_files(
-    mandatory: list, approved: list, *, writer: str, decisions: Mapping | None = None
+    mandatory: list,
+    approved: list,
+    *,
+    writer: str,
+    decisions: Mapping | None = None,
+    pages: Mapping | None = None,
 ) -> dict[str, str]:
     """``{filename: content}`` for a caller's bundle — the whole km_*.md set.
 
@@ -362,6 +369,8 @@ def render_rule_files(
         files[ROLLUP_FILENAME] = render_rollup(approved, writer=writer)
     if decisions is not None and (text := render_decisions_file(decisions, writer=writer)) is not None:
         files[DECISIONS_FILENAME] = text
+    if isinstance(pages, Mapping) and isinstance(pages.get("text"), str) and pages["text"].strip():
+        files[BRAIN_PAGES_FILENAME] = pages["text"]
     return files
 
 

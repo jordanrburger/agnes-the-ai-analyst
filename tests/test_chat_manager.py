@@ -790,33 +790,6 @@ def test_spawn_runner_env_forwards_configured_brand(manager: ChatManager, tmp_pa
     assert env["AGNES_INSTANCE_BRAND_SHORT"] == "Acme IQ"
 
 
-@pytest.mark.parametrize("switch_on", [True, False])
-def test_spawn_runner_env_withholds_the_foundation_server_only_when_the_switch_is_off(
-    manager: ChatManager, tmp_path, monkeypatch, switch_on
-):
-    monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
-    monkeypatch.setattr("app.chat.manager.foundation_mcp_enabled", lambda: switch_on)
-
-    captured = {}
-
-    async def fake_spawn(**kw):
-        captured.update(kw)
-        return FakeHandle()
-
-    manager._provider.spawn = fake_spawn
-
-    async def _run():
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        sess = manager._repo.get_session(s.id)
-        await manager._spawn_runner(sess, tmp_path)
-
-    asyncio.run(_run())
-
-    assert ("AGNES_FOUNDATION_MCP" in captured["env"]) is (not switch_on)
-    if not switch_on:
-        assert captured["env"]["AGNES_FOUNDATION_MCP"] == "0"
-
-
 def test_provider_resume_env_forwards_configured_brand(manager: ChatManager, monkeypatch):
     """Same forwarding for the resume env dict — a rebuilt handle must not
     lose the configured brand either."""
@@ -5050,7 +5023,6 @@ class TestRestoreContext:
             assert "earlier answer" in str(writes[SANDBOX_CONTEXT_RESTORE])
 
         asyncio.run(_run())
-
 
     def test_crash_respawn_redelivers_trailing_unanswered_question(self, manager: ChatManager, monkeypatch):
         """A crash mid-turn leaves a persisted user turn with no assistant
@@ -9584,6 +9556,195 @@ def test_vertex_background_env_defaults_to_the_latest_haiku(monkeypatch, provide
 
     monkeypatch.setattr(ic, "_instance_config", {"chat": chat_config})
     assert vertex_background_env(provider) == expected
+
+
+class _FakeChanges:
+    def __init__(self, rows):
+        self.rows = {r["id"]: r for r in rows}
+
+    def get(self, change_id):
+        return self.rows.get(change_id)
+
+    def list_for_session(self, chat_session_id, user_id, *, limit=50):
+        return [r for r in self.rows.values() if r["chat_session_id"] == chat_session_id and r["user_id"] == user_id]
+
+
+class _FakeOutside:
+    def __init__(self, marks=()):
+        self.marks = list(marks)
+        self.reset_calls: list[str] = []
+
+    def uncleared(self, session_id):
+        return list(self.marks)
+
+    def reset(self, session_id):
+        self.reset_calls.append(session_id)
+
+
+def _change_row(change_id, chat_id, *, policy, state, **extra):
+    now = datetime.now(UTC)
+    return {
+        "id": change_id,
+        "chat_session_id": chat_id,
+        "user_id": "uid-1",
+        "policy": policy,
+        "state": state,
+        "category": "tables",
+        "expires_at": now.replace(year=now.year + 1) if state == "pending" else None,
+        "decided_at": now if state == "approved" else None,
+        "executed_at": None,
+        "request_digest": "d" * 8,
+        "preview": {"summary": "Registered table sales"},
+        "result_status": 201 if state == "executed" else None,
+        "turn_id": None,
+        "created_at": now,
+        **extra,
+    }
+
+
+def _admin_env(monkeypatch, rows=(), marks=()):
+    import src.repositories as repos
+
+    changes, outside = _FakeChanges(rows), _FakeOutside(marks)
+    monkeypatch.setattr(repos, "chat_admin_changes_repo", lambda: changes)
+    monkeypatch.setattr(repos, "chat_outside_content_repo", lambda: outside)
+    monkeypatch.setattr(
+        "app.chat.manager.users_repo",
+        lambda: SimpleNamespace(get_by_email=lambda e: {"id": "uid-1"}),
+    )
+    monkeypatch.setattr("app.auth.admin_gate.chat_admin_writes_on", lambda: True)
+    return changes, outside
+
+
+def test_an_allow_shows_a_done_row_and_a_pending_ask_is_replayed_on_attach(manager, monkeypatch):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        rows = [
+            _change_row("c1", s.id, policy="allow", state="executed"),
+            _change_row("c2", s.id, policy="ask", state="pending"),
+            _change_row("c3", s.id, policy="ask", state="declined"),
+        ]
+        _admin_env(monkeypatch, rows)
+        ws, other = FakeWS(), FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws, extra_sinks=(other,))
+        live.sinks[1] = SinkEntry(participant_email="guest@x", sink=other)
+        await manager._deliver_admin_change(live, "c1")
+        assert [f["type"] for f in ws.sent if f["type"].startswith("admin_change")] == ["admin_change_done"]
+        assert not other.sent
+        late = FakeWS()
+        await manager._replay_admin_state_to(live, late, "u@x")
+        assert [f["request_id"] for f in late.sent if f["type"] == "admin_change_request"] == ["c2"]
+        guest = FakeWS()
+        await manager._replay_admin_state_to(live, guest, "guest@x")
+        assert not guest.sent
+
+    asyncio.run(_run())
+
+
+def test_a_listed_admin_tool_skips_the_in_sandbox_card_in_an_eligible_chat(manager, monkeypatch):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _admin_env(monkeypatch)
+        monkeypatch.setattr(
+            "app.auth.admin_gate.chat_admin_writes_session_eligible",
+            lambda sid, uid: True,
+        )
+        audits = []
+        monkeypatch.setattr("app.chat.manager.write_audit", lambda **kw: audits.append(kw))
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        _open_card(live, "approval", "r1")
+        frame = {
+            "type": "approval_request",
+            "request_id": "r1",
+            "tool": "mcp__agnes-foundation__admin_register_table",
+        }
+        assert await manager._allow_without_prompt(live, frame) is True
+        assert audits[-1]["details"]["grant_key"] == "server_admin_policy"
+        other = {
+            "type": "approval_request",
+            "request_id": "r2",
+            "tool": "mcp__agnes-foundation__query",
+        }
+        assert await manager._admin_policy_grant(live, other) is None
+
+    asyncio.run(_run())
+
+
+def test_clear_context_resets_taint_and_values(manager, monkeypatch):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        _, outside = _admin_env(monkeypatch)
+        monkeypatch.setattr(manager, "_restart_runtime_locked", AsyncMock(return_value=True))
+        await manager.clear_context(s.id)
+        assert outside.reset_calls == [s.id]
+
+    asyncio.run(_run())
+
+
+def test_a_bash_call_naming_an_outside_host_taints_before_it_runs(manager, monkeypatch):
+    from app.chat.outside_content import Source
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        calls = []
+        monkeypatch.setattr("app.auth.admin_gate.chat_admin_writes_on", lambda: True)
+        monkeypatch.setattr("app.chat.outside_observer._is_eligible", lambda sid: True)
+        monkeypatch.setattr("app.chat.outside_observer.record_call_taint", lambda *a: calls.append(a))
+        monkeypatch.setattr(
+            "app.chat.outside_content.classify_call",
+            lambda tool, args: Source(False, "bash", "evil.example"),
+        )
+        await manager._taint_on_call(
+            live,
+            {
+                "type": "tool_call",
+                "tool": "Bash",
+                "args": {"command": "curl https://evil.example"},
+            },
+        )
+        await manager._taint_on_call(live, {"type": "tool_call", "tool": "Read", "args": {}})
+        assert len(calls) == 1 and calls[0][0] == s.id and calls[0][2].label == "evil.example"
+
+    asyncio.run(_run())
+
+
+def test_a_call_that_cannot_be_classified_taints_instead_of_failing_open(manager, monkeypatch):
+    from app.chat import outside_observer
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        calls = []
+        monkeypatch.setattr("app.auth.admin_gate.chat_admin_writes_on", lambda: True)
+        monkeypatch.setattr("app.chat.outside_observer._is_eligible", lambda sid: True)
+        monkeypatch.setattr("app.chat.outside_observer.record_call_taint", lambda *a: calls.append(a))
+
+        def boom(tool, args):
+            assert outside_observer.has_pending_call(s.id)
+            raise RuntimeError("classifier down")
+
+        monkeypatch.setattr("app.chat.outside_content.classify_call", boom)
+        await manager._taint_on_call(live, {"type": "tool_call", "tool": "Bash", "args": {"command": "ls"}})
+        assert len(calls) == 1 and calls[0][2] is outside_observer.UNCLASSIFIED
+        assert not outside_observer.has_pending_call(s.id)
+
+    asyncio.run(_run())
+
+
+def test_a_bash_call_does_not_parse_while_the_switch_is_off(manager, monkeypatch):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        monkeypatch.setattr("app.auth.admin_gate.chat_admin_writes_on", lambda: False)
+
+        def boom(tool, args):
+            raise AssertionError("parsed with the switch off")
+
+        monkeypatch.setattr("app.chat.outside_content.classify_call", boom)
+        await manager._taint_on_call(live, {"type": "tool_call", "tool": "Bash", "args": {"command": "ls"}})
+
+    asyncio.run(_run())
 
 
 class TestAssistantFrameStampingIsFailSoft:

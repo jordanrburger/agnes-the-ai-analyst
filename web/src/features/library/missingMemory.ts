@@ -26,7 +26,7 @@ export const missingMemory = (
     ? {
         heading: 'Nothing in Memory yet',
         body: `${ABOUT} You are the admin here: create a memory collection and share it with a group, and it appears on this page for everyone in that group.`,
-        action: { label: 'Open corporate memory', href: '/admin/improvement/items' },
+        action: { label: 'Open company memory', href: '/admin/improvement/items' },
       }
     : {
         heading: 'Nothing in Memory yet',

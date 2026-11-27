@@ -40,6 +40,7 @@ work — that is worse than not having the flag.
 |---|---|
 | `agnes monitoring sets list\|show`, `selection`, `brief`, `evaluation` and `findings list` | indicator sets, personal selection and saved assessments are server app-state, never pulled locally; text output labels `source: server` and JSON labels `origin: server`. |
 | `agnes memory waiting` | Review assignments (questions asked of you, proposals you may decide, decision requests for your domains) are server app-state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
+| `agnes admin user daily-budget show` | One person's daily AI budget, today's extra budget and today's spend are server app-state and in-memory counters, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes admin jobs scheduled` | The scheduler's rows, their runs and failures are the server's own state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes admin sharepoint labels summary\|items\|probe` | Sensitivity-label readings of SharePoint files are server app-state and the probe runs on the server with the connection's credentials; neither is ever pulled locally. Text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes app code ls\|show\|diff` | An app's code lives in its repository on the server and is never pulled locally; text output ends with `source: server`. |
@@ -56,6 +57,7 @@ work — that is worse than not having the flag.
 | `agnes certified-query run` | the query runs on the server under the caller's identity, and its inputs call MCP tools with the caller's own sign-in, which only the server holds; there is no local copy to run against. Text output ends with `source: server` on stderr. |
 | `agnes chat sessions` | conversations are server app-state, never pulled locally; output ends with `source: server`. |
 | `agnes library list` | Library rows are grants, stack membership and registry state — server app-state, never pulled locally. |
+| `agnes chat admin-change wait <id>` | an admin change a chat asked to make is server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes workflow list` | workflows are server app-state, never pulled locally; `--query`, `--active`/`--not-active` and `--mine` narrow it on the server, and text output ends with `source: server`. |
 | `agnes chat sessions model <chat_id>` | the models an admin allows people to choose and a conversation's choice are server app-state, never pulled locally; the list ends with `source: server`. |
 | `agnes marketplace skill read` | a skill is read from the marketplace clones on the server under the caller's access, never from a local copy; the instructions go to stdout and `source: server` with the plugin goes to stderr. |
@@ -64,6 +66,7 @@ work — that is worse than not having the flag.
 | `agnes directory reporting-lines` | the reporting lines are built on the server from the imported directory, the accounts and the agents the caller may see, never pulled locally; text output ends with `source: server`. |
 | `agnes directory resolve` and `agnes directory changes` | role holders are derived on the server from the directory and Job Descriptions, and the change log is written by the server's import and edits; neither is pulled locally; text output ends with `source: server`. |
 | `agnes directory route` | the answer is built on the server from the directory, Responsibilities, Capabilities and the agents the caller may run, never pulled locally; text output ends with `source: server`. |
+| `agnes admin semantic source preview` | the server reads the source upstream with its stored settings and credentials, and a source's models are never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes help-records list` | Help Records are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes capabilities list\|evidence` and `agnes directory job-description show` | Capabilities, the work awaiting confirmation and a Job Description are server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes admin directory corrections\|orphans` and `agnes admin directory sync status` | correction reports, orphaned agents and directory sync state are server app-state, never pulled locally; text output ends with `source: server`. |

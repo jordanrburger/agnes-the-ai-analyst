@@ -3,12 +3,21 @@ import type { ConnectionSource } from '../my-connections/api'
 import type { LandingToggle } from '../../patterns/LandingPage'
 import { ALL_FEATURES, type HomeFeatures } from './api'
 
-export type HomeSection = 'numbers' | 'needs' | 'today' | 'tasks' | 'new' | 'pickup'
+export type HomeSection =
+  | 'numbers'
+  | 'needs'
+  | 'today'
+  | 'tasks'
+  | 'new'
+  | 'pickup'
+  | 'done'
+  | 'triage'
 
 export interface HomeLayout {
   sections: Partial<Record<HomeSection, boolean>>
   today: Partial<Record<string, boolean>>
   order?: HomeSection[]
+  column?: HomeSection[]
   widths?: Partial<Record<HomeSection, SectionWidth>>
 }
 
@@ -23,6 +32,8 @@ export const SECTION_WIDTH: Record<HomeSection, SectionWidth> = {
   tasks: 'half',
   new: 'half',
   pickup: 'full',
+  done: 'full',
+  triage: 'full',
 }
 
 export const HOME_SECTIONS: { key: HomeSection; label: string; description: string }[] = [
@@ -40,14 +51,41 @@ export const HOME_SECTIONS: { key: HomeSection; label: string; description: stri
 
 const ARTIFACT_SECTIONS: ReadonlySet<HomeSection> = new Set(['numbers', 'pickup'])
 
+export const COLUMN_SECTIONS: readonly HomeSection[] = ['triage', 'numbers', 'done', 'pickup']
+
+const DONE_SECTION = {
+  key: 'done' as const,
+  label: 'Done for you',
+  description: 'What your agents finished this week, newest first',
+}
+
+const TRIAGE_SECTION = {
+  key: 'triage' as const,
+  label: 'Needs an admin',
+  description: 'What any admin could pick up: access, connections, agents and reviews',
+}
+
+export function columnOrder(layout: HomeLayout): HomeSection[] {
+  const saved = (layout.column ?? []).filter(
+    (key, index, all) => COLUMN_SECTIONS.includes(key) && all.indexOf(key) === index,
+  )
+  return COLUMN_SECTIONS.reduce<HomeSection[]>((order, key, index) => {
+    if (order.includes(key)) return order
+    const before = COLUMN_SECTIONS[index - 1]
+    const at = before ? order.indexOf(before) : -1
+    return [...order.slice(0, at + 1), key, ...order.slice(at + 1)]
+  }, saved)
+}
+
 export const sectionAvailable = (features: HomeFeatures, key: HomeSection) =>
-  features.artifacts || !ARTIFACT_SECTIONS.has(key)
+  (features.artifacts || !ARTIFACT_SECTIONS.has(key)) && (key !== 'done' || features.agents)
 
 export const availableSections = (features: HomeFeatures) =>
   HOME_SECTIONS.filter(({ key }) => sectionAvailable(features, key))
 
 export const sectionDescription = (key: HomeSection) =>
-  HOME_SECTIONS.find((section) => section.key === key)?.description ?? ''
+  [...HOME_SECTIONS, DONE_SECTION, TRIAGE_SECTION].find((section) => section.key === key)
+    ?.description ?? ''
 
 export type LayoutPreset = 'day' | 'numbers' | 'inbox'
 
@@ -72,6 +110,8 @@ export const LAYOUT_PRESETS: {
       new: 'half',
       numbers: 'full',
       pickup: 'full',
+      done: 'full',
+      triage: 'full',
     },
   },
   {
@@ -86,6 +126,8 @@ export const LAYOUT_PRESETS: {
       today: 'half',
       tasks: 'half',
       new: 'half',
+      done: 'full',
+      triage: 'full',
     },
   },
   {
@@ -100,6 +142,8 @@ export const LAYOUT_PRESETS: {
       tasks: 'half',
       numbers: 'full',
       pickup: 'full',
+      done: 'full',
+      triage: 'full',
     },
   },
 ]
@@ -140,7 +184,8 @@ export function presetOf(
 }
 
 export const sectionLabel = (key: HomeSection) =>
-  HOME_SECTIONS.find((section) => section.key === key)?.label ?? key
+  [...HOME_SECTIONS, DONE_SECTION, TRIAGE_SECTION].find((section) => section.key === key)?.label ??
+  key
 
 const TODAY_DEFAULTS: Record<string, boolean> = { runs: true, meeting: true }
 
@@ -177,6 +222,17 @@ export function widened(layout: HomeLayout, key: HomeSection, width: SectionWidt
   const next: HomeLayout = { ...layout, widths }
   if (!Object.keys(widths).length) delete next.widths
   return next
+}
+
+export function columnReordered(layout: HomeLayout, shown: HomeSection[]): HomeLayout {
+  const rest = columnOrder(layout).filter((key) => !shown.includes(key))
+  const column = [...shown, ...rest]
+  if (column.every((key, index) => key === COLUMN_SECTIONS[index])) {
+    return Object.fromEntries(
+      Object.entries(layout).filter(([key]) => key !== 'column'),
+    ) as HomeLayout
+  }
+  return { ...layout, column }
 }
 
 export function reordered(layout: HomeLayout, shown: HomeSection[]): HomeLayout {
@@ -217,11 +273,15 @@ export function parseLayout(value: unknown): HomeLayout {
   const order = Array.isArray(parsed.order)
     ? parsed.order.filter((key): key is HomeSection => SECTION_KEYS.has(key))
     : []
+  const column = Array.isArray(parsed.column)
+    ? parsed.column.filter((key): key is HomeSection => COLUMN_SECTIONS.includes(key))
+    : []
   const widths = isWidths(parsed.widths) ? parsed.widths : {}
   return {
     sections: isFlags(parsed.sections) ? parsed.sections : {},
     today: isFlags(parsed.today) ? parsed.today : {},
     ...(order.length ? { order } : {}),
+    ...(column.length ? { column } : {}),
     ...(Object.keys(widths).length ? { widths } : {}),
   }
 }
@@ -238,6 +298,7 @@ export function readLayout(userId: string): HomeLayout {
 export const isDefaultLayout = (layout: HomeLayout) =>
   Object.keys(layout.sections).length + Object.keys(layout.today).length === 0 &&
   !layout.order?.length &&
+  !layout.column?.length &&
   !Object.keys(layout.widths ?? {}).length
 
 export function writeLayout(userId: string, layout: HomeLayout) {
@@ -370,10 +431,12 @@ function mergeFlags<T>(
 
 export function mergeLayout(base: HomeLayout, local: HomeLayout, server: HomeLayout): HomeLayout {
   const orderChanged = JSON.stringify(base.order ?? []) !== JSON.stringify(local.order ?? [])
+  const columnChanged = JSON.stringify(base.column ?? []) !== JSON.stringify(local.column ?? [])
   return parseLayout({
     sections: mergeFlags(base.sections, local.sections, server.sections),
     today: mergeFlags(base.today, local.today, server.today),
     order: orderChanged ? local.order : server.order,
+    column: columnChanged ? local.column : server.column,
     widths: mergeFlags(base.widths, local.widths, server.widths),
   })
 }

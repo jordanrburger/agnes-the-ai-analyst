@@ -67,7 +67,7 @@ export function definitionHeader(
     mark: <KindTile kind={tile.glyph} tone={tile.tone} size={40} />,
     subtitle: definitionSubtitle(row),
     status: definitionMark(row) ? knowledgeStatus(definitionMark(row)!) : undefined,
-    back: { href: knowledgePath('definitions'), label: 'Definitions' },
+    back: { href: knowledgePath('definitions'), label: 'Semantic layer' },
     ...pageActions({
       menu: isAdmin ? [{ label: 'Manage this definition', href: row.manageHref }] : undefined,
       onAsk: () => askAboutDefinition(row),

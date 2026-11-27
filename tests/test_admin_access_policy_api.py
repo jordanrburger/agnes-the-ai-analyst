@@ -1421,7 +1421,7 @@ def policied_databricks_remote_for_preview(policied_databricks_remote_attach_off
 
 @pytest.mark.journey
 class TestPolicyPreviewTranspiled:
-    def test_remote_bigquery_table_shows_the_transpiled_sql(self, policied_bq_remote_for_preview):
+    def test_remote_bigquery_table_shows_the_transpiled_sql(self, policied_bq_remote_for_preview, native_bq_preview_off):
         c = policied_bq_remote_for_preview["client"]
         token = policied_bq_remote_for_preview["admin_token"]
 
@@ -1576,7 +1576,9 @@ class TestPolicyPreviewTranspiled:
         assert resp.status_code == 200, resp.text
         assert resp.json()["transpiled"] is None
 
-    def test_candidate_sql_transpiles_the_candidate_not_the_stored_body(self, policied_bq_remote_for_preview):
+    def test_candidate_sql_transpiles_the_candidate_not_the_stored_body(
+        self, policied_bq_remote_for_preview, native_bq_preview_off
+    ):
         """The candidate never even needs to reach the saved policy --
         `_policy_preview_dialect` only looks at the row's own
         `source_type`/`query_mode`, so this also proves the transpile
@@ -2564,9 +2566,20 @@ def native_bq_preview(policied_bq_remote_for_preview, monkeypatch):
     return policied_bq_remote_for_preview
 
 
+@pytest.fixture
+def native_bq_preview_off(monkeypatch):
+    from app import switches
+    from app.api.access_policy_native_preview import NATIVE_PREVIEW_SWITCH
+
+    original = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: False if name == NATIVE_PREVIEW_SWITCH else original(name)
+    )
+
+
 @pytest.mark.journey
 class TestPolicyPreviewNativeBigQuery:
-    def test_switch_off_keeps_the_local_path(self, policied_bq_remote_for_preview):
+    def test_switch_off_keeps_the_local_path(self, policied_bq_remote_for_preview, native_bq_preview_off):
         client = _FakeBqClient([], full_bytes=0, count_bytes=0)
         _override_bq_access(policied_bq_remote_for_preview, client)
         c = policied_bq_remote_for_preview["client"]

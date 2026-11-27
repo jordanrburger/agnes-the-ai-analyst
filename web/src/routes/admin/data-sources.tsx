@@ -61,7 +61,6 @@ function AdminDataSourcesRoute() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
-  const claudeEnterprise = bootstrap.switches?.claude_enterprise_analytics === true
   const overview = useQuery({
     queryKey: ['admin-data-sources'],
     queryFn: client.overview,
@@ -188,14 +187,12 @@ function AdminDataSourcesRoute() {
           sources={overview.data?.sources ?? []}
           initial={initialChoice(search.add === undefined ? undefined : String(search.add))}
           brand={bootstrap.instance.brand || 'Agnes'}
-          uploadsShared={overview.data?.admin_uploads_shared ?? false}
           fromPackageBuilder={fromPackageBuilder}
           onSharePoint={() => setSearch({ add: undefined, sharepoint: 'new', sp: undefined })}
           onClaudeEnterprise={() => setSearch({ add: undefined, claude: 'new' })}
-          claudeEnterprise={claudeEnterprise}
         />
       )}
-      {canAdd && claudeEnterprise && (
+      {canAdd && (
         <ClaudeEnterprisePanel
           open={search.claude !== undefined}
           onOpenChange={(open) => {

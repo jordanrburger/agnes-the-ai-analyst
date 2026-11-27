@@ -34,8 +34,10 @@ function actionLabel(item: ToolItem): string {
   return item.members[0]?.auth_kind === 'secret' && item.kind === 'source' ? 'Set up' : 'Connect'
 }
 
+const isConnected = (item: ToolItem) => item.signIn === 'connected' && !item.reason
+
 function ToolAction({ item, onOpen }: { item: ToolItem; onOpen: () => void }) {
-  if (item.signIn === 'connected' && !item.reason) return null
+  if (isConnected(item)) return null
   const link = directLink(item)
   if (link)
     return (
@@ -63,11 +65,19 @@ function ToolAction({ item, onOpen }: { item: ToolItem; onOpen: () => void }) {
 
 function CardStatus({ item }: { item: ToolItem }) {
   const projects = item.kind === 'family' ? connectedMembers(item) : 0
+  const connected = isConnected(item)
   return (
     <span className="tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-1.5">
       {item.anyExpired && <SignInStatus state="expired" />}
+      {connected && <SignInStatus state="connected" />}
       {item.reason && <span>{item.reason}</span>}
-      {projects > 0 && <span>{pluralize(projects, 'project')} connected</span>}
+      {projects > 0 && (
+        <span>
+          {connected
+            ? pluralize(projects, 'project')
+            : `${pluralize(projects, 'project')} connected`}
+        </span>
+      )}
       {item.popular && (
         <Badge variant="pill" color="blue-inverse">
           Popular

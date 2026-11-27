@@ -45,7 +45,7 @@ export function SettingsChangeCard({
   const agent = row.agent_name ?? 'Your agent'
   const count = row.changes.length
   return (
-    <ChatCard label={changeHeading(row)}>
+    <ChatCard label={changeHeading(row)} settled={row.status === 'withdrawn'}>
       <ChatCardHead
         mark={<AgentAvatar seed={row.agent_id} size={28} />}
         title={pending ? `${agent} needs your OK` : changeHeading(row)}
