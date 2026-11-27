@@ -10,7 +10,6 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from functools import cache
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -241,19 +240,37 @@ def replay_one(job: tuple[str, str, list[str]]) -> dict[str, Any]:
     return {"run_id": run_id, "scope": scope, "selected": sorted(set(selected)), "share": share, "reason": reason}
 
 
-def cached_grep(grep: Callable[[Path, str], set[str]]) -> Callable[[Path, str], set[str]]:
-    found = cache(lambda repo, token: frozenset(grep(repo, token)))
-    return lambda repo, token: set(found(repo, token))
+def test_file_contents() -> dict[str, bytes]:
+    listed = impacted_tests.run_git(
+        "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "tests/", "connectors/", cwd=REPO
+    )
+    contents: dict[str, bytes] = {}
+    for rel in dict.fromkeys(listed.split("\0")):
+        if not rel or not impacted_tests.is_test_path(rel):
+            continue
+        try:
+            contents[rel] = (REPO / rel).read_bytes()
+        except OSError:
+            continue
+    return contents
 
 
-def memoize_grep() -> None:
-    setattr(impacted_tests, "grep_one_token", cached_grep(impacted_tests.grep_one_token))
+def grep_in(contents: dict[str, bytes]) -> Callable[[Path, str], set[str]]:
+    def grep(_repo: Path, token: str) -> set[str]:
+        needle = token.encode()
+        return {rel for rel, body in contents.items() if needle in body}
+
+    return grep
+
+
+def grep_from_memory() -> None:
+    setattr(impacted_tests, "grep_one_token", grep_in(test_file_contents()))
 
 
 @contextmanager
-def grep_cached_for_replay() -> Iterator[None]:
+def grep_in_memory_for_replay() -> Iterator[None]:
     original = impacted_tests.grep_one_token
-    setattr(impacted_tests, "grep_one_token", cached_grep(original))
+    grep_from_memory()
     try:
         yield
     finally:
@@ -261,10 +278,10 @@ def grep_cached_for_replay() -> Iterator[None]:
 
 
 def replay(jobs: list[tuple[str, str, list[str]]], workers: int) -> list[dict[str, Any]]:
-    with grep_cached_for_replay():
+    with grep_in_memory_for_replay():
         if workers <= 1:
             return [replay_one(job) for job in jobs]
-        with ProcessPoolExecutor(max_workers=workers, initializer=memoize_grep) as pool:
+        with ProcessPoolExecutor(max_workers=workers, initializer=grep_from_memory) as pool:
             return list(pool.map(replay_one, jobs, chunksize=4))
 
 
@@ -341,10 +358,10 @@ def fetch_missing_commits(shas: set[str]) -> int:
 
 
 def replay_coverage(jobs: list[tuple[str, str, str, str]], workers: int) -> list[dict[str, Any]]:
-    with grep_cached_for_replay():
+    with grep_in_memory_for_replay():
         if workers <= 1:
             return [coverage_one(job) for job in jobs]
-        with ProcessPoolExecutor(max_workers=workers, initializer=memoize_grep) as pool:
+        with ProcessPoolExecutor(max_workers=workers, initializer=grep_from_memory) as pool:
             return list(pool.map(coverage_one, jobs, chunksize=4))
 
 
