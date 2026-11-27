@@ -570,7 +570,7 @@ With the new look, Copy, Ask again and the answer's time stay in the row, and **
 
 Every message bubble of {{ brand }} or an agent can take a reaction or a reply, the way a messaging app does. Hover a bubble and three quiet buttons appear beside it: **React**, **Reply** and **⋯**. Right-click the bubble to open the same menu at once (select text first if you want your browser's own menu to copy it). On a touch screen the **⋯** stays in view.
 
-- **React** offers ❤️ 👍 👎 😂 🎉, and more behind the last button. Your reaction shows under the bubble; click it to take it back, or pick another one to change it. The agent does not answer a reaction. It reads your reactions at the start of its next turn, so a 👍 tells it you agree with that message and a 👎 that you don't. A 👍 or 👎 also rates the answer, the way the old thumbs under an answer did, and where your instance offers it, a 👎 opens the short **What was wrong?** card under the answer.
+- **React** offers ❤️ 👍 👎 😂 🎉, and more behind the last button. Your reaction sits on the bubble's bottom corner; click it to take it back, or pick another one to change it. The agent does not answer a reaction. It reads your reactions at the start of its next turn, so a 👍 tells it you agree with that message and a 👎 that you don't. A 👍 or 👎 also rates the answer, the way the old thumbs under an answer did, and where your instance offers it, a 👎 opens the short **What was wrong?** card under the answer.
 - **Reply** puts a **Replying to** chip above your message box. Your message then shows the bubble you answered as a quote above your words, and the agent reads your message as an answer to that bubble, not to its latest one. Remove the chip to send an ordinary message.
 - **Copy** copies the text of that one bubble.
 

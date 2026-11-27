@@ -55,7 +55,7 @@ import { useRecordOpen } from '../artifact-detail/recentlyOpened'
 import { TransferDialog } from '../ownership-transfer/TransferDialog'
 import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
 import { NoticeSlot, bannerItems } from './banners'
-import { CommentComposer, CommentsBody, useComments } from './CommentsPanel'
+import { CommentComposer, CommentsBody, commentsQuery, useComments } from './CommentsPanel'
 import { CompareView } from './VersionsPanel'
 import { SHEET_TARGETS, SettingsSheet } from './settings/SettingsSheet'
 import { DecisionsBody } from './DecisionsPanel'
@@ -97,7 +97,7 @@ import { useTypedEdits } from './typedEdits'
 import { changedPages, draftKey } from '../artifact-editor/pages'
 import { artifactDetailApi, KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import { validUntilDate } from '../artifact-detail/settings'
-import { Contents, useSpaceTrail, type SpaceSearch } from './contents'
+import { Contents, pagesQuery, useSpaceTrail, type SpaceSearch } from './contents'
 import { SpaceHome, useSpaceHome } from './spaceHome'
 import { clearLocal, recordKey } from '../artifact-editor/localStore'
 import { humanError } from '../../api/errorMessages'
@@ -424,8 +424,8 @@ export function useArtifactViewer(
   })
   const versionRows = versions.data?.rows
   const threads = useQuery({
-    queryKey: VIEWER_KEYS.threads(id),
-    queryFn: client.threads,
+    ...commentsQuery(api, id, false),
+    select: (comments) => comments.data,
     enabled: data !== undefined && !trashed && afterFirst,
   })
   const owner = at(viewer?.level, 'owner')
@@ -651,7 +651,11 @@ export function useArtifactViewer(
     )
   }, [data, versionRows, threads.data, seen, id, head, bootstrap.user.id])
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] }),
+      queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(id) }),
+    ])
 
   const brand = bootstrap.instance.brand_short || 'Agnes'
   const router = useRouter()
@@ -936,8 +940,10 @@ export function useArtifactViewer(
   })
   const copyHead = wc.copy ? headOf(wc.copy) : null
   useEffect(() => {
-    if (copyHead !== null && head !== null && copyHead > head)
+    if (copyHead !== null && head !== null && copyHead > head) {
       void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
+      void queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(id) })
+    }
   }, [copyHead, head, id, queryClient])
   const copyOnScreen =
     !!wc.copy && !trashed && picked === null && !comparing && !(askedPage && askedPage !== 'home')
@@ -1215,11 +1221,10 @@ export function useArtifactViewer(
     )
       autoPresent.current = { slide: null }
   }, [data, presentable, askedPage])
+  const pagesWanted = !!spaceContext.data?.has_pages || !!askedPage
   const pageList = useQuery({
-    queryKey: ['artifact-viewer', id, 'comment-pages'],
-    queryFn: () => artifactDetailApi(api).pages(id),
-    enabled: enabled && (!!spaceContext.data?.has_pages || !!askedPage),
-    staleTime: 60_000,
+    ...pagesQuery(api, id),
+    enabled: enabled && pagesWanted,
   })
   const changedList = useQuery({
     queryKey: EDITOR_KEYS.changed(id),
@@ -1290,6 +1295,9 @@ export function useArtifactViewer(
     id: enabled && afterFirst ? id : '',
     imagesEnabled: !!spaceContext.data?.knowledge_spaces_enabled,
     pages: pageTitles,
+    pagesPending:
+      (!askedPage && !trashed && !artifact.isError && spaceContext.isPending) ||
+      (pagesWanted && pageList.isPending),
     onOpenPage: data?.url
       ? (pageId: string) =>
           void router.navigate({

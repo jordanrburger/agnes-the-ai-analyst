@@ -32,6 +32,7 @@ import { VIEWER_KEYS } from './api'
 import { reviewHref } from './arrival'
 import { languageName } from './bridge'
 import { humanError, placeErrors } from '../../api/errorMessages'
+import { unwrap } from '../../api/errors'
 import { guestDiscussionNote, originallyLabel } from '../artifact-detail/comments'
 import { AddImageButton, useCommentImages } from '../artifact-detail/CommentImageDrop'
 import { CommentText } from '../artifact-detail/CommentText'
@@ -124,17 +125,17 @@ export function commentsApi(api: ApiClient, id: string) {
   const path = { artifact_id: id }
   return {
     list: async (status: Filter, allPages = false) => {
-      const { data, error, response } = await api.GET('/api/artifacts/{artifact_id}/comments', {
-        params: {
-          path,
-          query: {
-            ...(status === 'all' ? {} : { status }),
-            ...(allPages ? { all_pages: true } : {}),
+      return unwrap<Comments>(
+        api.GET('/api/artifacts/{artifact_id}/comments', {
+          params: {
+            path,
+            query: {
+              ...(status === 'all' ? {} : { status }),
+              ...(allPages ? { all_pages: true } : {}),
+            },
           },
-        },
-      } as never)
-      if (error || !response.ok) throw new Error('Comments couldn’t be loaded.')
-      return data as unknown as Comments
+        } as never),
+      )
     },
     setStatus: async (threadId: string, body: Record<string, unknown>) => {
       const { error, response } = await api.PATCH(
@@ -177,6 +178,13 @@ export function commentsApi(api: ApiClient, id: string) {
   }
 }
 
+export function commentsQuery(api: ApiClient, id: string, allPages: boolean) {
+  return {
+    queryKey: [...VIEWER_KEYS.threads(id), 'panel', 'all', allPages] as const,
+    queryFn: () => commentsApi(api, id).list('all', allPages),
+  }
+}
+
 const UNPUBLISHED_QUOTE =
   'This exact text isn’t in the published version, so a comment can’t point at it. Select a shorter passage or comment on the whole page. If you just edited it, publish first.'
 
@@ -207,6 +215,7 @@ export interface CommentsContext {
   extraActions?: (t: Thread) => ReactNode
   emptyHint?: string
   pages?: Readonly<Record<string, string>>
+  pagesPending?: boolean
   imagesEnabled?: boolean
 }
 
@@ -237,9 +246,8 @@ export function useComments(ctx: CommentsContext) {
   const queryClient = useQueryClient()
   const allPages = Object.keys(ctx.pages ?? {}).length > 0
   const query = useQuery({
-    queryKey: [...VIEWER_KEYS.threads(ctx.id), 'panel', 'all', allPages],
-    queryFn: () => client.list('all', allPages),
-    enabled: !!ctx.id,
+    ...commentsQuery(ctx.api, ctx.id, allPages),
+    enabled: !!ctx.id && !ctx.pagesPending,
   })
   const counts = query.data?.counts
   const threads = useMemo(() => query.data?.data ?? [], [query.data])

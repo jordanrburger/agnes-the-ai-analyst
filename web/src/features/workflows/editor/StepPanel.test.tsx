@@ -14,7 +14,7 @@ const CATALOGUE: EditorCatalogue = {
     ],
     structure: [],
     yaml_only: [
-      { key: 'workflow', label: 'Workflow name' },
+      { key: 'workflow', label: 'Name in the YAML' },
       { key: 'dsl', label: 'Language version' },
     ],
   },

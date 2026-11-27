@@ -258,7 +258,7 @@ def _operator(action: str) -> Rule:
 
 
 _ASKED_BY_OWNER = (
-    "The workflow's owner asks them with Ask lenders on the Readiness tab or agnes workflow consent ask, and Agnes "
+    "The workflow's owner asks them with Ask lenders on the Versions tab or agnes workflow consent ask, and Agnes "
     "sends them one notification that opens {page}, where they lend it without needing access to the workflow"
 )
 _LENDER_CONSENT = (

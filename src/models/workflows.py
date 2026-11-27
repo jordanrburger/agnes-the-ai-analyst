@@ -619,6 +619,7 @@ class WorkflowHumanTask(Base):
     assignee_user_id: Mapped[str] = mapped_column(String, nullable=False)
     authority_epoch: Mapped[int] = mapped_column(Integer, nullable=False)
     task: Mapped[str] = mapped_column(Text, nullable=False)
+    task_parts: Mapped[list[dict[str, str]] | None] = mapped_column(JSONB, nullable=True)
     output_schema: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     schema_digest: Mapped[str] = mapped_column(String, nullable=False)
     state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'open'"))

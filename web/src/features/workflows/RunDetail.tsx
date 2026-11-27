@@ -343,7 +343,10 @@ function StepDetail({
   const refusal = approval && approval.outcome !== 'approved' ? approval : null
   const raw = typeof step.decision?.error === 'string' ? step.decision.error : null
   const error = refusal && raw ? approvalCause(refusal, title) : raw
-  const mine = invocationsOf(invocations, step)
+  const decidingNow = step.waits_for?.kind === 'approval' && step.waits_for.you
+  const mine = invocationsOf(invocations, step).filter(
+    (invocation) => !decidingNow || !WAITING_INVOCATION.has(invocation.state),
+  )
   const stopped = stepState(step) === 'cancelled'
   const budget = budgetStopOf(step.decision)
   return (

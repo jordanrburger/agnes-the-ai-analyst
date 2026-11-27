@@ -31,6 +31,7 @@ from src.workflows.engine.executors import (
 )
 from src.workflows.errors import InvalidAnswer, NotEligible, TaskClosed
 from src.workflows.shorthand import ShorthandError, compile_shorthand
+from src.workflows.task_parts import parts_fit
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +147,7 @@ class HumanStepExecutor:
         expires = _now() + approval_ttl()
         if ctx.deadline_at is not None and ctx.deadline_at < expires:
             expires = ctx.deadline_at
+        parts = ctx.resolved.get("task_parts")
         row, _ = repo.open(
             root_run_id=ctx.root_run_id,
             run_id=ctx.run_id,
@@ -154,6 +156,7 @@ class HumanStepExecutor:
             assignee_user_id=assignee,
             authority_epoch=ctx.authority_epoch,
             task=text,
+            task_parts=parts if parts_fit(parts, MAX_TASK_CHARS) else None,
             output_schema=schema,
             schema_digest=digest_of(schema),
             expires_at=expires,
@@ -227,6 +230,7 @@ def item_view(row: Mapping[str, Any], workflow_title: str | None = None) -> dict
         "run_id": row["run_id"],
         "step": row["step_name"],
         "task": row["task"],
+        "task_parts": row.get("task_parts"),
         "answer_schema": compile_shorthand(row["output_schema"]),
         "test_run": row.get("run_mode") == "test",
         "expires_at": row["expires_at"],

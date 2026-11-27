@@ -42,13 +42,14 @@ import { useAgentDataChoices } from './agentData'
 import { EditBar, type EditBarFold } from './EditBar'
 import { contractMap, destinationChanged, stepsOf, titleOf } from './ops'
 import { agentToolProviders, toolGaps, toolIssues, unboundProviders } from './agentTools'
-import { placeIssues, problemMarks, sentence, settingsIssue } from './problems'
+import { notYetTouched, placeIssues, problemMarks, sentence, settingsIssue } from './problems'
 import { SaveVersionDialog } from './SaveVersionDialog'
 import { readinessByStep, withReadinessMarks } from './readinessMarks'
 import { StepPanel, targetKey, type PanelTarget } from './StepPanel'
 import { AGENT_ANSWERS_KEY, agentAnswerCosts } from './stepBudget'
 import { useStructure } from './StructureSection'
 import { useDesignerBridge, type DesignerBridge } from './useDesignerBridge'
+import { useBoundNames } from '../boundNames'
 import { useReportWorkingCopy } from '../workingCopy'
 import { useWorkflowEditor, type EditorStart } from './useWorkflowEditor'
 import { useYamlHandover } from './YamlView'
@@ -96,7 +97,6 @@ export interface ShownVersion {
 export interface EditingHeader {
   title: string
   badges?: ReactNode
-  meta?: ReactNode
   description: string
   actions?: ReactNode
 }
@@ -274,7 +274,6 @@ export function useDiagramEditor({
     queryFn: () => client.dsl(instance && mayEdit),
     staleTime: 5 * 60_000,
     retry: false,
-    enabled: live || target !== null,
   })
   const catalogue = dsl.data?.editor ?? undefined
   const contracts = useMemo(() => contractMap(dsl.data?.contracts), [dsl.data])
@@ -303,6 +302,7 @@ export function useDiagramEditor({
     schema: dsl.data?.json_schema ?? undefined,
   })
   const appNames = useServiceAppNames(client, instance)
+  const boundNames = useBoundNames(api, target?.kind === 'settings' ? definition : null)
   const actions = useMemo(
     () =>
       new Map(
@@ -361,7 +361,7 @@ export function useDiagramEditor({
         : undefined,
     [checksTools, fromPreview, toolProviders, contracts, definition, connectionTools, probed],
   )
-  const placed = useMemo(
+  const found = useMemo(
     () =>
       model && preview && fromPreview
         ? placeIssues(
@@ -375,6 +375,19 @@ export function useDiagramEditor({
           )
         : [],
     [model, preview, fromPreview, steps, catalogue, toolGapsNow, contracts],
+  )
+  const [saveTried, setSaveTried] = useState(false)
+  const unsaved = editor.dirty
+  useEffect(() => {
+    if (!unsaved) setSaveTried(false)
+  }, [unsaved])
+  const held = useMemo(
+    () => notYetTouched(found, saveTried ? new Set<string>() : editor.ownInserts, editor.laterOps),
+    [found, saveTried, editor.ownInserts, editor.laterOps],
+  )
+  const placed = useMemo(
+    () => (held.size === 0 ? found : found.filter((entry) => !held.has(entry.id))),
+    [found, held],
   )
   const readinessVersion = live ? editor.base : (shown?.version ?? null)
   const readiness = useQuery({
@@ -518,17 +531,16 @@ export function useDiagramEditor({
       ? 'Your changes could not be checked. Try again first.'
       : !preview || editor.checking
         ? 'Checking your changes…'
-        : errors > 0
+        : errors > 0 && held.size === 0
           ? `Fix the ${pluralize(errors, 'problem')} first.`
           : unchanged
             ? `Change something first: this is the same as version ${editor.base}.`
             : null
 
   const titles = editor.titles
-  const canvasMin =
-    opened === null
-      ? CANVAS_MIN
-      : Math.max(CANVAS_MIN, PANEL_CANVAS_MIN, viewport - PANEL_CANVAS_CHROME)
+  const panelMin = useRef(0)
+  if (opened !== null) panelMin.current = Math.max(PANEL_CANVAS_MIN, viewport - PANEL_CANVAS_CHROME)
+  const canvasMin = Math.max(CANVAS_MIN, panelMin.current)
   const items: NoteItem[] = []
   if (editor.replayed) {
     const count = editor.conflicts.length
@@ -672,6 +684,7 @@ export function useDiagramEditor({
         toolGaps={toolGapsNow}
         agentAnswers={agentAnswers.data}
         dataSources={readsData ? dataSources : undefined}
+        boundNames={boundNames}
       />
     ) : null
     body = stacked ? (
@@ -706,6 +719,13 @@ export function useDiagramEditor({
       onCancel={cancel}
       onSettings={() => select({ kind: 'settings' })}
       onSave={() => {
+        if (held.size > 0) {
+          setSaveTried(true)
+          toast.warning(
+            `Nothing was saved: the steps you added still have ${pluralize(held.size, 'problem')}. ${pluralWord(held.size, 'It is', 'They are')} marked now.`,
+          )
+          return
+        }
         setSaveError(undefined)
         setSaving(true)
       }}
@@ -718,10 +738,16 @@ export function useDiagramEditor({
           ? `Starting from version ${editor.from}`
           : `Changes to version ${editor.base}`,
         badges:
-          errors > 0 ? (
-            <StatusMark tone="failed" label={pluralize(errors, 'problem')} />
+          errors > 0 || (editor.checking && preview) ? (
+            <>
+              {errors > 0 ? (
+                <StatusMark tone="failed" label={pluralize(errors, 'problem')} />
+              ) : null}
+              {editor.checking && preview ? (
+                <StatusMark tone="running" label="Checking your changes…" />
+              ) : null}
+            </>
           ) : undefined,
-        meta: editor.checking && preview ? 'Checking your changes…' : undefined,
         description: startsOlder
           ? `Saving adds a version after version ${editor.base}. Select a step to change it.`
           : `Select a step or the start to change it. Saving adds a new version; nothing runs until ${canActivate ? 'you activate' : 'the owner activates'} it.`,
@@ -729,17 +755,18 @@ export function useDiagramEditor({
       }
     : null
 
-  const lead = changing ? (
-    <>
-      {stacked ? bar : null}
-      {items.length > 0 ? (
-        <Note
-          heading={errors > 0 ? 'Fix these before saving' : undefined}
-          items={byUrgency(items)}
-        />
-      ) : null}
-    </>
-  ) : null
+  const lead =
+    changing && (stacked || items.length > 0) ? (
+      <>
+        {stacked ? bar : null}
+        {items.length > 0 ? (
+          <Note
+            heading={errors > 0 ? 'Fix these before saving' : undefined}
+            items={byUrgency(items)}
+          />
+        ) : null}
+      </>
+    ) : null
 
   const saveWith = (activate: boolean) => (note: string) => {
     if (!preview) return

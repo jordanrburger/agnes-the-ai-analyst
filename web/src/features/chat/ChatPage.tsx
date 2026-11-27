@@ -7,6 +7,7 @@ import { ChatDock, chatColumn, SidePanel, useNarrow } from '../../patterns'
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type { ApiClient } from '../../api/client'
 import { nearbyOn } from '../nearby/nearby'
 import { StateView } from '../../patterns'
@@ -59,11 +60,13 @@ import { RunCard } from '../agent-conversation/RunCard'
 import { useAgentConversation } from './useAgentConversation'
 import { useAppPreview } from './useAppPreview'
 import {
+  CLEARING_LABEL,
   talkedSinceClear,
   useDesignerAsks,
   useReportStartOver,
   useStartOverSend,
   useWorkflowBridge,
+  withoutPendingClear,
 } from './useWorkflowBridge'
 import { CLEAR_COMMAND, type StartOverState } from './workflowPropose'
 import { cannotContinue } from './useWorkflowSession'
@@ -863,7 +866,9 @@ export const ChatPage = ({
   const setReply = composerContext.setReply
   const replyTo = useCallback(
     (target: BubbleTarget) => {
-      setReply({ turnId: target.turnId, text: clipExcerpt(target.text), author: agent.label })
+      flushSync(() =>
+        setReply({ turnId: target.turnId, text: clipExcerpt(target.text), author: agent.label }),
+      )
       textareaRef.current?.focus()
     },
     [setReply, agent.label],
@@ -1558,12 +1563,16 @@ export const ChatPage = ({
   const lastQuestion = history[history.length - 1]
   const askAgain = lastQuestion && !readOnly ? () => session.send(lastQuestion) : null
   const failedNotice = failedTurnNotice(picked.state, row?.status, askAgain, brand)
+  const shownItems = proposeEdits ? withoutPendingClear(picked.state.items) : picked.state.items
+  const clearing = shownItems !== picked.state.items
   const shownState = failedNotice
     ? {
         ...picked.state,
-        items: [...picked.state.items, { kind: 'notice' as const, notice: failedNotice }],
+        items: [...shownItems, { kind: 'notice' as const, notice: failedNotice }],
       }
-    : picked.state
+    : clearing
+      ? { ...picked.state, items: shownItems }
+      : picked.state
 
   const collab = useCollabMenu({ api, chatId: readOnly ? null : chatId, title })
   const pageMenu = host && pageAgent ? agentPageMenu(pageAgent, host.actions) : []
@@ -2225,7 +2234,9 @@ export const ChatPage = ({
           <Transcript
             chatKey={chatId}
             state={handingOff && handoffState ? handoffState : shownState}
-            waitingLabel={startingComputer ? STARTING_COMPUTER_LABEL : null}
+            waitingLabel={
+              startingComputer ? STARTING_COMPUTER_LABEL : clearing ? CLEARING_LABEL : null
+            }
             identity={{
               seed: agent.seed,
               isDefault: agent.isDefault,

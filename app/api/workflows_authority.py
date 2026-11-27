@@ -358,6 +358,12 @@ def _viewer(user: Any, artifact_id: str) -> dict[str, Any]:
 TITLE_CAP = 80
 
 
+def visible_title(user: Any, artifact: dict[str, Any] | None) -> str | None:
+    if artifact is None or effective_level(user, artifact) is None:
+        return None
+    return " ".join(str(artifact.get("title") or "").split())[:TITLE_CAP] or None
+
+
 def _artifact_destination(repo: Any, artifact_id: str, user: Any) -> tuple[str | None, dict[str, Any] | None]:
     from app.artifacts.access import at_least
     from app.instance_config import artifacts_config
@@ -367,7 +373,7 @@ def _artifact_destination(repo: Any, artifact_id: str, user: Any) -> tuple[str |
     level = effective_level(user, artifact) if artifact is not None else None
     if artifact is None or level is None:
         return None, None
-    title = " ".join(str(artifact.get("title") or "").split())[:TITLE_CAP] or None
+    title = visible_title(user, artifact)
     try:
         sharing = artifact_sharing(
             artifact,

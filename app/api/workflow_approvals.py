@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.api.workflows import require_workflows_authoring
+from app.api.workflows_authority import visible_title
 from app.artifacts.access import require_person
 from app.auth.dependencies import get_current_user, require_session_token
 from src.workflows import approvals
@@ -80,6 +81,20 @@ class ApprovalItem(BaseModel):
             "to the approval's own run. Null whenever the content is not shown or the definition does not agree with it."
         ),
     )
+    destination_titles: dict[str, str] | None = Field(
+        default=None,
+        description=(
+            "The title of each destination in content.destination that is an artifact the reader can open, keyed "
+            "like content.destination. A destination the reader cannot open has no entry; null when none has one."
+        ),
+    )
+    markdown_fields: list[str] = Field(
+        default_factory=list,
+        description=(
+            "The fields of content.payload.input that the action's contract declares as Markdown (artifact.update's "
+            "markdown), so a client may show a rendered preview of them beside the exact text."
+        ),
+    )
     approver_unavailable: ApproverUnavailableOut | None = Field(
         default=None,
         description=(
@@ -129,6 +144,33 @@ class DecisionOut(BaseModel):
     decided_at: datetime | None = None
 
 
+def _with_destination_titles(items: list[dict[str, Any]], user: Any) -> list[dict[str, Any]]:
+    from src.repositories import artifacts_repo
+    from src.workflows.contracts import REGISTRY
+
+    repo = artifacts_repo()
+    seen: dict[str, str | None] = {}
+
+    def title_of(artifact_id: str) -> str | None:
+        if artifact_id not in seen:
+            seen[artifact_id] = visible_title(user, repo.get(artifact_id))
+        return seen[artifact_id]
+
+    out: list[dict[str, Any]] = []
+    for item in items:
+        contract = REGISTRY.get(item.get("contract") or "")
+        destination = (item.get("content") or {}).get("destination")
+        titles: dict[str, str] = {}
+        if contract is not None and isinstance(destination, dict):
+            for field in contract.destinations:
+                value = destination.get(field.path)
+                title = title_of(value) if "artifact" in field.binding_kinds and isinstance(value, str) else None
+                if title:
+                    titles[field.path] = title
+        out.append({**item, "destination_titles": titles or None})
+    return out
+
+
 def _refused(exc: WorkflowError) -> HTTPException:
     status = (
         403
@@ -147,7 +189,7 @@ def list_my_approvals(
     user: Any = Depends(get_current_user),
 ) -> dict[str, list[dict[str, Any]]]:
     """Workflow approvals waiting for you: the actions you are the named approver of, or may answer as the owner or an active deputy."""
-    return {"data": approvals.list_pending(require_person(user), limit, artifact_id)}
+    return {"data": _with_destination_titles(approvals.list_pending(require_person(user), limit, artifact_id), user)}
 
 
 def _workflow_url(artifact_id: str | None, user: Any) -> str | None:
@@ -177,7 +219,8 @@ def show_approval(approval_id: str, user: Any = Depends(get_current_user)) -> di
         detail = approvals.view_approval(approval_id, require_person(user))
     except NotEligible as exc:
         raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such approval"}) from exc
-    return {**detail, "workflow_url": _workflow_url(detail.get("artifact_id"), user)}
+    [titled] = _with_destination_titles([detail], user)
+    return {**titled, "workflow_url": _workflow_url(detail.get("artifact_id"), user)}
 
 
 @router.post("/api/workflow-approvals/{approval_id}/decision", response_model=DecisionOut)

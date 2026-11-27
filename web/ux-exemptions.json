@@ -27,10 +27,6 @@
     "routes/admin/improvement/health.tsx": {
       "kind": "bounded",
       "reason": "Every table is a fixed set from code: four job kinds, four signal kinds, four corporate-memory cost purposes, judgement rows per signal kind, and the two Kai-note states; Is it running holds the one row of loop facts."
-    },
-    "routes/documentation/index.tsx": {
-      "kind": "debt",
-      "reason": "Has its own submit-to-search box against the server instead of the pattern's search (server: true)."
     }
   },
   "destructive-confirms": {
@@ -199,10 +195,6 @@
     "features/data-app-detail/collaborators.tsx": {
       "kind": "not-a-draft",
       "reason": "One email field that adds a collaborator; nothing to lose but the address."
-    },
-    "features/documentation/SearchForm.tsx": {
-      "kind": "not-a-draft",
-      "reason": "A search box (role=search); a query is not a draft."
     },
     "features/slack-bind/SlackBindPage.tsx": {
       "kind": "not-a-draft",
@@ -1849,11 +1841,6 @@
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
     "routes/decisions/requests/index.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
-    "routes/documentation/index.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."

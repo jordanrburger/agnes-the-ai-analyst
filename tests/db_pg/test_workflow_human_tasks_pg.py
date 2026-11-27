@@ -140,9 +140,21 @@ def test_a_step_without_a_declared_answer_takes_one_text(svc):
     _tick(root)
     task = _task(root)
     assert human_tasks.list_pending(OTHER)[0]["answer_schema"]["required"] == ["answer"]
+    assert task["task_parts"] is None
     human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"answer": "Go ahead"})
     assert _tick(root).state == "succeeded"
     assert _steps(root)["ask"]["output"] == {"answer": "Go ahead"}
+
+
+def test_a_task_with_label_lines_keeps_its_passages_and_labelled_values(svc):
+    labelled = ASK.replace('task: "Is the plan fine?"', 'task: "Is the plan fine?\\n\\nChecker: $bindings.checker"')
+    _, activation = _save(svc, labelled)
+    root = _root(activation)
+    _tick(root)
+    parts = _task(root)["task_parts"]
+    assert parts[0] == {"text": "Is the plan fine?"}
+    assert parts[1]["label"] == "Checker" and "wf-other" in parts[1]["value"]
+    assert human_tasks.list_pending(OTHER)[0]["task_parts"] == parts
 
 
 def test_only_the_named_person_answers_and_a_bad_answer_leaves_the_task_open(svc):

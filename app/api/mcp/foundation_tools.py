@@ -22911,7 +22911,11 @@ def register_foundation_tools(
         made_on_version: int | None = None,
         working_copy: bool = False,
     ) -> dict:
-        """Apply edit operations to a workflow and check the result without saving it — Editors only.
+        """Apply edit operations to a workflow and check the result without saving it — Editors only. An ``insert`` takes
+        the step's ``kind`` (agent, call, human, workflow, by, switch, fork, for, rework or do; an action such as
+        agnes.query is ``call``, its name then ``set`` as the field ``call``), a ``name`` the later operations use
+        for the step, and a ``slot`` ``{"list": {"owner": <step or null>, "part": "do" | "case:<N>" | "default"},
+        "after": <step or null>}``; ``case:<N>`` (from 0) and ``default`` name the lists of a decision.
 
         Operations name steps by their names and run in order; one that cannot apply (its step or slot is
         gone, a name is taken) is reported and skipped. ``set`` {step, field, value}: field is a dotted path
@@ -22919,8 +22923,9 @@ def register_foundation_tools(
         workflow itself, value null clears it. ``set_binding`` {name, value}, ``remove_binding`` {name},
         ``insert`` {slot, kind, title, name}, ``move`` {step, slot}, ``delete`` {step}, ``add_case``
         {step, when, at}, ``remove_case`` {step, index}, ``add_branch`` {step, branch, kind},
-        ``remove_branch`` {step, branch}. A slot is ``{"list": {"owner": <step or null>, "part": "do" |
-        "case:<N>" | "default"}, "after": <step or null>}``. A step is renamed by setting its ``title``;
+        ``remove_branch`` {step, branch}. ``kind`` is a step kind, never an action's name. A slot is
+        ``{"list": {"owner": <step or null>, "part": "do" | "case:<N>" | "default"}, "after": <step or
+        null>}``. A step is renamed by setting its ``title``;
         its name never changes. In an ordinary chat you may then save the returned ``definition`` with
         ``workflow_update`` and ``base_version`` equal to ``head_version``; when they differ, preview the
         operations on the head first. When the turn comes from the workflow's diagram editor, stop after the

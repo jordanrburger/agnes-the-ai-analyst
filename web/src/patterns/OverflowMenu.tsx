@@ -1,4 +1,5 @@
 import { SearchInput } from '@keboola/design'
+import { AppLink } from './AppLink'
 import { DropdownMenu } from './DropdownMenu'
 import { IconButton } from './IconButton'
 import { EllipsisIcon } from '@keboola/design/icons'
@@ -181,13 +182,9 @@ function Item({
   if (item.href && !item.disabled) {
     return (
       <DropdownMenu.Item asChild className={className}>
-        {item.external ? (
-          <a href={item.href} target="_blank" rel="noopener noreferrer">
-            {item.label}
-          </a>
-        ) : (
-          <a href={item.href}>{item.label}</a>
-        )}
+        <AppLink href={item.href} external={item.external}>
+          {item.label}
+        </AppLink>
       </DropdownMenu.Item>
     )
   }

@@ -16,7 +16,7 @@ function words(text: string, definition: Definition): string {
 
 function plainAt(key: string, source: Obj, definition: Definition): string {
   if (key === 'trigger') return triggerText(definition)
-  return words(plainValue(key, valueAt(source, key), definition), definition)
+  return words(plainValue(key, valueAt(source, key), definition, source), definition)
 }
 
 function asText(value: FormValue | undefined): string {

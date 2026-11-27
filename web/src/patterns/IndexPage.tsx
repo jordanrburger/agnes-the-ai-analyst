@@ -76,6 +76,7 @@ export interface IndexSearchDrawn {
 export interface IndexSearchServer extends IndexSearchBase {
   server: true
   searchText?: never
+  fetchedFor?: string
   debounce?: { maxLength: number }
   drawn?: IndexSearchDrawn
 }
