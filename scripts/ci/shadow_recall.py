@@ -5,6 +5,7 @@ import argparse
 import json
 import statistics
 import sys
+import time
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
@@ -650,6 +651,12 @@ def render_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def log_phase(name: str, started: float, items: int) -> float:
+    now = time.monotonic()
+    print(f"shadow_recall: {name}: {now - started:.0f} s, {items} items", file=sys.stderr, flush=True)
+    return now
+
+
 def build_report(
     runs: list[Run],
     changed: dict[str, set[str]],
@@ -669,8 +676,10 @@ def build_report(
     shared_breakage_hours: int = DEFAULT_SHARED_BREAKAGE_HOURS,
     since: datetime | None = None,
 ) -> dict[str, Any]:
+    started = time.monotonic()
     failures = new_failures(runs)
     shared = shared_breakage(runs, failures, changed, shared_breakage_prs, timedelta(hours=shared_breakage_hours))
+    started = log_phase("new failures and shared breakage", started, len(runs))
     fill_bases(runs)
     skipped: dict[str, int] = defaultdict(int)
     jobs: list[tuple[str, str, list[str]]] = []
@@ -685,7 +694,9 @@ def build_report(
             continue
         jobs.append((run.run_id, run.head_sha, paths))
         kept.append(run)
+    started = log_phase("changed files", started, len(jobs))
     outputs = replay(jobs, workers)
+    started = log_phase("impacted replay", started, len(jobs))
     excluded_counts = {"quarantined_or_flaky": 0, "carried_over": 0, "shared_breakage": 0, "test_file_gone": 0}
     counted_by_run: dict[str, set[str]] = {}
     failing_at: dict[str, set[str]] = defaultdict(set)
@@ -727,6 +738,7 @@ def build_report(
             )
             for test in counted
         }
+    started = log_phase("miss classification", started, len(kept))
     coverage_outputs: dict[str, dict[str, Any]] = {}
     sampled_green = 0
     defect_runs_over_cap = 0
@@ -744,7 +756,9 @@ def build_report(
             if run.run_id in chosen
         ]
         fetch_missing_commits({sha for job in coverage_jobs for sha in job[1:3]})
+        started = log_phase("fetch missing commits", started, len(coverage_jobs))
         coverage_outputs = {out["run_id"]: out for out in replay_coverage(coverage_jobs, workers)}
+        started = log_phase("coverage replay", started, len(coverage_jobs))
     replayed = []
     for run, output in zip(kept, outputs, strict=True):
         counted = counted_by_run[run.run_id]
@@ -875,9 +889,11 @@ def main(argv: list[str] | None = None) -> int:
     if source is None:
         return 0
     since = window_start(args.days)
+    started = time.monotonic()
     by_test = load_results(source, since)
     changed = load_changed(source, since)
     index = load_runs(source, since)
+    started = log_phase("load test data", started, len(by_test))
     if args.flaky_report and args.flaky_report.is_file():
         flaky_ids = set(json.loads(args.flaky_report.read_text(encoding="utf-8"))["flaky_test_ids"])
     else:
@@ -885,6 +901,7 @@ def main(argv: list[str] | None = None) -> int:
         flaky_ids = {item.test_id for item in candidates(scored, DEFAULT_MIN_EVENTS, DEFAULT_MIN_SCORE)}
     flaky_ids |= rerun_flaky(by_test, changed, index, DEFAULT_MIN_EVENTS)
     runs = collect_runs(by_test, index, frozenset(args.events.split(",")))
+    log_phase("flaky scoring and run collection", started, len(runs))
     report = build_report(
         runs,
         changed,
