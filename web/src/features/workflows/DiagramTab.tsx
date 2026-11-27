@@ -19,6 +19,7 @@ import { CollectionName, NO_RUN, RunOverlayDiagram } from './RunOverlay'
 import { summarizeSteps, workflowState, type StepSummary } from './present'
 import type { Definition, WorkflowShow } from './types'
 import { useDiagramEditor } from './editor/DiagramEditor'
+import { useHoldBelow } from './editor/holdInPlace'
 import { SavedVersionNote } from './SavedVersionNote'
 import { UndoControl } from './UndoControl'
 
@@ -87,6 +88,8 @@ export function DiagramTab({
   )
   const narrow = useNarrow()
   const [yamlStart, setYamlStart] = useState<EditStart | null>(null)
+  const [above, setAbove] = useState<HTMLDivElement | null>(null)
+  useHoldBelow(above)
   const [held, setHeld] = useState(false)
   const explicit = pick && pick.basis === basis ? pick.version : null
   const base = versionChoices(active, head)
@@ -341,44 +344,48 @@ export function DiagramTab({
           Edit the newest version
         </IconButton>
       ) : undefined
-    const canvas = (
-      <>
-        {surface.lead}
-        {overlay ? (
-          <RunOverlayDiagram
-            key={wanted}
-            api={api}
-            show={show}
-            version={wanted}
-            plain={plain}
-            plainSelected={selected}
-            onPlainOpen={open}
-            onShowVersion={(next) => choose(next, false)}
-            chosen={chosenRun}
-            idle={surface.body}
-            actions={actions}
-          />
-        ) : (
-          surface.body
-        )}
-      </>
-    )
     content = (
       <>
-        <div ref={surface.frame} className="tw:flex tw:flex-col tw:gap-3">
-          {!header && (reason || newestAction) && (
-            <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
-              {reason && <p className="tw:m-0 tw:text-sm">{reason}</p>}
-              {newestAction}
-            </div>
-          )}
-          {header ? (
-            <SectionCard id="workflow-diagram" {...header}>
-              {canvas}
-            </SectionCard>
-          ) : (
-            canvas
-          )}
+        <div ref={surface.frame} className="tw:flex tw:flex-col">
+          <div ref={setAbove} className="tw:flex tw:flex-col tw:gap-3 tw:pb-4 tw:empty:hidden">
+            {!header && (reason || newestAction) && (
+              <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+                {reason && <p className="tw:m-0 tw:text-sm">{reason}</p>}
+                {newestAction}
+              </div>
+            )}
+            {header ? (
+              <SectionCard
+                id="workflow-diagram"
+                title={header.title}
+                badges={header.badges}
+                description={header.description}
+                actions={header.actions}
+                divider={false}
+              >
+                {surface.lead}
+              </SectionCard>
+            ) : null}
+          </div>
+          <div className="tw:min-w-0">
+            {overlay ? (
+              <RunOverlayDiagram
+                key={wanted}
+                api={api}
+                show={show}
+                version={wanted}
+                plain={plain}
+                plainSelected={selected}
+                onPlainOpen={open}
+                onShowVersion={(next) => choose(next, false)}
+                chosen={chosenRun}
+                idle={surface.body}
+                actions={actions}
+              />
+            ) : (
+              surface.body
+            )}
+          </div>
         </div>
         <SectionCard id="workflow-steps" title="Steps as a list" collapsible="closed">
           <FactList

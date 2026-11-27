@@ -46,7 +46,8 @@ You have one conversation with the designer for each workflow. **Start over**
 in the window's header makes the designer forget it: a **Context cleared** line
 is drawn, the designer no longer sees the messages above it, and the messages
 stay in the window to read (**Show earlier messages** under the line shows
-them again). It is offered once you have said something since the last start,
+them again). While it clears, the window says "Clearing the context…"
+and nothing else is added to it. It is offered once you have said something since the last start,
 and not while the designer is still answering. A long conversation is compacted
 by itself as it grows. When it reaches its length limit, the designer starts
 over by itself, and the line says so; tell it again what still matters. When
@@ -136,7 +137,15 @@ approval on the step that does it, so they approve the exact content in one
 click. It does not add a separate person step that approves something not yet
 produced. A person step stays for a real decision that changes the path, such as
 "approve the price fix: yes or no" before drafting; a step after it still
-carries its own approval when its content is new to that person.
+carries its own approval when its content is new to that person. When you ask
+it to "ask me to approve it" and nothing is written outside, the person step it
+adds answers with a yes or no and an optional note, so the person gets
+**Approve** and **Reject** instead of a text field.
+
+When you name the workflow ("call it Weekly report"), the designer renames it
+and the name at the top of the page follows as soon as the rename is saved. A
+rename asks for your confirmation like any other change of an artifact's
+settings; asking for the name it already has changes nothing and asks nothing.
 
 ## What you approve
 

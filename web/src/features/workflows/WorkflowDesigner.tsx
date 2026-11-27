@@ -26,7 +26,7 @@ import {
   type DesignerQuestion,
   type DesignerView,
 } from './DesignerBubble'
-import { WORKFLOW_SAVED_MESSAGE } from './designer'
+import { WORKFLOW_RENAMED_MESSAGE, WORKFLOW_SAVED_MESSAGE } from './designer'
 import { readDesignerView, saveDesignerView, useDesignerDock, useRoomWidth } from './designerDock'
 import { pageAbout, pageTab } from './designerPage'
 import { ALL_OF, DEFINITION_KEY, LIST_KEY, READINESS_ALL, RUN_KEY, SHOW_KEY } from './keys'
@@ -267,6 +267,11 @@ export function WorkflowDesigner({
       if (message.artifactId !== id) return
       if (message.type === WORKFLOW_FRAME_READY_MESSAGE && source && 'postMessage' in source)
         frame.current = source as Window
+      if (message.type === WORKFLOW_RENAMED_MESSAGE) {
+        void queryClient.invalidateQueries({ queryKey: SHOW_KEY(id) })
+        void queryClient.invalidateQueries({ queryKey: LIST_KEY })
+        return
+      }
       const target = surfaceRef.current
       if (target) {
         target.onMessage(message, source)
@@ -291,7 +296,7 @@ export function WorkflowDesigner({
         void router.navigate({ href: rest ? `${pathname}?${rest}` : pathname })
       }
     },
-    [id, refresh, router],
+    [id, refresh, router, queryClient],
   )
 
   const [roomRef, room] = useRoomWidth()

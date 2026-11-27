@@ -11884,6 +11884,7 @@ class ChatManager:
         if grant_key is None:
             grant_key = (
                 (None if api else await self._private_artifact_grant(live, frame))
+                or (None if api else await self._unchanged_settings_grant(live, frame))
                 or (None if api else await self._autopilot_remember_grant(frame))
                 or (None if api else await self._app_agent_handoff_grant(live, frame))
                 or (await self._live_level_grant(live, frame))
@@ -11999,6 +12000,22 @@ class ChatManager:
             logger.warning("approval policy check failed for session %s", live.chat_id, exc_info=True)
             return None
         return "private_artifact" if allowed else None
+
+    async def _unchanged_settings_grant(self, live: LiveSession, frame: dict) -> str | None:
+        tool = approval_preview.bare_tool_name(frame.get("tool"))
+        if tool != approval_policy.SETTINGS_TOOL:
+            return None
+        try:
+            principal = await asyncio.to_thread(
+                lambda: approval_preview.lookup_principal(self._repo.get_session(live.chat_id), live.user_email)
+            )
+            kept = await asyncio.to_thread(
+                approval_policy.keeps_settings, tool, approval_preview.arguments_of(frame), principal
+            )
+        except Exception:
+            logger.warning("unchanged settings check failed for session %s", live.chat_id, exc_info=True)
+            return None
+        return "settings_unchanged" if kept else None
 
     async def _autopilot_remember_grant(self, frame: dict) -> str | None:
         tool = approval_preview.bare_tool_name(frame.get("tool"))

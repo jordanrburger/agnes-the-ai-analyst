@@ -140,6 +140,11 @@ def workflow_json_schema() -> dict[str, Any]:
                 **_string(200),
                 "description": f"who answers: $bindings.<person or role>, or {RUN_STARTER} for whoever started the run",
             },
+            "output_schema": {
+                "description": "the fields a step answers with. An agent step always declares them. A human step "
+                'that asks for a yes or no declares {approved: bool, "note?": string} and nothing else: the person '
+                "then gets Approve and Reject instead of a text field, and later steps read $<step>.output.approved",
+            },
             "fallback": {
                 **_string(200),
                 "description": f"only with human: {RUN_STARTER}: the $bindings.<person or role> who answers when "
@@ -600,7 +605,7 @@ def _workflow_part(schema: dict[str, Any]) -> dict[str, Any]:
             _structure(schema, "bindings", "Bindings", ("set_binding", "remove_binding")),
         ],
         "yaml_only": _yaml_only(
-            ("workflow", "Workflow name"),
+            ("workflow", "Name in the YAML"),
             ("trigger.form", "Start from a form"),
             ("trigger.event", "Start on a Jira event"),
             ("consents", "Consents"),
@@ -856,7 +861,9 @@ def editor_catalogue(
                     step,
                     "output_schema",
                     "Answer fields",
-                    "What the person answers with, as flat fields; without them the answer is one text field.",
+                    "What the person answers with, as flat fields; without them the answer is one text field. One "
+                    "yes-or-no field, with at most one optional text field for a note, shows the person Approve and "
+                    "Reject.",
                     "output_fields",
                 ),
             ],

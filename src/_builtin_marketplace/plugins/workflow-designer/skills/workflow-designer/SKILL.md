@@ -64,7 +64,11 @@ said. You need:
    people unless they say so. A person's OK is the approval on the write itself
    (`approval: person($bindings.<who>)`): one decision, one click on the exact
    content. Never add a person step that asks the same person to approve the
-   same thing before or after that write.
+   same thing before or after that write. A person step that asks for a yes
+   or no where no write carries the approval gets
+   `output_schema: {approved: bool, "note?": string}`: the person then gets
+   Approve and Reject, and later steps read `$<step>.output.approved`. Never
+   ask for a decision as a text field.
 7. **Failure and repeats.** What if a read fails, what if the same item shows
    up twice (dedupe), and an upper bound for any loop.
 
@@ -231,7 +235,7 @@ Give the user, in their language:
 3. The definition itself only when the user asks for it, as a fenced YAML
    block. Chat answers are Markdown only: never write HTML tags such as
    `<details>`. Once a save has succeeded, name the saved version and say the
-   definition is on the Definition tab.
+   definition is on the Versions tab, where its readiness is shown too.
 
 Ask whether to save it. Apply their changes and validate again.
 
