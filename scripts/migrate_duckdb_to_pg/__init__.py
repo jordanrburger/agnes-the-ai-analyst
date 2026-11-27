@@ -131,6 +131,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "chat_owner": ["chat_id"],
     "artifact_search_sections": ["artifact_id", "page_id", "ordinal", "model_fingerprint"],
     "search_vectors": ["doc_id", "model"],
+    "extraction_run_days": ["day", "connection_id", "status", "phase", "top_level"],
     "artifact_page_aliases": ["artifact_id", "alias"],
     "artifact_revision_link_scans": ["page_id", "revision"],
     "artifact_revision_links": ["page_id", "revision", "ordinal"],

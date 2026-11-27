@@ -38,6 +38,9 @@ INTERRUPTED = "interrupted"
 FAILED = "failed"
 STATUSES = (RUNNING, DONE, INTERRUPTED, FAILED)
 PARTIAL_SHARD_RERUN_KEY = "partial_shard_rerun"
+HISTORY_KEEP_NEWEST = 20
+HISTORY_KEEP_COMPLETED = 10
+HISTORY_STATEMENT_TIMEOUT_MS = 30_000
 
 #: JSONB columns — decoded back to dicts on read so a caller never has to
 #: care whether the driver handed back a string or a mapping.
@@ -71,6 +74,71 @@ _REPORT_LIST_PROJECTION = "(report - 'failed_items' - 'skipped_items') AS report
 #: Task 8). A CHILD row's own ``shards_total`` is always ``NULL`` by
 #: construction (a shard is never itself sharded), so this costs nothing on
 #: :meth:`children_for`'s use of the same column list.
+_INTEGER = "'^[0-9]{1,15}$'"
+_DECIMAL = "'^[0-9]{1,12}([.][0-9]{1,8})?$'"
+_USAGE_OBJECT = "CASE WHEN jsonb_typeof(usage) = 'object' THEN usage ELSE '{}'::jsonb END"
+
+
+def _usage_sum(key: str, cast: str, pattern: str) -> str:
+    return (
+        f"COALESCE(SUM((SELECT COALESCE(SUM(CAST(stage.value ->> '{key}' AS {cast})), 0) "
+        f"FROM jsonb_each({_USAGE_OBJECT}) AS stage "
+        f"WHERE jsonb_typeof(stage.value) = 'object' AND stage.value ->> '{key}' ~ {pattern})), 0)"
+    )
+
+
+_HISTORY_KEEPERS = (
+    "SELECT id FROM ("
+    "(SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
+    "ORDER BY started_at DESC LIMIT :newest) "
+    "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
+    "AND status = 'failed' ORDER BY started_at DESC LIMIT 1) "
+    "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
+    "AND status IN ('done', 'interrupted') ORDER BY started_at DESC LIMIT :completed) "
+    "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
+    "AND status IN ('done', 'interrupted', 'failed') AND finished_at IS NOT NULL "
+    "ORDER BY finished_at DESC LIMIT 1)) AS keepers"
+)
+
+_HISTORY_CONNECTIONS = (
+    "WITH RECURSIVE ids AS ("
+    "(SELECT connection_id FROM extraction_runs ORDER BY connection_id LIMIT 1) "
+    "UNION ALL "
+    "SELECT (SELECT connection_id FROM extraction_runs WHERE connection_id > ids.connection_id "
+    "ORDER BY connection_id LIMIT 1) FROM ids WHERE ids.connection_id IS NOT NULL) "
+    "SELECT connection_id FROM ids WHERE connection_id IS NOT NULL"
+)
+
+_HISTORY_HAS_OLD = (
+    "SELECT EXISTS (SELECT 1 FROM extraction_runs WHERE connection_id = :cid AND started_at < :before "
+    "AND status <> 'running')"
+)
+
+_HISTORY_PRUNE_BATCH = (
+    "WITH doomed AS ("
+    "SELECT id, status, phase, parent_run_id, started_at, files_seen, files_done, usage FROM extraction_runs "
+    "WHERE connection_id = :cid AND started_at < :before AND status <> 'running' "
+    "AND id <> ALL(:keep) AND (parent_run_id IS NULL OR parent_run_id <> ALL(:keep)) "
+    "ORDER BY started_at LIMIT :limit FOR UPDATE SKIP LOCKED), "
+    "summed AS ("
+    "INSERT INTO extraction_run_days (day, connection_id, status, phase, top_level, runs, files_seen, files_done, "
+    "input_tokens, output_tokens, estimated_cost_usd) "
+    "SELECT CAST((started_at AT TIME ZONE 'UTC') AS date), CAST(:cid AS text), status, COALESCE(phase, ''), "
+    "parent_run_id IS NULL, count(*), SUM(files_seen), SUM(files_done), "
+    f"{_usage_sum('input_tokens', 'bigint', _INTEGER)}, {_usage_sum('output_tokens', 'bigint', _INTEGER)}, "
+    f"{_usage_sum('estimated_cost_usd', 'numeric', _DECIMAL)} "
+    "FROM doomed GROUP BY 1, 2, 3, 4, 5 "
+    "ON CONFLICT (day, connection_id, status, phase, top_level) DO UPDATE SET "
+    "runs = extraction_run_days.runs + EXCLUDED.runs, "
+    "files_seen = extraction_run_days.files_seen + EXCLUDED.files_seen, "
+    "files_done = extraction_run_days.files_done + EXCLUDED.files_done, "
+    "input_tokens = extraction_run_days.input_tokens + EXCLUDED.input_tokens, "
+    "output_tokens = extraction_run_days.output_tokens + EXCLUDED.output_tokens, "
+    "estimated_cost_usd = extraction_run_days.estimated_cost_usd + EXCLUDED.estimated_cost_usd "
+    "RETURNING 1) "
+    "DELETE FROM extraction_runs WHERE id IN (SELECT id FROM doomed)"
+)
+
 _RUN_LIST_COLUMNS = (
     "id, connection_id, job_id, status, phase, started_at, finished_at, checkpoint_at, "
     "files_seen, files_done, enumeration_done, " + _REPORT_LIST_PROJECTION + ", progress, usage, skips, error, "
@@ -839,3 +907,27 @@ class ExtractionRunsPgRepository:
                 .first()
             )
         return _decode_row(dict(row)) if row else None
+
+    def history_connections(self) -> List[str]:
+        with self._engine.connect() as conn:
+            return [str(r[0]) for r in conn.execute(sa.text(_HISTORY_CONNECTIONS)).all()]
+
+    def has_history_before(self, connection_id: str, before: datetime) -> bool:
+        with self._engine.connect() as conn:
+            return bool(conn.execute(sa.text(_HISTORY_HAS_OLD), {"cid": connection_id, "before": before}).scalar())
+
+    def history_keepers(self, connection_id: str) -> List[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(_HISTORY_KEEPERS),
+                {"cid": connection_id, "newest": HISTORY_KEEP_NEWEST, "completed": HISTORY_KEEP_COMPLETED},
+            ).all()
+        return [str(r[0]) for r in rows]
+
+    def prune_history_batch(self, connection_id: str, *, before: datetime, keep: List[str], limit: int) -> int:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {HISTORY_STATEMENT_TIMEOUT_MS}"))
+            return conn.execute(
+                sa.text(_HISTORY_PRUNE_BATCH),
+                {"cid": connection_id, "before": before, "keep": list(keep), "limit": int(limit)},
+            ).rowcount

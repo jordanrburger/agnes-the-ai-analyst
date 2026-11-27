@@ -18,10 +18,10 @@ Two properties the columns exist to preserve:
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
 import sqlalchemy as sa
-from sqlalchemy import Boolean, DateTime, String, Text
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, Numeric, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -91,3 +91,19 @@ class ExtractionRun(Base):
     #: advanced atomically by ``finish_shard`` (Task 4). ``0`` on every row,
     #: including a non-parent one, where it is simply unused.
     shards_done: Mapped[int] = mapped_column(sa.Integer, server_default="0", nullable=False)
+
+
+class ExtractionRunDay(Base):
+    __tablename__ = "extraction_run_days"
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    connection_id: Mapped[str] = mapped_column(String, primary_key=True)
+    status: Mapped[str] = mapped_column(String, primary_key=True)
+    phase: Mapped[str] = mapped_column(String, primary_key=True, server_default="")
+    top_level: Mapped[bool] = mapped_column(Boolean, primary_key=True)
+    runs: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    files_seen: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    files_done: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    estimated_cost_usd: Mapped[float] = mapped_column(Numeric(14, 4), nullable=False, server_default="0")

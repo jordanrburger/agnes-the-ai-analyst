@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+import logging
+import time
+from datetime import UTC, datetime, timedelta
+
+from app.instance_config import get_extraction_runs_retention_days
+from src.repositories import RequiresPostgresBackend, extraction_runs_repo
+
+BATCH_SIZE = 1000
+BUDGET_SECONDS = 20.0
+logger = logging.getLogger(__name__)
+
+
+def run_extraction_runs_prune(payload: dict) -> dict:
+    days = get_extraction_runs_retention_days()
+    if days <= 0:
+        return {"pruned": 0, "skipped": "keep_forever"}
+    try:
+        repo = extraction_runs_repo()
+    except RequiresPostgresBackend:
+        return {"pruned": 0, "skipped": "not_postgres"}
+    before = datetime.now(UTC) - timedelta(days=days)
+    deadline = time.monotonic() + BUDGET_SECONDS
+    pruned = 0
+    drained = True
+    for connection_id in repo.history_connections():
+        if not repo.has_history_before(connection_id, before):
+            continue
+        keep = repo.history_keepers(connection_id)
+        while True:
+            if time.monotonic() >= deadline:
+                drained = False
+                break
+            deleted = repo.prune_history_batch(connection_id, before=before, keep=keep, limit=BATCH_SIZE)
+            pruned += deleted
+            if deleted < BATCH_SIZE:
+                break
+        if not drained:
+            break
+    if pruned:
+        logger.info("extraction runs prune: deleted %d runs older than %d days, drained=%s", pruned, days, drained)
+    return {"pruned": pruned, "days": days, "drained": drained}
