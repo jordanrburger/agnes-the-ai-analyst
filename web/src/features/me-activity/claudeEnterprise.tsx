@@ -1,4 +1,4 @@
-import { Badge, Button } from '@keboola/design'
+import { Button } from '@keboola/design'
 import {
   FactList,
   IndexBody,
@@ -69,10 +69,12 @@ const productColumns: Column<Product>[] = [
   {
     id: 'product',
     header: 'Product',
+    col: { width: '40%' },
     cell: (row) => (
       <ResourceName
         title={productLabel(row.product)}
-        badge={row.counted_by_otel ? <Badge color="gray-inverse">Reference</Badge> : undefined}
+        variant="card"
+        meta={row.counted_by_otel ? 'Reference' : undefined}
       />
     ),
   },
@@ -138,7 +140,7 @@ function usageSection(usage: Usage, days: number): DetailSection {
     footer: (
       <>
         {usage.products.some((row) => row.counted_by_otel)
-          ? 'Claude Code is marked Reference and is not part of Tokens outside Claude Code, because session telemetry counts it separately. '
+          ? 'Claude Code is not part of Tokens outside Claude Code, because session telemetry counts it separately. '
           : null}
         Anthropic can revise figures until about 7 days after a month ends.{' '}
         <Freshness scope={usage} />
