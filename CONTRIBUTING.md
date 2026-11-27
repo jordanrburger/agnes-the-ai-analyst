@@ -274,12 +274,13 @@ blocking work elsewhere, so review holds the line there ([`REVIEW.md`](REVIEW.md
 
 ## Bound what one request can cost
 
-An endpoint or tool that returns a pageable collection or document that grows
-with data has a byte cap as well as a row cap and reports truncation (`total`,
-`next`, or the continuation fields it already has) so its clients page; a
-bounded result that cannot be paged (an ad-hoc SQL result) says it was cut
-(`truncated`); an output cap comes with paging, never a refusal,
-unless the budget cannot hold one page (a typed error that names the setting).
+An endpoint or tool whose output grows with data caps its serialized size, and a
+collection of rows caps its row count too. Pageable output (a collection, or a
+document read by offset) reports truncation with a continuation (`total`,
+`next`, `next_offset`, or the fields it already has), so its cap comes with
+paging, never a refusal, unless the budget cannot hold one page (a typed error
+that names the setting). A bounded result that cannot be paged (an ad-hoc SQL
+result) says it was cut (`truncated`).
 One that materialises server-side data in memory also has a concurrency limit.
 A streaming export or download keeps its response format and instead bounds its
 working memory and concurrency and stops when the client disconnects. Background work in the API process
@@ -1010,7 +1011,7 @@ mirror is missing.
 | A new or changed derived credential (issuer, redemption, revocation, logout) | the credential stores its parent and its redemption path refuses it once the parent is revoked or deleted (expiry inheritance decided per kind), in one function per kind on REST, MCP and CLI alike. Full rule: [`security.md` §14](.claude/skills/agnes-conventions/references/security.md#14-every-credential-names-its-parent-and-dies-with-it) | BLOCKING | partly — per-kind regressions such as `tests/test_data_app_git_credential_parent_binding.py`; no sweep over every kind (`REVIEW.md` §11) |
 | A new or changed error or refusal response | no exception text in the body; one mapper shared with sibling routes, previews and dry runs; an invisible resource refused as missing unless `docs/RBAC.md` names the route as an intended exception (the catalog's `not_shared`). Full rule: [`security.md` §15](.claude/skills/agnes-conventions/references/security.md#15-error-and-refusal-bodies) | BLOCKING | none — review only (`REVIEW.md` §11) |
 | Untrusted text reaching a Markdown plain-text preview, CLI output, a cookie, or a consumer of a fenced tool-output field | the sink rule in [`security.md` §16](.claude/skills/agnes-conventions/references/security.md#16-sinks-beyond-innerhtml) | BLOCKING | partly — `tests/test_document_read_fence_guard.py` sweeps the MCP and CLI document readers; the rest is review only (`REVIEW.md` §11) |
-| An endpoint, tool or background task whose response or working set grows with data | a byte cap as well as a row cap and truncation reported, with paging for a pageable collection or document; bounded memory, concurrency and cancellation for a streaming export; bounded background work. Full rule: [Bound what one request can cost](#bound-what-one-request-can-cost) | BLOCKING | none — review only |
+| An endpoint, tool or background task whose response or working set grows with data | a serialized-size cap (and a row cap for rows), truncation reported, and paging for pageable output; bounded memory, concurrency and cancellation for a streaming export; bounded background work. Full rule: [Bound what one request can cost](#bound-what-one-request-can-cost) | BLOCKING | none — review only |
 | A capability needs staged enablement or rapid independent disablement; a new outbound destination, data export, paid external call or surface reachable without sign-in always needs an off control | Share one switch across the affected surfaces. For a new switch, add the registry entry (staged rollout: `purpose="rollout"`, `default=False`, `issue`, `introduced`; permanent emergency control: `purpose="kill"`, default on), the row in `docs/feature-flags.md` and the RC flag-sweep entry (`SWEEP` or a reasoned `EXCLUDED_FROM_SWEEP` entry in `tests/remote/test_admin_config.py`). Verify both states. See [When a feature needs a rollout switch](#when-a-feature-needs-a-rollout-switch). | BLOCKING | `tests/test_switches.py` (registry fields and sweep entry) + review (operational reason and coverage) |
 | New or moved test file under `tests/remote/` | its place in a shard of `tests/remote/shards.yaml`, which the release regression splits across parallel jobs; a file that writes server config or toggles a flag instance-wide goes in the exclusive shard | BLOCKING | `tests/test_rc_shards.py` (every collected test file belongs to exactly one shard; `python3 scripts/rc/shards.py check`) |
 | New user-visible switch (feature flag, theme, layout, mode) | an entry in `app.switches.SWITCHES` + a row in `docs/feature-flags.md` (see that doc's "How to add a switch") — never a hand-rolled `os.environ.get(...)` / `get_value(...)` pair | BLOCKING | `tests/test_switches.py` (registry integrity) + `tests/test_admin_configure_api.py` (editable-section derivation) |

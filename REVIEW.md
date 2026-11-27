@@ -425,9 +425,10 @@ sections 10 and 14-16.
 
 **Flag:**
 
-- a derived-credential mint with no stored parent, or a parent-revocation check
-  in one transport instead of the one shared decision for that credential kind
-  (security.md section 14);
+- a derived-credential mint with no stored parent, a parent-revocation check
+  in one transport instead of the one shared decision for that credential kind,
+  or a consumer that drops a check its kind needs (audience, resource binding,
+  expiry, one-time consumption; security.md section 14);
 - `detail=str(exc)` or a provider or database error returned to a caller;
 - untrusted text into a sink in a way its security.md section forbids (for
   example a regex Markdown strip, a raw CLI cell, a new cookie scope shared with

@@ -33,8 +33,9 @@ Otherwise return `OUT_OF_SCOPE` and stop.
 2. A new or changed derived-credential issuer, redemption, revocation or
    logout: the credential stores its parent, the one shared parent check for
    its kind refuses it once the parent is revoked, on REST, MCP and CLI alike,
-   and the consumer still checks audience and resource binding (security.md
-   section 14).
+   and the consumer (or the shared verifier for it) still checks audience,
+   resource binding, expiry and, where the kind has it, one-time consumption
+   (security.md section 14).
 3. Error paths: no exception text in a response; refusals of an invisible
    resource answer as missing unless `docs/RBAC.md` names the exception
    (section 15).
@@ -53,7 +54,8 @@ Otherwise return `OUT_OF_SCOPE` and stop.
 ## Output
 
 One Markdown section per finding: `## <CLASS>`, a severity (`BLOCKING` for a
-violation of `REVIEW.md` section 4 or 11, otherwise `ADVISORY`), the `file:line`, the
+violation of `REVIEW.md` section 4 or 11 or of a BLOCKING sync-map row, otherwise
+`NON-BLOCKING`), the `file:line`, the
 security.md section, the concrete input that reaches the sink, and the
 sibling sites. End with `OVERALL: N findings`. Do not report code the diff
 does not touch unless the change makes it inconsistent.
