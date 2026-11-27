@@ -10,11 +10,11 @@ MAX_LABEL_CHARS = 40
 _LABEL = rf"[^\s$:\-*+#>|\[][^$:\n]{{0,{MAX_LABEL_CHARS - 1}}}"
 _ROW = re.compile(rf"^\s*(?P<label>{_LABEL}):[ \t]+(?P<value>\S.*?)\s*$")
 _HEAD = re.compile(rf"^\s*(?P<label>{_LABEL}):\s*$")
-_FENCE = re.compile(r"^\s*(?P<fence>`{3,}|~{3,})")
+_FENCE = re.compile(r"^\s*(`{3,}|~{3,})", re.M)
 
 
 def split_task(template: Any) -> list[dict[str, str]] | None:
-    if not isinstance(template, str) or REFERENCE_PATTERN.search(template) is None:
+    if not isinstance(template, str) or REFERENCE_PATTERN.search(template) is None or _FENCE.search(template):
         return None
     lines = template.split("\n")
     parts: list[dict[str, str]] = []
@@ -32,24 +32,9 @@ def split_task(template: Any) -> list[dict[str, str]] | None:
             _HEAD.match(lines[at]) and at + 1 < len(lines) and REFERENCE_PATTERN.search(lines[at + 1])
         )
 
-    fence = ""
     index = 0
     while index < len(lines):
         line = lines[index]
-        mark = _FENCE.match(line)
-        if fence or mark:
-            if not fence and mark:
-                fence = mark["fence"]
-            elif (
-                mark
-                and mark["fence"][0] == fence[0]
-                and len(mark["fence"]) >= len(fence)
-                and not line.strip()[len(mark["fence"]) :].strip()
-            ):
-                fence = ""
-            text.append(line)
-            index += 1
-            continue
         row = _ROW.match(line)
         if row and REFERENCE_PATTERN.search(row["value"]):
             flush()
@@ -59,7 +44,7 @@ def split_task(template: Any) -> list[dict[str, str]] | None:
         head = _HEAD.match(line)
         if head and index + 1 < len(lines) and REFERENCE_PATTERN.search(lines[index + 1]):
             end = index + 2
-            while end < len(lines) and lines[end].strip() and not starts_part(end) and not _FENCE.match(lines[end]):
+            while end < len(lines) and lines[end].strip() and not starts_part(end):
                 end += 1
             flush()
             parts.append({"label": head["label"].strip(), "value": "\n".join(lines[index + 1 : end])})

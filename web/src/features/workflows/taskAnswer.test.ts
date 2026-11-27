@@ -79,6 +79,7 @@ describe('the question a person reads', () => {
       'Check it.\\\nCustomer: Acme\\\nCar: VW',
     )
     expect(withLineBreaks('- one\n- two')).toBe('- one\n- two')
+    expect(withLineBreaks('Run:\n```\na\nb\n```')).toBe('Run:\n```\na\nb\n```')
     expect(withLineBreaks('First.\n\nSecond.')).toBe('First.\n\nSecond.')
     expect(withLineBreaks('A\r\nB')).toBe('A\\\nB')
     expect(withLineBreaks('Text\n    code()')).toBe('Text\n    code()')
