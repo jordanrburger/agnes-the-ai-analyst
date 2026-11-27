@@ -411,18 +411,43 @@ class KnowledgeRepositoryIndexPgRepository:
     def drop_retired_vectors(self, *, reader: RepositoryReader, keep_model: str, limit: int) -> int:
         reader.require_vector_state()
         dim = BUILTIN_MODELS[keep_model][1]
+        params = {"model": keep_model, "dim": dim, "limit": int(limit)}
+        retired = (
+            "o.model <> :model AND (EXISTS (SELECT 1 FROM knowledge_repository_chunk_vectors k "
+            "WHERE k.chunk_id = o.chunk_id AND k.model = :model) OR EXISTS (SELECT 1 FROM "
+            "knowledge_repository_chunks c WHERE c.id = o.chunk_id AND cardinality(c.embedding) = :dim))"
+        )
+        superseded = (
+            "c.embedding IS NOT NULL AND cardinality(c.embedding) <> :dim AND EXISTS (SELECT 1 FROM "
+            "knowledge_repository_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model)"
+        )
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_RETIRE_TIMEOUT_MS}"))
+            candidates = list(
+                conn.execute(
+                    sa.text(
+                        f"(SELECT o.chunk_id FROM knowledge_repository_chunk_vectors o WHERE {retired} LIMIT :limit) "
+                        f"UNION (SELECT c.id FROM knowledge_repository_chunks c WHERE {superseded} LIMIT :limit)"
+                    ),
+                    params,
+                ).scalars()
+            )
+            conn.execute(
+                sa.text(
+                    "SELECT 1 FROM knowledge_repository_files f WHERE EXISTS (SELECT 1 FROM "
+                    "knowledge_repository_chunks c WHERE c.id = ANY(:ids) AND c.user_id = f.user_id "
+                    "AND c.path = f.path) ORDER BY f.user_id, f.path FOR UPDATE"
+                ),
+                {"ids": candidates},
+            )
             touched = list(
                 conn.execute(
                     sa.text(
                         "DELETE FROM knowledge_repository_chunk_vectors WHERE ctid IN (SELECT o.ctid FROM "
-                        "knowledge_repository_chunk_vectors o WHERE o.model <> :model AND (EXISTS (SELECT 1 FROM "
-                        "knowledge_repository_chunk_vectors k WHERE k.chunk_id = o.chunk_id AND k.model = :model) "
-                        "OR EXISTS (SELECT 1 FROM knowledge_repository_chunks c WHERE c.id = o.chunk_id "
-                        "AND cardinality(c.embedding) = :dim)) LIMIT :limit) RETURNING chunk_id"
+                        f"knowledge_repository_chunk_vectors o WHERE o.chunk_id = ANY(:ids) AND {retired} "
+                        "LIMIT :limit) RETURNING chunk_id"
                     ),
-                    {"model": keep_model, "dim": dim, "limit": int(limit)},
+                    {**params, "ids": candidates},
                 ).scalars()
             )
             removed = len(touched)
@@ -431,12 +456,10 @@ class KnowledgeRepositoryIndexPgRepository:
                     conn.execute(
                         sa.text(
                             "UPDATE knowledge_repository_chunks SET embedding = NULL WHERE ctid IN "
-                            "(SELECT c.ctid FROM knowledge_repository_chunks c WHERE c.embedding IS NOT NULL "
-                            "AND cardinality(c.embedding) <> :dim AND EXISTS (SELECT 1 FROM "
-                            "knowledge_repository_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model) "
+                            f"(SELECT c.ctid FROM knowledge_repository_chunks c WHERE c.id = ANY(:ids) AND {superseded} "
                             "LIMIT :limit) RETURNING id"
                         ),
-                        {"model": keep_model, "dim": dim, "limit": int(limit) - removed},
+                        {**params, "ids": candidates, "limit": int(limit) - removed},
                     ).scalars()
                 )
                 removed += len(cleared)

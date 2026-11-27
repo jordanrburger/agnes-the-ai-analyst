@@ -86,22 +86,23 @@ def sync_chunk_vectors(conn: Any, chunk_ids: Sequence[int]) -> None:
 
 def _sync_vectors(conn: Any, chunk_filter: str, params: dict[str, Any]) -> None:
     models = _fingerprints()
-    lost = ["v.model <> ALL(:fingerprints)"]
-    lost_params: dict[str, Any] = {"fingerprints": [fingerprint for _, fingerprint, _ in models]}
-    for i, (key, fingerprint, dimensions) in enumerate(models):
-        lost.append(
-            f"(v.model = :fp{i} AND NOT (COALESCE(cardinality(c.embedding) = :dim{i}, false) OR EXISTS (SELECT 1 FROM "
-            f"knowledge_repository_chunk_vectors cv WHERE cv.chunk_id = c.id AND cv.model = :key{i})))"
+    if models:
+        lost = []
+        lost_params: dict[str, Any] = {}
+        for i, (key, fingerprint, dimensions) in enumerate(models):
+            lost.append(
+                f"(v.model = :fp{i} AND NOT (COALESCE(cardinality(c.embedding) = :dim{i}, false) OR EXISTS (SELECT 1 "
+                f"FROM knowledge_repository_chunk_vectors cv WHERE cv.chunk_id = c.id AND cv.model = :key{i})))"
+            )
+            lost_params.update({f"fp{i}": fingerprint, f"dim{i}": dimensions, f"key{i}": key})
+        conn.execute(
+            sa.text(
+                "DELETE FROM search_vectors v USING search_documents d, knowledge_repository_chunks c "
+                f"WHERE v.doc_id = d.id AND d.kind = :kind AND d.source_id = {_SOURCE_ID} AND {chunk_filter} "
+                f"AND ({' OR '.join(lost)})"
+            ),
+            {**params, **lost_params},
         )
-        lost_params.update({f"fp{i}": fingerprint, f"dim{i}": dimensions, f"key{i}": key})
-    conn.execute(
-        sa.text(
-            "DELETE FROM search_vectors v USING search_documents d, knowledge_repository_chunks c "
-            f"WHERE v.doc_id = d.id AND d.kind = :kind AND d.source_id = {_SOURCE_ID} AND {chunk_filter} "
-            f"AND ({' OR '.join(lost)})"
-        ),
-        {**params, **lost_params},
-    )
     for key, fingerprint, dimensions in models:
         extra = {**params, "fp": fingerprint, "key": key, "dim": dimensions}
         conn.execute(

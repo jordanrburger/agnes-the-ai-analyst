@@ -682,7 +682,7 @@ def test_a_direct_delete_move_and_clear_reach_the_mirror_without_the_sync(vault)
     assert _mirrored_paths() == {}
 
 
-def _a_backend_waits_on_a_lock() -> bool:
+def _a_backend_waits_on_a_lock(blocked_by: int) -> bool:
     import time
 
     import sqlalchemy as sa
@@ -693,7 +693,11 @@ def _a_backend_waits_on_a_lock() -> bool:
     while time.monotonic() < deadline:
         with get_engine().connect() as conn:
             waiting = conn.execute(
-                sa.text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'")
+                sa.text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                    "AND wait_event_type = 'Lock' AND :holder = ANY(pg_blocking_pids(pid))"
+                ),
+                {"holder": blocked_by},
             ).scalar()
         if waiting:
             return True
@@ -724,9 +728,10 @@ def test_the_repair_waits_for_a_writer_holding_the_source_row(vault):
                 "WHERE user_id = 'analyst1' AND path = 'knowledge-base/people/sam.md' FOR UPDATE"
             )
         )
+        holder = writer.execute(sa.text("SELECT pg_backend_pid()")).scalar()
         thread = threading.Thread(target=repair)
         thread.start()
-        assert _a_backend_waits_on_a_lock()
+        assert _a_backend_waits_on_a_lock(holder)
         assert not finished.is_set()
     assert finished.wait(60.0)
     thread.join()
@@ -896,6 +901,70 @@ def test_vectors_of_a_model_with_a_revision_are_not_mirrored(vault, monkeypatch)
     assert _mirror("SELECT count(*) AS n FROM search_vectors")[0].n == 0
 
 
+def test_a_revision_set_later_never_erases_the_vectors_already_mirrored(vault, monkeypatch):
+    from src.artifacts import search_models
+    from src.repositories import knowledge_repository_index_repo
+
+    monkeypatch.setattr("src.ingest.embeddings.embedding_extra_installed", lambda: True)
+    index = knowledge_repository_index_repo()
+    _mirror("UPDATE knowledge_repository_chunks SET embedding = array_fill(0.5::real, ARRAY[384])")
+    _mirror("DELETE FROM search_documents WHERE kind = 'note_chunk'")
+    index.sync_search_index("analyst1")
+    before = _mirror("SELECT count(*) AS n FROM search_vectors")[0].n
+    assert before > 0
+    original = search_models._text
+    monkeypatch.setattr(
+        search_models, "_text", lambda *keys: "r1" if keys == ("embeddings", "model_revision") else original(*keys)
+    )
+
+    label = {"visibility": "private", "federation_scope": [], "visibility_source": "forced"}
+    index.relabel("analyst1", {"knowledge-base/people/sam.md": label}, vault.head)
+
+    assert _mirror("SELECT count(*) AS n FROM search_vectors")[0].n == before
+
+
+def test_a_retirement_waits_for_a_relabel_holding_the_note(vault, monkeypatch):
+    import threading
+
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.repositories import knowledge_repository_index_repo
+
+    monkeypatch.setattr("src.ingest.embeddings.embedding_extra_installed", lambda: True)
+    index = knowledge_repository_index_repo()
+    _mirror("UPDATE knowledge_repository_chunks SET embedding = array_fill(0.5::real, ARRAY[384])")
+    ids = [r.id for r in _mirror("SELECT id FROM knowledge_repository_chunks ORDER BY id")]
+    index.set_missing_embeddings(
+        {chunk: [0.25] * 1024 for chunk in ids}, reader=RepositoryReader.indexer("analyst1"), model="bge-m3"
+    )
+    finished = threading.Event()
+
+    def retire():
+        index.drop_retired_vectors(reader=RepositoryReader.vector_state(), keep_model="bge-m3", limit=1000)
+        finished.set()
+
+    with get_engine().begin() as relabeler:
+        relabeler.execute(
+            sa.text(
+                "UPDATE knowledge_repository_files SET commit_sha = commit_sha "
+                "WHERE user_id = 'analyst1' AND path = 'knowledge-base/people/sam.md'"
+            )
+        )
+        holder = relabeler.execute(sa.text("SELECT pg_backend_pid()")).scalar()
+        thread = threading.Thread(target=retire)
+        thread.start()
+        assert _a_backend_waits_on_a_lock(holder)
+        assert not finished.is_set()
+    assert finished.wait(60.0)
+    thread.join()
+    from src.artifacts.search_models import builtin_config_for
+
+    assert {r.model for r in _mirror("SELECT DISTINCT model FROM search_vectors")} == {
+        builtin_config_for("bge-m3").fingerprint
+    }
+
+
 def test_the_copy_gives_up_a_row_lock_it_cannot_get_and_resumes_later(vault, monkeypatch):
     import threading
 
@@ -930,12 +999,21 @@ def test_the_sweep_queues_at_most_its_limit_of_owners_in_total(vault, monkeypatc
     monkeypatch.setattr(indexer, "enqueue", lambda *args, **kwargs: queued.append(args[0]))
     monkeypatch.setattr(indexer, "RELABEL_SWEEP_LIMIT", 1)
     monkeypatch.setattr("src.knowledge_repository.settings.feature_enabled", lambda: True)
-    monkeypatch.setattr(
-        "src.repositories.knowledge_repository_index_pg.KnowledgeRepositoryIndexPgRepository.owners_with_stale_labels",
-        lambda self, **kwargs: ["stale-owner"],
+    _mirror(
+        "INSERT INTO knowledge_repository_files (user_id, path, blob_sha, commit_sha, visibility, federation_scope, label) "
+        "SELECT 'analyst2', path, blob_sha, commit_sha, visibility, federation_scope, label "
+        "FROM knowledge_repository_files WHERE user_id = 'analyst1'"
     )
-    _mirror("DELETE FROM search_documents WHERE kind = 'note_chunk'")
+    _mirror(
+        "INSERT INTO knowledge_repository_chunks (user_id, path, ordinal, section_path, text, tsv) "
+        "SELECT 'analyst2', path, ordinal, section_path, text, tsv FROM knowledge_repository_chunks "
+        "WHERE user_id = 'analyst1'"
+    )
+    _mirror(
+        "UPDATE knowledge_repository_files SET label = jsonb_set(label, '{classifier_version}', '0'::jsonb) "
+        "WHERE user_id = 'analyst1'"
+    )
 
     indexer.run_relabel_sweep({})
 
-    assert queued == ["stale-owner"]
+    assert queued == ["analyst1"]
