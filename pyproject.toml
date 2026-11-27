@@ -462,7 +462,7 @@ line-length = 120
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["F", "B006", "B017", "B023"]
+select = ["F", "B006", "B017", "B023", "PLE", "LOG", "RUF006"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/artifacts/test_summaries_service.py" = ["F811"]
