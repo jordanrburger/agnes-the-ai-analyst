@@ -258,6 +258,42 @@ def test_the_query_the_search_runs_is_served_by_the_index(pgvector):
     assert "ix_search_vectors_hnsw_" in plan, plan
 
 
+def test_a_scope_that_starves_the_index_scan_gets_the_exact_answer(pgvector):
+    import random
+
+    import sqlalchemy as sa
+
+    repo = search_index_repo()
+    rng = random.Random(3)
+    near = [1.0] + [0.0] * 7
+    far = [-1.0] + [0.0] * 7
+    for owner, vector, count in (("owner-b", near, 3000), ("owner-a", far, 20)):
+        rows = [_doc(f"{owner}-{i}", f"{owner} text {i}", owner) for i in range(count)]
+        ids = repo.upsert_documents("note_chunk", rows)
+        repo.set_vectors(
+            "bge-m3", [(ids[r["source_id"]], [x + rng.uniform(-0.01, 0.01) for x in vector]) for r in rows]
+        )
+    scope = OwnerRefScope({"note_chunk": frozenset({"owner-a"})})
+    exact = repo.vector_candidates("bge-m3", near, scope, 5)
+    assert len(exact) == 5
+    assert repo.ensure_vector_index("bge-m3") is True
+    settings = "hnsw.max_scan_tuples = 3", "enable_sort = off"
+    with pgvector.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        database = conn.execute(sa.text("SELECT current_database()")).scalar()
+        for setting in settings:
+            conn.execute(sa.text(f'ALTER DATABASE "{database}" SET {setting}'))
+    repo._engine.dispose()
+    try:
+        rows = repo.vector_candidates("bge-m3", near, scope, 5)
+    finally:
+        with pgvector.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            for setting in settings:
+                conn.execute(sa.text(f'ALTER DATABASE "{database}" RESET {setting.split(" ")[0]}'))
+        repo._engine.dispose()
+
+    assert [r["id"] for r in rows] == [r["id"] for r in exact]
+
+
 def test_a_retired_model_takes_its_index_and_an_odd_model_name_never_reaches_sql(pgvector):
     repo = search_index_repo()
     ids = repo.upsert_documents("note_chunk", [_doc("a", "alpha")])

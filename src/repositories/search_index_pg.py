@@ -177,7 +177,10 @@ class SearchIndexPgRepository:
             deleted = conn.execute(
                 sa.text("DELETE FROM search_vectors WHERE NOT (model = ANY(:keep))"), {"keep": list(keep)}
             ).rowcount
-        self._drop_indexes_except({hnsw_index_name(model) for model in keep})
+        try:
+            self._drop_indexes_except({hnsw_index_name(model) for model in keep})
+        except sa.exc.DBAPIError:
+            logger.warning("search_vectors: dropping the index of a retired model failed", exc_info=True)
         return deleted
 
     def _drop_indexes_except(self, keep: set[str]) -> None:
@@ -299,7 +302,9 @@ class SearchIndexPgRepository:
         readable = scope.readable_documents("d")
         indexed = self.vector_index_dimensions(model) if _MODEL_LITERAL.fullmatch(model) else None
         if indexed is not None and indexed == len(query_vector):
-            return self._indexed_candidates(model, query_vector, readable, limit, kinds)
+            found = self._indexed_candidates(model, query_vector, readable, limit, kinds)
+            if len(found) >= int(limit):
+                return found
         kind_filter = " WHERE d.kind = ANY(:kinds)" if kinds else ""
         stmt = sa.text(
             f"SELECT {_DOC_COLUMNS}, v.embedding FROM {readable.text} "
