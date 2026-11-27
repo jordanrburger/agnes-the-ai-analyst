@@ -258,16 +258,48 @@ def card(context: ChatContext, offer: dict[str, Any] | None, service: str) -> di
         return {**common, "kind": "attach" if context.owns_agent else "not_in_agent"}
     if offer["state"] == REQUESTED:
         return {**common, "kind": "requested"}
-    if not context.own_credential or not _can_approve_now(context.user):
-        return {**common, "kind": "request_access"}
-    if approvable(offer["source_id"]):
+    if person_is_admin(context.user) and not approvable(offer["source_id"]):
+        return {**common, "kind": "not_ready", "href": f"{REGISTER_HREF}/{quote(offer['source_id'], safe='')}"}
+    if context.own_credential and _can_approve_now(context.user):
         return {**common, "kind": "request_access", "admin": True}
-    return {
-        **common,
-        "kind": "request_access",
-        "admin": True,
-        "href": f"{REGISTER_HREF}/{quote(offer['source_id'], safe='')}",
-    }
+    return {**common, "kind": "request_access"}
+
+
+STATE_IN_WORDS = {
+    CONNECTED: "works now",
+    SIGN_IN_NEEDED: "the person has to sign in first",
+    NO_ACCESS: "not shared with the person",
+    REQUESTED: "the person asked for it and an admin has not decided",
+}
+
+
+def what_to_say(shown: dict[str, Any]) -> str:
+    name = shown["name"]
+    agent = shown.get("agent_name") or "this chat"
+    kind = shown["kind"]
+    if kind == "connect":
+        return f"The card signs the person in to {name} with their own account; {agent} can use it after that."
+    if kind == "attach":
+        return f"{name} is connected for the person; the card lets {agent} use it."
+    if kind == "ready":
+        return f"{name} works in this chat now."
+    if kind == "not_in_agent":
+        return f"{name} is connected for the person, but {agent} does not use it and only its owner can add it."
+    if kind == "requested":
+        return f"The person already asked for {name} and an admin has not decided yet."
+    if kind == "not_ready":
+        return (
+            f"{name} is registered, but nobody can use it in a chat until its setup is finished. The person is an "
+            "admin and the card opens that setup. Nobody has to approve anything."
+        )
+    if kind == "not_registered":
+        if shown.get("admin"):
+            return f"{name} is not registered here. The person is an admin and the card opens the place to add it."
+        return f"{name} is not registered here and only an admin can add it."
+    return (
+        f"{name} is not shared with the person yet. Nothing was asked or sent: the person asks for it themselves "
+        "with the button on the card. Say only that, not who decides or how fast."
+    )
 
 
 def attach(context: ChatContext, source_id: str) -> bool:

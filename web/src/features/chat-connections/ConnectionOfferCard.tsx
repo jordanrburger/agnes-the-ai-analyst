@@ -1,4 +1,5 @@
 import { retryWhileServerIsAway } from '../../api/queryClient'
+import { readBootstrap } from '../../bootstrap'
 import { Button, ButtonInline } from '@keboola/design'
 import { Link2Icon } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -12,6 +13,7 @@ import {
   Note,
   PairNode,
   PairStage,
+  SkeletonBlock,
 } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { useAgentConversationHost } from '../agent-conversation/host'
@@ -36,6 +38,14 @@ const signInFailed = (sourceId: string | null | undefined): boolean =>
 
 const openConnect = (href: string) => (sameOriginParent() ?? window).location.assign(href)
 
+const viewerIsAdmin = (): boolean => {
+  try {
+    return readBootstrap().user.is_admin
+  } catch {
+    return false
+  }
+}
+
 export const ConnectionOfferCard = ({
   card,
   client,
@@ -55,6 +65,13 @@ export const ConnectionOfferCard = ({
     retry: retryWhileServerIsAway,
   })
   const current = live.data
+  const browserDecides =
+    card.kind === 'request_access' &&
+    !card.admin &&
+    viewerIsAdmin() &&
+    live.dataUpdatedAt === 0 &&
+    !live.isError &&
+    live.failureCount === 0
   const sourceId = current.source_id ?? ''
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(() => (signInFailed(card.source_id) ? SIGN_IN_FAILED : ''))
@@ -141,7 +158,7 @@ export const ConnectionOfferCard = ({
       <ButtonInline color="link" disabled={busy} onClick={undo}>
         Undo
       </ButtonInline>
-    ) : current.kind === 'request_access' && current.admin && current.href ? (
+    ) : current.kind === 'not_ready' && current.href ? (
       <AppLink href={current.href} external className="tw:text-sm">
         Open {current.name} in MCP sources
       </AppLink>
@@ -167,6 +184,12 @@ export const ConnectionOfferCard = ({
       size={28}
     />
   )
+  if (browserDecides)
+    return (
+      <ChatCard label={`Connection: ${current.name}`}>
+        <SkeletonBlock label={`Checking ${current.name}`} lines={3} />
+      </ChatCard>
+    )
   return (
     <ChatCard label={`Connection: ${current.name}`}>
       {current.agent_id ? (

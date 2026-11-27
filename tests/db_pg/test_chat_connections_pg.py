@@ -249,16 +249,17 @@ def test_an_admin_sees_in_the_browser_what_their_chat_can_use_and_lets_themselve
         return response.json()
 
     shared_with_nobody = in_browser()
-    in_chat = _card(world, session, source_id=SIGNED_IN)
-    assert (in_chat["kind"], in_chat["admin"]) == (shared_with_nobody["kind"], False) == ("request_access", False)
-    assert (shared_with_nobody["admin"], shared_with_nobody["href"]) == (True, f"/admin/mcp-sources/{SIGNED_IN}")
+    assert (shared_with_nobody["kind"], shared_with_nobody["href"]) == ("not_ready", f"/admin/mcp-sources/{SIGNED_IN}")
+    assert _card(world, session, source_id=SIGNED_IN) == shared_with_nobody
     listed = world.client.get("/api/v1/chat-connections", params={"session": session.id}, headers=admin).json()
     assert listed["can_register"] is True
     assert {c["source_id"]: c["state"] for c in listed["connections"]}[SIGNED_IN] == "no_access"
 
     crm_team = user_groups_repo().get_by_name(f"team-{SIGNED_IN}")["id"]
     set_member_access(SIGNED_IN, group_ids=[crm_team], allow_writes=False, actor_id="admin1")
-    assert (in_browser()["admin"], in_browser()["href"]) == (True, None)
+    assert (in_browser()["kind"], in_browser()["admin"], in_browser()["href"]) == ("request_access", True, None)
+    in_chat = _card(world, session, source_id=SIGNED_IN)
+    assert (in_chat["kind"], in_chat["admin"]) == ("request_access", False)
     from app.auth.elevation import ELEVATION_COOKIE, PAUSED
 
     paused = world.client.get(

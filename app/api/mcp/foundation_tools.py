@@ -6484,27 +6484,32 @@ def register_foundation_tools(
     @tool(read_only=True)
     async def connections_list() -> dict:
         """List the connections (Gmail, Slack, a database and other services an admin registered in Agnes) the person
-        in this chat could use, with each one's `state` for them and whether this agent already uses it (`attached`).
+        in this chat could use, with each one's `state` for them in plain words and whether this agent already uses
+        it (`attached`).
 
-        `state`: `connected` (works now), `sign_in_needed` (they may use it but have not signed in), `no_access`
-        (registered, but not shared with a group they are in; a chat works without the person's admin rights, so
-        this holds for an admin too) or `requested` (their request waits for an admin).
+        A connection that is "not shared with the person" is registered, but no group they are in may use it; a
+        chat works without the person's admin rights, so this holds for an admin too.
         A service missing from the list is not registered in Agnes; only an admin can add it (`can_register`).
         Call it when a task needs a service and you are not sure it is connected, or when the person asks whether
-        you can reach a service. For every service the task or the question names that is not both `connected` and
-        `attached`, call `connection_offer` in the same turn, whatever its state, without asking first: the card
-        signs the person in, lets this agent use it, or asks an admin for access with one click.
-        Never tell the person to contact an admin or open a settings page themselves, and never show these state
-        names. Free and read-only.
+        you can reach a service. For every service the task or the question names that does not both work now and
+        have `attached` true, call `connection_offer` in the same turn, whatever its state, without asking first
+        and without offering to: the card is the answer to "can you reach it".
+        Never tell the person to contact an admin or open a settings page themselves. Free and read-only.
 
         Mirrors ``GET /api/v1/chat-connections``.
         """
+        from app.services.chat_connections import STATE_IN_WORDS
+
         status, data = await _wallet_call("GET", "/api/v1/chat-connections")
         if status == 200:
             return {
                 **data,
-                "next_step": "Call connection_offer for each service the task needs that is not connected and "
-                "attached, including no_access ones: its card asks an admin in one click.",
+                "connections": [
+                    {**row, "state": STATE_IN_WORDS.get(row.get("state"), row.get("state"))}
+                    for row in data.get("connections", [])
+                ],
+                "next_step": "Now, in this turn, call connection_offer for each service the person asked about or "
+                "the task needs that does not work now with attached true. Do not ask first.",
             }
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
@@ -6512,27 +6517,27 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def connection_offer(source_id: str = "", service: str = "") -> dict:
-        """Show the person a card in this chat that gets them a connection the task needs, in one click.
+        """Show the person a card in this chat that gets them a connection the task needs.
 
         Pass `source_id` from `connections_list`, or the service's name as `service` (for example "Gmail") when it
-        may not be registered. The card fits the case: "Connect X" signs them in and brings them back to this chat,
-        and this agent then uses it at once; "Use X in this agent" when they are signed in already; "Ask an admin
-        for access to X" when it is not shared with them (one click files the request, an admin approves it in
-        their Inbox; for a person who is an admin the card in their browser may instead let them in at once or
-        link to the connection's setup); and for a service nobody registered, a note that only an admin can add
-        it, with a link for an admin. Call it instead of telling the person to go to a settings page. In your
-        reply, say in one short sentence what the card does, going by the `kind` it returned; for
-        `request_access` say only that the card is how they ask for access, never that access is granted, who
-        decides or how fast, because the card settles that in the person's browser. Never repeat its link.
+        may not be registered. The card fits the case: it signs the person in and brings them back to this chat,
+        lets this agent use a connection they are signed in to, is where they ask for one that is not shared with
+        them, opens the setup for an admin when a connection is not ready for chats, or says that only an admin can
+        add a service nobody registered. Call it instead of telling the person to go to a settings page. The result
+        carries `tell_the_person`: put exactly that, in one short sentence in the person's language, in your reply
+        and add nothing else about access, approval or admins, because the card settles the rest in the person's
+        browser. Never repeat its link.
 
         Mirrors ``GET /api/v1/chat-connections/card``.
         """
+        from app.services.chat_connections import what_to_say
+
         if not source_id.strip() and not service.strip():
             return {"status": "denied", "reason": "source_or_service_required"}
         params = {"source_id": source_id.strip(), "service": service.strip()}
         status, data = await _wallet_call("GET", "/api/v1/chat-connections/card", params=params)
         if status == 200:
-            return {"status": "shown", "connection_card": data}
+            return {"status": "shown", "connection_card": data, "tell_the_person": what_to_say(data)}
         detail = data.get("detail") if isinstance(data, dict) else None
         reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
         return {"status": "denied", "reason": reason or f"http_{status}"}

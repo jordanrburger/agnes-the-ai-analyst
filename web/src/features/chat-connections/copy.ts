@@ -12,10 +12,10 @@ export const cardTitle = (card: ConnectionCard): string => {
       return `${card.name} is connected`
     case 'request_access':
       return card.admin
-        ? card.href
-          ? `${card.name} isn’t ready for chats yet`
-          : `${card.name} isn’t shared with you yet`
+        ? `${card.name} isn’t shared with you yet`
         : `${card.name} needs an admin’s OK`
+    case 'not_ready':
+      return `${card.name} isn’t ready for chats yet`
     case 'requested':
       return `Access to ${card.name} requested`
     case 'not_registered':
@@ -32,11 +32,9 @@ export const cardState = (card: ConnectionCard): string => {
     case 'not_in_agent':
       return 'Connected'
     case 'request_access':
-      return card.admin
-        ? card.href
-          ? 'Not ready yet'
-          : 'Not shared with you'
-        : 'Needs an admin’s OK'
+      return card.admin ? 'Not shared with you' : 'Needs an admin’s OK'
+    case 'not_ready':
+      return 'Not ready yet'
     case 'requested':
       return 'Access requested'
     case 'not_registered':
@@ -58,10 +56,10 @@ export const cardDetail = (card: ConnectionCard): string => {
       return `${agentName(card)} doesn’t use it. Only its owner can add it.`
     case 'request_access':
       return card.admin
-        ? card.href
-          ? 'Chats work without your admin rights. Check its Member Access and tools, then come back to this chat.'
-          : 'Chats work without your admin rights, so you need access like everyone else.'
+        ? 'Chats work without your admin rights, so you need access like everyone else.'
         : 'An admin limited it to other groups.'
+    case 'not_ready':
+      return 'Chats work without your admin rights. Check its Member Access and tools, then come back to this chat.'
     case 'requested':
       return 'An admin decides in their Inbox. You get a notice when they do.'
     case 'not_registered':
