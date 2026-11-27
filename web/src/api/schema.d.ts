@@ -35252,7 +35252,7 @@ export interface components {
             agent_name?: string | null;
             attach: boolean;
             href?: string | null;
-            kind: "connect" | "attach" | "ready" | "not_in_agent" | "request_access" | "requested" | "not_ready" | "not_registered";
+            kind: "connect" | "attach" | "ready" | "not_in_agent" | "request_access" | "requested" | "setup_needed" | "not_registered";
             logo?: string | null;
             name: string;
             owner: boolean;

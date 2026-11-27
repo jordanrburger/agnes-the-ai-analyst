@@ -13,6 +13,7 @@ NO_ACCESS = "no_access"
 REQUESTED = "requested"
 
 REGISTER_HREF = "/admin/mcp-sources"
+ADMIN_MODE_HREF = "/settings/access#admin-mode"
 MEMBERSHIP_SOURCE = "admin"
 
 
@@ -259,7 +260,10 @@ def card(context: ChatContext, offer: dict[str, Any] | None, service: str) -> di
     if offer["state"] == REQUESTED:
         return {**common, "kind": "requested"}
     if person_is_admin(context.user) and not approvable(offer["source_id"]):
-        return {**common, "kind": "not_ready", "href": f"{REGISTER_HREF}/{quote(offer['source_id'], safe='')}"}
+        if context.own_credential and not _can_approve_now(context.user):
+            return {**common, "kind": "setup_needed", "href": ADMIN_MODE_HREF}
+        setup = f"{REGISTER_HREF}/{quote(offer['source_id'], safe='')}"
+        return {**common, "kind": "setup_needed", "admin": True, "href": setup}
     if context.own_credential and _can_approve_now(context.user):
         return {**common, "kind": "request_access", "admin": True}
     return {**common, "kind": "request_access"}
@@ -278,7 +282,10 @@ def what_to_say(shown: dict[str, Any]) -> str:
     agent = shown.get("agent_name") or "this chat"
     kind = shown["kind"]
     if kind == "connect":
-        return f"The card signs the person in to {name} with their own account; {agent} can use it after that."
+        sign_in = f"The card is where the person signs in to {name} with their own account."
+        return (
+            f"{sign_in} {agent} can use it right after." if shown.get("attach") and shown.get("redirect") else sign_in
+        )
     if kind == "attach":
         return f"{name} is connected for the person; the card lets {agent} use it."
     if kind == "ready":
@@ -287,10 +294,10 @@ def what_to_say(shown: dict[str, Any]) -> str:
         return f"{name} is connected for the person, but {agent} does not use it and only its owner can add it."
     if kind == "requested":
         return f"The person already asked for {name} and an admin has not decided yet."
-    if kind == "not_ready":
+    if kind == "setup_needed":
         return (
-            f"{name} is registered, but nobody can use it in a chat until its setup is finished. The person is an "
-            "admin and the card opens that setup. Nobody has to approve anything."
+            f"{name} is registered but not shared with the person, and no card can share it until its setup is "
+            "finished. The person is an admin and the card leads them to that setup. Nobody has to approve anything."
         )
     if kind == "not_registered":
         if shown.get("admin"):

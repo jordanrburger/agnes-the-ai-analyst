@@ -6522,7 +6522,7 @@ def register_foundation_tools(
         Pass `source_id` from `connections_list`, or the service's name as `service` (for example "Gmail") when it
         may not be registered. The card fits the case: it signs the person in and brings them back to this chat,
         lets this agent use a connection they are signed in to, is where they ask for one that is not shared with
-        them, opens the setup for an admin when a connection is not ready for chats, or says that only an admin can
+        them, leads an admin to the setup of a connection no card can share yet, or says that only an admin can
         add a service nobody registered. Call it instead of telling the person to go to a settings page. The result
         carries `tell_the_person`: put exactly that, in one short sentence in the person's language, in your reply
         and add nothing else about access, approval or admins, because the card settles the rest in the person's

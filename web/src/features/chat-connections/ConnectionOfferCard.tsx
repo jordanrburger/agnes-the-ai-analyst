@@ -46,6 +46,14 @@ const viewerIsAdmin = (): boolean => {
   }
 }
 
+const adminModePaused = (): boolean => {
+  try {
+    return readBootstrap().nav?.user.admin_paused === true
+  } catch {
+    return false
+  }
+}
+
 export const ConnectionOfferCard = ({
   card,
   client,
@@ -66,12 +74,11 @@ export const ConnectionOfferCard = ({
   })
   const current = live.data
   const browserDecides =
-    card.kind === 'request_access' &&
-    !card.admin &&
-    viewerIsAdmin() &&
     live.dataUpdatedAt === 0 &&
     !live.isError &&
-    live.failureCount === 0
+    live.failureCount === 0 &&
+    ((card.kind === 'request_access' && !card.admin && viewerIsAdmin()) ||
+      (card.kind === 'setup_needed' && adminModePaused()))
   const sourceId = current.source_id ?? ''
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(() => (signInFailed(card.source_id) ? SIGN_IN_FAILED : ''))
@@ -158,9 +165,9 @@ export const ConnectionOfferCard = ({
       <ButtonInline color="link" disabled={busy} onClick={undo}>
         Undo
       </ButtonInline>
-    ) : current.kind === 'not_ready' && current.href ? (
+    ) : current.kind === 'setup_needed' && current.href ? (
       <AppLink href={current.href} external className="tw:text-sm">
-        Open {current.name} in MCP sources
+        {current.admin ? `Open ${current.name} in MCP sources` : 'Re-enable admin mode'}
       </AppLink>
     ) : current.kind === 'request_access' && current.admin ? (
       <Button variant="secondary" size="small" disabled={busy} onClick={allowSelf}>
