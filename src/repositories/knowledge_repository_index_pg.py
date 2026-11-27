@@ -477,7 +477,9 @@ class KnowledgeRepositoryIndexPgRepository:
                         ),
                         {**params, "ids": candidates, "room": room - len(handled)},
                     ).scalars()
-                search_mirror.mirror_safely(conn, lambda: search_mirror.sync_chunk_vectors(conn, sorted(set(handled))))
+                search_mirror.mirror_safely(
+                    conn, lambda ids=sorted(set(handled)): search_mirror.sync_chunk_vectors(conn, ids)
+                )
             removed += len(handled)
             if set(handled) == set(candidates):
                 break
