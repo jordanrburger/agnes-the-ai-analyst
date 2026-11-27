@@ -203,7 +203,11 @@ def generator(run: Run) -> dict[str, Any]:
 
     if not windows:
         return {}
-    result = {"gen_all": window(run.minutes), "gen_before": window(run.before), "gen_after": window(run.after)}
+    result: dict[str, Any] = {
+        "gen_all": window(run.minutes),
+        "gen_before": window(run.before),
+        "gen_after": window(run.after),
+    }
     summaries = [r for r in jsonl(run.dir / "otlp.jsonl") if r.get("type") == "step_summary"]
     if summaries:
         last = summaries[-1]
