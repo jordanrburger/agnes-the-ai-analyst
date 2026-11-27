@@ -48,7 +48,7 @@ DEFAULT_MISSES_SHOWN = 15
 DEFAULT_COVERAGE_DEFECT_RUNS = 200
 DEFAULT_COVERAGE_GREEN_SAMPLE = 60
 DEFAULT_SHARED_BREAKAGE_HOURS = 24
-RUN_TIME_LIMIT = timedelta(hours=6)
+RESULTS_LOOKBACK = timedelta(days=1)
 PLACEHOLDER_SHA = "0" * 40
 SERIES_EVENTS = frozenset({"schedule", "workflow_dispatch", "push", "workflow_run"})
 RERUN_EVIDENCE = frozenset({RERUN_PASS, SAME_COMMIT_MIXED})
@@ -913,7 +913,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     since = window_start(args.days)
     started = time.monotonic()
-    by_test = load_results(source, since - RUN_TIME_LIMIT)
+    by_test = load_results(source, since - RESULTS_LOOKBACK)
     changed = load_changed(source, since)
     index = load_runs(source, since)
     by_test = within_window(by_test, index, since)
