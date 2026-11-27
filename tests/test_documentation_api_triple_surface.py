@@ -3363,7 +3363,9 @@ _EXEMPT: dict[str, str] = {
         "answers a decision card - web only and never MCP or CLI: Claude Code auto-allows agnes commands, so a CLI "
         "answer could be given by the agent instead of the person"
     ),
-    "/api/decision-offers/{offer_id}/not-sure": ("a person's own answer to a decision card - web only, never an agent's"),
+    "/api/decision-offers/{offer_id}/not-sure": (
+        "a person's own answer to a decision card - web only, never an agent's"
+    ),
     "/api/decision-offers/{offer_id}/not-me": ("declines a decision card - web only, a person's own choice"),
     "/api/decision-offers/{offer_id}/people": (
         "suggests colleagues for the Ask someone step of a decision card - web only, part of the card"
@@ -3646,28 +3648,13 @@ _EXEMPT: dict[str, str] = {
         "vault write; CLI-reachable via `agnes admin search-key status|set|clear`, deliberately "
         "never MCP-exposed. GET (presence-only) is the 'operator security-posture diagnostics' "
         "standing exemption in CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning writes' "
-        "one (same reasoning as `/api/admin/kai/e2b-key`)"
+        "one (same reasoning as `/api/admin/observability/otlp-headers`)"
     ),
     "/api/admin/search/check": (
         "an admin setup diagnostic of the saved search models: one call to each configured model host "
         "with a fixed sample text and the stored API key. CLI-reachable via `agnes admin search-models "
         "check`, deliberately never MCP-exposed - an agent-invokable probe would make the instance "
         "send its key to a configured host on demand, and setting models up is an operator task"
-    ),
-    "/api/admin/kai/e2b-key": (
-        "the Kai agent engine's E2B API key presence/set/clear — write-only vault "
-        "write; CLI-reachable via `agnes admin kai e2b-key status|set|clear`, "
-        "deliberately never MCP-exposed. GET (presence-only) is the "
-        "'operator security-posture diagnostics' standing exemption in "
-        "CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning writes' one "
-        "(same reasoning as `/api/admin/observability/otlp-headers`)"
-    ),
-    "/api/admin/kai/e2b-domain": (
-        "the Kai agent engine's E2B domain (`kai.e2b_domain` overlay leaf) set/clear — "
-        "a host-helper setting edited beside the E2B key in the same panel; "
-        "CLI-reachable via `agnes admin kai e2b-domain set`, deliberately never "
-        "MCP-exposed. PUT is the 'admin credential-provisioning "
-        "writes' exemption in CONTRIBUTING.md (same reasoning as `/api/admin/kai/e2b-key`)"
     ),
     "/api/admin/observability/otlp-test": (
         "one synthetic span sent to the configured OTLP trace collector now "
@@ -5468,7 +5455,6 @@ _EXEMPT: dict[str, str] = {
     "/api/broker/agnes-mcp": _BROKER_REASON,
     "/api/broker/agnes-foundation": _BROKER_REASON,
     "/api/broker/copilot-background": _BROKER_REASON,
-    "/api/broker/otlp/v1/{signal}": _BROKER_REASON,
     # Embedded kai-agent turn engine host wiring (app/api/kai.py). Both routes
     # are handshake/credential surfaces for the engine, not analyst features:
     # /sessions mints the engine's own session token for the calling user
