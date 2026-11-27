@@ -1460,8 +1460,8 @@ _AGENT_SCHEDULE_PROPOSALS_REASON = (
     "proposals` and `agent_schedule_list` mirrors `GET /api/v1/agent-"
     "schedule-proposals/schedules`, which the session credential reaches "
     "and only a live owner turn is admitted by; the proposal covers "
-    "create, update, pause, resume and delete). Reading, confirming and declining a "
-    "proposal are browser-only on purpose: confirm and decline refuse every "
+    "create, update, pause, resume and delete). Reading, confirming, declining and "
+    "undoing a proposal are browser-only on purpose: confirm, decline and undo refuse every "
     "chat-sandbox credential, PAT and MCP connector token, because a CLI or "
     "MCP confirm would let the agent grant itself unattended runs. No CLI "
     "command by design: the owner confirms on the confirmation page."
@@ -4165,6 +4165,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agent-settings-changes/{change_id}/withdraw": _AGENT_SETTINGS_CHANGES_REASON,
     "/api/v1/schedule-proposals/{proposal_id}/confirm": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/schedule-proposals/{proposal_id}/decline": _AGENT_SCHEDULE_PROPOSALS_REASON,
+    "/api/v1/schedule-proposals/{proposal_id}/undo": _AGENT_SCHEDULE_PROPOSALS_REASON,
     "/api/v1/agents/{slug}/triggers": _AGENT_TRIGGERS_REASON,
     "/api/v1/agents/{slug}/triggers/{trigger_id}": _AGENT_TRIGGERS_REASON,
     "/api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret": _AGENT_TRIGGERS_REASON,

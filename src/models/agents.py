@@ -331,6 +331,9 @@ class AgentScheduleProposal(Base):
     target_schedule_id: Mapped[str | None] = mapped_column(String, nullable=True)
     expected_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     before: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    applied_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    applied_in_turn: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
     )
@@ -339,7 +342,7 @@ class AgentScheduleProposal(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('pending', 'applied', 'declined', 'expired', 'superseded')",
+            "status IN ('pending', 'applied', 'declined', 'expired', 'superseded', 'undone')",
             name="ck_agent_schedule_proposals_status",
         ),
         CheckConstraint(

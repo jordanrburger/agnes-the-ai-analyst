@@ -572,6 +572,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agent-schedule-proposals": "agent_schedule_proposals.create",
     "POST /api/v1/schedule-proposals/{proposal_id}/confirm": "agent_schedules.create",
     "POST /api/v1/schedule-proposals/{proposal_id}/decline": "agent_schedule_proposals.decline",
+    "POST /api/v1/schedule-proposals/{proposal_id}/undo": "agent_schedule_proposals.undo",
     "PUT /api/v1/own-schedules/{name}": "agent_schedules.self_set",
     "DELETE /api/v1/own-schedules/{name}": "agent_schedules.self_delete",
     "POST /api/v1/own-schedules/{name}/runs": "agent_schedules.self_run",
