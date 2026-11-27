@@ -357,10 +357,10 @@ def create_schedule(
             )
         if outcome == "name_taken":
             raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
         # Race backstop — see `tests/db_pg/test_agent_schedules_contract.py
         # ::test_unique_name_per_agent_enforced_at_the_db_layer`.
-        raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent")
+        raise _err(409, "schedule_name_taken", f"schedule name '{name}' is already in use for this agent") from exc
 
     row = repo.get(schedule_id)
     assert row is not None  # just created above, same transaction/connection
@@ -428,10 +428,10 @@ async def update_schedule(
             repo.update(schedule_id, reanchor_at=datetime.now(UTC) if cadence_changed else None, **updates)
         except ScheduleConflict as exc:
             if exc.code == "schedule_not_found":
-                raise _err(404, "schedule_not_found", "Schedule not found")
-            raise _err(409, "schedule_name_taken", "schedule name is already in use for this agent")
-        except (duckdb.ConstraintException, sa_exc.IntegrityError):
-            raise _err(409, "schedule_name_taken", "schedule name is already in use for this agent")
+                raise _err(404, "schedule_not_found", "Schedule not found") from exc
+            raise _err(409, "schedule_name_taken", "schedule name is already in use for this agent") from exc
+        except (duckdb.ConstraintException, sa_exc.IntegrityError) as err:
+            raise _err(409, "schedule_name_taken", "schedule name is already in use for this agent") from err
         audit_params: dict[str, Any] = {"fields": sorted(updates)}
         if "timezone" in updates:
             audit_params["timezone"] = updates["timezone"]
@@ -543,9 +543,9 @@ def _start_manual_run(row: dict[str, Any], agent: dict[str, Any], user: dict[str
         job = _enqueue_schedule_job(
             row, agent, owner, idempotency_key=idempotency_key, manual=True, triggered_by_user_id=user["id"]
         )
-    except Exception:
+    except Exception as exc:
         logger.exception("agent_schedule %s: Run now enqueue failed", row["id"])
-        raise _err(503, "enqueue_failed", "Could not start the run — try again in a moment.")
+        raise _err(503, "enqueue_failed", "Could not start the run — try again in a moment.") from exc
     existing = runs.get_by_job_id(job["id"])
     if job.get("deduped"):
         raise HTTPException(
@@ -913,7 +913,7 @@ def set_own_schedule(
         )
         schedule = _validate_schedule(converted)
     except ScheduleNotConvertible as exc:
-        raise _err(400, "invalid_schedule", str(exc))
+        raise _err(400, "invalid_schedule", str(exc)) from exc
     prompt = _validate_prompt(payload.prompt)
     proposal = _own_schedule_proposal(
         principal[0],

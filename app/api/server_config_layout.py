@@ -704,6 +704,20 @@ FIELDS: dict[str, _Field] = {
         "help": "How often, in seconds, this instance pulls support tracker changes. "
         "Use a multiple of 60, at least 60. Default 300.",
     },
+    "support.session_analysis_reports": {
+        "label": "Send failure reports to support",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "The failure reports session analysis files. Choose send only if "
+        "the support team may read this instance's conversations.",
+        "control": "radio",
+        "option_labels": {
+            "auto": ["Follow super admin mode", "Kept here while super admin mode is on, sent otherwise"],
+            "send": ["Send them", "Triage and the support mirror treat them like a person's report"],
+            "withhold": ["Keep them here", "They never reach the support tracker"],
+        },
+    },
     "group_sources.okta.enabled": {
         "label": "Okta group sync on",
         "area": "access",
@@ -6755,7 +6769,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections; notes, corporate memory and session analysis stay on the built-in model.",
+        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections; notes, corporate memory and session analysis stay on the built-in model. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same.",
     },
     "search.embeddings.model": {
         "label": "Embedding model",

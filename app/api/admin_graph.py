@@ -190,7 +190,7 @@ def graph_records_reconcile(
     kinds = (payload.kind,) if payload.kind else RECORD_KINDS
     try:
         result = run_reconcile(kinds=kinds, allow_large_delete=payload.allow_large_delete)
-    except RecordRouteOff:
+    except RecordRouteOff as exc:
         log_safe(user_id=user_id, action="graph.records.reconcile", params=audit, result="error.off")
         raise HTTPException(
             status_code=409,
@@ -198,13 +198,13 @@ def graph_records_reconcile(
                 "code": "record_route_off",
                 "hint": "Turn on graph.record_route and graph.source_anchors; document mode keeps this off.",
             },
-        )
-    except RecordReconcileBusy:
+        ) from exc
+    except RecordReconcileBusy as exc:
         log_safe(user_id=user_id, action="graph.records.reconcile", params=audit, result="error.in_progress")
         raise HTTPException(
             status_code=409,
             detail={"code": "record_reconcile_in_progress", "hint": "A sweep is running. Try again when it ends."},
-        )
+        ) from exc
     log_safe(
         user_id=user_id,
         action="graph.records.reconcile",
@@ -248,7 +248,7 @@ def graph_records_remove(
     refuse_agent_surface_credential(request)
     try:
         result = remove_records(body.kind)
-    except RecordSwitchOn:
+    except RecordSwitchOn as exc:
         log_safe(user_id=user_id, action="graph.records.remove", params=audit, result="error.switch_on")
         raise HTTPException(
             status_code=409,
@@ -256,13 +256,13 @@ def graph_records_remove(
                 "code": "record_switch_on",
                 "hint": "Turn off graph.record_skills_memory first, or the next sweep writes these back.",
             },
-        )
-    except RecordReconcileBusy:
+        ) from exc
+    except RecordReconcileBusy as exc:
         log_safe(user_id=user_id, action="graph.records.remove", params=audit, result="error.in_progress")
         raise HTTPException(
             status_code=409,
             detail={"code": "record_reconcile_in_progress", "hint": "A sweep is running. Try again when it ends."},
-        )
+        ) from exc
     log_safe(user_id=user_id, action="graph.records.remove", params=result)
     return RecordRemoveResult(**result)
 
@@ -311,16 +311,16 @@ def graph_organisations_review(
 
     try:
         return OrganisationReviewResult(**organisation_review(user, limit=limit))
-    except CallerCannotReadOrganisationList:
+    except CallerCannotReadOrganisationList as err:
         raise HTTPException(
             status_code=403,
             detail={"code": "organisation_list_not_readable", "hint": "You need read access to the Entity List table."},
-        )
+        ) from err
     except OrganisationListUnreadable as exc:
         raise HTTPException(
             status_code=409,
             detail={"code": "organisation_list_unreadable", "hint": f"The Entity List can't be read: {exc}."},
-        )
+        ) from exc
 
 
 MAX_MERGES_PER_REQUEST = 100

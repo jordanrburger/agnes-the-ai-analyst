@@ -1180,7 +1180,7 @@ def require_resource_access(
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=(f"require_resource_access: path_template {path_template!r} references missing path_param {e}"),
-            )
+            ) from e
         if isinstance(user, PRINCIPAL_TYPES):
             # Restricted principal (co-session or agent-session): the live
             # intersection is the sole authority — no admin short-circuit,
@@ -1474,7 +1474,7 @@ def require_collection_access(path_template: str):
                 detail=(
                     f"require_collection_access: path_template {path_template!r} references missing path_param {e}"
                 ),
-            )
+            ) from e
         if is_anchor_collection(resource_id):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="collection_not_found")
         if isinstance(user, PRINCIPAL_TYPES):

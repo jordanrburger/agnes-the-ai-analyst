@@ -1154,7 +1154,7 @@ def fetch_app(
         )
     except httpx.HTTPError as exc:
         typer.echo(f"Could not reach the app: {exc}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     if r.status_code != 200:
         typer.echo(f"Failed: HTTP {r.status_code} from {target}", err=True)

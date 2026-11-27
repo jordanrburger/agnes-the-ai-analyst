@@ -700,7 +700,7 @@ def doctor(
         path.write_text(rendered, encoding="utf-8")
     except OSError as e:
         typer.echo(f"Could not write bundle to {path}: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     server_note = (
         "server section included"

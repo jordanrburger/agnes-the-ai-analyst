@@ -1168,7 +1168,7 @@ def update(
             typer.echo("agnes update — convergence report:")
             for step in report:
                 typer.echo(f"  [{step['status']}] {step['stage']}: {step['detail']}")
-        raise typer.Exit(0)
+        raise typer.Exit(0) from exc
 
     with acquire_path_or_skip(lock_file) as lock, blip_retries():
         if lock is None:

@@ -932,12 +932,12 @@ async def post_session_message(
         raise HTTPException(
             status_code=409, detail={"code": exc.code, "message": str(exc), **session_refusal_detail(exc)}
         ) from exc
-    except SessionNotFound:
+    except SessionNotFound as err:
         # attach() raised before seating the sink (see its docstring: every
         # branch that seats the sink returns immediately after) — nothing to
         # detach.
         await _release_lease()
-        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"}) from err
     except Exception:
         await _release_lease()
         raise
