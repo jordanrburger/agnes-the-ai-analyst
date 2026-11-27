@@ -790,6 +790,7 @@ POSTURE: dict[str, str] = {
     "POST /api/chat/admin-changes/{change_id}/decision": "chat.admin_change.approve",
     "POST /api/chat/sessions/{chat_id}/outside-content/clear": "chat.outside_content.clear",
     "POST /api/chat/sessions/{chat_id}/feedback": "chat.feedback",
+    "PUT /api/chat/sessions/{chat_id}/reactions": "chat.reaction.set",
     "POST /api/chat/sessions/{chat_id}/next-actions/accept": "exempt:noise",
     # Handler-written (the resource is the NEW session, which the middleware
     # cannot derive from the path).
@@ -2356,6 +2357,7 @@ READ_POSTURE: dict[str, str] = {
     # (TEAG-28) -- ownership-gated in the handler the same way as the
     # messages/files reads right below, so it carries the same exemption.
     "GET /api/chat/sessions/{chat_id}/cost": "exempt:self",
+    "GET /api/chat/sessions/{chat_id}/reactions": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/messages": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/status": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/follow-up": "exempt:self",

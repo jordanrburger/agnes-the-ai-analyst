@@ -82,6 +82,7 @@ from src.request_memo import active as request_memo_active
 from src.request_memo import memoized
 from src.semantic.metric_compiler import CompileError
 from src.source_access import bq_references
+from src.table_registry_read_scope import ensure_table_registry_read_scope
 
 log = logging.getLogger(__name__)
 
@@ -2523,8 +2524,9 @@ class LiveDataService:
         runs: the tables it reads and the policy revision of each. Taken
         before, not after, so a policy edited while the query ran leaves the
         entry stamped with the OLD revision and the next serve refuses it."""
-        tables = self._query_tables(sql, skip_names)
-        return {"tables": tables, "policies": {t: self._policy_revision(t, viewer) for t in tables}}
+        with ensure_table_registry_read_scope():
+            tables = self._query_tables(sql, skip_names)
+            return {"tables": tables, "policies": {t: self._policy_revision(t, viewer) for t in tables}}
 
     def _denial(self, query: Any, viewer: dict, result: dict, *, check_expiry: bool = True) -> str | None:
         """Why ``result`` (cached for ``viewer``) may not be served now, or

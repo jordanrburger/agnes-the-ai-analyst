@@ -9250,6 +9250,7 @@ field ever being non-empty.
   `{"archived": false}` tears nothing down and is never refused for it.
 - /api/chat/sessions/{chat_id}/cost
 - /api/chat/sessions/{chat_id}/feedback
+- /api/chat/sessions/{chat_id}/reactions
 - /api/chat/sessions/{chat_id}/next-actions/accept
 - /api/chat/sessions/{chat_id}/open-in-full-chat — `POST`. Legacy only:
   copies an `artifact-companion` conversation (the retired "Ask Agnes"
@@ -13990,6 +13991,17 @@ repository is resolved as a dependency, so a DuckDB-backed instance answers
 the typed `501 requires_postgres_backend` before the body is even validated.
 The comment never enters the audit trail or the structured log line — only
 `session_id`, `turn_id` and `verdict` do.
+
+`GET /api/chat/sessions/{chat_id}/reactions` lists the caller's emoji
+reactions on the bubbles of their own conversation (`{reactions: [{turn_id,
+anchor, emoji}], choices, quick}`); `PUT` with `{turn_id, anchor, emoji,
+excerpt}` sets one (`emoji: null` takes it back). `anchor` names one bubble of
+the turn's answer and `excerpt` is that bubble's text. Only the emoji in
+`choices` are accepted (422 otherwise). Owner only, 404 for a stranger or a
+turn of another session. A 👍 or 👎 also records the turn's verdict, as
+`/feedback` does. The agent is told about new and taken-back reactions in a
+note at the start of its next turn and is asked not to answer them.
+Postgres-only: a DuckDB-backed instance answers `501 requires_postgres_backend`.
 
 `GET /api/chat/sessions/{chat_id}/cost` is the self-service counterpart of
 the admin-only `GET /api/admin/telemetry/chat-cost` — what one of the

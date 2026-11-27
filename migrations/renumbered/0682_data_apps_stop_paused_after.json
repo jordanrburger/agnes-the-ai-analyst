@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0682_agent_schedule_home_chat"
+    "0682_agent_schedule_home_chat",
+    "0683_chat_message_reactions"
   ],
-  "stamp": "0683_data_apps_stop_paused_after"
+  "stamp": "0684_data_apps_stop_paused_after"
 }

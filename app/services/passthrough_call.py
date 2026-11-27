@@ -50,7 +50,7 @@ from src.audit_helpers import log_safe
 from src.mcp_images import NO_IMAGES, ImageOutcome, effective_is_error, image_policy, screen_images
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
-from src.request_memo import without_request_memo
+from src.request_memo import operation_memo, without_request_memo
 
 logger = logging.getLogger(__name__)
 
@@ -215,12 +215,18 @@ def _missing_credential_text(source: dict[str, Any]) -> str:
 
 
 def _gate(
-    tool_id: str, arguments: dict[str, Any], ctx: PassthroughContext, *, consume_rate_limit: bool
+    tool_id: str,
+    arguments: dict[str, Any],
+    ctx: PassthroughContext,
+    *,
+    consume_rate_limit: bool,
+    loaded: tuple[dict[str, Any], dict[str, Any]] | None = None,
 ) -> _Plan | PassthroughOutcome:
     authority = ctx.authority
     if not authority.user_id:
         return PassthroughOutcome(FORBIDDEN, "no_owner", "not available to this token")
-    tool = tool_registry_repo().get(tool_id)
+    tool, source = loaded if loaded is not None and loaded[0].get("tool_id") == tool_id else (None, None)
+    tool = tool or tool_registry_repo().get(tool_id)
     if tool is None or tool.get("mode") != PASSTHROUGH or not tool.get("enabled", True):
         note_denial(authority, {"tool_id": tool_id}, "tool_unavailable")
         return PassthroughOutcome(UNAVAILABLE, "tool_not_found", "passthrough tool not found")
@@ -243,7 +249,8 @@ def _gate(
         _deny(authority, tool_id, "rate_limited")
         return PassthroughOutcome(THROTTLED, "rate_limited", str(exc), retry_after=exc.retry_after_seconds, tool=tool)
 
-    source = mcp_sources_repo().get(tool["source_id"])
+    if source is None or source.get("id") != tool["source_id"]:
+        source = mcp_sources_repo().get(tool["source_id"])
     if source is None or not source.get("enabled", True):
         note_denial(authority, tool, "source_unavailable")
         return PassthroughOutcome(
@@ -310,6 +317,11 @@ def _gate(
     return _Plan(tool=tool, source=source, sign_in_user=sign_in_user, forwarded_agent_id=forwarded_agent_id)
 
 
+def _gate_once(*args: Any, **kwargs: Any) -> _Plan | PassthroughOutcome:
+    with operation_memo():
+        return _gate(*args, **kwargs)
+
+
 def _without_memo(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     with without_request_memo():
         return fn(*args, **kwargs)
@@ -321,11 +333,17 @@ async def _off_loop(ctx: PassthroughContext, fn: Callable[..., Any], *args: Any,
     return await asyncio.get_running_loop().run_in_executor(ctx.executor, call)
 
 
-def check_passthrough(tool_id: str, arguments: dict[str, Any], ctx: PassthroughContext) -> PassthroughOutcome:
+def check_passthrough(
+    tool_id: str,
+    arguments: dict[str, Any],
+    ctx: PassthroughContext,
+    *,
+    loaded: tuple[dict[str, Any], dict[str, Any]] | None = None,
+) -> PassthroughOutcome:
     if ctx.reader_only:
-        plan = _without_memo(_gate, tool_id, arguments, ctx, consume_rate_limit=False)
+        plan = _gate_once(tool_id, arguments, ctx, consume_rate_limit=False, loaded=loaded)
     else:
-        plan = _gate(tool_id, arguments, ctx, consume_rate_limit=False)
+        plan = _gate(tool_id, arguments, ctx, consume_rate_limit=False, loaded=loaded)
     if isinstance(plan, PassthroughOutcome):
         return plan
     return PassthroughOutcome(OK, "admitted", source_id=plan.source["id"], tool=plan.tool)
@@ -362,7 +380,7 @@ async def call_passthrough(
 ) -> PassthroughOutcome:
     forward = call or call_tool_async
     if ctx.reader_only:
-        plan = await _off_loop(ctx, _gate, tool_id, arguments, ctx, consume_rate_limit=True)
+        plan = await _off_loop(ctx, _gate_once, tool_id, arguments, ctx, consume_rate_limit=True)
     else:
         plan = _gate(tool_id, arguments, ctx, consume_rate_limit=True)
     if isinstance(plan, PassthroughOutcome):

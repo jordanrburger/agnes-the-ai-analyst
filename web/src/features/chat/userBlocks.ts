@@ -11,6 +11,7 @@ const ATTACHED_LEAD = 'Attached artifacts'
 const RUN_LEAD = 'About a scheduled run'
 const DAY_LEAD = "About an item from the person's day"
 const WORKING_COPY_LEAD = "From the workflow's diagram editor"
+const REPLY_LEAD = 'Replying to your earlier message'
 const UPLOAD_LINE =
   /^\[Attached (image|file): (uploads\/[^\]\n]+?) — (?:open it with the Read tool|read it from your working directory) before answering\.\]$/
 
@@ -22,6 +23,7 @@ export interface UserBlocks {
   view: { title: string; state: string } | null
   files: string[]
   quote: string | null
+  replyTo: string | null
   question: string
   rewritten: boolean
 }
@@ -108,6 +110,12 @@ const splitSelection = (text: string) => {
   return parsed && typeof quote === 'string' ? { quote, question: parsed.question } : null
 }
 
+const splitReply = (text: string) => {
+  const parsed = fenced(text, REPLY_LEAD)
+  const quoted = parsed?.payload.text
+  return parsed && typeof quoted === 'string' ? { quoted, question: parsed.question } : null
+}
+
 const splitUploads = (text: string) => {
   const files: string[] = []
   const kept: string[] = []
@@ -156,6 +164,8 @@ export const userBlocks = (text: string): UserBlocks => {
   const selection = splitSelection(afterUploads)
   const viewInQuote =
     selection && !viewFirst && !viewAfter ? splitViewContext(selection.question) : null
+  const beforeReply = viewInQuote?.question ?? selection?.question ?? afterUploads
+  const reply = splitReply(beforeReply)
   return {
     artifacts: attached?.titles ?? [],
     run: run?.run ?? null,
@@ -164,7 +174,8 @@ export const userBlocks = (text: string): UserBlocks => {
     view: viewFirst?.view ?? viewAfter?.view ?? viewInQuote?.view ?? null,
     files: uploads.files,
     quote: selection?.quote ?? null,
-    question: viewInQuote?.question ?? selection?.question ?? afterUploads,
+    replyTo: reply?.quoted ?? null,
+    question: reply?.question ?? beforeReply,
     rewritten: attached !== null || run !== null || day !== null || uploads.files.length > 0,
   }
 }

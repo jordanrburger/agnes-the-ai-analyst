@@ -1,7 +1,7 @@
 """data apps stop paused after
 
-Revision ID: 0683_data_apps_stop_paused_after
-Revises: 0682_agent_schedule_home_chat
+Revision ID: 0684_data_apps_stop_paused_after
+Revises: 0683_chat_message_reactions
 Create Date: 2026-11-26
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0683_data_apps_stop_paused_after"
-down_revision: str | Sequence[str] | None = "0682_agent_schedule_home_chat"
+revision: str = "0684_data_apps_stop_paused_after"
+down_revision: str | Sequence[str] | None = "0683_chat_message_reactions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
