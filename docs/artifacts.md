@@ -1168,8 +1168,9 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
 ```
 
 - **Declaration (publish).** `src/artifacts/reader_params.py` resolves the
-  relative date values (`"today"`, `{"days_ago": N}`) of `default`, `min` and
-  `max` with the UTC date, then the certified-query validator runs:
+  relative date values of `default`, `min` and `max` with the UTC date (the
+  forms are listed under *Relative dates* below; one resolver,
+  `reader_params.resolve_relative`, serves `sql` and certified entries), then the certified-query validator runs:
   `parse_template` (placeholders only in value positions, so a value can never
   become an identifier; no comments, no `?`, no dollar quotes) and
   `check_declarations` (every placeholder declared, every declaration used).
@@ -1187,8 +1188,8 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
 - **Reader runs.** `POST /p/{share}/data/{name}/runs` (and the authenticated
   `POST /api/artifacts/{id}/data/{name}/runs`, `agnes artifact query --param`,
   MCP `artifact_query(params=...)`) takes `{"params": {name: value}}`. Values
-  are typed as declared and never coerced; a date may be `"YYYY-MM-DD"`,
-  `"today"` or `{"days_ago": N}` (UTC); parameters left out take their
+  are typed as declared and never coerced; a date may be `"YYYY-MM-DD"` or a
+  relative date (UTC); parameters left out take their
   defaults. A malformed value, one outside `min`/`max`/`allowed`, an unknown
   name or `from` after `to` answers `422` (`invalid_parameter_value`,
   `parameter_out_of_range`, `parameter_not_allowed`, `unexpected_parameter`);
@@ -1504,7 +1505,8 @@ An entry may also carry `"reader_filters": ["country"]` and
   `certified_query`). Publishing needs a current certification (not revoked,
   its definition hash and reference owner equal to the query's now), else
   `422 certified_query_not_certified`. The stored entry carries the parameters
-  resolved against the declared ones (typed, allowed values, min/max) and a
+  resolved against the declared ones (typed, allowed values, min/max), a
+  relative date kept as written, and a
   pin (`certified_query_id`, `certification_id`, `definition_hash`, the
   reference owner and the tables read). The pin identifies the query and
   records what was certified at publish; the entry is a **reference** and
@@ -1540,6 +1542,31 @@ An entry may also carry `"reader_filters": ["country"]` and
     runs and the error names the parameter;
   - `input_needs_viewer_mode`: the query gained MCP inputs and the artifact is
     `shared`; nothing runs.
+- **Relative dates.** A `date` parameter of a certified entry, and a date of a
+  `sql` entry's `default`, `min`, `max` or reader value, takes an ISO date or a
+  relative date resolved with the current UTC date at every run:
+
+  | Form | Resolves to | N |
+  |---|---|---|
+  | `"today"` | today | |
+  | `{"days_ago": N}` | N days before today | 0..36500 |
+  | `{"months_ago": N}` | the first day of the month N months before the current one (`0`: this month) | -12..1200 |
+  | `{"month_end_ago": N}` | the last day of the month N months before the current one (`0`: this month, `1`: last month) | -12..1200 |
+  | `{"year_start": N}` | 1 January N years before the current year (`0`: this year) | -2..100 |
+
+  A negative N looks forward, for an excluded `date_to`: `{"months_ago": -1}`
+  is the first day of next month, `{"year_start": -1}` 1 January of next year.
+  A certified entry stores the form as written (`pin_entry` checks it once
+  with today's date) and binds the resolved date at each run; its evidence
+  carries the resolved `params_echo` and the stored `params_stored`. A
+  malformed or out-of-bounds form, or one on a parameter that is not a `date`,
+  answers `422` naming the parameter. A stored result whose `params_echo`
+  differs from today's resolution is withheld as `dates_moved` and refreshed
+  on open, so a result of an earlier UTC day is never served for a later one.
+  Certification references, `certify`, the daily check and the certified-query
+  run endpoint keep literal dates only. Example dashboard: "current pipeline"
+  `{"as_of": "today"}`; "last 12 closed months" `{"date_from": {"months_ago":
+  12}, "date_to": {"months_ago": 0}}`.
 - **Version lock.** An Editor can keep a certified entry on the version of its
   query that is certified at that moment: `PUT …/data-settings`
   `{"certified_locks": {"<query name>": true}}`, or `"lock": true` on the

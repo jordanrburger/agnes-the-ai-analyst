@@ -1733,7 +1733,18 @@ query: when the query is changed and certified again, the report shows the new
 version at its next refresh, and nobody has to publish again. Until the new
 version has run, or while the changed query is not certified yet, its numbers
 are hidden, and so are they when the parameters stored in the report no longer
-fit (the error names the parameter). While an admin has metric governance turned
+fit (the error names the parameter).
+
+A date parameter can move with the day instead of staying on the publish day.
+Write it as `"today"`, `{"days_ago": N}`, `{"months_ago": N}` (the first day of
+the month N months ago, `0` is this month), `{"month_end_ago": N}` (the last day
+of that month, `1` is the end of last month) or `{"year_start": N}` (1 January N
+years ago). A negative N looks forward: `{"months_ago": -1}` is the first day of
+next month. Dates are counted in UTC and worked out again at every refresh, so a
+"current pipeline" with `"as_of": "today"` or "the last 12 closed months" with
+`"date_from": {"months_ago": 12}, "date_to": {"months_ago": 0}` stays current
+without publishing again. After midnight UTC the numbers of the day before are
+hidden until the entry is refreshed. While an admin has metric governance turned
 off, the report does not take over a new certification. You get one Inbox
 notification when a query your reports use is certified again: who certified it,
 what changed and which of your reports use it. You do not have to do anything.

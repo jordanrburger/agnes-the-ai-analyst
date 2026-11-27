@@ -27,18 +27,44 @@ def today() -> date:
     return datetime.now(UTC).date()
 
 
-def _resolve_relative(value: Any, name: str, day: date) -> Any:
+RELATIVE_BOUNDS = {
+    "days_ago": (0, MAX_DAYS_AGO),
+    "months_ago": (-12, 1200),
+    "month_end_ago": (-12, 1200),
+    "year_start": (-2, 100),
+}
+RELATIVE_USAGE = (
+    'a date YYYY-MM-DD, "today", {"days_ago": 0..36500}, {"months_ago": -12..1200}, '
+    '{"month_end_ago": -12..1200} or {"year_start": -2..100}'
+)
+
+
+def is_relative(value: Any) -> bool:
+    return value == "today" or (isinstance(value, dict) and len(value) == 1 and set(value) <= set(RELATIVE_BOUNDS))
+
+
+def _month_start(day: date, months_back: int) -> date:
+    index = day.year * 12 + day.month - 1 - months_back
+    return date(index // 12, index % 12 + 1, 1)
+
+
+def resolve_relative(value: Any, name: str, day: date) -> Any:
     if value == "today":
         return day.isoformat()
-    if isinstance(value, dict):
-        offset = value.get("days_ago") if set(value) == {"days_ago"} else None
-        if type(offset) is not int or not 0 <= offset <= MAX_DAYS_AGO:
-            raise CertifiedQueryError(
-                "invalid_parameter_spec",
-                f'parameter \'{name}\' takes a date, "today" or {{"days_ago": 0-{MAX_DAYS_AGO}}}',
-            )
+    if not isinstance(value, dict):
+        return value
+    key = next(iter(value)) if len(value) == 1 else None
+    bounds = RELATIVE_BOUNDS.get(key) if isinstance(key, str) else None
+    offset = value.get(key) if bounds is not None else None
+    if bounds is None or type(offset) is not int or not bounds[0] <= offset <= bounds[1]:
+        raise CertifiedQueryError("invalid_parameter_value", f"parameter '{name}' takes {RELATIVE_USAGE}")
+    if key == "days_ago":
         return (day - timedelta(days=offset)).isoformat()
-    return value
+    if key == "months_ago":
+        return _month_start(day, offset).isoformat()
+    if key == "month_end_ago":
+        return (_month_start(day, offset - 1) - timedelta(days=1)).isoformat()
+    return date(day.year - offset, 1, 1).isoformat()
 
 
 def specs(raw: Any, day: date | None = None) -> list[ParamSpec]:
@@ -53,7 +79,7 @@ def specs(raw: Any, day: date | None = None) -> list[ParamSpec]:
                 name = str(item.get("name"))
                 for key in _RELATIVE_KEYS:
                     if item.get(key) is not None:
-                        item[key] = _resolve_relative(item[key], name, resolved_day)
+                        item[key] = resolve_relative(item[key], name, resolved_day)
             if item.get("default") is not None and "required" not in item:
                 item["required"] = False
         items.append(item)
@@ -97,7 +123,7 @@ def decode(raw: Any) -> dict[str, Any]:
     if len(encoded.encode("utf-8")) > MAX_ENCODED_BYTES:
         raise _refuse("invalid_parameter_value", f"params are larger than {MAX_ENCODED_BYTES} bytes")
     for key, value in raw.items():
-        if isinstance(value, list) or (isinstance(value, dict) and set(value) != {"days_ago"}):
+        if isinstance(value, list) or (isinstance(value, dict) and not is_relative(value)):
             raise _refuse("invalid_parameter_value", f"parameter '{key}' takes a single value")
     return dict(raw)
 
@@ -123,7 +149,7 @@ def bind_entry(query: Any, values: dict[str, Any] | None = None, day: date | Non
         declared = specs(list(query.parameters), resolved_day)
         dates = {spec.name for spec in declared if spec.type == "date"}
         chosen = {
-            name: _resolve_relative(value, name, resolved_day) if name in dates else value
+            name: resolve_relative(value, name, resolved_day) if name in dates else value
             for name, value in (values or {}).items()
         }
         bound = bind(query.sql, declared, chosen)
