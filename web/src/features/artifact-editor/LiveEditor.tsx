@@ -1972,7 +1972,7 @@ export function LiveEditor({
         minHeight: 0,
         minWidth: 0,
         flex: embedded ? '1 1 auto' : undefined,
-        height: embedded ? undefined : height ? `${height}px` : '100dvh',
+        height: embedded ? undefined : (height ?? '100dvh'),
       }}
       onKeyDownCapture={
         embedded
