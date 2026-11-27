@@ -639,3 +639,17 @@ def test_a_default_agents_routine_applied_in_its_chat_reports_there(world, monke
     body = _propose(world, session).json()
     assert body["status"] == "applied"
     assert agent_schedules_repo().get(body["schedule_id"])["home_session_id"] == session.id
+
+    agent_schedules_repo().update(body["schedule_id"], timezone=None)
+    other = _live_turn(world)
+    moved = _post_proposal(
+        world,
+        _chat_credential("owner1", OWNER, other.id),
+        action="update",
+        schedule_id=body["schedule_id"],
+        prompt="Changed elsewhere.",
+    ).json()
+    assert agent_schedules_repo().get(body["schedule_id"])["home_session_id"] == other.id
+    assert _undo(world, moved["id"]).status_code == 200
+    restored = agent_schedules_repo().get(body["schedule_id"])
+    assert restored["home_session_id"] == session.id and restored["timezone"] is None

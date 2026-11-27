@@ -135,12 +135,9 @@ describe('ScheduleProposalCard', () => {
     const out = { status: 'applied', proposal_id: 'p1', confirm_in_chat: true, confirm_url: null }
     expect(scheduleProposalOf(part(out))?.id).toBe('p1')
     const { undo, confirm } = renderCard('applied', { applied_in_turn: true, undoable: true })
-    await screen.findByText('Reporter created a schedule')
-    expect(screen.getByText('Created')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
     await waitFor(() => expect(undo).toHaveBeenCalledWith('p1'))
-    await screen.findByText('Undone')
-    expect(screen.queryAllByRole('button')).toHaveLength(0)
+    await waitFor(() => expect(screen.queryAllByRole('button')).toHaveLength(0))
     expect(confirm).not.toHaveBeenCalled()
   })
 

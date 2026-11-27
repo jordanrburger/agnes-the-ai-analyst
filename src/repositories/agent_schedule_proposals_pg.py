@@ -454,23 +454,28 @@ class AgentScheduleProposalsPgRepository:
         target = proposal["schedule_id"]
         revision = proposal["applied_revision"]
         before = proposal.get("before") or {}
+        zone = before["stored_timezone"] if "stored_timezone" in before else before.get("timezone")
         if action == "create":
             delete_on(conn, target, revision)
             return str(target)
         if action == "pause":
             update_on(conn, target, {"enabled": True}, reanchor_at=now, expected_revision=revision)
-            return str(target)
-        if action == "resume":
+        elif action == "resume":
             update_on(conn, target, {"enabled": False}, expected_revision=revision)
-            return str(target)
-        if action == "update":
+        elif action == "update":
             update_on(
                 conn,
                 target,
-                {column: before[column] for column in TERM_COLUMNS},
+                {**{column: before[column] for column in TERM_COLUMNS}, "timezone": zone},
                 reanchor_on_cadence_change=True,
                 expected_revision=revision,
             )
+        if action != "delete":
+            if "home_session_id" in before:
+                conn.execute(
+                    sa.text("UPDATE agent_schedules SET home_session_id = :home WHERE id = :id"),
+                    {"home": before["home_session_id"], "id": target},
+                )
             return str(target)
         outcome = insert_within_cap_on(
             conn,
@@ -482,7 +487,7 @@ class AgentScheduleProposalsPgRepository:
             prompt=before["prompt"],
             enabled=bool(before.get("enabled", True)),
             response_format=before.get("response_format"),
-            timezone=before.get("timezone"),
+            timezone=zone,
             home_session_id=before.get("home_session_id"),
         )
         if outcome == "limit":
@@ -541,8 +546,8 @@ class AgentScheduleProposalsPgRepository:
         if owner is None or owner[0] != proposal["agent_id"]:
             raise ScheduleConflict("schedule_changed")
         action = proposal["action"]
+        self._keep_for_undo_on(conn, proposal["id"], target)
         if action == "delete":
-            self._keep_for_undo_on(conn, proposal["id"], target)
             delete_on(conn, target, expected)
         elif action == "pause":
             update_on(conn, target, {"enabled": False}, expected_revision=expected)
@@ -565,7 +570,8 @@ class AgentScheduleProposalsPgRepository:
     def _keep_for_undo_on(self, conn: Any, proposal_id: str, target: str) -> None:
         held = (
             conn.execute(
-                sa.text("SELECT response_format, home_session_id FROM agent_schedules WHERE id = :id"), {"id": target}
+                sa.text("SELECT response_format, home_session_id, timezone FROM agent_schedules WHERE id = :id"),
+                {"id": target},
             )
             .mappings()
             .first()
@@ -576,6 +582,7 @@ class AgentScheduleProposalsPgRepository:
         extra = {
             "response_format": json.loads(fmt) if isinstance(fmt, str) else fmt,
             "home_session_id": held["home_session_id"],
+            "stored_timezone": held["timezone"],
         }
         conn.execute(
             sa.text(
