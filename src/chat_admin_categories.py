@@ -581,6 +581,7 @@ _ROUTINE = frozenset(
         "brain-pages-settle",
         "brain-pages-sync",
         "certified-queries-check",
+        "chat-upload-pdf-convert",
         "client-session-projection",
         "client-session-reprojection",
         "computers-idle-sweep",
