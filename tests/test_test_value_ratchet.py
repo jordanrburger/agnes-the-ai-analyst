@@ -429,7 +429,7 @@ PROCESS_BOUNDARIES = {
     "tests/test_usage_reset_all_batching.py": (
         "a reset over 200k rows must not crash the process; the batching itself has an in-process test"
     ),
-    "tests/test_orchestrator_ducklake.py": "the ingest runs under a 200 MB memory limit that only a separate process enforces",
+    "tests/test_orchestrator_ducklake.py": "measures the peak memory of an ingest under a 200 MB DuckLake budget, isolated in its own process",
     "tests/test_auto_upgrade_role_split.py": "runs the bash harness of the upgrade script",
     "tests/test_overlay_write_lock.py": "lock contention between two processes",
     "tests/test_feature_coverage.py": "runs pytest itself with the trace plugin loaded",
