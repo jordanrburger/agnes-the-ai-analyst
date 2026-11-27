@@ -374,9 +374,6 @@ def text_of_html(html: str) -> str:
     return _normalize(unescaped)
 
 
-_JS_STRING_LITERAL_RE = re.compile(
-    r"\"[^\"\\\n]*+(?:\\.[^\"\\\n]*+)*+\"|'[^'\\\n]*+(?:\\.[^'\\\n]*+)*+'|`[^`\\]*+(?:\\.[^`\\]*+)*+`", re.DOTALL
-)
 _JS_ESCAPE_RE = re.compile(r"\\(u\{[0-9a-fA-F]{1,6}\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|\r\n|[\s\S])")
 _SCRIPT_OPEN_TAG_REST_RE = re.compile(r"(?:[^>\"']|\"[^\"]*\"|'[^']*')*>")
 _JS_SIMPLE_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0", "\n": "", "\r\n": ""}
@@ -416,12 +413,52 @@ def _script_bodies(html: str):
         pos = closer.end()
 
 
+def _literal_end(body: str, start: int, quote: str) -> int:
+    cursor = start + 1
+    close = -1
+    while True:
+        if close < cursor:
+            close = body.find(quote, cursor)
+            if close == -1:
+                return -1
+        escape = body.find("\\", cursor, close)
+        if quote != "`" and body.find("\n", cursor, close if escape == -1 else escape) != -1:
+            return -2
+        if escape == -1:
+            return close + 1
+        cursor = escape + 2
+
+
+def _literal_spans(body: str):
+    upcoming = {quote: body.find(quote) for quote in "\"'`"}
+    while True:
+        found = [at for at in upcoming.values() if at != -1]
+        if not found:
+            return
+        start = min(found)
+        quote = body[start]
+        end = _literal_end(body, start, quote)
+        if end == -1:
+            upcoming[quote] = -1
+            resume = start + 1
+        elif end == -2:
+            line_end = body.find("\n", start)
+            upcoming[quote] = body.find(quote, line_end)
+            resume = start + 1
+        else:
+            yield start, end
+            resume = end
+        for other, at in upcoming.items():
+            if at != -1 and at < resume:
+                upcoming[other] = body.find(other, resume)
+
+
 def script_literal_text(html: str) -> str:
     pieces: list[str] = []
     total = 0
     for body in _script_bodies(html or ""):
-        for literal in _JS_STRING_LITERAL_RE.finditer(body):
-            decoded = _join_surrogates(_JS_ESCAPE_RE.sub(_decode_js_escape, literal.group(0)[1:-1]))
+        for start, end in _literal_spans(body):
+            decoded = _join_surrogates(_JS_ESCAPE_RE.sub(_decode_js_escape, body[start + 1 : end - 1]))
             text = _normalize(html_lib.unescape(_replace_tags_with_space(decoded)))
             if not text:
                 continue
@@ -441,32 +478,31 @@ _HEAD_TAGS = frozenset({"html", "head", "title", "meta", "link", "style", "scrip
 _PROSE_ATTRIBUTES = frozenset({"title", "alt", "aria-label", "aria-description", "placeholder", "label", "value"})
 
 
-def _prose_attribute(name: str, value: str | None) -> str:
+def _prose_attribute(name: str, value: str | None, *, words_only: bool) -> str:
     if not value or not (name in _PROSE_ATTRIBUTES or name.startswith("data-")):
         return ""
     text = _normalize(_replace_tags_with_space(value))
-    if text.lower().startswith(("data:", "javascript:")):
+    if text.lower().startswith(("data:", "javascript:")) or text[:1] in "{[" or "://" in text:
         return ""
-    if name in _PROSE_ATTRIBUTES or _reads_as_prose(text):
+    if name in _PROSE_ATTRIBUTES or not words_only or _reads_as_prose(text):
         return text
     return ""
 
 
 def _reads_as_prose(text: str) -> bool:
-    if not text or text[0] in "{[" or "://" in text:
-        return False
     if " " in text:
         return any(char.isalpha() for char in text)
     return text.isalpha()
 
 
 class _VisibleText(HTMLParser):
-    def __init__(self, *, with_attributes: bool = False) -> None:
+    def __init__(self, *, with_attributes: bool = False, words_only: bool = False) -> None:
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self.depth = dict.fromkeys(_VISIBLE_SKIPPED, 0)
         self.in_head = False
         self.with_attributes = with_attributes
+        self.words_only = words_only
         self.attribute_chars = 0
 
     def handle_starttag(self, tag: str, attrs: list) -> None:
@@ -483,7 +519,7 @@ class _VisibleText(HTMLParser):
         for name, value in attrs:
             if self.attribute_chars >= MAX_SCRIPT_TEXT_CHARS:
                 return
-            text = _prose_attribute(name, value)
+            text = _prose_attribute(name, value, words_only=self.words_only)
             if text:
                 self.parts.append(f" {text} ")
                 self.attribute_chars += len(text) + 2
@@ -511,8 +547,8 @@ def visible_text_of_html(html: str) -> str:
     return _normalize("".join(parser.parts))
 
 
-def attributed_text_of_html(html: str) -> str:
-    parser = _VisibleText(with_attributes=True)
+def attributed_text_of_html(html: str, *, words_only: bool = False) -> str:
+    parser = _VisibleText(with_attributes=True, words_only=words_only)
     parser.feed(html or "")
     parser.close()
     return _normalize("".join(parser.parts))
@@ -524,11 +560,11 @@ def anchor_haystacks(html: str) -> tuple[str, ...]:
 
 @functools.lru_cache(maxsize=8)
 def _anchor_haystacks(html: str) -> tuple[str, ...]:
-    scripts = script_literal_text(html)
     return (
         _squash(visible_text_of_html(html)),
-        _squash(text_of_html(html) + " " + scripts),
-        _squash(attributed_text_of_html(html) + " " + scripts),
+        _squash(text_of_html(html) + " " + script_literal_text(html)),
+        _squash(attributed_text_of_html(html, words_only=True)),
+        _squash(attributed_text_of_html(html)),
     )
 
 
@@ -538,17 +574,17 @@ def quote_anchorable(selector: Selector, html: str) -> bool:
 
 
 def resolve_anchors(selectors: dict[str, Selector], html: str) -> dict[str, str]:
+    states = dict.fromkeys(selectors, "missing")
     pending = dict(selectors)
-    states: dict[str, str] = {}
     for haystack in anchor_haystacks(html):
         for key, selector in list(pending.items()):
             state = locate(selector, haystack, squashed=True)
-            if state != "missing":
-                states[key] = state
+            if state == "found":
                 del pending[key]
+            if state != "missing" and states[key] == "missing" or state == "found":
+                states[key] = state
         if not pending:
             break
-    states.update(dict.fromkeys(pending, "missing"))
     return states
 
 

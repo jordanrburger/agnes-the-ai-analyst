@@ -398,13 +398,16 @@ class TestAnchorableText:
             '<abbr title="Annual revenue">ARR</abbr> grows'
             '<div id="n1" data-t="Reports via Gateway" data-slide-index="1" data-config=\'{"a": 1}\'>'
             "<ul><li>Creates read-only access.</li></ul></div>"
-            '<script>x("Script note")</script>'
+            '<section data-t="Q4"><p>Sales grew.</p></section>'
+            '<script>x("Script note"); y("Reports via Gateway", "Reports via Gateway")</script>'
         )
         quotes = {
             "heading_and_bullet": "Reports via GatewayCreates read-only access.",
+            "heading_alone": "Reports via Gateway",
+            "short_heading": "Q4Sales grew.",
             "plain_across_abbr": "ARR grows",
             "script": "Script note",
-            "plain_then_script": "Creates read-only access. Script note",
+            "plain_then_script": "Sales grew. Script note",
             "absent": "nowhere",
         }
         assert {k: quote_anchorable(Selector(exact=q), html) for k, q in quotes.items()} == {
