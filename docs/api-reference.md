@@ -1317,7 +1317,9 @@ fabricated one is dropped rather than corrected.
   serving `target` (`scheduler`, `worker`, `api`, `gateway`; `lane` =
   `heavy`/`light`/`extraction`/`agent`, only with `worker`) to restart itself. It only
   records the request and answers `202 {request, affects_serving_process}`;
-  each addressed app process sees it within ~10 s, acks it in the row and
+  the addressed app processes see it within ~10 s and restart one at a time:
+  each claims the turn in the row (none starts while another process restarts,
+  for at most 300 s), answers `returned` once it is ready again, and
   shuts down the way `docker stop` does (graceful SIGTERM, worker drain, a
   hard exit 60 s later by default), and its container's restart policy
   starts it again. The scheduler polls `GET /api/admin/processes/restart-signal?target=scheduler&after=<id>`

@@ -835,8 +835,9 @@ holding: cancel that job's run first, then restart the worker. Each
 process shuts down the way a deploy stops it and is back within about a
 minute. When several processes run the same part, such as API replicas,
 they restart one at a time: the next one waits until the previous one
-serves again, so the others keep answering and a restart of ten replicas
-takes about ten minutes. You can restart only the workers that run one lane: `heavy` (data
+is ready again, so the others keep answering and a restart of ten replicas
+takes about ten minutes. If a process is not back within five minutes, the
+next one restarts anyway. You can restart only the workers that run one lane: `heavy` (data
 syncs), `light` (scheduled maintenance), `agent` (background agent
 responses) or `extraction` (document extraction). On an instance that runs
 everything in one process, restarting

@@ -67,14 +67,27 @@ async function loadProcesses(api: ApiClient): Promise<ProcessData> {
   }
 }
 
+const RESTART_TURN_MS = 5 * 60 * 1000
+
 function lastRestart(request: RestartRequest | undefined): string {
   if (!request) return 'No restart requested yet.'
   const when = request.requested_at ? formatTimestamp(request.requested_at) : 'earlier'
   const lane = request.lane ? ` (${LANE_NAMES[request.lane] ?? request.lane})` : ''
   if (!request.acks.length) return `Restart requested ${when}${lane}. Waiting for it to answer.`
-  const declined = request.acks.every((a) => a.outcome !== 'restarting')
-  return declined
-    ? `Restart requested ${when}${lane}, but it could not restart itself because nothing is set up to start it again.`
+  const restarting = request.acks.filter((a) => a.outcome === 'restarting')
+  if (!restarting.length)
+    return `Restart requested ${when}${lane}, but it could not restart itself because nothing is set up to start it again.`
+  const back = new Set(
+    request.acks.filter((a) => a.outcome === 'returned').map((a) => a.process_id),
+  )
+  const inTurn = restarting.some(
+    (a) =>
+      !back.has(a.process_id) &&
+      a.acknowledged_at != null &&
+      Date.now() - Date.parse(a.acknowledged_at) < RESTART_TURN_MS,
+  )
+  return inTurn
+    ? `Restart requested ${when}${lane}. Restarting one at a time: ${back.size} of ${restarting.length} started so far are back.`
     : `Last restarted ${when}${lane}.`
 }
 
@@ -83,9 +96,11 @@ function confirmText(target: string, lane: string, serving: RestartList['this_pr
     target === 'scheduler'
       ? 'The scheduler'
       : `Every ${nameOf(target).toLowerCase()}${lane ? ` running ${(LANE_NAMES[lane] ?? lane).toLowerCase()}` : ''}`
-  const parts = [
-    `${who} shuts down cleanly and starts again, usually within a minute. Several of them restart one at a time, so the rest keep serving.`,
-  ]
+  const parts = [`${who} shuts down cleanly and starts again, usually within a minute.`]
+  if (target !== 'scheduler')
+    parts.push(
+      'Several of them restart one at a time, each once the previous one is ready again, so the rest keep serving.',
+    )
   if (target === 'scheduler')
     parts.push(
       'While it is down no scheduled job starts. It waits a minute after coming back, then picks up every schedule as saved.',

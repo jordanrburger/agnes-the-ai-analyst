@@ -83,10 +83,11 @@ class _FakeRepo:
         self.acks.append((request_id, entry))
         return True
 
-    held_by_other = False
+    refusals_left = 0
 
     def claim_turn(self, request_id: int, entry: dict, *, turn_timeout_seconds: float) -> bool:
-        if self.held_by_other:
+        if self.refusals_left:
+            self.refusals_left -= 1
             return False
         return self.ack(request_id, entry)
 
@@ -155,11 +156,9 @@ def test_watcher_restarts_on_a_newer_matching_request(watch):
 
 def test_watcher_waits_for_its_turn_without_skipping_the_request(watch):
     repo = _FakeRepo(latest=5, rows=[_row(6, "api")])
-    repo.held_by_other = True
-    assert watch(repo, max_polls=3) == []
-    assert repo.acks == []
-    repo.held_by_other = False
-    assert watch(repo) == ["x"]
+    repo.refusals_left = 2
+    assert watch(repo, max_polls=5) == ["x"]
+    assert repo.refusals_left == 0
     assert [(rid, e["outcome"]) for rid, e in repo.acks] == [(6, "restarting")]
 
 

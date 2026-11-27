@@ -17,11 +17,12 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.process_restart import OUTCOME_RETURNED, awaits_return, turn_held_by_other
+from src.process_restart import OUTCOME_RETURNED, TURN_LOOKBACK_SECONDS, awaits_return, turn_held_by_other
 
 # One key for every restart request: the cooldown check and the insert are
 # serialised across processes, so two concurrent clicks cannot both pass.
 _ADVISORY_LOCK_KEY = "agnes.process_restart_requests"
+_TURN_LOCK_KEY = "agnes.process_restart_turn"
 
 _COLUMNS = "id, target, lane, requested_by, requested_at, acks"
 
@@ -30,13 +31,11 @@ _APPEND_ACK = sa.text(
     UPDATE process_restart_requests
     SET acks = acks || jsonb_build_array(
         CAST(:entry AS jsonb)
-        || jsonb_build_object('acknowledged_at', to_jsonb(CURRENT_TIMESTAMP))
+        || jsonb_build_object('acknowledged_at', to_jsonb(clock_timestamp()))
     )
     WHERE id = :id
     """
 )
-
-_RETURN_LOOKBACK = 20
 
 
 def _append_ack(conn: Connection, request_id: int, entry: dict[str, Any]) -> int:
@@ -148,20 +147,31 @@ class ProcessRestartRequestsPgRepository:
             return _append_ack(conn, request_id, entry) > 0
 
     def claim_turn(self, request_id: int, entry: dict[str, Any], *, turn_timeout_seconds: float) -> bool | None:
-        """Append ``entry`` (a ``restarting`` answer) unless another process of
-        the request still holds the turn. The row lock serialises concurrent
-        claimers. ``None`` when the request does not exist."""
+        """Append ``entry`` (a ``restarting`` answer) unless another process
+        holds the turn on any recent request. One transaction-scoped advisory
+        lock serialises every claimer. ``None`` when the request does not
+        exist."""
         with self._engine.begin() as conn:
-            row = conn.execute(
-                sa.text(
-                    "SELECT acks, CURRENT_TIMESTAMP AS now FROM process_restart_requests WHERE id = :id FOR UPDATE"
-                ),
-                {"id": request_id},
-            ).first()
-            if row is None:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": _TURN_LOCK_KEY})
+            if (
+                conn.execute(
+                    sa.text("SELECT 1 FROM process_restart_requests WHERE id = :id"), {"id": request_id}
+                ).first()
+                is None
+            ):
                 return None
-            if turn_held_by_other(
-                list(row.acks or []), entry["process_id"], now=row.now, timeout_s=turn_timeout_seconds
+            rows = conn.execute(
+                sa.text(
+                    """
+                    SELECT acks, clock_timestamp() AS now FROM process_restart_requests
+                    WHERE requested_at > clock_timestamp() - make_interval(secs => :lookback)
+                    """
+                ),
+                {"lookback": TURN_LOOKBACK_SECONDS},
+            ).all()
+            if any(
+                turn_held_by_other(list(r.acks or []), entry["process_id"], now=r.now, timeout_s=turn_timeout_seconds)
+                for r in rows
             ):
                 return False
             _append_ack(conn, request_id, entry)
@@ -172,8 +182,14 @@ class ProcessRestartRequestsPgRepository:
         took its turn and has not answered since; returns their ids."""
         with self._engine.begin() as conn:
             rows = conn.execute(
-                sa.text("SELECT id, acks FROM process_restart_requests ORDER BY id DESC LIMIT :n FOR UPDATE"),
-                {"n": _RETURN_LOOKBACK},
+                sa.text(
+                    """
+                    SELECT id, acks FROM process_restart_requests
+                    WHERE requested_at > clock_timestamp() - make_interval(secs => :lookback)
+                    ORDER BY id
+                    """
+                ),
+                {"lookback": TURN_LOOKBACK_SECONDS},
             ).all()
             ids = [int(r.id) for r in rows if awaits_return(list(r.acks or []), process_id)]
             for request_id in ids:

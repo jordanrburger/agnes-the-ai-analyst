@@ -10,11 +10,12 @@ uvicorn finishes in-flight requests and the lifespan drains the worker
 exactly as on a deploy, with a hard-exit backstop for a shutdown that never
 finishes. The container's restart policy starts the process again.
 
-The processes one request addresses take turns
-(``src.process_restart.turn_held_by_other``): a process claims the turn in
-the row before it restarts and, once it serves again, answers ``returned``,
-which lets the next one go. Replicas behind the load balancer therefore stop
-one at a time while the rest keep serving.
+One process restarts at a time (``src.process_restart.turn_held_by_other``):
+a process claims the turn before it restarts and, once it serves again and
+its readiness checks pass, answers ``returned``, which lets the next one go.
+A turn never handed back expires after ``TURN_TIMEOUT_SECONDS``. Replicas
+behind the load balancer therefore stop one at a time while the rest keep
+serving.
 
 Postgres-only, like the table: on the frozen DuckDB app-state backend the
 loop returns at once. Design:
@@ -111,7 +112,7 @@ async def restart_watch_loop(
 ) -> None:
     """Poll for restart requests addressed to this process; see module
     docstring. Returns after triggering a restart."""
-    from app.api.health_probes import to_thread_drain_on_cancel
+    from app.api.health_probes import readiness_state, to_thread_drain_on_cancel
     from src.repositories import use_pg
 
     if not use_pg():
@@ -127,7 +128,7 @@ async def restart_watch_loop(
             process_id, roles, lanes = identity
             if baseline is None:
                 baseline = await to_thread_drain_on_cancel(lambda: _repo().latest_id())
-            if not returned_reported and _serving.is_set():
+            if not returned_reported and _serving.is_set() and (await to_thread_drain_on_cancel(readiness_state))[0]:
                 handed_back = await to_thread_drain_on_cancel(lambda pid=process_id: _repo().report_returned(pid))
                 returned_reported = True
                 if handed_back:

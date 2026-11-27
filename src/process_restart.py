@@ -55,6 +55,8 @@ OUTCOMES: tuple[str, ...] = (OUTCOME_RESTARTING, OUTCOME_SKIPPED_UNSUPERVISED, O
 
 TURN_TIMEOUT_SECONDS = 300
 
+TURN_LOOKBACK_SECONDS = 86_400
+
 
 def supervisor_detected() -> bool:
     """True when this process exiting makes its supervisor start it again.
@@ -102,12 +104,12 @@ def _acked_at(entry: Mapping[str, object]) -> datetime | None:
 def turn_held_by_other(
     acks: Iterable[Mapping[str, object]], process_id: str, *, now: datetime, timeout_s: float
 ) -> bool:
-    """Whether another process of the same request is still restarting.
+    """Whether another process still holds the restart turn in ``acks``.
 
-    Processes a request addresses take turns, so the ones behind a load
-    balancer never all stop together: a process holds the turn from its
-    ``restarting`` answer until it answers ``returned`` once it serves again,
-    or for at most ``timeout_s``.
+    One process restarts at a time, so replicas behind a load balancer never
+    all stop together: a process holds the turn from its ``restarting``
+    answer until it answers ``returned`` once it is ready again, or for at
+    most ``timeout_s``.
     """
     acks = list(acks)
     returned = {a.get("process_id") for a in acks if a.get("outcome") == OUTCOME_RETURNED}

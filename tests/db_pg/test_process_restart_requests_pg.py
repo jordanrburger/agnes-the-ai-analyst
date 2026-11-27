@@ -148,3 +148,5 @@ def test_replicas_take_turns_until_each_serves_again(repo, pg_engine_at_head):
         )
     assert repo.claim_turn(rid, entry("c:1"), turn_timeout_seconds=300) is True
     assert repo.claim_turn(rid + 1000, entry("c:1"), turn_timeout_seconds=300) is None
+    later, _ = repo.create(target="api", lane=None, requested_by="admin", cooldown_seconds=0)
+    assert repo.claim_turn(later["id"], entry("a:1"), turn_timeout_seconds=300) is False
