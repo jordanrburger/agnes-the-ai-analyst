@@ -14,6 +14,7 @@ from src.mcp_tooling import (
     MAX_OUTPUT_CHARS_ENV,
     SEARCH_MAX_CHARS_ENV,
     SEARCH_TEXT_FLOOR,
+    SEARCH_WHOLE_HITS,
     MCPOutputTooLarge,
     compact_graph_result,
     compact_listing,
@@ -303,7 +304,7 @@ class TestCompactSearchResults:
         assert wire_size(out) <= DEFAULT_SEARCH_MAX_CHARS
         assert out["truncated"] is True
         assert len(out["results"]) == 10  # shortened, not dropped
-        assert "10 of 10 results carry shortened text" in out["truncated_note"]
+        assert f"{10 - SEARCH_WHOLE_HITS} of 10 results carry shortened text" in out["truncated_note"]
         assert "collection_file_read" in out["truncated_note"]
         # The read tool pages: the note must not promise the document from
         # one call, or a hit past page one sends the model to the wrong text.
@@ -315,7 +316,9 @@ class TestCompactSearchResults:
     def test_shortened_hits_are_marked_and_identifiers_survive(self):
         payload = _incident_payload()
         out = compact_search_results(payload, "knowledge_search", budget=20_000)
-        for before, after in zip(payload["results"], out["results"]):
+        for before, after in zip(payload["results"][:SEARCH_WHOLE_HITS], out["results"]):
+            assert after == before
+        for before, after in zip(payload["results"][SEARCH_WHOLE_HITS:], out["results"][SEARCH_WHOLE_HITS:]):
             assert after["truncated"] is True
             assert after["truncated_fields"] == ["text"]
             assert after["text"].endswith("…")
@@ -495,14 +498,14 @@ class TestCompactSearchResults:
         used = wire_size(out)
         assert DEFAULT_SEARCH_MAX_CHARS * 0.9 < used <= DEFAULT_SEARCH_MAX_CHARS
         # One more character per field and it would not fit.
-        text_len = len(out["results"][0]["text"]) - 1  # minus the mark
-        assert text_len > 1_200
+        text_len = len(out["results"][-1]["text"]) - 1  # minus the mark
+        assert text_len > 800
         from src.mcp_tooling import _apply_cap, _with_results
 
         one_more = _with_results(
             payload,
             "knowledge_search",
-            _apply_cap(payload["results"], text_len + 1),
+            _apply_cap(payload["results"], text_len + 1, whole=SEARCH_WHOLE_HITS),
             total=10,
             budget=DEFAULT_SEARCH_MAX_CHARS,
         )
