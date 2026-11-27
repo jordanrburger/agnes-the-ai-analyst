@@ -104165,17 +104165,6 @@
             ],
             "title": "Questions"
           },
-          "review_status": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Review Status"
-          },
           "skill_proposals": {
             "anyOf": [
               {

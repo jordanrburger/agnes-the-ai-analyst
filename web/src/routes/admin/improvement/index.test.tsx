@@ -182,7 +182,7 @@ describe('/admin/improvement', () => {
       },
       {
         isAdmin: false,
-        memoryReview: { curator: true, metric_owner: true, review_status: true },
+        memoryReview: { curator: true, metric_owner: true },
       },
     )
     await screen.findByRole('link', { name: 'Net revenue · description' })
