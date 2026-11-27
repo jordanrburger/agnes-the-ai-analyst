@@ -97,7 +97,6 @@ def input_cost_usd(
     *,
     external_rates: bool = False,
     input_tokens: int | None = None,
-    warm_tokens: int = 0,
 ) -> tuple[float, float] | None:
     bound = bound_input(payload, wire)
     tokens = bound.tokens if input_tokens is None else max(input_tokens, 0)
@@ -106,9 +105,8 @@ def input_cost_usd(
     if rates.output_per_mtok <= 0:
         return None
     cached = bound.cached and rates.prompt_cache
-    warm = min(max(warm_tokens, 0), tokens) if cached else 0
     cold_rate = max(rates.input_per_mtok, rates.cache_write_per_mtok) if cached else rates.input_per_mtok
-    usd = (warm * rates.cache_read_per_mtok + (tokens - warm) * cold_rate) / 1_000_000
+    usd = tokens * cold_rate / 1_000_000
     return usd, rates.output_per_mtok
 
 
@@ -120,12 +118,9 @@ def answer_tokens_left(
     *,
     external_rates: bool = False,
     input_tokens: int | None = None,
-    warm_tokens: int = 0,
 ) -> int | None:
     budget, spent = state
-    priced = input_cost_usd(
-        payload, model, wire, external_rates=external_rates, input_tokens=input_tokens, warm_tokens=warm_tokens
-    )
+    priced = input_cost_usd(payload, model, wire, external_rates=external_rates, input_tokens=input_tokens)
     if priced is None:
         return None
     input_usd, output_rate = priced
@@ -149,7 +144,6 @@ def cap_body(
     *,
     external_rates: bool = False,
     input_tokens: int | None = None,
-    warm_tokens: int = 0,
 ) -> CappedBody:
     if state is None:
         return CappedBody(body, None)
@@ -159,9 +153,7 @@ def cap_body(
         return CappedBody(body, None)
     if not isinstance(payload, dict):
         return CappedBody(body, None)
-    left = answer_tokens_left(
-        payload, state, model, wire, external_rates=external_rates, input_tokens=input_tokens, warm_tokens=warm_tokens
-    )
+    left = answer_tokens_left(payload, state, model, wire, external_rates=external_rates, input_tokens=input_tokens)
     if left is None:
         return CappedBody(body, None)
     thinking = _thinking_budget(payload) if wire == MESSAGES_WIRE else None

@@ -63,8 +63,8 @@ def test_the_openai_wire_caps_its_own_field():
     assert sent["max_completion_tokens"] > MIN_ANSWER_TOKENS
 
 
-def _priced(tokens: int, answer: int, *, warm: int = 0) -> float:
-    return (warm * 0.2 + (tokens - warm) * 5.0 + answer * 20.0) / 1_000_000
+def _priced(tokens: int, answer: int) -> float:
+    return (tokens * 5.0 + answer * 20.0) / 1_000_000
 
 
 def _cached_text(chars: int) -> bytes:
@@ -81,14 +81,6 @@ def test_a_call_whose_input_tokenizes_densely_stays_within_the_budget():
     assert _priced(3_573, old_cap) > 0.08
     assert exact is not None and _priced(3_573, exact) <= 0.08
     assert by_size is not None and by_size < exact and _priced(3_573, by_size) <= 0.08
-
-
-def test_new_text_after_the_cached_prefix_is_priced_as_a_cache_write():
-    body = _cached_text(50_000)
-    warm_cap = cap_body(body, (1.0, 0.2), OPUS, input_tokens=50_000, warm_tokens=40_000).max_tokens
-    cold_cap = cap_body(body, (1.0, 0.2), OPUS, input_tokens=50_000).max_tokens
-    assert warm_cap is not None and cold_cap is not None and cold_cap < warm_cap
-    assert _priced(50_000, warm_cap, warm=40_000) <= 0.8
 
 
 def _cap(body: bytes, state, count):
@@ -130,32 +122,3 @@ def test_without_a_count_the_broker_caps_by_size_and_refuses_what_it_cannot_pay(
     with pytest.raises(HTTPException) as refused:
         _cap(_cached_text(11_309), (0.08, 0.0675), unavailable)
     assert refused.value.status_code == 429
-
-
-def test_a_completion_leaves_its_cached_prefix_for_the_next_call_of_the_same_model():
-    from app.api.broker_agent_policy import cached_prefix_tokens, record_cache_prefix
-    from app.coordination.factory import reset_coordination_for_tests
-
-    reset_coordination_for_tests()
-    record_cache_prefix("s1", OPUS, {"cache_read_tokens": 30_000, "cache_creation_tokens": 4_000})
-    assert cached_prefix_tokens("s1", OPUS) == 34_000
-    assert cached_prefix_tokens("s1", "claude-haiku-5-5") == 0
-    record_cache_prefix("s1", OPUS, {"cache_read_tokens": 0, "cache_creation_tokens": 0})
-    assert cached_prefix_tokens("s1", OPUS) == 0
-    reset_coordination_for_tests()
-
-
-def test_a_recorded_cached_prefix_never_discounts_the_cap_of_a_changed_request():
-    from app.api.broker_agent_policy import record_cache_prefix
-    from app.coordination.factory import reset_coordination_for_tests
-
-    reset_coordination_for_tests()
-    record_cache_prefix("s1", OPUS, {"cache_read_tokens": 40_000, "cache_creation_tokens": 0})
-
-    async def count():
-        return 50_000
-
-    body = _cached_text(50_000)
-    capped = _cap(body, (1.0, 0.2), count)
-    reset_coordination_for_tests()
-    assert capped.max_tokens == cap_body(body, (1.0, 0.2), OPUS, input_tokens=50_000).max_tokens

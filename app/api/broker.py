@@ -52,7 +52,6 @@ from app.api.broker_agent_policy import (
     parse_usage,
     parse_usage_from_edges,
     record_budget_stop,
-    record_cache_prefix,
     run_budget_state,
     usage_accumulator,
 )
@@ -1987,10 +1986,9 @@ async def _capped_to_run_budget(
 ) -> CappedBody:
     if run_state is None:
         return CappedBody(body, None)
+
     def capped(tokens: Optional[int]) -> CappedBody:
-        return cap_body(
-            body, run_state, model, wire, external_rates=external_rates, input_tokens=tokens
-        )
+        return cap_body(body, run_state, model, wire, external_rates=external_rates, input_tokens=tokens)
 
     try:
         by_size = await asyncio.to_thread(capped, None)
@@ -2022,8 +2020,6 @@ async def _note_capped_stop(
         return
     if capped is not None and stop_reason == "max_tokens":
         await asyncio.to_thread(record_budget_stop, context.session_id, BUDGET_STOP_CAPPED)
-    if run_state is not None and usage:
-        await asyncio.to_thread(record_cache_prefix, context.session_id, model, usage)
 
 
 @router.post("/anthropic", name="anthropic_proxy_bare")
