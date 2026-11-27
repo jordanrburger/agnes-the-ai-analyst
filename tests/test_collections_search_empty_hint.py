@@ -359,6 +359,81 @@ class TestFolderScoping:
         body = _search(seeded_app, tok, "statement of work", path_prefix="")
         assert [r["filename"] for r in body["results"]] == ["acme-sow.md"]
 
+    def _format_corpus(self, seeded_app, tok, name):
+        _make_collection_with_paths(
+            seeded_app,
+            tok,
+            name,
+            [
+                ("acme-sow.txt", "00_Customers/Acme/acme-sow.txt", "statement of work and fees"),
+                ("acme-notes.md", "00_Customers/Acme/acme-notes.md", "statement of work and fees"),
+                ("globex-sow.TXT", "00_Customers/Globex/globex-sow.TXT", "statement of work and fees"),
+                ("readme.md", "00_Customers/readme.md", "statement of work and fees"),
+            ],
+        )
+
+    def test_format_narrows_to_file_extensions(self, seeded_app):
+        tok = seeded_app["admin_token"]
+        self._format_corpus(seeded_app, tok, "Formats")
+
+        txt = _search(seeded_app, tok, "statement of work", format="txt")
+        assert {r["filename"] for r in txt["results"]} == {"acme-sow.txt", "globex-sow.TXT"}
+        assert txt["searched_in"]["formats"] == ["txt"]
+
+        none = _search(seeded_app, tok, "statement of work", format="pdf")
+        assert none["results"] == []
+        assert none["searched_in"]["formats"] == ["pdf"]
+
+        two = _search(seeded_app, tok, "statement of work", format=["txt", "md"])
+        assert {r["filename"] for r in two["results"]} == {
+            "acme-sow.txt",
+            "acme-notes.md",
+            "globex-sow.TXT",
+            "readme.md",
+        }
+
+    def test_format_is_case_insensitive(self, seeded_app):
+        tok = seeded_app["admin_token"]
+        self._format_corpus(seeded_app, tok, "Formats Case")
+
+        body = _search(seeded_app, tok, "statement of work", format=["TxT", ".MD"])
+        assert {r["filename"] for r in body["results"]} == {
+            "acme-sow.txt",
+            "acme-notes.md",
+            "globex-sow.TXT",
+            "readme.md",
+        }
+        assert body["searched_in"]["formats"] == ["txt", "md"]
+
+    def test_blank_format_is_not_a_filter(self, seeded_app):
+        tok = seeded_app["admin_token"]
+        self._format_corpus(seeded_app, tok, "Formats Blank")
+
+        body = _search(seeded_app, tok, "statement of work", format="")
+        assert len(body["results"]) == 4
+        assert body["searched_in"]["formats"] is None
+
+    def test_junk_format_is_rejected(self, seeded_app):
+        tok = seeded_app["admin_token"]
+        client = seeded_app["client"]
+        for junk in ["pdf'; DROP TABLE x;--", "a/b", "waytoolongextension", "p%"]:
+            r = client.get("/api/collections/search", params={"q": "x", "format": junk}, headers=_auth(tok))
+            assert r.status_code == 422, (junk, r.text)
+        from app.api.collections import MAX_FORMATS
+
+        many = [f"e{i}" for i in range(MAX_FORMATS + 1)]
+        r = client.get("/api/collections/search", params={"q": "x", "format": many}, headers=_auth(tok))
+        assert r.status_code == 422
+
+    def test_format_combines_with_path_prefix(self, seeded_app):
+        tok = seeded_app["admin_token"]
+        self._format_corpus(seeded_app, tok, "Formats Prefix")
+
+        body = _search(seeded_app, tok, "statement of work", format="txt", path_prefix="00_Customers/Acme/")
+        assert {r["filename"] for r in body["results"]} == {"acme-sow.txt"}
+        assert body["searched_in"]["formats"] == ["txt"]
+        assert body["searched_in"]["path_prefix"] == "00_Customers/Acme/"
+
     def test_path_prefix_cannot_reach_a_collection_the_caller_cannot_see(self, seeded_app):
         """Scoping narrows; it never widens. The prefix is applied INSIDE the
         caller's granted corpus set, so naming another collection's folder
@@ -609,4 +684,4 @@ class TestSearchSaysWhereItLooked:
         col = _make_collection_with_file(seeded_app, tok, "Finance", "alpha bravo")
 
         body = _search(seeded_app, tok, "nosuchwordanywhere", corpus_id=col["id"], path_prefix="Q4/")
-        assert body["searched_in"] == {"count": 1, "names": ["Finance"], "path_prefix": "Q4/"}
+        assert body["searched_in"] == {"count": 1, "names": ["Finance"], "path_prefix": "Q4/", "formats": None}

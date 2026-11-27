@@ -523,7 +523,13 @@ class CorpusChunksPgRepository:
         return updated
 
     def search_candidates(
-        self, scope: RetrievalScope, query: str, *, limit: int, path_prefix: str | None = None
+        self,
+        scope: RetrievalScope,
+        query: str,
+        *,
+        limit: int,
+        path_prefix: str | None = None,
+        formats: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Bounded, server-ranked candidate set for retrieval (P0 OOM fix,
         2026-09).
@@ -672,7 +678,7 @@ class CorpusChunksPgRepository:
         """
         rank_cap = max(limit * _RANK_CANDIDATE_MULTIPLIER, _RANK_CANDIDATE_FLOOR)
         readable = scope.readable_chunks("rc")
-        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="")
+        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="", formats=formats)
         params: dict[str, Any] = {
             **readable.params,
             "query": query,
@@ -727,6 +733,7 @@ class CorpusChunksPgRepository:
                 rank_cap=rank_cap,
                 exclude_ids=[str(r["id"]) for r in out],
                 path_prefix=path_prefix,
+                formats=formats,
             )
             if top_up is None:
                 return PartialCandidates(out)
@@ -743,6 +750,7 @@ class CorpusChunksPgRepository:
         rank_cap: int,
         exclude_ids: list[str],
         path_prefix: str | None,
+        formats: list[str] | None = None,
     ) -> list[dict[str, Any]] | None:
         started = time.monotonic()
         try:
@@ -755,6 +763,7 @@ class CorpusChunksPgRepository:
                 rank_cap=rank_cap,
                 exclude_ids=exclude_ids,
                 path_prefix=path_prefix,
+                formats=formats,
             )
         except sa.exc.OperationalError as exc:
             if not exceeded_statement_bound(exc):
@@ -770,7 +779,12 @@ class CorpusChunksPgRepository:
 
     @staticmethod
     def _path_prefix_clause(
-        scope: RetrievalScope, path_prefix: str | None, *, alias: str, column: str | None = None
+        scope: RetrievalScope,
+        path_prefix: str | None,
+        *,
+        alias: str,
+        column: str | None = None,
+        formats: list[str] | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """``(extra WHERE fragment, params)`` narrowing a chunk query to files
         under ``path_prefix`` — ``("", {})`` when no prefix is given.
@@ -793,13 +807,30 @@ class CorpusChunksPgRepository:
         an unaliased table, ``"cc"`` inside the filename JOIN).
         """
         prefix = (path_prefix or "").strip()
-        if not prefix:
+        exts = [f.strip().lstrip(".").lower() for f in (formats or []) if f and f.strip()]
+        if not prefix and not exts:
             return "", {}
         col = column or (f"{alias}.file_id" if alias else "file_id")
-        escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         files = scope.readable_files("pf")
-        clause = f"AND {col} IN (SELECT id FROM {files.text} WHERE path LIKE :path_prefix ESCAPE '\\')"
-        return clause, {**files.params, "path_prefix": f"{escaped}%"}
+        conds: list[str] = []
+        params: dict[str, Any] = dict(files.params)
+        if prefix:
+            escaped = _like_escape(prefix)
+            conds.append("path LIKE :path_prefix ESCAPE '\\'")
+            params["path_prefix"] = f"{escaped}%"
+        if exts:
+            types = []
+            names = []
+            for i, ext in enumerate(exts):
+                types.append(f":fmt_type{i}")
+                names.append(f"lower(filename) LIKE :fmt{i} ESCAPE '\\'")
+                params[f"fmt_type{i}"] = ext
+                params[f"fmt{i}"] = f"%.{_like_escape(ext)}"
+            conds.append(
+                f"(ltrim(lower(coalesce(file_type, '')), '.') IN ({', '.join(types)})"
+                f" OR (coalesce(file_type, '') = '' AND ({' OR '.join(names)})))"
+            )
+        return f"AND {col} IN (SELECT id FROM {files.text} WHERE {' AND '.join(conds)})", params
 
     def _any_term_candidates(
         self,
@@ -811,6 +842,7 @@ class CorpusChunksPgRepository:
         rank_cap: int,
         exclude_ids: list[str],
         path_prefix: str | None = None,
+        formats: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """The any-term top-up pass — see ``search_candidates``'s docstring.
 
@@ -855,7 +887,7 @@ class CorpusChunksPgRepository:
             return []
         per_term = max(1, rank_cap // len(terms))
         readable = scope.readable_chunks("rc")
-        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="")
+        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="", formats=formats)
         params: dict[str, Any] = {
             **readable.params,
             "limit": limit,
@@ -922,7 +954,13 @@ class CorpusChunksPgRepository:
         return [dict(r, embedding=None) for r in rows]
 
     def search_by_filename(
-        self, scope: RetrievalScope, terms: list[str], *, limit: int, path_prefix: str | None = None
+        self,
+        scope: RetrievalScope,
+        terms: list[str],
+        *,
+        limit: int,
+        path_prefix: str | None = None,
+        formats: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Bounded candidate set of chunks whose FILE's name matches any of
         ``terms`` (P0 OOM fix, 2026-09).
@@ -974,7 +1012,9 @@ class CorpusChunksPgRepository:
             key = f"t{i}"
             clauses.append(f"cf.filename ILIKE :{key}")
             params[key] = f"%{term}%"
-        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="", column="cf.id")
+        scope_sql, scope_params = self._path_prefix_clause(
+            scope, path_prefix, alias="", column="cf.id", formats=formats
+        )
         params.update(scope_params)
         matched_terms = " + ".join(f"CAST({clause} AS INTEGER)" for clause in clauses)
         sql = (
@@ -994,3 +1034,7 @@ class CorpusChunksPgRepository:
             scope.tune_search_connection(conn)
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [dict(r, embedding=None) for r in rows]
+
+
+def _like_escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
