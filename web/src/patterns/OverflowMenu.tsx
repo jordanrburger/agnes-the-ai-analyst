@@ -25,7 +25,6 @@ export interface OverflowMenuItem {
   disabled?: boolean
   disabledReason?: string
   external?: boolean
-  title?: string
   separator?: boolean
   keepFocus?: boolean
   items?: OverflowMenuItem[]
@@ -183,7 +182,7 @@ function Item({
   if (item.href && !item.disabled) {
     return (
       <DropdownMenu.Item asChild className={className}>
-        <AppLink href={item.href} external={item.external} title={item.title}>
+        <AppLink href={item.href} external={item.external}>
           {item.label}
         </AppLink>
       </DropdownMenu.Item>
@@ -196,7 +195,6 @@ function Item({
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
       icon={item.icon}
-      title={item.title}
       onSelect={() => {
         if (item.keepFocus) onKeepFocus()
         item.onSelect?.()

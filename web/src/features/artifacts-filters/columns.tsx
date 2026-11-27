@@ -850,7 +850,6 @@ export function rowMenuItems(row: ArtifactRowData, ctx: RowContext): OverflowMen
           {
             label: 'Edit',
             onSelect: () => ctx.onWebEdit?.(row),
-            title: 'Shift+click on the artifact opens the editor',
           },
         ]
       : []
@@ -863,7 +862,6 @@ export function rowMenuItems(row: ArtifactRowData, ctx: RowContext): OverflowMen
         ? 'Open settings'
         : 'Open details',
     href: settingsInSheet ? ctx.detailsHref(row, 'pd-sheet') : ctx.detailsHref(row),
-    title: ctx.modifierOpen ? 'Alt+click on the artifact opens this' : undefined,
   }
   const copy: OverflowMenuItem[] =
     (app || row.url) && !trashed
