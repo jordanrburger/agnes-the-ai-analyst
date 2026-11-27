@@ -1,0 +1,2 @@
+### Changed
+- **Scan OCR is on by default.** A PDF without a text layer, uploaded to a collection or crawled from SharePoint, is now read by the vision model unless `extraction.scan_ocr.enabled` is `false`. A page costs about a thousandth of a dollar at the default model, a document is capped at 50 pages, and triage skips documents not worth reading. The `library_upload_scan_ocr` switch is removed: uploads follow `extraction.scan_ocr.enabled`. An instance that set `extraction.scan_ocr.enabled: false` keeps it off.

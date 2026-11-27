@@ -12037,15 +12037,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "nothing from any provider; rows already stored stay stored. Needs a Postgres-backed instance."
             ),
         },
-        "library_upload_scan_ocr": {
-            "kind": "bool",
-            "default": _flag_default("features", "library_upload_scan_ocr", False),
-            "hint": (
-                "Read a PDF uploaded to a collection that has no text layer with scan OCR, with the same "
-                "settings, triage and cost gate as a SharePoint crawl. Needs extraction.scan_ocr.enabled. OFF "
-                "rejects such a PDF as a scan."
-            ),
-        },
         "everyone_plugins_automatic": {
             "kind": "bool",
             "default": _flag_default("features", "everyone_plugins_automatic", False),

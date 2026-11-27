@@ -156,9 +156,14 @@ def test_damaged_pdf_is_reported_as_damaged(tmp_path, no_docling):
     assert "neither is available" not in str(exc.value)
 
 
-def test_scanned_pdf_upload_is_rejected_with_the_real_cause(e2e_env, tmp_path, no_docling):
+def test_scanned_pdf_upload_is_rejected_with_the_real_cause_when_scan_ocr_is_off(
+    e2e_env, tmp_path, monkeypatch, no_docling
+):
+    from src.ingest import scan_ocr
     from src.ingest.runner import ingest_file
     from src.repositories import corpus_files_repo
+
+    monkeypatch.setattr(scan_ocr, "scan_ocr_enabled", lambda: False)
 
     corpus_id = _new_corpus("scan-pdf")
     file_id = _add_file(corpus_id, "scan.pdf", "pdf", _scanned_pdf(tmp_path))
@@ -173,9 +178,7 @@ def _enable_upload_scan_ocr() -> None:
 
     state = Path(os.environ["DATA_DIR"]) / "state"
     state.mkdir(parents=True, exist_ok=True)
-    (state / "instance.yaml").write_text(
-        "features:\n  library_upload_scan_ocr: true\nextraction:\n  scan_ocr:\n    enabled: true\n"
-    )
+    (state / "instance.yaml").write_text("extraction:\n  scan_ocr:\n    enabled: true\n")
 
 
 def test_scanned_pdf_upload_is_transcribed_when_upload_scan_ocr_is_on(e2e_env, tmp_path, monkeypatch, no_docling):

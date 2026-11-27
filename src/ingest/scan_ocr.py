@@ -9,14 +9,15 @@ This module is the second chance: render each page to a bitmap with
 engine the text route uses, and never PyMuPDF) and hand the bitmap to the
 vision model that Agnes already uses for image ingest.
 
-**It is off by default, and that is a COST decision, not a legacy one.** A
-transcribed page costs roughly a cent at the default Haiku-class model; a
-50-page scan is therefore ~$0.2-0.5 per document, and a crawl of a thousand
-scanned documents is a bill an operator must opt into with their eyes open.
-The switch is ``extraction.scan_ocr.enabled`` (default ``false``), documented
-next to the key in ``config/instance.yaml.example``. With it off, the
-converter's behaviour is byte-identical to what it was before this module
-existed — nothing is rendered, nothing is sent, no model is contacted.
+**It is on by default and bounded.** Only a PDF whose text layer is empty
+reaches the model, a document is capped at ``extraction.scan_ocr.max_pages``,
+and triage skips a document not worth reading. A page is one image of about
+2.2k input tokens and about 1.5k tokens of text out at the default Haiku-class
+model, so a 50-page scan costs a few cents at list price. The key is
+``extraction.scan_ocr.enabled`` (default ``true``), documented next to it in
+``config/instance.yaml.example``. Set to ``false``, the converter behaves as
+it did before this module existed — nothing is rendered, nothing is sent, no
+model is contacted.
 
 Design spec: ``docs/superpowers/specs/2026-08-27-fact-graph-over-collections-
 design.md`` §7.1 ("Scan transcription") and §9.1 (the scan route). The spec's
@@ -132,9 +133,6 @@ logger = logging.getLogger(__name__)
 #: A cheap vision-capable tier: this runs over every page of every scan.
 FALLBACK_MODEL = "claude-haiku-5-5"
 
-#: Pages transcribed per document unless ``extraction.scan_ocr.max_pages``
-#: says otherwise. 50 pages is ~$0.2-0.5 at the default model — a bounded,
-#: explainable per-document bill.
 DEFAULT_MAX_PAGES = 50
 
 #: Hard ceiling on the configured ``max_pages``. A typo (``5000``) or an
@@ -346,7 +344,7 @@ def load_settings() -> ScanOcrSettings:
     OCR off must not fail (or even warn) because of a stale model name it is
     never going to use.
     """
-    enabled = _config_value("extraction", "scan_ocr", "enabled", default=False) is True
+    enabled = _config_value("extraction", "scan_ocr", "enabled", default=True) is not False
     if not enabled:
         return ScanOcrSettings(enabled=False)
 
@@ -432,12 +430,12 @@ def _non_negative_float(value: Any) -> float:
 
 
 def scan_ocr_enabled() -> bool:
-    """``extraction.scan_ocr.enabled`` — the cost gate, default ``False``.
+    """``extraction.scan_ocr.enabled`` — the kill switch, default ``True``.
 
     Read on every call rather than cached: a crawl is long-lived and an
     operator who turns this off mid-run means it.
     """
-    return _config_value("extraction", "scan_ocr", "enabled", default=False) is True
+    return _config_value("extraction", "scan_ocr", "enabled", default=True) is not False
 
 
 # --------------------------------------------------------------------------
