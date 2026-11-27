@@ -500,12 +500,13 @@ describe('AdminIssuesPage', () => {
     await screen.findByText('No reports.')
   })
 
-  it('shows the Category column on every tab when the server says the instance categorizes', async () => {
+  it('shows the Category and Support ticket columns on every tab when the server says the instance categorizes', async () => {
     mount({
       'GET /api/admin/issues': () => json({ data: [OPEN_ONE], count: 1, categorizes: true }),
     })
     await screen.findByText('Export button does nothing')
     expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Support ticket' })).toBeInTheDocument()
   })
 
   it('hides the Category column when the server says the instance does not categorize', async () => {

@@ -6,7 +6,7 @@ import { PersonName } from './PersonName'
 import { reporterEmail, reporterName } from './via'
 
 export function issueRef(row: IssueQueueRow): string {
-  return row.external_key ? '#' + row.number + ' · ' + row.external_key : '#' + row.number
+  return ['#' + row.number, row.external_key].filter(Boolean).join(' · ')
 }
 
 export function issueDetailHref(row: IssueQueueRow, basePath: string): string {
@@ -58,36 +58,30 @@ export function issueColumns(
   { basePath, viewer = 'admin', showTeam = false, showTicket = false, onOpen }: IssueColumnsOptions,
 ): Column<IssueQueueRow>[] {
   const columns: Column<IssueQueueRow>[] = [
-    { id: 'number', header: '#', cell: (r) => '#' + r.number },
-    ...(showTicket
-      ? [
-          {
-            id: 'ticket',
-            header: 'Support ticket',
-            cell: (r: IssueQueueRow) => r.external_key ?? '',
-          },
-        ]
-      : []),
-    {
-      id: 'title',
-      header: 'Title',
-      className: 'iss-title-cell',
-      cell: (r) => (
-        <AppLink
-          href={issueDetailHref(r, basePath)}
-          title={r.title || undefined}
-          className="tw:block tw:max-w-md tw:truncate"
-          onClick={(event) => {
-            if (!onOpen || !isPlainClick(event)) return
-            event.preventDefault()
-            onOpen(r)
-          }}
-        >
-          {r.title || ''}
-        </AppLink>
-      ),
-    },
+    { id: 'number', header: 'Number', cell: (r) => '#' + r.number },
   ]
+  if (showTicket) {
+    columns.push({ id: 'ticket', header: 'Support ticket', cell: (r) => r.external_key || '' })
+  }
+  columns.push({
+    id: 'title',
+    header: 'Title',
+    className: 'iss-title-cell',
+    cell: (r) => (
+      <AppLink
+        href={issueDetailHref(r, basePath)}
+        title={r.title || undefined}
+        className="tw:block tw:max-w-md tw:truncate"
+        onClick={(event) => {
+          if (!onOpen || !isPlainClick(event)) return
+          event.preventDefault()
+          onOpen(r)
+        }}
+      >
+        {r.title || ''}
+      </AppLink>
+    ),
+  })
   if (viewer === 'admin') {
     columns.push({
       id: 'reporter',

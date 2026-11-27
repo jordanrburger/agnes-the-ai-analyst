@@ -209,7 +209,8 @@ function MyIssuesRoute() {
           basePath: scopeHref(current),
           viewer: onAssigned ? 'admin' : 'reporter',
           showTeam: onAssigned,
-          showTicket: (rows ?? []).some((r) => Boolean(r.external_key)),
+          showTicket:
+            issues.data?.categorizes === true || (rows ?? []).some((r) => Boolean(r.external_key)),
           onOpen: (r) => openReport(r.id),
         }),
         rowKey: (r: IssueQueueRow) => r.id,
