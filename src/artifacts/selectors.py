@@ -475,18 +475,15 @@ def anchorable_text_of_html(html: str) -> str:
 
 _VISIBLE_SKIPPED = frozenset({"script", "style", "noscript", "template", "title"})
 _HEAD_TAGS = frozenset({"html", "head", "title", "meta", "link", "style", "script", "noscript", "base", "template"})
-_PROSE_ATTRIBUTES = frozenset({"title", "alt", "aria-label", "aria-description", "placeholder", "label", "value"})
 
 
 def _prose_attribute(name: str, value: str | None, *, words_only: bool) -> str:
-    if not value or not (name in _PROSE_ATTRIBUTES or name.startswith("data-")):
+    if not value or not name.startswith("data-"):
         return ""
     text = _normalize(_replace_tags_with_space(value))
-    if text.lower().startswith(("data:", "javascript:")) or (
-        name.startswith("data-") and (text.startswith(("{", "[")) or "://" in text)
-    ):
+    if text.lower().startswith(("data:", "javascript:")) or text.startswith(("{", "[")) or "://" in text:
         return ""
-    if name in _PROSE_ATTRIBUTES or not words_only or _reads_as_prose(text):
+    if not words_only or _reads_as_prose(text):
         return text
     return ""
 
@@ -562,14 +559,16 @@ def anchor_haystacks(html: str) -> tuple[str, ...]:
 
 @functools.lru_cache(maxsize=8)
 def _anchor_haystacks(html: str) -> tuple[str, ...]:
-    scripts = script_literal_text(html)
-    attributed = attributed_text_of_html(html, words_only=True)
+    scripts = _squash(script_literal_text(html))
+    words = _squash(attributed_text_of_html(html, words_only=True))
+    every = _squash(attributed_text_of_html(html))
+    attributed = (words,) if every == words else (words, every)
+    with_scripts = tuple(text + scripts for text in attributed) if scripts else ()
     return (
         _squash(visible_text_of_html(html)),
-        _squash(text_of_html(html) + " " + scripts),
-        _squash(attributed),
-        _squash(attributed_text_of_html(html)),
-        _squash(attributed + " " + scripts),
+        _squash(text_of_html(html)) + scripts,
+        *attributed,
+        *with_scripts,
     )
 
 
@@ -593,8 +592,16 @@ def resolve_anchors(selectors: dict[str, Selector], html: str) -> dict[str, str]
     return states
 
 
+_SQUASH_CHUNK_CHARS = 1 << 20
+
+
 def _squash(value: str) -> str:
-    return "".join((value or "").split())
+    value = value or ""
+    if len(value) <= _SQUASH_CHUNK_CHARS:
+        return "".join(value.split())
+    return "".join(
+        "".join(value[at : at + _SQUASH_CHUNK_CHARS].split()) for at in range(0, len(value), _SQUASH_CHUNK_CHARS)
+    )
 
 
 def anchor_present(selector: Selector, text: str) -> bool:

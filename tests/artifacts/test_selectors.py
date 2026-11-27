@@ -394,12 +394,10 @@ class TestAnchorableText:
         from src.artifacts.selectors import quote_anchorable, resolve_anchors
 
         html = (
-            '<p>Summary</p><span title="Report status"></span>'
             '<abbr title="Annual revenue">ARR</abbr> grows'
             '<div id="n1" data-t="Reports via Gateway" data-slide-index="1" data-config=\'{"a": 1}\'>'
-            "<ul><li>Creates read-only access.</li></ul></div>"
+            '<img alt="[Draft] chart" src="c.png"><ul><li>Creates read-only access.</li></ul></div>'
             '<section data-t="Q4"><p>Sales grew.</p></section>'
-            '<img alt="[Draft] chart">'
             '<script>x("Script note"); y("Reports via Gateway", "Reports via Gateway")</script>'
         )
         quotes = {
@@ -409,8 +407,7 @@ class TestAnchorableText:
             "plain_across_abbr": "ARR grows",
             "script": "Script note",
             "plain_then_script": "Sales grew. Script note",
-            "attribute_plain_and_script": "Sales grew.[Draft] chartScript note",
-            "bracketed_alt": "[Draft] chart",
+            "short_heading_plain_and_script": "Q4Sales grew.Script note",
             "absent": "nowhere",
         }
         assert {k: quote_anchorable(Selector(exact=q), html) for k, q in quotes.items()} == {
