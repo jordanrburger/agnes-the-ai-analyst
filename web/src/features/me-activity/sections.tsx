@@ -67,7 +67,7 @@ export interface ActivityContext {
   onDaysChange: (days: number) => void
   onRhythmChange: (metric: RhythmMetric) => void
   onViewChange: (view: RecordView) => void
-  enterprise?: EnterpriseState
+  enterprise: EnterpriseState
 }
 
 const RECORD_LABELS: Record<RecordView, string> = {

@@ -1,4 +1,3 @@
-import { Button } from '@keboola/design'
 import {
   FactList,
   IndexBody,
@@ -8,6 +7,7 @@ import {
   type Column,
   type DetailSection,
 } from '../../patterns'
+import { stateAction } from '../../patterns/IndexBody'
 import { calendarDay, dayRange } from '../../patterns/moment'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
@@ -27,16 +27,12 @@ type Product = Usage['products'][number]
 const SEAT_TITLE = 'Claude Enterprise (seat)'
 
 const PRODUCT_LABELS: Record<string, string> = {
-  chat: 'Chat',
   chat_cowork_unified: 'Chat and Cowork unified',
   claude_code: 'Claude Code',
   claude_design: 'Claude Design',
   claude_in_chrome: 'Claude in Chrome',
   claude_tag: 'Claude Tag',
-  'claude-tag': 'Claude Tag',
-  cowork: 'Cowork',
   office_agent: 'Office',
-  other: 'Other',
 }
 
 const METRIC_LABELS: Record<string, string> = {
@@ -52,13 +48,13 @@ const METRIC_LABELS: Record<string, string> = {
   claude_code_pull_requests: 'Claude Code pull requests (reference)',
 }
 
-export function productLabel(product: string | null | undefined): string {
+function productLabel(product: string | null | undefined): string {
   return product
     ? (PRODUCT_LABELS[product] ?? sentenceWord(product))
     : 'Not attributed to a product'
 }
 
-export function scopeText(scope: { people: number; only_you: boolean }, days: number): string {
+function scopeText(scope: { people: number; only_you: boolean }, days: number): string {
   const whose = scope.only_you
     ? 'Your own seat'
     : `${pluralize(scope.people, 'person', 'people')} you can see`
@@ -177,8 +173,7 @@ function engagementSection(engagement: Engagement, days: number): DetailSection 
   }
 }
 
-export function enterpriseSections(state: EnterpriseState | undefined): DetailSection[] {
-  if (!state) return []
+export function enterpriseSections(state: EnterpriseState): DetailSection[] {
   if (state.failed)
     return [
       {
@@ -188,11 +183,7 @@ export function enterpriseSections(state: EnterpriseState | undefined): DetailSe
           <StateView
             state="failed"
             message="Could not load Claude Enterprise usage."
-            action={
-              <Button variant="secondary" onClick={state.retry}>
-                Try again
-              </Button>
-            }
+            action={stateAction('failed', undefined, undefined, state.retry)}
           />
         ),
       },

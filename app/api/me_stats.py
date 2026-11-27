@@ -45,7 +45,7 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.cursor import MAX_OFFSET
 from app.services import usage_stats
 from app.switches import switch_value
-from src.access_policy import PolicyError, PolicyIdentityUnresolvable
+from src.access_policy import PolicyError
 from src.audit_helpers import log_safe
 from src.repositories import (
     audit_repo,
@@ -575,8 +575,6 @@ def get_claude_enterprise_activity(
     period_days = resolve_period_days(days)
     try:
         found = read_claude_enterprise_activity(user, period_days, conn)
-    except PolicyIdentityUnresolvable as exc:
-        raise HTTPException(status_code=403, detail=exc.detail())
     except PolicyError as exc:
         raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
     if found["table_ids"]:

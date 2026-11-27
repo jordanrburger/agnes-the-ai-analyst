@@ -8,17 +8,16 @@ import duckdb
 
 from app.api.access_policy_http import assert_no_empty_policy_mapping
 from app.services.usage_stats import period_start
-from src.access_policy import assert_unique_output_columns, policied_from_sql, policied_relation
+from connectors.claude_enterprise.extractor import SOURCE_TABLES
+from src.access_policy import PolicyError, assert_unique_output_columns, catalog_relation_sql, policied_relation
 from src.db import get_analytics_db_readonly
 from src.rbac import can_access_table
 from src.repositories import table_registry_repo
-from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
 
 SOURCE_TYPE = "claude_enterprise"
-USAGE_SOURCE_TABLE = "usage_daily"
-ENGAGEMENT_SOURCE_TABLE = "engagement_daily"
+USAGE_SOURCE_TABLE, ENGAGEMENT_SOURCE_TABLE = SOURCE_TABLES
 OTEL_PRODUCT = "claude_code"
 SEAT_USERS = "actor_type = 'user_actor'"
 ENGAGEMENT_METRICS = (
@@ -33,6 +32,9 @@ ENGAGEMENT_METRICS = (
     "claude_code_commits",
     "claude_code_pull_requests",
 )
+SCOPE_COLUMNS = ("date", "user_id", "email", "fetched_at")
+USAGE_COLUMNS = (*SCOPE_COLUMNS, "actor_type", "product", "total_tokens", "requests")
+ENGAGEMENT_COLUMNS = (*SCOPE_COLUMNS, *ENGAGEMENT_METRICS)
 
 
 def read_claude_enterprise_activity(user: dict, period_days: int, conn: duckdb.DuckDBPyConnection) -> dict:
@@ -48,12 +50,9 @@ def read_claude_enterprise_activity(user: dict, period_days: int, conn: duckdb.D
         for key, row, read in (("usage", usage_row, _usage), ("engagement", engagement_row, _engagement)):
             if row is None:
                 continue
-            try:
-                found[key] = read(analytics, row, user, params)
-            except (duckdb.CatalogException, duckdb.BinderException):
-                logger.warning("claude enterprise section left out: cannot read %s", row["id"], exc_info=True)
-                continue
-            found["table_ids"].append(row["id"])
+            found[key] = read(analytics, row, user, params)
+            if found[key] is not None:
+                found["table_ids"].append(row["id"])
     finally:
         analytics.close()
     return found
@@ -66,44 +65,75 @@ def _granted(rows: list[dict], source_table: str, user: dict, conn: duckdb.DuckD
     )
 
 
-def _governed_source(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict) -> tuple[str, dict]:
+def _governed_source(
+    analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, columns: tuple[str, ...]
+) -> tuple[str, dict] | None:
     relation = policied_relation(row["id"], user)
-    if not relation.policied:
-        return quote_ident(relation.view_name), {}
-    assert_no_empty_policy_mapping(table_id=relation.table_id, row=row)
-    source = policied_from_sql(relation, table_name=row["name"], source_sql=quote_ident(relation.view_name))
-    described = analytics.execute(f"DESCRIBE {source}", relation.params).fetchall()
-    assert_unique_output_columns([column[0] for column in described], relation.table_id)
+    synced = analytics.execute(
+        "SELECT 1 FROM information_schema.tables WHERE table_name = ?", [relation.view_name]
+    ).fetchall()
+    if not synced:
+        return None
+    if relation.policied:
+        assert_no_empty_policy_mapping(table_id=relation.table_id, row=row)
+    source = f"({catalog_relation_sql(relation)})"
+    try:
+        described = analytics.execute(f"DESCRIBE {source}", relation.params).fetchall()
+    except duckdb.Error as exc:
+        if relation.policied:
+            raise PolicyError(relation.table_id) from exc
+        raise
+    names = [column[0] for column in described]
+    assert_unique_output_columns(names, relation.table_id)
+    missing = sorted(set(columns) - set(names))
+    if missing:
+        logger.warning("claude enterprise section left out: %s has no %s for this reader", row["id"], missing)
+        return None
     return source, relation.params
 
 
-def _scope(analytics: duckdb.DuckDBPyConnection, source: str, bound: dict, params: dict, where: str) -> dict:
-    first_day, last_day, fetched_at = analytics.execute(
-        f'SELECT min("date"), max("date"), max(epoch(fetched_at)) FROM {source} WHERE {where}', bound
+def _scope(
+    analytics: duckdb.DuckDBPyConnection,
+    source: str,
+    bound: dict,
+    params: dict,
+    where: str,
+    sums: tuple[str, ...] = (),
+) -> tuple[dict, list]:
+    selects = (
+        'min("date")',
+        'max("date")',
+        "max(epoch(fetched_at))",
+        'count(DISTINCT user_id) FILTER (WHERE "date" >= $since)',
+        'count(DISTINCT user_id) FILTER (WHERE "date" >= $since AND email IS DISTINCT FROM $me)',
+        *(f'sum({column}) FILTER (WHERE "date" >= $since)' for column in sums),
+    )
+    first_day, last_day, fetched_at, people, others, *totals = analytics.execute(
+        f"SELECT {', '.join(selects)} FROM {source} WHERE {where}", {**bound, **params}
     ).fetchall()[0]
-    people, others = analytics.execute(
-        "SELECT count(DISTINCT user_id), count(DISTINCT user_id) FILTER (WHERE email IS DISTINCT FROM $me) "
-        f'FROM {source} WHERE {where} AND "date" >= $since',
-        {**bound, **params},
-    ).fetchall()[0]
-    return {
+    scope = {
         "people": people,
         "only_you": others == 0,
         "first_day": first_day.isoformat() if first_day else None,
         "last_day": last_day.isoformat() if last_day else None,
         "fetched_at": None if fetched_at is None else datetime.fromtimestamp(fetched_at, UTC).isoformat(),
     }
+    return scope, totals
 
 
-def _usage(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, params: dict) -> dict:
-    source, bound = _governed_source(analytics, row, user)
+def _usage(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, params: dict) -> dict | None:
+    governed = _governed_source(analytics, row, user, USAGE_COLUMNS)
+    if governed is None:
+        return None
+    source, bound = governed
     products = analytics.execute(
         "SELECT product, coalesce(sum(total_tokens), 0), coalesce(sum(requests), 0) "
         f'FROM {source} WHERE {SEAT_USERS} AND "date" >= $since GROUP BY product ORDER BY 2 DESC, product',
         {**bound, "since": params["since"]},
     ).fetchall()
+    scope, _ = _scope(analytics, source, bound, params, SEAT_USERS)
     return {
-        **_scope(analytics, source, bound, params, SEAT_USERS),
+        **scope,
         "tokens_outside_claude_code": sum(tokens for product, tokens, _ in products if product != OTEL_PRODUCT),
         "products": [
             {"product": product, "tokens": tokens, "requests": requests, "counted_by_otel": product == OTEL_PRODUCT}
@@ -112,14 +142,14 @@ def _usage(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, params: 
     }
 
 
-def _engagement(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, params: dict) -> dict:
-    source, bound = _governed_source(analytics, row, user)
-    totals = analytics.execute(
-        f'SELECT {", ".join(f"sum({metric})" for metric in ENGAGEMENT_METRICS)} FROM {source} WHERE "date" >= $since',
-        {**bound, "since": params["since"]},
-    ).fetchall()[0]
+def _engagement(analytics: duckdb.DuckDBPyConnection, row: dict, user: dict, params: dict) -> dict | None:
+    governed = _governed_source(analytics, row, user, ENGAGEMENT_COLUMNS)
+    if governed is None:
+        return None
+    source, bound = governed
+    scope, totals = _scope(analytics, source, bound, params, "TRUE", ENGAGEMENT_METRICS)
     return {
-        **_scope(analytics, source, bound, params, "TRUE"),
+        **scope,
         "counts": [
             {"metric": metric, "value": value}
             for metric, value in zip(ENGAGEMENT_METRICS, totals, strict=True)

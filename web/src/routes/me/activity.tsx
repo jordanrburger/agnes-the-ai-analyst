@@ -56,6 +56,7 @@ function MeActivityRoute() {
   const enterprise = useQuery({
     queryKey: ['me-activity', 'claude-enterprise', days],
     queryFn: () => meActivityApi(api).claudeEnterprise(days),
+    staleTime: 5 * 60_000,
     placeholderData: keepPreviousData,
   })
 
