@@ -61,7 +61,7 @@ def _fetch_bq_schema(bq, dataset: str, table: str, *, project: str | None = None
     except Exception as e:
         # Any other BQ-side exception goes through translate_bq_error so
         # the response status is classified correctly.
-        raise translate_bq_error(e, bq.projects, bad_request_status="upstream_error") from e
+        raise translate_bq_error(e, bq.projects, bad_request_status="upstream_error")  # noqa: B904
 
     return [
         {

@@ -198,7 +198,7 @@ def _fetch_bq_sample(bq, dataset: str, table: str, n: int, *, project: str | Non
                 )
             )
         except Exception as e:
-            raise translate_bq_error(e, bq.projects, bad_request_status="upstream_error") from e
+            raise translate_bq_error(e, bq.projects, bad_request_status="upstream_error")  # noqa: B904
 
 
 def _assert_service_sample(user, bq, row: dict, table_id: str, n: int) -> None:

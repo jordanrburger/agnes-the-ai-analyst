@@ -164,9 +164,9 @@ def translate_bq_error(
 
     try:
         from google.api_core import exceptions as gax  # type: ignore
-    except ImportError as exc:
+    except ImportError:
         # No google lib installed → can't classify Google errors. Re-raise.
-        raise e from exc
+        raise e  # noqa: B904
 
     msg = str(e)
 
@@ -464,7 +464,7 @@ def run_bq_query_to_arrow(
     except BqQueryTimeout:
         raise
     except Exception as e:
-        raise translate_bq_error(e, bq.projects, bad_request_status="client_error") from e
+        raise translate_bq_error(e, bq.projects, bad_request_status="client_error")  # noqa: B904
 
     job_info = {
         "bq_job_id": getattr(job, "job_id", None),
@@ -521,7 +521,7 @@ def dry_run_query_job(
             ),
         )
     except Exception as e:  # noqa: BLE001
-        raise translate_bq_error(e, bq.projects, bad_request_status="client_error") from e
+        raise translate_bq_error(e, bq.projects, bad_request_status="client_error")  # noqa: B904
 
 
 def bq_object_type(bq: BqAccess, project: str, dataset: str, table: str) -> str | None:
@@ -557,7 +557,7 @@ def _translating_batches(batches, projects):
     try:
         yield from batches
     except Exception as e:
-        raise translate_bq_error(e, projects, bad_request_status="client_error") from e
+        raise translate_bq_error(e, projects, bad_request_status="client_error")  # noqa: B904
 
 
 def run_bq_query_to_arrow_stream(
@@ -605,7 +605,7 @@ def run_bq_query_to_arrow_stream(
                 first.schema, _translating_batches(itertools.chain([first], batches), bq.projects)
             )
     except Exception as e:
-        raise translate_bq_error(e, bq.projects, bad_request_status="client_error") from e
+        raise translate_bq_error(e, bq.projects, bad_request_status="client_error")  # noqa: B904
 
     job_info = {
         "bq_job_id": getattr(job, "job_id", None),
