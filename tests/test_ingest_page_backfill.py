@@ -49,6 +49,8 @@ def test_backfill_fills_only_unchanged_documents_and_touches_nothing_else(e2e_en
     changed = seed(2, "plan.md", "Finance/plan.pdf", _pdf_markdown(2), markdown)
     notes = seed(3, "notes.md", "Team/notes.docx", markdown, markdown)
     gone = seed(4, "lost.md", "Finance/lost.pdf", None, markdown)
+    transcript = "<!-- scan_ocr: preview 5 of 9 pages; triage: form; continue=true; reason=- -->\n\n" + markdown
+    scanned = seed(5, "scan.md", "Finance/scan.pdf", transcript, transcript)
     before = {fid: [(c["id"], c["text"]) for c in chunks_repo.list_chunk_pages(fid)] for fid in (report, changed)}
 
     result = backfill_missing_pages()
@@ -57,7 +59,7 @@ def test_backfill_fills_only_unchanged_documents_and_touches_nothing_else(e2e_en
     assert (result["files_paged"], result["files_changed"], result["files_no_pages"], result["files_unreadable"]) == (
         1,
         1,
-        1,
+        2,
         1,
     )
     paged = chunks_repo.list_chunk_pages(report)
@@ -66,7 +68,7 @@ def test_backfill_fills_only_unchanged_documents_and_touches_nothing_else(e2e_en
     # Same chunk rows and text: nothing was deleted or re-chunked, only pages set.
     assert [(c["id"], c["text"]) for c in paged] == before[report]
     assert [(c["id"], c["text"]) for c in chunks_repo.list_chunk_pages(changed)] == before[changed]
-    for untouched in (changed, notes, gone):
+    for untouched in (changed, notes, gone, scanned):
         assert {c["page"] for c in chunks_repo.list_chunk_pages(untouched)} == {None}
 
     # A second run finds nothing new to fill.

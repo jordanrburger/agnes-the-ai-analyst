@@ -382,9 +382,11 @@ class CorpusChunksRepository:
         return updated
 
     def list_files_missing_pages(self, *, after_file_id: str | None, limit: int) -> list[str]:
-        """File ids with at least one chunk whose ``page`` is NULL, ascending, keyset-paginated."""
+        """File ids with at least one page-less chunk, ascending, keyset-paginated."""
         rows = self.conn.execute(
-            "SELECT DISTINCT file_id FROM corpus_chunks WHERE page IS NULL AND file_id > ? ORDER BY file_id LIMIT ?",
+            "SELECT f.id FROM corpus_files f WHERE f.id > ? "
+            "AND EXISTS (SELECT 1 FROM corpus_chunks c WHERE c.file_id = f.id AND c.page IS NULL) "
+            "ORDER BY f.id LIMIT ?",
             [after_file_id or "", limit],
         ).fetchall()
         return [r[0] for r in rows]

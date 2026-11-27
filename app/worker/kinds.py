@@ -4350,7 +4350,8 @@ def register_all_kinds() -> None:
         JobKind(
             name="corpus-chunks-pages",
             handler=_run_corpus_chunks_pages,
-            lane=LIGHT_LANE,
+            # Re-reads stored documents: extraction work, kept off the LIGHT slots.
+            lane=EXTRACTION_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=None,
         )

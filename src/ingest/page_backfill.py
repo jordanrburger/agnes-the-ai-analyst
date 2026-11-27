@@ -34,6 +34,10 @@ TIME_BUDGET_SECONDS = 60.0
 CONTINUATION_PRIORITY = -1
 
 _STORED_MARKDOWN_EXTS = {"md", "markdown"}
+# Re-reading is extraction work; a file this large is skipped rather than
+# holding a worker slot well past the slice's time budget.
+MAX_FILE_BYTES = 50 * 1024 * 1024
+_OCR_MARKER = "<!-- scan_ocr:"
 _OUTCOMES = ("paged", "no_pages", "changed", "unreadable")
 
 
@@ -41,6 +45,24 @@ def _ext_of(filename: str, file_type: str | None) -> str:
     if file_type and "/" not in file_type:
         return file_type.lower().lstrip(".")
     return filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+
+
+def _may_be_an_old_transcript(storage_path: str) -> bool:
+    """Whether a stored PDF conversion could be a scan OCR transcript.
+
+    Transcripts converted before rule lines were escaped may hold a lone
+    ``---`` inside a page, which reads exactly like a page break, and the
+    stored text cannot tell them apart. Text-layer PDFs are safe (their
+    escaped or ``\\r\\n``-delimited lines never form a separator), so only a
+    transcript is a risk: a triaged one carries a marker, and an untriaged
+    one is only possible on an instance with scan OCR switched on.
+    """
+    from src.ingest import scan_ocr
+
+    if scan_ocr.scan_ocr_enabled():
+        return True
+    with open(storage_path, encoding="utf-8", errors="replace") as fh:
+        return _OCR_MARKER in fh.read(4096)
 
 
 def page_one_file(file_id: str) -> tuple[str, int]:
@@ -51,15 +73,18 @@ def page_one_file(file_id: str) -> tuple[str, int]:
     filename = row.get("filename") or ""
     ext = _ext_of(filename, row.get("file_type"))
     name = stored_source_name(filename, row.get("path"))
-    if source_kind(name, ext) is None:
+    kind = source_kind(name, ext)
+    if kind is None:
         return "no_pages", 0
     if ext not in _STORED_MARKDOWN_EXTS and docling_capability():
         # An upload on a Docling image was read by Docling, which writes no
         # page markers; re-reading it here could only come back page-less.
         return "no_pages", 0
     storage_path = row.get("storage_path")
-    if not storage_path or not os.path.isfile(storage_path):
+    if not storage_path or not os.path.isfile(storage_path) or os.path.getsize(storage_path) > MAX_FILE_BYTES:
         return "unreadable", 0
+    if kind == "pdf" and ext in _STORED_MARKDOWN_EXTS and _may_be_an_old_transcript(storage_path):
+        return "no_pages", 0
     try:
         extracted = extract_document(SourceDocument(name=name, file_type=row.get("file_type"), path=storage_path))
     except Exception as exc:  # noqa: BLE001 — a file that will not re-read keeps its NULL pages

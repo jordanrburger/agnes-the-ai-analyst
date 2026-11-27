@@ -523,13 +523,19 @@ class CorpusChunksPgRepository:
         return updated
 
     def list_files_missing_pages(self, *, after_file_id: str | None, limit: int) -> list[str]:
-        """File ids with at least one chunk whose ``page`` is NULL, ascending, keyset-paginated."""
+        """File ids with at least one page-less chunk, ascending, keyset-paginated.
+
+        Walks ``corpus_files`` by primary key and probes each file's chunks
+        through the ``file_id`` index, stopping at the first page-less one,
+        so the cost follows the files visited, not the chunk table's size.
+        """
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
             rows = conn.execute(
                 sa.text(
-                    "SELECT DISTINCT file_id FROM corpus_chunks WHERE page IS NULL AND file_id > :after "
-                    "ORDER BY file_id LIMIT :limit"
+                    "SELECT f.id FROM corpus_files f WHERE f.id > :after "
+                    "AND EXISTS (SELECT 1 FROM corpus_chunks c WHERE c.file_id = f.id AND c.page IS NULL) "
+                    "ORDER BY f.id LIMIT :limit"
                 ),
                 {"after": after_file_id or "", "limit": limit},
             ).all()

@@ -1187,6 +1187,16 @@ priority than other queued jobs, so the backfill runs back to back until
 it is done and other LIGHT-lane jobs still go first. Each run holds one of
 the two LIGHT-lane slots for at most about a minute.
 
+Document search chunks indexed before chunks carried page numbers have no
+page. An admin can fill them in with `POST /api/jobs` and
+`{"kind": "corpus-chunks-pages"}`. The job only sets the page: it never
+deletes, re-chunks or re-embeds anything, so search works unchanged while it
+runs. It runs in one-minute slices on the extraction lane until it has visited
+every file, and a file whose stored text no longer matches its chunks keeps no
+page. It is not scheduled. On an instance with scan OCR switched on, stored
+PDF conversions are skipped, because an older transcript cannot be told apart
+from a text PDF.
+
 The model encodes on half the CPUs of the container it runs in, at most
 four threads: one thread on the default two-CPU app container, four on a
 container with eight or more. On bge-small one thread embeds about 10–20 chunks a second (bge-m3: about 0.6 on a CPU),
