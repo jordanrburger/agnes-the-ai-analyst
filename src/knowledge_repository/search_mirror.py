@@ -42,8 +42,11 @@ def chunk_source(model_key: str) -> tuple[str, dict[str, Any]]:
     fingerprint = next((fingerprint for key, fingerprint, _ in _fingerprints() if key == model_key), None)
     text = (
         "(SELECT d.id, d.owner_ref AS user_id, d.metadata ->> 'path' AS path, "
-        "(d.metadata ->> 'ordinal')::int AS ordinal, d.metadata ->> 'section_path' AS section_path, "
+        "(d.metadata ->> 'ordinal')::int AS ordinal, live.section_path, "
         "d.content AS text, d.tsv, v.embedding, d.metadata FROM search_documents d "
+        "JOIN knowledge_repository_chunks live ON live.user_id = d.owner_ref "
+        "AND live.path = d.metadata ->> 'path' AND live.ordinal = (d.metadata ->> 'ordinal')::int "
+        "AND live.text = d.content "
         "LEFT JOIN search_vectors v ON v.doc_id = d.id AND v.model = :fingerprint "
         "WHERE d.kind = :kind AND d.owner_ref = :u) c"
     )

@@ -660,7 +660,8 @@ def test_search_from_the_one_index_finds_the_same_chunks_and_vectors_for_each_re
 
     index = knowledge_repository_index_repo()
     served = (builtin_model_key(), "fp-served", builtin_dimension())
-    monkeypatch.setattr(search_mirror, "_fingerprints", lambda: [served])
+    fingerprints = [("not-served", "fp-other", 7), served]
+    monkeypatch.setattr(search_mirror, "_fingerprints", lambda: fingerprints)
     _mirror(f"UPDATE knowledge_repository_chunks SET embedding = array_fill(0.5::real, ARRAY[{served[2]}])")
     _mirror("DELETE FROM search_documents WHERE kind = 'note_chunk'")
     assert index.sync_search_index("analyst1") is True
@@ -668,21 +669,22 @@ def test_search_from_the_one_index_finds_the_same_chunks_and_vectors_for_each_re
         RepositoryReader.owner("analyst1"),
         RepositoryReader.private_session("analyst1", "session", normal_notes_only=True),
     ]
-    searches = [{}, {"path_prefix": "knowledge-base/people/"}, {"note_type": "person"}]
+    searches = [{}, {"path_prefix": "knowledge-base/people/"}, {"note_type": "topic"}]
     columns = ("path", "ordinal", "section_path", "text", "title", "type", "kind", "visibility", "embedding")
 
     def found() -> list[list[tuple]]:
         return [
             sorted(
                 tuple(row[column] for column in columns)
-                for row in index.search_candidates(reader=reader, query=f"{CANARY} discount", **search)
+                for row in index.search_candidates(reader=reader, query="the", **search)
             )
             for reader in readers
             for search in searches
         ]
 
     before = found()
-    assert before[0] and before[0][0][-1] and before[0] != before[3]
+    assert all(before[:3]) and before[0][0][-1]
+    assert len({row[0] for row in before[0]}) > len({row[0] for row in before[3]}) > 0
     _read_notes_from_the_index()
 
     assert found() == before
@@ -690,7 +692,8 @@ def test_search_from_the_one_index_finds_the_same_chunks_and_vectors_for_each_re
     assert not any(found())
 
 
-def test_search_from_the_one_index_never_crosses_people_or_trusts_a_stale_label(vault):
+def test_search_from_the_one_index_never_crosses_people_or_trusts_a_stale_copy(vault):
+    from src.knowledge_repository.indexer import run
     from src.repositories import knowledge_repository_index_repo
 
     index = knowledge_repository_index_repo()
@@ -699,23 +702,32 @@ def test_search_from_the_one_index_never_crosses_people_or_trusts_a_stale_label(
     def found(reader) -> list[dict]:
         return index.search_candidates(reader=reader, query=CANARY)
 
-    mine = found(RepositoryReader.owner("analyst1"))
-    assert mine
-    victim = mine[0]["path"]
-    _mirror(
-        "INSERT INTO search_documents (kind, source_id, owner_ref, content, metadata, content_hash, tsv) "
-        "SELECT kind, 'other1/' || source_id, 'other1', content || ' of the other person', metadata, content_hash, tsv "
-        "FROM search_documents WHERE kind = 'note_chunk' AND owner_ref = 'analyst1'"
-    )
-    assert found(RepositoryReader.owner("other1")) == []
-    assert not any("of the other person" in row["text"] for row in found(RepositoryReader.owner("analyst1")))
+    _create(vault, vault.tokens.other)
+    pushed = _push(vault, vault.tokens.other, ZERO, vault.head)
+    assert b"ok refs/heads/main" in pushed.content, pushed.content
+    assert run({"user_id": "other1"})["status"] == "indexed"
+    _mirror("UPDATE knowledge_repository_chunks SET text = text || ' of the other person' WHERE user_id = 'other1'")
+    assert index.sync_search_index("other1") is True
 
+    mine = found(RepositoryReader.owner("analyst1"))
+    theirs = found(RepositoryReader.owner("other1"))
+    assert mine and theirs
+    assert not any("of the other person" in row["text"] for row in mine)
+    assert all("of the other person" in row["text"] for row in theirs)
+    victim = mine[0]["path"]
+
+    def visible() -> bool:
+        return victim in {row["path"] for row in found(RepositoryReader.owner("analyst1"))}
+
+    own = "WHERE owner_ref = 'analyst1' AND metadata ->> 'path' = :p"
+    _mirror(f"UPDATE search_documents SET content = content || ' old' {own}", p=victim)
+    assert not visible()
+    _mirror(f"UPDATE search_documents SET content = left(content, -4) {own}", p=victim)
+    assert visible()
     _mirror(
-        "UPDATE search_documents SET metadata = jsonb_set(metadata, '{visibility}', '\"stale\"') "
-        "WHERE owner_ref = 'analyst1' AND metadata ->> 'path' = :p",
-        p=victim,
+        f"UPDATE search_documents SET metadata = jsonb_set(metadata, '{{visibility}}', '\"stale\"') {own}", p=victim
     )
-    assert victim not in {row["path"] for row in found(RepositoryReader.owner("analyst1"))}
+    assert not visible()
 
 
 def test_a_failing_mirror_never_fails_the_note_write(vault, monkeypatch):
