@@ -36,7 +36,7 @@ from app.chat.tool_search import (
     DEFERRED_SURFACE,
     FOUNDATION_MCP_SERVER,
     SURFACE_HEADER,
-    always_loaded_base_names,
+    always_loaded_tool_names,
 )
 from src.llm_context_windows import context_window
 from src.llm_pricing import resolve_price
@@ -2410,7 +2410,7 @@ def _subagent_tool(name: str, servers: frozenset[str]) -> str | None:
         return _SUBAGENT_TOOLS[name]
     server, _, tool = name.removeprefix("mcp__").partition("__")
     if name.startswith("mcp__") and server in servers and re.fullmatch(r"[A-Za-z0-9_-]+", tool):
-        if server == FOUNDATION_MCP_SERVER and CORE_MCP_SERVER in servers and tool in always_loaded_base_names():
+        if server == FOUNDATION_MCP_SERVER and CORE_MCP_SERVER in servers and tool in always_loaded_tool_names():
             server = CORE_MCP_SERVER
         return f"{server}-{tool}"
     offered = f"{server}-{tool.replace('.', '-')}"

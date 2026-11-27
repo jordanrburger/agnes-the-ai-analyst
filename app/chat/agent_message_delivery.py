@@ -220,7 +220,7 @@ def _load_target(payload: dict) -> tuple[Any, dict | None, bool]:
     return session, in_process, running
 
 
-async def deliver(manager: Any, payload: dict, timeout_s: int) -> dict:
+async def deliver(manager: Any, payload: dict, timeout_s: int) -> Any:
     from app.worker.registry import Deferred
 
     session, in_process, running = await asyncio.to_thread(_load_target, payload)
