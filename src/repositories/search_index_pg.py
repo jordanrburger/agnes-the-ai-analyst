@@ -333,6 +333,7 @@ class SearchIndexPgRepository:
                 ]
         if not rows:
             return []
+        rows.sort(key=lambda row: row["id"])
         matrix = np.asarray([row.pop("embedding") for row in rows], dtype=np.float32)
         query = np.asarray(query_vector, dtype=np.float32)
         norms = np.linalg.norm(matrix, axis=1) * (np.linalg.norm(query) or 1.0)
