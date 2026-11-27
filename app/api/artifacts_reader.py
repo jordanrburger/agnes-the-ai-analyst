@@ -175,6 +175,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "space-reader.js": ("artifacts/space-reader.js", "application/javascript; charset=utf-8"),
     "read-notice.js": ("artifacts/read-notice.js", "application/javascript; charset=utf-8"),
     "passage.js": ("artifacts/passage.js", "application/javascript; charset=utf-8"),
+    "scroll-wake.js": ("artifacts/scroll-wake.js", "application/javascript; charset=utf-8"),
     "engagement.js": ("artifacts/engagement.js", "application/javascript; charset=utf-8"),
     "presence.js": ("artifacts/presence.js", "application/javascript; charset=utf-8"),
     "version-watch.js": ("artifacts/version-watch.js", "application/javascript; charset=utf-8"),
@@ -894,8 +895,8 @@ def _with_head_snippet(iterator: Iterator[bytes], snippet: bytes, *, paper: bool
     return _gen()
 
 
-def _passage_snippet() -> bytes:
-    return pages.passage_script_tag().encode("utf-8")
+def _document_scripts() -> bytes:
+    return (pages.passage_script_tag() + pages.scroll_wake_script_tag()).encode("utf-8")
 
 
 def _ai_snippet(ctx: ReaderContext, number: int | None) -> bytes:
@@ -2866,7 +2867,7 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
         + _engagement_tail(ctx, request, pub["head_version"])
         + _presence_tail(ctx, pub["head_version"])
         + _watch_tail(ctx, request),
-        head=_passage_snippet() + _preview_snippet(ctx) + _ai_snippet(ctx, pub["head_version"]),
+        head=_document_scripts() + _preview_snippet(ctx) + _ai_snippet(ctx, pub["head_version"]),
         embeds=_embed_plan(request, pub),
     )
 
@@ -3355,7 +3356,7 @@ def _page_response(request: Request, ctx: ReaderContext, page_id: str, number: i
         presentation="available",
     )
     markdown = _page_path(ctx, page_id) + "/export/markdown?" + urlencode({"version": row["number"]})
-    snippet = _passage_snippet() + (
+    snippet = _document_scripts() + (
         '<link rel="alternate" type="text/markdown" href="'
         + html_mod.escape(markdown, quote=True)
         + '">'
@@ -3802,7 +3803,7 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
         tail=(_tail(ctx, request, number) or b"")
         + _engagement_tail(ctx, request, number)
         + _presence_tail(ctx, number),
-        head=_passage_snippet() + _ai_snippet(ctx, number),
+        head=_document_scripts() + _ai_snippet(ctx, number),
         embeds=_embed_plan(request, ctx.artifact),
     )
 
@@ -3893,7 +3894,7 @@ def version_embed(
     if readable is None:
         return _embed_gate_response(request, share_id, "unavailable")
     stream = _delivered(_linked(readable, ctx.artifact, version.get("source_type")), ctx, number)
-    head = (_passage_snippet() if mode == "view" else b"") + _ai_snippet(ctx, number)
+    head = (_document_scripts() if mode == "view" else b"") + _ai_snippet(ctx, number)
     if inert == "1" and scheme in pages.PREVIEW_SCHEMES:
         head = (pages.preview_scheme_script_tag(scheme) + "\n").encode("utf-8") + head
     body = _with_head_snippet(stream, head, paper=mode == "view")
@@ -4096,7 +4097,7 @@ def page_version_embed(
         page_id,
     )
     if mode == "view":
-        body = _with_head_snippet(body, _passage_snippet(), paper=True)
+        body = _with_head_snippet(body, _document_scripts(), paper=True)
     diff_tail = _page_embed_diff_tail(ctx, page_id, row, vs)
     if diff_tail:
         body = _chain(body, diff_tail)
@@ -4968,7 +4969,7 @@ def guest_frame(
                 + helper
             )
             return _document_response(
-                stream, request=request, tail=tail, frame=True, head=_passage_snippet(), embeds=plan
+                stream, request=request, tail=tail, frame=True, head=_document_scripts(), embeds=plan
             )
     head = pub.get("head_version")
     number = v if v is not None else head
@@ -4999,7 +5000,7 @@ def guest_frame(
         request=request,
         tail=tail,
         frame=True,
-        head=_passage_snippet() + _ai_snippet(ctx, int(number)),
+        head=_document_scripts() + _ai_snippet(ctx, int(number)),
         embeds=plan,
     )
 
