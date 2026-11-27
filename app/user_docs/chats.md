@@ -119,14 +119,13 @@ correctness review, and keeps that review's conclusion before returning to
 routine work. If that escalation is unavailable, the conclusion is marked
 unverified.
 
-With the Copilot engine enabled, eligible new private web chats, agent
-conversations and topics with an agent you own use a lightweight conversation.
-These conversations keep the smaller model throughout an answer, including
-follow-up questions; they do not switch
-to a stronger tier within that answer. An explicitly chosen agent model takes
-precedence. You can keep working in the same lightweight conversation past
-one hour, including while an answer is in progress. Shared conversations and
-unattended work use their existing model selection.
+With the Copilot engine enabled, every conversation without an explicitly
+chosen model uses automatic model choice, including new private web chats,
+agent conversations and topics. A conversation that earlier stayed on the
+smaller model switches to automatic model choice with your next message and
+keeps its history. You can keep working in the same conversation past one
+hour, including while an answer is in progress. Unattended work uses its
+existing model selection.
 
 With the Copilot engine enabled, the assistant can hand a piece of work to a
 subagent, as it does on the default engine, including the agents the plugins

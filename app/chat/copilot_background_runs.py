@@ -15,7 +15,7 @@ from src.job_priority import PERSON_WAITING
 from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
 
 logger = logging.getLogger(__name__)
-PARENT_PROTOCOL_VERSIONS = (2, 3, 4)
+PARENT_PROTOCOL_VERSIONS = (2, 3)
 
 
 def worker_model_policy(limits: dict[str, Any]) -> CopilotModelPolicy:
@@ -288,27 +288,6 @@ def hold_worker_root(binding: dict[str, Any], idle_timeout_ms: int = 60000) -> A
         if root_caps and sum(session_spend(s) for s in repository().cost_sessions(current["parent_session_id"])) >= min(
             root_caps
         ):
-            raise BackgroundRunRefused("run_budget_exhausted")
-        return claim
-    except BaseException:
-        claim.release()
-        raise
-
-
-def hold_parent_root(session_id: str, idle_timeout_ms: int = 60000) -> Any:
-    from app.agent_execution_policy import load_effective_profile
-    from src.repositories import chat_session_repo
-
-    claim = repository().hold_parent_root(session_id, idle_timeout_ms)
-    try:
-        parent = chat_session_repo().get_session(session_id)
-        if parent is None:
-            raise BackgroundRunRefused("background_parent_inactive")
-        profile = load_effective_profile(parent.agent_id, strict=True) or {}
-        caps = repository().active_root_budgets(session_id)
-        if profile.get("run_budget_usd") is not None:
-            caps.append(_positive(profile["run_budget_usd"]))
-        if caps and sum(session_spend(s) for s in repository().cost_sessions(session_id)) >= min(caps):
             raise BackgroundRunRefused("run_budget_exhausted")
         return claim
     except BaseException:

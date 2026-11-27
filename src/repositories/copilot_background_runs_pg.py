@@ -426,20 +426,6 @@ class CopilotBackgroundRunsPgRepository:
             conn.close()
             raise
 
-    def hold_parent_root(self, session_id: str, idle_timeout_ms: int = 60000) -> BackgroundRootClaim:
-        conn = self._engine.connect()
-        tx = conn.begin()
-        try:
-            conn.execute(sa.text("SET LOCAL lock_timeout=2000"))
-            conn.execute(sa.text("SET LOCAL statement_timeout=2000"))
-            conn.execute(sa.text(f"SET LOCAL idle_in_transaction_session_timeout={int(idle_timeout_ms)}"))
-            lock_root_on(conn, session_id)
-            return BackgroundRootClaim(conn, tx, {"parent_session_id": session_id})
-        except BaseException:
-            tx.rollback()
-            conn.close()
-            raise
-
     def active_root_budgets(self, session_id: str) -> list[float]:
         with self._engine.connect() as conn:
             limits = (

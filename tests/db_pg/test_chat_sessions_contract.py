@@ -889,35 +889,25 @@ def test_gateway_publication_refuses_native_attestation_and_duckdb_mutation(repo
     assert repo.get_session(session.id) == before
 
 
-def test_fixed_protocol_cannot_be_downgraded_without_replacing_refs(repo, request):
+def test_retired_protocol_cannot_be_downgraded_without_replacing_refs(repo, request):
     session = repo.create_session(user_email="fixed@example.test", surface=Surface.WEB)
     pg = request.node.callspec.params["repo"] == "pg"
-    owner = {}
-    if pg:
-        from src.repositories.chat_turns_pg import ChatTurnsPgRepository
-
-        turns = ChatTurnsPgRepository(repo._engine)
-        generation = turns.acquire_owner(session.id, "fixed-owner", 60)
-        owner = {"owner_gateway": "fixed-owner", "owner_generation": generation}
-    assert (
-        repo.compare_and_set_runner_ref(
-            session.id,
-            sandbox_id="fixed-box",
-            runner_pid=4,
-            expected_sandbox_id=None,
-            expected_runner_pid=None,
-            new_protocol_version=0,
-            **owner,
-        )
-        is pg
-    )
     if not pg:
-        assert repo.get_session(session.id).relay_protocol_version is None
         return
-    assert repo.get_session(session.id).relay_protocol_version == 0
-    assert not repo.confirm_runner_protocol(session.id, sandbox_id="fixed-box", runner_pid=4, version=2, **owner)
-    assert not repo.confirm_runner_protocol(session.id, sandbox_id="fixed-box", runner_pid=4, version=0, **owner)
-    assert repo.confirm_runner_protocol(session.id, sandbox_id="fixed-box", runner_pid=4, version=4, **owner)
+    from src.repositories.chat_turns_pg import ChatTurnsPgRepository
+
+    turns = ChatTurnsPgRepository(repo._engine)
+    generation = turns.acquire_owner(session.id, "fixed-owner", 60)
+    owner = {"owner_gateway": "fixed-owner", "owner_generation": generation}
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE chat_sessions SET sandbox_id = 'fixed-box', runner_pid = 4, relay_protocol_version = 4 "
+                "WHERE id = :id"
+            ),
+            {"id": session.id},
+        )
+    assert repo.get_session(session.id).relay_protocol_version == 4
     for version in (2, 3):
         assert not repo.confirm_runner_protocol(
             session.id, sandbox_id="fixed-box", runner_pid=4, version=version, **owner
