@@ -222,7 +222,7 @@ describe('DocumentationRoute', () => {
     expect(screen.getByLabelText('Search the documentation')).toHaveValue(long.slice(0, 200))
   })
 
-  it('writes at most 200 characters into ?q=', async () => {
+  it('writes at most 200 characters into ?q=, not counting leading spaces', async () => {
     const long = 'x'.repeat(230)
     const { router } = mount({
       [`GET /api/documentation?q=${long.slice(0, 200)}&limit=50`]: () =>
@@ -230,7 +230,7 @@ describe('DocumentationRoute', () => {
     })
     await screen.findByText('Quickstart')
     await userEvent.click(screen.getByLabelText('Search the documentation'))
-    await userEvent.paste(long)
+    await userEvent.paste(`    ${long}`)
     await waitFor(() => expect(router.state.location.search).toEqual({ q: long.slice(0, 200) }))
   })
 })

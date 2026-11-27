@@ -53,6 +53,10 @@ function normalizeQuery(value: string): string {
   return value.trim().slice(0, MAX_QUERY_LENGTH)
 }
 
+function capTyped(value: string): string {
+  return value.trimStart().slice(0, MAX_QUERY_LENGTH)
+}
+
 function DocumentationRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => documentationApi(api), [api])
@@ -87,10 +91,9 @@ function DocumentationRoute() {
           search={{
             label: 'Search the documentation',
             placeholder: 'Search the documentation',
-            value: normalizeQuery(term),
-            onChange: (next) => setTerm(normalizeQuery(next)),
+            value: capTyped(term),
+            onChange: (next) => setTerm(capTyped(next)),
             server: true,
-            debounce: { maxLength: MAX_QUERY_LENGTH },
           }}
           nothingFound="Nothing matched. Try fewer or different words."
           nothingFoundActions={<NothingMatchedActions brandShort={brandShort} />}
