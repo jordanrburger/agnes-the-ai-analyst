@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import random
 import signal
 import time
@@ -80,7 +81,8 @@ def open_output(path: str) -> TextIO:
 def percentile(sorted_values: list[float], share: float) -> Optional[float]:
     if not sorted_values:
         return None
-    return round(sorted_values[min(len(sorted_values) - 1, int(len(sorted_values) * share))], 4)
+    rank = max(1, math.ceil(share * len(sorted_values)))
+    return round(sorted_values[rank - 1], 4)
 
 
 async def heavy_queries(args: argparse.Namespace) -> int:

@@ -90,7 +90,7 @@ for svc in $API_SERVICES; do
   [ -n "$c" ] || abort "api replica $svc is not running"
   APIS="$APIS $c"
 done
-log "run $NAME rate=$RATE load=$LOAD restart=$RESTART replicas=$REPLICAS warmup=$WARMUP streams=$STREAMS heavy_rate=$HEAVY_RATE heavy_rows=$HEAVY_ROWS users=$USERS bytes_per_record=$RECORD_BYTES"
+log "run $NAME rate=$RATE load=$LOAD restart=$RESTART replicas=$REPLICAS warmup=$WARMUP streams=$STREAMS heavy_rate=$HEAVY_RATE heavy_rows=$HEAVY_ROWS users=$USERS bytes_per_record=$RECORD_BYTES sampler_seconds=$SAMPLE_SECONDS health_seconds=$HEALTH_SECONDS settle_seconds=$SETTLE stream_wait_seconds=$STREAM_WAIT detach_seconds=$STRESS_DETACH_SECONDS"
 for c in $APIS; do
   h=$(tg "sudo docker inspect -f '{{.Config.Hostname}}' $c")
   [ -n "$h" ] || abort "could not read the host name of $c"
@@ -162,26 +162,31 @@ stop_side_load
 side_load_idle() { lg "pgrep -f '$STRESS_REMOTE_DIR/[c]oncurrent_load.py .*$MINE' >/dev/null; [ \$? -eq 1 ]"; }
 for _ in $(seq 1 12); do side_load_idle && break; sleep 5; stop_side_load; done
 side_load_idle || abort "the side load did not stop"
-for _ in $(seq 1 30); do lg "test -f $REMOTE/$G_RUN/otlp.exit" && break; sleep 10; done
+GEN_DONE=0
+for _ in $(seq 1 30); do lg "test -f $REMOTE/$G_RUN/otlp.exit" && { GEN_DONE=1; break; }; sleep 10; done
+[ "$GEN_DONE" = 1 ] || abort "otlp_ingest.py did not finish within 300 s of its end"
 sleep "$SETTLE"
 tg "sudo sh -c 'kill -0 \$(cat $T_RUN/caddy.pid)'" || { log "the Caddy log follower died during the run"; CADDY_DIED=1; }
 stop_monitors
-target_sudo ledger_dump.sh "$T0" > "$R/ledger.csv"
+collect_error() { echo "$1" >> "$R/collection-errors.txt"; log "could not collect $1"; }
+target_sudo ledger_dump.sh "$T0" > "$R/ledger.csv" || collect_error ledger
 target_sudo admin_api.sh "$STRESS_TARGET_HOST" GET "/api/admin/telemetry/health?window=1h" > "$R/health-1h.json"
-[ "$RESTART_KIND" = "admin" ] && target_sudo admin_api.sh "$STRESS_TARGET_HOST" GET "/api/admin/processes/restarts?limit=20" > "$R/restarts.json"
+if [ "$RESTART_KIND" = "admin" ]; then
+  target_sudo admin_api.sh "$STRESS_TARGET_HOST" GET "/api/admin/processes/restarts?limit=20" > "$R/restarts.json" || collect_error restarts
+fi
 if [ -z "${CADDY_DIED:-}" ] && tg "sudo test -s $T_RUN/caddy.log"; then
   tg "sudo sh -c 'python3 $T_DIR/on_target/caddy_log.py < $T_RUN/caddy.log'" > "$R/caddy-non200.txt"
-  tg "sudo sh -c 'python3 $T_DIR/on_target/caddy_log.py --summary < $T_RUN/caddy.log'" > "$R/caddy-summary.txt" || rm -f "$R/caddy-summary.txt"
+  tg "sudo sh -c 'python3 $T_DIR/on_target/caddy_log.py --summary < $T_RUN/caddy.log'" > "$R/caddy-summary.txt" || { rm -f "$R/caddy-summary.txt"; collect_error caddy; }
 else
   log "no complete Caddy log; the run has no Caddy record"
 fi
 for c in $APIS; do tg "sudo docker logs --since $T0 $c 2>&1 | grep -F 'process restart'" | sed "s/^/$c /"; done > "$R/restart-log.txt"
-tg "sudo cat $T_RUN/sampler.jsonl" > "$R/sampler.jsonl"
-tg "sudo cat $T_RUN/health.jsonl" > "$R/health.jsonl"
+tg "sudo cat $T_RUN/sampler.jsonl" > "$R/sampler.jsonl" || collect_error sampler
+tg "sudo cat $T_RUN/health.jsonl" > "$R/health.jsonl" || collect_error health
 snapshot containers-after.txt
 echo "oom_kills_in_dmesg $(tg "sudo dmesg 2>/dev/null | grep -ic 'killed process'")" >> "$R/containers-after.txt"
 for f in otlp.jsonl otlp.err otlp.exit mcp.jsonl mcp.err heavy.jsonl heavy.err; do
-  lg "cat $REMOTE/$G_RUN/$f 2>/dev/null" > "$R/$f"
+  lg "if [ -e $REMOTE/$G_RUN/$f ]; then cat $REMOTE/$G_RUN/$f; fi" > "$R/$f" || collect_error "$f"
 done
 trap - INT TERM
 LOCK_OK=0

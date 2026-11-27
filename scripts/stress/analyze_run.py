@@ -221,6 +221,8 @@ def generator(run: Run) -> dict[str, Any]:
                 "client_timeout_share",
             )
         }
+        run_rows = [r for r in jsonl(run.dir / "otlp.jsonl") if r.get("type") == "run"]
+        result["gen_interrupted"] = bool(last.get("interrupted")) or any(r.get("interrupted") for r in run_rows)
     return result
 
 
@@ -344,10 +346,16 @@ def containers(run: Run) -> dict[str, Any]:
     rows = [r for r in jsonl(run.dir / "sampler.jsonl") if low <= r["t"] <= high]
     if len(rows) < 3:
         return {}
-    measured = sorted({n for r in rows for n, c in r["c"].items() if MEASURED.search(n) and c["status"] == "running"})
+    measured = sorted(
+        {n for r in rows for n, c in r["c"].items() if MEASURED.search(n) and c["status"] == "running"}
+        | set(replica_hosts(run.dir / "replicas.txt"))
+    )
     covers = bool(measured)
     for name in measured:
-        times = [r["t"] for r in rows if name in r["c"]]
+        times = [r["t"] for r in rows if name in r["c"] and r["c"][name]["status"] == "running"]
+        if not times:
+            covers = False
+            continue
         covers = (
             covers
             and times[0] <= low + SAMPLE_GAP_S
@@ -358,6 +366,10 @@ def containers(run: Run) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for name in names:
         own = [r for r in rows if name in r["c"] and r["c"][name]["status"] == "running"]
+        every_state = [r["c"][name] for r in rows if name in r["c"]]
+        if not own:
+            result[name] = {"running_samples": 0, "oom_killed_flag": any(s["oom_killed"] for s in every_state)}
+            continue
         samples = [r["c"][name] for r in own]
         periods = lifetime_delta(own, name, "nr_periods", run.load_start)
         usage, usage_from = lifetime_span(own, name, "usage_usec", run.load_start)
@@ -371,7 +383,9 @@ def containers(run: Run) -> dict[str, Any]:
             "mem_gib_max": round(max(s["mem"] for s in samples) / 2**30, 2),
             "mem_gib_end": round(samples[-1]["mem"] / 2**30, 2),
             "oom_kill_events": lifetime_delta(own, name, "oom_kill_events", run.load_start),
-            "oom_killed_flag": any(s["oom_killed"] for s in samples),
+            "oom_killed_flag": any(s["oom_killed"] for s in every_state),
+            "running_samples": len(own),
+            "not_running_samples": len(every_state) - len(own),
             "observed_restarts": len(lifetimes) - 1,
         }
     loads = [float(r["host_load"][0]) for r in rows if "host_load" in r]
@@ -391,9 +405,21 @@ def drain(run: Run) -> dict[str, Any]:
         return {}
     fresh = [p["freshness"] for p in polls if isinstance(p.get("freshness"), dict)]
     inbox = [p["inbox"] for p in polls if isinstance(p.get("inbox"), dict)]
+    gap = 2 * int(run.meta.get("health_seconds", "60")) + 30
+    good = sorted(
+        parse_ts(p["t"]).timestamp()
+        for p in polls
+        if isinstance(p.get("freshness"), dict)
+        and isinstance(p.get("inbox"), dict)
+        and parse_ts(p["t"]) <= run.load_end
+    )
+    low, high = run.load_start.timestamp(), run.load_end.timestamp()
+    covers = bool(good) and good[0] <= low + gap and good[-1] >= high - gap
+    covers = covers and all(b - a <= gap for a, b in zip(good, good[1:]))
     return {
         "drain": {
             "polls": len(polls),
+            "covers_load": covers,
             "failed_polls": len(polls) - len(fresh),
             "inbox_failed_polls": len(polls) - len(inbox),
             "lag_s_max": max((f.get("lag_seconds") or 0 for f in fresh), default=None),
@@ -460,6 +486,13 @@ def analyze(directory: Path) -> dict[str, Any]:
         missing.append("ledger_requests")
     if "drain" in out and out["drain"]["polls"] == out["drain"]["failed_polls"]:
         missing.append("health_samples")
+    if "drain" in out and not out["drain"]["covers_load"]:
+        missing.append("health_coverage")
+    if out.get("gen_interrupted"):
+        missing.append("generator_interrupted")
+    collection_errors = run.dir / "collection-errors.txt"
+    if collection_errors.exists() and collection_errors.read_text().strip():
+        missing.extend(f"collect:{line}" for line in collection_errors.read_text().split())
     for window in ("gen_all", "gen_before", "gen_after"):
         if window in out and not out[window]["windows"]:
             missing.append(f"{window}_windows")
@@ -481,7 +514,7 @@ def analyze(directory: Path) -> dict[str, Any]:
         missing.append("caddy_access_entries")
     if "containers" in out and not out.get("sampler_covers_load"):
         missing.append("sampler_coverage")
-    if "containers" in out and any(not c["cgroup"] for c in out["containers"].values()):
+    if "containers" in out and any(not c.get("cgroup", False) for c in out["containers"].values()):
         missing.append("cgroup_counters")
     restart_spec = run.meta.get("restart", "none")
     if restart_spec.startswith("admin:"):

@@ -443,7 +443,8 @@ scripts/stress/campaign/provision.sh create
    values back.
 3. Mints a short-lived admin session token for the seed admin inside the api container
    (`on_target/mint_admin.sh`, written `0600` to the state directory, never printed) and
-   fails unless `/api/health` answers 200 within five minutes.
+   fails unless `/api/health` answers 200 within 30 tries 10 s apart (each try may
+   wait up to 10 s).
 
 `provision.sh create` copies that token to the generator through a local `0600`
 temporary file for the length of the call (both copies are removed when it exits, also

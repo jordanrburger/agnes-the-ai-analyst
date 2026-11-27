@@ -12,8 +12,13 @@ B=$STATE/backup
 cd "$APP"
 mkdir -p "$STATE"
 chmod 700 "$STATE"
+if [ -e "$B" ] && [ ! -f "$B/complete" ]; then
+  echo "$B exists but is not a complete campaign backup; move it away first" >&2; exit 1
+fi
+if [ -e "$B.partial" ]; then
+  echo "$B.partial is left from an interrupted setup; inspect and remove it first" >&2; exit 1
+fi
 if [ ! -f "$B/complete" ]; then
-  rm -rf "$B.partial"
   mkdir "$B.partial"
   cp -p .env Caddyfile docker-compose*.yml "$B.partial"/
   for f in .env Caddyfile docker-compose*.yml; do echo "$f"; done > "$B.partial/files.txt"
@@ -31,7 +36,6 @@ json.dump({"state": "present" if path.exists() else "absent", "text": path.read_
   python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["state"] in ("present", "absent") and isinstance(d["text"], str)' "$B.partial/instance-overlay.json"
   echo instance-overlay.json >> "$B.partial/files.txt"
   touch "$B.partial/complete"
-  rm -rf "$B"
   mv "$B.partial" "$B"
 fi
 set_key() {
@@ -59,7 +63,10 @@ docker compose --profile tls config -q \
   || { echo "the campaign compose configuration does not validate; the app is untouched, put the files back with restore_target.sh" >&2; exit 1; }
 docker compose --profile tls pull -q --ignore-buildable
 STANDALONE=$(docker ps -aq --filter "label=com.docker.compose.project.working_dir=$APP" --filter label=com.docker.compose.service=app)
-[ -z "$STANDALONE" ] || echo "$STANDALONE" | xargs docker rm -f >/dev/null
+if [ -n "$STANDALONE" ]; then
+  echo "$STANDALONE" | xargs docker stop -t 90 >/dev/null
+  echo "$STANDALONE" | xargs docker rm >/dev/null
+fi
 docker compose --profile tls up -d --remove-orphans
 docker compose --profile tls up -d --no-deps --force-recreate caddy
 [ -z "$(docker ps -q --filter "label=com.docker.compose.project.working_dir=$APP" --filter label=com.docker.compose.service=app)" ] \

@@ -168,6 +168,9 @@ class AdminApi:
     """Thin admin REST client. Raises on unexpected status with the body."""
 
     def __init__(self, base_url: str, token: str, *, timeout: float = 30.0) -> None:
+        parsed = urlparse(base_url)
+        if parsed.scheme != "https" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
+            raise SystemExit("--base-url must use https for a remote host; the admin token is never sent in plain text")
         self.base_url = base_url.rstrip("/")
         self._client = httpx.Client(
             base_url=self.base_url,
