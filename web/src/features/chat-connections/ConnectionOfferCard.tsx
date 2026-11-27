@@ -224,7 +224,7 @@ export const ConnectionOfferCard = ({
         <ChatCardHead mark={logo} title={cardTitle(current)} sub={cardState(current)} />
       )}
       <ChatCardActions note={cardDetail(current)}>{action}</ChatCardActions>
-      {current.kind === 'connect' && current.oauth_setup_href && (
+      {current.kind === 'connect' && current.oauth_setup_href && live.dataUpdatedAt > 0 && (
         <Note
           tone="neutral"
           actions={[{ label: 'Set up sign-in', href: current.oauth_setup_href, external: true }]}
