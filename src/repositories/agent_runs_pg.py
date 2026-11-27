@@ -60,7 +60,7 @@ _BASE_COLS = (
     "tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation, cost_usd, "
     "started_at, finished_at, duration_ms, turn_id, dispatched_at, "
     "cancel_requested_at, cancel_requested_by, cancel_signalled_at, cancel_signal_attempts, cancel_confirmed_at, "
-    "completion_verified_at, compactions, end_detail, report_kind, headline"
+    "completion_verified_at, compactions, end_detail, report_kind, headline, home_session_id"
 )
 
 _TASK_YIELD_COL = (
@@ -256,16 +256,18 @@ def open_run_on(
     session_id: str | None = None,
     started_at: datetime | None = None,
     turn_id: str | None = None,
+    home_session_id: str | None = None,
 ) -> None:
     conn.execute(
         sa.text(
             """
             INSERT INTO agent_runs
               (id, agent_id, owner_user_id, trigger_kind, trigger_ref,
-               triggered_by_user_id, prompt, job_id, session_id, status, started_at, turn_id)
+               triggered_by_user_id, prompt, job_id, session_id, status, started_at, turn_id, home_session_id)
             VALUES
               (:id, :agent_id, :owner_user_id, :trigger_kind, :trigger_ref,
-               :triggered_by_user_id, :prompt, :job_id, :session_id, :status, :started_at, :turn_id)
+               :triggered_by_user_id, :prompt, :job_id, :session_id, :status, :started_at, :turn_id,
+               :home_session_id)
             """
         ),
         {
@@ -281,6 +283,7 @@ def open_run_on(
             "status": status,
             "started_at": started_at or datetime.now(UTC),
             "turn_id": turn_id,
+            "home_session_id": home_session_id,
         },
     )
 
@@ -831,6 +834,7 @@ class AgentRunsPgRepository:
         session_id: str | None = None,
         started_at: datetime | None = None,
         turn_id: str | None = None,
+        home_session_id: str | None = None,
     ) -> None:
         """Record that something decided to run this agent."""
         with self._engine.begin() as conn:
@@ -848,6 +852,7 @@ class AgentRunsPgRepository:
                 session_id=session_id,
                 started_at=started_at,
                 turn_id=turn_id,
+                home_session_id=home_session_id,
             )
 
     def open_run_id_for_session(self, session_id: str) -> str | None:
@@ -1201,6 +1206,10 @@ class AgentRunsPgRepository:
                     "acknowledged_at = COALESCE(acknowledged_at, :now) WHERE session_id = ANY(:ids)"
                 ),
                 {"ids": wanted, "now": datetime.now(UTC), "purge": SESSION_PURGE_CANCELLER},
+            )
+            conn.execute(
+                sa.text("UPDATE agent_runs SET home_session_id = NULL WHERE home_session_id = ANY(:ids)"),
+                {"ids": wanted},
             )
         return int(res.rowcount or 0)
 
@@ -1692,6 +1701,29 @@ class AgentRunsPgRepository:
                         f"ORDER BY {moment} DESC, id DESC LIMIT :limit"
                     ),
                     params,
+                )
+                .mappings()
+                .all()
+            )
+        return [d for d in (_decode(r) for r in reversed(rows)) if d is not None]
+
+    def list_homed_in(
+        self, agent_id: str, owner_user_id: str, session_id: str, *, limit: int = 200
+    ) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLS} FROM agent_runs WHERE agent_id = :agent_id AND owner_user_id = :owner "
+                        "AND home_session_id = :session_id "
+                        "ORDER BY COALESCE(finished_at, started_at) DESC, id DESC LIMIT :limit"
+                    ),
+                    {
+                        "agent_id": agent_id,
+                        "owner": owner_user_id,
+                        "session_id": session_id,
+                        "limit": max(1, min(int(limit), 500)),
+                    },
                 )
                 .mappings()
                 .all()

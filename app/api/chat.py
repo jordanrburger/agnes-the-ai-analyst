@@ -1056,6 +1056,34 @@ def _default_background_run(agent_ref: str, run_id: str, user: dict) -> tuple[di
     return agent, _owned_schedule_run(agent, run_id, user), background
 
 
+def _homed_schedule_runs(agent: dict, session_id: str, user: dict) -> list[dict]:
+    from app.chat.schedule_home import reports_in_chat
+    from src.repositories import agent_runs_repo
+
+    if not reports_in_chat(agent):
+        return []
+    return agent_runs_repo().list_homed_in(str(agent["id"]), str(user["id"]), session_id)
+
+
+def _default_schedule_run(agent_ref: str, run_id: str, user: dict) -> tuple[dict, dict, str] | None:
+    from app.chat.schedule_home import reports_in_chat
+    from src.repositories import agent_runs_repo
+
+    agent = _default_background_agent(agent_ref, user)
+    if agent is None or not reports_in_chat(agent):
+        return None
+    run = agent_runs_repo().get(run_id)
+    if (
+        run is None
+        or run.get("agent_id") != agent["id"]
+        or run.get("trigger_kind") != "schedule"
+        or run.get("owner_user_id") != user["id"]
+        or not run.get("home_session_id")
+    ):
+        return None
+    return agent, run, str(run["home_session_id"])
+
+
 RUN_CARD_DETAIL_LIMIT = 30
 
 
@@ -1220,7 +1248,8 @@ async def list_agent_conversation_runs(
                 runs = await asyncio.to_thread(
                     repository().list_for_parent, session_id, user["id"], default_agent["id"]
                 )
-                items = await asyncio.to_thread(_agent_run_cards, default_agent, runs, user)
+                homed = await asyncio.to_thread(_homed_schedule_runs, default_agent, session_id, user)
+                items = await asyncio.to_thread(_agent_run_cards, default_agent, [*runs, *homed], user)
                 return {"items": items, "live": not parent.archived}
     agent, _repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
     background_rows = []
@@ -1266,6 +1295,11 @@ async def get_agent_conversation_run(
         agent, run, _binding = background
         items = await asyncio.to_thread(_agent_run_cards, agent, [run], user)
         return items[0]
+    scheduled = await asyncio.to_thread(_default_schedule_run, agent_ref, run_id, user)
+    if scheduled is not None:
+        agent, run, _home = scheduled
+        items = await asyncio.to_thread(_agent_run_cards, agent, [run], user)
+        return items[0]
     agent = await asyncio.to_thread(_conversation_agent, agent_ref, user)
     run = await asyncio.to_thread(_owned_schedule_run, agent, run_id, user)
     items = await asyncio.to_thread(_agent_run_cards, agent, [run], user)
@@ -1285,6 +1319,9 @@ async def get_agent_run_conversation(
     default_background = await asyncio.to_thread(_default_background_run, agent_ref, run_id, user)
     if default_background is not None:
         return {"session_id": default_background[2]["parent_session_id"], "live": True}
+    default_scheduled = await asyncio.to_thread(_default_schedule_run, agent_ref, run_id, user)
+    if default_scheduled is not None:
+        return {"session_id": default_scheduled[2], "live": True}
     agent, _repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
     run = await asyncio.to_thread(_owned_schedule_run, agent, run_id, user)
     from app.chat.copilot_background_runs import owned_binding

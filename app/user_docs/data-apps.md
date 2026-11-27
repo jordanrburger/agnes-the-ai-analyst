@@ -1023,11 +1023,11 @@ headers your app reads, in the same file, and sync it:
 }
 ```
 
-An action has a `name`, a `description`, a `method` (`POST`, `PUT`, `PATCH` or
-`DELETE`), a `path` inside your app (`{parameter}` in it is filled with that
+An action has a `name`, a `description`, a `method` (`GET`, `POST`, `PUT`, `PATCH` or
+`DELETE`; `GET` only with `"read_only": true`), a `path` inside your app (`{parameter}` in it is filled with that
 parameter's value, which must be required or have a default) and typed
 `parameters`; the others are sent as a JSON body (as a query string for
-`DELETE`). Agnes calls the app itself, as the person the agent acts for, and
+`DELETE` and `GET`). Agnes calls the app itself, as the person the agent acts for, and
 adds a signed `X-Agnes-Viewer` header plus the headers you list in
 `identity_headers`. A header value is plain ASCII text with `{email}`, `{name}`, `{id}`
 (the person the agent acts for), `{agent}` (the agent's id) and `{acting_as}`
@@ -1044,9 +1044,10 @@ need at least one header.
 
 An agent calls an action with `agnes app actions call <slug> <action> --param
 name=value` or the `data_app_action_call` tool; a sleeping app is started, and the call
-runs at once when the app is up in time, otherwise it answers `409 app_waking` and the agent calls again after
-about 30 seconds; a stopped or failed app
-answers `409 app_not_running`. The call is audited as
+runs at once when the app is up in time. Otherwise the answer is `409 app_waking` (the app was asleep and has just been
+started) or `409 app_starting` (it was already starting), each with `retry_after_seconds: 30` and a message that tells the
+agent to say so to the person and call the same action again after about 30 seconds, as long as it gets one of
+them; a stopped or failed app answers `409 app_not_running` and the agent does not retry. The call is audited as
 `data_app.agent_action_call` without its parameters, and what the app answers
 comes back as untrusted data with the app's status code. Only the agents you
 allowed (**Limit to these agents**) can call it.
@@ -1062,7 +1063,19 @@ nothing in your app, for example a lookup that must go through your own logic. T
 the Ask panel then runs it with the `data_app_action_read` tool, or
 `agnes app actions call --read-only`, with no approval card; Agnes refuses that call with
 `409 action_not_read_only` for any action that is not marked. Every other action keeps the
-Allow card. Agnes cannot check your code, so only declare `read_only` for an action that
+Allow card.
+
+**Data that stays in your app or at a third party.** A read-only action is also the way to
+let an agent read data that is not registered in Agnes and is never copied into it, for
+example rows your app reads live from another system. Declare a `GET` action, check the
+caller's rights in your app from the signed `X-Agnes-Viewer` identity (a refusal, such as
+`403`, comes back to the agent as the app's status code), and answer with JSON rows (a list
+of objects, or `{"rows": [...]}`). Agnes then adds a `table` (`columns`, `rows`, `row_count`,
+`truncated`) next to the raw `body`. Nothing is stored in Agnes; the answer is limited to
+64 KB, so aggregate in the app or let the action take paging parameters (an offset and a limit)
+that the agent sets, and keep every page under 64 KB. When the agent reads in a chat, the answer it received is part of that chat's history, like any other message in it.
+
+Agnes cannot check your code, so only declare `read_only` for an action that
 truly only reads: the flag is yours, an agent trusts it, and every call is audited with
 the flag's value.
 

@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0681_search_fp_no_endpoint"
+    "0681_search_fp_no_endpoint",
+    "0682_agent_schedule_home_chat"
   ],
-  "stamp": "0682_data_apps_stop_paused_after"
+  "stamp": "0683_data_apps_stop_paused_after"
 }
