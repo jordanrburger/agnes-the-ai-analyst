@@ -430,7 +430,8 @@ Locate the folder first, then search inside it:
    Prefixes match literally and are case-sensitive.
 3. For a specific claim, call `collection_file_read` with the matching hit's
    exact `read.arguments`, including `chunk_id`. This opens the passage and
-   its neighbors so you can check conditions and exceptions. If the user asks
+   its neighbors so you can check conditions and exceptions. If the passage
+   is no longer available, repeat the search once for a current hit. If the user asks
    about the whole document, omit `chunk_id` and follow `next_offset` through
    the file. Discover the reader by name if needed. Use `schema` for table hits.
 
