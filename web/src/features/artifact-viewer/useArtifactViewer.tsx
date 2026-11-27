@@ -1595,7 +1595,8 @@ export function useArtifactViewer(
         scrollFeed.set(scrolled.current)
         const reported = typeof msg.page === 'string' ? msg.page : 'home'
         if (reported !== scrollPlaceRef.current.page) return
-        if (keepsRestore(restoring.current, scrolled.current, Date.now())) return
+        if (msg.settled !== true && keepsRestore(restoring.current, scrolled.current, Date.now()))
+          return
         restoring.current = null
         writeScroll(scrollPlaceRef.current, scrolled.current)
       } else if (msg.type === 'pub-bp-marks') {

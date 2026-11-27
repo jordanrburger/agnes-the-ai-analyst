@@ -1389,10 +1389,12 @@
     var until = Date.now() + SETTLE_MS;
     var timer = null;
     function stop() {
-      if (timer !== null) { window.clearInterval(timer); }
+      if (timer === null) { return; }
+      window.clearInterval(timer);
       timer = null;
       SETTLE_STOPPERS.forEach(function (name) { window.removeEventListener(name, stop, true); });
       stopSettling = function () {};
+      post(onPage({ type: "pub-scroll", y: Number(window.pageYOffset) || 0, settled: true }));
     }
     function step() {
       if (Date.now() > until) { stop(); return; }
