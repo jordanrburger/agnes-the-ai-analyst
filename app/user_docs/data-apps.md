@@ -1088,7 +1088,7 @@ whole answer and it is read live. Otherwise Agnes keeps asking page by page, up 
 (default 100 000), saves the rows in a private table named `snapshot` for **one hour**, and answers
 with a short preview plus the snapshot's id. The agent then runs SQL on it with
 `data_app_snapshot_query` or `agnes app snapshots query`, without asking the app again. Only the
-person who read the data can query the copy. Every call to the action reads the app live and
+person who read the data can query the copy, for up to that hour even if the app stops giving that person the data in the meantime. Every call to the action reads the app live and
 saves a new copy; a sleeping app is woken by the call, which asks the agent to call again after
 about 30 seconds if the app is not up yet. The
 agent never sets the paging parameters; the app must return each page in its stable order and

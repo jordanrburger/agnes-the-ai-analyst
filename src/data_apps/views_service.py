@@ -573,7 +573,7 @@ def _tabular(body: Any) -> dict[str, Any] | None:
 
 
 SNAPSHOT_PREVIEW_ROWS = 50
-SNAPSHOT_BUDGET_S = 40
+SNAPSHOT_TOTAL_S = 55
 
 
 def _snapshot_result(result: dict[str, Any], meta: Any, *, partial: bool) -> dict[str, Any]:
@@ -632,6 +632,7 @@ def read_action(
         )
         return result
 
+    started = monotonic()
     first = page(0)
     identity = resolve_acting_identity(row, caller)
     table = first.get("table")
@@ -642,9 +643,8 @@ def read_action(
     columns = list(table["columns"])
     rows = list(table["rows"])
     offset = len(rows)
-    budget = monotonic() + SNAPSHOT_BUDGET_S
     complete = False
-    while len(rows) < spec.max_rows and monotonic() < budget:
+    while len(rows) < spec.max_rows and monotonic() - started + ACTION_TIMEOUT_S < SNAPSHOT_TOTAL_S:
         nxt = page(offset)
         nxt_table = nxt.get("table")
         if nxt["ok"] and nxt_table is None and _empty_rows(nxt.get("body")):

@@ -60,4 +60,6 @@ A read-only action may declare `snapshot` (`page_param`, `size_param`, `page_siz
 - **Who sees it:** only the person who read it (`404` for anyone else). The SQL runs in an in-memory DuckDB with external access and configuration locked and a 15 s timeout, and may name only the table `snapshot`.
 - **App asleep or down:** the action call wakes a sleeping app and waits briefly, then answers `409 app_waking` with `Retry-After`; a stopped or unreachable app gives the usual `app_not_running` / `app_unreachable`. No older copy is served.
 - **Audit:** `data_app.agent_snapshot_query` (snapshot id, row count, never the SQL or rows). Creation is part of the action call's audit row (`snapshot_id`).
+- **Time:** no further page is started when it could end after 55 seconds in total, so the first answer reaches an MCP caller that waits 60 seconds; a copy that stopped early says `partial`.
+- **Revoked rights:** the route rechecks that the action is still declared and the acting identity is valid, but only the app can say whether it still lets this person see the rows, so a copy stays queryable by its owner for up to one hour.
 - **Not done:** joins with catalog tables, a size cap in bytes (only `max_rows`).
