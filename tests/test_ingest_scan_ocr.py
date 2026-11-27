@@ -373,6 +373,24 @@ def test_the_daily_spend_cap_pauses_the_run_before_any_call(tmp_path, monkeypatc
             ScanTranscriber(settings, client=client, run_scoped=False).transcribe(_scan_pdf(tmp_path, name="up.pdf"))
 
 
+@pytest.mark.parametrize(("cap", "reason"), [(None, None), ("", None), (10, "daily_spend_cap_unreadable")])
+def test_without_postgres_a_set_cap_stops_scan_ocr_and_an_unset_one_does_not(tmp_path, monkeypatch, cap, reason):
+    client = _FakeClient("page text")
+    settings = _enable(monkeypatch, client)
+    _fixed_provider(monkeypatch)
+    monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+    monkeypatch.setattr(
+        scan_ocr,
+        "_config_value",
+        lambda *path, default=None: cap if path[-1] == "daily_spend_cap_usd" else default,
+    )
+
+    markdown = ScanTranscriber(settings, client=client).transcribe(_scan_pdf(tmp_path, pages=1))
+
+    assert markdown == ("page text" if reason is None else "")
+    assert (scan_ocr.run_disabled() or {}).get("disabled_reason") == reason
+
+
 def test_the_daily_spend_is_read_from_the_start_of_the_utc_day(monkeypatch):
     from datetime import datetime, timezone
 

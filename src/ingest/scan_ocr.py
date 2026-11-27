@@ -486,10 +486,17 @@ def _ocr_spent_today(now: datetime) -> float:
 def daily_cap_stop(now: Optional[datetime] = None) -> Optional[tuple[str, str, float]]:
     from src.repositories import use_pg
 
-    if not use_pg():
-        return None
     now = now or datetime.now(timezone.utc)
     resets_in = (_utc_day_start(now) + timedelta(days=1) - now).total_seconds()
+    if not use_pg():
+        if _config_value("extraction", "scan_ocr", "daily_spend_cap_usd", default=None) in (None, ""):
+            return None
+        return (
+            STOP_DAILY_SPEND_UNREADABLE,
+            "extraction.scan_ocr.daily_spend_cap_usd is set, but the daily spend cap needs the Postgres app-state "
+            "backend, so scan OCR is stopped rather than left uncapped.",
+            resets_in,
+        )
     cap = daily_spend_cap_usd()
     if math.isnan(cap):
         return (

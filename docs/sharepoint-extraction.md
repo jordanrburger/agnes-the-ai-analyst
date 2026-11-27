@@ -1626,8 +1626,10 @@ replays it. The pause is reported as `daily_spend_cap` (or
 same fleet-level `provider_limit` condition under the reason `ocr_daily_spend_cap`
 with a retry time at the next 00:00 UTC, so the extraction page shows it. An
 interactive upload that hits the cap fails with the cap message, since an upload
-has no backlog to replay from. The cap needs the Postgres app-state backend; on
-DuckDB scan OCR is not capped.
+has no backlog to replay from. The cap needs the Postgres app-state backend. On DuckDB
+scan OCR is not capped while the setting is empty, and stops with
+`daily_spend_cap_unreadable` once an amount is set, since a cap that cannot be
+enforced must not read as one.
 
 ### Provider limits (TCRD-296 synthesis F.25)
 
