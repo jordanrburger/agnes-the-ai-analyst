@@ -5275,7 +5275,11 @@ async def _read_during_attach(
             if not task.done():
                 task.cancel()
         with anyio.CancelScope(shield=True):
-            await asyncio.wait({reading, attaching})
+            try:
+                await asyncio.wait({reading, attaching})
+            except asyncio.CancelledError:
+                await asyncio.wait({reading, attaching})
+                raise
         for task in (reading, attaching):
             if not task.cancelled():
                 task.exception()

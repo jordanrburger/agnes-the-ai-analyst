@@ -2930,7 +2930,27 @@ def test_a_cancel_that_lands_while_the_socket_stops_attaching_stays_the_callers_
             await asyncio.sleep(0)
         return scope.cancelled_caught, events
 
+    async def run_with_a_task_cancel():
+        events: list[str] = []
+
+        async def reader():
+            return None
+
+        async def attach():
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                caller.cancel()
+                await asyncio.sleep(0)
+                events.append("attach stopped")
+                raise
+
+        caller = asyncio.create_task(_read_during_attach(attach, reader))
+        await asyncio.wait({caller})
+        return caller.cancelled(), events
+
     assert asyncio.run(run()) == (True, ["attach stopped", "returned"])
+    assert asyncio.run(run_with_a_task_cancel()) == (True, ["attach stopped"])
 
 
 def test_early_admission_ack_precedes_attach_and_preserves_the_private_receipt(api_client, monkeypatch):

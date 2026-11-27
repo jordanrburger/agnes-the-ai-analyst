@@ -15,7 +15,7 @@ FROM_INSTRUCTION = re.compile(r"^FROM\s+(?:--\S+\s+)*(?P<image>\S+)(?:\s+AS\s+(?
 COPY_FROM_INSTRUCTION = re.compile(r"^COPY\s+(?:--\S+\s+)*--from=(?P<image>\S+)", re.IGNORECASE)
 ARG_DEFAULT = re.compile(r"^ARG\s+(?P<name>[A-Za-z_]\w*)=(?P<value>\S+)$", re.IGNORECASE)
 ARG_REFERENCE = re.compile(r"\$\{(?P<braced>[A-Za-z_]\w*)\}|\$(?P<bare>[A-Za-z_]\w*)")
-HEREDOC_WORD = re.compile(r"""\d*<<(?P<strip>-?)(?P<quote>["']?)(?P<name>[A-Za-z_]\w*)(?P=quote)""")
+HEREDOC_WORD = re.compile(r"""\d*<<(?P<strip>-?)(?P<quote>["']?)(?P<name>[A-Za-z_][\w.-]*)(?P=quote)""")
 
 UNPINNED_BY_DESIGN = {
     ("Dockerfile.demo", "${BASE}"),
@@ -164,7 +164,7 @@ def test_guard_rejects_unpinned_shapes(tmp_path: Path, monkeypatch: pytest.Monke
         "FROM wheel\n"
         "FROM ${NEW_BASE}\n"
         "FROM alpine:3@sha256:" + "a" * 64 + " AS ok\n"
-        "RUN <<EOF\nFROM heredoc-body\nEOF\n"
+        "RUN <<SETUP-SCRIPT\nFROM heredoc-body\nSETUP-SCRIPT\n"
         "COPY --from=ok /x /y\n"
         "FROM after-heredoc\n",
         encoding="utf-8",
