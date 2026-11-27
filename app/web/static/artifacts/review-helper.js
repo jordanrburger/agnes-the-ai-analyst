@@ -1372,7 +1372,9 @@
     try {
       y = window.pageYOffset || (document.documentElement || {}).scrollTop || 0;
     } catch (err) { y = 0; }
-    post(onPage({ type: "pub-scroll", y: Number(y) || 0 }));
+    var message = { type: "pub-scroll", y: Number(y) || 0 };
+    if (releaseNext) { message.settled = true; releaseNext = false; }
+    post(onPage(message));
   }
   window.addEventListener("scroll", function () {
     if (scrollTimer !== null) { return; }
@@ -1384,20 +1386,22 @@
   var SETTLE_STEP_MS = 100;
   var SETTLE_STOPPERS = ["wheel", "touchstart", "keydown", "pointerdown", "hashchange"];
   var stopSettling = function () {};
+  var releaseNext = false;
   function scrollToSettled(y) {
     stopSettling();
+    releaseNext = false;
     var until = Date.now() + SETTLE_MS;
     var timer = null;
-    function stop() {
+    function stop(timedOut) {
       if (timer === null) { return; }
       window.clearInterval(timer);
       timer = null;
       SETTLE_STOPPERS.forEach(function (name) { window.removeEventListener(name, stop, true); });
       stopSettling = function () {};
-      post(onPage({ type: "pub-scroll", y: Number(window.pageYOffset) || 0, settled: true }));
+      releaseNext = timedOut !== true;
     }
     function step() {
-      if (Date.now() > until) { stop(); return; }
+      if (Date.now() > until) { stop(true); return; }
       if (Math.abs((window.pageYOffset || 0) - y) >= 2) { window.scrollTo(0, y); }
     }
     window.scrollTo(0, y);
