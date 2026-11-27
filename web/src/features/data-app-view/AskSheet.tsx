@@ -78,7 +78,7 @@ export function AskSheet({
                 size="small"
                 onClick={() => onSelect(chat.id, chat.agentId)}
               >
-                <span className="tw:block tw:truncate" title={chat.title} style={{ maxWidth: 180 }}>
+                <span className="tw:block tw:max-w-48 tw:truncate" title={chat.title}>
                   {chat.title}
                 </span>
               </Button>
