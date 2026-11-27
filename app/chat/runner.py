@@ -6048,14 +6048,9 @@ def _elapsed_ms(started_ns: int) -> float:
     return round(max(0, time.monotonic_ns() - started_ns) / 1_000_000, 3)
 
 
-def _relay_protocol_version(harness: str, expected: int | None) -> int:
-    from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION
+def _relay_protocol_version(harness: str) -> int:
     from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION, RELAY_PROTOCOL_VERSION
 
-    if expected == FAST_CONVERSATION_PROTOCOL_VERSION:
-        if harness != "copilot":
-            raise ValueError("The fixed conversation contract requires the Copilot engine")
-        return FAST_CONVERSATION_PROTOCOL_VERSION
     return COPILOT_ROUTING_PROTOCOL_VERSION if harness == "copilot" else RELAY_PROTOCOL_VERSION
 
 
@@ -6069,7 +6064,6 @@ async def amain() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--session-id", required=True)
     parser.add_argument("--expected-cli-wheel-sha256")
-    parser.add_argument("--expected-relay-protocol", type=int, choices=(2, 3, 4))
     arguments = parser.parse_args()
 
     workdir = Path(os.environ.get("AGNES_WORKDIR", os.getcwd()))
@@ -6138,7 +6132,7 @@ async def amain() -> None:
 
     loop_fn = _select_harness(os.environ.get("AGNES_HARNESS")) if not fake_agent else None
     resolved_harness = next((name for name, fn in _harness_registry().items() if fn is loop_fn), "fake")
-    version = _relay_protocol_version(resolved_harness, arguments.expected_relay_protocol)
+    version = _relay_protocol_version(resolved_harness)
     if copilot_diagnostics is not None:
         copilot_diagnostics["runner_ready_ms"] = _elapsed_ms(runner_origin_ns)
     _emit(
@@ -6195,11 +6189,7 @@ async def amain() -> None:
                 gate=gate,
                 question_gate=question_gate,
                 stop_signal=stop_signal,
-                **(
-                    {"diagnostics": copilot_diagnostics, "fast_conversation": version == 4}
-                    if resolved_harness == "copilot"
-                    else {}
-                ),
+                **({"diagnostics": copilot_diagnostics} if resolved_harness == "copilot" else {}),
             )
         except Exception as exc:
             _emit(

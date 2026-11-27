@@ -588,20 +588,6 @@ def test_ticket_push_frame_not_enqueued(monkeypatch):
     asyncio.run(_run())
 
 
-@pytest.mark.parametrize(
-    ("harness", "expected", "version"),
-    [("copilot", 4, 4), ("copilot", None, 3), ("claude-code", None, 2), ("claude-code", 4, None)],
-)
-def test_runner_ready_protocol_uses_server_selected_fast_contract(harness, expected, version):
-    from app.chat import runner
-
-    if version is None:
-        with pytest.raises(ValueError, match="Copilot"):
-            runner._relay_protocol_version(harness, expected)
-    else:
-        assert runner._relay_protocol_version(harness, expected) == version
-
-
 def test_mcp_server_rides_mcp_scope_url(monkeypatch):
     """The agnes-mcp stdio subprocess must target the relay's /agnes-mcp path
     (mcp-scoped ticket), not the agent process's /agnes-api (main scope) — so
