@@ -467,7 +467,6 @@ def protect_knowledge_content(payload: dict, *, search: bool = False) -> dict:
                         "section",
                         "title",
                         "name",
-                        # A display name from the source system's user profile.
                         "modified_by",
                     )
                     if isinstance(hit.get(field), str) and hit[field]

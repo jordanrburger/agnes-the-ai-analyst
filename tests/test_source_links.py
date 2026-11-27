@@ -25,8 +25,10 @@ class _Sources:
     def set_source_modified_at(self, _file_id: str, at: datetime | None) -> None:
         self.row["source_modified_at"] = at
 
-    def set_source_modified_by(self, _file_id: str, by: str | None) -> None:
-        self.row["source_modified_by"] = by
+    def set_source_modified_by(self, _file_id: str, by: str | None, *, revision: datetime) -> None:
+        stored = self.row["source_modified_at"]
+        if stored is None or stored <= revision:
+            self.row["source_modified_by"] = by
 
 
 def _sync(sources: _Sources, at: datetime | None, by: str | None) -> bool:
@@ -69,6 +71,10 @@ def test_item_modified_by_reads_the_graph_user_and_respects_anonymization():
 def test_a_system_account_is_not_stored_as_the_person_who_changed_the_file():
     for name in ("SharePoint App", "System Account", "system account"):
         assert item_modified_by({"lastModifiedBy": {"user": {"displayName": name}}}, anonymize=False) is None
+
+
+def test_safe_source_person_drops_control_and_direction_characters():
+    assert safe_source_person("Anna\x00 Fields\u202e") == "Anna Fields"
 
 
 def test_safe_source_person_rejects_blank_and_caps_length():

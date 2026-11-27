@@ -55,7 +55,6 @@ const joined = (parts: readonly ReactNode[]) =>
     </Fragment>
   ))
 
-/** "p. 2" / "slide 7" for the quoted passage, read out as "page 2". */
 const pagePart = (document: FoundDocument): ReactNode => {
   if (!document.snippet || !document.page) return null
   const slide = SLIDES.has(extension(document.title))
@@ -67,8 +66,6 @@ const pagePart = (document: FoundDocument): ReactNode => {
   )
 }
 
-/** "Changed yesterday by Anna Fields", "Changed 6 Oct 2026", "Changed by
- * Anna Fields": the words say what the date and the name are. */
 const changePart = (document: FoundDocument): ReactNode => {
   const when = document.modifiedAt ? changedWhen(document.modifiedAt) : ''
   const by = document.modifiedBy

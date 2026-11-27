@@ -6,7 +6,7 @@ from typing import Any
 
 from src.source_links import safe_source_url, safe_source_person, sync_source_url
 
-__all__ = ["item_modified_at", "item_modified_by", "item_source_url", "sync_source_url"]
+__all__ = ["item_modified_at", "item_modified_by", "item_source_fields", "item_source_url", "sync_source_url"]
 
 
 def item_source_url(item: Mapping[str, Any], *, anonymize: bool) -> str | None:
@@ -29,9 +29,6 @@ def item_modified_at(item: Mapping[str, Any]) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
-#: Names SharePoint puts in ``lastModifiedBy.user`` when no person made the
-#: change (a flow, a migration, a retention job, an app-only sync). Shown as
-#: an author they read as a person who edited the file, so none is stored.
 _NOT_A_PERSON = frozenset({"sharepoint app", "system account", "app@sharepoint"})
 
 
@@ -54,3 +51,11 @@ def item_modified_by(item: Mapping[str, Any], *, anonymize: bool) -> str | None:
     if name is None or name.casefold() in _NOT_A_PERSON:
         return None
     return name
+
+
+def item_source_fields(item: Mapping[str, Any], *, anonymize: bool) -> dict[str, Any]:
+    return {
+        "source_url": item_source_url(item, anonymize=anonymize),
+        "modified_at": item_modified_at(item),
+        "modified_by": item_modified_by(item, anonymize=anonymize),
+    }

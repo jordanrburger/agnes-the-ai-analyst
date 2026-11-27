@@ -54,9 +54,6 @@ export const folderLabel = (path: string) =>
 const withoutMarkdown = (name: string) => name.replace(/\.md$/i, '')
 const stemOf = (name: string) => name.replace(/\.[a-z0-9]{2,5}$/i, '')
 
-/** The name a person knows the file by. The index stores a converted copy:
- * a sync names it "report.md" and keeps "report.pdf" as the path's last
- * segment; older syncs named it "report.pdf.md". */
 const titleOf = (path: JsonValue | undefined, name: string) => {
   const leaf = text(path).split('/').filter(Boolean).at(-1) ?? ''
   const stored = withoutMarkdown(name)
@@ -71,7 +68,6 @@ const folderOf = (value: JsonValue | undefined, name: string, title: string) => 
   return folderLabel(parts.join('/'))
 }
 
-/** A page or slide break the converter wrote into the stored text. */
 const PAGE_BREAK = /\n\s*---\s*\n|<!--\s*slide number:/i
 
 const PASSAGE_CHARS = 300
@@ -188,8 +184,6 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
       continue
     const focus = focusOf(body, terms)
     const title = titleOf(hit.path, name)
-    // The chunk's page is where the chunk STARTS. Past a break inside it, the
-    // quoted sentence sits on a later page, so no page beats a wrong one.
     const quoteStart = body.length - focus.from.length
     const page = nameOnly || PAGE_BREAK.test(body.slice(0, quoteStart)) ? null : pageOf(hit.page)
     seen.set(key, {

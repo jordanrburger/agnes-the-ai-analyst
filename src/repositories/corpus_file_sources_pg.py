@@ -154,11 +154,15 @@ class CorpusFileSourcesPgRepository:
                 {"at": modified_at, "id": corpus_file_id},
             )
 
-    def set_source_modified_by(self, corpus_file_id: str, modified_by: str | None) -> None:
+    def set_source_modified_by(self, corpus_file_id: str, modified_by: str | None, *, revision: datetime) -> None:
+        """Store who made ``revision``, unless the row already holds a newer one."""
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("UPDATE corpus_file_sources SET source_modified_by = :by WHERE corpus_file_id = :id"),
-                {"by": modified_by, "id": corpus_file_id},
+                sa.text(
+                    "UPDATE corpus_file_sources SET source_modified_by = :by WHERE corpus_file_id = :id "
+                    "AND (source_modified_at IS NULL OR source_modified_at <= :at)"
+                ),
+                {"by": modified_by, "id": corpus_file_id, "at": revision},
             )
 
     def set_source_url(self, corpus_file_id: str, source_url: str | None) -> None:

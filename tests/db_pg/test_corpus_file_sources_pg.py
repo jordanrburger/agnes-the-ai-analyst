@@ -7,7 +7,7 @@ There is no DuckDB half to parametrize against (PG-first ratchet, A3) — see
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -308,7 +308,6 @@ class _Readable:
 
 
 def test_source_details_carry_link_change_time_and_author(pg_engine_at_head, monkeypatch):
-    from datetime import UTC, datetime
 
     repo, cf_repo = _make_repo(pg_engine_at_head, monkeypatch)
     linked = _add_file(cf_repo, sha256="s1")
@@ -319,7 +318,7 @@ def test_source_details_carry_link_change_time_and_author(pg_engine_at_head, mon
     repo.upsert(corpus_file_id=bare, corpus_id=CORPUS_ID, source_stable_id="graph:3")
     changed = datetime(2026, 10, 6, 14, 30, tzinfo=UTC)
     repo.set_source_modified_at(linked, changed)
-    repo.set_source_modified_by(linked, "Anna Fields")
+    repo.set_source_modified_by(linked, "Anna Fields", revision=changed)
     repo.set_source_modified_at(dated_only, changed)
 
     details = repo.source_details_for_ids(_Readable(), [linked, dated_only, bare, "missing"])
@@ -331,10 +330,11 @@ def test_source_details_carry_link_change_time_and_author(pg_engine_at_head, mon
     }
     assert details[dated_only]["source_url"] is None
     assert details[dated_only]["source_modified_by"] is None
-    # A row that knows nothing about its source is left out, like an upload.
     assert bare not in details and "missing" not in details
 
-    repo.set_source_modified_by(linked, None)
+    repo.set_source_modified_by(linked, "Petr Novák", revision=changed - timedelta(days=1))
+    assert repo.get(linked)["source_modified_by"] == "Anna Fields"
+    repo.set_source_modified_by(linked, None, revision=changed)
     assert repo.get(linked)["source_modified_by"] is None
 
 
@@ -344,6 +344,6 @@ def test_source_details_only_read_files_the_scope_can_read(pg_engine_at_head, mo
     hidden = _add_file(cf_repo, sha256="s2")
     for n, file_id in enumerate((shown, hidden)):
         repo.upsert(corpus_file_id=file_id, corpus_id=CORPUS_ID, source_stable_id=f"graph:{n}")
-        repo.set_source_modified_by(file_id, "Anna Fields")
+        repo.set_source_modified_by(file_id, "Anna Fields", revision=datetime(2026, 10, 6, tzinfo=UTC))
 
     assert set(repo.source_details_for_ids(_Readable(hidden=hidden), [shown, hidden])) == {shown}

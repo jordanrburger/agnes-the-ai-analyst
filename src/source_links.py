@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -23,7 +24,8 @@ def safe_source_url(value: object) -> str | None:
 def safe_source_person(value: object) -> str | None:
     if not isinstance(value, str):
         return None
-    name = " ".join(value.split())
+    printable = "".join(" " if unicodedata.category(ch) in ("Cc", "Cf") else ch for ch in value)
+    name = " ".join(printable.split())
     if not name:
         return None
     return name[:MAX_SOURCE_PERSON_LEN]
@@ -109,16 +111,11 @@ def sync_source_url(
     ):
         sources_repo.set_source_modified_at(corpus_file_id, modified_at)
         changed = True
-    # Who changed it belongs to the same revision as when: written whenever
-    # this revision is the stored one or newer, so a file synced before the
-    # author was fetched gets it on its next sync, a newer revision never
-    # keeps the previous editor's name, and a scope that turned anonymized
-    # loses the name it held. An older revision changes nothing.
     if (
         modified_at is not None
         and not is_older_revision(modified_at, stored_modified_at)
         and (row.get("source_modified_by") or None) != modified_by
     ):
-        sources_repo.set_source_modified_by(corpus_file_id, modified_by)
+        sources_repo.set_source_modified_by(corpus_file_id, modified_by, revision=modified_at)
         changed = True
     return changed

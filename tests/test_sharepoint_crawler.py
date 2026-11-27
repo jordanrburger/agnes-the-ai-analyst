@@ -2174,7 +2174,6 @@ class TestAnonymizeFailClosed:
         )
         assert row["filename"] == "REDACTED[Northwind Logistics Merger Brief].md"
         assert row["source_url"] is None
-        # A person's name is what anonymization exists to keep out.
         assert row["modified_by"] is None
 
     def test_a_renamed_item_on_an_anonymized_scope_updates_the_redacted_path_too(self, crawl_env, monkeypatch):

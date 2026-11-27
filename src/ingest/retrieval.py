@@ -1030,9 +1030,6 @@ def _search_with_meta(
                 "file_id": ch.get("file_id"),
                 "filename": _filename(ch.get("file_id")),
                 "source_url": source.get("url"),
-                # When the source system last changed the file and who did,
-                # for a file that came from one (SharePoint); null for an
-                # upload and whenever the source did not say.
                 "modified_at": source.get("modified_at"),
                 "modified_by": source.get("modified_by"),
                 "ordinal": ch.get("ordinal"),
