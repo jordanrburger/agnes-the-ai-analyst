@@ -4,7 +4,6 @@ import { Note, StateView } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { RaiseBudgetDialog } from '../budget/RaiseBudgetDialog'
 import { BuilderSection } from '../../patterns/BuilderShell'
-import { ChipField } from './ChipField'
 import {
   canResetExec,
   effectiveDiffs,
@@ -138,7 +137,7 @@ export function ExecutionSection({
             ? 'Runtime, answer review, sandbox'
             : 'Runtime, sandbox'
           : 'Sandbox'}{' '}
-        image, extra network egress and per-run limits — always inside the bounds your admin sets.
+        image and per-run limits — always inside the bounds your admin sets.
       </p>
       {failure ? (
         <SectionLoadFailure kind={failure} what="Execution settings" />
@@ -217,23 +216,6 @@ export function ExecutionSection({
               hint="Your admin has not allowed any other template."
             />
           )}
-          {policy.allowed_egress_hosts.length ? (
-            <ChipField
-              label="Extra egress hosts"
-              values={form.hosts}
-              draft={form.hostsDraft}
-              placeholder="e.g. api.github.com"
-              busy={execution.busy}
-              help={`Each host must match one your admin allows: ${policy.allowed_egress_hosts.join(' ')}`}
-              onChange={(hosts, hostsDraft) => execution.setForm({ ...form, hosts, hostsDraft })}
-            />
-          ) : (
-            <ReadOnlyField
-              label="Extra egress hosts"
-              value="None"
-              hint="Your admin allows no extra egress."
-            />
-          )}
           <NumberField
             label="Max turns per message"
             value={form.maxTurns}
@@ -248,8 +230,8 @@ export function ExecutionSection({
             unit="seconds"
             hint={
               toolsRuntime
-                ? 'Per tool call on tools only; a per-turn allowance on the native runner.'
-                : 'A per-turn allowance on the native runner.'
+                ? 'Per tool call on tools only; a per-turn allowance in the sandbox.'
+                : 'A per-turn allowance in the sandbox.'
             }
             disabled={execution.busy}
             onChange={(value) => set('toolTimeout', value)}

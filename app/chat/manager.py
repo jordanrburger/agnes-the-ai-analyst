@@ -621,8 +621,7 @@ async def _native_agent_exec_fingerprint(agent_id: str) -> str | None:
     execution profile would hand a freshly spawned native runner for
     ``agent_id`` — ``None`` for no profile / no override.
 
-    Freshness check for the native runner (Devin review on #2787, "native session
-    limits remain stale"): a native runner reads ``AGNES_MAX_TURNS`` /
+    Freshness check for the native runner: a native runner reads ``AGNES_MAX_TURNS`` /
     ``AGNES_PER_TOOL_CALL_SECONDS`` — and passes ``max_turns`` into
     ``ClaudeAgentOptions`` — exactly once, at spawn, and never again, so this
     is compared at every turn boundary rather than trusted to stay current
@@ -1705,7 +1704,7 @@ def _record_approval_on_tool_call(turn_buffer: list, frame: dict) -> bool:
     Approval cards are deliberately NOT persisted (they live outside the turn
     buffer — see ``LiveSession.pending_approvals``), so until now a reload
     showed a turn's tool rows with no sign that a human had approved or denied
-    any of them; only the audit log knew (issue #2161). The buffered
+    any of them; only the audit log knew. The buffered
     ``tool_call`` frame gains ``approval``, ``build_message_parts`` copies it
     onto the persisted part, and the web client draws the same
     "approved by you" note live and on reload. A call the runner let through
