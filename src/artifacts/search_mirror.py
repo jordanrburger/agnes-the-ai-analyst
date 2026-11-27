@@ -14,14 +14,16 @@ _SOURCE_ID = "s.artifact_id || '/' || s.page_id || '#' || s.ordinal"
 _HASH = "encode(sha256(convert_to(s.text, 'UTF8')), 'hex')"
 _LIVE = "s.model_fingerprint <> ''"
 
-_UNMATCHED = (
-    f"NOT EXISTS (SELECT 1 FROM search_documents d WHERE d.kind = :kind AND d.source_id = {_SOURCE_ID} "
-    f"AND d.content_hash = {_HASH})"
+_LATEST = (
+    "s.generation = (SELECT max(x.generation) FROM artifact_search_sections x WHERE x.artifact_id = s.artifact_id "
+    "AND x.page_id = s.page_id AND x.ordinal = s.ordinal AND x.model_fingerprint <> '')"
 )
+_DOC_OF_TEXT = f"d.kind = :kind AND d.source_id = {_SOURCE_ID} AND d.content_hash = {_HASH}"
+_UNMATCHED = f"{_LATEST} AND NOT EXISTS (SELECT 1 FROM search_documents d WHERE {_DOC_OF_TEXT})"
 _NO_VECTOR = (
-    "s.embedding IS NOT NULL AND NOT EXISTS (SELECT 1 FROM search_documents d JOIN search_vectors v "
-    f"ON v.doc_id = d.id AND v.model = s.model_fingerprint WHERE d.kind = :kind AND d.source_id = {_SOURCE_ID} "
-    f"AND d.content_hash = {_HASH})"
+    f"s.embedding IS NOT NULL AND EXISTS (SELECT 1 FROM search_documents d WHERE {_DOC_OF_TEXT}) "
+    "AND NOT EXISTS (SELECT 1 FROM search_documents d JOIN search_vectors v "
+    f"ON v.doc_id = d.id AND v.model = s.model_fingerprint WHERE {_DOC_OF_TEXT})"
 )
 _ORPHAN = (
     "NOT EXISTS (SELECT 1 FROM artifact_search_sections s WHERE s.artifact_id = d.owner_ref "

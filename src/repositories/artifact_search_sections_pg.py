@@ -251,23 +251,28 @@ class ArtifactSearchSectionsPgRepository:
             return 0
         with self._engine.begin() as conn:
             _bound(conn, timeout_ms)
-            return conn.execute(
-                sa.text(
-                    "UPDATE artifact_search_sections t SET template = v.flag "
-                    "FROM unnest(CAST(:ids AS varchar[]), CAST(:pages AS varchar[]), CAST(:ordinals AS int[]), "
-                    "CAST(:generations AS bigint[]), CAST(:flags AS boolean[])) "
-                    "AS v(artifact_id, page_id, ordinal, generation, flag) "
-                    "WHERE t.artifact_id = v.artifact_id AND t.page_id = v.page_id AND t.ordinal = v.ordinal "
-                    "AND t.generation = v.generation AND t.template <> v.flag"
-                ),
-                {
-                    "ids": list(artifact_ids),
-                    "pages": list(page_ids),
-                    "ordinals": [int(o) for o in ordinals],
-                    "generations": [int(g) for g in generations],
-                    "flags": [bool(f) for f in flags],
-                },
-            ).rowcount
+            changed = list(
+                conn.execute(
+                    sa.text(
+                        "UPDATE artifact_search_sections t SET template = v.flag "
+                        "FROM unnest(CAST(:ids AS varchar[]), CAST(:pages AS varchar[]), CAST(:ordinals AS int[]), "
+                        "CAST(:generations AS bigint[]), CAST(:flags AS boolean[])) "
+                        "AS v(artifact_id, page_id, ordinal, generation, flag) "
+                        "WHERE t.artifact_id = v.artifact_id AND t.page_id = v.page_id AND t.ordinal = v.ordinal "
+                        "AND t.generation = v.generation AND t.template <> v.flag RETURNING t.artifact_id"
+                    ),
+                    {
+                        "ids": list(artifact_ids),
+                        "pages": list(page_ids),
+                        "ordinals": [int(o) for o in ordinals],
+                        "generations": [int(g) for g in generations],
+                        "flags": [bool(f) for f in flags],
+                    },
+                ).scalars()
+            )
+            touched = sorted(set(changed))
+            search_mirror.mirror_safely(conn, lambda: self._sync_locked(conn, touched))
+            return len(changed)
 
     def generations(self, timeout_ms: int = 0) -> dict[str, tuple[int, int]]:
         with self._engine.connect() as conn:
@@ -629,14 +634,19 @@ class ArtifactSearchSectionsPgRepository:
                 ).scalars()
             )
             touched = sorted(set(dropped))
-            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_artifacts(conn, touched))
+            search_mirror.mirror_safely(conn, lambda: self._sync_locked(conn, touched))
         return len(dropped)
+
+    @staticmethod
+    def _sync_locked(conn: sa.Connection, artifact_ids: Sequence[str]) -> None:
+        for artifact_id in artifact_ids:
+            conn.execute(sa.text(_ARTIFACT_LOCK), {"id": artifact_id})
+        search_mirror.sync_artifacts(conn, artifact_ids)
 
     def sync_search_index(self, artifact_ids: Sequence[str]) -> int:
         for artifact_id in artifact_ids:
             with self._engine.begin() as conn:
-                conn.execute(sa.text(_ARTIFACT_LOCK), {"id": artifact_id})
-                search_mirror.sync_artifacts(conn, [artifact_id])
+                self._sync_locked(conn, [artifact_id])
         return len(artifact_ids)
 
     def artifacts_out_of_sync_with_search_index(self, limit: int) -> list[str]:

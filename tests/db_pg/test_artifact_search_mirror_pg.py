@@ -151,3 +151,154 @@ def test_a_failing_mirror_never_fails_the_section_write(state_backend, seeded_ap
 
     assert _write(repo, made, small, ["alpha"])
     assert _docs(pg_engine, made) == {}
+    with pg_engine.connect() as conn:
+        assert (
+            conn.execute(
+                sa.text("SELECT count(*) FROM artifact_search_sections WHERE artifact_id = :i"), {"i": made}
+            ).scalar()
+            == 1
+        )
+
+
+def test_two_models_with_different_text_converge_and_the_newest_text_wins(state_backend, seeded_app_both, pg_engine):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifact_search_sections_repo
+
+    repo = artifact_search_sections_repo()
+    made = _make(seeded_app_both)
+    small, large = _fingerprints()
+    assert _write(repo, made, small, ["old text"])
+    assert _write(repo, made, large, ["new text"], keep=small, dims=6)
+
+    assert _docs(pg_engine, made) == {f"{made}/#0": _hash("new text")}
+    assert _vectors(pg_engine, made) == [(f"{made}/#0", large)]
+    assert repo.artifacts_out_of_sync_with_search_index(10) == []
+    repo.sync_search_index([made])
+    assert repo.artifacts_out_of_sync_with_search_index(10) == []
+
+
+def test_a_stale_mark_keeps_live_sections_and_never_mirrors_its_tombstone(state_backend, seeded_app_both, pg_engine):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifact_search_sections_repo
+
+    repo = artifact_search_sections_repo()
+    made = _make(seeded_app_both)
+    small, _ = _fingerprints()
+    assert repo.replace(
+        made,
+        version_number=1,
+        fingerprint=small,
+        generation=repo.next_generation(),
+        sections=[
+            SectionRow(page_id="", ordinal=0, heading_path="", text="home", embedding=[0.1] * 4, page_version=1),
+            SectionRow(
+                page_id="p1",
+                ordinal=0,
+                heading_path="",
+                text="page",
+                embedding=[0.2] * 4,
+                page_version=1,
+                origin="page",
+            ),
+        ],
+        stamp=index_stamp([]),
+        current_fingerprint=lambda: small,
+    )
+    assert set(_docs(pg_engine, made)) == {f"{made}/#0", f"{made}/p1#0"}
+
+    assert repo.mark_stale(made, generation=repo.next_generation())
+
+    assert set(_docs(pg_engine, made)) == {f"{made}/p1#0"}
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM search_documents WHERE content = ''")).scalar() == 0
+    assert repo.artifacts_out_of_sync_with_search_index(10) == []
+
+
+def test_the_template_flag_reaches_the_mirror(state_backend, seeded_app_both, pg_engine):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifact_search_sections_repo
+
+    repo = artifact_search_sections_repo()
+    made = _make(seeded_app_both)
+    small, _ = _fingerprints()
+    assert _write(repo, made, small, ["boilerplate"])
+    with pg_engine.connect() as conn:
+        generation = conn.execute(
+            sa.text("SELECT generation FROM artifact_search_sections WHERE artifact_id = :i"), {"i": made}
+        ).scalar()
+
+    assert repo.set_templates([made], [""], [0], [generation], [True]) == 1
+
+    with pg_engine.connect() as conn:
+        flag = conn.execute(
+            sa.text("SELECT metadata ->> 'template' FROM search_documents WHERE owner_ref = :i"), {"i": made}
+        ).scalar()
+    assert flag == "true"
+
+
+def test_the_sweep_hook_repairs_drift_and_never_raises(state_backend, seeded_app_both, pg_engine, monkeypatch):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import links
+    from src.repositories import artifact_search_sections_repo
+
+    repo = artifact_search_sections_repo()
+    made = _make(seeded_app_both)
+    small, _ = _fingerprints()
+    assert _write(repo, made, small, ["alpha"])
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM search_documents WHERE kind = 'artifact_section'"))
+
+    links.sync_search_index(None)
+    assert set(_docs(pg_engine, made)) == {f"{made}/#0"}
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(type(repo), "artifacts_out_of_sync_with_search_index", boom)
+    links.sync_search_index(None)
+
+
+def test_the_repair_waits_for_the_artifact_lock_of_a_writer(state_backend, seeded_app_both, pg_engine):
+    import threading
+
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifact_search_sections_repo
+
+    repo = artifact_search_sections_repo()
+    made = _make(seeded_app_both)
+    small, _ = _fingerprints()
+    assert _write(repo, made, small, ["alpha"])
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM search_documents WHERE kind = 'artifact_section'"))
+    finished = threading.Event()
+
+    def repair():
+        repo.sync_search_index([made])
+        finished.set()
+
+    with pg_engine.begin() as writer:
+        writer.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext('artifact_search_sections:' || :id))"), {"id": made}
+        )
+        thread = threading.Thread(target=repair)
+        thread.start()
+        assert not finished.wait(2.0)
+    assert finished.wait(60.0)
+    thread.join()
+    assert set(_docs(pg_engine, made)) == {f"{made}/#0"}
+
+
+def test_converting_the_column_clears_the_mirror_and_a_later_sync_fills_it(state_backend, seeded_app_both, pg_engine):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifact_search_sections_repo
+
+    repo = artifact_search_sections_repo()
+    made = _make(seeded_app_both)
+    small, _ = _fingerprints()
+    assert _write(repo, made, small, ["alpha"])
+    if repo.vector_enabled() or not repo.enable_vector():
+        pytest.skip("the column is already a vector, or the test database offers no pgvector extension")
+
+    assert _docs(pg_engine, made) == {}
+    assert _write(repo, made, small, ["alpha"])
+    assert len(_vectors(pg_engine, made)) == 1
