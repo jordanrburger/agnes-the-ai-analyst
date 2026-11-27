@@ -131,7 +131,8 @@ function MarkdownValue({ name, text }: { name: string; text: string }) {
             </ReadMore>
             {LINK_OR_IMAGE.test(text) && (
               <span className="tw:text-sm tw:text-muted-foreground">
-                Links and images show their text only. Exact text shows where each one points.
+                A link shows its text, not where it points, and an image shows its description.
+                Exact text shows each target.
               </span>
             )}
             {HTML_TAG.test(text) && (
