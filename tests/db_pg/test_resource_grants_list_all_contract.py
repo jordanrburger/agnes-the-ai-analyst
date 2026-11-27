@@ -16,5 +16,6 @@ def test_list_all_narrowed_to_one_resource_returns_only_that_resources_grants(se
     assert sorted((r["group_id"], r["resource_type"], r["resource_id"]) for r in narrowed) == sorted(
         [(finance, "artifact", "a1"), (sales, "artifact", "a1")]
     )
-    assert {r["resource_id"] for r in grants.list_all(resource_type="artifact")} >= {"a1", "a2"}
+    unfiltered = {(r["group_id"], r["resource_type"], r["resource_id"]) for r in grants.list_all(resource_type="artifact")}
+    assert {(finance, "artifact", "a1"), (sales, "artifact", "a1"), (finance, "artifact", "a2")} <= unfiltered
     assert grants.list_all(resource_type="artifact", resource_id="missing") == []
