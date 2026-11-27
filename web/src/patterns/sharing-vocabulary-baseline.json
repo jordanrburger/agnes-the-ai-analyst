@@ -1,6 +1,3 @@
 {
-  "files": [
-    "features/data-app-detail/present.tsx",
-    "features/share-dialog/model.ts"
-  ]
+  "files": ["features/data-app-detail/present.tsx", "features/share-dialog/model.ts"]
 }
