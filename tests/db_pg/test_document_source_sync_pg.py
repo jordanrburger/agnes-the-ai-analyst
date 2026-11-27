@@ -1778,6 +1778,66 @@ def test_managed_collection_retirement_waits_for_projection_writers_and_drains_l
         assert not sa.inspect(conn).has_table("document_source_collections")
 
 
+def test_cached_library_facts_do_not_outlive_or_cross_a_managed_readers_access(repos, indexed):
+    from app.web.library_state import cached_collection_facts_summary, reset_facts_summary_cache
+    from src.sharepoint_access.scope import read_scope_for_request
+    from src.source_access.principal import with_read_actor
+
+    repos.users_repo().create("u", "owner@example.org", "Owner")
+    repos.source_connections_repo().create(
+        id="managed", name="Managed", source_type="google_drive_documents", config={}
+    )
+    access = repos.document_reader_access_repo()
+    assert access.reserve_collection("managed", CORPUS_ID)
+    assert access.bind("managed", "u", CORPUS_ID, "source-owner")
+    file = CollectionSink(managed_connection_id="managed").ingest(CORPUS_ID, _doc("record", "Protected record"))
+    revision = repos.corpus_files_repo().get(file.file_id)["sha256"]
+    refresh = access.begin_refresh("managed", "u", "source-owner")
+    assert access.publish(
+        refresh, {file.file_id: revision}, None, verified_at=datetime.now(UTC), lifetime=timedelta(minutes=5)
+    )
+    graph = repos.graph_repo()
+    fact_id = graph.create_node(type="engagement")
+    graph.add_alias(fact_id=fact_id, type="engagement", natural_key="engagement:protected")
+    graph.add_alias_source(type="engagement", natural_key="engagement:protected", corpus_id=CORPUS_ID)
+    graph.add_claim(
+        fact_id=fact_id,
+        corpus_file_id=file.file_id,
+        corpus_id=CORPUS_ID,
+        file_sha256=revision,
+        quote="Protected record",
+        attrs={},
+    )
+    reader = {"id": "u", "email": "owner@example.org"}
+
+    def facts_seen_by(user):
+        scope = read_scope_for_request(user)
+        return cached_collection_facts_summary(graph, user, scope, CORPUS_ID, limit=20, offset=0)["total"]
+
+    reset_facts_summary_cache()
+    assert facts_seen_by(reader) == 1
+    assert facts_seen_by(with_read_actor(dict(reader), actor_user_id="admin", via="view_as")) == 0
+    assert facts_seen_by(reader) == 1
+    access.revoke("managed", "u")
+    assert facts_seen_by(reader) == 0
+
+
+def test_a_collection_reserved_during_a_read_stays_hidden_from_it(repos, indexed, pg_engine_at_head):
+    from src.sharepoint_access.scope import read_scope_for_request
+
+    repos.users_repo().create("u", "owner@example.org", "Owner")
+    repos.source_connections_repo().create(
+        id="managed", name="Managed", source_type="google_drive_documents", config={}
+    )
+    scope = read_scope_for_request({"id": "u", "email": "owner@example.org"}).widened_by_file_grant(CORPUS_ID)
+    with scope.pinned_managed_reads():
+        assert repos.document_reader_access_repo().reserve_collection("managed", CORPUS_ID)
+        CollectionSink(managed_connection_id="managed").ingest(CORPUS_ID, _doc("record", "Protected record"))
+        files = scope.readable_files("rf")
+        with pg_engine_at_head.connect() as conn:
+            assert conn.execute(sa.text(f"SELECT rf.id FROM {files.text}"), files.params).all() == []
+
+
 def test_admin_repoint_after_retirement_and_empty_reservation_reuse(repos, indexed, monkeypatch):
     from cryptography.fernet import Fernet
     from fastapi import BackgroundTasks, HTTPException, Response

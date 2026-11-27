@@ -164,7 +164,10 @@ def test_document_mode_hides_sharepoint_origin_from_a_collection_reader(world, m
     assert scope.sp_allows_file("f_up")
     assert not scope.sp_allows_file("f_sp")
     assert not scope.sp_allows_file("missing")
-    assert scope.widened_by_file_grant(COL_A).file_visible("f").text == "f.sp_origin <> 'sharepoint'"
+    assert scope.widened_by_file_grant(COL_A).file_visible("f").text == (
+        "f.sp_origin <> 'sharepoint' AND "
+        "NOT EXISTS (SELECT 1 FROM document_source_collections dsc WHERE dsc.collection_id = f.corpus_id)"
+    )
 
 
 def test_ontology_draft_evidence_and_counts_follow_the_callers_text_restriction(world, monkeypatch):

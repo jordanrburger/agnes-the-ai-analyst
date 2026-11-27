@@ -979,8 +979,8 @@ def test_heartbeat_keeps_a_short_lease_alive_across_a_longer_running_handler(wor
     from app.worker.runtime import worker_loop
     from src.repositories import jobs_repo
 
-    lease_seconds = 1  # heartbeat every max(1/3, 0.5) = 0.5s
-    renewals_outliving_the_lease = 3
+    lease_seconds = 3
+    renewals_outliving_the_lease = 4
     leases_seen: list = []
 
     def lease_renewed_past_its_own_length() -> bool:

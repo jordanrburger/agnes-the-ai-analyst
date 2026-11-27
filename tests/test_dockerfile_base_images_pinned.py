@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ FROM_INSTRUCTION = re.compile(r"^FROM\s+(?:--\S+\s+)*(?P<image>\S+)(?:\s+AS\s+(?
 COPY_FROM_INSTRUCTION = re.compile(r"^COPY\s+(?:--\S+\s+)*--from=(?P<image>\S+)", re.IGNORECASE)
 ARG_DEFAULT = re.compile(r"^ARG\s+(?P<name>[A-Za-z_]\w*)=(?P<value>\S+)$", re.IGNORECASE)
 ARG_REFERENCE = re.compile(r"\$\{(?P<braced>[A-Za-z_]\w*)\}|\$(?P<bare>[A-Za-z_]\w*)")
+HEREDOC_WORD = re.compile(r"""\d*<<(?P<strip>-?)(?P<quote>["']?)(?P<name>[A-Za-z_][\w.-]*)(?P=quote)""")
 
 UNPINNED_BY_DESIGN = {
     ("Dockerfile.demo", "${BASE}"),
@@ -35,14 +37,33 @@ def _tracked_dockerfiles() -> list[str]:
     ]
 
 
+def _after_heredocs(instruction: str, lines: list[str], position: int) -> int:
+    if instruction.split(" ", 1)[0].upper() not in {"RUN", "COPY", "ADD"}:
+        return position
+    for word in shlex.split(instruction, posix=False):
+        heredoc = HEREDOC_WORD.fullmatch(word)
+        if not heredoc:
+            continue
+        for index in range(position, len(lines)):
+            line = lines[index].lstrip("\t") if heredoc.group("strip") else lines[index]
+            if line == heredoc.group("name"):
+                position = index + 1
+                break
+    return position
+
+
 def _instructions(text: str) -> list[tuple[int, str]]:
     joined: list[tuple[int, str]] = []
     pending, start = "", 0
-    for number, raw in enumerate(text.splitlines(), 1):
+    lines = text.splitlines()
+    position = 0
+    while position < len(lines):
+        raw = lines[position]
+        position += 1
         if not pending and raw.lstrip().startswith("#"):
             continue
         if not pending:
-            start = number
+            start = position
         stripped = raw.rstrip()
         if stripped.endswith("\\"):
             pending += stripped[:-1] + " "
@@ -50,6 +71,7 @@ def _instructions(text: str) -> list[tuple[int, str]]:
         pending += stripped
         if pending.strip():
             joined.append((start, " ".join(pending.split())))
+            position = _after_heredocs(joined[-1][1], lines, position)
         pending = ""
     if pending.strip():
         joined.append((start, " ".join(pending.split())))
@@ -142,7 +164,9 @@ def test_guard_rejects_unpinned_shapes(tmp_path: Path, monkeypatch: pytest.Monke
         "FROM wheel\n"
         "FROM ${NEW_BASE}\n"
         "FROM alpine:3@sha256:" + "a" * 64 + " AS ok\n"
-        "COPY --from=ok /x /y\n",
+        "RUN <<SETUP-SCRIPT\nFROM heredoc-body\nSETUP-SCRIPT\n"
+        "COPY --from=ok /x /y\n"
+        "FROM after-heredoc\n",
         encoding="utf-8",
     )
     problems = _unpinned_references("Dockerfile")
@@ -153,6 +177,7 @@ def test_guard_rejects_unpinned_shapes(tmp_path: Path, monkeypatch: pytest.Monke
         "alpine:latest",
         "wheel",
         "${NEW_BASE}",
+        "after-heredoc",
     ]
 
 

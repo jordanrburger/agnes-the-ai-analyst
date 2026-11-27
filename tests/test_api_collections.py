@@ -24,6 +24,7 @@ import pytest
 
 import app.api.collections as collections_api
 from src.db import get_system_db
+from tests._wait import wait_until
 
 
 def _auth(token: str) -> dict:
@@ -1690,6 +1691,21 @@ def _signal_when_move_reaches_its_lock(monkeypatch, entered):
     return reached
 
 
+class _ObservedLock:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.contended = threading.Event()
+
+    def __enter__(self):
+        if not self._lock.acquire(blocking=False):
+            self.contended.set()
+            self._lock.acquire()
+        return self
+
+    def __exit__(self, *_exc):
+        self._lock.release()
+
+
 async def _during_held_step(c, entered, released, held_request, overlapping_request, settled):
     transport = httpx.ASGITransport(app=c.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
@@ -1792,19 +1808,21 @@ def test_move_does_not_retire_a_source_an_upload_is_writing_into(seeded_app, mon
 
     c, src_id, move, upload = _single_file_move_and_upload(seeded_app, "Upserting")
     entered, released = threading.Event(), threading.Event()
-    real_upsert = collections_api._upsert_corpus_file
+    real_upsert = collections_api._write_corpus_file
 
     def _held_upsert(*args, **kwargs):
         entered.set()
         assert released.wait(60)
         return real_upsert(*args, **kwargs)
 
-    monkeypatch.setattr(collections_api, "_upsert_corpus_file", _held_upsert)
-    reached = _signal_when_move_reaches_its_lock(monkeypatch, entered)
+    monkeypatch.setattr(collections_api, "_write_corpus_file", _held_upsert)
+    lock = _ObservedLock()
+    monkeypatch.setattr(collections_api, "_corpus_file_write_lock", lock)
 
-    uploaded, moved, health = asyncio.run(
-        _during_held_step(c, entered, released, upload, move, lambda _move: asyncio.to_thread(reached.wait, 30))
-    )
+    def _move_blocked_or_done(moving):
+        return asyncio.to_thread(wait_until, lambda: lock.contended.is_set() or moving.done(), 30)
+
+    uploaded, moved, health = asyncio.run(_during_held_step(c, entered, released, upload, move, _move_blocked_or_done))
 
     assert uploaded.status_code == 201, uploaded.text
     assert moved.status_code == 200, moved.text
