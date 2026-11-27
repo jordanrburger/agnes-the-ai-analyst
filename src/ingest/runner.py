@@ -20,6 +20,7 @@ from src.ingest.collection_lock import (
 )
 from src.ingest.document import SourceDocument, embed_chunks, extract_document
 from src.ingest.embeddings import embedding_dimension
+from src.ingest.markdown_sections import SECTION_VERSION
 from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
 from src.ingest.tabular import EmptyExtraction, TabularIngest, UnsupportedTabular, ingest_tabular_detailed
 from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, ScannedPdf, UnsupportedDocument
@@ -424,7 +425,14 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
                 status="needs_review",
                 detail={"tier": 1, "kind": "document", "reason": "extraction produced no text chunks"},
             )
-        detail = {"tier": 1, "kind": "document", "chunk_count": n, "embedded": embedded, "image_count": image_count}
+        detail = {
+            "tier": 1,
+            "kind": "document",
+            "chunk_count": n,
+            "embedded": embedded,
+            "image_count": image_count,
+            "sections": SECTION_VERSION,
+        }
         if scan_ocr_used:
             detail["scan_ocr"] = True
         if notes:

@@ -2228,6 +2228,38 @@ class TestFileUpsert:
         assert second.json()[0]["processing_status"] == "indexed"
         assert second.json()[0]["processing_detail"]["chunk_count"] == 3
 
+    def test_reupload_unchanged_markdown_indexed_before_sections_is_cut_into_sections(self, seeded_app):
+        c = seeded_app["client"]
+        corpus_id = self._create_and_grant(seeded_app, "Upsert Sections")
+        body = b"# Page\n\nIntro.\n\n## Key requirements\n\nMust start a job.\n\n## Out of scope\n\nNo retries.\n"
+
+        def upload():
+            return c.post(
+                f"/api/collections/{corpus_id}/files",
+                files={"files": ("a.md", io.BytesIO(body), "text/markdown")},
+                data={"paths": "docs/a.md"},
+                headers=_auth(seeded_app["analyst_token"]),
+            )
+
+        first = upload()
+        assert first.status_code == 201, first.text
+        file_id = first.json()[0]["file_id"]
+
+        from src.ingest.markdown_sections import SECTION_VERSION
+        from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+        files = corpus_files_repo()
+        files.set_status(file_id, status="indexed", detail={"tier": 1, "kind": "document", "chunk_count": 1})
+
+        assert upload().status_code == 201
+        detail = files.get(file_id)["processing_detail"]
+        assert detail["sections"] == SECTION_VERSION
+        paths = {chunk["section_path"] for chunk in corpus_chunks_repo().list_for_file(file_id)}
+        assert "Page > Key requirements" in paths and "Page > Out of scope" in paths
+
+        assert upload().status_code == 201
+        assert files.get(file_id)["processing_detail"] == detail
+
     def test_reupload_same_path_unchanged_content_retries_a_failed_row(self, seeded_app):
         """The unchanged-sha256 short-circuit must not strand a row whose
         ingest never completed. Re-uploading the identical bytes is the
