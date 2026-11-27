@@ -329,6 +329,14 @@ def test_a_schedule_set_up_in_a_default_agent_chat_reports_its_runs_into_that_ch
     assert listed(home) == [second]
     assert [m.role for m in chat_message_repo().list_messages(home)] == ["assistant"]
 
+    agent_schedules_repo().delete(schedule_id)
+    kept = world.client.get(
+        f"/api/chat/agents/{world.agent_id}/runs", params={"session_id": home}, headers=_auth(world.owner)
+    ).json()["items"]
+    assert [(item["run_id"], item["schedule_id"], item["schedule_name"]) for item in kept] == [
+        (second, schedule_id, None)
+    ]
+
 
 def test_a_former_owner_cannot_reread_a_created_schedule_and_erasure_removes_proposals(world):
     import sqlalchemy as sa
