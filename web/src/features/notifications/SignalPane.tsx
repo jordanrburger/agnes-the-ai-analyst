@@ -1,7 +1,8 @@
 import { Button, Tooltip } from '@keboola/design'
 import { ChevronLeftIcon, Maximize2Icon, XIcon } from '@keboola/design/icons'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { AppLink, OutcomeView, StateView } from '../../patterns'
+import { PaneHostContext } from '../../patterns/PaneHost'
 import { RecordTitle } from '../../patterns/RecordTitle'
 import type { DayItem } from '../dashboard/dayModel'
 import { InboxMark } from './InboxMark'
@@ -33,6 +34,17 @@ export function signalWhy(day: SignalDay): string {
 const ICON_STYLE = { color: 'var(--ds-text-muted)' } as const
 const PANE_STYLE = { height: '100%', minHeight: 0 } as const
 const BODY_STYLE = { flex: 1, minHeight: 0, overflow: 'auto' } as const
+const WRAP_STYLE = {
+  position: 'relative',
+  flex: 1,
+  minHeight: 0,
+  display: 'flex',
+  flexDirection: 'column',
+} as const
+const HOST_STYLE = { position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 2 } as const
+const HEADER_STYLE = { height: 48 } as const
+const FULL_HEADER_STYLE = { height: 52 } as const
+const BACK_STYLE = { width: 44, height: 44, ...ICON_STYLE } as const
 
 export interface SignalPaneProps {
   day: SignalDay | undefined
@@ -62,6 +74,8 @@ export function SignalPane({
   const denied = !!native && deniedHref === native.href
   const [current, setCurrent] = useState<{ from: string; at: string } | null>(null)
   const fullHref = native && current?.from === native.href ? current.at : href
+  const [hostElement, setHostElement] = useState<HTMLElement | null>(null)
+  const host = useMemo(() => ({ element: hostElement }), [hostElement])
   return (
     <section
       id={PANE_ID}
@@ -74,16 +88,16 @@ export function SignalPane({
     >
       <div
         className={`tw:box-border tw:flex tw:shrink-0 tw:items-center tw:gap-2 tw:border-b tw:border-solid tw:border-border ${
-          fullScreen ? 'tw:h-13 tw:px-2' : 'tw:h-12 tw:px-4'
+          fullScreen ? 'tw:px-2' : 'tw:px-4'
         }`}
+        style={fullScreen ? FULL_HEADER_STYLE : HEADER_STYLE}
       >
         {fullScreen && (
           <Button
             variant="invisible"
             size="icon-sm"
             aria-label="Back"
-            className="tw:size-11"
-            style={ICON_STYLE}
+            style={BACK_STYLE}
             onClick={onClose}
           >
             <ChevronLeftIcon aria-hidden size={20} />
@@ -127,72 +141,77 @@ export function SignalPane({
           )}
         </div>
       </div>
-      <div className="inbox-pane__body" style={BODY_STYLE}>
-        {!day && loading ? (
-          <PaneSkeleton />
-        ) : !day && failed ? (
-          <StateView
-            state="failed"
-            size="page"
-            message="Admin checks could not be loaded."
-            action={
-              onRetry && (
-                <Button type="button" variant="secondary" size="small" onClick={onRetry}>
-                  Try again
-                </Button>
-              )
-            }
-          />
-        ) : !day ? (
-          <StateView
-            state="empty"
-            size="page"
-            title="Nothing waits here any more"
-            message="This admin check is clear now, or it is no longer in your Inbox."
-          />
-        ) : native ? (
-          <div className={fullScreen ? 'tw:p-4' : 'tw:px-6 tw:py-5'}>
-            <div className="tw:mb-4 tw:flex tw:flex-col tw:items-start tw:gap-3">
-              <p className="tw:m-0 tw:text-sm tw:text-muted-foreground" data-signal-why>
-                {signalWhy(day)}
-              </p>
-              {day.signal.failed && (
-                <Button asChild variant="secondary" size="small">
-                  <AppLink href={fullHref ?? day.action.href}>Open in Admin</AppLink>
-                </Button>
-              )}
-            </div>
-            <NativePage
-              key={native.href}
-              href={native.href}
-              stylesheets={native.stylesheets}
-              onLocation={(at) => setCurrent({ from: native.href, at })}
-              onLeave={onLeave}
-              onUnavailable={(unavailable) => {
-                if (unavailable) setDeniedHref(native.href)
-              }}
+      <div style={WRAP_STYLE}>
+        <div className="inbox-pane__body" style={BODY_STYLE}>
+          {!day && loading ? (
+            <PaneSkeleton />
+          ) : !day && failed ? (
+            <StateView
+              state="failed"
+              size="page"
+              message="Admin checks could not be loaded."
+              action={
+                onRetry && (
+                  <Button type="button" variant="secondary" size="small" onClick={onRetry}>
+                    Try again
+                  </Button>
+                )
+              }
             />
-          </div>
-        ) : (
-          <OutcomeView
-            mark={
-              <InboxMark
-                kind="admin_queue"
-                targetType={day.signal.key}
-                size={44}
-                classic={{ size: 64, glyph: 28, radius: 16 }}
-              />
-            }
-            title={day.title}
-            description={signalWhy(day)}
-            actions={
-              <Button asChild variant="primary" size="small">
-                <AppLink href={day.action.href}>Open in Admin</AppLink>
-              </Button>
-            }
-            footnote="Only admins see this check."
-          />
-        )}
+          ) : !day ? (
+            <StateView
+              state="empty"
+              size="page"
+              title="Nothing waits here any more"
+              message="This admin check is clear now, or it is no longer in your Inbox."
+            />
+          ) : native ? (
+            <div className={fullScreen ? 'tw:p-4' : 'tw:px-6 tw:py-5'}>
+              <div className="tw:mb-4 tw:flex tw:flex-col tw:items-start tw:gap-3">
+                <p className="tw:m-0 tw:text-sm tw:text-muted-foreground" data-signal-why>
+                  {signalWhy(day)}
+                </p>
+                {day.signal.failed && (
+                  <Button asChild variant="secondary" size="small">
+                    <AppLink href={fullHref ?? day.action.href}>Open in Admin</AppLink>
+                  </Button>
+                )}
+              </div>
+              <PaneHostContext.Provider value={host}>
+                <NativePage
+                  key={native.href}
+                  href={native.href}
+                  stylesheets={native.stylesheets}
+                  onLocation={(at) => setCurrent({ from: native.href, at })}
+                  onLeave={onLeave}
+                  onUnavailable={(unavailable) => {
+                    if (unavailable) setDeniedHref(native.href)
+                  }}
+                />
+              </PaneHostContext.Provider>
+            </div>
+          ) : (
+            <OutcomeView
+              mark={
+                <InboxMark
+                  kind="admin_queue"
+                  targetType={day.signal.key}
+                  size={44}
+                  classic={{ size: 64, glyph: 28, radius: 16 }}
+                />
+              }
+              title={day.title}
+              description={signalWhy(day)}
+              actions={
+                <Button asChild variant="primary" size="small">
+                  <AppLink href={day.action.href}>Open in Admin</AppLink>
+                </Button>
+              }
+              footnote="Only admins see this check."
+            />
+          )}
+        </div>
+        <div ref={setHostElement} data-pane-host style={HOST_STYLE} />
       </div>
     </section>
   )

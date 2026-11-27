@@ -376,10 +376,10 @@ export function InboxPage({
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const refreshNotifications = useCallback(() => {
     clearTimeout(refreshTimer.current)
-    refreshTimer.current = setTimeout(
-      () => void queryClient.invalidateQueries({ queryKey: ['notifications'] }),
-      REFRESH_DEBOUNCE_MS,
-    )
+    refreshTimer.current = setTimeout(() => {
+      void queryClient.invalidateQueries({ queryKey: ['notifications'] })
+      void queryClient.invalidateQueries({ queryKey: SIGNALS_KEY })
+    }, REFRESH_DEBOUNCE_MS)
   }, [queryClient])
   useEffect(() => () => clearTimeout(refreshTimer.current), [])
   useEffect(() => {
@@ -924,18 +924,15 @@ export function InboxPage({
 
   const pane = signalOpen ? (
     <SignalPane
+      key={openId}
       day={selectedSignal}
       loading={
         needs.group.state === 'loading' ||
         needsYou.isPending ||
         (isAdmin && needs.summary.signals === undefined)
       }
-      failed={needs.failed}
-      onRetry={() => {
-        void queryClient.refetchQueries({ queryKey: SIGNALS_KEY })
-        needs.retryAgents()
-        needs.retryInbox()
-      }}
+      failed={needs.signalsFailed}
+      onRetry={() => void queryClient.refetchQueries({ queryKey: SIGNALS_KEY })}
       routes={routes}
       fullScreen={narrow}
       onClose={close}
