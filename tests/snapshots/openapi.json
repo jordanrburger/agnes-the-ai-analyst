@@ -212888,7 +212888,7 @@
     },
     "/api/admin/processes/restart": {
       "post": {
-        "description": "Ask every process serving ``target`` to restart itself.\n\nAnswers at once; each targeted process restarts within about ten\nseconds (the scheduler within one tick) through its normal graceful\nshutdown. ``429 restart_cooldown`` when the same target was requested in\nthe last two minutes.",
+        "description": "Ask every process serving ``target`` to restart itself.\n\nAnswers at once; the targeted processes restart one at a time through\ntheir normal graceful shutdown, each once the previous one is ready\nagain or after five minutes if it is not (the scheduler within one\ntick). ``429 restart_cooldown`` when the same target was requested in\nthe last two minutes.",
         "operationId": "request_restart_api_admin_processes_restart_post",
         "parameters": [
           {

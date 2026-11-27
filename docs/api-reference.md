@@ -1326,10 +1326,13 @@ fabricated one is dropped rather than corrected.
   serving `target` (`scheduler`, `worker`, `api`, `gateway`; `lane` =
   `heavy`/`light`/`extraction`/`agent`, only with `worker`) to restart itself. It only
   records the request and answers `202 {request, affects_serving_process}`;
-  each addressed app process sees it within ~10 s, acks it in the row and
+  the addressed app processes see it within ~10 s and restart one at a time:
+  each claims the turn (none starts while another app process restarts, for
+  at most 300 s), acks it in the row,
   shuts down the way `docker stop` does (graceful SIGTERM, worker drain, a
   hard exit 60 s later by default), and its container's restart policy
-  starts it again. The scheduler polls `GET /api/admin/processes/restart-signal?target=scheduler&after=<id>`
+  starts it again; once it has been ready for 10 s it answers `returned`,
+  which lets the next one go. The scheduler polls `GET /api/admin/processes/restart-signal?target=scheduler&after=<id>`
   once per tick and acks through `POST /api/admin/processes/restarts/{request_id}/ack`.
   A process that is not its container's main process (PID 1) declines, and
   acks `skipped_unsupervised`. On a single-process instance `worker`, `api`
