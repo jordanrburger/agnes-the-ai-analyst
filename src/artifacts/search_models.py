@@ -473,9 +473,9 @@ def builtin_key_of_fingerprint(fingerprint: str) -> str | None:
     from src.ingest.embeddings import BUILTIN_MODELS
 
     parts = fingerprint.split("|")
-    if len(parts) < 3 or parts[2] != BUILTIN:
+    if len(parts) < 2:
         return None
-    return next((key for key, (name, _) in BUILTIN_MODELS.items() if name == parts[0]), None)
+    return next((key for key, (name, dim) in BUILTIN_MODELS.items() if name == parts[0] and str(dim) == parts[1]), None)
 
 
 def half_set(part: str) -> bool:
