@@ -100,9 +100,7 @@ def _cap(body: bytes, state, count):
 
 
 def test_the_broker_counts_the_input_only_when_the_budget_binds(monkeypatch):
-    from app.api import broker
 
-    monkeypatch.setattr(broker, "cached_prefix_tokens", lambda session, model: 0)
     calls: list[int] = []
 
     async def count():
@@ -122,7 +120,6 @@ def test_without_a_count_the_broker_caps_by_size_and_refuses_what_it_cannot_pay(
 
     from app.api import broker
 
-    monkeypatch.setattr(broker, "cached_prefix_tokens", lambda session, model: 0)
     monkeypatch.setattr(broker, "mark_budget_refused", lambda session, code: None)
 
     async def unavailable():
@@ -146,3 +143,19 @@ def test_a_completion_leaves_its_cached_prefix_for_the_next_call_of_the_same_mod
     record_cache_prefix("s1", OPUS, {"cache_read_tokens": 0, "cache_creation_tokens": 0})
     assert cached_prefix_tokens("s1", OPUS) == 0
     reset_coordination_for_tests()
+
+
+def test_a_recorded_cached_prefix_never_discounts_the_cap_of_a_changed_request():
+    from app.api.broker_agent_policy import record_cache_prefix
+    from app.coordination.factory import reset_coordination_for_tests
+
+    reset_coordination_for_tests()
+    record_cache_prefix("s1", OPUS, {"cache_read_tokens": 40_000, "cache_creation_tokens": 0})
+
+    async def count():
+        return 50_000
+
+    body = _cached_text(50_000)
+    capped = _cap(body, (1.0, 0.2), count)
+    reset_coordination_for_tests()
+    assert capped.max_tokens == cap_body(body, (1.0, 0.2), OPUS, input_tokens=50_000).max_tokens

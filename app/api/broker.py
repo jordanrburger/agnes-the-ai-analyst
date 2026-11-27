@@ -44,7 +44,6 @@ from app.api import broker_count_tokens_cache
 from app.api.broker_agent_policy import (
     BUDGET_STOP_CAPPED,
     cached_month_total,
-    cached_prefix_tokens,
     check_budget,
     check_model,
     check_model_value,
@@ -1988,11 +1987,9 @@ async def _capped_to_run_budget(
 ) -> CappedBody:
     if run_state is None:
         return CappedBody(body, None)
-    warm = await asyncio.to_thread(cached_prefix_tokens, row.get("session_id"), model) if wire == MESSAGES_WIRE else 0
-
     def capped(tokens: Optional[int]) -> CappedBody:
         return cap_body(
-            body, run_state, model, wire, external_rates=external_rates, input_tokens=tokens, warm_tokens=warm
+            body, run_state, model, wire, external_rates=external_rates, input_tokens=tokens
         )
 
     try:
