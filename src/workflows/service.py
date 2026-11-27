@@ -653,6 +653,7 @@ def list_visible_workflows(
                     "paused_reason": row["paused_reason"],
                     "updated_at": row["updated_at"],
                     "runs_visible": deputy or at_least(level, "manage"),
+                    "definition_visible": level is not None,
                     "viewer_is_deputy": deputy,
                     "needs_reactivation": row.get("active_authority_epoch") is not None
                     and row["active_authority_epoch"] != row.get("authority_epoch"),

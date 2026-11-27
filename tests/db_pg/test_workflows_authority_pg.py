@@ -754,6 +754,10 @@ def test_a_deputy_sees_runs_but_cannot_cancel_them_and_a_deputy_pause_names_the_
     listed = c.get(f"{path}/runs", headers=deputy)
     assert listed.status_code == 200 and [r["id"] for r in listed.json()["data"]] == [run_id]
     assert c.get(f"{path}/runs/summary", headers=deputy).status_code == 200
+    deputy_row = next(r for r in c.get("/api/workflows", headers=deputy).json()["data"] if r["artifact_id"] == aid)
+    assert (deputy_row["preview"], deputy_row["steps"], deputy_row["step_count"]) == (None, [], 0)
+    owner_row = next(r for r in c.get("/api/workflows", headers=owner).json()["data"] if r["artifact_id"] == aid)
+    assert owner_row["preview"]["do"] and owner_row["steps"]
     detail = c.get(f"/api/workflow-runs/{run_id}", headers=deputy)
     assert detail.status_code == 200 and detail.json()["console"]["definition"] is None
     assert c.get(f"/api/workflow-runs/{run_id}", headers=owner).json()["console"]["definition"]
