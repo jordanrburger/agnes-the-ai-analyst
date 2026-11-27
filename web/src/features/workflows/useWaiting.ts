@@ -16,8 +16,7 @@ export function useWaiting(
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
   const live = runs ? liveRunsKey(runs) : null
-  const poll = (query: { state: { status: string } }) =>
-    live && query.state.status !== 'error' ? RUNS_POLL_MS : false
+  const poll = () => (live ? RUNS_POLL_MS : false)
   const approvals = useQuery({
     queryKey: APPROVALS_KEY(id),
     queryFn: () => client.approvals(id),

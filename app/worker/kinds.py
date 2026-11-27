@@ -1154,7 +1154,10 @@ _AGENT_RUN_START_LEASE_S = 120
 #: module owns the source of truth for it.
 CONCURRENCY_CAP_ERROR_PREFIX = "concurrency_cap: "
 
-UNDELIVERED_PROMPT_ERROR = "the prompt did not reach the agent, so the agent did nothing. Try again in a moment."
+UNDELIVERED_PROMPT_ERROR = (
+    "Agnes could not confirm that the agent received the prompt. Check the agent's conversation before "
+    "starting it again, so the work is not done twice."
+)
 
 #: Prefix marking a `_run_agent_response` failure as a `response_format`
 #: schema-validation failure (V1b Task 7, C13). Duplicated (not imported)

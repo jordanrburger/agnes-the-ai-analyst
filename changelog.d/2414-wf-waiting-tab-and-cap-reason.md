@@ -6,5 +6,6 @@
 - **Workflows: an agent step that hits the conversation limit waits and says why.** When the owner's
   limit of agent sessions at once was reached just as the step handed the agent its prompt, the step
   failed with an internal message ("user message … persisted but not delivered"). It now waits for a
-  free session like any other step at the limit. A prompt that did not reach the agent for another
-  reason says so in plain words.
+  free session like any other step at the limit. When Agnes cannot confirm that the agent received the
+  prompt for another reason, it says so and asks you to check the agent's conversation before starting
+  it again, so paid work is not repeated.
