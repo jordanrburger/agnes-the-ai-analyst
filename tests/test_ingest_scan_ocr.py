@@ -358,13 +358,15 @@ def test_the_daily_spend_cap_pauses_the_run_before_any_call(tmp_path, monkeypatc
 
     monkeypatch.setattr(scan_ocr, "_ocr_spent_today", _spent_today)
 
-    def _no_condition(**_kwargs):
-        raise AssertionError("a spend cap must not record a provider limit that pauses fact extraction")
-
-    monkeypatch.setattr("connectors.sharepoint.facts_extraction.record_provider_limit_condition", _no_condition)
+    recorded = []
+    monkeypatch.setattr(
+        "connectors.sharepoint.facts_extraction.record_provider_limit_condition",
+        lambda **kwargs: recorded.append(kwargs),
+    )
 
     markdown = ScanTranscriber(settings, client=client).transcribe(_scan_pdf(tmp_path, pages=1))
 
+    assert recorded == []
     if reason is None:
         assert markdown == "page text"
         assert scan_ocr.run_disabled() is None
