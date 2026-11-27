@@ -72,7 +72,7 @@ export function SplitHandle({
       aria-valuemax={MAX_SHARE}
       aria-valuenow={share}
       tabIndex={0}
-      className="tw:z-10 tw:h-1.5 tw:shrink-0 tw:cursor-ns-resize tw:touch-none tw:bg-transparent tw:hover:bg-muted tw:focus-visible:bg-hover"
+      className="tw:z-10 tw:h-1.5 tw:shrink-0 tw:cursor-ns-resize tw:touch-none tw:bg-transparent tw:hover:bg-muted tw:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-inset tw:focus-visible:ring-ring"
       onPointerDown={(event) => {
         if (event.button !== 0) return
         event.preventDefault()
