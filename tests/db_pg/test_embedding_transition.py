@@ -29,6 +29,7 @@ def world(pg_engine_at_head, monkeypatch):
     monkeypatch.setattr(emb, "TRANSITION_READY", True)
     monkeypatch.setattr(emb, "_source_repos", lambda: [_repos()[0]])
     monkeypatch.setattr(emb, "target_model_key", lambda: "bge-m3")
+    monkeypatch.setattr("src.ingest.embedding_backfill.target_model_key", lambda: "bge-m3")
     emb.reset_serving_cache()
     yield pg_engine_at_head
     emb.reset_serving_cache()
