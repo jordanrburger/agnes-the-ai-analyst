@@ -238,24 +238,23 @@ class KnowledgeRepositoryIndexPgRepository:
             params["type"] = note_type
         model = vector_model_key()
         chunks = "knowledge_repository_chunks c"
-        embedding_column = "c.embedding"
+        embedding = "c.embedding"
         vector_join = ""
+        if model is not None:
+            embedding = "COALESCE(v.embedding, CASE WHEN cardinality(c.embedding) = :vdim THEN c.embedding END)"
+            vector_join = " LEFT JOIN knowledge_repository_chunk_vectors v ON v.chunk_id = c.id AND v.model = :vmodel"
+            params.update({"vmodel": model, "vdim": BUILTIN_MODELS[model][1]})
         if switch_value("knowledge_repository_search_index"):
             chunks, index_params = search_mirror.chunk_source(builtin_model_key())
             params.update(index_params)
             filters += f" AND {search_mirror.LABEL_MATCHES}"
-        if model is not None:
-            embedding_column = (
-                "COALESCE(v.embedding, CASE WHEN cardinality(c.embedding) = :vdim THEN c.embedding END) AS embedding"
-            )
-            vector_join = " LEFT JOIN knowledge_repository_chunk_vectors v ON v.chunk_id = c.id AND v.model = :vmodel"
-            params.update({"vmodel": model, "vdim": BUILTIN_MODELS[model][1]})
+            embedding = f"COALESCE(c.indexed_embedding, {embedding})"
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
                         "SELECT c.id, c.path, c.path AS file_id, c.ordinal, c.section_path, c.text, "
-                        f"{embedding_column}, "
+                        f"{embedding} AS embedding, "
                         "f.title, f.type, "
                         "f.kind, f.visibility, f.commit_sha, f.blob_sha "
                         f"FROM {chunks}{vector_join} JOIN knowledge_repository_files f "

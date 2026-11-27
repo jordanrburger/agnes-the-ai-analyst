@@ -693,15 +693,22 @@ def test_search_from_the_one_index_finds_the_same_chunks_and_vectors_for_each_re
 
     assert found() == before and answered() == answered_before
     _mirror(
+        "INSERT INTO knowledge_repository_chunk_vectors (chunk_id, model, embedding) "
+        f"SELECT id, :m, array_fill(0.75::real, ARRAY[{served[2]}]) FROM knowledge_repository_chunks "
+        "ON CONFLICT (chunk_id, model) DO UPDATE SET embedding = EXCLUDED.embedding",
+        m=served[0],
+    )
+    _mirror(
         f"UPDATE search_vectors SET embedding = array_fill(0.25::real, ARRAY[{served[2]}]) WHERE model = 'fp-served'"
     )
     assert found()[0][0][-1] == [0.25] * served[2]
     _mirror("DELETE FROM search_vectors")
-    assert found() == before and answered() == answered_before
+    fallback = found()
+    assert fallback[0][0][-1] == [0.75] * served[2] and answered() == answered_before
     _mirror("DELETE FROM search_documents WHERE kind = 'note_chunk'")
     assert not any(found())
     _read_notes_from_the_index(vault, on=False)
-    assert found() == before
+    assert found() == fallback
 
 
 def test_search_from_the_one_index_never_crosses_people_or_trusts_a_stale_copy(vault):
