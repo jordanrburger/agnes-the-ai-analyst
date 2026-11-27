@@ -140,8 +140,16 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 "StoredReader.batch",
             ),
             *_pairs("src/sharepoint_access/typed_search.py", "candidate_ids"),
-            *_pairs("src/repositories/file_corpora_pg.py", "FileCorporaPgRepository.retire_if_empty"),
-            *_pairs("src/repositories/file_corpora.py", "FileCorporaRepository.retire_if_empty"),
+            *_pairs(
+                "src/repositories/file_corpora_pg.py",
+                "FileCorporaPgRepository.keep_folder_if_not_single",
+                "FileCorporaPgRepository.retire_if_empty",
+            ),
+            *_pairs(
+                "src/repositories/file_corpora.py",
+                "FileCorporaRepository.keep_folder_if_not_single",
+                "FileCorporaRepository.retire_if_empty",
+            ),
             *_pairs(
                 "src/repositories/corpus_files_pg.py",
                 *_CORPUS_FILES_UNSCOPED.format("CorpusFilesPgRepository"),

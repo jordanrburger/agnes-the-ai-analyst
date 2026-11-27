@@ -44157,6 +44157,11 @@
             "title": "Is Admin",
             "type": "boolean"
           },
+          "is_folder": {
+            "default": false,
+            "title": "Is Folder",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -51524,6 +51529,18 @@
               }
             ],
             "title": "Description"
+          },
+          "is_folder": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Keep this collection as a folder regardless of its file count.",
+            "title": "Is Folder"
           },
           "name": {
             "maxLength": 255,
@@ -109245,6 +109262,17 @@
             "minLength": 1,
             "title": "Target Collection Id",
             "type": "string"
+          },
+          "target_is_folder": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Is Folder"
           }
         },
         "required": [
@@ -260548,6 +260576,16 @@
             "schema": {
               "title": "Collection Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_is_folder",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Target Is Folder",
+              "type": "boolean"
             }
           },
           {

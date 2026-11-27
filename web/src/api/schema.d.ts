@@ -34928,6 +34928,7 @@ export interface components {
             folder_root: string;
             id: string;
             is_admin: boolean;
+            is_folder: boolean;
             name: string;
             opens_as_file: boolean;
             owner_name?: string | null;
@@ -36076,6 +36077,7 @@ export interface components {
         };
         CreateCollectionRequest: {
             description?: string | null;
+            is_folder?: boolean | null;
             name: string;
             slug?: string | null;
         };
@@ -44569,6 +44571,7 @@ export interface components {
         };
         MoveFileBody: {
             target_collection_id: string;
+            target_is_folder?: boolean | null;
         };
         MoveRequest: {
             parent_id: string;
@@ -100309,7 +100312,9 @@ export interface operations {
     };
     upload_files_api_collections__collection_id__files_post: {
         parameters: {
-            query?: never;
+            query?: {
+                target_is_folder?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };

@@ -305,6 +305,55 @@ describe('/library/{slug}', () => {
     )
   })
 
+  it('adds a separate root copy then replaces it in a filtered legacy folder', async () => {
+    const user = userEvent.setup()
+    const paths = new Set(['//budget.csv'])
+    const uploaded: string[] = []
+    mount(
+      {
+        'GET /api/library/collections/q3-reports': () => {
+          const files = Array.from(paths, (path) => ({
+            ...FILE,
+            id: path,
+            filename: 'budget.csv',
+            path,
+          }))
+          return json(
+            pageBody({
+              files,
+              files_total_all: files.length,
+              single_file: files[0],
+              opens_as_file: files.length === 1,
+            }),
+          )
+        },
+        'GET /api/collections/search': () => json({ results: [], hint: '' }),
+        'POST /api/collections/col_1/files': async (req) => {
+          const body = await req.text()
+          const path = body.match(/name="paths"\r?\n\r?\n([^\r\n]+)/)?.[1] ?? ''
+          uploaded.push(path)
+          paths.add(path)
+          return json({ uploaded: [] }, 201)
+        },
+      },
+      `${PAGE}?folder=%2F&q=budget&status=rejected`,
+    )
+    const box = await screen.findByRole('searchbox', { name: 'Search files' })
+    const drop = () =>
+      fireEvent.drop(box, {
+        dataTransfer: { types: ['Files'], files: [new File(['data'], 'budget.csv')] },
+      })
+    drop()
+    const copy = await screen.findByRole('dialog', { name: 'Add another “budget.csv”?' })
+    await user.click(within(copy).getByRole('button', { name: 'Add anyway' }))
+    await waitFor(() => expect(uploaded).toEqual(['budget.csv']))
+    drop()
+    const replace = await screen.findByRole('dialog', { name: 'Replace “budget.csv”?' })
+    await user.click(within(replace).getByRole('button', { name: 'Replace' }))
+    await waitFor(() => expect(uploaded).toEqual(['budget.csv', 'budget.csv']))
+    expect(Array.from(paths)).toEqual(['//budget.csv', 'budget.csv'])
+  })
+
   it('refuses a drop that holds two files with the same name', async () => {
     mount({}, PAGE)
     const search = await screen.findByRole('searchbox', { name: 'Search files' })

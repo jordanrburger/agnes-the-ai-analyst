@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Set, Tuple
 
 from app.resource_types import ResourceType
+from src.collection_kinds import collection_is_file
 
 
 @dataclass
@@ -151,10 +152,6 @@ def is_owned_or_shared_with_me(ctx: ArtefactAccessContext, col: dict) -> bool:
     return col.get("created_by") == ctx.uid or col["id"] in ctx.granted_to_me
 
 
-def _artefact_type_label(file_count: int) -> str:
-    return "File" if file_count == 1 else "Collection"
-
-
 def list_candidate_collections(user_id: str) -> Tuple[List[dict], int]:
     """Candidates for the "Add artifacts to Stack" picker.
 
@@ -210,7 +207,7 @@ def _candidate_shape(col: dict, ctx: ArtefactAccessContext, file_count: int) -> 
     return {
         "id": col["id"],
         "title": col.get("name") or col.get("slug"),
-        "type_label": _artefact_type_label(file_count),
+        "type_label": "File" if collection_is_file(col, file_count) else "Collection",
         "description": col.get("description") or "",
         "owner_label": owner_label_for(ctx, col),
         "mine": owned,
