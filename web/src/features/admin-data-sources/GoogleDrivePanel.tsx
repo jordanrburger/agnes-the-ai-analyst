@@ -82,7 +82,7 @@ function SetupSummary({
       'Done'
     )
   ) : watch.expired ? (
-    'Taking longer than expected. The result shows in the connection’s details.'
+    'Couldn’t check this sync. Open the connection details to check again.'
   ) : (
     <StatusMark tone="running" />
   )

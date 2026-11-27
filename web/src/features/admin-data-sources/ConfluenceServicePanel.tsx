@@ -95,7 +95,7 @@ function SetupResult({ client, setup }: { client: AdminDataSourcesClient; setup:
                   value: watch.running ? (
                     <StatusMark tone="running" />
                   ) : watch.expired ? (
-                    'Still running. Open the connection to check its progress.'
+                    'Couldn’t check this sync. Open the connection details to check again.'
                   ) : watch.sync.last_error ? (
                     'Did not finish cleanly'
                   ) : watch.sync.last_result ? (

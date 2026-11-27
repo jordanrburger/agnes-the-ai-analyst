@@ -12,6 +12,7 @@ import { SharePointPanel } from '../../features/admin-data-sources/SharePointPan
 import { adminDataSourcesApi } from '../../features/admin-data-sources/api'
 import { DATA_SOURCE_COLUMNS, dataSourceCard } from '../../features/admin-data-sources/columns'
 import { kindLabel, searchText, sourceStatus } from '../../features/admin-data-sources/model'
+import { providerLogo, providerSeed } from '../../features/admin-data-sources/providers'
 import { SourceDetail } from '../../features/admin-data-sources/SourceDetail'
 import { WorkspaceHelp } from '../../features/admin-data-sources/WorkspaceHelp'
 import { useSourceActions } from '../../features/admin-data-sources/SourceActions'
@@ -185,12 +186,23 @@ function AdminDataSourcesRoute() {
               .join(' · ')
           : undefined,
         lead: selected ? (
-          <LogoOrMonogram name={selected.name} seed={selected.source_type} size={32} />
+          <LogoOrMonogram
+            name={selected.name}
+            src={providerLogo(selected.source_type)}
+            seed={providerSeed(selected.source_type)}
+            size={32}
+          />
         ) : undefined,
         focusKey: selected?.id,
         bar: selected ? { menu: actions.menu } : undefined,
         content: selected ? (
-          <SourceDetail source={selected} actions={actions} client={client} api={api} />
+          <SourceDetail
+            key={selected.id}
+            source={selected}
+            actions={actions}
+            client={client}
+            api={api}
+          />
         ) : null,
       }}
     >

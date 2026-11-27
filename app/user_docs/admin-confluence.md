@@ -43,6 +43,12 @@ connection’s details. To change the schedule or replace the token, choose
 **Edit**. Use another connection and a separate Collection for a different
 space or account.
 
+In the connection details, **Destination Collection** shows how many documents
+in the Collection have been indexed. The total counts documents already in the
+Collection. People who can manage sharing can select **Manage sharing** to see
+who has access. While you watch a sync, the status follows that specific run
+through completion, including first runs that take more than three minutes.
+
 If the space or its inventory cannot be read completely, existing documents
 are kept. If a large number of previously synced pages disappear, check the
 space and the service account’s access. When the pages really were removed,

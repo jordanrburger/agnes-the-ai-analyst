@@ -1,16 +1,22 @@
-import { Button } from '@keboola/design'
+import { Button, ButtonInline } from '@keboola/design'
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
+import type { ApiClient } from '../../api/client'
 import {
   AppLink,
   ConfirmAction,
   FactList,
   Note,
   SidePanelSection,
+  StateView,
   StatusMark,
   Timestamp,
   type Fact,
 } from '../../patterns'
+import { formatNumber } from '../../patterns/numberFormat'
 import { toast } from '../../patterns/toast'
+import { collectionApi } from '../library-collection/api'
+import { ShareDialog } from '../share-dialog/ShareDialog'
 import type { AdminDataSourcesClient } from './api'
 import {
   SYNC_FAILED_TEXT,
@@ -28,14 +34,90 @@ import {
 import type { DataSource, SourceConnection } from './types'
 import { useSyncWatch } from './useSyncWatch'
 
+function CollectionReach({
+  api,
+  slug,
+  syncing,
+}: {
+  api: ApiClient
+  slug: string
+  syncing: boolean
+}) {
+  const [sharing, setSharing] = useState(false)
+  const page = useQuery({
+    queryKey: ['admin-data-sources', 'collection-reach', slug],
+    queryFn: () => collectionApi(api).page(slug, {}),
+    refetchInterval: (query) => {
+      if (query.state.error) return false
+      const pending = query.state.data?.status_counts.some(
+        ({ status, count }) => count > 0 && (status === 'pending' || status === 'processing'),
+      )
+      return syncing || pending ? 15000 : false
+    },
+  })
+  const data = page.data
+  return (
+    <SidePanelSection
+      title="Destination Collection"
+      description="People with access to this Collection can search its indexed documents."
+      end={
+        data?.can_share ? (
+          <ButtonInline onClick={() => setSharing(true)}>Manage sharing</ButtonInline>
+        ) : undefined
+      }
+    >
+      {page.isError ? (
+        <StateView
+          state="failed"
+          message="Could not load the Collection."
+          action={<ButtonInline onClick={() => void page.refetch()}>Try again</ButtonInline>}
+        />
+      ) : data ? (
+        <FactList
+          label="Destination Collection"
+          layout="properties"
+          facts={[
+            {
+              label: 'Name',
+              value: <AppLink href={`/library/${encodeURIComponent(slug)}`}>{data.name}</AppLink>,
+            },
+            {
+              label: 'Indexed documents',
+              value: data.files_total_all
+                ? `${formatNumber(data.files_indexed_total)} of ${formatNumber(data.files_total_all)} in this Collection`
+                : 'No documents in this Collection yet',
+            },
+          ]}
+        />
+      ) : (
+        <StateView state="loading" message="Loading the Collection…" />
+      )}
+      {data?.can_share && sharing && (
+        <ShareDialog
+          api={api}
+          request={{ resourceType: 'collection', resourceId: data.id, title: data.name }}
+          onClose={() => setSharing(false)}
+          onDeclinesSeen={() => undefined}
+          onSaved={() => {
+            setSharing(false)
+            void page.refetch()
+          }}
+        />
+      )}
+    </SidePanelSection>
+  )
+}
+
 export function CollectionSyncDetail({
   source,
   client,
   connection,
+  api,
 }: {
   source: DataSource
   client: AdminDataSourcesClient
   connection: SourceConnection | undefined
+  api: ApiClient
 }) {
   const drive = source.drive_sync
   const confluence = source.confluence_sync
@@ -65,8 +147,14 @@ export function CollectionSyncDetail({
     }
   }
 
-  const syncing = busy || watch.running
-  const canSync = Boolean(drive) || connection?.has_secret === true
+  const syncing = busy || watch.pending
+  const latest = watch.finished ? watch.sync : cell
+  const canSync = connection?.has_secret === true
+  const missingCredential = connection
+    ? drive
+      ? 'Edit the connection to add its Google service account key.'
+      : 'Edit the connection to add its scoped API token.'
+    : 'Connection credentials have not been checked yet.'
   const title = drive ? 'Google Drive folder' : 'Confluence space'
   const editHref = drive ? driveEditHref(source.id) : confluenceEditHref(source.id)
   const scope = drive ? 'folder' : 'space'
@@ -91,59 +179,69 @@ export function CollectionSyncDetail({
       ),
     },
     ...(drive
-      ? [{ label: 'Sub-folders', value: drive.recursive ? 'Included' : 'Not included' }]
+      ? [
+          { label: 'Sub-folders', value: drive.recursive ? 'Included' : 'Not included' },
+          {
+            label: 'Reads as',
+            value:
+              'The Google service account in this connection. Share the folder with its email in Google Drive.',
+          },
+        ]
       : [
           { label: 'Site', value: confluence?.site_url },
-          { label: 'Service account', value: confluence?.service_account_email },
+          {
+            label: 'Reads as',
+            value: confluence?.service_account_email || 'The Atlassian service account',
+          },
         ]),
-    {
-      label: 'Collection',
-      value: cell.collection_slug ? (
-        <AppLink href={`/library/${encodeURIComponent(cell.collection_slug)}`}>
-          {cell.collection_name}
-        </AppLink>
-      ) : !drive && confluenceScopeLocked(connection) ? (
-        'Missing. Create a new connection with a separate Collection.'
-      ) : (
-        'Missing. Edit the connection to pick another.'
-      ),
-      tone: cell.collection_slug ? undefined : 'danger',
-    },
+    ...(!cell.collection_slug
+      ? [
+          {
+            label: 'Collection',
+            value:
+              !drive && confluenceScopeLocked(connection)
+                ? 'Missing. Create a new connection with a separate Collection.'
+                : 'Missing. Edit the connection to pick another.',
+            tone: 'danger' as const,
+          },
+        ]
+      : []),
     { label: 'Sync schedule', value: scheduleLabel(cell.schedule), title: cell.schedule },
     {
       label: 'Last sync',
       value: watch.running ? (
         <StatusMark tone="running" />
       ) : watch.expired ? (
-        'Still running. This is taking longer than expected.'
+        'Couldn’t check this sync'
       ) : (
-        <Timestamp value={cell.last_run_at ?? null} empty="Never" />
+        <Timestamp value={latest.last_run_at ?? null} empty="No completed sync recorded" />
       ),
     },
   ]
-  if (cell.last_result && !watch.running)
-    facts.push({ label: 'Result', value: resultText(cell.last_result) })
+  if (latest.last_result && !watch.pending && !watch.expired)
+    facts.push({ label: 'Result', value: resultText(latest.last_result) })
 
-  const failed = cell.last_error && !watch.running
+  const failed = !watch.pending && !watch.expired && latest.last_error
+  const deletionRefused = cell.deletion_refused && cell.last_error === latest.last_error
   return (
     <>
       {failed && (
         <Note
-          tone={cell.deletion_refused ? 'warn' : 'danger'}
-          heading={cell.deletion_refused ? 'The last sync was stopped' : 'The last sync failed'}
+          tone={deletionRefused ? 'warn' : 'danger'}
+          heading={deletionRefused ? 'The last sync was stopped' : 'The last sync failed'}
           actions={
             canSync
               ? [
                   { label: 'Sync again', onClick: () => void start(false) },
-                  ...(cell.deletion_refused
+                  ...(deletionRefused
                     ? [{ label: 'Remove them and sync', onClick: () => setConfirming(true) }]
                     : []),
                 ]
               : undefined
           }
-          details={{ summary: 'Details', body: cell.last_error }}
+          details={{ summary: 'Details', body: failed }}
         >
-          {cell.deletion_refused
+          {deletionRefused
             ? `More than half of the synced documents are missing from this ${scope}. Check that the service account still has access. If the documents were removed at the source, confirm their removal here.`
             : drive
               ? SYNC_FAILED_TEXT
@@ -157,21 +255,20 @@ export function CollectionSyncDetail({
             type="button"
             variant="secondary"
             size="small"
-            disabled={syncing || !canSync}
-            title={!canSync ? 'Edit the connection to add its scoped API token.' : undefined}
+            disabled={syncing}
+            disabledReason={canSync ? undefined : missingCredential}
             onClick={() => void start(false)}
           >
-            {syncing ? 'Syncing…' : 'Sync now'}
+            {watch.expired && watch.pending ? 'Checking sync…' : syncing ? 'Syncing…' : 'Sync now'}
           </Button>
         }
       >
-        {!canSync && (
-          <Note tone="neutral">
-            Edit the connection to add its scoped API token before syncing.
-          </Note>
-        )}
+        {!canSync && <Note tone="neutral">{missingCredential}</Note>}
         <FactList facts={facts} layout="properties" label={title} />
       </SidePanelSection>
+      {cell.collection_slug && (
+        <CollectionReach api={api} slug={cell.collection_slug} syncing={watch.running || busy} />
+      )}
       <ConfirmAction
         open={confirming}
         title="Remove the documents that are gone?"

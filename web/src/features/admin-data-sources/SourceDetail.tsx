@@ -426,7 +426,7 @@ export function SourceDetail({
         <SharePointLegacy connectionId={source.id} client={client} />
       )}
       {collectionSync && (
-        <CollectionSyncDetail source={source} client={client} connection={connection} />
+        <CollectionSyncDetail source={source} client={client} connection={connection} api={api} />
       )}
       {!collectionSync && (
         <SidePanelSection title="Pipeline">

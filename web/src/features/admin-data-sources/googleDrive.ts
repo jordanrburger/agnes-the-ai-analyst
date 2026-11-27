@@ -14,8 +14,6 @@ export const DEPENDENCY_MISSING_TEXT =
   'This server does not include the Google API client packages Google Drive needs. Ask whoever runs it to install agnes[server] or to use an image that includes it, then try again.'
 export const SYNC_FAILED_TEXT =
   'The sync could not finish. Check that the folder is still shared with the service account and that its key is still valid, then sync again.'
-export const SYNC_WATCH_MS = 5000
-export const SYNC_WATCH_LIMIT_MS = 180000
 
 const MIN_FOLDER_ID_LENGTH = 10
 const FOLDER_ID = /^[A-Za-z0-9_-]+$/
@@ -178,7 +176,7 @@ export function driveStatus(cell: CollectionSyncCell | null | undefined): {
   if (!cell) return null
   if (cell.deletion_refused) return { tone: 'needs-you', reason: 'Sync stopped' }
   if (cell.last_error) return { tone: 'failed', reason: 'Last sync failed' }
-  if (!cell.last_run_at) return { tone: 'scheduled', reason: 'Not synced yet' }
+  if (!cell.last_run_at) return { tone: 'scheduled', reason: 'Awaiting first sync result' }
   return { tone: 'ready', reason: `Synced ${relativeAgo(cell.last_run_at)}` }
 }
 
