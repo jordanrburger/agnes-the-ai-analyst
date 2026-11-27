@@ -199,6 +199,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     api,
     id,
     show !== undefined && !query.isError && show.deputy_view !== true && show.instance !== true,
+    runsPage.data?.rows,
   )
   const tabParam = params.get('tab')
   const shownRun = params.get('run')
