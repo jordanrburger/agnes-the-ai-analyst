@@ -1,4 +1,5 @@
 import { SearchInput } from '@keboola/design'
+import { AppLink } from './AppLink'
 import { DropdownMenu } from './DropdownMenu'
 import { IconButton } from './IconButton'
 import { EllipsisIcon } from '@keboola/design/icons'
@@ -24,6 +25,7 @@ export interface OverflowMenuItem {
   disabled?: boolean
   disabledReason?: string
   external?: boolean
+  title?: string
   separator?: boolean
   keepFocus?: boolean
   items?: OverflowMenuItem[]
@@ -181,13 +183,9 @@ function Item({
   if (item.href && !item.disabled) {
     return (
       <DropdownMenu.Item asChild className={className}>
-        {item.external ? (
-          <a href={item.href} target="_blank" rel="noopener noreferrer">
-            {item.label}
-          </a>
-        ) : (
-          <a href={item.href}>{item.label}</a>
-        )}
+        <AppLink href={item.href} external={item.external} title={item.title}>
+          {item.label}
+        </AppLink>
       </DropdownMenu.Item>
     )
   }
@@ -198,6 +196,7 @@ function Item({
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
       icon={item.icon}
+      title={item.title}
       onSelect={() => {
         if (item.keepFocus) onKeepFocus()
         item.onSelect?.()

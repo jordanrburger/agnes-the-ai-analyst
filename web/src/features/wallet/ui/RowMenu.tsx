@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { DropdownMenu } from '../../../patterns/DropdownMenu'
+import { OverflowMenu } from '../../../patterns/OverflowMenu'
 import { Ellipsis } from '@keboola/design/icons'
 
 export interface RowMenuItem {
@@ -16,26 +16,21 @@ export interface RowMenuProps {
 }
 
 export function RowMenu({ label, items }: RowMenuProps) {
-  if (items.length === 0) return null
   return (
-    <DropdownMenu modal={false}>
-      <DropdownMenu.Trigger asChild>
+    <OverflowMenu
+      label={label}
+      items={items.map((item) => ({
+        label: item.label,
+        onSelect: item.onSelect,
+        danger: item.danger,
+        disabled: item.pending,
+        disabledReason: item.pending ? 'Saving…' : undefined,
+      }))}
+      trigger={
         <Button type="button" variant="invisible" size="icon-xs" aria-label={label} title={label}>
           <Ellipsis aria-hidden size={16} />
         </Button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end">
-        {items.map((item) => (
-          <DropdownMenu.Item
-            key={item.key}
-            disabled={item.pending}
-            style={item.danger ? { color: 'var(--ds-accent-danger-ink)' } : undefined}
-            onSelect={item.onSelect}
-          >
-            {item.label}
-          </DropdownMenu.Item>
-        ))}
-      </DropdownMenu.Content>
-    </DropdownMenu>
+      }
+    />
   )
 }
