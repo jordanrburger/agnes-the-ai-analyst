@@ -89,7 +89,7 @@ from src.mcp_tooling import (
     ensure_query_output_size,
     progressive_tool,
     protect_knowledge_content,
-    require_passage_preview,
+    require_chunk_preview,
     require_path_segment,
     resolve_share_group_ids,
     surface_tool_failure_reasons,
@@ -489,7 +489,7 @@ def collections_search(query: str, k: int = 10, collection_id: str = "", path_pr
     permissions.
 
     Document hits from the server carry a ``read`` action. Pass its ``arguments`` to
-    ``collection_file_read`` for the passage and its neighbors. Omit ``chunk_id``
+    ``collection_file_read`` for the chunk and its neighbors. Omit ``chunk_id``
     to read from the beginning of the file. A shortened hit (``truncated_fields``)
     contains only a prefix of the marked fields. Follow the action before
     drawing conclusions about the missing text. Follow ``next_offset`` to continue the selected read.
@@ -585,7 +585,7 @@ def knowledge_search(query: str, k: int = 10) -> dict:
     fallback trigger — the server answered, its error is the truth.
 
     Document hits from the server carry a ``read`` action. Pass its ``arguments`` to
-    ``collection_file_read`` for the passage and its neighbors. Omit ``chunk_id``
+    ``collection_file_read`` for the chunk and its neighbors. Omit ``chunk_id``
     to read from the beginning of the file. A shortened hit (``truncated_fields``)
     contains only a prefix of the marked fields. Follow the action before
     drawing conclusions about the missing text. Follow ``next_offset`` to continue the selected read.
@@ -630,15 +630,15 @@ def knowledge_search(query: str, k: int = 10) -> dict:
 
 @tool(read_only=True)
 def collection_file_read(collection_id: str, file_id: str, offset: int = 0, chunk_id: str | None = None) -> dict:
-    """Read the text supporting a document hit. Copy its read.arguments, including chunk_id, to see the passage and its neighbors. Omit chunk_id for a whole-file read.
+    """Read the text supporting a document hit. Copy its read.arguments, including chunk_id, to see the chunk and its neighbors. Omit chunk_id for a whole-file read.
 
     Use this when you know WHICH file you want — "what is in this
     document?", "summarize this upload". `collections_search` is for
     when you do not: it needs words that appear in the body, and it
     cannot enumerate a collection (see its own note).
 
-    Use the arguments in a document hit's ``read`` action to open its passage context.
-    Omit ``chunk_id`` for the whole file. Keep it when paging through the passage context.
+    Use the arguments in a document hit's ``read`` action to open its chunk context.
+    Omit ``chunk_id`` for the whole file. Keep it when paging through the chunk context.
 
     Returns ``kind`` plus, for readable files, ``text``, ``truncated``,
     ``offset``, ``next_offset`` and ``total_chars``. One call returns
@@ -668,14 +668,14 @@ def collection_file_read(collection_id: str, file_id: str, offset: int = 0, chun
         file_id: File id from ``collection_get`` (``cf_...``).
         offset: Character offset to read from — ``0`` (the default) for
             the start, the previous response's ``next_offset`` to continue.
-        chunk_id: Optional search hit id for reading the matching passage and its neighbors.
+        chunk_id: Optional search hit id for reading the matching chunk and its neighbors.
     """
     params: dict[str, str | int] = {"offset": offset}
     if chunk_id is not None:
         params["chunk_id"] = chunk_id
     try:
         page = api_get_json(f"/api/collections/{collection_id}/files/{file_id}/preview", **params)
-        return protect_knowledge_content(require_passage_preview(page, chunk_id))
+        return protect_knowledge_content(require_chunk_preview(page, chunk_id))
     except V2ClientError as exc:
         raise ValueError(_mcp_error("collection_file_read", exc)) from exc
 

@@ -472,10 +472,10 @@ def protect_knowledge_content(payload: dict, *, search: bool = False) -> dict:
         ]
     elif isinstance(payload.get("text"), str) and payload["text"]:
         protected["text"] = fence_untrusted(payload["text"])
-    if payload.get("source") == "passage":
-        protected["passages"] = [
+    if payload.get("source") == "chunk":
+        protected["chunks"] = [
             {**part, "section_path": fence_untrusted(part["section_path"])} if part.get("section_path") else part
-            for part in payload.get("passages", [])
+            for part in payload.get("chunks", [])
         ]
     return protected
 
@@ -486,13 +486,13 @@ def fence_knowledge_text(text: str) -> str:
     return f"{KNOWLEDGE_CONTENT_NOTICE}\n{fence_untrusted(text)}"
 
 
-def require_passage_preview(page: dict, chunk_id: str | None) -> dict:
+def require_chunk_preview(page: dict, chunk_id: str | None) -> dict:
     if chunk_id is None:
         return page
     if page.get("kind") == "none" and page.get("text") is None:
         return {"kind": "none", "text": None, "reason": page.get("reason")}
-    if page.get("source") != "passage" or page.get("chunk_id") != chunk_id:
-        raise ValueError("The server did not return the requested passage.")
+    if page.get("source") != "chunk" or page.get("chunk_id") != chunk_id:
+        raise ValueError("The server did not return the requested chunk.")
     return page
 
 

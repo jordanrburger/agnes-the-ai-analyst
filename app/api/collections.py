@@ -3216,8 +3216,8 @@ def preview_file(
     * ``none`` — nothing to show yet; ``reason`` says why, in the words the
       modal shows the caller.
 
-    Pass ``chunk_id`` from a search result to read the matching passage with its
-    previous and next passages in this file. The ``passages`` field identifies
+    Pass ``chunk_id`` from a search result to read the matching chunk with its
+    previous and next chunks in this file. The ``chunks`` field identifies
     them in order. In this mode pagination describes only that window.
 
     The text is paged. ``offset`` (characters, default ``0``) and ``limit``
@@ -3272,17 +3272,17 @@ def preview_file(
 
     if chunk_id is not None:
         scope = read_scope_for_request(user).widened_by_file_grant(collection_id)
-        passages = corpus_chunks_repo().passage_window(scope, collection_id, file_id, row["sha256"], chunk_id)
-        if not passages:
-            raise HTTPException(status_code=404, detail="passage_not_found")
-        text = _join_chunks([part["text"] or "" for part in passages])
+        chunks = corpus_chunks_repo().chunk_window(scope, collection_id, file_id, row["sha256"], chunk_id)
+        if not chunks:
+            raise HTTPException(status_code=404, detail="chunk_not_found")
+        text = _join_chunks([part["text"] or "" for part in chunks])
         return {
             **base,
             **_text_page(text, offset, limit),
             "kind": "text",
-            "source": "passage",
+            "source": "chunk",
             "chunk_id": chunk_id,
-            "passages": [{key: part[key] for key in ("chunk_id", "ordinal", "section_path")} for part in passages],
+            "chunks": [{key: part[key] for key in ("chunk_id", "ordinal", "section_path")} for part in chunks],
         }
 
     if ext in _PREVIEW_INLINE_MEDIA:

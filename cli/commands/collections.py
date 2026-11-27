@@ -490,7 +490,7 @@ PREVIEW_PAGE_CHARS = 20_000
 def cat_file(
     collection_id: str = typer.Argument(..., help="Collection id (col_...)"),
     file_id: str = typer.Argument(..., help="File id (cf_...) from `collections show`"),
-    chunk_id: str | None = typer.Option(None, "--chunk-id", help="Read a search passage and its neighbors"),
+    chunk_id: str | None = typer.Option(None, "--chunk-id", help="Read a search chunk and its neighbors"),
     offset: int = typer.Option(0, "--offset", min=0, help="Character offset to start reading from"),
     limit: int | None = typer.Option(
         None, "--limit", min=1, help="Print at most N characters (default: the whole file)"
@@ -500,10 +500,10 @@ def cat_file(
         False, "--raw", help="Print the text byte-exact, with no untrusted-content notice or fence (for `> file`)"
     ),
 ):
-    """Read a collection file or the passages around a search result.
+    """Read a collection file or the chunks around a search result.
 
     Use --chunk-id with the chunk_id from collections search --json to read just
-    the matching passage and its neighbors. Offsets then refer to that window.
+    the matching chunk and its neighbors. Offsets then refer to that window.
 
     The companion to `collections search`: search finds a file when you know
     a word inside it, this reads one you can already name. The server hands
@@ -518,7 +518,7 @@ def cat_file(
     between them). ``--raw`` prints the text byte-exact instead, and
     ``--json`` adds ``untrusted`` and ``notice`` to the page.
     """
-    from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json, require_passage_preview
+    from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json, require_chunk_preview
 
     path = f"/api/collections/{collection_id}/files/{file_id}/preview"
 
@@ -529,7 +529,7 @@ def cat_file(
         if want is not None:
             params["limit"] = min(want, PREVIEW_PAGE_CHARS)
         try:
-            return require_passage_preview(api_get_json(path, **params), chunk_id)
+            return require_chunk_preview(api_get_json(path, **params), chunk_id)
         except (ValueError, V2ClientError) as exc:
             typer.echo(str(exc), err=True)
             raise typer.Exit(1)

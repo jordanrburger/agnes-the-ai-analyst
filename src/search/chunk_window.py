@@ -1,4 +1,4 @@
-PASSAGE_WINDOW_SQL = """
+CHUNK_WINDOW_SQL = """
 WITH file_chunks AS NOT MATERIALIZED (
     SELECT c.id, c.ordinal, c.section_path, c.text FROM {chunks}
     WHERE c.corpus_id = {bind}corpus_id AND c.file_id = {bind}file_id

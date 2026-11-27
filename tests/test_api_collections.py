@@ -3217,7 +3217,7 @@ class TestTieredAudienceDocumentText:
         assert r.status_code in (200, 201, 422), r.text
         return r.json()[0]["file_id"]
 
-    def test_scoped_passage_reads_neighbors_and_respects_text_visibility(self, seeded_app):
+    def test_scoped_chunk_reads_neighbors_and_respects_text_visibility(self, seeded_app):
         from src.repositories import corpus_chunks_repo, corpus_files_repo
 
         cid, _ = self._tiered_collection(seeded_app, "Design notes")
@@ -3236,15 +3236,15 @@ class TestTieredAudienceDocumentText:
         r = seeded_app["client"].get(url, params={"chunk_id": hit}, headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 200, r.text
         body = r.json()
-        assert body["chunk_id"] == hit and body["source"] == "passage"
-        assert [p["section_path"] for p in body["passages"]] == ["Section 0", "Section 1", "Section 2"]
+        assert body["chunk_id"] == hit and body["source"] == "chunk"
+        assert [p["section_path"] for p in body["chunks"]] == ["Section 0", "Section 1", "Section 2"]
         assert body["text"] == "Other topic\n\nWorkspace exchange\n\nApplies only when configured"
         denied = seeded_app["client"].get(url, params={"chunk_id": hit}, headers=_auth(seeded_app["km_admin_token"]))
         assert denied.status_code == 200 and denied.json()["text"] is None
-        assert "passages" not in denied.json()
+        assert "chunks" not in denied.json()
         repo.delete_for_file(fid)
         stale = seeded_app["client"].get(url, params={"chunk_id": hit}, headers=_auth(seeded_app["analyst_token"]))
-        assert stale.status_code == 404
+        assert stale.status_code == 404 and stale.json()["detail"] == "chunk_not_found"
 
     def test_top_class_caller_gets_raw_and_preview(self, seeded_app):
         cid, _top_group = self._tiered_collection(seeded_app, "Tiered Top")

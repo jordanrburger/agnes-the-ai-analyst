@@ -471,7 +471,7 @@ class TestCliCat:
     def test_cat_forwards_the_chunk_id_and_rejects_a_file_page(self):
         cid, fid, chunk_id = "col_1", "cf_1", "ck_1"
         args = ["cat", cid, fid, "--chunk-id", chunk_id, "--json"]
-        page = {"source": "passage", "chunk_id": chunk_id, "text": "One passage with its exception."}
+        page = {"source": "chunk", "chunk_id": chunk_id, "text": "One chunk with its exception."}
         with patch("cli.commands.collections.api_get_json", return_value=page) as get:
             result = runner.invoke(collections_app, args)
             get.assert_called_once_with(f"/api/collections/{cid}/files/{fid}/preview", offset=0, chunk_id=chunk_id)

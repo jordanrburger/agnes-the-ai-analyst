@@ -130,21 +130,21 @@ def test_ordinal_ordering_preserved(repo):
     assert rows[2]["ordinal"] == 2
 
 
-def test_passage_window_requires_current_anchor_file_revision_and_reader_scope(repo):
+def test_chunk_window_requires_current_anchor_file_revision_and_reader_scope(repo):
     scope = collection_scope([CORPUS_ID])
     repo.add_many(
         [{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": n, "text": f"text-{n}"} for n in (0, 2, 4, 6, 8)]
     )
     hits = repo.list_for_file(FILE_ID)
     anchor = hits[2]["id"]
-    window = repo.passage_window(scope, CORPUS_ID, FILE_ID, "abc", anchor)
+    window = repo.chunk_window(scope, CORPUS_ID, FILE_ID, "abc", anchor)
     assert [(p["chunk_id"], p["text"]) for p in window] == [(h["id"], h["text"]) for h in hits[1:4]]
-    assert repo.passage_window(scope, CORPUS_ID, FILE_ID, "changed", anchor) == []
-    assert repo.passage_window(scope, CORPUS_ID, "another-file", "abc", anchor) == []
-    assert repo.passage_window(collection_scope([]), CORPUS_ID, FILE_ID, "abc", anchor) == []
+    assert repo.chunk_window(scope, CORPUS_ID, FILE_ID, "changed", anchor) == []
+    assert repo.chunk_window(scope, CORPUS_ID, "another-file", "abc", anchor) == []
+    assert repo.chunk_window(collection_scope([]), CORPUS_ID, FILE_ID, "abc", anchor) == []
     repo.delete_for_file(FILE_ID)
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 4, "text": "replacement"}])
-    assert repo.passage_window(scope, CORPUS_ID, FILE_ID, "abc", anchor) == []
+    assert repo.chunk_window(scope, CORPUS_ID, FILE_ID, "abc", anchor) == []
 
 
 def test_embedding_column_is_none_on_read(repo):

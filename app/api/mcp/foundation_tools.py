@@ -59,7 +59,7 @@ from src.mcp_tooling import (
     progressive_tool,
     protect_graph_content,
     protect_knowledge_content,
-    require_passage_preview,
+    require_chunk_preview,
     require_path_segment,
     resolve_share_group_ids,
 )
@@ -3910,7 +3910,7 @@ def register_foundation_tools(
         picker) share this endpoint.
 
         Document hits from the server carry a ``read`` action. Pass its ``arguments`` to
-        ``collection_file_read`` for the passage and its neighbors. Omit ``chunk_id``
+        ``collection_file_read`` for the chunk and its neighbors. Omit ``chunk_id``
         to read from the beginning of the file. A shortened hit (``truncated_fields``)
         contains only a prefix of the marked fields. Follow the action before
         drawing conclusions about the missing text. Follow ``next_offset`` to continue the selected read.
@@ -4023,7 +4023,7 @@ def register_foundation_tools(
         read the hint before telling anyone they have no access.
 
         Document hits from the server carry a ``read`` action. Pass its ``arguments`` to
-        ``collection_file_read`` for the passage and its neighbors. Omit ``chunk_id``
+        ``collection_file_read`` for the chunk and its neighbors. Omit ``chunk_id``
         to read from the beginning of the file. A shortened hit (``truncated_fields``)
         contains only a prefix of the marked fields. Follow the action before
         drawing conclusions about the missing text. Follow ``next_offset`` to continue the selected read.
@@ -7600,15 +7600,15 @@ def register_foundation_tools(
     async def collection_file_read(
         collection_id: str, file_id: str, offset: int = 0, chunk_id: str | None = None
     ) -> dict:
-        """Read the text supporting a document hit. Copy its read.arguments, including chunk_id, to see the passage and its neighbors. Omit chunk_id for a whole-file read.
+        """Read the text supporting a document hit. Copy its read.arguments, including chunk_id, to see the chunk and its neighbors. Omit chunk_id for a whole-file read.
 
         Use this when you know WHICH file you want — "what is in this
         document?", "summarize this upload". `collections_search` is for
         when you do not: it needs words that appear in the body, and it
         cannot enumerate a collection (see its own note).
 
-        Use the arguments in a document hit's ``read`` action to open its passage context.
-        Omit ``chunk_id`` for the whole file. Keep it when paging through the passage context.
+        Use the arguments in a document hit's ``read`` action to open its chunk context.
+        Omit ``chunk_id`` for the whole file. Keep it when paging through the chunk context.
 
         Returns ``kind`` plus, for readable files, ``text``, ``truncated``,
         ``offset``, ``next_offset`` and ``total_chars``. One call returns
@@ -7638,7 +7638,7 @@ def register_foundation_tools(
             file_id: File id from ``collection_get`` (``cf_...``).
             offset: Character offset to read from — ``0`` (the default) for
                 the start, the previous response's ``next_offset`` to continue.
-            chunk_id: Optional search hit id for reading the matching passage and its neighbors.
+            chunk_id: Optional search hit id for reading the matching chunk and its neighbors.
         """
         params: dict[str, str | int] = {"offset": offset}
         if chunk_id is not None:
@@ -7651,7 +7651,7 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            return protect_knowledge_content(require_passage_preview(r.json(), chunk_id))
+            return protect_knowledge_content(require_chunk_preview(r.json(), chunk_id))
 
     @tool(read_only=False)
     async def collections_reingest(collection_id: str, file_id: str) -> dict:

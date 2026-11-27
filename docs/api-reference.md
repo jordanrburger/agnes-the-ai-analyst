@@ -9763,12 +9763,12 @@ plain-text upload is read from disk up to 512 KiB: `total_chars` counts that
 window, and when the file continues past it the last page still says
 `truncated: true` with no `next_offset`.
 
-Pass an optional `chunk_id` from a search result to read the matching passage
+Pass an optional `chunk_id` from a search result to read the matching chunk
 and its immediate neighbors in the same readable file. The response identifies
-the window with `source: "passage"`, the requested `chunk_id` and ordered
-`passages` with IDs, ordinals and available section paths. Its offsets and
+the window with `source: "chunk"`, the requested `chunk_id` and ordered
+`chunks` with IDs, ordinals and available section paths. Its offsets and
 `total_chars` describe the window. Keep the same `chunk_id` when following
-`next_offset`. A stale or mismatched passage returns 404. Repeat the search to
+`next_offset`. A stale or mismatched chunk returns 404. Repeat the search to
 obtain a current reference. The same option is available on
 `collection_file_read` and as `--chunk-id` on `agnes collections cat`.
 Online document hits in the MCP tools `collections_search` and `knowledge_search`

@@ -165,8 +165,11 @@ Ask Agnes to check the paragraphs around a document match when a condition or
 exception could change the answer. From a terminal, run
 `agnes collections search "search terms" --json`, then use the result's IDs
 in `agnes collections cat <corpus_id> <file_id> --chunk-id <chunk_id>`.
-This reads the matching passage and its immediate neighbors. Omit
-`--chunk-id` to read the whole file.
+This reads the matching chunk and its immediate neighbors. If the result has
+`matched_on: "filename"`, only the name matched. Run
+`agnes collections cat <corpus_id> <file_id>` without `--chunk-id` to read
+the file from the beginning. You can also omit `--chunk-id` for a content
+match when you want to read the whole file.
 
 ## Files and the knowledge graph
 

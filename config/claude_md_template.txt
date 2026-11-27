@@ -429,8 +429,8 @@ Locate the folder first, then search inside it:
    `collections_search`, or `--path-prefix` to `agnes collections search`.
    Prefixes match literally and are case-sensitive.
 3. For a specific claim, call `collection_file_read` with the matching hit's
-   exact `read.arguments`, including `chunk_id`. This opens the passage and
-   its neighbors so you can check conditions and exceptions. If the passage
+   exact `read.arguments`, including `chunk_id`. This opens the chunk and
+   its neighbors so you can check conditions and exceptions. If the chunk
    is no longer available, repeat the search once for a current hit. If the user asks
    about the whole document, omit `chunk_id` and follow `next_offset` through
    the file. Discover the reader by name if needed. Use `schema` for table hits.
