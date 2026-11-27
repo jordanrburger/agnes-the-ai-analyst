@@ -41,17 +41,28 @@ G_RUN="runs/$NAME"
 T_RUN="$STATE_DIR/runs/$NAME"
 LOCK="$REMOTE/campaign.lock"
 OWNER="$NAME-$$-$(date +%s)"
-MINE="[r]uns/$NAME/"
+MINE="[r]uns/${NAME//./\\.}/"
 log() { echo "$(date -u +%FT%TZ) $*" | tee -a "$R/timeline.txt"; }
 compose() { tg "cd $STRESS_TARGET_APP_DIR && sudo docker compose $1"; }
 snapshot() { compose "ps -a --format '{{.Name}} {{.Status}} {{.Image}}'" > "$R/$1"; }
 stop_side_load() { lg "pkill -f '$STRESS_REMOTE_DIR/[c]oncurrent_load.py .*$MINE' ; true"; }
-stop_monitors() { tg "sudo sh -c 'for p in $T_RUN/sampler.pid $T_RUN/health.pid; do [ -f \$p ] && kill \$(cat \$p) 2>/dev/null; rm -f \$p; done'"; }
-release_lock() { lg "[ \"\$(cat $LOCK/owner 2>/dev/null)\" = $OWNER ] && rm -rf $LOCK; true"; }
+stop_monitors() { tg "sudo sh -c 'for p in $T_RUN/sampler.pid $T_RUN/health.pid $T_RUN/caddy.pid; do [ -f \$p ] && kill \$(cat \$p) 2>/dev/null; rm -f \$p; done'"; }
+release_lock() {
+  lg "if [ \"\$(cat $LOCK/owner 2>/dev/null)\" = $OWNER ]; then rm -rf $LOCK; fi" \
+    || { echo "could not release $LOCK on the generator; remove it by hand once no run is active" >&2; return 1; }
+}
+RESERVED=0
 abort() {
   log "aborted: $*"
-  lg "pkill -f '$MINE' ; true"
-  stop_monitors
+  if [ "$RESERVED" = 1 ]; then
+    lg "pkill -f '$MINE' ; true"
+    stop_monitors
+  fi
+  release_lock
+  exit 1
+}
+refuse() {
+  echo "$*" >&2
   release_lock
   exit 1
 }
@@ -60,12 +71,13 @@ if ! lg "mkdir -p $REMOTE/runs && mkdir $LOCK && echo $OWNER > $LOCK/owner"; the
   fail "another campaign holds $LOCK on the generator; one campaign per host pair"
 fi
 trap 'abort interrupted' INT TERM
+lg "mkdir $REMOTE/$G_RUN" || refuse "$G_RUN already exists on the generator; pick a new run name"
+tg "sudo mkdir -p $STATE_DIR/runs && sudo mkdir $T_RUN" || refuse "$T_RUN already exists on the target; pick a new run name"
+RESERVED=1
 mkdir -p "$R"
-lg "mkdir $REMOTE/$G_RUN" || abort "$G_RUN already exists on the generator; pick a new run name"
-tg "sudo mkdir -p $STATE_DIR/runs && sudo mkdir $T_RUN" || abort "$T_RUN already exists on the target; pick a new run name"
 log "run $NAME rate=$RATE load=$LOAD restart=$RESTART warmup=$WARMUP streams=$STREAMS heavy_rate=$HEAVY_RATE heavy_rows=$HEAVY_ROWS users=$USERS bytes_per_record=$RECORD_BYTES"
 if [ "$RESTART_KIND" = container ]; then
-  compose "config --services" | grep -qx "$RESTART_WHAT" || abort "no compose service $RESTART_WHAT on the target"
+  compose "--profile tls config --services" | grep -qx "$RESTART_WHAT" || abort "no compose service $RESTART_WHAT on the target"
 fi
 APIS=$(compose "ps --format '{{.Name}}'" | grep -E -- '-api[0-9]+-[0-9]+$' | sort -V)
 [ -n "$APIS" ] || abort "no api replicas found on the target"
@@ -75,10 +87,12 @@ CADDY=$(compose "ps --format '{{.Name}}' caddy" | head -1)
 PREFIX=${CADDY%caddy-*}
 snapshot containers-before.txt
 tg "sudo docker exec $CADDY wget -qO- http://127.0.0.1:2019/reverse_proxy/upstreams" > "$R/upstreams-before.json"
+tg "sudo sh -c 'setsid nohup docker logs -f --since 1s $CADDY > $T_RUN/caddy.log 2>&1 </dev/null & echo \$! > $T_RUN/caddy.pid'"
 tg "sudo sh -c 'cd $T_DIR/on_target && setsid nohup python3 container_sampler.py --out $T_RUN/sampler.jsonl --container-prefix $PREFIX --caddy-container $CADDY --interval $SAMPLE_SECONDS >/dev/null 2>&1 </dev/null & echo \$! > $T_RUN/sampler.pid'"
 tg "sudo env STRESS_TARGET_APP_DIR=$STRESS_TARGET_APP_DIR STRESS_TARGET_STATE_DIR=$STATE_DIR sh -c 'setsid nohup sh $T_DIR/on_target/health_poll.sh $STRESS_TARGET_HOST $T_RUN/health.jsonl $HEALTH_SECONDS >/dev/null 2>&1 </dev/null & echo \$! > $T_RUN/health.pid'"
 sleep $(( SAMPLE_SECONDS + 5 ))
 tg "sudo test -s $T_RUN/sampler.jsonl" || abort "the container sampler wrote nothing"
+tg "sudo sh -c 'kill -0 \$(cat $T_RUN/caddy.pid)'" || abort "the Caddy log follower is not running"
 tg "sudo grep -q freshness $T_RUN/health.jsonl" || abort "the health poller got no valid answer"
 
 if [ "$STREAMS" != "0" ]; then
@@ -107,7 +121,7 @@ fi
 since_start() { echo $(( $(date +%s) - START )); }
 if [ "$RESTART_KIND" != "none" ]; then
   WAIT=$(( SAFETY_PAUSE + WARMUP + RESTART_AT - $(since_start) ))
-  [ "$WAIT" -gt 0 ] && sleep "$WAIT"
+  if [ "$WAIT" -gt 0 ]; then sleep "$WAIT"; else log "restart deadline missed by $(( -WAIT )) s"; fi
   log "restart $RESTART"
   if [ "$RESTART_KIND" = "container" ]; then
     compose "restart $RESTART_WHAT" >> "$R/timeline.txt" 2>&1 || abort "docker compose restart $RESTART_WHAT failed"
@@ -133,11 +147,11 @@ stop_monitors
 target_sudo ledger_dump.sh "$T0" > "$R/ledger.csv"
 target_sudo admin_api.sh "$STRESS_TARGET_HOST" GET "/api/admin/telemetry/health?window=1h" > "$R/health-1h.json"
 [ "$RESTART_KIND" = "admin" ] && target_sudo admin_api.sh "$STRESS_TARGET_HOST" GET "/api/admin/processes/restarts?limit=20" > "$R/restarts.json"
-if tg "sudo sh -c 'docker logs --since $T0 $CADDY > $T_RUN/caddy.log 2>&1'"; then
+if tg "sudo test -s $T_RUN/caddy.log"; then
   tg "sudo sh -c 'python3 $T_DIR/on_target/caddy_log.py < $T_RUN/caddy.log'" > "$R/caddy-non200.txt"
   tg "sudo sh -c 'python3 $T_DIR/on_target/caddy_log.py --summary < $T_RUN/caddy.log'" > "$R/caddy-summary.txt" || rm -f "$R/caddy-summary.txt"
 else
-  log "could not read the Caddy log"
+  log "the Caddy log follower captured nothing"
 fi
 for c in $APIS; do tg "sudo docker logs --since $T0 $c 2>&1 | grep -F 'process restart'" | sed "s/^/$c /"; done > "$R/restart-log.txt"
 tg "sudo cat $T_RUN/sampler.jsonl" > "$R/sampler.jsonl"
@@ -148,7 +162,8 @@ for f in otlp.jsonl otlp.err otlp.exit mcp.jsonl mcp.err heavy.jsonl heavy.err; 
   lg "cat $REMOTE/$G_RUN/$f 2>/dev/null" > "$R/$f"
 done
 trap - INT TERM
-release_lock
+LOCK_OK=0
+release_lock || LOCK_OK=1
 python3 "$STRESS_TOOLS_DIR/analyze_run.py" "$R" > "$R/analysis.json"
 ANALYSIS=$?
 GEN_EXIT=$(cat "$R/otlp.exit" 2>/dev/null)
@@ -156,3 +171,4 @@ log "done; otlp_ingest exit ${GEN_EXIT:-missing}; ledger rows $(( $(wc -l < "$R/
 [[ "${GEN_EXIT:-}" =~ ^[1-9][0-9]*$ ]] && exit "$GEN_EXIT"
 [ "$ANALYSIS" = 0 ] || exit 1
 [ "${GEN_EXIT:-}" = 0 ] || exit 1
+exit "$LOCK_OK"

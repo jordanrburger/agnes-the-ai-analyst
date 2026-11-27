@@ -16,6 +16,7 @@ cleanup() {
 }
 trap cleanup EXIT
 copy_admin_token() {
+  target_sudo check_host.sh "$STRESS_TARGET_HOST"
   TMP_TOKEN=$(mktemp)
   chmod 600 "$TMP_TOKEN"
   tg "sudo cat $STATE_DIR/admin.jwt" > "$TMP_TOKEN"

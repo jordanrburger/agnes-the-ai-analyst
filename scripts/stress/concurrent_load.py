@@ -88,7 +88,7 @@ async def heavy_queries(args: argparse.Namespace) -> int:
     tokens = load_tokens(Path(args.tokens), base_url)
     rng = random.Random(args.seed)
     out = open_output(args.out)
-    minutes: dict[int, dict[str, Any]] = defaultdict(lambda: {"statuses": Counter(), "latency": []})
+    minutes: dict[int, dict[str, Any]] = defaultdict(lambda: {"statuses": Counter(), "latency": [], "open": 0})
     limits = httpx.Limits(max_connections=args.max_connections, max_keepalive_connections=args.max_connections // 5)
     timeout = httpx.Timeout(args.timeout, connect=args.connect_timeout)
     stop = asyncio.Event()
@@ -100,6 +100,7 @@ async def heavy_queries(args: argparse.Namespace) -> int:
 
         async def fire() -> None:
             started = time.time()
+            minutes[int(started // 60) * 60]["open"] += 1
             rows = args.rows + rng.randint(0, args.rows_jitter)
             sql = f"SELECT sum(i * {rng.randint(1, 9)}) FROM range({rows}) t(i)"
             try:
@@ -114,11 +115,12 @@ async def heavy_queries(args: argparse.Namespace) -> int:
             bucket = minutes[int(started // 60) * 60]
             bucket["statuses"][status] += 1
             bucket["latency"].append(time.time() - started)
+            bucket["open"] -= 1
 
         def flush(final: bool) -> None:
             now = time.time()
             for minute in sorted(minutes):
-                if final or minute + 120 < now:
+                if final or (minute + 60 < now and minutes[minute]["open"] == 0):
                     bucket = minutes.pop(minute)
                     latency = sorted(bucket["latency"])
                     out.write(
@@ -151,7 +153,14 @@ async def heavy_queries(args: argparse.Namespace) -> int:
                 flush(final=False)
                 last_flush = time.time()
         if tasks:
-            await asyncio.wait(tasks, timeout=args.timeout + 10)
+            _, pending = await asyncio.wait(tasks, timeout=args.timeout + 10)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+        for bucket in minutes.values():
+            if bucket["open"]:
+                bucket["statuses"]["unfinished"] += bucket["open"]
+                bucket["open"] = 0
         flush(final=True)
     out.close()
     return 130 if stop.is_set() else 0

@@ -19,8 +19,9 @@ for the same paths whatever their status. --since and --until bound the window
 (HH:MM:SS, UTC). --summary counts access-log entries only, once each, per minute,
 matched --path and status (tab-separated): the number to compare against the outcome
 ledger. A refusal the application wrote shows in both; a 503 Caddy wrote itself has
-no ledger row, so OTLP 5xx in excess of the ledger's refusals for the same minute
-are Caddy's own.
+no ledger row. OTLP 5xx well above the ledger's refusals and failures around the same
+minutes are a reason to read the matching access and error lines; the counts alone do
+not prove which process wrote a response.
 """
 
 

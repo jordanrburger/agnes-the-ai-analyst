@@ -26,12 +26,15 @@ gen_*         otlp_ingest.py windows wholly inside the window's minutes: achieve
 heavy_*       concurrent_load.py heavy-queries minutes: rate, latency, statuses
 mcp           streams opened and errors during load
 caddy         Caddy access-log non-2xx answers per path class and status
-              (caddy_log.py --summary); more OTLP 5xx in a minute than ledger
-              refusals means Caddy answered some itself
+              (caddy_log.py --summary); OTLP 5xx well above the ledger's refusals
+              and failures are a reason to read the Caddy lines, not proof of
+              who wrote them
 containers    per container cores, throttled share of CFS periods, memory max,
               OOM kills and observed restarts over the load window
               (container_sampler.py); counters are summed per container lifetime
-drain         telemetry health polls: drain lag, sessions behind, failed jobs
+drain         telemetry health polls: projection lag, sessions behind, failed
+              jobs; and the store-first inbox: pending rows, oldest pending age,
+              failed rows
 restart       admin restart acknowledgements and per-replica restart log lines,
               and the replica share of ledger requests per minute after it
 complete      false when a record the run needs is missing or empty
@@ -251,6 +254,10 @@ def mcp(run: Run) -> dict[str, Any]:
             "errors_in_load": sum(1 for r in errors if low <= r.get("t", 0) <= high),
             "error_kinds": sorted({f"{r.get('status')}/{r.get('err')}" for r in errors}),
             "non_200_opens": sum(1 for r in rows if r.get("ev") == "open" and r.get("status") != 200),
+            "open_ok_min_in_load": min(
+                (r.get("open_ok", 0) for r in rows if r.get("ev") == "tick" and low <= r.get("t", 0) <= high),
+                default=0,
+            ),
         }
     }
 
@@ -293,7 +300,7 @@ def lifetime_delta(rows: list[dict[str, Any]], name: str, key: str, window_start
             continue
         if previous is not None and previous["started"] == current["started"]:
             total += max(0, current[key] - previous[key])
-        elif previous is not None:
+        else:
             began = started_at(current["started"])
             if began is not None and began >= window_start:
                 total += current[key]
@@ -339,6 +346,7 @@ def drain(run: Run) -> dict[str, Any]:
     if not polls:
         return {}
     fresh = [p["freshness"] for p in polls if isinstance(p.get("freshness"), dict)]
+    inbox = [p["inbox"] for p in polls if isinstance(p.get("inbox"), dict)]
     return {
         "drain": {
             "polls": len(polls),
@@ -348,6 +356,12 @@ def drain(run: Run) -> dict[str, Any]:
             "queued_jobs_max": max((f.get("queued_jobs") or 0 for f in fresh), default=None),
             "failed_jobs_max": max((f.get("failed_jobs_in_period") or 0 for f in fresh), default=None),
             "behind_any": any(f.get("behind") for f in fresh),
+            "inbox_polls": len(inbox),
+            "inbox_pending_rows_max": max((i.get("pending_rows") or 0 for i in inbox), default=None),
+            "inbox_oldest_pending_age_s_max": max(
+                (i.get("oldest_pending_age_seconds") or 0 for i in inbox), default=None
+            ),
+            "inbox_failed_rows_max": max((i.get("failed") or 0 for i in inbox), default=None),
         }
     }
 
@@ -400,10 +414,19 @@ def analyze(directory: Path) -> dict[str, Any]:
         missing.append("ledger_requests")
     if "drain" in out and out["drain"]["polls"] == out["drain"]["failed_polls"]:
         missing.append("health_samples")
-    if run.meta.get("heavy_rate", "0") != "0" and not out.get("heavy_all", {}).get("minutes"):
-        missing.append("heavy_all")
-    if run.meta.get("streams", "0") != "0" and not out.get("mcp", {}).get("opened"):
-        missing.append("mcp")
+    for window in ("gen_all", "gen_before", "gen_after"):
+        if window in out and not out[window]["windows"]:
+            missing.append(f"{window}_windows")
+    if not out.get("containers", {}).get("containers"):
+        missing.append("container_samples")
+    if "drain" in out and not out["drain"]["inbox_polls"]:
+        missing.append("inbox_samples")
+    if run.meta.get("heavy_rate", "0") != "0" and out.get("heavy_all", {}).get("minutes", 0) < 0.9 * len(run.minutes):
+        missing.append("heavy_minutes")
+    if run.meta.get("streams", "0") != "0" and not out.get("mcp", {}).get("open_ok_min_in_load"):
+        missing.append("mcp_streams_in_load")
+    if run.meta.get("restart", "none").startswith("admin:") and "restart_acks" not in out:
+        missing.append("restart_acks")
     out["missing"] = missing
     out["complete"] = not missing
     return out

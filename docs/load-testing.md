@@ -450,7 +450,10 @@ temporary file for the length of the call (both copies are removed when it exits
 on failure) and creates two sets of identities with `provision.py`: person accounts with
 telemetry tokens (`telemetry.json`, the OTLP senders, prefix `stresstele`) and service
 accounts with PATs (`pats.json`, the heavy queries and MCP streams, prefix `stresspat`).
-Any failing `provision.py` call makes the script fail.
+Any failing `provision.py` call makes the script fail. Every use of the admin token
+(prepare, provision, the health poller, admin API calls) first checks that
+`STRESS_TARGET_HOST` is the target's own `DOMAIN` from its `.env`, so a configuration
+left pointing at another instance never receives this target's token.
 
 ### Run
 
@@ -460,9 +463,9 @@ scripts/stress/campaign/run.sh restart-admin-a 3750 1800 admin:api@480
 scripts/stress/campaign/run.sh restart-one-a 3750 2520 container:api3@720
 ```
 
-`run.sh <name> <otlp-per-minute> <load-seconds> [restart]` starts the container sampler
-and the health poller on the target and checks that the sampler wrote a sample and the
-poller got a valid answer, opens the MCP
+`run.sh <name> <otlp-per-minute> <load-seconds> [restart]` starts a Caddy log follower
+(so log rotation cannot drop the early minutes), the container sampler and the health
+poller on the target and checks that they run and the poller got a valid answer, opens the MCP
 streams and waits until the generator reports all of them open with a 2xx answer
 (read from a tick at most a minute old; `STRESS_STREAM_WAIT_SECONDS`, 180, then the
 run aborts), starts the OTLP generator for
@@ -505,7 +508,8 @@ Three records of the same run, because each one misses something the others see:
 
 Beside them: `sampler.jsonl` (container CPU, throttling, memory, OOM, restarts, Caddy
 in-flight per upstream), `health.jsonl` and `health-1h.json` (drain lag, sessions behind,
-failed drain jobs, slot utilisation), `replica-status.txt`, `containers-before.txt` /
+failed drain jobs, slot utilisation, the store-first inbox's pending rows, oldest
+pending age and failed rows), `replica-status.txt`, `containers-before.txt` /
 `containers-after.txt` (including the OOM count from `dmesg`), `upstreams-before.json`,
 `replicas.txt` (container to host name, the ledger's replica key), and for an admin
 restart `restarts.json` and `restart-log.txt` (each replica's restart and wait lines).
@@ -537,11 +541,14 @@ minute and every minute from it, without one into the first and last 15 minutes.
 - **No hidden damage**: `containers.*` shows OOM kills and observed restarts (0 outside
   the planned restart; counters are summed per container lifetime, so a restarted
   replica's numbers stay valid), cores and throttled share per replica, memory growth;
-  `drain` shows whether the inbox kept up (`behind_any` false, no failed jobs, no
-  `failed_polls`).
-- **`complete` must be true** (ledger rows, the generator's windows and summary, the
-  Caddy summary, container samples, at least one valid health poll, and the heavy queries
-  and MCP streams when enabled) and `t0_source` should be `generator`. Generator windows
+  `drain` shows whether ingest kept up: the inbox (`inbox_pending_rows_max`,
+  `inbox_oldest_pending_age_s_max`, `inbox_failed_rows_max`) for store-first ingest, the
+  projection (`behind_any` false, no failed jobs), and no `failed_polls`.
+- **`complete` must be true** (ledger rows, generator windows in every comparison
+  window and its summary, the Caddy summary, container samples, valid health and inbox
+  polls, heavy-query minutes for at least 90 % of the load, MCP streams open throughout
+  the load when enabled, and the accepted request's acknowledgements for an admin
+  restart) and `t0_source` should be `generator`. Generator windows
   run on the generator's clock, so a comparison window uses only the generator windows
   wholly inside its minutes.
 - **After a restart**: `replica_share_after_pct` shows how quickly the restarted replicas

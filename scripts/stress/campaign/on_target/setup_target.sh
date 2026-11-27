@@ -16,13 +16,19 @@ if [ ! -f "$B/complete" ]; then
   rm -rf "$B.partial"
   mkdir "$B.partial"
   cp -p .env Caddyfile docker-compose*.yml "$B.partial"/
+  for f in .env Caddyfile docker-compose*.yml; do echo "$f"; done > "$B.partial/files.txt"
+  COMPOSE_FILE_LIST=$(sed -n 's/^COMPOSE_FILE=//p' .env | tail -1 | tr -d "\"'" | tr ':' ' ')
+  for f in $COMPOSE_FILE_LIST; do
+    [ -f "$B.partial/$f" ] || { echo "COMPOSE_FILE names $f, which is not in the backup" >&2; exit 1; }
+  done
   docker exec "$(service_container app)" python -c '
 import json, sys
 from app.instance_overlay import overlay_path
 path = overlay_path()
 json.dump({"state": "present" if path.exists() else "absent", "text": path.read_text() if path.exists() else ""}, sys.stdout)
 ' > "$B.partial/instance-overlay.json"
-  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["state"] in ("present", "absent")' "$B.partial/instance-overlay.json"
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["state"] in ("present", "absent") and isinstance(d["text"], str)' "$B.partial/instance-overlay.json"
+  echo instance-overlay.json >> "$B.partial/files.txt"
   touch "$B.partial/complete"
   rm -rf "$B"
   mv "$B.partial" "$B"
