@@ -162,8 +162,10 @@ def memoized(
     on: object = _NO_REPOSITORY,
 ) -> T:
     store = _memo.get()
+    if store is None:
+        return compute()
     keyed = _repository_key(key, on)
-    if store is None or keyed is None:
+    if keyed is None:
         return compute()
     key = keyed
     if isinstance(store, _ReadStore):
@@ -187,8 +189,10 @@ def memoized_read(
     on: object = _NO_REPOSITORY,
 ) -> T:
     store = _memo.get()
+    if not isinstance(store, _ReadStore):
+        return compute()
     keyed = _repository_key(key, on)
-    if not isinstance(store, _ReadStore) or keyed is None:
+    if keyed is None:
         return compute()
     return store.lookup(keyed, compute, _tables(tables))
 
