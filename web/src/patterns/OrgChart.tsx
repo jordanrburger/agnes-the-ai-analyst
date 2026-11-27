@@ -1,5 +1,5 @@
 import { Button, Checkbox, Label, RadioGroup, ToggleGroup } from '@keboola/design'
-import { ChevronDown, ChevronRight, Minus, Plus, X } from '@keboola/design/icons'
+import { Minus, Plus, X } from '@keboola/design/icons'
 import {
   useCallback,
   useEffect,
@@ -16,6 +16,7 @@ import { BranchItem, BranchList } from './BranchList'
 import { DialogShell } from './DialogShell'
 import { IconButton } from './IconButton'
 import { identityFor } from './identityColors'
+import { KindGlyph } from './KindGlyph'
 import { ListRow } from './ListRow'
 import { formatNumber } from './numberFormat'
 import { OrgChartMark } from './orgChartMark'
@@ -130,6 +131,7 @@ export interface OrgChartProps {
   exportKey?: OrgChartKey
   lensOn?: boolean
   fit?: boolean
+  controls?: ReactNode
 }
 
 export interface OrgChartMine {
@@ -142,6 +144,7 @@ interface Parts {
   props: OrgChartProps
   layout: OrgChartLayout
   colour: boolean
+  plain: boolean
 }
 
 const DIRECTIONS: Record<string, NavDirection> = {
@@ -214,11 +217,12 @@ export function OrgChartDots({
   )
 }
 
-function Card({ node, density }: { node: OrgChartNode; density: OrgChartDensity }) {
+function Card({ node, plain }: { node: OrgChartNode; plain: boolean }) {
+  const slim = Boolean(node.slim) && node.childCount === 0 && !node.group
   const shared = {
     card: true as const,
-    size: 'large' as const,
-    clamp: density === 'compact' ? 1 : 2,
+    size: slim ? undefined : ('large' as const),
+    clamp: plain || slim ? 1 : 2,
     'data-chart-id': node.id,
     mark: <OrgChartMark avatar={node.avatar} photoUrl={node.photoUrl} />,
     title: (
@@ -231,15 +235,22 @@ function Card({ node, density }: { node: OrgChartNode; density: OrgChartDensity 
             <OrgChartDots dots={node.dots} more={node.dotsMore} label={node.dotsLabel} />
           </>
         )}
+        {node.countsLabel && <span className="tw:sr-only">{`, ${node.countsLabel}`}</span>}
       </span>
     ),
-    sub: node.subtitle,
-    note: node.note,
+    sub: slim ? undefined : node.subtitle,
+    note: slim ? undefined : node.note,
     noteTone: node.noteTone,
     tooltip: node.tooltip,
   }
   if (node.href !== undefined) return <ListRow {...shared} href={node.href} />
   return <ListRow {...shared} onClick={node.onOpen} />
+}
+
+function edgeCounts(node: OrgChartNode): { people: number; agents: number } {
+  const agents = node.agents ?? 0
+  const people = node.reports ?? 0
+  return people + agents > 0 ? { people, agents } : { people: node.childCount, agents: 0 }
 }
 
 function Toggle({
@@ -251,14 +262,16 @@ function Toggle({
   open: boolean
   props: OrgChartProps
 }) {
+  const { people, agents } = edgeCounts(node)
   return (
     <div className="org-chart__toggle">
-      <IconButton
-        variant="secondary"
-        size="icon-sm"
+      <button
+        type="button"
+        className="org-chart__count"
+        data-open={open || undefined}
         tabIndex={-1}
         aria-hidden
-        label={node.toggleLabel}
+        title={node.toggleLabel}
         onMouseDown={(event) => {
           event.preventDefault()
           event.currentTarget
@@ -268,8 +281,14 @@ function Toggle({
         }}
         onClick={() => props.onToggle(node.id, !open)}
       >
-        {open ? <ChevronDown aria-hidden size={14} /> : <ChevronRight aria-hidden size={14} />}
-      </IconButton>
+        {people > 0 && <span>{formatNumber(people)}</span>}
+        {agents > 0 && (
+          <span className="org-chart__count-agents">
+            <KindGlyph kind="agent" size={12} />
+            {formatNumber(agents)}
+          </span>
+        )}
+      </button>
     </div>
   )
 }
@@ -451,8 +470,9 @@ function Branch({
         data-muted={(node.muted && id !== props.selected) || undefined}
         data-heat={node.heat}
         data-selected={id === props.selected || undefined}
+        data-slim={(node.slim && node.childCount === 0 && !node.group) || undefined}
       >
-        <Card node={node} density="detailed" />
+        <Card node={node} plain={parts.plain} />
         {node.childCount > 0 && <Toggle node={node} open={open} props={props} />}
       </div>
       {open && (
@@ -537,7 +557,7 @@ function paletteOf(element: Element): ExportPalette {
   const read = (name: string, fallback = 'currentColor') =>
     style.getPropertyValue(name).trim() || fallback
   return {
-    background: read('--ds-surface-sunken', 'none'),
+    background: read('--ds-surface', 'none'),
     surface: read('--ds-surface'),
     accentSoft: read('--ds-kind-agent-soft'),
     selected: read('--ds-state-selected-bg'),
@@ -623,7 +643,7 @@ async function photoData(url: string): Promise<string | undefined> {
 const PHOTO_POOL = 6
 
 function stubText(node: OrgChartNode, kept: number): string {
-  return `+ ${formatNumber(stubCount(node, kept))} more here`
+  return `${formatNumber(stubCount(node, kept))} more`
 }
 
 async function photosFor(urls: readonly string[]): Promise<Map<string, string | undefined>> {
@@ -646,6 +666,7 @@ export function OrgChart(props: OrgChartProps) {
   const [choice, setChoice] = useState<ExportChoice>(DEFAULT_EXPORT)
   const [exportError, setExportError] = useState<string | undefined>(undefined)
   const hasMoreAtTop = top !== undefined
+  const plain = useMemo(() => ![...tree.nodes.values()].some((node) => node.note), [tree])
   const layout = useMemo(
     () =>
       layoutOrgChart({
@@ -654,11 +675,12 @@ export function OrgChart(props: OrgChartProps) {
         hasMoreAtTop,
         stubs: props.stubs,
         density,
+        plain,
       }),
-    [tree, props.isOpen, hasMoreAtTop, props.stubs, density],
+    [tree, props.isOpen, hasMoreAtTop, props.stubs, density, plain],
   )
   const zoomLabel = useRef<HTMLSpanElement>(null)
-  const parts: Parts = { props, layout, colour }
+  const parts: Parts = { props, layout, colour, plain }
   const size = tree.roots.length + (top ? 1 : 0)
   const root = useRef<HTMLDivElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
@@ -919,6 +941,13 @@ export function OrgChart(props: OrgChartProps) {
             ? dotCells(node.dots).map((dot) => (dot ? (dark ? dot.mainDark : dot.main) : null))
             : undefined,
           dotsMore: node.dotsMore,
+          counts:
+            node.childCount > 0
+              ? {
+                  ...edgeCounts(node),
+                  open: props.isOpen(at.id),
+                }
+              : undefined,
         })
       }
       const key: ExportKey | undefined = props.exportKey && {
@@ -984,58 +1013,8 @@ export function OrgChart(props: OrgChartProps) {
   return (
     <div className="org-chart" data-density={density} data-colour={colour || undefined} ref={root}>
       {props.summary && <div className="org-chart__summary">{props.summary}</div>}
-      <div className="org-chart__bar" role="toolbar" aria-label="Chart view">
-        <span className="org-chart__bar-group">
-          <IconButton
-            variant="secondary"
-            size="icon-sm"
-            label="Zoom out"
-            onClick={() => commit(zoomStep(view.current, -1, bounds()), true)}
-          >
-            <Minus aria-hidden size={14} />
-          </IconButton>
-          <span className="org-chart__zoom" aria-live="polite" ref={zoomLabel}>
-            100%
-          </span>
-          <IconButton
-            variant="secondary"
-            size="icon-sm"
-            label="Zoom in"
-            onClick={() => commit(zoomStep(view.current, 1, bounds()), true)}
-          >
-            <Plus aria-hidden size={14} />
-          </IconButton>
-          <Button
-            variant="secondary"
-            size="small"
-            onClick={() =>
-              commit(fitView({ width: layout.width, height: layout.height }, bounds()), true)
-            }
-          >
-            Fit
-          </Button>
-          <Button
-            variant="secondary"
-            size="small"
-            onClick={() => {
-              const box = bounds()
-              commit(zoomAt(view.current, 1, { x: box.width / 2, y: box.height / 2 }), true)
-            }}
-          >
-            100%
-          </Button>
-          {mine && (
-            <Button
-              variant="secondary"
-              size="small"
-              onClick={() => {
-                if (!fly(mine.id)) mine.onFar?.()
-              }}
-            >
-              {mine.label}
-            </Button>
-          )}
-        </span>
+      <div className="org-chart__bar">
+        <span className="org-chart__bar-group">{props.controls}</span>
         <span className="org-chart__bar-group">
           <Button
             variant="secondary"
@@ -1135,6 +1114,57 @@ export function OrgChart(props: OrgChartProps) {
               />
             ) : null}
           </BranchList>
+        </div>
+        <div className="org-chart__zoombar" role="toolbar" aria-label="Chart view" data-chart-ui="">
+          <IconButton
+            variant="invisible"
+            size="icon-sm"
+            label="Zoom out"
+            onClick={() => commit(zoomStep(view.current, -1, bounds()), true)}
+          >
+            <Minus aria-hidden size={14} />
+          </IconButton>
+          <span className="org-chart__zoom" aria-live="polite" ref={zoomLabel}>
+            100%
+          </span>
+          <IconButton
+            variant="invisible"
+            size="icon-sm"
+            label="Zoom in"
+            onClick={() => commit(zoomStep(view.current, 1, bounds()), true)}
+          >
+            <Plus aria-hidden size={14} />
+          </IconButton>
+          <Button
+            variant="invisible"
+            size="small"
+            onClick={() =>
+              commit(fitView({ width: layout.width, height: layout.height }, bounds()), true)
+            }
+          >
+            Fit
+          </Button>
+          <Button
+            variant="invisible"
+            size="small"
+            onClick={() => {
+              const box = bounds()
+              commit(zoomAt(view.current, 1, { x: box.width / 2, y: box.height / 2 }), true)
+            }}
+          >
+            100%
+          </Button>
+          {mine && (
+            <Button
+              variant="invisible"
+              size="small"
+              onClick={() => {
+                if (!fly(mine.id)) mine.onFar?.()
+              }}
+            >
+              {mine.label}
+            </Button>
+          )}
         </div>
         <svg
           className="org-chart__mini"

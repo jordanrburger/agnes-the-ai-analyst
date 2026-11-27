@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { AgentAvatar } from './AgentAvatar'
 import { IDENTITY_COLORS } from './identityColors'
 import { LogoOrMonogram } from './LogoOrMonogram'
 import {
@@ -28,14 +29,20 @@ function card(
     loadingLabel: `Loading ${title}`,
     moreLabel: 'Show more',
     href: '#',
+    avatar:
+      extra.kind === 'accent' ? (
+        <AgentAvatar seed={id} size={extra.slim ? 20 : 28} />
+      ) : (
+        <LogoOrMonogram name={title} size={28} neutral />
+      ),
     ...extra,
   }
 }
 
 const NODES = [
-  card('ava', 'Ava Novak', 3, { subtitle: 'Head of Finance', note: '3 reports · 9 in all' }),
-  card('ben', 'Ben Král', 2, { current: true, title: 'Ben Král (you)' }),
-  card('cleo', 'Cleo Dvořák', 4, { note: '+ 4 reports · 12 in all' }),
+  card('ava', 'Ava Novak', 3, { subtitle: 'Head of Finance', reports: 2, agents: 1 }),
+  card('ben', 'Ben Král', 2, { current: true, title: 'Ben Král (you)', reports: 2 }),
+  card('cleo', 'Cleo Dvořák', 4, { reports: 4 }),
   card('dan', 'Dan Marek', 0),
   card('eva', 'Eva Horák', 0),
   card('desk', 'Release Desk', 2, {
@@ -47,8 +54,8 @@ const NODES = [
       detail: 'led by Release Desk · accountable Ava Novak',
     },
   }),
-  card('fix', 'Fixer', 0, { kind: 'accent', subtitle: 'Accountable: Ava Novak' }),
-  card('check', 'Checker', 0, { kind: 'accent', subtitle: 'Accountable: Ava Novak' }),
+  card('fix', 'Fixer', 0, { kind: 'accent', slim: true, subtitle: 'Accountable: Ava Novak' }),
+  card('check', 'Checker', 0, { kind: 'accent', slim: true, subtitle: 'Accountable: Ava Novak' }),
 ]
 
 const TREE: OrgChartTree = {
@@ -138,8 +145,8 @@ export const WithHeat: Story = {
 export const StartedFromAPerson: Story = { args: { start: 'ava' } }
 
 export const WithControls: Story = {
-  render: (args) => (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+  args: {
+    controls: (
       <OrgChartControls
         chip={
           <OrgChartChip
@@ -151,9 +158,8 @@ export const WithControls: Story = {
         onExpandAll={() => undefined}
         onCollapseAll={() => undefined}
       />
-      <OrgChart {...args} />
-    </div>
-  ),
+    ),
+  },
 }
 
 const DOTS = [0, 2].map((slot, index) => ({
