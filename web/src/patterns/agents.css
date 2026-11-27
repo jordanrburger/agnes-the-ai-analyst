@@ -1239,8 +1239,8 @@
 }
 .agent-panel-about__stack > *,
 .agent-panel-about__line > *,
-.agent-panel-about .agent-detail__chips,
-.agent-panel-about .agent-detail__chips > li {
+.agent-detail__chips,
+.agent-detail__chips > li {
   min-width: 0;
   max-width: 100%;
 }
