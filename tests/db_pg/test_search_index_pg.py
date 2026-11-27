@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 
 import pytest
@@ -258,40 +259,44 @@ def test_the_query_the_search_runs_is_served_by_the_index(pgvector):
     assert "ix_search_vectors_hnsw_" in plan, plan
 
 
-def test_a_scope_that_starves_the_index_scan_gets_the_exact_answer(pgvector):
-    import random
-
+@contextlib.contextmanager
+def _database_settings(engine, repo, *settings):
     import sqlalchemy as sa
 
-    repo = search_index_repo()
-    rng = random.Random(3)
-    near = [1.0] + [0.0] * 7
-    far = [-1.0] + [0.0] * 7
-    for owner, vector, count in (("owner-b", near, 3000), ("owner-a", far, 20)):
-        rows = [_doc(f"{owner}-{i}", f"{owner} text {i}", owner) for i in range(count)]
-        ids = repo.upsert_documents("note_chunk", rows)
-        repo.set_vectors(
-            "bge-m3", [(ids[r["source_id"]], [x + rng.uniform(-0.01, 0.01) for x in vector]) for r in rows]
-        )
-    scope = OwnerRefScope({"note_chunk": frozenset({"owner-a"})})
-    exact = repo.vector_candidates("bge-m3", near, scope, 5)
-    assert len(exact) == 5
-    assert repo.ensure_vector_index("bge-m3") is True
-    settings = "hnsw.max_scan_tuples = 3", "enable_sort = off"
-    with pgvector.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-        database = conn.execute(sa.text("SELECT current_database()")).scalar()
+    from src.sql_ident import quote_ident
+
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        database = quote_ident(conn.execute(sa.text("SELECT current_database()")).scalar())
         for setting in settings:
-            conn.execute(sa.text(f'ALTER DATABASE "{database}" SET {setting}'))
+            conn.execute(sa.text(f"ALTER DATABASE {database} SET {setting}"))
     repo._engine.dispose()
     try:
-        rows = repo.vector_candidates("bge-m3", near, scope, 5)
+        yield
     finally:
-        with pgvector.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
             for setting in settings:
-                conn.execute(sa.text(f'ALTER DATABASE "{database}" RESET {setting.split(" ")[0]}'))
+                conn.execute(sa.text(f"ALTER DATABASE {database} RESET {setting.split(' ')[0]}"))
         repo._engine.dispose()
 
-    assert [r["id"] for r in rows] == [r["id"] for r in exact]
+
+def test_an_index_scan_that_comes_back_short_is_completed_by_the_exact_scan_without_losing_its_own_hits(
+    pgvector, monkeypatch
+):
+    repo = search_index_repo()
+    vectors = [[0.0, 1.0], [0.1, 1.0], [0.2, 1.0], [1.0, 0.0]]
+    ids = repo.upsert_documents("note_chunk", [_doc(f"d{i}", f"text {i}", "owner-a") for i in range(4)])
+    repo.set_vectors("bge-m3", [(ids[f"d{i}"], v) for i, v in enumerate(vectors)])
+    assert repo.ensure_vector_index("bge-m3") is True
+    scope = OwnerRefScope({"note_chunk": frozenset({"owner-a"})})
+    best = repo.vector_candidates("bge-m3", [1.0, 0.0], scope, 1)[0]
+    assert best["source_id"] == "d3"
+    monkeypatch.setattr(repo, "_indexed_candidates", lambda *args, **kwargs: [best])
+
+    rows = repo.vector_candidates("bge-m3", [1.0, 0.0], scope, 3, scan_cap=2)
+
+    assert [r["source_id"] for r in rows][0] == "d3"
+    assert len(rows) == 3
+    assert len({r["id"] for r in rows}) == 3
 
 
 def test_a_retired_model_takes_its_index_and_an_odd_model_name_never_reaches_sql(pgvector):
@@ -308,3 +313,25 @@ def test_a_retired_model_takes_its_index_and_an_odd_model_name_never_reaches_sql
     assert repo.vector_index_dimensions("bge-small") is None
     assert repo.vector_index_dimensions("bge-m3") == 2
     assert repo.ensure_vector_indexes(min_rows=5) == []
+
+
+def test_a_failing_index_cleanup_leaves_the_committed_removal_reported(pgvector):
+    import sqlalchemy as sa
+
+    repo = search_index_repo()
+    ids = repo.upsert_documents("note_chunk", [_doc("a", "alpha")])
+    repo.set_vectors("bge-m3", [(ids["a"], [1.0, 0.0])])
+    repo.set_vectors("bge-small", [(ids["a"], [1.0, 0.0, 0.5])])
+    assert repo.ensure_vector_index("bge-small") is True
+
+    with _database_settings(pgvector, repo, "lock_timeout = '300ms'"):
+        with pgvector.connect() as holder:
+            tx = holder.begin()
+            holder.execute(sa.text("LOCK TABLE search_vectors IN SHARE UPDATE EXCLUSIVE MODE"))
+            try:
+                assert repo.delete_other_models(["bge-m3"]) == 1
+            finally:
+                tx.rollback()
+
+    assert repo.stored_models() == {"bge-m3"}
+    assert repo.vector_index_dimensions("bge-small") == 3

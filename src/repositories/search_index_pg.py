@@ -301,6 +301,7 @@ class SearchIndexPgRepository:
             return []
         readable = scope.readable_documents("d")
         indexed = self.vector_index_dimensions(model) if _MODEL_LITERAL.fullmatch(model) else None
+        found: list[dict[str, Any]] = []
         if indexed is not None and indexed == len(query_vector):
             found = self._indexed_candidates(model, query_vector, readable, limit, kinds)
             if len(found) >= int(limit):
@@ -317,13 +318,20 @@ class SearchIndexPgRepository:
         with self._engine.connect() as conn:
             rows = [dict(row) for row in conn.execute(stmt, params).mappings()]
         if not rows:
-            return []
+            return found
         matrix = np.asarray([row.pop("embedding") for row in rows], dtype=np.float32)
         query = np.asarray(query_vector, dtype=np.float32)
         norms = np.linalg.norm(matrix, axis=1) * (np.linalg.norm(query) or 1.0)
         scores = (matrix @ query) / np.where(norms == 0, 1.0, norms)
         order = np.argsort(-scores, kind="stable")[: int(limit)]
-        return [{**rows[i], "score": float(scores[i])} for i in order]
+        ranked = [{**rows[i], "score": float(scores[i])} for i in order]
+        if not found:
+            return ranked
+        best = {row["id"]: row for row in ranked}
+        for row in found:
+            if row["id"] not in best or best[row["id"]]["score"] < row["score"]:
+                best[row["id"]] = row
+        return sorted(best.values(), key=lambda row: (-row["score"], row["id"]))[: int(limit)]
 
     @staticmethod
     def _indexed_statement(
