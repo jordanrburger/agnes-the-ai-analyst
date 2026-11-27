@@ -121,7 +121,7 @@
 
 .org-chart__mini {
   position: absolute;
-  left: 0;
+  right: 0;
   bottom: var(--space-3);
   width: 160px;
   height: 104px;
@@ -334,7 +334,7 @@
 
 .org-chart__zoombar {
   position: absolute;
-  right: 0;
+  right: calc(160px + var(--space-3));
   bottom: var(--space-3);
   display: flex;
   align-items: center;
@@ -344,6 +344,12 @@
   border-radius: var(--ds-radius-lg);
   background: var(--ds-surface);
   cursor: default;
+}
+
+@media (max-width: 820px) {
+  .org-chart__zoombar {
+    right: 0;
+  }
 }
 
 .org-chart__state {
