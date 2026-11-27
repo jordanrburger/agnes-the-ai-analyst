@@ -75,6 +75,8 @@ export interface IndexSearchDrawn {
 export interface IndexSearchServer extends IndexSearchBase {
   server: true
   searchText?: never
+  /** The term the shown rows were fetched for, while a new one waits to reach the URL. */
+  fetchedFor?: string
   debounce?: { maxLength: number }
   drawn?: IndexSearchDrawn
 }

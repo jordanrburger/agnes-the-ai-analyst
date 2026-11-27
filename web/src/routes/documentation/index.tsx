@@ -94,6 +94,7 @@ function DocumentationRoute() {
             value: capTyped(term),
             onChange: (next) => setTerm(capTyped(next)),
             server: true,
+            fetchedFor: submitted,
           }}
           nothingFound="Nothing matched. Try fewer or different words."
           nothingFoundActions={<NothingMatchedActions brandShort={brandShort} />}
