@@ -2214,7 +2214,9 @@ provider is removed; see
 `customer-instance` Terraform module no longer runs the engine: set
 `chat_provider = "docker"`, and delete the `kai_agent_*` and `kai_sandbox_*`
 inputs from the root module (the module-level ones are ignored for one release,
-then removed).
+then removed). A root whose VM ran the engine keeps `kai_agent_jwt_secret` until
+the apply that recreates that VM with `-replace`: the VM's old startup script
+reads that secret at every boot.
 
 **Full operator guide** — provider setup and prerequisites: [`cloud-chat.md`](cloud-chat.md)
 

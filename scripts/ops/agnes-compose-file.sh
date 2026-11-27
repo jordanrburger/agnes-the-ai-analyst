@@ -44,7 +44,7 @@
 # in CONFIG_FILES) so a running VM picks up a fix within 5 minutes, not
 # only at the next reboot.
 
-if [ "$0" = /usr/local/bin/agnes-auto-upgrade.sh ] && [ "$(command -v prepare_native_sidecar 2>/dev/null || true)" != prepare_native_sidecar ]; then
+if [ "$0" = /usr/local/bin/agnes-auto-upgrade.sh ] && { [ "$(command -v prepare_native_sidecar 2>/dev/null || true)" != prepare_native_sidecar ] || [ "${CHAT_PROVIDER:-}" = kai-agent ]; }; then
     if [ -z "${EXTRACT_CID:-}" ] \
         || ! docker cp "$EXTRACT_CID:/opt/agnes-host/agnes-auto-upgrade.sh" /usr/local/bin/agnes-auto-upgrade.sh.new >/dev/null 2>&1 \
         || ! chmod 0755 /usr/local/bin/agnes-auto-upgrade.sh.new \

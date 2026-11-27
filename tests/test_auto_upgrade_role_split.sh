@@ -1509,7 +1509,7 @@ rm -rf "$tmp"
 fi
 
 if scenario_selected handoff; then
-for handoff_case in ready build-failed probe-failed helper-missing copy-failed chmod-failed install-failed; do
+for handoff_case in ready build-failed probe-failed helper-missing copy-failed chmod-failed install-failed kai-provider; do
     run_scenario "driver-handoff-$handoff_case"
     canonical_driver="$tmp/usr-local-bin/agnes-auto-upgrade.sh"
     host_artifacts="$tmp/host-artifacts"
@@ -1534,6 +1534,8 @@ set -euo pipefail
 cd /opt/agnes
 exec 9>/var/lock/agnes-auto-upgrade.lock
 flock -n 9
+CHAT_PROVIDER=${LEGACY_CHAT_PROVIDER:-}
+[ -z "$CHAT_PROVIDER" ] || prepare_native_sidecar() { :; }
 EXTRACT_CID=$(docker create candidate@sha256:pinned)
 trap 'docker rm -f "$EXTRACT_CID" >/dev/null 2>&1 || true' EXIT
 docker cp "$EXTRACT_CID:/opt/agnes-host/scripts/ops/agnes-compose-file.sh" scripts/ops/agnes-compose-file.sh.new
@@ -1554,7 +1556,12 @@ LEGACY
 exec "$(dirname "$0")/runtime-python" -c 'import fcntl, sys; fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)' "$@"
 FLOCK
     chmod +x "$fake_bin/flock"
+    legacy_chat_provider=""
     case "$handoff_case" in
+        kai-provider)
+            legacy_chat_provider=kai-agent
+            printf 'AGNES_CHAT_PROVIDER=kai-agent\n' >> "$tmp/opt/agnes/.env"
+            ;;
         copy-failed) rm "$host_artifacts/agnes-auto-upgrade.sh" ;;
         chmod-failed|install-failed)
             command_name=chmod
@@ -1572,6 +1579,7 @@ FLOCK
     TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
         READYZ_STATE_DIR="$readyz_state_dir" FAKE_EXTRACT_CID=extractcid123 \
         FAKE_HOST_ARTIFACTS_DIR="$host_artifacts" PATH="$fake_bin:$PATH" \
+        LEGACY_CHAT_PROVIDER="$legacy_chat_provider" \
         bash "$canonical_driver" || rc=$?
     case "$handoff_case" in
         copy-failed|chmod-failed|install-failed)
@@ -1641,6 +1649,10 @@ FLOCK
             || fail "driver-handoff-$handoff_case: refusal must preserve the applied marker"
         [ "$(cat "$tmp/opt/agnes/state/config-hash")" = serving-config-hash ] \
             || fail "driver-handoff-$handoff_case: refusal must preserve the published config hash"
+        if [ "$handoff_case" = kai-provider ]; then
+            grep -qiF unsupported "$transcript" \
+                || fail "driver-handoff-kai-provider: the candidate driver must alert on a kai-agent pin"
+        fi
     fi
     printf 'OK: driver-handoff-%s\n' "$handoff_case"
     rm -rf "$tmp"

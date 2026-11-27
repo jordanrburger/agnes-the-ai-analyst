@@ -32,7 +32,7 @@ Default is **off**. The provider defaults to `docker`; resolution is
    ```yaml
    chat:
      enabled: true
-     provider: docker                         # the default — may be omitted
+     provider: docker                         # the app's default, but pin it: the host updater skips sandbox preparation without it
    ```
 2. **Set environment variables on the Agnes server:**
 
@@ -81,7 +81,15 @@ What to do:
   `kai_agent_*` and `kai_sandbox_*` fields are ignored, the module-level
   `kai_agent_*` and `kai_sandbox_image` inputs are ignored for one release and
   then removed, and `chat_provider = "kai-agent"` fails the plan. Delete those
-  inputs from the root module and set `chat_provider = "docker"`.
+  inputs from the root module and set `chat_provider = "docker"`. The one
+  exception is `kai_agent_jwt_secret` on a root whose VM ran the engine: it
+  keeps the VM's read access to that secret, which the VM's old startup script
+  needs at every boot, so delete it in the apply that recreates the VM with
+  `-replace`, or after.
+- On a self-hosted install that added `docker-compose.kai-agent.yml` to
+  `COMPOSE_FILE` in `.env`, remove it there. The host updater and certificate
+  rotation already leave it out, but they do not rewrite `.env`, so a plain
+  `docker compose up` would still start the engine.
 
 ## Removed: the `e2b` provider
 

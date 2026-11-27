@@ -1368,7 +1368,7 @@ variable "kai_agent_image" {
 }
 
 variable "kai_agent_jwt_secret" {
-  description = "Deprecated, ignored. The Kai engine was removed from the module; delete this input from the root module. It is removed in a later release."
+  description = "Deprecated. The Kai engine was removed from the module and this secret reaches no startup script. It only keeps the VM service account's read access to the secret, because a VM created by an earlier release still reads it at every boot. Delete this input in the same apply that replaces such a VM, or after. It is removed in a later release."
   type        = string
   default     = ""
 }

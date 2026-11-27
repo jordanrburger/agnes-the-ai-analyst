@@ -84,6 +84,7 @@ locals {
       toset(keys(var.runtime_secret_env_multiline)),
       toset(var.runtime_secrets),
       local.dispatcher_secrets,
+      local.kai_agent_secrets,
       local.per_instance_oauth_secrets,
     ),
   ) : toset([])
@@ -165,7 +166,7 @@ locals {
   otel_collector_version     = "0.163.2"
   otel_collector_deb_sha256  = "5a175c93c5a560368c1bdbf0ec25fdc06e7b7d852f424bf7dbc36da6fd495db7"
   otel_collector_any_enabled = anytrue([for inst in local.all_instances : inst.otel_collector_enabled])
-  otel_collector_secrets     = local.otel_collector_any_enabled ? setsubtract(toset(compact([var.otel_collector.token_secret])), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), local.dispatcher_secrets, local.per_instance_oauth_secrets, local.datadog_secrets, toset(flatten([for inst in local.all_instances : keys(inst.runtime_secret_env)])))) : toset([])
+  otel_collector_secrets     = local.otel_collector_any_enabled ? setsubtract(toset(compact([var.otel_collector.token_secret])), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), local.dispatcher_secrets, local.kai_agent_secrets, local.per_instance_oauth_secrets, local.datadog_secrets, toset(flatten([for inst in local.all_instances : keys(inst.runtime_secret_env)])))) : toset([])
   otel_collector_journald_units = [
     "agnes-db-backup.service",
     "agnes-db-restore-full.service",
@@ -228,6 +229,10 @@ locals {
     var.dispatcher_vertex_sa_secret,
   ])) : toset([])
 
+  kai_agent_secrets = setsubtract(toset(compact([
+    var.kai_agent_jwt_secret,
+  ])), setunion(toset(keys(var.runtime_secret_env)), toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), local.dispatcher_secrets, local.per_instance_oauth_secrets))
+
   # What each VM's startup script receives as `runtime_secret_env`: the
   # module-wide map plus the instance's own, the latter winning.
   merged_runtime_secret_env = {
@@ -252,6 +257,7 @@ locals {
       toset(keys(var.runtime_secret_env_multiline)),
       toset(var.runtime_secrets),
       local.dispatcher_secrets,
+      local.kai_agent_secrets,
       local.per_instance_oauth_secrets,
       local.datadog_secrets,
     ),
@@ -720,6 +726,14 @@ resource "google_secret_manager_secret_iam_member" "vm_runtime_env_multiline" {
 # already exist (created out-of-band, like the OAuth clients above).
 resource "google_secret_manager_secret_iam_member" "vm_dispatcher" {
   for_each  = local.dispatcher_secrets
+  project   = var.gcp_project_id
+  secret_id = each.value
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.vm.email}"
+}
+
+resource "google_secret_manager_secret_iam_member" "vm_kai_agent" {
+  for_each  = local.kai_agent_secrets
   project   = var.gcp_project_id
   secret_id = each.value
   role      = "roles/secretmanager.secretAccessor"
@@ -1245,6 +1259,7 @@ resource "google_compute_instance" "vm" {
     google_secret_manager_secret_iam_member.vm_runtime_env_multiline,
     google_secret_manager_secret_iam_member.vm_oauth,
     google_secret_manager_secret_iam_member.vm_dispatcher,
+    google_secret_manager_secret_iam_member.vm_kai_agent,
     google_secret_manager_secret_iam_member.vm_datadog,
     google_secret_manager_secret_iam_member.vm_otel_collector,
     google_secret_manager_secret_version.jwt,

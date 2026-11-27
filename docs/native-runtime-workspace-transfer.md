@@ -40,8 +40,21 @@ archive can be imported while the instance serves chats:
 python scripts/ops/prepare_chat_runtime.py --background \
   --chat-id '<Agnes conversation ID>' \
   --archive '/secure/export/workspace.tar' \
+  --expected-engine-key '<engine chat ID recorded when the archive was taken>' \
   --source-quiesced
 ```
+
+`--expected-engine-key` makes the import refuse a conversation that moved to
+another Kai engine period after the archive was taken, so an archive is never
+installed into a later period. Pass the key recorded with the archive: for an
+archive from the cutover export, its conversation's entry under `real` in that
+capture's `sources.json` (`jq -r --arg id '<Agnes conversation ID>' '.real[$id]'
+<export root>/sources.json`; the archive is
+`<export root>/archives/<capture ID>/<Agnes conversation ID>.tar`), and for an
+archive taken another way, the `engine_chat_id` that `--inventory` listed for
+the conversation at that time. Do not import an archive whose key was not
+recorded: the importer would otherwise label it with the conversation's current
+period, which it cannot verify against the archive.
 
 This needs Postgres and `chat.provider: docker`. The archive must have been
 taken while the source sandbox was stopped, start at the workspace root (for

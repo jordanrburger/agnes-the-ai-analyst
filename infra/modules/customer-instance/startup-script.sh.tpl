@@ -605,13 +605,6 @@ cd "$APP_DIR"
 #     internet is no longer required for boot.
 #   - Rollback: revert is one tag bump. Curl-from-main has no per-customer
 #     rollback path.
-#
-# Registry auth: when the image lives in GCP Artifact Registry
-# (*-docker.pkg.dev) the VM's own service account authenticates the pull —
-# grant it artifactregistry.reader on the repository. The
-# credential helper lands in root's docker config, so the recurring
-# agnes-auto-upgrade tick inherits it with no extra step. Any other private
-# registry needs pre-authenticated pull access on the VM.
 IMAGE_HOST="$${IMAGE_REPO%%/*}"
 case "$IMAGE_HOST" in
     *-docker.pkg.dev) gcloud auth configure-docker "$IMAGE_HOST" --quiet \
@@ -1510,20 +1503,6 @@ else
     COMPOSE_FILE_VALUE="docker-compose.yml:docker-compose.prod.yml:docker-compose.host-mount.yml"
 fi
 
-# GCP Cloud Logging overlay — the canonical resolver's own gate
-# (scripts/ops/agnes-compose-file.sh::agnes_gcp_logging_active, sourced in
-# section 3 next to the boot-time driver probe), reused here because only
-# the recurring drivers (agnes-auto-upgrade.sh, agnes-state-applier.sh)
-# call agnes_resolve_compose_file; this script's first
-# `docker compose up -d` builds COMPOSE_FILE_VALUE itself. Without this
-# append the very first boot ran the stack on the json-file driver, and the
-# first auto-upgrade tick lazily initializes its config marker to the status
-# quo (no drift detected) — so logs didn't reach Cloud Logging until some
-# unrelated recreate. Section 3 above removed the extracted file whenever
-# Cloud Logging is not the chosen destination (container_logs_destination)
-# and armed $APP_DIR/.gcp-logging-ok only when something answered on the
-# collector's forward port, so file presence + marker is the single switch,
-# exactly as the resolver sees it (#1557, #1558).
 if agnes_gcp_logging_active "$APP_DIR"; then
     COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.gcp-logging.yml"
 fi
@@ -1850,18 +1829,6 @@ AGNES_APP_MEM_LIMIT=$RESOLVED_APP_MEM_LIMIT
 AGNES_SCHEDULER_MEM_LIMIT=$RESOLVED_SCHEDULER_MEM_LIMIT
 AGNES_APP_CPUS=${app_cpus}
 AGNES_SCHEDULER_CPUS=${scheduler_cpus}
-# home_route / studio_enabled / theme / experience / data_source.type do NOT
-# write env lines here (D1, 2026-08 + residual): an always-wins line
-# rewritten into this file on EVERY boot permanently shadowed the admin UI's
-# `/admin/server-config` control of the same knob. They ride the
-# instance_branding_b64 first-boot-only seed instead — see section 2's
-# INSTANCE_YAML block above. $DATA_SOURCE (the bash var, not an env line) is
-# still used further up in this script to decide whether to fetch the
-# keboola-storage-token secret — that boot-time decision is unrelated to what
-# the running app reads back as its config. chat_provider is the one
-# exception that still writes an env line: it pins deployment-provisioned
-# backing (the apps-runner), not a pure presentation
-# choice.
 %{ if chat_provider != "" ~}
 AGNES_CHAT_PROVIDER=${chat_provider}
 %{ endif ~}
@@ -2121,13 +2088,6 @@ COMPOSE_FILE_DEFAULT="docker-compose.yml:docker-compose.prod.yml:docker-compose.
 set -a; . "$APP_DIR/.env"; set +a
 export COMPOSE_FILE="$${COMPOSE_FILE:-$COMPOSE_FILE_DEFAULT}"
 %{ if extraction_worker_enabled ~}
-# Same never-gate-the-machine posture for the extraction lane: its worker
-# image comes from a private registry, so an unpullable image would fail the
-# strict pull below and abort this script before cron and the watchdog are
-# installed. The .env keeps the FULL list either
-# way: the coordination env lines and the overlay must engage together on
-# every later tick, or the app boots multi-process without a redis to
-# coordinate through.
 EXTRACTION_FULL_COMPOSE_FILE="$COMPOSE_FILE"
 export COMPOSE_FILE="$${COMPOSE_FILE%:docker-compose.extraction.yml}"
 %{ endif ~}

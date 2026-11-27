@@ -148,6 +148,11 @@ run "retired_kai_engine_inputs_plan_and_reach_nothing" {
     ])
     error_message = "a retired Kai engine input still reaches a startup script"
   }
+
+  assert {
+    condition     = keys(google_secret_manager_secret_iam_member.vm_kai_agent) == ["example-kai-jwt"]
+    error_message = "the VM service account lost read access to the Kai JWT secret that a VM created by an earlier release reads at boot"
+  }
 }
 
 run "retired_kai_agent_chat_provider_fails_the_plan" {
