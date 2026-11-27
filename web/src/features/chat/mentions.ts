@@ -75,6 +75,4 @@ export const mentionCommands = (items: readonly MentionItem[], query = ''): Prom
 }
 
 export const mentionGroupHeading = (group: string) =>
-  group === 'table' || group === 'artifact' || group === 'person'
-    ? `${KIND_WORD[group]}s`
-    : group
+  group === 'table' || group === 'artifact' || group === 'person' ? `${KIND_WORD[group]}s` : group

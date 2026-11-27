@@ -143,12 +143,7 @@ const AGNES_DATA_COMMAND = /^\s*agnes\s+(catalog|schema|describe|query|snapshot|
 
 const CHAINED = /&&|\|\||[;|]/
 
-const AGNES_SERVERS = new Set([
-  'agnes',
-  'agnes-wallet',
-  'agnes-foundation',
-  'host',
-])
+const AGNES_SERVERS = new Set(['agnes', 'agnes-wallet', 'agnes-foundation', 'host'])
 
 const isDataCommand = (command: string) =>
   AGNES_DATA_COMMAND.test(command) &&

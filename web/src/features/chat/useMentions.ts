@@ -56,11 +56,7 @@ export const useMentions = (
     placeholderData: keepPreviousData,
   })
   const items = useMemo<MentionItem[]>(
-    () => [
-      ...(tables.data ?? []),
-      ...(artifacts.data ?? []),
-      ...(users.data ?? []),
-    ],
+    () => [...(tables.data ?? []), ...(artifacts.data ?? []), ...(users.data ?? [])],
     [tables.data, artifacts.data, users.data],
   )
   const commands = useMemo<PromptCommand[]>(() => mentionCommands(items, typed), [items, typed])

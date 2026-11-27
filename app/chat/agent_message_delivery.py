@@ -200,29 +200,35 @@ async def _deliver_in_process(agent: dict, payload: dict, timeout_s: int) -> Any
 
 async def _deliver_sandbox(manager: Any, payload: dict, timeout_s: int) -> dict:
     from app.chat.headless import HeadlessSink, _harvest_after_turn
+    from app.chat.manager import UserMessagePersistedButUndelivered
 
     chat_id = payload["session_id"]
     live = next((entry for entry in manager.list_live() if entry.chat_id == chat_id), None)
     sink = HeadlessSink()
     await manager.attach(chat_id, sink, is_primary=live is None or not live.sinks)
     try:
-        message_id = await manager.send_user_message(
-            chat_id,
-            payload["text"],
-            sender_email=payload["owner_email"],
-            client_msg_id=payload["client_msg_id"],
-            sender_agent_id=payload["sender_agent_id"],
-            sender_session_id=payload["sender_session_id"],
-        )
-        if message_id:
-            await manager.announce_user_message(
+        try:
+            message_id = await manager.send_user_message(
                 chat_id,
-                text=payload["text"],
+                payload["text"],
                 sender_email=payload["owner_email"],
-                message_id=message_id,
                 client_msg_id=payload["client_msg_id"],
-                sender_agent=await asyncio.to_thread(service.sender_agent_view, payload["sender_agent_id"]),
+                sender_agent_id=payload["sender_agent_id"],
+                sender_session_id=payload["sender_session_id"],
             )
+        except UserMessagePersistedButUndelivered:
+            logger.warning("agent message: %s persisted in %s but not delivered", payload["client_msg_id"], chat_id)
+            return {"status": "undelivered", "runtime": "sandbox"}
+        if not message_id:
+            return {"status": "duplicate", "runtime": "sandbox"}
+        await manager.announce_user_message(
+            chat_id,
+            text=payload["text"],
+            sender_email=payload["owner_email"],
+            message_id=message_id,
+            client_msg_id=payload["client_msg_id"],
+            sender_agent=await asyncio.to_thread(service.sender_agent_view, payload["sender_agent_id"]),
+        )
         timed_out = await _wait_until_idle(manager, chat_id, sink, timeout_s)
         if not timed_out:
             await _harvest_after_turn(manager, chat_id, payload["agent_id"], None)

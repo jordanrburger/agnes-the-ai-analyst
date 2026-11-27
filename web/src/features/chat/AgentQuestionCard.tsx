@@ -1,13 +1,7 @@
 import { Button, ButtonInline, Textarea } from '@keboola/design'
 import { MessageCircleIcon } from '@keboola/design/icons'
 import { useState } from 'react'
-import {
-  ChatCard,
-  ChatCardActions,
-  ChatCardHead,
-  MarginNote,
-  MarkBadge,
-} from '../../patterns'
+import { ChatCard, ChatCardActions, ChatCardHead, MarginNote, MarkBadge } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { errorCode, errorStatus, type ChatApi } from './api'
 import {

@@ -1,13 +1,7 @@
 import { formatUsd } from '../../patterns/numberFormat'
 import { itemTrouble, type ReachItem } from '../agent-conversation/reachTrouble'
 
-export type CardKey =
-  | 'works'
-  | 'activity'
-  | 'outputs'
-  | 'schedule'
-  | 'budget'
-  | 'about'
+export type CardKey = 'works' | 'activity' | 'outputs' | 'schedule' | 'budget' | 'about'
 
 const CARDS_KEY = 'agnes:agent-panel-cards'
 
