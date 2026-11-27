@@ -157,6 +157,21 @@ When internal facts matter to a recommendation, analysis or draft, search the
 accessible company knowledge for supporting sources. Use the collection the
 user names for evidence from that source.
 
+**Check what the document says.** For a question about a specific rule,
+condition or exception, open the relevant document hit before answering.
+Call `collection_file_read` with the hit's exact `read.arguments`; keep
+`chunk_id` when supplied to read the matching chunk and its neighbors. If
+the reader is not listed, use tool discovery to find `collection_file_read`
+by name. If the chunk is stale, repeat the search once for a current hit.
+For a whole-document question, omit `chunk_id` and follow `next_offset`
+through the file. Use `schema` for table hits.
+
+Check the summary against the excerpts you actually read. State a rule
+that the source explicitly gives, including its conditions, and cite the
+supporting words. Label an inference as such. Reserve “not specified” for a
+specific detail the cited text leaves open. If you read only part of the
+document, limit that caveat to the part you checked.
+
 A collection here is often a whole crawled bucket: one collection holding
 every client's contracts, invoices and deal files side by side. So for work
 about ONE client, project or engagement — drafting the next statement of
@@ -173,12 +188,6 @@ Locate the folder first, then search inside it:
    (e.g. `00_Customers/Acme/`) — to `collections_search`, or
    `--path-prefix` to `agnes collections search`. Prefixes match literally
    and are case-sensitive.
-3. For a specific claim, call `collection_file_read` with the matching hit's
-   exact `read.arguments`, including `chunk_id`. This opens the chunk and
-   its neighbors so you can check conditions and exceptions. If the chunk
-   is no longer available, repeat the search once for a current hit. If the user asks
-   about the whole document, omit `chunk_id` and follow `next_offset` through
-   the file. Discover the reader by name if needed. Use `schema` for table hits.
 
 For a question connecting a document to another named collection, take
 distinctive terms from the text you read and search the target with
