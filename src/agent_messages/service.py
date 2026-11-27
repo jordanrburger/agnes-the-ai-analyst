@@ -228,6 +228,17 @@ def resolve(session: Any, caller_user_id: str, caller_email: str, ref: str) -> T
             extra={"candidates": agent_candidates(matches)},
         )
 
+    by_id = agent_by_id(value)
+    if (
+        by_id is not None
+        and str(by_id.get("owner_user_id")) != str(caller_user_id)
+        and (by_id.get("status") or "") not in ("draft", "scratch")
+        and all(str(a["id"]) != str(by_id["id"]) for a in usable_agents(caller_user_id))
+    ):
+        target = _colleague_agent_target(caller_email, by_id)
+        if target is not None:
+            return target
+
     people = [p for p in sharing.find_colleagues(value) if not _same(p.get("email"), caller_email)]
     if len(people) > 1:
         raise MessageRefused(
