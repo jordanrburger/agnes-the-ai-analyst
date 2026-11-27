@@ -568,6 +568,8 @@ def _start_manual_run(row: dict[str, Any], agent: dict[str, Any], user: dict[str
 def _ensure_owner_conversation(owner: dict[str, Any], agent: dict[str, Any]) -> None:
     from app.chat.agent_conversations import ensure_main_for_run
 
+    if agent.get("is_default"):
+        return
     try:
         ensure_main_for_run(owner["email"], agent["id"])
     except Exception:
@@ -947,6 +949,9 @@ def set_own_schedule(
             raise _err(
                 409, "own_settings_conflict", "This routine changed at the same moment; read it again and retry"
             ) from exc
+    from app.chat.schedule_home import home_schedules
+
+    home_schedules(agent, principal[0], [schedule_id])
     row = repo.get(schedule_id)
     if row is None:
         raise _err(409, "own_settings_conflict", "This routine changed at the same moment; read it again and retry")

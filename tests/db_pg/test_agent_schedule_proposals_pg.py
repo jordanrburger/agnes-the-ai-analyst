@@ -269,6 +269,36 @@ def test_a_draft_agent_and_a_taken_name_are_refused(world):
     assert draft.status_code == 409 and draft.json()["detail"]["code"] == "agent_is_draft"
 
 
+def test_a_schedule_set_up_in_a_default_agent_chat_reports_its_runs_into_that_chat(world, monkeypatch):
+    from app.chat import copilot_background_runs
+    from src.repositories import agent_runs_repo, agent_schedules_repo, agents_repo
+
+    world.agent_id = agents_repo().get_or_create_default("owner1")["id"]
+    monkeypatch.setattr(copilot_background_runs, "enabled", lambda config=None: False)
+    assert _propose(world, _live_turn(world)).json()["detail"]["code"] == "default_agent"
+
+    monkeypatch.setattr(copilot_background_runs, "enabled", lambda config=None: True)
+    session = _live_turn(world)
+    proposed = _propose(world, session)
+    assert proposed.status_code == 201
+    url = f"/api/v1/schedule-proposals/{proposed.json()['id']}/confirm"
+    schedule_id = world.client.post(url, headers=_auth(world.owner)).json()["schedule"]["id"]
+    assert agent_schedules_repo().get(schedule_id)["home_session_id"] == session.id
+
+    run_id = f"run_{uuid.uuid4().hex[:16]}"
+    agent_runs_repo().open_run(
+        run_id, world.agent_id, "owner1", "schedule", TERMS["prompt"], status="running", trigger_ref=schedule_id
+    )
+    runs = f"/api/chat/agents/{world.agent_id}/runs"
+    here = world.client.get(runs, params={"session_id": session.id}, headers=_auth(world.owner))
+    assert [item["run_id"] for item in here.json()["items"]] == [run_id]
+    elsewhere = _live_turn(world)
+    there = world.client.get(runs, params={"session_id": elsewhere.id}, headers=_auth(world.owner))
+    assert there.json()["items"] == []
+    found = world.client.get(f"{runs}/{run_id}/conversation", headers=_auth(world.owner))
+    assert found.json()["session_id"] == session.id
+
+
 def test_a_former_owner_cannot_reread_a_created_schedule_and_erasure_removes_proposals(world):
     import sqlalchemy as sa
 

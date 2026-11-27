@@ -59,3 +59,14 @@ Since `agent_chat_setup`, an agent changes its own schedules through `agent_sett
 - `agent_schedule_propose` and its browser-only confirm are unchanged.
 
 Consequence: a person who chose "Everything" accepts that an agent may set up its own routines in their live chat, and sees each one with an Undo.
+
+## Amendment (2026-11-27): the default agent may take a schedule from its chat
+
+Status: accepted (TEAG-3001, product owner decision 2026-11-27).
+
+Decision 2 refused a default agent without a reason of its own. The invariant does not depend on it: a default agent's schedule is still created only by the owner's browser click (or, at "Everything", applied in their live turn with Undo), exactly as for a named agent. What the refusal really prevented was a schedule nobody sees run: the default agent has no main conversation, so its scheduled runs landed nowhere in the chat.
+
+- A schedule of a default agent remembers the chat it was set up from (`agent_schedules.home_session_id`), written when it is created or changed from that chat: a confirmed proposal (the proposal's chat), `PUT /api/v1/own-schedules/{name}`, `PATCH /api/v1/own-settings` and an applied settings change (the change's chat). A change from another chat moves the home there; an unchanged schedule in a full list keeps its home.
+- Its runs are listed as run cards in that chat, beside the chat's background runs (`GET /api/chat/agents/{agent_ref}/runs?session_id=`), and the run's conversation lookup answers that chat.
+- The refusal stays where that chat cannot show the runs: `default_agent` is still answered when chat background runs are unavailable (another engine than Copilot, or the DuckDB app-state backend).
+- A scheduled run of the default agent no longer creates a main conversation for it.

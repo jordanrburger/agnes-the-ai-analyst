@@ -302,6 +302,7 @@ class AgentSchedule(Base):
     #: ``src/repositories/agent_schedules.py``'s module docstring).
     response_format: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     timezone: Mapped[str | None] = mapped_column(String, nullable=True)
+    home_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
     config_revision: Mapped[int] = mapped_column(Integer, server_default=text("1"), nullable=False)
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
