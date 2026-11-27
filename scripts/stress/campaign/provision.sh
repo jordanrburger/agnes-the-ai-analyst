@@ -3,30 +3,43 @@ set -euo pipefail
 source "$(dirname "$0")/env.sh"
 MODE=${1:?usage: provision.sh create | deactivate | purge}
 BASE="https://$STRESS_TARGET_HOST"
+TMP_TOKEN=""
+cleanup() {
+  [ -n "$TMP_TOKEN" ] && rm -f "$TMP_TOKEN"
+  lg "rm -f $REMOTE/admin.jwt" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
 copy_admin_token() {
-  local tmp
-  tmp=$(mktemp)
-  chmod 600 "$tmp"
-  tg "sudo cat $(printf '%q' "$STRESS_TARGET_STATE_DIR")/admin.jwt" > "$tmp"
-  if [ "$(wc -c < "$tmp")" -le 100 ]; then rm -f "$tmp"; echo "no admin token on the target; run prepare.sh" >&2; exit 1; fi
-  lg "umask 077; mkdir -p $REMOTE; cat > $REMOTE/admin.jwt" < "$tmp"
-  rm -f "$tmp"
+  TMP_TOKEN=$(mktemp)
+  chmod 600 "$TMP_TOKEN"
+  tg "sudo cat $STATE_DIR/admin.jwt" > "$TMP_TOKEN"
+  [ "$(wc -c < "$TMP_TOKEN")" -gt 100 ] || { echo "no admin token on the target; run prepare.sh" >&2; exit 1; }
+  lg "umask 077; mkdir -p $REMOTE && rm -f $REMOTE/admin.jwt && cat > $REMOTE/admin.jwt" < "$TMP_TOKEN"
+  rm -f "$TMP_TOKEN"
+  TMP_TOKEN=""
+}
+provision() { lg "cd $REMOTE && .venv/bin/python provision.py $* --base-url $BASE --admin-token-file admin.jwt"; }
+teardown_both() {
+  local failed=0
+  provision teardown --state telemetry.json --prefix stresstele "$@" || failed=1
+  provision teardown --state pats.json --prefix stresspat "$@" || failed=1
+  return "$failed"
 }
 case "$MODE" in
   create)
     : "${STRESS_TELEMETRY_IDENTITIES:?STRESS_TELEMETRY_IDENTITIES is not set}"
     : "${STRESS_PAT_IDENTITIES:?STRESS_PAT_IDENTITIES is not set}"
     copy_admin_token
-    lg "cd $REMOTE && .venv/bin/python provision.py create --base-url $BASE --admin-token-file admin.jwt --identity-kind user --token-kind telemetry --count $STRESS_TELEMETRY_IDENTITIES --prefix stresstele --group stresstele --state telemetry.json 2>&1 | tail -2"
-    lg "cd $REMOTE && .venv/bin/python provision.py create --base-url $BASE --admin-token-file admin.jwt --count $STRESS_PAT_IDENTITIES --prefix stresspat --group stresspat --state pats.json 2>&1 | tail -2"
+    provision create --identity-kind user --token-kind telemetry --count "$STRESS_TELEMETRY_IDENTITIES" --prefix stresstele --group stresstele --state telemetry.json
+    provision create --count "$STRESS_PAT_IDENTITIES" --prefix stresspat --group stresspat --state pats.json
     ;;
   deactivate)
     copy_admin_token
-    lg "cd $REMOTE && for s in telemetry.json pats.json; do [ -f \$s ] && .venv/bin/python provision.py teardown --base-url $BASE --admin-token-file admin.jwt --state \$s 2>&1 | tail -2; done; true"
+    teardown_both
     ;;
   purge)
     copy_admin_token
-    lg "cd $REMOTE && for s in telemetry.json pats.json; do [ -f \$s ] && .venv/bin/python provision.py teardown --base-url $BASE --admin-token-file admin.jwt --state \$s --purge-identities --purge-group --delete-state 2>&1 | tail -2; done; rm -f admin.jwt"
+    teardown_both --purge-identities --purge-group --delete-state
     ;;
   *)
     echo "unknown mode $MODE" >&2

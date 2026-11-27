@@ -356,7 +356,7 @@ disposable hosts and collects three independent records of every run.
 replica_overlay.py       compose overlay: N single-process api replicas, gateway, workers,
                          redis, Caddy least_conn plus the separate MCP stream pool
 concurrent_load.py       heavy-queries (CPU-heavy /api/query, open loop) and mcp-streams
-                         (held GET /api/mcp/http streams that reconnect after a random hold)
+                         (held GET /api/mcp/http streams, reopened after a random wait)
 container_sampler.py     on the target: per-container cgroup CPU, throttling, memory, OOM
                          and restarts, plus Caddy's per-upstream in-flight counts
 caddy_log.py             non-2xx answers from the Caddy log, per line or per minute
@@ -369,15 +369,19 @@ campaign/on_target/*.sh  run on the target as root: setup and restore, switches,
                          admin session token, admin API calls, ledger dump, health polls
 ```
 
-Only ever against disposable instances. Every script refuses to start with a required
-setting missing; nothing in the repository names a host.
+Only ever against disposable instances, and one campaign at a time per host pair:
+`run.sh` takes a lock directory on the generator and refuses to start while another run
+holds it. Every script refuses to start with a required setting missing; nothing in the
+repository names a host.
 
 ### Provision the target and the generator
 
 Two hosts, in the same region and different zones:
 
 - **Target**: an instance big enough for the shape under test, with its own Postgres
-  app-state. The reference campaigns used an `n2-standard-16` with 10 api replicas.
+  app-state (`docker-compose.postgres.yml` or a variant defining `postgres`, `migrate`
+  and `data-migrate` in `COMPOSE_FILE`: every service the overlay adds waits for those
+  jobs and gets the app-state `DATABASE_URL`). The reference campaigns used an `n2-standard-16` with 10 api replicas.
   Start it as an ordinary single-container instance with nothing that adds load or cost
   of its own: no release channel or auto-upgrade (the build is pinned by `prepare.sh`),
   no chat or model access, no metrics agent.
@@ -402,7 +406,7 @@ Copy `campaign/stress.env.example` outside the repository, fill it in and export
 | `STRESS_TARGET_HOST` | the target's public host name |
 | `STRESS_TARGET_APP_DIR` | the compose directory on the target (`/opt/agnes` on a VM) |
 | `STRESS_TARGET_STATE_DIR` | a root-only directory on the target for the backup of the original files, the admin session token and the samplers' output |
-| `STRESS_REMOTE_DIR` | work directory under the login home on both hosts |
+| `STRESS_REMOTE_DIR` | work directory under the login home on both hosts (a plain name) |
 | `STRESS_RUNS_DIR` | local directory that receives one subdirectory per run |
 
 `prepare.sh` also needs `STRESS_IMAGE_REPO`, `STRESS_REPLICAS`, `STRESS_DATA_MOUNT`
@@ -430,14 +434,18 @@ scripts/stress/campaign/provision.sh create
    `AGNES_IMAGE_REPO`, `AGNES_TAG`, Redis coordination and `AGNES_PG_MAX_CONNECTIONS`,
    adds the overlay to `COMPOSE_FILE`, removes the standalone app container, brings the
    stack up with `--profile tls` and turns on the named switches.
+   Before turning switches on it saves the instance overlay (`instance.yaml`) once, so
+   restoring puts the original switch values back.
 3. Mints a short-lived admin session token for the seed admin inside the api container
    (`on_target/mint_admin.sh`, written `0600` to the state directory, never printed) and
-   waits for `/api/health`.
+   fails unless `/api/health` answers 200 within five minutes.
 
-`provision.sh create` copies that token to the generator through a local temporary file
-and creates two sets of identities with `provision.py`: person accounts with telemetry
-tokens (`telemetry.json`, the OTLP senders) and service accounts with PATs (`pats.json`,
-the heavy queries and MCP streams).
+`provision.sh create` copies that token to the generator through a local `0600`
+temporary file for the length of the call (both copies are removed when it exits, also
+on failure) and creates two sets of identities with `provision.py`: person accounts with
+telemetry tokens (`telemetry.json`, the OTLP senders, prefix `stresstele`) and service
+accounts with PATs (`pats.json`, the heavy queries and MCP streams, prefix `stresspat`).
+Any failing `provision.py` call makes the script fail.
 
 ### Run
 
@@ -447,21 +455,29 @@ scripts/stress/campaign/run.sh restart-admin-a 3750 1800 admin:api@480
 scripts/stress/campaign/run.sh restart-one-a 3750 2520 container:api3@720
 ```
 
-`run.sh <name> <otlp-per-minute> <load-seconds> [restart]` opens the MCP streams, waits
-until they are up, starts the OTLP generator for warm-up plus load seconds and the heavy
-queries for the same time, and starts the container sampler and the health poller on the
-target. The restart is `none` (default), `container:<service>@<s>` (`docker compose
+`run.sh <name> <otlp-per-minute> <load-seconds> [restart]` starts the container sampler
+and the health poller on the target and checks that both wrote a sample, opens the MCP
+streams and waits until the generator reports all of them open with a 2xx answer
+(`STRESS_STREAM_WAIT_SECONDS`, 180, then the run aborts), starts the OTLP generator for
+warm-up plus load seconds (a multiple of 60, the window length) and the heavy queries for
+the same time. The restart is `none` (default), `container:<service>@<s>` (`docker compose
 restart` of one service) or `admin:<target>@<s>` (`POST /api/admin/processes/restart`,
-what an admin's **Restart processes** does), `<s>` seconds after the warm-up. After the
-load it stops the side load, waits for in-flight work to settle and collects everything
-into `$STRESS_RUNS_DIR/<name>/`, then writes `analysis.json`. Run names must be new.
+what an admin's **Restart processes** does), `<s>` seconds after the warm-up; a refused
+restart (a non-2xx answer such as the cooldown's 429, or a failed compose restart) aborts
+the run, and an accepted one records its request id. After the load it stops the side
+load, waits for the generator's exit status and for in-flight work to settle, and
+collects everything into `$STRESS_RUNS_DIR/<name>/`, then writes `analysis.json`. Run
+names must be new. Ctrl-C stops the generators and the target monitors. `run.sh` exits
+non-zero when the analysis is incomplete (no ledger rows, no generator summary) and with
+`otlp_ingest.py`'s own exit code when that is not 0 (`2` over the refusal threshold, `3`
+not a receiver measurement).
 
 Tunables, from the environment, with the reference campaigns' values as defaults:
 `STRESS_WARMUP_SECONDS` 120, `STRESS_VIRTUAL_USERS` 250, `STRESS_BYTES_PER_RECORD`
 4000, `STRESS_STREAMS` 600 (0 turns them off), `STRESS_HEAVY_RATE` 330 per minute (0
 turns them off), `STRESS_HEAVY_ROWS` 100,000,000, `STRESS_SAMPLER_SECONDS` 10,
-`STRESS_HEALTH_SECONDS` 60, `STRESS_SETTLE_SECONDS` 90, `STRESS_DETACH_SECONDS` 20 (how
-long a detaching remote start may take). The first line of `timeline.txt` records the
+`STRESS_HEALTH_SECONDS` 60, `STRESS_SETTLE_SECONDS` 90, `STRESS_STREAM_WAIT_SECONDS`
+180, `STRESS_DETACH_SECONDS` 20 (how long a detaching remote start may take). The first line of `timeline.txt` records the
 values a run used.
 
 **Calibrate the mix before trusting a verdict.** The heavy queries stand in for the CPU
@@ -493,25 +509,32 @@ restart `restarts.json` and `restart-log.txt` (each replica's restart and wait l
 minutes after warm-up; with a restart they split into the ten minutes before the restart
 minute and every minute from it, without one into the first and last 15 minutes.
 
-- **Refused share comes from the ledger** (`ledger_*.refused_pct`, `worst_minute_pct`):
-  busy, database unavailable, inbox full, too large, undecodable, failed and client gone.
-  Hold it against the target for the whole run and for the worst minute.
-- **Then add what the ledger cannot see**: `caddy.gateway_errors_by_minute` counts the
-  502/503/504 answers from Caddy. A cluster of them in the restart minute means replicas
-  left the pool together; a few isolated 503s with an empty body and `Retry-After: 1` are
-  Caddy's own error page on `/api/otlp`, with no ledger row.
+- **Refused share comes from the ledger** (`ledger_*.refused_pct`, `worst_minute_pct`),
+  counted as telemetry health counts it: busy, database unavailable, inbox full, client
+  gone, too large, undecodable; `failed` is reported apart. Hold it against the target for
+  the whole run and for the worst minute.
+- **Then find what the ledger cannot see**: `caddy.gateway_errors_by_minute` counts the
+  502/503/504 access-log answers per path class. A refusal the application wrote is in
+  both records; OTLP 5xx in excess of the ledger's refusals for the same minute were
+  written by Caddy itself (no replica took the request). A cluster of them in the restart
+  minute means replicas left the pool together; isolated ones with an empty body and
+  `Retry-After: 1` are Caddy's error page on `/api/otlp`.
 - **The client has the final word on loss**: `gen_*.lost_batches` is what never landed
   after the exporter's retries, and `gen_step_summary.batches` splits delivery into first
   try, after retry, lost, dropped at the cap and dropped by the scheduler. A step marked
   `client_limited` measured the generator, not the target.
 - **Latency must not grow with time**: compare `gen_before` with `gen_after` (p95 and p99
   minute medians and maxima) and `heavy_before` with `heavy_after`.
-- **No hidden damage**: `containers.*` shows OOM kills and restarts (0 outside the planned
-  restart), cores and throttled share per replica, memory growth; `drain` shows whether
-  the inbox kept up (`behind_any` false, no failed jobs).
+- **No hidden damage**: `containers.*` shows OOM kills and observed restarts (0 outside
+  the planned restart; counters are summed per container lifetime, so a restarted
+  replica's numbers stay valid), cores and throttled share per replica, memory growth;
+  `drain` shows whether the inbox kept up (`behind_any` false, no failed jobs, no
+  `failed_polls`).
+- **`complete` must be true** and `t0_source` should be `generator` (load minutes are
+  aligned to the generator's own start).
 - **After a restart**: `replica_share_after_pct` shows how quickly the restarted replicas
-  took their share again; `restart_acks` and `restart_log` show whether replicas restarted
-  together or one after another.
+  took their share again; `restart_acks` (for the accepted request id only) and
+  `restart_log` show whether replicas restarted together or one after another.
 
 Repeat each variant at least twice and compare like with like: the same build line, the
 same mix, the same restart minute.
@@ -544,11 +567,14 @@ replicas), #8154 (MCP stream pool), #8485 (Restart processes one replica at a ti
 1. `provision.sh deactivate` once the last run is collected.
 2. Wait until `GET /api/admin/telemetry/ingest` reports no pending rows
    (`source scripts/stress/campaign/env.sh; target_sudo admin_api.sh "$STRESS_TARGET_HOST" GET /api/admin/telemetry/ingest`).
-3. `provision.sh purge` deletes the identities and groups, which revokes their tokens,
-   and removes the admin token copy from the generator.
-4. Either destroy both hosts (on the fleet, a pull request that deletes the two
-   instance files) or put the target back with `on_target/restore_target.sh`, which restores
-   the backed-up files and deletes the admin session token.
+3. `provision.sh purge` deletes the person accounts (which revokes their telemetry
+   tokens) and the groups the runs created; the service accounts stay deactivated, which
+   revokes their PATs, because the service-account route has no delete.
+4. Destroy both hosts (on the fleet, a pull request that deletes the two instance
+   files). `on_target/restore_target.sh` instead puts the target back: the saved instance
+   overlay, `.env`, Caddyfile and exactly the backed-up compose files, then deletes the
+   admin session token and retires the backup. Use it only when the original image can
+   run on the schema the tested image migrated Postgres to; otherwise destroy the target.
 
 ## Cost and blast radius
 

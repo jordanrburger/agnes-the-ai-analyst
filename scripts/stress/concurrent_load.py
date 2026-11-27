@@ -19,9 +19,13 @@ Load that runs beside otlp_ingest.py on a disposable test instance.
 heavy-queries  open-loop POST /api/query with a CPU-heavy DuckDB range() aggregate,
                so the api replicas spend CPU the way a busy analyst population does;
                one JSONL row per minute (status counts, latency p50/p95).
-mcp-streams    holds N long-lived GET /api/mcp/http event streams open, reconnecting
-               each after a random hold, so the replicas carry the in-flight streams
-               an MCP client population keeps; JSONL events (open, end, error, tick).
+mcp-streams    holds N long-lived GET /api/mcp/http event streams open, so the
+               replicas carry the in-flight streams an MCP client population keeps.
+               A stream stays open until the server ends it (a restart, a deploy);
+               it is then reopened after a random wait between --reconnect-min and
+               --reconnect-max, after --error-backoff when the answer was 4xx/5xx.
+               JSONL events: open, end, error, wait, and a tick with the number of
+               streams open (open_ok counts 2xx streams only).
 
 Tokens come from a provision.py state file (PATs of service accounts work) or a text
 file with one token per line. A state file minted for another host is refused.
@@ -161,13 +165,14 @@ async def mcp_streams(args: argparse.Namespace) -> int:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     open_now = 0
+    open_ok = 0
 
     def log(**record: Any) -> None:
         record["t"] = round(time.time(), 3)
         out.write(json.dumps(record) + "\n")
 
     async def hold(index: int, client: httpx.AsyncClient, token: str) -> None:
-        nonlocal open_now
+        nonlocal open_now, open_ok
         delay = 0.0
         while not stop.is_set():
             if delay:
@@ -186,13 +191,16 @@ async def mcp_streams(args: argparse.Namespace) -> int:
                     headers={"Authorization": f"Bearer {token}", "Accept": "text/event-stream"},
                 ) as response:
                     status = response.status_code
+                    healthy = 200 <= status < 300
                     open_now += 1
+                    open_ok += healthy
                     log(ev="open", i=index, status=status)
                     try:
                         async for _ in response.aiter_bytes():
                             pass
                     finally:
                         open_now -= 1
+                        open_ok -= healthy
                 log(ev="end", i=index, status=status, held=round(time.time() - opened, 1))
             except httpx.HTTPError as exc:
                 log(ev="error", i=index, status=status, err=type(exc).__name__, held=round(time.time() - opened, 1))
@@ -212,7 +220,7 @@ async def mcp_streams(args: argparse.Namespace) -> int:
             await asyncio.sleep(args.open_gap)
         deadline = time.time() + args.duration if args.duration else None
         while not stop.is_set() and (deadline is None or time.time() < deadline):
-            log(ev="tick", open=open_now)
+            log(ev="tick", open=open_now, open_ok=open_ok)
             try:
                 await asyncio.wait_for(stop.wait(), timeout=args.tick_seconds)
             except asyncio.TimeoutError:

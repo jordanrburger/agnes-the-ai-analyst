@@ -18,22 +18,27 @@ one into the first and last 15 load minutes, so a latency that grows with time
 shows. Per window:
 
 ledger_*      the target's own outcome ledger (otlp_outcome_minutes): requests,
-              refused (busy, db_unavailable, inbox_full, too_large, undecodable,
-              failed, client_gone_lost), worst minute, max slot wait
+              refused as telemetry health counts it (busy, db_unavailable,
+              inbox_full, client_gone_lost, too_large, undecodable), failed
+              apart, worst minute, max slot wait
 gen_*         otlp_ingest.py windows: achieved rate, latency p50/p95/p99 minute
               medians and maxima, status counts, lost batches
 heavy_*       concurrent_load.py heavy-queries minutes: rate, latency, statuses
 mcp           streams opened and errors during load
-caddy         Caddy non-2xx answers per status (caddy_log.py --summary): a 503
-              Caddy writes itself never reaches the ledger
+caddy         Caddy access-log non-2xx answers per path class and status
+              (caddy_log.py --summary); more OTLP 5xx in a minute than ledger
+              refusals means Caddy answered some itself
 containers    per container cores, throttled share of CFS periods, memory max,
-              OOM kills and restarts over the load window (container_sampler.py)
+              OOM kills and observed restarts over the load window
+              (container_sampler.py); counters are summed per container lifetime
 drain         telemetry health polls: drain lag, sessions behind, failed jobs
 restart       admin restart acknowledgements and per-replica restart log lines,
               and the replica share of ledger requests per minute after it
+complete      false when a record the run needs is missing or empty
 """
 
-REFUSED = {"busy", "db_unavailable", "inbox_full", "too_large", "undecodable", "failed", "client_gone_lost"}
+REFUSED = {"busy", "db_unavailable", "inbox_full", "client_gone_lost", "too_large", "undecodable"}
+FAILED = {"failed"}
 PROCESSING = {"processed", "processing_undecodable", "processing_failed"}
 
 
@@ -43,6 +48,11 @@ def parse_ts(value: str) -> datetime:
 
 def floor_minute(value: datetime) -> datetime:
     return value.replace(second=0, microsecond=0)
+
+
+def ceil_minute(value: datetime) -> datetime:
+    floored = floor_minute(value)
+    return floored if floored == value else floored + timedelta(minutes=1)
 
 
 def median(values: Iterable[Optional[float]], digits: int = 1) -> Optional[float]:
@@ -68,10 +78,13 @@ class Run:
         lines = (directory / "timeline.txt").read_text().splitlines()
         header = lines[0].split()
         self.meta = dict(kv.split("=", 1) for kv in header[2:] if "=" in kv)
-        self.t0 = next(parse_ts(line.split("T0=")[1].split()[0]) for line in lines if "T0=" in line)
+        launched = next(parse_ts(line.split("T0=")[1].split()[0]) for line in lines if "T0=" in line)
+        run_rows = [r for r in jsonl(directory / "otlp.jsonl") if r.get("type") == "run" and r.get("started_at")]
+        self.t0 = parse_ts(run_rows[0]["started_at"]) if run_rows else launched
+        self.t0_source = "generator" if run_rows else "launch"
         duration = int(next(line.split("duration=")[1].split()[0] for line in lines if "duration=" in line))
         warm = duration - int(self.meta["load"])
-        self.load_start = floor_minute(self.t0 + timedelta(seconds=warm)) + timedelta(minutes=1)
+        self.load_start = ceil_minute(self.t0 + timedelta(seconds=warm))
         self.load_end = floor_minute(self.t0 + timedelta(seconds=duration))
         self.restart = next((parse_ts(line.split()[0]) for line in lines if line.split()[1:2] == ["restart"]), None)
         self.minutes = []
@@ -116,6 +129,7 @@ def ledger(run: Run) -> dict[str, Any]:
         return {
             "requests": total,
             "refused": sum(refused(m) for m in minutes),
+            "failed": sum(outcomes[o] for o in FAILED),
             "busy": outcomes["busy"],
             "refused_pct": round(100.0 * sum(refused(m) for m in minutes) / max(1, total), 4),
             "worst_minute": worst.strftime("%H:%M") if worst else None,
@@ -178,7 +192,18 @@ def generator(run: Run) -> dict[str, Any]:
     if summaries:
         last = summaries[-1]
         result["gen_step_summary"] = {
-            k: last.get(k) for k in ("achieved_rpm", "statuses", "refusal_reasons", "batches", "latency_ms")
+            k: last.get(k)
+            for k in (
+                "achieved_rpm",
+                "statuses",
+                "refusal_reasons",
+                "batches",
+                "latency_ms",
+                "client_limited",
+                "refused_share",
+                "unserved_share",
+                "client_timeout_share",
+            )
         }
     return result
 
@@ -226,19 +251,35 @@ def caddy(run: Run) -> dict[str, Any]:
     path = run.dir / "caddy-summary.txt"
     if not path.exists():
         return {}
-    by_status: Counter[str] = Counter()
-    by_minute: Counter[str] = Counter()
+    by_status: dict[str, Counter[str]] = defaultdict(Counter)
+    gateway_by_minute: dict[str, Counter[str]] = defaultdict(Counter)
     for line in path.read_text().splitlines():
         parts = line.split("\t")
-        if len(parts) != 3:
+        if len(parts) != 4:
             continue
-        minute, status, count = parts
-        by_status[status] += int(count)
+        minute, kind, status, count = parts
+        by_status[kind][status] += int(count)
         if status in ("502", "503", "504"):
-            by_minute[minute] += int(count)
+            gateway_by_minute[kind][minute] += int(count)
     return {
-        "caddy": {"non_2xx_by_status": dict(by_status), "gateway_errors_by_minute": dict(sorted(by_minute.items()))}
+        "caddy": {
+            "non_2xx_by_status": {k: dict(v) for k, v in by_status.items()},
+            "gateway_errors_by_minute": {k: dict(sorted(v.items())) for k, v in gateway_by_minute.items()},
+        }
     }
+
+
+def lifetime_delta(rows: list[dict[str, Any]], name: str, key: str) -> int:
+    total = 0
+    previous: Optional[dict[str, Any]] = None
+    for row in rows:
+        current = row["c"].get(name)
+        if current is None:
+            continue
+        if previous is not None and previous["started"] == current["started"] and current[key] >= previous[key]:
+            total += current[key] - previous[key]
+        previous = current
+    return total
 
 
 def containers(run: Run) -> dict[str, Any]:
@@ -246,25 +287,21 @@ def containers(run: Run) -> dict[str, Any]:
     rows = [r for r in jsonl(run.dir / "sampler.jsonl") if low <= r["t"] <= high]
     if len(rows) < 3:
         return {}
-    first, last = rows[0], rows[-1]
-    seconds = max(1.0, last["t"] - first["t"])
+    seconds = max(1.0, rows[-1]["t"] - rows[0]["t"])
+    names = sorted({name for row in rows for name in row["c"]})
     result: dict[str, Any] = {}
-    for name, end in last["c"].items():
-        start = first["c"].get(name)
-        if not start:
-            continue
-        periods = end["nr_periods"] - start["nr_periods"]
-        used = end["usage_usec"] - start["usage_usec"]
-        memory = [r["c"][name]["mem"] for r in rows if name in r["c"]]
+    for name in names:
+        samples = [r["c"][name] for r in rows if name in r["c"]]
+        periods = lifetime_delta(rows, name, "nr_periods")
+        lifetimes = sorted({s["started"] for s in samples})
         result[name] = {
-            "cores": round(used / 1e6 / seconds, 2) if used >= 0 else None,
-            "throttled_share": round((end["nr_throttled"] - start["nr_throttled"]) / periods, 3)
-            if periods > 0
-            else None,
-            "mem_gib_max": round(max(memory) / 2**30, 2),
-            "mem_gib_end": round(memory[-1] / 2**30, 2),
-            "oom_kill_events": end["oom_kill_events"] - start["oom_kill_events"],
-            "restarts": end["restarts"] - start["restarts"],
+            "cores": round(lifetime_delta(rows, name, "usage_usec") / 1e6 / seconds, 2),
+            "throttled_share": round(lifetime_delta(rows, name, "nr_throttled") / periods, 3) if periods > 0 else None,
+            "mem_gib_max": round(max(s["mem"] for s in samples) / 2**30, 2),
+            "mem_gib_end": round(samples[-1]["mem"] / 2**30, 2),
+            "oom_kill_events": lifetime_delta(rows, name, "oom_kill_events"),
+            "oom_killed_flag": any(s["oom_killed"] for s in samples),
+            "observed_restarts": len(lifetimes) - 1,
         }
     loads = [float(r["host_load"][0]) for r in rows if "host_load" in r]
     available = [r["host_mem_avail_kb"] for r in rows if r.get("host_mem_avail_kb")]
@@ -277,15 +314,14 @@ def containers(run: Run) -> dict[str, Any]:
 
 def drain(run: Run) -> dict[str, Any]:
     end = run.load_end + timedelta(minutes=3)
-    polls = [
-        r for r in jsonl(run.dir / "health.jsonl") if "freshness" in r and run.load_start <= parse_ts(r["t"]) <= end
-    ]
+    polls = [r for r in jsonl(run.dir / "health.jsonl") if run.load_start <= parse_ts(r["t"]) <= end]
     if not polls:
         return {}
-    fresh = [p["freshness"] for p in polls]
+    fresh = [p["freshness"] for p in polls if isinstance(p.get("freshness"), dict)]
     return {
         "drain": {
             "polls": len(polls),
+            "failed_polls": len(polls) - len(fresh),
             "lag_s_max": max((f.get("lag_seconds") or 0 for f in fresh), default=None),
             "sessions_behind_max": max((f.get("sessions_behind") or 0 for f in fresh), default=None),
             "queued_jobs_max": max((f.get("queued_jobs") or 0 for f in fresh), default=None),
@@ -303,9 +339,13 @@ def restart(run: Run) -> dict[str, Any]:
             listing = json.loads(requests_path.read_text())
         except ValueError:
             listing = {}
-        requests = listing.get("requests") or []
-        if requests:
-            acks = requests[0].get("acks") or []
+        accepted = (
+            (run.dir / "restart-request.txt").read_text().strip() if (run.dir / "restart-request.txt").exists() else ""
+        )
+        matching = [r for r in listing.get("requests") or [] if str(r.get("id")) == accepted]
+        result["restart_request_id"] = accepted or None
+        if matching:
+            acks = matching[0].get("acks") or []
             result["restart_acks"] = [(a.get("acknowledged_at"), a.get("process_id"), a.get("outcome")) for a in acks]
     log_path = run.dir / "restart-log.txt"
     if log_path.exists():
@@ -330,9 +370,15 @@ def analyze(directory: Path) -> dict[str, Any]:
         "load_end": run.load_end.isoformat(),
         "load_minutes": len(run.minutes),
         "restart": run.restart.isoformat() if run.restart else None,
+        "t0_source": run.t0_source,
     }
     for section in (ledger, generator, heavy, mcp, caddy, containers, drain, restart):
         out.update(section(run))
+    missing = [k for k in ("ledger_all", "gen_all", "gen_step_summary") if k not in out]
+    if "ledger_all" in out and not out["ledger_all"]["requests"]:
+        missing.append("ledger_requests")
+    out["missing"] = missing
+    out["complete"] = not missing
     return out
 
 
@@ -340,9 +386,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run_dirs", nargs="+", type=Path, help="one or more run directories")
     args = parser.parse_args(argv)
+    complete = True
     for directory in args.run_dirs:
-        print(json.dumps(analyze(directory), default=str))
-    return 0
+        result = analyze(directory)
+        complete = complete and result["complete"]
+        print(json.dumps(result, default=str))
+    return 0 if complete else 1
 
 
 if __name__ == "__main__":

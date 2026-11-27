@@ -37,6 +37,18 @@ grep -q '^COMPOSE_FILE=.*docker-compose.stress-replicas.yml' .env \
 docker compose --profile standalone rm -sf app api >/dev/null 2>&1 || true
 docker compose --profile tls up -d --remove-orphans
 docker compose --profile tls up -d --no-deps --force-recreate caddy
+if [ ! -f "$STATE/backup/instance-overlay.state" ]; then
+  docker exec "$(service_container api1)" python -c '
+import sys
+from app.instance_overlay import overlay_path
+path = overlay_path()
+sys.stdout.write(path.read_text() if path.exists() else "")
+' > "$STATE/backup/instance-overlay.yaml"
+  docker exec "$(service_container api1)" python -c '
+from app.instance_overlay import overlay_path
+print("present" if overlay_path().exists() else "absent")
+' > "$STATE/backup/instance-overlay.state"
+fi
 for feature in "$@"; do sh "$HERE/set_feature.sh" "$feature" true; done
 grep -E '^(AGNES_TAG|AGNES_IMAGE_REPO|COMPOSE_FILE)=' .env
 docker compose ps --format '{{.Name}} {{.Status}}'

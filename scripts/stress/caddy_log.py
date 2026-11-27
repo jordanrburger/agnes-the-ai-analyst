@@ -16,9 +16,11 @@ whose URI contains one of --path (default /api/otlp and /api/query): UTC time,
 level, logger, message, URI, status, upstream, error id, error text, duration.
 Error-log entries of the reverse proxy (dial errors, upstream resets) are printed
 for the same paths whatever their status. --since and --until bound the window
-(HH:MM:SS, UTC). --summary prints counts per minute and status instead, the number
-to compare against the outcome ledger: a 503 written by Caddy itself never reaches
-the application and has no ledger row.
+(HH:MM:SS, UTC). --summary counts access-log entries only, once each, per minute,
+matched --path and status (tab-separated): the number to compare against the outcome
+ledger. A refusal the application wrote shows in both; a 503 Caddy wrote itself has
+no ledger row, so OTLP 5xx in excess of the ledger's refusals for the same minute
+are Caddy's own.
 """
 
 
@@ -49,13 +51,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
     paths = args.path or ["/api/otlp", "/api/query"]
     ok = {int(s) for s in args.ok.split(",") if s.strip()}
-    per_minute: Counter[tuple[str, str]] = Counter()
+    per_minute: Counter[tuple[str, str, str]] = Counter()
     for record in entries(sys.stdin):
         if record.get("msg") == "aborting with incomplete response":
             continue
         request = record.get("request")
         uri = str(request.get("uri", "")) if isinstance(request, dict) else ""
-        if not any(p in uri for p in paths):
+        matched = next((p for p in paths if p in uri), None)
+        if matched is None:
             continue
         status = record.get("status")
         if isinstance(status, int) and status in ok:
@@ -64,7 +67,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         if (args.since and when < args.since) or (args.until and when[:8] > args.until):
             continue
         if args.summary:
-            per_minute[(when[:5], str(status if status is not None else record.get("msg")))] += 1
+            if str(record.get("logger", "")).startswith("http.log.access") and status is not None:
+                per_minute[(when[:5], matched, str(status))] += 1
             continue
         duration = record.get("duration")
         print(
@@ -85,8 +89,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             )
         )
     if args.summary:
-        for (minute, status), count in sorted(per_minute.items()):
-            print(f"{minute}\t{status}\t{count}")
+        for (minute, matched, status), count in sorted(per_minute.items()):
+            print(f"{minute}\t{matched}\t{status}\t{count}")
     return 0
 
 

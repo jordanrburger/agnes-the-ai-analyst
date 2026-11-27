@@ -16,6 +16,9 @@ multi-replica production shape a capacity test needs:
   caddy        least_conn over api1..apiN, MCP transport over the stream aliases
                (AGNES_API_UPSTREAM, AGNES_API_STREAM_UPSTREAM)
 
+Every service it adds waits for Postgres and the migrate and data-migrate jobs and gets
+the app-state DATABASE_URL, as docker-compose.postgres.yml does for app, so that overlay
+(or a variant defining the same services) must come before this one in COMPOSE_FILE.
 The standalone app and api services move to a profile nobody enables. The image is
 ${AGNES_IMAGE_REPO}:${AGNES_TAG} from the host's .env and compose fails when either
 is unset. Needs docker compose 2.24 or newer (!reset / !override). The output goes to
@@ -33,6 +36,17 @@ SERVICE_HEADER = """\
       - ./config:/app/config:ro
 """
 
+APP_STATE_ENV = "      - DATABASE_URL=postgresql+psycopg://agnes:${POSTGRES_PASSWORD}@postgres:5432/agnes\n"
+
+APP_STATE_DEPENDS = """\
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      data-migrate:
+        condition: service_completed_successfully
+"""
+
 API_COMMAND = "    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'\n"
 
 
@@ -44,14 +58,14 @@ def worker(name: str, lanes: str, args: argparse.Namespace) -> str:
     environment:
       - AGNES_ROLE=worker
       - AGNES_WORKER_LANES={lanes}
-    mem_limit: {args.worker_memory}
+{APP_STATE_ENV}    mem_limit: {args.worker_memory}
     cpus: {args.worker_cpus}
     depends_on: !override
       redis:
         condition: service_healthy
       api1:
         condition: service_healthy
-"""
+{APP_STATE_DEPENDS}"""
     )
 
 
@@ -64,7 +78,7 @@ def api(index: int, args: argparse.Namespace) -> str:
       - AGNES_ROLE=api
       - UVICORN_WORKERS=1
       - WEB_CONCURRENCY=1
-    networks:
+{APP_STATE_ENV}    networks:
       default:
         aliases:
           - api
@@ -79,7 +93,7 @@ def api(index: int, args: argparse.Namespace) -> str:
         condition: service_healthy
       gateway:
         condition: service_started
-"""
+{APP_STATE_DEPENDS}"""
     )
 
 
@@ -110,7 +124,7 @@ def overlay(args: argparse.Namespace) -> str:
     environment:
       - AGNES_ROLE=gateway,worker
       - AGNES_WORKER_LANES=agent
-    networks:
+{APP_STATE_ENV}    networks:
       default:
         aliases:
           - app
@@ -119,17 +133,17 @@ def overlay(args: argparse.Namespace) -> str:
     depends_on:
       redis:
         condition: service_healthy
-""",
+{APP_STATE_DEPENDS}""",
         '  api:\n    profiles: ["standalone"]\n',
         *(api(i, args) for i in replicas),
-        """\
+        f"""\
   scheduler:
     environment:
       - API_URL=http://api:8000
     depends_on: !override
       api1:
         condition: service_healthy
-""",
+{APP_STATE_DEPENDS}""",
         f"""\
   caddy:
     stop_grace_period: 2s

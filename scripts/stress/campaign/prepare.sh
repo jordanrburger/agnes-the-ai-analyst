@@ -40,3 +40,4 @@ for _ in $(seq 1 30); do
   sleep 10
 done
 echo "target health: ${code:-none}"
+[ "${code:-}" = "200" ] || { echo "target did not answer /api/health with 200" >&2; exit 1; }

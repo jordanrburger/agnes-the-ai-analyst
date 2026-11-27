@@ -12,6 +12,8 @@ import json, os, sys
 t = os.environ["T"]
 try:
     d = json.load(sys.stdin)
+    if not isinstance(d, dict) or not isinstance(d.get("freshness"), dict):
+        raise ValueError("no freshness in the answer")
     h = d.get("headroom") or {}
     print(json.dumps({"t": t, "freshness": d.get("freshness"), "utilisation": h.get("utilisation"), "wait": h.get("wait"), "busy_share": h.get("busy_share")}))
 except ValueError as e:
