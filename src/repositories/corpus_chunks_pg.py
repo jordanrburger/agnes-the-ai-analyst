@@ -522,6 +522,40 @@ class CorpusChunksPgRepository:
                 updated += result.rowcount or 0
         return updated
 
+    def list_files_missing_pages(self, *, after_file_id: str | None, limit: int) -> list[str]:
+        """File ids with at least one chunk whose ``page`` is NULL, ascending, keyset-paginated."""
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT file_id FROM corpus_chunks WHERE page IS NULL AND file_id > :after "
+                    "ORDER BY file_id LIMIT :limit"
+                ),
+                {"after": after_file_id or "", "limit": limit},
+            ).all()
+        return [r[0] for r in rows]
+
+    def list_chunk_pages(self, file_id: str) -> list[dict[str, Any]]:
+        """One file's chunks as ``id``/``ordinal``/``text``/``page``, by ordinal — no embeddings."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id, ordinal, text, page FROM corpus_chunks WHERE file_id = :file_id ORDER BY ordinal"),
+                {"file_id": file_id},
+            ).all()
+        return [{"id": r[0], "ordinal": r[1], "text": r[2], "page": r[3]} for r in rows]
+
+    def set_missing_pages(self, pages: dict[str, int]) -> int:
+        """Set ``page`` on chunks that have none; a chunk that already has one is left alone."""
+        updated = 0
+        with self._engine.begin() as conn:
+            for chunk_id, page in pages.items():
+                result = conn.execute(
+                    sa.text("UPDATE corpus_chunks SET page = :page WHERE id = :id AND page IS NULL"),
+                    {"id": chunk_id, "page": int(page)},
+                )
+                updated += result.rowcount or 0
+        return updated
+
     def search_candidates(
         self, scope: RetrievalScope, query: str, *, limit: int, path_prefix: str | None = None
     ) -> list[dict[str, Any]]:

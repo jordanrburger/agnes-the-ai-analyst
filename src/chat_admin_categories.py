@@ -591,6 +591,7 @@ _ROUTINE = frozenset(
         "conversation-export",
         "corporate-memory-improve",
         "corpus-chunks-embed",
+        "corpus-chunks-pages",
         "corpus-extraction",
         "corpus-extraction-shard",
         "data-app-jobs-due",

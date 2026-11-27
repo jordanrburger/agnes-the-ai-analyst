@@ -613,6 +613,17 @@ def _maybe_continue_embedding_backfill(job: dict, result: dict | None) -> None:
         logger.exception("worker: corpus-chunks-embed continuation failed for job %s (non-fatal)", job.get("id"))
 
 
+def _maybe_continue_page_backfill(job: dict, result: dict | None) -> None:
+    if job.get("kind") != "corpus-chunks-pages":
+        return
+    try:
+        from src.ingest.page_backfill import continue_backfill
+
+        continue_backfill(result)
+    except Exception:
+        logger.exception("worker: corpus-chunks-pages continuation failed for job %s (non-fatal)", job.get("id"))
+
+
 def _maybe_continue_note_fill(job: dict, result: dict | None) -> None:
     if job.get("kind") != "knowledge-repository-index":
         return
@@ -999,6 +1010,7 @@ async def _run_one(
                 # another slot already owns.
                 _maybe_continue_facts_extraction(job, handler_result)
                 _maybe_continue_embedding_backfill(job, handler_result)
+                _maybe_continue_page_backfill(job, handler_result)
                 _notify_folder_reindex_job(job["id"], job["kind"], result=handler_result, error=None)
                 await to_thread_drain_on_cancel(report_internal_job, job, result=handler_result)
                 await to_thread_drain_on_cancel(_maybe_continue_note_fill, job, handler_result)

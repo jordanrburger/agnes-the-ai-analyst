@@ -2546,6 +2546,12 @@ def _run_corpus_chunks_embed(payload: dict) -> dict:
     return backfill_missing_embeddings(after_id=(payload or {}).get("after_id") or None)
 
 
+def _run_corpus_chunks_pages(payload: dict) -> dict:
+    from src.ingest.page_backfill import backfill_missing_pages
+
+    return backfill_missing_pages(after_file_id=(payload or {}).get("after_file_id") or None)
+
+
 def _run_graph_record_reconcile(payload: dict) -> dict:
     from src.record_route import run_reconcile_job
 
@@ -4334,6 +4340,16 @@ def register_all_kinds() -> None:
         JobKind(
             name="corpus-chunks-embed",
             handler=_run_corpus_chunks_embed,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+
+    register_kind(
+        JobKind(
+            name="corpus-chunks-pages",
+            handler=_run_corpus_chunks_pages,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=None,
