@@ -348,9 +348,10 @@ function place(
     )
     const leaves = children.filter((child) => child.leaf && !slim.includes(child))
     const cards = leaves.filter((child) => child.boxes[0]?.kind === 'card').length
-    const branches = children.filter((child) => !child.leaf)
     children =
-      cards >= STACK_FROM ? [...branches, stack(leaves, cards, m)] : [...branches, ...leaves]
+      cards >= STACK_FROM
+        ? [...children.filter((child) => !child.leaf), stack(leaves, cards, m)]
+        : children.filter((child) => !slim.includes(child))
     if (slim.length > 0) children.push(stack(slim, 1, { ...m, rowGap: 4 }))
   }
   let sub: Sub = card
