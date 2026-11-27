@@ -1770,6 +1770,26 @@ _UNIT_GROUPS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/workflow-steps/data/query": (
+        "workflow step sandbox only: the agent of a running workflow step reaches it through the step's own "
+        "`agnes mcp` tools (query_tables, search_collection, read_collection_file), and it refuses every other "
+        "caller; a person reads the same data through `agnes query`, collections search and their MCP tools"
+    ),
+    "/api/workflow-steps/data/search": (
+        "workflow step sandbox only: the agent of a running workflow step reaches it through the step's own "
+        "`agnes mcp` tools (query_tables, search_collection, read_collection_file), and it refuses every other "
+        "caller; a person reads the same data through `agnes query`, collections search and their MCP tools"
+    ),
+    "/api/workflow-steps/data/read": (
+        "workflow step sandbox only: the agent of a running workflow step reaches it through the step's own "
+        "`agnes mcp` tools (query_tables, search_collection, read_collection_file), and it refuses every other "
+        "caller; a person reads the same data through `agnes query`, collections search and their MCP tools"
+    ),
+    "/api/workflows/connection-tools": (
+        "web editor only: the diagram editor's tool picker lists the tools of one connection a person can see, with "
+        "each tool's input schema and its read-only mark; an agent reads the same tools through the connection's "
+        "passthrough tools and writes a workflow in YAML"
+    ),
     "/api/workflows/{artifact_id}/edits/propose": (
         "Reached through MCP `workflow_edit_preview`, which falls back to it when a designer chat's own credential "
         "is refused on a service workflow; it answers only that workflow's designer chat session, whose credential "

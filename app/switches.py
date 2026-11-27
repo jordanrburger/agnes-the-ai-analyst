@@ -5446,9 +5446,11 @@ SWITCHES: tuple[Switch, ...] = (
             "tools (`catalog`, `schema`, `describe`, `query`, `get_semantic_context`, `metric_get`), `whoami`, "
             "the posting and task tools, and any tool named in `chat.tool_search_always_load` stay loaded on "
             "the `agnes-foundation` server, and the sandbox workspace prompt tells the agent to prefer those "
-            "data tools over the `agnes` CLI. Off: every tool definition is sent on every call, as before. "
-            "Read by the chat manager at each session spawn and by the foundation MCP server on every tool "
-            "listing; a running session keeps the mode it started with."
+            "data tools over the `agnes` CLI. Off: Agnes does not turn tool search on, but the sandbox's Claude "
+            "Code still defers MCP tools on its own once there are many of them, and the tools above are not "
+            "marked, so they wait for a search too; a workflow designer session keeps its workflow tools loaded "
+            "either way. Read by the chat manager at each session spawn and by the foundation MCP server on every "
+            "tool listing; a running session keeps the mode it started with."
         ),
     ),
     Switch(

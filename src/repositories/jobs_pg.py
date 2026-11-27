@@ -75,6 +75,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 PRUNE_STATEMENT_TIMEOUT_MS = 60_000
+WOKEN_WHILE_RUNNING = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 def insert_job_row(
@@ -504,7 +505,7 @@ class JobsPgRepository:
                        (status = 'queued' AND (run_after IS NULL OR run_after <= :now))
                        OR (status = 'running' AND lease_expires_at < :now AND attempts < max_attempts)
                      )
-                   ORDER BY priority DESC, created_at ASC
+                   ORDER BY priority DESC, COALESCE(run_after, created_at) ASC
                    LIMIT 1
                    FOR UPDATE SKIP LOCKED
                )
@@ -718,7 +719,9 @@ class JobsPgRepository:
             mutated = conn.execute(
                 sa.text(
                     """UPDATE jobs
-                       SET status = 'queued', run_after = :run_after, attempts = GREATEST(attempts - 1, 0),
+                       SET status = 'queued',
+                           run_after = CASE WHEN run_after = :woken THEN NULL ELSE :run_after END,
+                           attempts = GREATEST(attempts - 1, 0),
                            lease_expires_at = NULL, leased_by = NULL, lease_token = NULL,
                            payload_json = COALESCE(:payload_json, payload_json)
                        WHERE id = :id AND lease_token = :lease_token AND status = 'running'
@@ -726,6 +729,7 @@ class JobsPgRepository:
                 ),
                 {
                     "run_after": run_after,
+                    "woken": WOKEN_WHILE_RUNNING,
                     "id": job_id,
                     "lease_token": lease_token,
                     "payload_json": None if payload is None else json.dumps(payload),

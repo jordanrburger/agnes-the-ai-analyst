@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from starlette.requests import ClientDisconnect
 
+from app.api import broker_answer_cap
 from app.api.broker_agent_policy import usage_accumulator
 from app.chat.copilot_policy import OPENAI_COMPLETIONS_WIRE, OPENAI_RESPONSES_WIRE
 from app.chat.turn_usage import add_turn_usage
@@ -385,6 +386,12 @@ def tier_body(raw: bytes, policy: Any, wire: str) -> bytes:
     return json.dumps(body).encode()
 
 
+_CAP_WIRES = {
+    OPENAI_COMPLETIONS_WIRE: broker_answer_cap.OPENAI_COMPLETIONS_WIRE,
+    OPENAI_RESPONSES_WIRE: broker_answer_cap.OPENAI_RESPONSES_WIRE,
+}
+
+
 @dataclass(frozen=True)
 class _Wire:
     path: str
@@ -462,12 +469,12 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
     model_error = "model_not_allowed" if retired or model != allowed else None
     if agent_row is None and model_error:
         raise HTTPException(status_code=403, detail={"code": model_error})
-    budget_headers = (
+    budget_headers, run_state = (
         await broker._agent_policy_gate(
             row, agent_row, session, getattr(request.app.state, "chat_config", None), model_error
         )
         if agent_row is not None
-        else {}
+        else ({}, None)
     )
     if selected is not None:
         model = selected.model
@@ -492,6 +499,7 @@ async def forward(request: Request, row: dict[str, Any], wire: str) -> Response:
         body = tier_body(body, selected, wire)
     if target.kind == "vertex":
         body = vertex_body(body, target.model)
+    body = (await broker._capped_to_run_budget(row, body, run_state, model, _CAP_WIRES[wire], external_rates=True)).body
 
     def listed(usage: dict[str, Any] | None, summary: _otel.CompletionSummary | None = None) -> None:
         if usage and usage.get("model") == target.model:

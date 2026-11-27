@@ -127,11 +127,24 @@ def test_spend_below_the_budget_is_forwarded(broker_app, broker_agent_session, m
     import app.api.broker as broker_mod
 
     ctx = broker_agent_session()
-    monkeypatch.setattr(broker_mod, "run_budget_state", lambda a, s, session=None: (2.0, 1.9999))
+    monkeypatch.setattr(broker_mod, "run_budget_state", lambda a, s, session=None: (2.0, 1.9))
     _stub_upstream(monkeypatch)
 
     r = _call(broker_app, ctx["tok"])
     assert r.status_code == 200, r.text
+
+
+def test_a_remainder_too_small_for_one_answer_is_refused(broker_app, broker_agent_session, monkeypatch):  # noqa: F811
+    import app.api.broker as broker_mod
+
+    ctx = broker_agent_session()
+    monkeypatch.setattr(broker_mod, "run_budget_state", lambda a, s, session=None: (2.0, 1.9999))
+    _stub_upstream(monkeypatch)
+
+    r = _call(broker_app, ctx["tok"])
+    assert r.status_code == 429, r.text
+    assert r.json()["detail"]["code"] == "run_budget_exhausted"
+    assert r.headers["x-should-retry"] == "false"
 
 
 def test_no_profile_on_the_duckdb_backend_is_a_silent_no_op(broker_app, broker_agent_session, monkeypatch):  # noqa: F811

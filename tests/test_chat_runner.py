@@ -666,6 +666,34 @@ def test_stream_event_delta_text_extracts_text_deltas():
     assert runner._stream_event_delta_text(None) == ""
 
 
+def test_a_tool_call_the_model_starts_writing_is_announced_as_tool_input():
+    from app.chat import runner
+
+    start = {
+        "type": "content_block_start",
+        "index": 1,
+        "content_block": {"type": "tool_use", "id": "toolu_1", "name": "mcp__agnes-foundation__workflow_edit_preview"},
+    }
+    assert runner._stream_event_tool_start(start) == {
+        "type": "activity",
+        "kind": "tool_input",
+        "tool": "mcp__agnes-foundation__workflow_edit_preview",
+        "tool_use_id": "toolu_1",
+    }
+    assert runner._stream_event_tool_start({"type": "content_block_start", "content_block": {"type": "text"}}) is None
+    assert runner._stream_event_tool_start({"type": "content_block_delta"}) is None
+    assert runner._stream_event_tool_start(None) is None
+
+
+def test_one_hour_cache_writes_are_read_from_the_usage_breakdown():
+    from app.chat import runner
+
+    usage = {"cache_creation_input_tokens": 900, "cache_creation": {"ephemeral_1h_input_tokens": 700}}
+    assert runner._hour_cache_writes(usage) == 700
+    assert runner._hour_cache_writes({"cache_creation_input_tokens": 900}) is None
+    assert runner._hour_cache_writes(None) is None
+
+
 def test_wait_workspace_ready_times_out_best_effort(tmp_path: Path, monkeypatch, capsys):
     from app.chat import runner
 

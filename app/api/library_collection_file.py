@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 import duckdb
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.read_scope import get_read_scope
@@ -15,6 +15,11 @@ from src.sharepoint_access.scope import ReadScope
 router = APIRouter(prefix="/api/library/collections", tags=["library"])
 
 PUBLISHABLE_TYPES = ("html", "htm", "md", "markdown")
+
+
+class CollectionFileTable(BaseModel):
+    id: str = Field(description="The table's id in the catalog.")
+    query_name: str = Field(description="The name a query reads the table by, the one to write in SQL.")
 
 
 class CollectionFilePageResponse(BaseModel):
@@ -46,6 +51,11 @@ class CollectionFilePageResponse(BaseModel):
     publishable: bool
     public_links: bool
     graph_available: bool
+    tables: list[CollectionFileTable] = Field(
+        default_factory=list,
+        description="The tables this file became that the caller may query, in the order they were loaded. "
+        "Empty for a file that is not a table.",
+    )
 
 
 class FileGraphQuote(BaseModel):
@@ -171,6 +181,25 @@ def _card(view: dict) -> FileGraphCard:
     )
 
 
+def _file_tables(row: dict, user: dict, conn: duckdb.DuckDBPyConnection) -> list[CollectionFileTable]:
+    from src.rbac import can_access_table
+    from src.registry_view_name import view_name_for_registry_row
+    from src.repositories import table_registry_repo
+
+    detail = row.get("processing_detail") or {}
+    ids = [str(i) for i in detail.get("derived_table_ids") or [] if isinstance(i, str) and i]
+    if not ids:
+        return []
+    registry = table_registry_repo()
+    tables = []
+    for table_id in dict.fromkeys(ids):
+        entry = registry.get(table_id)
+        if entry is None or not can_access_table(user, table_id, conn):
+            continue
+        tables.append(CollectionFileTable(id=table_id, query_name=view_name_for_registry_row(entry)))
+    return tables
+
+
 def _folder_segments(row: dict) -> list[str]:
     segments = [s for s in (row.get("path") or "").strip("/").split("/") if s]
     return segments[:-1]
@@ -227,6 +256,7 @@ def get_collection_file_page(
         publishable=bool(state["artifacts_enabled"]) and (row.get("file_type") or "").lower() in PUBLISHABLE_TYPES,
         public_links=state.get("artifact_public_links") is not False,
         graph_available=state.get("facts_lazy_url") is not None,
+        tables=_file_tables(row, user, conn),
     )
 
 

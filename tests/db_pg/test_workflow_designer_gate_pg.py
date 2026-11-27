@@ -414,3 +414,91 @@ def test_only_a_service_workflows_own_designer_session_gets_its_proposal_handed_
     admin_group = user_groups_repo().get_by_name("Admin")["id"]
     assert user_group_members_repo().remove_member("admin1", admin_group)
     assert c.post(f"/api/workflows/{service}/edits/propose", json=ops, headers=designer).status_code == 404
+
+
+@pytest.mark.pg_only
+def test_a_designer_clears_itself_at_its_length_limit_and_counts_tokens_since(state_backend):
+    from types import SimpleNamespace
+
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, enforce_sender_limits
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+
+    repo = ChatRepository(None)
+    config = ChatConfig(
+        enabled=True, provider="docker", max_session_tokens=100, rate_messages_per_hour=100, daily_anthropic_spend_usd=0
+    )
+    manager = ChatManager(provider=SimpleNamespace(), workdir_mgr=None, repo=repo, config=config)
+    me = "analyst@test.com"
+    designer = repo.create_session(
+        user_email=me, surface=Surface.WEB, profile="workflow-designer", profile_subject_id="wf-1"
+    )
+    plain = repo.create_session(user_email=me, surface=Surface.WEB)
+    for chat in (designer, plain):
+        repo.append_message(session_id=chat.id, role="assistant", content="A long answer", tokens_in=90, tokens_out=30)
+
+    async def run():
+        assert await manager.clear_spent_designer(plain.id, sender_email=me) is False
+        assert await manager.clear_spent_designer(designer.id, sender_email=me) is True
+        assert await manager.clear_spent_designer(designer.id, sender_email=me) is False
+        await enforce_sender_limits(repo, config, me, designer.id)
+        with pytest.raises(RuntimeError, match="max_session_tokens_exhausted"):
+            await enforce_sender_limits(repo, config, me, plain.id)
+
+    asyncio.run(run())
+    marker = repo.list_messages(designer.id)[-1]
+    assert (marker.role, marker.parts) == ("system", [{"type": "context_cleared", "reason": "length_limit"}])
+    assert [m.role for m in repo.list_messages(plain.id)] == ["assistant"]
+
+
+@pytest.mark.pg_only
+def test_a_designer_previews_its_turns_working_copy_without_retyping_it(state_backend, seeded_app_both, switch):
+    import time
+
+    import jwt
+
+    from app.auth.jwt import ALGORITHM, get_signing_secret
+    from app.chat import working_copy
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    text = FIXTURE.read_text(encoding="utf-8")
+    wf = c.post("/api/workflows", json={"yaml": text}, headers=admin).json()["artifact_id"]
+    repo = ChatRepository(None)
+    session = repo.create_session(
+        user_email="admin@test.com", surface=Surface.WEB, profile="workflow-designer", profile_subject_id=wf
+    )
+    now = int(time.time())
+    claims = {
+        "sub": "admin1",
+        "email": "admin@test.com",
+        "iat": now,
+        "exp": now + 600,
+        "scope": "chat",
+        "chat_session_id": session.id,
+        "admin_gate_closed": True,
+    }
+    designer = _auth(jwt.encode(claims, get_signing_secret(), algorithm=ALGORITHM))
+    unsaved = text.replace("reaches #support-alerts", "reaches #support-unsaved")
+    copy = {"artifact_id": wf, "base_version": 1, "yaml": unsaved}
+    path = f"/api/workflows/{wf}/edits/preview"
+    body = {"ops": [{"op": "set", "step": "read", "field": "title", "value": "Fetch"}], "working_copy": True}
+
+    assert c.post(path, json=body, headers=designer).json()["detail"]["error"] == "working_copy_unavailable"
+    repo.append_message(
+        session_id=session.id,
+        role="user",
+        content=working_copy.compose(copy, "Rename the first step to Fetch"),
+        sender_email="admin@test.com",
+    )
+    preview = c.post(path, json=body, headers=designer)
+    assert preview.status_code == 200, preview.text
+    assert "#support-unsaved" in preview.json()["definition"]["goal"]
+    assert preview.json()["ops"][0]["applied"] is True
+    assert c.post(path, json={**body, "base_version": 2}, headers=designer).status_code == 400
+    assert c.post(path, json={**body, "yaml": unsaved}, headers=designer).status_code == 400
+    assert c.post(path, json=body, headers=admin).status_code == 409
+    repo.append_message(session_id=session.id, role="user", content="What does it do?", sender_email="admin@test.com")
+    assert c.post(path, json=body, headers=designer).json()["detail"]["reason"] == "no_working_copy"

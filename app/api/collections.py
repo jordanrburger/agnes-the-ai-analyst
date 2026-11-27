@@ -3108,6 +3108,11 @@ def _extracted_text(file_id: str) -> str:
     return _join_chunks(corpus_chunks_repo().list_text_for_file(file_id))
 
 
+def _read_head(path, size: int) -> bytes:
+    with path.open("rb") as fh:
+        return fh.read(size)
+
+
 @router.get("/{collection_id}/files/{file_id}/preview")
 async def preview_file(
     collection_id: str,
@@ -3162,7 +3167,7 @@ async def preview_file(
     )
     offset = _clamp_preview_offset(offset)
     limit = _clamp_preview_limit(limit)
-    row = _readable_file_or_404(collection_id, file_id, user)
+    row = await run_in_threadpool(_readable_file_or_404, collection_id, file_id, user)
     ext = (row.get("file_type") or "").lower()
     base = {
         "file_id": file_id,
@@ -3180,7 +3185,7 @@ async def preview_file(
         "reason": None,
     }
 
-    if not _document_text_visible(user, collection_id):
+    if not await run_in_threadpool(_document_text_visible, user, collection_id):
         # Tiered collection, caller below the top audience class (or in
         # none): the same "no text preview available" shape a not-yet-
         # indexed file gets — no new error vocabulary, no 403 oracle.
@@ -3202,10 +3207,10 @@ async def preview_file(
         # at an endpoint that would 404 — that is what keeps the modal from
         # rendering the broken embed this check exists to prevent.
         # (Devin Review on this PR.)
-        media_blob = _blob_path_or_none(row)
-        media_text = _extracted_text(file_id)
+        media_blob = await run_in_threadpool(_blob_path_or_none, row)
+        media_text = await run_in_threadpool(_extracted_text, file_id)
         if media_blob is None and not media_text:
-            _blob_path_or_404(row)  # raises 404 file_blob_missing
+            await run_in_threadpool(_blob_path_or_404, row)
         # The modal draws these from `raw_url` and ignores `text` — but a
         # non-browser reader (`agnes collections cat`, the
         # `collection_file_read` MCP tool) cannot draw anything, and a PDF
@@ -3258,11 +3263,9 @@ async def preview_file(
     # answer — and would throw away extracted text that is already in the DB.
     # Fall through to the same two outcomes every non-textual format gets.
     # Inline media above keeps its 404: there, a broken <img> is worse.
-    path = _blob_path_or_none(row) if ext in _PREVIEW_TEXTUAL_EXTS else None
+    path = await run_in_threadpool(_blob_path_or_none, row) if ext in _PREVIEW_TEXTUAL_EXTS else None
     if path is not None:
-        with path.open("rb") as fh:
-            # One byte past the cap: enough to know the file continues.
-            data = fh.read(_PREVIEW_READ_MAX_BYTES + 1)
+        data = await run_in_threadpool(_read_head, path, _PREVIEW_READ_MAX_BYTES + 1)
         clipped = len(data) > _PREVIEW_READ_MAX_BYTES
         text = data[:_PREVIEW_READ_MAX_BYTES].decode("utf-8", errors="replace")
         page = await run_in_threadpool(_page_around, text, offset, limit, find, continues_beyond=clipped)
@@ -3274,7 +3277,7 @@ async def preview_file(
                     return {**base, "kind": "text", **indexed, "source": "extracted"}
         return {**base, "kind": "text", **page, "source": "file"}
 
-    text = _extracted_text(file_id)
+    text = await run_in_threadpool(_extracted_text, file_id)
     if text:
         return {
             **base,

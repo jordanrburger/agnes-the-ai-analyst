@@ -290,6 +290,8 @@ def workflow_edit_preview(
             typer.echo(f"{len(body['errors'])} problem(s):")
             _issues("error", body["errors"])
         _issues("warning", body["warnings"])
+        if body.get("next_runs"):
+            typer.echo(f"Next runs (UTC): {', '.join(body['next_runs'])}")
         typer.echo("")
         typer.echo(body["yaml"].rstrip())
     if not body["valid"]:
@@ -618,4 +620,10 @@ def workflow_approvals(
         typer.echo(
             f"{item['id']}  {item.get('contract') or '-'}  step {item.get('step') or '-'}  expires {item['expires_at']}"
         )
+        stuck = item.get("approver_unavailable")
+        if stuck:
+            who = f"The approving agent {stuck['agent_name']}" if stuck.get("agent_name") else "The approving agent"
+            typer.echo(
+                f"    {who} could not answer because of an error. Try again or hand it to a person in the web app."
+            )
     typer.echo("Approving or rejecting needs a person in the web app; the command line only lists.")

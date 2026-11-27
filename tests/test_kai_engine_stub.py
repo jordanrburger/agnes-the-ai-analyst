@@ -453,7 +453,7 @@ def test_a_diagram_editor_turn_proposes_a_rename_on_the_working_copy(stub_env):
         {
             "artifact_id": "wf-1",
             "base_version": 3,
-            "yaml": copy["yaml"],
+            "working_copy": True,
             "ops": [{"op": "set", "step": "read", "field": "title", "value": "Fetch issues"}],
         }
     ]

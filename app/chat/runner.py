@@ -1033,6 +1033,8 @@ def _mcp_tool_is_read_only(tool_name: str) -> bool:
     server, tool = parts[1], parts[2]
     if server == _AGNES_MCP_SERVER_NAME and tool == _STEP_WEB_TOOL:
         return _action_mode_active() and bool(os.environ.get(_STEP_WEB_HOSTS_ENV, "").strip())
+    if server == _AGNES_MCP_SERVER_NAME and tool in _STEP_DATA_TOOLS:
+        return _action_mode_active() and bool(os.environ.get(_STEP_DATA_ENV, "").strip())
     if server == _FOUNDATION_MCP_SERVER_NAME:
         return tool in _READ_ONLY_FOUNDATION_MCP_TOOLS
     if server == _BROWSER_MCP_SERVER_NAME and _browser_active():
@@ -2760,6 +2762,31 @@ def _stream_event_delta_text(event: dict) -> str:
     return delta.get("text", "") or ""
 
 
+def _hour_cache_writes(usage: Any) -> int | None:
+    creation = usage.get("cache_creation") if isinstance(usage, dict) else None
+    if not isinstance(creation, dict):
+        return None
+    try:
+        return int(creation.get("ephemeral_1h_input_tokens") or 0)
+    except (TypeError, ValueError):
+        return None
+
+
+def _stream_event_tool_start(event: dict) -> dict | None:
+    if not isinstance(event, dict) or event.get("type") != "content_block_start":
+        return None
+    block = event.get("content_block") or {}
+    if not isinstance(block, dict) or block.get("type") != "tool_use":
+        return None
+    name, tool_use_id = block.get("name"), block.get("id")
+    if not isinstance(name, str) or not name:
+        return None
+    frame = {"type": "activity", "kind": "tool_input", "tool": name}
+    if isinstance(tool_use_id, str) and tool_use_id:
+        frame["tool_use_id"] = tool_use_id
+    return frame
+
+
 def _preinstalled_cli_matches(expected_sha256: str) -> bool:
     if not re.fullmatch(r"[a-f0-9]{64}", expected_sha256):
         return False
@@ -2942,6 +2969,8 @@ async def _wait_workspace_ready() -> bool:
 _ACTION_MODE_ENV = "AGNES_ACTION_MODE"
 _STEP_WEB_HOSTS_ENV = "AGNES_STEP_WEB_HOSTS"
 _STEP_WEB_TOOL = "web_fetch"
+_STEP_DATA_ENV = "AGNES_STEP_DATA"
+_STEP_DATA_TOOLS = frozenset({"query_tables", "search_collection", "read_collection_file"})
 _STEP_PROXY_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
 
 _ACTION_MODE_DISALLOWED_TOOLS = [
@@ -3051,6 +3080,8 @@ def _agnes_mcp_servers() -> dict:
             for key in (_STEP_WEB_HOSTS_ENV, *_STEP_PROXY_ENV):
                 if value := os.environ.get(key, "").strip():
                     env[key] = value
+        if step_data := os.environ.get(_STEP_DATA_ENV, "").strip():
+            env[_STEP_DATA_ENV] = step_data
     if session_id := os.environ.get("AGNES_SESSION_ID", "").strip():
         env["AGNES_SESSION_ID"] = session_id
     servers: dict = {
@@ -5376,7 +5407,7 @@ FOLLOW_UP_CUT_SHORT_NOTE = (
 FOLLOW_UPS_QUEUED_NOTE = (
     f"[I sent these messages one after another. Answer them together in one reply. {UNRELATED_TASKS_NOTE}]"
 )
-_USAGE_KEYS = ("tokens_in", "tokens_out", "cache_read_tokens", "cache_creation_tokens")
+_USAGE_KEYS = ("tokens_in", "tokens_out", "cache_read_tokens", "cache_creation_tokens", "cache_creation_1h_tokens")
 
 
 class TurnMerge:
@@ -5546,6 +5577,7 @@ async def _consume_turn(
     # two new ones enter the system.
     cache_read_tokens = 0
     cache_creation_tokens = 0
+    cache_creation_1h_tokens = 0
     model = ""
     tool_calls_this_turn = 0
     budget_hit = False
@@ -5568,6 +5600,7 @@ async def _consume_turn(
             "tokens_out": tokens_out,
             "cache_read_tokens": cache_read_tokens,
             "cache_creation_tokens": cache_creation_tokens,
+            "cache_creation_1h_tokens": cache_creation_1h_tokens,
         }
         settled = merge.settle_usage(usage) if merge is not None else usage
         answer = {
@@ -5669,6 +5702,7 @@ async def _consume_turn(
                         # expensive.
                         "cache_read_tokens": cache_read_tokens,
                         "cache_creation_tokens": cache_creation_tokens,
+                        "cache_creation_1h_tokens": cache_creation_1h_tokens,
                         "model": model,
                     }
                 )
@@ -5744,6 +5778,9 @@ async def _consume_turn(
                 if piece:
                     _emit({"type": "token", "text": piece})
                     streamed_pieces.append(piece)
+                drafting = None if budget_hit else _stream_event_tool_start(msg.event)
+                if drafting is not None:
+                    _emit(drafting)
             continue
         if isinstance(msg, AssistantMessage):
             for block in msg.content:
@@ -5795,6 +5832,7 @@ async def _consume_turn(
                 tokens_out += msg.usage.get("output_tokens", 0)
                 cache_read_tokens += msg.usage.get("cache_read_input_tokens", 0)
                 cache_creation_tokens += msg.usage.get("cache_creation_input_tokens", 0)
+                cache_creation_1h_tokens += _hour_cache_writes(msg.usage) or 0
 
         elif isinstance(msg, UserMessage):
             # The SDK feeds tool results back as a UserMessage carrying
@@ -5839,6 +5877,9 @@ async def _consume_turn(
                 tokens_out = msg.usage.get("output_tokens", tokens_out)
                 cache_read_tokens = msg.usage.get("cache_read_input_tokens", cache_read_tokens)
                 cache_creation_tokens = msg.usage.get("cache_creation_input_tokens", cache_creation_tokens)
+                hour_writes = _hour_cache_writes(msg.usage)
+                if hour_writes is not None:
+                    cache_creation_1h_tokens = hour_writes
             # ResultMessage signals turn end; receive_response() stops after it.
             # Content prefers the consolidated TextBlocks (canonical);
             # falls back to the streamed deltas should an SDK build omit

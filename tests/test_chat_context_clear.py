@@ -288,3 +288,13 @@ def test_agent_conversation_turns_merge_follow_ups_but_agent_runs_do_not(manager
         attach.cancel()
 
     asyncio.run(_run())
+
+
+def test_the_workflow_designer_clears_whatever_the_switch_says():
+    from app.chat.context_clear import clear_allowed, is_clear_command
+
+    with _switch(False):
+        assert clear_allowed("workflow-designer") and is_clear_command(" /clear ", "workflow-designer")
+        assert not clear_allowed(None) and not is_clear_command("/clear")
+    with _switch(True):
+        assert clear_allowed(None)

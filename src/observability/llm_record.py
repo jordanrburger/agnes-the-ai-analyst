@@ -24,6 +24,7 @@ from uuid import uuid4
 
 from src.llm_pricing import (
     BATCH_PRICE_MULTIPLIER,
+    cache_write_1h_extra_usd,
     call_cost_usd,
     crosses_long_prompt,
     long_prompt_rates,
@@ -219,21 +220,28 @@ def build_record(
     if output_estimated:
         tokens["output_tokens"] = streamed_output
     priced_model = model_response or model_requested
-    priced_as = priced_as_for(
+    crossed = crosses_long_prompt(
         priced_model,
-        batch=batch,
+        input_tokens=tokens["input_tokens"],
+        cache_read_tokens=tokens["cache_read_tokens"],
+        cache_creation_tokens=tokens["cache_creation_tokens"],
         external_rates=external_rates,
-        long_prompt=crosses_long_prompt(
-            priced_model,
-            input_tokens=tokens["input_tokens"],
-            cache_read_tokens=tokens["cache_read_tokens"],
-            cache_creation_tokens=tokens["cache_creation_tokens"],
-            external_rates=external_rates,
-        ),
     )
+    priced_as = priced_as_for(priced_model, batch=batch, external_rates=external_rates, long_prompt=crossed)
     if output_estimated:
         priced_as["output_tokens_estimated"] = True
-    cost = round(call_cost_usd(model=priced_model, batch=batch, external_rates=external_rates, **tokens), 6)
+    hour_writes = min(_int((usage or {}).get("cache_creation_1h_tokens")), tokens["cache_creation_tokens"])
+    cost = call_cost_usd(model=priced_model, batch=batch, external_rates=external_rates, **tokens)
+    if hour_writes:
+        priced_as["cache_write_1h_tokens"] = hour_writes
+        cost += cache_write_1h_extra_usd(
+            priced_model,
+            hour_writes,
+            long_prompt=crossed,
+            batch=batch,
+            external_rates=external_rates,
+        )
+    cost = round(cost, 6)
     return LlmCallRecord(
         id=call_id or str(uuid4()),
         created_at=created_at or datetime.now(UTC),

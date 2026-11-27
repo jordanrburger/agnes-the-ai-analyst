@@ -2494,7 +2494,7 @@ def _diagram_editor_scenario(message: str) -> list[dict] | None:
     args = {
         "artifact_id": copy.get("artifact_id"),
         "base_version": copy.get("base_version"),
-        "yaml": copy["yaml"],
+        "working_copy": True,
         "ops": ops,
     }
     result = {

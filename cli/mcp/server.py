@@ -1234,9 +1234,12 @@ def data_apps_list(
               every app, with ``visible_as_admin`` on the ones only
               an admin sees), ``"mine"`` (you own or collaborate on),
               ``"shared"`` (reachable through a grant only) or
-              ``"instance"`` (every app, admins only; same as ``all`` for an admin).
+              ``"instance"`` (every app, service apps included, admins only).
               An app that runs as a service account (a Service app) carries
-              ``service_account``.
+              ``service_account``. Outside ``"instance"`` a service app is
+              listed only to people it is shared with (a group they are in or
+              everyone), not to its owner, collaborators or admins for that
+              alone; ``agnes admin apps usage --service`` lists them all.
         label: Optional one of YOUR private labels (see ``data_app_label``); only apps carrying it.
         trashed: List the apps in trash instead (yours; an admin sees all); each carries ``trashed_at``.
 
@@ -3083,8 +3086,10 @@ def data_app_job_runs(slug: str, job: str, run_id: str | None = None, limit: int
         limit:  Max runs listed, newest first (default 20, max 50).
 
     Returns ``{"data": [{"id", "job", "status", "started_at", "finished_at", "exit_code", "summary",
-    "triggered_by", "triggered_by_email", "deployment_id", "timeout_s"}], "has_more", "next_cursor"}``; status
-    is ``running``, ``succeeded``, ``failed``, ``timed_out`` or ``lost``. Mirrors
+    "triggered_by", "triggered_by_email", "started_by", "started_by_workflow", "deployment_id", "timeout_s"}],
+    "has_more", "next_cursor"}``; status is ``running``, ``succeeded``, ``failed``, ``timed_out`` or ``lost``.
+    ``started_by`` says who started it in words (``Workflow <name>`` when you may open that workflow's run, else
+    ``A workflow``); ``started_by_workflow`` names that run only for a reader who may open it. Mirrors
     ``GET /api/data-apps/{slug}/jobs/{name}/runs[/{run_id}]`` and ``agnes app jobs runs`` / ``show``.
     """
     base = f"/api/data-apps/{_app_segment(slug, 'slug')}/jobs/{_app_segment(job, 'job')}/runs"
@@ -3487,9 +3492,10 @@ def run() -> None:
         registered = _registered_tools()
         for name in builtin_tool_names:
             registered.pop(name, None)
-        from cli.mcp import step_web
+        from cli.mcp import step_data, step_web
 
         step_web.register(mcp)
+        step_data.register(mcp)
     else:
         install_client_record(mcp)
     mcp.run()
