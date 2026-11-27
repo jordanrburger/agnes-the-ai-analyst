@@ -1,4 +1,5 @@
-import { Button, DropdownMenu } from '@keboola/design'
+import { Button } from '@keboola/design'
+import { DropdownMenu } from '../../patterns/DropdownMenu'
 import { EllipsisIcon } from '@keboola/design/icons'
 import type { ApiClient } from '../../api/client'
 import { AppLink, type OverflowMenuItem } from '../../patterns'

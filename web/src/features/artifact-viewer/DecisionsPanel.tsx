@@ -1,13 +1,5 @@
-import {
-  Button,
-  Checkbox,
-  DropdownMenu,
-  FormGroup,
-  Label,
-  Select,
-  TextInput,
-  Textarea,
-} from '@keboola/design'
+import { Button, Checkbox, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
+import { DropdownMenu } from '../../patterns/DropdownMenu'
 import { ChevronDownIcon, SparklesIcon } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'

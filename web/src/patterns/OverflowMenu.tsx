@@ -1,4 +1,5 @@
-import { DropdownMenu, SearchInput } from '@keboola/design'
+import { SearchInput } from '@keboola/design'
+import { DropdownMenu } from './DropdownMenu'
 import { IconButton } from './IconButton'
 import { EllipsisIcon } from '@keboola/design/icons'
 import {

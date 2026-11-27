@@ -1,13 +1,5 @@
-import {
-  Button,
-  DropdownMenu,
-  Label,
-  Popover,
-  Select,
-  Switch,
-  Tooltip,
-  type SelectItem,
-} from '@keboola/design'
+import { Button, Label, Popover, Select, Switch, Tooltip, type SelectItem } from '@keboola/design'
+import { DropdownMenu } from '../../patterns/DropdownMenu'
 import { CheckCheck, MoreHorizontal, SlidersHorizontal, Trash2 } from '@keboola/design/icons'
 import { useId, type ReactNode } from 'react'
 import {
