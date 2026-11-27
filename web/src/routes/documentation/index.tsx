@@ -90,6 +90,7 @@ function DocumentationRoute() {
             value: term,
             onChange: setTerm,
             server: true,
+            debounce: { maxLength: MAX_QUERY_LENGTH },
           }}
           nothingFound="Nothing matched. Try fewer or different words."
           nothingFoundActions={<NothingMatchedActions brandShort={brandShort} />}
