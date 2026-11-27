@@ -241,7 +241,7 @@ class KnowledgeRepositoryIndexPgRepository:
         embedding_column = "c.embedding"
         vector_join = ""
         if switch_value("knowledge_repository_search_index"):
-            chunks, index_params = search_mirror.chunk_source(model or builtin_model_key())
+            chunks, index_params = search_mirror.chunk_source(builtin_model_key())
             params.update(index_params)
             filters += f" AND {search_mirror.LABEL_MATCHES}"
         elif model is not None:

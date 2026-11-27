@@ -59,10 +59,10 @@ VAULT = {
 }
 
 
-def _index_now() -> dict:
+def _index_now(user_id: str = "analyst1") -> dict:
     from src.knowledge_repository.indexer import run
 
-    return run({"user_id": "analyst1"})
+    return run({"user_id": user_id})
 
 
 @pytest.fixture
@@ -693,7 +693,6 @@ def test_search_from_the_one_index_finds_the_same_chunks_and_vectors_for_each_re
 
 
 def test_search_from_the_one_index_never_crosses_people_or_trusts_a_stale_copy(vault):
-    from src.knowledge_repository.indexer import run
     from src.repositories import knowledge_repository_index_repo
 
     index = knowledge_repository_index_repo()
@@ -705,7 +704,7 @@ def test_search_from_the_one_index_never_crosses_people_or_trusts_a_stale_copy(v
     _create(vault, vault.tokens.other)
     pushed = _push(vault, vault.tokens.other, ZERO, vault.head)
     assert b"ok refs/heads/main" in pushed.content, pushed.content
-    assert run({"user_id": "other1"})["status"] == "indexed"
+    assert _index_now("other1")["status"] == "indexed"
     _mirror("UPDATE knowledge_repository_chunks SET text = text || ' of the other person' WHERE user_id = 'other1'")
     assert index.sync_search_index("other1") is True
 
