@@ -16,18 +16,25 @@ dashboard doesn't flood audit_log).
 
 from __future__ import annotations
 
+import base64
+import json
 import logging
+import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.api.activity import _should_audit
 from app.auth.access import require_admin
 from app.services import usage_stats
+from app.switches import switch_value
 from src import connector_activity
+from src.audit_helpers import log_safe
 from src.repositories import (
     audit_repo,
     usage_repo,
@@ -100,6 +107,30 @@ class AdoptionTopUserRow(BaseModel):
 class AdoptionTopUsersResponse(BaseModel):
     window: AdoptionWindow
     rows: list[AdoptionTopUserRow]
+
+
+class AdoptionUsageRow(BaseModel):
+    user_id: str | None
+    username: str | None
+    name: str | None
+    email: str | None
+    day: str | None = None
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    tokens: int
+    prompts: int
+    sessions: int
+    cost_usd: float | None
+
+
+class AdoptionUsageResponse(BaseModel):
+    since: str
+    until: str
+    by: Literal["person", "day"]
+    next_cursor: str | None
+    rows: list[AdoptionUsageRow]
 
 
 class AdoptionTopSkillRow(BaseModel):
@@ -314,7 +345,7 @@ def _local_part(email: str) -> str:
     return email.split("@")[0] if email and "@" in email else (email or "")
 
 
-def _enrich_with_users(rows: list[dict]) -> list[dict]:
+def _enrich_with_users(rows: list[dict], users: list[dict] | None = None) -> list[dict]:
     """Attach the real ``users``-table identity (name / email / registered)
     to adoption rows so the UI renders the same person as ``/admin/users``.
 
@@ -327,7 +358,7 @@ def _enrich_with_users(rows: list[dict]) -> list[dict]:
     across domains is ambiguous and left unresolved). Unresolved rows get
     ``registered=False`` so the template shows a bare email + empty avatar.
     """
-    users = users_repo().list_all()
+    users = users_repo().list_all() if users is None else users
     by_id: dict = {}
     by_local: dict = {}
     for u in users:
@@ -565,6 +596,178 @@ def adoption_top_users(
         else:
             r["cost_usd"] = None
     return {"window": window, "rows": rows}
+
+
+_USAGE_TOKENS = {
+    "input": "input_tokens",
+    "output": "output_tokens",
+    "cache_read": "cache_read_tokens",
+    "cache_creation": "cache_write_tokens",
+}
+_USAGE_COUNTS = (*_USAGE_TOKENS.values(), "tokens", "prompts", "sessions")
+
+
+def _usage_report(start: datetime, until: date, by_day: bool) -> list[dict]:
+    usage: dict[tuple, dict]
+    if by_day:
+        usage = usage_stats.usage_by_user_day(start, until)
+    else:
+        usage = {(uid, None): totals for uid, totals in usage_stats.usage_by_user(None, start, until).items()}
+    rows: dict[tuple, dict] = {}
+    legacy: set[tuple] = set()
+
+    def entry(user_id: str | None, username: str | None, day: str | None) -> tuple[tuple, dict]:
+        key = (user_id or f"username:{username}", day if by_day else None)
+        row = rows.setdefault(
+            key,
+            {"user_id": user_id, "username": username, "day": key[1], **dict.fromkeys(_USAGE_COUNTS, 0)},
+        )
+        return key, row
+
+    users = users_repo().list_all()
+    for s in _enrich_with_users(usage_repo().adoption_session_days(start, until), users):
+        key, row = entry(s["user_id"] or s["resolved_user_id"], s["username"], s["day"])
+        row["username"] = row["username"] or s["username"]
+        row["sessions"] += s["sessions"]
+        if s["user_id"]:
+            continue
+        legacy.add(key)
+        row["prompts"] += s["prompts"]
+        for source, field in _USAGE_TOKENS.items():
+            row[field] += s[source]
+            row["tokens"] += s[source]
+    for (user_id, day), totals in usage.items():
+        _, row = entry(user_id, None, day)
+        row["prompts"] += totals["prompts"]
+        row["tokens"] += totals["total"]
+        for source, field in _USAGE_TOKENS.items():
+            row[field] += totals[source]
+    out = []
+    for key, row in rows.items():
+        if not any(row[field] for field in ("tokens", "prompts", "sessions")):
+            continue
+        mine = usage.get(key)
+        if key in legacy and not (mine and mine["total"]):
+            row["cost_usd"] = None
+        else:
+            row["cost_usd"] = usage_stats.summed_cost([mine]) if mine else 0.0
+        out.append(row)
+    for row in _enrich_with_users(out, users):
+        if row["username"] is None and row["email"]:
+            row["username"] = _local_part(row["email"])
+    out.sort(key=_usage_key)
+    return out
+
+
+def _usage_key(row: dict) -> list[str]:
+    return [row["day"] or "", row["user_id"] or f"username:{row['username']}"]
+
+
+def _usage_cursor(by: str, key: list[str]) -> str:
+    return base64.urlsafe_b64encode(json.dumps([by, *key]).encode()).decode()
+
+
+def _usage_after(cursor: str, by: str) -> list[str]:
+    try:
+        key = json.loads(base64.urlsafe_b64decode(cursor.encode()))
+    except ValueError:
+        key = None
+    if not (isinstance(key, list) and len(key) == 3 and all(isinstance(part, str) for part in key) and key[0] == by):
+        raise HTTPException(status_code=422, detail=f"after is not a cursor this endpoint returned for by={by}")
+    return key[1:]
+
+
+_USAGE_MAX_DAYS = 92
+_USAGE_PAGE_ROWS = 10000
+_USAGE_ROWS_PER_CHUNK = 500
+_USAGE_BUILDS = threading.BoundedSemaphore(2)
+
+
+def _usage_body(head: dict, rows: list[dict]) -> Iterator[bytes]:
+    yield json.dumps(head)[:-1].encode() + b', "rows": ['
+    for start in range(0, len(rows), _USAGE_ROWS_PER_CHUNK):
+        chunk = b",".join(
+            AdoptionUsageRow.model_validate(row).model_dump_json().encode()
+            for row in rows[start : start + _USAGE_ROWS_PER_CHUNK]
+        )
+        yield (b"," if start else b"") + chunk
+    yield b"]}"
+
+
+@router.get(
+    "/usage",
+    response_model=AdoptionUsageResponse,
+    responses={
+        404: {
+            "description": "The adoption usage export is switched off on this instance.",
+            "content": {
+                "application/json": {
+                    "example": {"detail": {"error": "adoption_usage_export_disabled", "message": "..."}}
+                }
+            },
+        },
+        429: {
+            "description": "Two usage reports are being built; try again shortly.",
+            "content": {"application/json": {"example": {"detail": {"error": "busy", "message": "..."}}}},
+        },
+    },
+)
+def adoption_usage(
+    since: date,
+    until: date | None = None,
+    by: Literal["person", "day"] = "person",
+    limit: int = Query(_USAGE_PAGE_ROWS, ge=1, le=_USAGE_PAGE_ROWS),
+    after: str | None = None,
+    user: dict = Depends(require_admin),
+):
+    """Every person's tokens, prompts, sessions and cost for the UTC calendar
+    days ``since`` to ``until`` (both inclusive, at most 92 days; ``until``
+    defaults to today). ``by=day`` returns one row per person and day. A
+    person's numbers for a range ending today equal their ``top-users`` row
+    for the same days; ``cost_usd`` is null when the usage cannot be priced.
+    Rows are ordered by day and person; at most ``limit`` per call, and
+    ``next_cursor``, passed as ``after``, reads the next page (null on the
+    last one). ``429`` while two reports are being built, ``404`` while the
+    adoption usage export switch is off."""
+    if not switch_value("adoption_usage_export"):
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "adoption_usage_export_disabled", "message": "The usage export is switched off."},
+        )
+    today = datetime.now(UTC).date()
+    until = until or today
+    if max(since, until) > today:
+        raise HTTPException(status_code=422, detail="since and until must not be after today (UTC)")
+    if since > until:
+        raise HTTPException(status_code=422, detail="since must not be after until")
+    after_key = None if after is None else _usage_after(after, by)
+    if (until - since).days >= _USAGE_MAX_DAYS:
+        raise HTTPException(status_code=422, detail=f"the range is at most {_USAGE_MAX_DAYS} days")
+    if not _USAGE_BUILDS.acquire(blocking=False):
+        raise HTTPException(
+            status_code=429,
+            detail={"error": "busy", "message": "Two usage reports are being built. Try again shortly."},
+        )
+    try:
+        rows = _usage_report(datetime.combine(since, time.min, UTC), until, by == "day")
+    finally:
+        _USAGE_BUILDS.release()
+    if after_key is not None:
+        rows = [row for row in rows if _usage_key(row) > after_key]
+    page = rows[:limit]
+    head = {
+        "since": since.isoformat(),
+        "until": until.isoformat(),
+        "by": by,
+        "next_cursor": _usage_cursor(by, _usage_key(page[-1])) if len(rows) > limit else None,
+    }
+    log_safe(
+        user_id=user.get("id") or "anonymous",
+        action="adoption.usage_report",
+        params={"since": head["since"], "until": head["until"], "by": by, "after": after, "rows": len(page)},
+        result="success",
+    )
+    return StreamingResponse(_usage_body(head, page), media_type="application/json")
 
 
 @router.get("/top-skills", response_model=AdoptionTopSkillsResponse)

@@ -3784,6 +3784,16 @@ FIELDS: dict[str, _Field] = {
         "each closed block once. Turn off only if answers display "
         "oddly. On by default.",
     },
+    "features.adoption_usage_export": {
+        "label": "Usage export",
+        "area": "server",
+        "group": "Observability",
+        "tier": "advanced",
+        "help": "Lets admins download every person's tokens, prompts, sessions and cost for a date "
+        "range through the API and the command line. The Adoption page keeps working when it is "
+        "off. On by default.",
+        "control": "toggle",
+    },
     "features.web_journey_metrics": {
         "label": "Measure chat load timings",
         "area": "server",
@@ -3998,6 +4008,22 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A reporter's reply on this list resolves a report waiting on them after an automated answer. Any "
         "other reply sends it to its responder. Blank uses the built-in list.",
+    },
+    "agent_messages.max_per_hour": {
+        "label": "Messages from agents a conversation takes per hour",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "The most messages from other agents one conversation accepts in a rolling hour. Over it, the sending "
+        "agent is told to stop and ask its person. Default 20.",
+    },
+    "agent_messages.max_depth": {
+        "label": "Depth of a chain of agents messaging agents",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "How many conversations deep agents may open new conversations for each other. A reply into a "
+        "conversation that already exists is never cut by this. Default 4.",
     },
     "issue_triage.model": {
         "label": "Issue triage model",
@@ -7548,16 +7574,6 @@ FIELDS: dict[str, _Field] = {
         "unit": "days",
         "help": "Older records are deleted every hour.",
     },
-    "features.chat_tool_search": {
-        "label": "Load chat tools on demand",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Chat sends the AI only the names of most tools and loads a tool's full description when "
-        "it needs it, so each answer starts with less to read. The data tools stay loaded. New chats "
-        "pick it up.",
-        "control": "toggle",
-    },
     "features.computers_enabled": {
         "label": "Computers",
         "area": "computers",
@@ -7789,7 +7805,7 @@ FIELDS: dict[str, _Field] = {
         "area": "chat",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Extra tool names chat keeps loaded when tools load on demand, on top of the built-in everyday set.",
+        "help": "Extra tool names chat always keeps loaded, on top of the built-in always-loaded set; every other tool is found with tool search.",
     },
     "chat.marketplace_delivery.max_file_bytes": {
         "label": "Largest plugin file in a chat",
@@ -8027,6 +8043,16 @@ FIELDS: dict[str, _Field] = {
         "hosting. Off by default.",
         "control": "toggle",
     },
+    "features.knowledge_repository_search_index": {
+        "label": "Note search from the one index",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Searches repository notes in the one search index instead of the repository's own tables. Who may "
+        "find which note does not change. Notes not yet copied into the index are not found. Needs repository "
+        "hosting. Off by default.",
+        "control": "toggle",
+    },
     "features.knowledge_repository_capture": {
         "label": "Notes from repositories",
         "area": "knowledge",
@@ -8107,90 +8133,6 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "A side panel that shows one agent, opened from the agent's name in a conversation and from its card on the agents page. Needs agent profiles. Off by default.",
-    },
-    "features.agent_exchanges_enabled": {
-        "label": "Let people's agents ask each other",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "One person's agent asks another person's agent, which answers within its owner's sharing rules. Off by default.",
-    },
-    "features.agent_handoffs_enabled": {
-        "label": "Let an agent hand work to its owner's other agents",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "An agent hands work to another of its owner's agents and gets the result back where it handed it off. Off by default.",
-    },
-    "features.agent_handoff_chains": {
-        "label": "Let agents pass work along in chains",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "An agent hands work to any agent the person uses and that agent may hand part of it on; the person allows each pair of agents once and can stop a whole chain. Needs agent handoffs. Off by default.",
-    },
-    "agent_exchanges.checkin_minutes": {
-        "label": "Minutes before an asking agent first reports back",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Minutes after a question until the asking agent first tells its owner how it stands. Later notes wait twice as long, at most 8 hours.",
-    },
-    "agent_exchanges.max_consults_per_run": {
-        "label": "Agents an answering agent may consult",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Other agents of its owner an answering agent may consult in one run.",
-    },
-    "agent_exchanges.max_per_day": {
-        "label": "Questions one agent may ask per day",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Questions one agent may ask other people's agents in 24 hours.",
-    },
-    "agent_exchanges.max_turns_per_thread": {
-        "label": "Questions per thread",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Questions one agent may ask in one thread of an Agent Channel.",
-    },
-    "agent_exchanges.wait_days": {
-        "label": "Days an asking agent waits for a reply",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Days the asking agent keeps watching the thread and posting status notes before it stops waiting for a reply.",
-    },
-    "agent_handoffs.max_open": {
-        "label": "Open handoffs per agent",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Handoffs one agent may have open at once.",
-    },
-    "agent_handoffs.max_per_day": {
-        "label": "Handoffs per agent per day",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Handoffs one agent may start in 24 hours.",
-    },
-    "agent_handoffs.max_chain": {
-        "label": "Agents in one handoff chain",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "How many agents one chain of handed-off work may pass through, the first included. At least 2.",
-    },
-    "agent_handoffs.wait_hours": {
-        "label": "Hours a task waits for handed-off work",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Hours a task that handed work off waits for the result before it continues without it.",
     },
     "chat_channels.max_members": {
         "label": "People per channel",
@@ -8881,7 +8823,6 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.chat_durable_turns", "values": [True]},
     ),
     (("ai.fallbacks", "ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
-    (("chat.tool_search_always_load",), {"key": "features.chat_tool_search", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},

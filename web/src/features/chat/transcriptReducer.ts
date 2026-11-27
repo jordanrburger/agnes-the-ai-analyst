@@ -231,6 +231,7 @@ export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
     parts: [...calls, ...text, ...stored],
     createdAt: row.created_at ?? undefined,
     senderEmail: row.sender_email ?? undefined,
+    senderAgent: row.sender_agent ?? undefined,
     clientMsgId: row.client_msg_id ?? undefined,
     producerRunId: producerRunId(row),
     steering:
@@ -242,7 +243,6 @@ export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
     turnId: row.turn_id ?? undefined,
     ...(requestedStop(row) ? { stopRequested: true } : {}),
     agentQuestion: row.role === 'assistant' ? (row.agent_question ?? undefined) : undefined,
-    agentHandoff: row.role === 'assistant' ? (row.agent_handoff ?? undefined) : undefined,
     files: row.role === 'assistant' && row.files?.length ? row.files : undefined,
     sources: row.role === 'assistant' ? (row.sources ?? undefined) : undefined,
     standing:
@@ -1681,6 +1681,7 @@ const onFrame = (
             role: 'user',
             parts: [{ type: 'text', text: frame.content }],
             senderEmail: frame.sender_email ?? undefined,
+            senderAgent: frame.sender_agent ?? undefined,
             createdAt: new Date(now).toISOString(),
           }),
         ],

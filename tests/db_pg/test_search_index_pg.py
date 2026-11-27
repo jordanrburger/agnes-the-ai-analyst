@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 
 import pytest
@@ -193,3 +194,150 @@ def test_a_late_vector_for_replaced_content_is_not_stored(pg_app):
     (_, _, fresh_hash) = repo.documents_missing("bge-m3", 5)[0]
     assert repo.set_vectors("bge-m3", [(ids["a"], [1.0, 0.0])], {ids["a"]: fresh_hash}) == 1
     assert repo.has_missing_embeddings("bge-m3") is False
+
+
+@pytest.fixture
+def pgvector(pg_app):
+    import sqlalchemy as sa
+
+    with pg_app.connect() as conn:
+        if not conn.execute(sa.text("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")).first():
+            pytest.skip("pgvector is not installed on the test Postgres server")
+    return pg_app
+
+
+def _spread(repo, per_kind=60, dims=8):
+    import random
+
+    rng = random.Random(7)
+    for kind in KINDS:
+        for owner in ("owner-a", "owner-b"):
+            rows = [_doc(f"{kind}-{owner}-{i}", f"{kind} {owner} text {i}", owner) for i in range(per_kind)]
+            ids = repo.upsert_documents(kind, rows)
+            repo.set_vectors("bge-m3", [(ids[r["source_id"]], [rng.uniform(-1, 1) for _ in range(dims)]) for r in rows])
+
+
+def test_an_indexed_search_ranks_like_the_exact_scan_and_never_leaves_the_readers_scope(pgvector):
+    repo = search_index_repo()
+    _spread(repo, per_kind=1500)
+    only_a = OwnerRefScope({k: frozenset({"owner-a"}) for k in KINDS})
+    one_kind = OwnerRefScope({"note_chunk": None, "artifact_section": frozenset({"owner-b"})})
+    queries = [[1.0] + [0.0] * 7, [0.2, -0.4, 0.6, 0.1, -0.3, 0.5, 0.0, -0.1]]
+    cases = [(only_a, None), (only_a, ["note_chunk"]), (one_kind, None)]
+    exact = {
+        (i, j): repo.vector_candidates("bge-m3", q, s, 5, kinds=k)
+        for i, q in enumerate(queries)
+        for j, (s, k) in enumerate(cases)
+    }
+    assert repo.vector_index_dimensions("bge-m3") is None
+
+    assert repo.ensure_vector_index("bge-m3") is True
+
+    assert repo.vector_index_dimensions("bge-m3") == 8
+    for i, q in enumerate(queries):
+        for j, (scope, kinds) in enumerate(cases):
+            rows = repo.vector_candidates("bge-m3", q, scope, 5, kinds=kinds)
+            assert [r["id"] for r in rows] == [r["id"] for r in exact[(i, j)]]
+            assert [round(r["score"], 2) for r in rows] == [round(r["score"], 2) for r in exact[(i, j)]]
+    assert {r["owner_ref"] for r in repo.vector_candidates("bge-m3", queries[0], only_a, 50)} == {"owner-a"}
+
+
+def test_the_query_the_search_runs_is_served_by_the_index(pgvector):
+    import sqlalchemy as sa
+
+    repo = search_index_repo()
+    _spread(repo, per_kind=1500)
+    assert repo.ensure_vector_index("bge-m3") is True
+    scope = OwnerRefScope({k: frozenset({"owner-a"}) for k in KINDS})
+    stmt, params = repo._indexed_statement("bge-m3", 8, scope.readable_documents("d"), 5, None, [1.0] + [0.0] * 7)
+
+    with pgvector.begin() as conn:
+        conn.execute(sa.text("ANALYZE search_vectors"))
+        conn.execute(sa.text("ANALYZE search_documents"))
+        plan = "\n".join(conn.execute(sa.text("EXPLAIN " + stmt.text), params).scalars())
+
+    assert "ix_search_vectors_hnsw_" in plan, plan
+
+
+@contextlib.contextmanager
+def _database_settings(engine, repo, *settings):
+    import sqlalchemy as sa
+
+    from src.sql_ident import quote_ident
+
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        database = quote_ident(conn.execute(sa.text("SELECT current_database()")).scalar())
+        for setting in settings:
+            conn.execute(sa.text(f"ALTER DATABASE {database} SET {setting}"))
+    repo._engine.dispose()
+    try:
+        yield
+    finally:
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            for setting in settings:
+                conn.execute(sa.text(f"ALTER DATABASE {database} RESET {setting.split(' ')[0]}"))
+        repo._engine.dispose()
+
+
+def test_an_index_scan_that_comes_back_short_is_completed_by_the_exact_scan_without_losing_its_own_hits(pgvector):
+    repo = search_index_repo()
+    vectors = [[0.0, 1.0], [0.1, 1.0], [0.2, 1.0], [1.0, 0.0]]
+    ids = repo.upsert_documents("note_chunk", [_doc(f"d{i}", f"text {i}", "owner-a") for i in range(4)])
+    repo.set_vectors("bge-m3", [(ids[f"d{i}"], v) for i, v in enumerate(vectors)])
+    assert repo.ensure_vector_index("bge-m3") is True
+    scope = OwnerRefScope({"note_chunk": frozenset({"owner-a"})})
+
+    rows = repo.vector_candidates("bge-m3", [1.0, 0.0], scope, 5, scan_cap=2)
+
+    assert [r["source_id"] for r in rows] == ["d3", "d2", "d1", "d0"]
+
+
+def test_a_short_index_scan_never_replaces_the_exact_scores_with_its_half_precision_ones(pgvector):
+    repo = search_index_repo()
+    ids = repo.upsert_documents("note_chunk", [_doc("d0", "text 0", "owner-a"), _doc("d1", "text 1", "owner-a")])
+    repo.set_vectors("bge-m3", [(ids["d0"], [1.0, 1.0004]), (ids["d1"], [1.0, 1.0002])])
+    assert repo.ensure_vector_index("bge-m3") is True
+    scope = OwnerRefScope({"note_chunk": frozenset({"owner-a"})})
+
+    rows = repo.vector_candidates("bge-m3", [1.0, 0.0], scope, 3)
+
+    assert [r["source_id"] for r in rows] == ["d1", "d0"]
+    assert rows[0]["score"] > rows[1]["score"]
+
+
+def test_a_retired_model_takes_its_index_and_an_odd_model_name_never_reaches_sql(pgvector):
+    repo = search_index_repo()
+    ids = repo.upsert_documents("note_chunk", [_doc("a", "alpha")])
+    repo.set_vectors("bge-m3", [(ids["a"], [1.0, 0.0])])
+    repo.set_vectors("bge-small", [(ids["a"], [1.0, 0.0, 0.5])])
+    assert repo.ensure_vector_index("bge-small") is True
+    assert repo.ensure_vector_index("bge-m3'; DROP TABLE search_vectors; --") is False
+    assert repo.ensure_vector_indexes(min_rows=0) == ["bge-m3", "bge-small"]
+
+    repo.delete_other_models(["bge-m3"])
+
+    assert repo.vector_index_dimensions("bge-small") is None
+    assert repo.vector_index_dimensions("bge-m3") == 2
+    assert repo.ensure_vector_indexes(min_rows=5) == []
+
+
+def test_a_failing_index_cleanup_leaves_the_committed_removal_reported(pgvector):
+    import sqlalchemy as sa
+
+    repo = search_index_repo()
+    ids = repo.upsert_documents("note_chunk", [_doc("a", "alpha")])
+    repo.set_vectors("bge-m3", [(ids["a"], [1.0, 0.0])])
+    repo.set_vectors("bge-small", [(ids["a"], [1.0, 0.0, 0.5])])
+    assert repo.ensure_vector_index("bge-small") is True
+
+    with _database_settings(pgvector, repo, "lock_timeout = '300ms'"):
+        with pgvector.connect() as holder:
+            tx = holder.begin()
+            holder.execute(sa.text("LOCK TABLE search_vectors IN SHARE UPDATE EXCLUSIVE MODE"))
+            try:
+                assert repo.delete_other_models(["bge-m3"]) == 1
+            finally:
+                tx.rollback()
+
+    assert repo.stored_models() == {"bge-m3"}
+    assert repo.vector_index_dimensions("bge-small") == 3

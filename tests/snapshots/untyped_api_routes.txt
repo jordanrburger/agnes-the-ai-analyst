@@ -257,7 +257,6 @@ POST /api/user/cowork-bundle
 POST /api/v1/agents
 POST /api/v1/agents/run-due
 POST /api/v1/agents/{agent_id}/tokens
-POST /api/v1/agents/{slug}/delegate
 POST /api/v1/agents/{slug}/responses
 POST /api/v1/agents/{slug}/sessions
 POST /api/v1/agents/{slug}/webhooks

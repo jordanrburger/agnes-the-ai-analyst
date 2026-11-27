@@ -637,7 +637,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "A person manages their agents' handoffs, approval level, settings changes and connection access "
+            "A person manages their agents' approval level, settings changes and connection access "
             "requests from the CLI and from their Claude connector too, not only in the web chat. Agent runs "
             "still never allow, raise or confirm anything for themselves. Off: those routes keep accepting only "
             "the web session or a full-surface personal token, and the new MCP tools are hidden."
@@ -1544,6 +1544,22 @@ SWITCHES: tuple[Switch, ...] = (
             "(`agnes admin telemetry web-journeys`). A flip reaches every "
             "chat opened after the save without a restart; a tab already open "
             "keeps the value it loaded with until it reloads."
+        ),
+    ),
+    Switch(
+        name="adoption_usage_export",
+        purpose="kill",
+        config_keys=("features", "adoption_usage_export"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Every person's usage for a date range, GET /api/admin/adoption/usage and "
+            "`agnes admin telemetry adoption-usage`. ON by default. Off answers 404 there; the "
+            "Adoption page and its other endpoints keep working."
         ),
     ),
     Switch(
@@ -3994,82 +4010,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="agent_exchanges",
-        purpose="rollout",
-        issue=5721,
-        introduced="2026-10-27",
-        config_keys=("features", "agent_exchanges_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Questions between people's agents: a person's agent asks another person's agent with "
-            "`ask_colleague_agent` (`POST /api/v1/agent-exchanges`) in an Agent Channel, a Chat Channel of the two "
-            "people that both see, one thread per matter. Only a person who set Sharing Rules "
-            "(`PUT /api/v1/me/agent-exchange-policy`, `my_sharing_rules_set`) can be asked (`409 "
-            "colleague_not_accepting`). Their answering agent prepares the reply as its own owner, never as the "
-            "asker, and only reads: the broker refuses its writes. Every reply waits for the owner's OK unless the "
-            "owner chose `approval: when_needed`; the owner answers in the card or by telling the agent "
-            "(`agent_exchange_reply`). The asker gets the reply in its owner's conversation and short status notes "
-            "meanwhile; a run that holds a task sleeps on the thread (`channel_thread_wait`) and wakes when someone "
-            "else writes. Limits in `agent_exchanges.*`. Needs `chat_channels` and `autonomous_agent`. Off (the "
-            "default): the routes answer 404 `agent_exchanges_disabled` and the tools are hidden. Postgres only. "
-            "Read on every request."
-        ),
-    ),
-    Switch(
-        name="agent_handoffs",
-        purpose="rollout",
-        issue=5721,
-        introduced="2026-10-27",
-        config_keys=("features", "agent_handoffs_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Background handoffs between one person's own agents: an agent hands work to another agent of the same "
-            "owner with `hand_off_to_agent` (`POST /api/v1/agent-handoffs`) and carries on. The other agent works on "
-            "it as a task, as the owner, and its result is posted into the conversation where the work was handed "
-            "off; a handing run that holds a task waits and continues with the result. An unattended run hands off only between two "
-            "agents the person allowed (`409 handoff_needs_permission`, and the run waits for the person's Allow/Deny); "
-            "the person lists, pre-allows and takes back those pairs on the agent's page, with `agnes agent "
-            "handoff-permission` or `GET|POST|DELETE /api/v1/agent-handoff-permissions`. Only the owner can hand work off (`403 handoff_owner_only`); handed-off work cannot be handed on "
-            "(`409 handoff_depth_exceeded`); limits in `agent_handoffs.*` and the agents' token budgets. Needs "
-            "`autonomous_agent`. Off (the default): the routes answer 404 `agent_handoffs_disabled` and the tools "
-            "are hidden. Postgres only. Read on every request."
-        ),
-    ),
-    Switch(
-        name="agent_handoff_chains",
-        purpose="rollout",
-        issue=5721,
-        introduced="2026-11-06",
-        config_keys=("features", "agent_handoff_chains"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Agents pass work along in chains: the person's own agent may also hand work to an agent shared with "
-            "them, an agent shared with the person hands work only to other agents of its own owner that the person "
-            "may use, and an agent that got work may hand part of it on. The first time one agent hands work to "
-            "another, the person allows it once in a card in the conversation; after that it runs on its own. A "
-            "handoff back to an agent already in the chain is refused (`409 handoff_loop`), a chain is at most "
-            "`agent_handoffs.max_chain` agents long, and the chain shows as one line in the chat with a Stop that "
-            "stops every agent in it. Needs `agent_handoffs`. Off (the default): handoffs stay between the owner's "
-            "own agents, cannot be handed on, and the chain routes answer 404 `agent_handoff_chains_disabled`. "
-            "Postgres only. Read on every request."
-        ),
-    ),
-    Switch(
         name="agent_panel",
         purpose="rollout",
         introduced="2026-10-19",
@@ -5380,32 +5320,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="chat_tool_search",
-        purpose="rollout",
-        issue=5755,
-        introduced="2026-10-27",
-        config_keys=("features", "chat_tool_search"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Tool search in the docker chat sandbox: the agent's MCP tool definitions are no longer all sent "
-            "to the model on every call. The agent sees the tool names and loads a tool's full definition "
-            "with `ToolSearch` when it needs it, so every model call carries fewer input tokens. The data "
-            "tools (`catalog`, `schema`, `describe`, `query`, `get_semantic_context`, `metric_get`), `whoami`, "
-            "the posting and task tools, and any tool named in `chat.tool_search_always_load` stay loaded on "
-            "the `agnes-foundation` server, and the sandbox workspace prompt tells the agent to prefer those "
-            "data tools over the `agnes` CLI. Off: Agnes does not turn tool search on, but the sandbox's Claude "
-            "Code still defers MCP tools on its own once there are many of them, and the tools above are not "
-            "marked, so they wait for a search too; a workflow designer session keeps its workflow tools loaded "
-            "either way. Read by the chat manager at each session spawn and by the foundation MCP server on every "
-            "tool listing; a running session keeps the mode it started with."
-        ),
-    ),
-    Switch(
         name="facts_exclude_paths",
         purpose="rollout",
         issue=5803,
@@ -5533,6 +5447,27 @@ SWITCHES: tuple[Switch, ...] = (
             "deleted or moved under a Local-Only Path and pins a note whose page turned private, reading no page "
             "text, so turning the switch back on revives none. Postgres only. "
             "Read on every call."
+        ),
+    ),
+    Switch(
+        name="knowledge_repository_search_index",
+        purpose="rollout",
+        issue=8550,
+        introduced="2026-11-27",
+        config_keys=("features", "knowledge_repository_search_index"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Personal Knowledge Repository search reads the one search index (search_documents and search_vectors) "
+            "instead of the repository's own chunk tables. Who may find which note does not change. Only a copy "
+            "that matches the note now is returned, so a repository whose copy into the index has not finished "
+            "returns only the notes already copied; the copy runs after each index job and every 15 minutes. A "
+            "vector the index does not have is taken from the chunk tables. Needs `knowledge_repository`. Off: "
+            "the chunk tables answer, as before. Read on every search."
         ),
     ),
     Switch(

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from app.chat.types import Surface
+from src.ingest.embeddings import builtin_dimension, builtin_model_key
 from src.knowledge_repository.reader import RepositoryReader
 from src.repositories.knowledge_repository_index_pg import KnowledgeRepositoryIndexPgRepository
 from tests.db_pg.test_knowledge_repository_isolation_pg import (
@@ -56,10 +57,10 @@ VAULT = {
 }
 
 
-def _index_now() -> dict:
+def _index_now(user_id: str = "analyst1") -> dict:
     from src.knowledge_repository.indexer import run
 
-    return run({"user_id": "analyst1"})
+    return run({"user_id": user_id})
 
 
 @pytest.fixture
@@ -418,65 +419,6 @@ def test_every_index_read_takes_a_repository_reader():
     assert not missing, f"an index read without a keyword-only RepositoryReader: {missing}"
 
 
-def test_an_agent_exchange_answer_and_the_agent_it_consults_never_read_the_repository(vault, monkeypatch):
-    from datetime import UTC, datetime
-
-    import sqlalchemy as sa
-
-    from app.chat import agent_jobs
-    from app.worker.kinds import _agent_response_origin
-    from src.agent_tasks.commands import dispatch_task
-    from src.db_pg import get_engine
-    from src.knowledge_repository import sandbox_route
-    from src.repositories import agent_tasks_pg, agents_repo, chat_session_repo
-    from src.source_access.session_origin import inherited_origin
-
-    monkeypatch.setattr(agent_jobs, "durable_runs_enabled", lambda: True)
-    agents_repo().create(id="answers", owner_user_id="analyst1", name="Answers", slug="answers", status="ready")
-    topic = _session("analyst@test.com", agent_id="answers")
-    with get_engine().begin() as conn:
-        task = agent_tasks_pg.create_on(
-            conn,
-            task_id="task_exchange_a6",
-            agent_id="answers",
-            owner_user_id="analyst1",
-            subject_id="agent-thread:thread-a6",
-            subject_label="Other's agent asks: what did Sam agree?",
-            topic_session_id=topic.id,
-            origin_prompt="What discount did Sam agree?",
-            state="queued",
-            now=datetime.now(UTC),
-        )
-    assert dispatch_task(task) == "dispatched"
-    with get_engine().connect() as conn:
-        payload = conn.execute(
-            sa.text("SELECT payload_json FROM jobs WHERE idempotency_key = 'agent-task:task_exchange_a6:1'")
-        ).scalar_one()
-    payload = payload if isinstance(payload, dict) else json.loads(payload)
-    answering = chat_session_repo().create_session(
-        user_email="analyst@test.com", surface=Surface.API, agent_id="answers", origin=_agent_response_origin(payload)
-    )
-    consulted = chat_session_repo().create_session(
-        user_email="analyst@test.com",
-        surface=Surface.API,
-        agent_id="answers",
-        origin=inherited_origin(answering.id),
-        delegated_from=answering.id,
-        delegation_depth=1,
-    )
-    control = _session("analyst@test.com", origin="schedule", agent_id="answers", surface=Surface.API)
-    assert _search(vault, _bearer(_session_token("analyst@test.com", control.id))).status_code == 200
-
-    for session in (answering, consulted):
-        response = _search(vault, _bearer(_session_token("analyst@test.com", session.id)), q="discount")
-        assert response.status_code == 403 and CANARY not in response.text, response.text
-        assert response.json()["detail"]["reason"] == "session_not_private"
-        with pytest.raises(sandbox_route.SandboxRefusal):
-            sandbox_route.resolve_owner(chat_session_repo().get_session(session.id))
-        after = chat_session_repo().get_session(session.id)
-        assert after.private_since is None and after.knowledge_repository_touched_at is None
-
-
 def test_a_model_change_embeds_unchanged_notes_again(vault, monkeypatch):
     import sqlalchemy as sa
 
@@ -639,6 +581,112 @@ def test_the_stored_vectors_of_a_chunk_follow_its_text(vault, monkeypatch):
         for r in _mirror("SELECT d.source_id AS sid FROM search_vectors v JOIN search_documents d ON d.id = v.doc_id")
     }
     assert victim not in left and len(left) == len(_chunk_hashes()) - 1
+
+
+def _read_notes_from_the_index(world, on: bool = True) -> None:
+    sections = {"features": {"knowledge_repository_search_index": on}}
+    response = world.client.post(
+        "/api/admin/server-config", headers=_bearer(world.tokens.admin), json={"sections": sections}
+    )
+    assert response.status_code == 200, response.text
+
+
+def test_search_from_the_one_index_finds_the_same_chunks_and_vectors_for_each_reader(vault, monkeypatch):
+    from src.knowledge_repository import search_mirror
+    from src.repositories import knowledge_repository_index_repo
+
+    index = knowledge_repository_index_repo()
+    served = (builtin_model_key(), "fp-served", builtin_dimension())
+    monkeypatch.setattr(
+        "src.ingest.embeddings.embed_builtin_texts", lambda texts, model_key=None: [[0.5] * served[2] for _ in texts]
+    )
+    fingerprints = [("not-served", "fp-other", 7), served]
+    monkeypatch.setattr(search_mirror, "_fingerprints", lambda: fingerprints)
+    _mirror(f"UPDATE knowledge_repository_chunks SET embedding = array_fill(0.5::real, ARRAY[{served[2]}])")
+    _mirror("DELETE FROM search_documents WHERE kind = 'note_chunk'")
+    assert index.sync_search_index("analyst1") is True
+    readers = [
+        RepositoryReader.owner("analyst1"),
+        RepositoryReader.private_session("analyst1", "session", normal_notes_only=True),
+    ]
+    searches = [{}, {"path_prefix": "knowledge-base/people/"}, {"note_type": "topic"}]
+    columns = ("path", "ordinal", "section_path", "text", "title", "type", "kind", "visibility", "embedding")
+
+    def found() -> list[list[tuple]]:
+        return [
+            sorted(
+                tuple(row[column] for column in columns)
+                for row in index.search_candidates(reader=reader, query="the", **search)
+            )
+            for reader in readers
+            for search in searches
+        ]
+
+    def answered(query: str = "the") -> list[tuple]:
+        response = _search(vault, _bearer(vault.tokens.owner), query)
+        assert response.status_code == 200, response.text
+        return sorted((hit["path"], str(hit["section"]), hit["score"]) for hit in response.json()["results"])
+
+    before, answered_before = found(), answered()
+    assert all(before[:3]) and before[0][0][-1] and answered_before
+    assert len({row[0] for row in before[0]}) > len({row[0] for row in before[3]}) > 0
+    _read_notes_from_the_index(vault)
+
+    assert found() == before and answered() == answered_before
+    _mirror(
+        "INSERT INTO knowledge_repository_chunk_vectors (chunk_id, model, embedding) "
+        f"SELECT id, :m, array_fill(0.75::real, ARRAY[{served[2]}]) FROM knowledge_repository_chunks "
+        "ON CONFLICT (chunk_id, model) DO UPDATE SET embedding = EXCLUDED.embedding",
+        m=served[0],
+    )
+    _mirror(
+        f"UPDATE search_vectors SET embedding = array_fill(0.25::real, ARRAY[{served[2]}]) WHERE model = 'fp-served'"
+    )
+    assert found()[0][0][-1] == [0.25] * served[2]
+    _mirror("DELETE FROM search_vectors")
+    fallback = found()
+    assert fallback[0][0][-1] == [0.75] * served[2] and answered() == answered_before
+    _mirror("DELETE FROM search_documents WHERE kind = 'note_chunk'")
+    assert not any(found())
+    _read_notes_from_the_index(vault, on=False)
+    assert found() == fallback
+
+
+def test_search_from_the_one_index_never_crosses_people_or_trusts_a_stale_copy(vault):
+    from src.repositories import knowledge_repository_index_repo
+
+    index = knowledge_repository_index_repo()
+    _read_notes_from_the_index(vault)
+
+    def found(reader) -> list[dict]:
+        return index.search_candidates(reader=reader, query=CANARY)
+
+    _create(vault, vault.tokens.other)
+    pushed = _push(vault, vault.tokens.other, ZERO, vault.head)
+    assert b"ok refs/heads/main" in pushed.content, pushed.content
+    assert _index_now("other1")["status"] == "indexed"
+    _mirror("UPDATE knowledge_repository_chunks SET text = text || ' of the other person' WHERE user_id = 'other1'")
+    assert index.sync_search_index("other1") is True
+
+    mine = found(RepositoryReader.owner("analyst1"))
+    theirs = found(RepositoryReader.owner("other1"))
+    assert mine and theirs
+    assert not any("of the other person" in row["text"] for row in mine)
+    assert all("of the other person" in row["text"] for row in theirs)
+    victim = mine[0]["path"]
+
+    def visible() -> bool:
+        return victim in {row["path"] for row in found(RepositoryReader.owner("analyst1"))}
+
+    own = "WHERE owner_ref = 'analyst1' AND metadata ->> 'path' = :p"
+    _mirror(f"UPDATE search_documents SET content = content || ' old' {own}", p=victim)
+    assert not visible()
+    _mirror(f"UPDATE search_documents SET content = left(content, -4) {own}", p=victim)
+    assert visible()
+    _mirror(
+        f"UPDATE search_documents SET metadata = jsonb_set(metadata, '{{visibility}}', '\"stale\"') {own}", p=victim
+    )
+    assert not visible()
 
 
 def test_a_failing_mirror_never_fails_the_note_write(vault, monkeypatch):
