@@ -333,7 +333,7 @@ def test_adoption_top_users_returns_everyone_past_100(seeded_app_both):
         )
     client, admin = seeded_app_both["client"], _h(seeded_app_both["admin_token"])
 
-    r = client.get("/api/admin/adoption/top-users?window=30d&limit=5000", headers=admin)
+    r = client.get("/api/admin/adoption/top-users?window=30d&limit=2000", headers=admin)
     assert r.status_code == 200, r.text
     rows = r.json()["rows"]
     assert [x["user_id"] for x in rows] == [f"p{i}" for i in reversed(range(people))]
@@ -341,7 +341,7 @@ def test_adoption_top_users_returns_everyone_past_100(seeded_app_both):
         kpis = client.get(f"/api/admin/adoption/users/{row['user_id']}/kpis?window=30d", headers=admin).json()
         assert (row["tokens"], row["prompts"]) == (kpis["tokens"], kpis["prompts"])
     assert client.get("/api/admin/adoption/top-users?window=30d", headers=admin).json()["rows"] == rows[:10]
-    assert client.get("/api/admin/adoption/top-users?limit=5001", headers=admin).status_code == 422
+    assert client.get("/api/admin/adoption/top-users?limit=2001", headers=admin).status_code == 422
 
 
 def test_adoption_top_users_folds_username_only_sessions_into_the_person(seeded_app_both):

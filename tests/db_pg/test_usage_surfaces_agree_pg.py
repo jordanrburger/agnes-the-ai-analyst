@@ -406,3 +406,21 @@ def test_a_session_started_before_the_period_counts_only_its_prompts_and_tokens_
         if state == "rebuilt":
             usage_turns_repo().rebuild_turn_days()
         assert {key: prompts(*key) for key in want} == want, state
+
+
+@pytest.mark.pg_only
+def test_top_users_lists_a_person_whose_only_activity_is_an_older_session(seeded_app_both):
+    session_file = f"{ANALYST_ID}/older.jsonl"
+    now = datetime.now(timezone.utc)
+    older = _summary(session_file, "older", ANALYST_ID, ANALYST_EMAIL, CLI_TOKENS)
+    older.update(started_at=now - timedelta(days=10), ended_at=now - timedelta(minutes=20))
+    usage_repo().upsert_summary(older, processor_version=1)
+    usage_turns_repo().insert_batch([_turn(session_file, ANALYST_ID, "claude_code", CLI_TOKENS)])
+    client, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+
+    rows = client.get("/api/admin/adoption/top-users?window=7d", headers=admin).json()["rows"]
+    kpis = client.get(f"/api/admin/adoption/users/{ANALYST_ID}/kpis?window=7d", headers=admin).json()
+    assert [(r["user_id"], r["sessions"], r["tokens"], r["prompts"]) for r in rows] == [
+        (ANALYST_ID, 0, kpis["tokens"], kpis["prompts"])
+    ]
+    assert rows[0]["tokens"] == sum(CLI_TOKENS.values())

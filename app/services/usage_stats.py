@@ -266,6 +266,10 @@ def usage_by_user(user_ids: list[str] | None, since: datetime) -> dict[str, dict
     return {uid: _fold(rows) for uid, rows in by_user.items()}
 
 
+def no_usage() -> dict[str, Any]:
+    return _fold([])
+
+
 def summed_cost(totals: Iterable[dict[str, Any]]) -> float | None:
     totals = list(totals)
     if not all(t["cost_complete"] for t in totals):
