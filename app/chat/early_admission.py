@@ -221,9 +221,9 @@ def _check_context(repo: ChatRepository, actor: WebSubmitActor, dispatch_options
         resolve_selection_target(actor.session, user, selection.get("target"))
     reply = dispatch_options.get("reply_to")
     if reply is not None:
-        from app.chat.reply_context import allowed
+        from app.chat.reply_context import turn_allowed
 
-        if allowed(repo, actor.session.id, actor.email, reply) is None:
+        if not isinstance(reply, dict) or not turn_allowed(repo, actor.session.id, actor.email, reply.get("turn_id")):
             raise EarlyAdmissionRefused("actor_access_revoked")
     run_id = dispatch_options.get("reply_to_run_id")
     if run_id is not None and run_for_reply(repo, actor.session.id, actor.email, run_id) is None:

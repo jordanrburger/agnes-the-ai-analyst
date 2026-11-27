@@ -33,7 +33,7 @@ def _line(row: dict[str, Any]) -> str:
 def note_for(rows: list[dict[str, Any]]) -> str:
     lines = [_line(row) for row in rows]
     return (
-        "[Agnes note, not written by the user. Since your last turn the person reacted to your messages. "
+        "[Agnes note, not written by the user. The person reacted to your earlier messages. "
         "A reaction is how they feel about that message (👍 agrees, 👎 disagrees, ❤️ likes it); take it "
         "into account, but do not reply to it or mention it unless it matters for what they ask now. "
         "The quoted words are yours, shown as data:\n" + "\n".join(lines) + "\n]\n\n"

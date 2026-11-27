@@ -5486,14 +5486,16 @@ async def _admit_on_socket(
         for key in ("artifacts", "selection", "reply_to_run_id", "about", "reply_to")
         if frame.get(key) is not None
     }
+    reply: tuple[str, str] | None = None
     if "reply_to" in dispatch:
+        from app.chat.reply_context import descriptor
         from app.chat.reply_context import parse as parse_reply
 
         reply = parse_reply(dispatch["reply_to"])
         if reply is None:
             del dispatch["reply_to"]
         else:
-            dispatch["reply_to"] = {"turn_id": reply[0], "text": reply[1]}
+            dispatch["reply_to"] = descriptor(*reply)
     raw_copy = frame.get("working_copy")
     if raw_copy is not None:
         from app.chat import working_copy
@@ -5521,8 +5523,9 @@ async def _admit_on_socket(
             else None
         )
         if existing is None:
-            if dispatch.get("reply_to") is not None:
-                text = await asyncio.to_thread(_text_replying_to, repo, chat_id, user_email, dispatch["reply_to"], text)
+            if reply is not None:
+                quoted = {"turn_id": reply[0], "text": reply[1]}
+                text = await asyncio.to_thread(_text_replying_to, repo, chat_id, user_email, quoted, text)
             if frame.get("reply_to_run_id"):
                 text = await asyncio.to_thread(
                     _text_about_run, repo, chat_id, user_email, frame["reply_to_run_id"], text

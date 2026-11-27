@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any
 
@@ -21,17 +22,28 @@ def parse(raw: Any) -> tuple[str, str] | None:
     turn_id, text = raw["turn_id"], raw["text"]
     if not isinstance(turn_id, str) or not turn_id or len(turn_id) > TURN_ID_MAX:
         return None
-    if not isinstance(text, str) or not text.strip():
+    if not isinstance(text, str):
+        return None
+    text = text[: TEXT_MAX * 4]
+    if not text.strip():
         return None
     return turn_id, excerpt_of(text, TEXT_MAX)
 
 
+def descriptor(turn_id: str, quoted: str) -> dict[str, str]:
+    return {"turn_id": turn_id, "text_sha256": hashlib.sha256(quoted.encode("utf-8")).hexdigest()}
+
+
+def turn_allowed(repo: Any, chat_id: str, user_email: str, turn_id: Any) -> bool:
+    if not isinstance(turn_id, str) or not turn_id or len(turn_id) > TURN_ID_MAX:
+        return False
+    session = repo.get_session(chat_id)
+    return session is not None and session.user_email == user_email and bool(repo.has_turn(chat_id, turn_id))
+
+
 def allowed(repo: Any, chat_id: str, user_email: str, raw: Any) -> tuple[str, str] | None:
     parsed = parse(raw)
-    if parsed is None:
-        return None
-    session = repo.get_session(chat_id)
-    if session is None or session.user_email != user_email or not repo.has_turn(chat_id, parsed[0]):
+    if parsed is None or not turn_allowed(repo, chat_id, user_email, parsed[0]):
         return None
     return parsed
 

@@ -21,6 +21,7 @@ export const AnswerCardBody = ({
   anchor,
   tile = true,
   turnId,
+  identityText,
 }: {
   card: AnswerCardData
   text: string
@@ -30,11 +31,16 @@ export const AnswerCardBody = ({
   anchor: string
   tile?: boolean
   turnId?: string
+  identityText?: string
 }) => {
   const next = useLookNext()
   const { markdown: linked, cited } = linkBulletSources(text, claims)
   const split = splitHeadline(linked, card.headline)
   const body = split ? split.rest : linked
+  const rawLinked = linkBulletSources(identityText ?? text, claims).markdown
+  const rawSplit = splitHeadline(rawLinked, card.headline)
+  const rawBody = rawSplit ? rawSplit.rest : rawLinked
+  const rawPieces = answerPieces(rawBody)
   const components = useMemo<BlockComponents>(
     () => ({
       a: ({ href = '', children }) => {
@@ -63,7 +69,7 @@ export const AnswerCardBody = ({
   return (
     <div className="tw:flex tw:flex-col tw:gap-3" data-answer-text>
       {split && (
-        <ReactableBubble target={bubbleTarget(turnId, split.headline)}>
+        <ReactableBubble target={rawSplit ? bubbleTarget(turnId, rawSplit.headline) : null}>
           <TextBubble>
             <AnswerMarkdown text={split.headline} streaming={false} components={components} />
           </TextBubble>
@@ -71,14 +77,18 @@ export const AnswerCardBody = ({
       )}
       {tile && <AnswerCardTile card={card} />}
       {body &&
-        answerPieces(body).map((piece, at) => {
+        answerPieces(body).map((piece, at, pieces) => {
+          const raw = rawPieces.length === pieces.length ? rawPieces[at] : undefined
           const markdown = (
             <AnswerMarkdown text={piece.text} streaming={false} rawSvg components={components} />
           )
           return piece.kind === 'view' ? (
             <div key={at}>{markdown}</div>
           ) : (
-            <ReactableBubble key={at} target={bubbleTarget(turnId, piece.text)}>
+            <ReactableBubble
+              key={at}
+              target={raw?.kind === 'prose' ? bubbleTarget(turnId, raw.text) : null}
+            >
               <TextBubble>{markdown}</TextBubble>
             </ReactableBubble>
           )
