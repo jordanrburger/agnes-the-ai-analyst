@@ -226,15 +226,6 @@ def signal_cancelled_task_runs(topic_session_id: str) -> None:
         )
 
 
-def _cancel_exchanges(session_id: str) -> None:
-    from src.agent_exchanges.service import cancel_for_closed_topic
-
-    try:
-        cancel_for_closed_topic(session_id)
-    except Exception:
-        logger.warning("agent exchange: cancelling the questions of closed topic %s failed", session_id, exc_info=True)
-
-
 def update_topic_for(request: Request, session_id: str, *, title: str | None, closed: bool | None):
     from app.api.chat import turn_status
 
@@ -250,7 +241,6 @@ def update_topic_for(request: Request, session_id: str, *, title: str | None, cl
         )
         if closed:
             signal_cancelled_task_runs(session_id)
-            _cancel_exchanges(session_id)
         return updated
     except TopicNotFound as exc:
         raise HTTPException(status_code=404, detail={"code": "thread_not_found"}) from exc
@@ -270,7 +260,6 @@ def close_topic_for(request: Request, session_id: str):
             session_id, turn_in_flight=lambda: turn_status(manager, repo, session_id).in_flight
         )
         signal_cancelled_task_runs(session_id)
-        _cancel_exchanges(session_id)
         return closed
     except TopicNotFound as exc:
         raise HTTPException(status_code=404, detail={"code": "thread_not_found"}) from exc

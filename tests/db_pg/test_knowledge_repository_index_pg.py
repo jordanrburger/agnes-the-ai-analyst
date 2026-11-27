@@ -419,65 +419,6 @@ def test_every_index_read_takes_a_repository_reader():
     assert not missing, f"an index read without a keyword-only RepositoryReader: {missing}"
 
 
-def test_an_agent_exchange_answer_and_the_agent_it_consults_never_read_the_repository(vault, monkeypatch):
-    from datetime import UTC, datetime
-
-    import sqlalchemy as sa
-
-    from app.chat import agent_jobs
-    from app.worker.kinds import _agent_response_origin
-    from src.agent_tasks.commands import dispatch_task
-    from src.db_pg import get_engine
-    from src.knowledge_repository import sandbox_route
-    from src.repositories import agent_tasks_pg, agents_repo, chat_session_repo
-    from src.source_access.session_origin import inherited_origin
-
-    monkeypatch.setattr(agent_jobs, "durable_runs_enabled", lambda: True)
-    agents_repo().create(id="answers", owner_user_id="analyst1", name="Answers", slug="answers", status="ready")
-    topic = _session("analyst@test.com", agent_id="answers")
-    with get_engine().begin() as conn:
-        task = agent_tasks_pg.create_on(
-            conn,
-            task_id="task_exchange_a6",
-            agent_id="answers",
-            owner_user_id="analyst1",
-            subject_id="agent-thread:thread-a6",
-            subject_label="Other's agent asks: what did Sam agree?",
-            topic_session_id=topic.id,
-            origin_prompt="What discount did Sam agree?",
-            state="queued",
-            now=datetime.now(UTC),
-        )
-    assert dispatch_task(task) == "dispatched"
-    with get_engine().connect() as conn:
-        payload = conn.execute(
-            sa.text("SELECT payload_json FROM jobs WHERE idempotency_key = 'agent-task:task_exchange_a6:1'")
-        ).scalar_one()
-    payload = payload if isinstance(payload, dict) else json.loads(payload)
-    answering = chat_session_repo().create_session(
-        user_email="analyst@test.com", surface=Surface.API, agent_id="answers", origin=_agent_response_origin(payload)
-    )
-    consulted = chat_session_repo().create_session(
-        user_email="analyst@test.com",
-        surface=Surface.API,
-        agent_id="answers",
-        origin=inherited_origin(answering.id),
-        delegated_from=answering.id,
-        delegation_depth=1,
-    )
-    control = _session("analyst@test.com", origin="schedule", agent_id="answers", surface=Surface.API)
-    assert _search(vault, _bearer(_session_token("analyst@test.com", control.id))).status_code == 200
-
-    for session in (answering, consulted):
-        response = _search(vault, _bearer(_session_token("analyst@test.com", session.id)), q="discount")
-        assert response.status_code == 403 and CANARY not in response.text, response.text
-        assert response.json()["detail"]["reason"] == "session_not_private"
-        with pytest.raises(sandbox_route.SandboxRefusal):
-            sandbox_route.resolve_owner(chat_session_repo().get_session(session.id))
-        after = chat_session_repo().get_session(session.id)
-        assert after.private_since is None and after.knowledge_repository_touched_at is None
-
-
 def test_a_model_change_embeds_unchanged_notes_again(vault, monkeypatch):
     import sqlalchemy as sa
 

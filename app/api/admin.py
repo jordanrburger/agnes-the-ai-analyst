@@ -5419,6 +5419,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "support",
     "issue_triage",
     "issue_answer_first",
+    "agent_messages",
     "jira",
     "group_sources",
     "mcp_edge_identity",
@@ -5457,8 +5458,6 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "agent_conversations",
     "autonomous_agent",
     "chat_channels",
-    "agent_exchanges",
-    "agent_handoffs",
     "standing_instructions",
     "search",
     "service_accounts",
@@ -5831,8 +5830,6 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "agent_conversations": "live",
     "autonomous_agent": "live",
     "chat_channels": "live",
-    "agent_exchanges": "live",
-    "agent_handoffs": "live",
     "computers": "live",
     "standing_instructions": "live",
     "search": "live",
@@ -5875,6 +5872,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "issue_triage": "live",
     "issue_answer_first": "live",
+    "agent_messages": "live",
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
     "product_events": "live",
     "ops_export": "live",
@@ -6485,7 +6483,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": None,
             "hint": (
                 "Extra foundation MCP tool names (for example `artifact_create`) that stay loaded for "
-                "the chat sandbox agent when tool search is on, on top of the built-in everyday set. "
+                "the chat agent, on top of the built-in always-loaded set; every other tool is found with tool search. "
                 "Read on every tool listing."
             ),
         },
@@ -7579,36 +7577,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 30,
             "hint": (
-                "Most days ahead an agent may pause its own task with task_wait, and longest a task may wait for a "
-                "reply from another person's agent or for work it handed off. Read on every call."
+                "Most days ahead an agent may pause its own task with task_wait, and longest a task may wait. Read on every call."
             ),
-        },
-    },
-    "agent_exchanges": {
-        "max_turns_per_thread": {
-            "kind": "int",
-            "default": 6,
-            "hint": "Questions one agent may ask in one thread of an Agent Channel. Read on every call.",
-        },
-        "max_per_day": {
-            "kind": "int",
-            "default": 30,
-            "hint": "Questions one agent may ask other people's agents in 24 hours. Read on every call.",
-        },
-        "max_consults_per_run": {
-            "kind": "int",
-            "default": 3,
-            "hint": "Other agents of its owner an answering agent may consult in one run. Read on every call.",
-        },
-        "wait_days": {
-            "kind": "int",
-            "default": 3,
-            "hint": "Days the asking agent keeps watching the thread and posting status notes before it gives up on a reply. Read on every call.",
-        },
-        "checkin_minutes": {
-            "kind": "int",
-            "default": 30,
-            "hint": "Minutes after a question until the asking agent first tells its owner how it stands in their conversation; each later note waits twice as long, at most 8 hours, until the reply lands or wait_days pass. Read on every call.",
         },
     },
     "search": {
@@ -8042,28 +8012,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "string",
             "default": "http://computers-runner:8791",
             "hint": "Address of the computers runner sidecar. Read on every call.",
-        },
-    },
-    "agent_handoffs": {
-        "max_open": {
-            "kind": "int",
-            "default": 3,
-            "hint": "Handoffs one agent may have open at once (work it handed to its owner's other agents that has not finished). Read on every call.",
-        },
-        "max_per_day": {
-            "kind": "int",
-            "default": 20,
-            "hint": "Handoffs one agent may start in 24 hours. Read on every call.",
-        },
-        "wait_hours": {
-            "kind": "int",
-            "default": 12,
-            "hint": "Hours a task that handed work off waits for the result before it continues without it. Read on every call.",
-        },
-        "max_chain": {
-            "kind": "int",
-            "default": 5,
-            "hint": "How many agents one chain of handed-off work may pass through, the first included (at least 2). Used when `agent_handoff_chains` is on. Read on every call.",
         },
     },
     "chat_channels": {
@@ -9779,6 +9727,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     ),
                 },
             },
+        },
+    },
+    "agent_messages": {
+        "max_per_hour": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "Loop guard for message_agent: the most messages from other agents one conversation accepts per "
+                "rolling hour. Over it, the sending agent is told to stop and ask its person. Default 20."
+            ),
+        },
+        "max_depth": {
+            "kind": "int",
+            "default": 4,
+            "hint": (
+                "Loop guard for message_agent: how many conversations deep a chain of agents messaging agents may "
+                "open new conversations. A reply into a conversation that already exists is never cut by this. "
+                "Default 4."
+            ),
         },
     },
     "session_analysis": {
@@ -12240,34 +12207,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "routes and refuses new turns; nothing is deleted."
             ),
         },
-        "agent_exchanges_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_exchanges_enabled", False),
-            "hint": (
-                "Questions between people's agents in Agent Channels: only a person who set Sharing Rules can be "
-                "asked, and every reply waits for that person's OK unless they chose otherwise. Needs Chat Channels "
-                "and autonomous agents. OFF answers 404 agent_exchanges_disabled and hides the tools. Read on every "
-                "request."
-            ),
-        },
-        "agent_handoffs_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_handoffs_enabled", False),
-            "hint": (
-                "An agent hands work to another agent of the same owner and gets the result back where it handed "
-                "it off. Needs autonomous agents. OFF answers 404 agent_handoffs_disabled and hides the tools. "
-                "Read on every request."
-            ),
-        },
-        "agent_handoff_chains": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_handoff_chains", False),
-            "hint": (
-                "Agents pass work along in chains: an agent hands work to any agent the person uses and that agent "
-                "may hand part of it on; the person allows each pair once and can stop a whole chain. Needs agent "
-                "handoffs. OFF answers 404 agent_handoff_chains_disabled. Read on every request."
-            ),
-        },
         "agent_topics_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "agent_topics_enabled", False),
@@ -12518,16 +12457,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "stdio server only. Codex is unaffected by this switch. The CLI "
                 "learns the value from the X-Agnes-Accepts header on its next "
                 "agnes update."
-            ),
-        },
-        "chat_tool_search": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_tool_search", False),
-            "hint": (
-                "Chat sandbox agents load most MCP tool definitions on demand through tool search, "
-                "so each model call carries fewer input tokens; the data tools and everyday tools "
-                "stay loaded. OFF by default: every tool definition is sent on every call. New "
-                "sessions pick it up; running ones keep their mode."
             ),
         },
         "facts_exclude_paths": {
@@ -12831,7 +12760,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "agent_surface_parity", False),
             "hint": (
-                "Manage agents from the CLI and Claude too: handoffs, approval level, settings changes and "
+                "Manage agents from the CLI and Claude too: approval level, settings changes and "
                 "connection access requests. OFF by default. Takes effect on the next request."
             ),
         },

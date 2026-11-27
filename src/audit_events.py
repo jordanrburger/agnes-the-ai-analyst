@@ -1574,6 +1574,11 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.topic.update": AuditEvent(
         "agent.topic.update", "mutation", "A person renamed, closed or reopened a topic with an agent."
     ),
+    "agent.message.send": AuditEvent(
+        "agent.message.send",
+        "mutation",
+        "A running agent sent a message to another agent's conversation, to be answered asynchronously.",
+    ),
     "agent.thread.post": AuditEvent(
         "agent.thread.post",
         "mutation",

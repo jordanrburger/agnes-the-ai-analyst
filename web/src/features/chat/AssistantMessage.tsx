@@ -2,8 +2,6 @@ import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { formatNumber } from '../../patterns/numberFormat'
 import { MessageBubble } from '@keboola/design'
 import { ChatAnswerFrame, ChatSuggestions, ChatThinking, useLookNext } from '../../patterns'
-import { HandoffChainLine } from '../agent-handoffs/HandoffChainLine'
-import { HandoffPermissionCard } from '../agent-handoffs/HandoffPermissionCard'
 import { AgentQuestionCard } from './AgentQuestionCard'
 import { notesOf } from './userNotes'
 import { UserNoteLine } from './UserNoteLine'
@@ -205,9 +203,7 @@ export const AssistantMessage = ({
     [chatId, message.id, viewSend, viewFocus, viewBlocked, replyAfter],
   )
   const provenance = live ? null : <AnswerProvenance message={message} citations={citations} />
-  const all = segmentsOf(message.parts).filter(
-    (segment) => !(message.agentHandoff?.permission && segment.kind === 'text'),
-  )
+  const all = segmentsOf(message.parts)
   const segments = resultOnly ? resultSegments(all) : all
   const extras = useMemo(() => {
     if (!next || message.id.startsWith('local-')) return new Map<string, AnswerExtra[]>()
@@ -550,8 +546,7 @@ export const AssistantMessage = ({
               chipFiles.length === 0 &&
               !card &&
               !message.producerRunId) ||
-            message.id.startsWith('local-') ||
-            message.agentHandoff?.permission ? undefined : (
+            message.id.startsWith('local-') ? undefined : (
               <AnswerFooter
                 createdAt={message.createdAt}
                 copyText={copyText}
@@ -744,19 +739,6 @@ export const AssistantMessage = ({
                 question={message.agentQuestion}
                 client={decisionHandlers.client}
                 identity={identity}
-              />
-            )}
-            {message.agentHandoff?.permission && (
-              <HandoffPermissionCard
-                handoffId={message.agentHandoff.handoff_id}
-                permission={message.agentHandoff.permission}
-                api={decisionHandlers.client.handoffs}
-              />
-            )}
-            {message.agentHandoff?.chain && (
-              <HandoffChainLine
-                chain={message.agentHandoff.chain}
-                api={decisionHandlers.client.handoffs}
               />
             )}
           </div>

@@ -1430,43 +1430,6 @@
   gap: 8px;
 }
 
-.agent-panel-compact__handoffs {
-  display: flex;
-  flex-direction: column;
-}
-
-.agent-panel-compact__row-actions {
-  display: flex;
-  gap: 2px;
-}
-
-.agent-panel-compact__handoffs
-  .list-row[data-action-reveal]:has(.agent-panel-compact__row-actions)
-  .list-row__title {
-  padding-inline-end: 60px;
-}
-
-.agent-panel-compact__handoffs
-  .list-row[data-action-reveal]:has(.agent-panel-compact__row-actions)
-  :is(.list-row__sub, .list-row__note) {
-  padding-inline-end: 0;
-}
-
-.agent-panel-compact__handoffs
-  .list-row[data-action-reveal]:has(.agent-panel-compact__row-actions)
-  .list-row__action {
-  top: var(--list-row-inset);
-  transform: none;
-}
-
-@media (hover: none) {
-  .agent-panel-compact__handoffs
-    .list-row[data-action-reveal]:has(.agent-panel-compact__row-actions)
-    .list-row__title {
-    padding-inline-end: 0;
-  }
-}
-
 .agent-panel-compact__fields {
   display: grid;
   gap: var(--space-4);

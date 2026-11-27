@@ -104,7 +104,6 @@ work — that is worse than not having the flag.
 | `agnes agent approval-level show` | a person's approval levels are per-user server app-state, never pulled locally; text output ends with `source: server`, `--json` carries `"source": "server"`. |
 | `agnes agent settings-change list\|show` | settings changes made from chat are per-user server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes agent connection list` | connections and their state for the person are server app-state, never pulled locally; text output ends with `source: server`. |
-| `agnes agent handoff chains\|show` | chains of work handed between a person's agents are per-user server app-state, never pulled locally; text output ends with `source: server`. |
 | `agnes computer list\|show\|files\|services` | computers, their state, their files and their containers are server app-state and live on the server's runner, never pulled locally; text output ends with `source: server`. |
 | `agnes agent computer [show] <agent>` | the computer an agent works on, its state and its source are server app-state on the server's runner, never pulled locally; text output ends with `source: server`. |
 | `agnes agent revisions list\|show` | an agent's Instruction Revisions are server app-state, written in the same transaction as the agent's instructions and never pulled locally; `list` text output ends with `source: server`. |

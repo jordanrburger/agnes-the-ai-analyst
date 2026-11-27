@@ -522,7 +522,7 @@ class TestBrokerAndWorkspace:
     def test_action_mode_runner_options_have_no_builtin_tools_or_extra_servers(self):
         from app.chat import runner
 
-        servers = {"agnes": {"type": "stdio"}, "agnes-delegation": {}, "agnes-foundation": {}, "agnes-wallet": {}}
+        servers = {"agnes": {"type": "stdio"}, "agnes-foundation": {}, "agnes-wallet": {}}
         options = runner._action_mode_options(servers)
         assert options["tools"] == []
         assert options["strict_mcp_config"] is True
