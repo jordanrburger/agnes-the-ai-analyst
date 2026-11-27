@@ -145,7 +145,7 @@ adds answers with a yes or no and an optional note, so the person gets
 When you name the workflow ("call it Weekly report"), the designer renames it
 and the name at the top of the page follows as soon as the rename is saved. A
 rename asks for your confirmation like any other change of an artifact's
-settings; asking for the name it already has changes nothing and asks nothing.
+settings; asking for the name it already has changes nothing.
 
 ## What you approve
 

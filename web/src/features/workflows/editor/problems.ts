@@ -90,7 +90,10 @@ export function bindingProblemText(key: string, text: string): string | null {
 }
 
 function dotted(path: string): string {
-  return path.replace(/\[(\d+)\]/g, '.$1').replace(/^\./, '')
+  return path
+    .replace(/\[\]/g, '')
+    .replace(/\[(\d+)\]/g, '.$1')
+    .replace(/^\./, '')
 }
 
 export function placeIssues(

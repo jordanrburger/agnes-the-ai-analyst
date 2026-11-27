@@ -22914,7 +22914,8 @@ def register_foundation_tools(
         """Apply edit operations to a workflow and check the result without saving it — Editors only. An ``insert`` takes
         the step's ``kind`` (agent, call, human, workflow, by, switch, fork, for, rework or do; an action such as
         agnes.query is ``call``, its name then ``set`` as the field ``call``), a ``name`` the later operations use
-        for the step, and a ``slot`` ``{"list": {"owner": <step or null>, "part": "do"}, "after": <step or null>}``.
+        for the step, and a ``slot`` ``{"list": {"owner": <step or null>, "part": "do" | "case:<N>" | "default"},
+        "after": <step or null>}``; ``case:<N>`` (from 0) and ``default`` name the lists of a decision.
 
         Operations name steps by their names and run in order; one that cannot apply (its step or slot is
         gone, a name is taken) is reported and skipped. ``set`` {step, field, value}: field is a dotted path

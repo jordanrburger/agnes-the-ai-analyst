@@ -956,8 +956,10 @@ _WORKFLOW_DESIGNER = ChatProfile(
         "An action such as `agnes.query` or `slack.post_message` is `kind` `call`; `set` its field `call` to the action's "
         "name in the next operation. Give the insert a `name` (a lower-case letter, then lower-case letters, digits or "
         "`_`) and use that name, never the title, as `step` in the operations after it and as `after` in a slot. "
-        'Its `slot` is always `{"list": {"owner": <step name or null for the workflow\'s '
-        'own list>, "part": "do"}, "after": <step name or null to put it first>}`. There is no `add_step` or '
+        'Its `slot` is `{"list": {"owner": <step name or null for the workflow\'s own list>, "part": <part>}, "after": '
+        "<step name or null to put it first>}`, where the part is `do` for the workflow's own list and for a step "
+        "that holds its steps directly (a loop, a rework block, a group), `case:<N>` for the Nth case of a decision, "
+        "counted from 0, and `default` for the steps a decision runs when no case holds. There is no `add_step` or "
         "`remove_step`: the operations are the ones `tool_docs` lists for `workflow_edit_preview`.\n"
         "- Never pass `instance` to a workflow tool and never use `--instance`: your credential in this chat cannot "
         "act for a service workflow. When the session context says the workflow is a service workflow, you cannot "

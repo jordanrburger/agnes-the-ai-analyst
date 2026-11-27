@@ -99,6 +99,11 @@ def test_a_rename_to_the_title_it_already_has_draws_no_card(artifact):
     assert not approval_policy.keeps_settings("artifact_settings", {**same, "visibility": "public"}, OWNER)
     assert not approval_policy.keeps_settings("artifact_settings", {**same, "artifact_id": "missing"}, OWNER)
     assert not approval_policy.keeps_settings("artifact_update", same, OWNER)
+    assert not approval_policy.keeps_settings(
+        "artifact_settings", same, {"id": "u-other", "email": "other@example.com"}
+    )
+    artifact["_shares"]["users"].append("u-colleague")
+    assert not approval_policy.keeps_settings("artifact_settings", same, OWNER)
 
 
 @pytest.fixture

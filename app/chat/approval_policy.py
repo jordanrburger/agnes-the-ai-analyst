@@ -57,7 +57,9 @@ def _sends_only_the_stored_title(arguments: dict, user: dict) -> bool:
     except ArtifactRefError:
         return False
     artifact = access.resolve_agent_artifact(token)
-    if not artifact or artifact.get("status") == "trashed" or access.effective_level(user, artifact) is None:
+    if not artifact or artifact.get("status") == "trashed":
+        return False
+    if artifact.get("owner_user_id") != access.human_id(user) or _shared_with_anyone(str(artifact["id"])):
         return False
     return str(artifact.get("title") or "") == title.strip() != ""
 

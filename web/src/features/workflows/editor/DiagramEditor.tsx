@@ -531,7 +531,7 @@ export function useDiagramEditor({
       ? 'Your changes could not be checked. Try again first.'
       : !preview || editor.checking
         ? 'Checking your changes…'
-        : errors > 0
+        : errors > 0 && held.size === 0
           ? `Fix the ${pluralize(errors, 'problem')} first.`
           : unchanged
             ? `Change something first: this is the same as version ${editor.base}.`

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { bindingProblemText, notYetTouched, type PlacedIssue } from './problems'
+import { diagramModel } from '../diagram'
+import { stepsOf } from './ops'
+import { bindingProblemText, notYetTouched, placeIssues, type PlacedIssue } from './problems'
 
 describe('bindingProblemText', () => {
   it('names the used value and what to fill in', () => {
@@ -46,5 +48,30 @@ describe('notYetTouched', () => {
     ])
     expect([...touched]).toEqual(['a'])
     expect(notYetTouched(placed, new Set(), []).size).toBe(0)
+  })
+})
+
+describe('placeIssues', () => {
+  it('says a missing recipient once, at the field, though the check reports it by two paths', () => {
+    const definition = {
+      workflow: 'mail',
+      do: [{ mail: { call: 'email.send', title: 'Send it', input: { subject: 'Hello' } } }],
+    }
+    const placed = placeIssues(
+      diagramModel(definition, { edit: true }),
+      [
+        { code: 'input_field_missing', path: 'do[0].mail.input', message: "email.send needs 'to'" },
+        {
+          code: 'destination_missing',
+          path: 'do[0].mail.input.to[]',
+          message: "email.send needs its destination 'to[]'",
+        },
+      ],
+      stepsOf(definition),
+      undefined,
+    )
+    expect(placed.map((entry) => [entry.step, entry.key, entry.text])).toEqual([
+      ['mail', 'input.to', 'Pick or fill this in: the step cannot run without it.'],
+    ])
   })
 })

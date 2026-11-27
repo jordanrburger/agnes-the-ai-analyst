@@ -16,18 +16,20 @@
   the check now say the same.
 - **Undo takes back an added or replaced step in one go**, together with the
   action it was given.
-- **Action cards show their readable name on every version and for every
-  reader** ("Artifacts · Publish a new version of an artifact"), not the
-  action's id on an older version.
+- **Action cards read the same on an older version as on the newest, and for
+  a reader as for an editor** ("Artifacts · Publish a new version of an
+  artifact"), not the action's id. An action that is switched off on the
+  instance still shows its id.
 - **Used values show an artifact or a collection by its title**, on the
   Settings tab and in Workflow settings, with the id when you point at it.
   Workflow settings labels the short name of the definition **Name in the
   YAML**, so it no longer reads as the workflow's name.
 - **Start over in the workflow designer shows only that the conversation is
   being cleared**, not the command behind it.
-- **Renaming a workflow to the name it already has asks for nothing**, and
-  after a saved rename the name at the top of the workflow's page follows
-  without a reload.
+- **Asking the workflow designer for the name a workflow already has changes
+  nothing**, and for your own workflow that nobody else can change it asks
+  for no confirmation either. After a saved rename the name at the top of
+  the workflow's page follows without a reload.
 - **The workflow designer names the Versions tab** where it used to send
   people to a Readiness or Definition tab.
 - **The workflow designer asks for an approval with Approve and Reject.** A
