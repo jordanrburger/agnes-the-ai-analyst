@@ -43,3 +43,4 @@ def test_a_task_with_a_code_fence_is_never_split():
     assert split_task("````\n```\nKey: $x.output.y\n````\nCustomer: $intake.output.customer") is None
     assert split_task("10. Review the draft:\n    ```\n    Customer: $a.output.b\n    ```\nOrder: $a.output.c") is None
     assert split_task("Check it.\n    ```\nCustomer: $a.output.b") is None
+    assert split_task("> ```\n> code\n> ```\nCustomer: $a.output.b") is None
