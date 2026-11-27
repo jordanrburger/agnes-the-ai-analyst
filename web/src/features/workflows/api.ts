@@ -271,6 +271,12 @@ export function workflowsApi(api: ApiClient) {
           params: { path: { artifact_id: id, deputy_user_id: deputyId } },
         }),
       ),
+    artifactTitle: async (id: string): Promise<string | null> => {
+      const artifact = (await unwrap(
+        api.GET('/api/artifacts/{artifact_id}', { params: { path: { artifact_id: id } } }),
+      )) as { title?: unknown }
+      return typeof artifact.title === 'string' && artifact.title ? artifact.title : null
+    },
     collectionName: async (id: string): Promise<string | null> => {
       const collection = (await unwrap(
         api.GET('/api/collections/{collection_id}', {

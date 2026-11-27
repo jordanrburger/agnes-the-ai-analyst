@@ -50,7 +50,7 @@ export interface StructureEditor {
   checking: boolean
   revision: number
   titles: Titles
-  apply: (op: EditOp) => void
+  apply: (op: EditOp, group?: object) => void
   undo: () => void
 }
 
@@ -458,6 +458,7 @@ export function StructureSection({
 
 interface Pending {
   index: number
+  group: object
   follow: (name: string) => EditOp[]
   name?: string
 }
@@ -532,17 +533,22 @@ export function useStructure({
         connectionTools,
         onPick: (kind, contract, tool) => {
           const now = current()
+          const group = {}
           pending.current.push({
             index: now.ops.length,
+            group,
             follow: (name) => followUps(name, contract, instance, tool),
           })
           const title = tool ? humanize(tool.tool.name) : contract?.title
-          now.apply({
-            op: 'insert',
-            slot,
-            kind,
-            ...(kind === 'call' && title ? { title } : {}),
-          })
+          now.apply(
+            {
+              op: 'insert',
+              slot,
+              kind,
+              ...(kind === 'call' && title ? { title } : {}),
+            },
+            group,
+          )
         },
       }),
     [catalogue, loading, offered, instance, current, connectionTools],
@@ -563,7 +569,7 @@ export function useStructure({
         if (!name) return true
         entry.name = name
         const follow = entry.follow(name)
-        for (const next of follow) current().apply(next)
+        for (const next of follow) current().apply(next, entry.group)
         if (follow.length > 0) return true
       }
       if (checking || !steps.has(entry.name)) return true
@@ -661,10 +667,12 @@ export function useStructure({
         onPick: (kind, contract) => {
           const now = current()
           const base = now.ops.length
+          const group = {}
           now.applyTogether(() => {
             now.apply({ op: 'delete', step: name })
             pending.current.push({
               index: base + 1,
+              group,
               follow: (next) => followUps(next, contract, instance),
             })
             now.apply({
@@ -673,7 +681,7 @@ export function useStructure({
               kind,
               ...(kind === 'call' && contract ? { title: contract.title } : {}),
             })
-          })
+          }, group)
         },
       })
       return [{ label: 'Replace step…', items: picker }, ...remover]

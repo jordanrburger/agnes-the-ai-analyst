@@ -1,7 +1,8 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
-import { useDesignerAsks, useWorkflowBridge } from './useWorkflowBridge'
+import type { TranscriptItem } from './model'
+import { useDesignerAsks, useWorkflowBridge, withoutPendingClear } from './useWorkflowBridge'
 import { WORKING_COPY_WAIT_MS, WorkingCopyMissing } from './workflowPropose'
 
 const call = (id: string, artifact: string, tool = 'mcp__agnes__workflow_update') =>
@@ -217,5 +218,22 @@ describe('useDesignerAsks', () => {
     expect(send).toHaveBeenCalledWith('Fix the budget')
     expect(prefill).toHaveBeenCalledWith('Change the step: ')
     expect(take.mock.calls).toEqual([['send-1'], ['ask-2']])
+  })
+})
+
+describe('withoutPendingClear', () => {
+  const said = (id: string, text: string, status?: 'sending' | 'failed'): TranscriptItem => ({
+    kind: 'message',
+    message: { id, role: 'user', parts: [{ type: 'text', text }], ...(status ? { status } : {}) },
+  })
+
+  it('keeps the clear command of Start over out of the transcript unless sending it failed', () => {
+    const question = said('m1', 'Add a step that posts to Slack')
+    const sending = [question, said('m2', '/clear', 'sending')]
+    expect(withoutPendingClear(sending)).toEqual([question])
+    const failed = [question, said('m3', '/clear', 'failed')]
+    expect(withoutPendingClear(failed)).toBe(failed)
+    const plain = [question]
+    expect(withoutPendingClear(plain)).toBe(plain)
   })
 })

@@ -35112,6 +35112,9 @@ export interface components {
             comment_id?: string | null;
             replayed: boolean;
             report: components["schemas"]["ConnectorReportRef"];
+            responder?: {
+                [key: string]: unknown;
+            } | null;
             verdict: string;
         };
         ConnectorCommentAdded: {
@@ -55449,11 +55452,17 @@ export interface components {
             state: string;
             step: string;
             task: string;
+            task_parts?: components["schemas"]["WorkflowTaskPart"][] | null;
             test_run: boolean;
             workflow_title?: string | null;
         };
         WorkflowTaskList: {
             data: components["schemas"]["WorkflowTaskItem"][];
+        };
+        WorkflowTaskPart: {
+            label?: string | null;
+            text?: string | null;
+            value?: string | null;
         };
         WorkflowTemplateDetailOut: {
             actions: string[];

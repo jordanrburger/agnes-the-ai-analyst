@@ -64,7 +64,11 @@ said. You need:
    people unless they say so. A person's OK is the approval on the write itself
    (`approval: person($bindings.<who>)`): one decision, one click on the exact
    content. Never add a person step that asks the same person to approve the
-   same thing before or after that write.
+   same thing before or after that write. A person step that asks for a yes
+   or no where no write carries the approval gets
+   `output_schema: {approved: bool, "note?": string}`: the person then gets
+   Approve and Reject, and later steps read `$<step>.output.approved`. Never
+   ask for a decision as a text field.
 7. **Failure and repeats.** What if a read fails, what if the same item shows
    up twice (dedupe), and an upper bound for any loop.
 
@@ -159,6 +163,14 @@ YAML or JSON. Keep it small.
   `[]` or `{}`, so say what the message looks like when the result is empty. Never tell the user a workflow
   cannot compose its own text, or lacks any other capability, before you have
   read `workflow_dsl` for it.
+- A `human` step's `task` is the card the person reads before answering:
+  one or two sentences saying what to decide, then one line per value they
+  need, written `Label: $<step>.output.<field>` (each such line shows as a
+  labelled row and long values are shortened), the summary first and only the
+  values the decision needs; never paste whole outputs. A pick between a few
+  options is `output_schema: {decision: [<option>, <option>], "note?": string}`
+  (two to five options, one button each); a text answer is only for a
+  question the person answers in words.
 - A write needs `approval`: `none`, `agent`, `person`, or a combination.
 - `phone.call` (only when `workflow_dsl` lists it) has an agent ring a person: `to` is a `phone` binding in
   international form, `agent` an `agent` binding, `questions` one to five questions, `brief` and `language` (`cs` or
@@ -231,7 +243,7 @@ Give the user, in their language:
 3. The definition itself only when the user asks for it, as a fenced YAML
    block. Chat answers are Markdown only: never write HTML tags such as
    `<details>`. Once a save has succeeded, name the saved version and say the
-   definition is on the Definition tab.
+   definition is on the Versions tab, where its readiness is shown too.
 
 Ask whether to save it. Apply their changes and validate again.
 
