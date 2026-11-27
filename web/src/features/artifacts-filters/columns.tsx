@@ -1,5 +1,6 @@
 import { AppLink } from '../../patterns/AppLink'
-import { Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola/design'
+import { Badge, Button, Checkbox, Toggle, Tooltip } from '@keboola/design'
+import { DropdownMenu } from '../../patterns/DropdownMenu'
 import { PersonAvatar } from '../../patterns/PersonAvatar'
 import {
   Activity,

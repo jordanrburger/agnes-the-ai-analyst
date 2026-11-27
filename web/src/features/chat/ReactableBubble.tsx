@@ -1,4 +1,4 @@
-import { DropdownMenu } from '@keboola/design'
+import { DropdownMenu } from '../../patterns/DropdownMenu'
 import { CopyIcon, EllipsisIcon, ReplyIcon, SmileIcon, SmilePlusIcon } from '@keboola/design/icons'
 import { useState, type MouseEvent, type ReactNode } from 'react'
 import { IconButton } from '../../patterns/IconButton'

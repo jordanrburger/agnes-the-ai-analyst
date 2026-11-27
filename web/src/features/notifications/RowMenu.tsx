@@ -1,4 +1,5 @@
-import { Button, DropdownMenu, Sheet } from '@keboola/design'
+import { Button, Sheet } from '@keboola/design'
+import { DropdownMenu } from '../../patterns/DropdownMenu'
 import type { NotificationItem } from './api'
 import { copyShortcut, readToggleLabel, type RowActions, type RowMenuTarget } from './rowActions'
 

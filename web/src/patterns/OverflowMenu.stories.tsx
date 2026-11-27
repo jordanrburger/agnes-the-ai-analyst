@@ -1,4 +1,4 @@
-import { DropdownMenu } from '@keboola/design'
+import { DropdownMenu } from './DropdownMenu'
 import { RepeatIcon, SparklesIcon, SplitIcon, UserIcon } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'

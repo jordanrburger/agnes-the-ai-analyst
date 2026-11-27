@@ -1,6 +1,7 @@
 import { useRouter } from '@tanstack/react-router'
 import { AppLink } from '../../patterns/AppLink'
-import { Button, ButtonInline, DropdownMenu, TooltipProvider } from '@keboola/design'
+import { Button, ButtonInline, TooltipProvider } from '@keboola/design'
+import { DropdownMenu } from '../../patterns/DropdownMenu'
 import { toast } from '../../patterns/toast'
 import { copyTitledLink } from '../../patterns/useCopy'
 import { dialogOpener } from '../../patterns/DialogShell'

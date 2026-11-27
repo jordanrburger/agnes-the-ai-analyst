@@ -1,4 +1,5 @@
-import { Button, DropdownMenu } from '@keboola/design'
+import { Button } from '@keboola/design'
+import { DropdownMenu } from '../../../patterns/DropdownMenu'
 import { Ellipsis } from '@keboola/design/icons'
 
 export interface RowMenuItem {

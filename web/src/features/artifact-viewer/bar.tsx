@@ -1,4 +1,5 @@
-import { Badge, Button, DropdownMenu, Tooltip, TooltipProvider } from '@keboola/design'
+import { Badge, Button, Tooltip, TooltipProvider } from '@keboola/design'
+import { DropdownMenu } from '../../patterns/DropdownMenu'
 import { Check, ChevronDown, Globe, Lock, Pencil, Users } from '@keboola/design/icons'
 import {
   AccessCell,

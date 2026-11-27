@@ -1,4 +1,5 @@
-import { Button, DropdownMenu, SearchInput, TooltipProvider } from '@keboola/design'
+import { Button, SearchInput, TooltipProvider } from '@keboola/design'
+import { DropdownMenu } from './DropdownMenu'
 import { ChevronDown } from '@keboola/design/icons'
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { AppliedFilters } from './AppliedFilters'
