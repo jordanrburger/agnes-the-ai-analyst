@@ -142,10 +142,11 @@ export function DesignerBubble({
     }
   }, [artifactId])
   const openedKey = opened?.key ?? null
+  const queuedSeq = useRef(0)
   useEffect(() => {
     frameWindow.current = null
+    queuedSeq.current = 0
   }, [openedKey])
-  const queuedSeq = useRef(0)
   useEffect(() => {
     if (!opened || !ask || ask.seq <= Math.max(opened.seq, queuedSeq.current)) return
     queuedSeq.current = ask.seq

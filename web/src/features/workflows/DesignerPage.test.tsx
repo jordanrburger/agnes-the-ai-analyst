@@ -229,6 +229,26 @@ describe('Ask the designer', () => {
     expect(composerText(frame)).toBeNull()
   })
 
+  it('hands an ask to a designer reopened after it was closed, though numbering restarts', async () => {
+    const first = await openFrame()
+    const firstTold = vi.spyOn(first.frame.contentWindow!, 'postMessage')
+    post(first.frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
+    await act(() => first.view.router.navigate({ href: `${PAGE}?designer=1&ask=notify` }))
+    await waitFor(() => expect(firstTold).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: 'Close the designer' }))
+    fireEvent.click(bubble()!)
+    const frame = screen.getByRole('dialog', { name: 'Designer' }).querySelector('iframe')!
+    const told = vi.spyOn(frame.contentWindow!, 'postMessage')
+    post(frame, { type: WORKFLOW_FRAME_READY_MESSAGE, artifactId: WF_ID })
+    await act(() => first.view.router.navigate({ href: `${PAGE}?designer=1&ask=notify` }))
+    await waitFor(() =>
+      expect(told).toHaveBeenCalledWith(
+        expect.objectContaining({ type: WORKFLOW_ASK, id: 'ask-1' }),
+        window.location.origin,
+      ),
+    )
+  })
+
   it('puts nothing in the composer for a link that names no step of the newest version', async () => {
     window.sessionStorage.clear()
     const { frame } = await openFrame(`${PAGE}?designer=1&ask=nope`)
