@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.artifacts import search_mirror
+from src.search.index_mirror import mirror_safely
 
 
 @dataclass(frozen=True)
@@ -271,7 +272,7 @@ class ArtifactSearchSectionsPgRepository:
                 ).scalars()
             )
             touched = sorted(set(changed))
-            search_mirror.mirror_safely(conn, lambda: self._sync_locked(conn, touched))
+            self._mirror(conn, touched)
             return len(changed)
 
     def generations(self, timeout_ms: int = 0) -> dict[str, tuple[int, int]]:
@@ -373,7 +374,7 @@ class ArtifactSearchSectionsPgRepository:
                 except sa.exc.DBAPIError:
                     return False
             conn.execute(sa.text("DELETE FROM artifact_search_sections"))
-            search_mirror.mirror_safely(conn, lambda: search_mirror.delete_all(conn))
+            mirror_safely(conn, "the artifact sections", lambda: search_mirror.delete_all(conn))
             conn.execute(
                 sa.text("ALTER TABLE artifact_search_sections ALTER COLUMN embedding TYPE vector USING NULL::vector")
             )
@@ -540,7 +541,7 @@ class ArtifactSearchSectionsPgRepository:
                     ),
                     rows,
                 )
-            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_artifacts(conn, [artifact_id]))
+            self._mirror(conn, [artifact_id])
         return True
 
     def delete(self, artifact_id: str, *, generation: int) -> bool:
@@ -558,7 +559,7 @@ class ArtifactSearchSectionsPgRepository:
                 ),
                 {"id": artifact_id, "gen": generation},
             )
-            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_artifacts(conn, [artifact_id]))
+            self._mirror(conn, [artifact_id])
         return True
 
     def mark_stale(self, artifact_id: str, *, generation: int) -> bool:
@@ -598,7 +599,7 @@ class ArtifactSearchSectionsPgRepository:
                     ),
                     {"id": artifact_id, "gen": generation, "stamp": cleared},
                 )
-            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_artifacts(conn, [artifact_id]))
+            self._mirror(conn, [artifact_id])
         return True
 
     def has_missing_embeddings(self, model: str) -> bool:
@@ -634,8 +635,11 @@ class ArtifactSearchSectionsPgRepository:
                 ).scalars()
             )
             touched = sorted(set(dropped))
-            search_mirror.mirror_safely(conn, lambda: self._sync_locked(conn, touched))
+            self._mirror(conn, touched)
         return len(dropped)
+
+    def _mirror(self, conn: sa.Connection, artifact_ids: Sequence[str]) -> None:
+        mirror_safely(conn, "the artifact sections", lambda: self._sync_locked(conn, artifact_ids))
 
     @staticmethod
     def _sync_locked(conn: sa.Connection, artifact_ids: Sequence[str]) -> None:

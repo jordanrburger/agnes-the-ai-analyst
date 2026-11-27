@@ -1,12 +1,9 @@
 from __future__ import annotations
 
-import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from typing import Any
 
 import sqlalchemy as sa
-
-logger = logging.getLogger(__name__)
 
 KIND = "artifact_section"
 
@@ -29,14 +26,6 @@ _ORPHAN = (
     "NOT EXISTS (SELECT 1 FROM artifact_search_sections s WHERE s.artifact_id = d.owner_ref "
     f"AND {_LIVE} AND {_SOURCE_ID} = d.source_id)"
 )
-
-
-def mirror_safely(conn: Any, action: Callable[[], None]) -> None:
-    try:
-        with conn.begin_nested():
-            action()
-    except Exception:
-        logger.exception("the search index mirror of the artifact sections could not be updated")
 
 
 def sync_artifacts(conn: Any, artifact_ids: Sequence[str]) -> None:
