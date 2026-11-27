@@ -13,8 +13,8 @@ closes by itself on the job's next successful run.
 ## The list of built-in jobs
 
 Each row shows the job's name (hover it for the scheduler's id), its schedule
-in your own clock and when it last ran; pointing at the last run shows its last
-failure with the start of its error. A row whose last run failed is marked **Failed**. When the job told
+in your own clock, when it last ran, and its last failure with the start of
+its error. A row whose last run failed is marked **Failed**. When the job told
 the admins about the failure in the Inbox (see the alerts below), the row
 links to your Inbox item. A job whose feature is turned off on this
 server, such as the app jobs while apps are off, reads **Turned off** rather
@@ -34,10 +34,12 @@ not running yet or does not share the data folder with the app. If the page
 says the scheduler last reported more than five minutes ago, check that the
 scheduler is running; an admin can restart it from the server settings.
 
-Admins see the list on every server, as the **Built-in jobs** section of
-[Admin › Service workflows](/admin/service-workflows); where workflows are
-off, that page shows only **Built-in jobs**. The same list is
-`agnes admin jobs scheduled` on the command line.
+Admins see the list on every server. Where workflows are on, it is the
+**Built-in jobs** section of the **Service workflows** tab on the
+[Workflows](/workflows?view=service) page. Where workflows are off, the
+Workflows menu entry stays hidden, and [`/workflows`](/workflows) shows only
+**Built-in jobs**. The same list is `agnes admin jobs scheduled` on the command
+line.
 
 ## Which jobs alert
 

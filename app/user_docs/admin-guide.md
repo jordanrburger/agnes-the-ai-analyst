@@ -663,21 +663,16 @@ instance in the instance's configuration, not in the settings page.
 ### See and tidy every app
 
 [Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
-owns it, in the same layout as [Apps](/apps): cards or a table, switched from
-**Display**, with the same quick look panel (select a card or press Space on it).
-Each app shows its state (running, deploying, sleeping, stopped, failed, linked
-or in trash), who owns it, how often it was opened (for every hosted app when
-**Count opens of artifacts and apps** is on, otherwise only when its owner
-switched on usage tracking), when it was last used with how many days it has been
-unused, and whose data it reads; the table has **Last used** and **Data identity**
-columns and the panel adds the number of collected tables and when and by whom an
-app was moved to trash. When **Count opens
+owns it, with its state (with **Show app states as status marks** on, a running
+app shows no mark and only apps that are deploying, sleeping, stopped or failed
+carry one), when it was last used, how often it was opened (for every
+hosted app when **Count opens of artifacts and apps** is on, otherwise only when
+its owner switched on usage tracking) and whose data it reads. When **Count opens
 of artifacts and apps** is on, **Apps** in the Activity menu shows opens,
 different people and last opened for every app, for the window you pick at the top
-(today since midnight UTC, or the last 7, 30, 90 or 365 days). Search it by name, slug or owner, filter by state, where it runs, owner or
-type, and order it by days unused, name or owner from **Display**; it shows
-counts, not the names of the people. The menu on a card or row, and the menu in
-the quick look panel, have
+(today since midnight UTC, or the last 7, 30, 90 or 365 days). Search it by name, slug or owner, filter by owner
+or by opened and not opened, and order it from **Display**; it shows counts, not
+the names of the people. A row's menu has
 **Transfer ownership…**, which moves the app and its drafts to another person,
 and **Delete…**. Transferring revokes the app's credentials first, so it must be
 redeployed; an app that runs as a service account keeps running and only its
@@ -692,23 +687,6 @@ for a number of days (90 by default) and deletes them only after you confirm,
 with the same choice for their tables. The same is available as
 `agnes admin apps usage|transfer|gc` and as MCP tools. A chat agent or an MCP connector cannot transfer ownership, of an app or anything else. These actions are for
 admins only; the "Can build apps" permission does not include them.
-
-### Service apps
-
-A service app (an app bound to a service account) is infrastructure, so you
-manage it here and not in your own [Apps](/apps): there it is listed only when
-it is shared with you or with everyone, like for anyone else, not because you
-are an admin. In [Apps](/admin/apps) **Filter → Type → Service app** lists
-every one, each row marked **Service app** and naming the account it runs as,
-with a link to the account. The account's page lists the same apps under
-**Apps running as this account**. `agnes admin apps usage --service` and the
-MCP tool `admin_data_apps_usage` with `service` list them too.
-
-From Admin, an app's name or **Open details** opens its page under Admin
-(`/admin/apps/<slug>`): the same page as everywhere else, with **Apps** lit in
-the admin menu and **Back** leading to Admin › Apps. A link to a service app
-that is not shared with you, such as one from a service workflow, opens there
-too.
 
 ## 8. Instance settings
 
@@ -1687,10 +1665,6 @@ is off nothing is measured. It needs a Postgres-backed instance.
   such entries; the run's `tool_denials` count keeps the full number. Filter
   the action `chat.tool_denied` to count refusals per day, or run
   `agnes admin activity --action chat.tool_denied --since 24h`.
-- [Service workflows](/admin/service-workflows): the workflows that run for
-  the whole instance and the jobs {{ brand }} runs on its own schedule, with
-  each job's last run (point at it to see the last failure). A failing job also lands in your
-  Inbox (see [Admin guide: service workflows](/documentation/admin-instance-workflows#the-service-workflows-page)).
 - [Telemetry](/admin/telemetry): tool, skill and agent use, query activity
   and AI cost. Pick a time window, search the events, or narrow them by
   user, tool, source and event type; each filter shows how many events it
