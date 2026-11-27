@@ -61,7 +61,7 @@ export const cardDetail = (card: ConnectionCard): string => {
     case 'setup_needed':
       return card.admin
         ? 'Chats work without your admin rights. Set up its Member Access and tools, then come back to this chat.'
-        : 'Chats work without your admin rights. Re-enable admin mode to set up its Member Access and tools.'
+        : 'Chats work without your admin rights. Resume admin mode to set up its Member Access and tools.'
     case 'requested':
       return 'An admin decides in their Inbox. You get a notice when they do.'
     case 'not_registered':

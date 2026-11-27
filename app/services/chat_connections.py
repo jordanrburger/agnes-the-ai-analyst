@@ -283,9 +283,11 @@ def what_to_say(shown: dict[str, Any]) -> str:
     kind = shown["kind"]
     if kind == "connect":
         sign_in = f"The card is where the person signs in to {name} with their own account."
-        return (
-            f"{sign_in} {agent} can use it right after." if shown.get("attach") and shown.get("redirect") else sign_in
-        )
+        if not shown.get("owner"):
+            return sign_in
+        if not shown.get("attach") or shown.get("redirect"):
+            return f"{sign_in} {agent} can use it right after."
+        return f"{sign_in} Back in this chat the card then lets {agent} use it."
     if kind == "attach":
         return f"{name} is connected for the person; the card lets {agent} use it."
     if kind == "ready":

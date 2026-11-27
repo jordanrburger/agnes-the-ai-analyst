@@ -141,7 +141,7 @@ which shares the service with you at once; if you paused Admin mode, it offers t
 ordinary request instead. When the service's Member Access or tools are not set up,
 no card can share it: the card links to the service in MCP sources, where you set
 them up, and the agent tells you the same. If you paused Admin mode, that card
-offers to re-enable it first.
+offers to resume it first.
 
 You don't have to wait for the agent to offer it. On an agent you own, choose
 **+ → Connection** in the chat box, or **Add** on the **Works with** card in the

@@ -71,6 +71,7 @@ export const ConnectionOfferCard = ({
     initialData: card,
     initialDataUpdatedAt: 0,
     retry: retryWhileServerIsAway,
+    refetchOnWindowFocus: 'always',
   })
   const current = live.data
   const browserDecides =
@@ -167,7 +168,7 @@ export const ConnectionOfferCard = ({
       </ButtonInline>
     ) : current.kind === 'setup_needed' && current.href ? (
       <AppLink href={current.href} external className="tw:text-sm">
-        {current.admin ? `Open ${current.name} in MCP sources` : 'Re-enable admin mode'}
+        {current.admin ? `Open ${current.name} in MCP sources` : 'Resume admin mode'}
       </AppLink>
     ) : current.kind === 'request_access' && current.admin ? (
       <Button variant="secondary" size="small" disabled={busy} onClick={allowSelf}>
