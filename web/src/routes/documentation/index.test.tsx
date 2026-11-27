@@ -199,12 +199,16 @@ describe('DocumentationRoute', () => {
       },
       `${PILOT}?q=zzz`,
     )
-    const box = await screen.findByLabelText('Search the documentation')
+    await waitFor(() =>
+      expect(document.querySelector('[data-state-kind="nothing_found"]')).not.toBeNull(),
+    )
+    const box = screen.getByLabelText('Search the documentation')
     await userEvent.clear(box)
     await userEvent.type(box, 'pull')
     expect(screen.getByLabelText('Search the documentation')).toBe(box)
     expect(box).toHaveValue('pull')
-    await waitFor(() => expect(searchedPull).toBe(true))
+    expect(await screen.findByRole('link', { name: /Syncing data/ })).toBeInTheDocument()
+    expect(searchedPull).toBe(true)
   })
 
   it('goes back to browsing by section when the box is cleared', async () => {
