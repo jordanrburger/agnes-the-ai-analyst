@@ -701,7 +701,7 @@ def compact_search_results(payload: Any, tool_name: str, *, budget: int | None =
         if len(result["results"]) > first_document:
             protected["notice"] += (
                 " For same-title counts, duplicates or independent sources, call collections_document_counts("
-                'collection_id=hit.corpus_id, name=title without its final extension, match="exact"). '
+                'collection_id=hit.corpus_id, name=hit.filename without its final extension, match="exact"). '
                 "On complete, use matched_files and distinct_contents, group by sha256 and cite source_url. "
                 "Matching excerpts alone cannot verify equality."
             )
