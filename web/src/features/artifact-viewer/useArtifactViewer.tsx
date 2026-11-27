@@ -103,8 +103,10 @@ import { Contents, pagesQuery, useSpaceTrail, type SpaceSearch } from './content
 import { SpaceHome, useSpaceHome } from './spaceHome'
 import { clearLocal, recordKey } from '../artifact-editor/localStore'
 import { humanError } from '../../api/errorMessages'
+import { readScroll, writeScroll, type ScrollPlace } from './scrollMemory'
 import {
   arrivalVersion,
+  arrivesAtPlace,
   documentHash,
   passageLink,
   sectionHash,
@@ -558,6 +560,16 @@ export function useArtifactViewer(
   )
   const askedPage = search.page
   const onPage = !!askedPage && askedPage !== 'home'
+  const scrollPlace: ScrollPlace = { artifactId: id, page: onPage ? askedPage : 'home' }
+  const scrollPlaceRef = useRef(scrollPlace)
+  scrollPlaceRef.current = scrollPlace
+  const restoreFor = useRef<string | null>(null)
+  const restoreTo = useRef<number | null>(null)
+  const restoreKey = `${scrollPlace.artifactId}:${scrollPlace.page}`
+  if (restoreFor.current !== restoreKey) {
+    restoreFor.current = restoreKey
+    restoreTo.current = arrivesAtPlace(window.location) ? null : readScroll(scrollPlace)
+  }
   useEffect(() => {
     anchored.current = new Set()
     setTranslated({})
@@ -1474,9 +1486,13 @@ export function useArtifactViewer(
       ask: askLabelRef.current,
       ...frameExtraRef.current,
     })
+    const restore = restoreTo.current
+    restoreTo.current = null
     if (scrollTo.current !== null) {
       pageScroll.restore(scrollTo.current, frameRef.current)
       scrollTo.current = null
+    } else if (restore !== null && !pendingReveal.current) {
+      postToFrame({ type: 'pub-scroll-to', y: restore, settle: true })
     }
     if (pendingReveal.current) {
       const tid = pendingReveal.current
@@ -1558,6 +1574,7 @@ export function useArtifactViewer(
         const y = Number(msg.y)
         scrolled.current = Number.isFinite(y) && y > 0 ? y : 0
         scrollFeed.set(scrolled.current)
+        writeScroll(scrollPlaceRef.current, scrolled.current)
       } else if (msg.type === 'pub-bp-marks') {
         if (msg.page != null) return
         const marks = parseBpMarks(msg)

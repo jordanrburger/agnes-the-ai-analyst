@@ -124,6 +124,11 @@ export function documentHash(hash: string): string {
   return passageHash(hash) || (hashKey(hash).startsWith('pd-') ? '' : sectionHash(hash))
 }
 
+export function arrivesAtPlace(location: { search: string; hash: string }): boolean {
+  const arrival = readArrival(location)
+  return arrival.thread !== null || arrival.present || documentHash(location.hash) !== ''
+}
+
 export function reviewHref(reviewUrl: string, version?: number | null): string {
   return `${reviewUrl}${version ? `?v=${version}` : ''}`
 }

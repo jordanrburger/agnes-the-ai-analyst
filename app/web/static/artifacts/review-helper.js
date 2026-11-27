@@ -1380,6 +1380,30 @@
       window.requestAnimationFrame(reportScroll) : window.setTimeout(reportScroll, SCROLL_THROTTLE_MS);
   }, true);
 
+  var SETTLE_MS = 3000;
+  var SETTLE_STEP_MS = 100;
+  var SETTLE_STOPPERS = ["wheel", "touchstart", "keydown", "pointerdown"];
+  function scrollToSettled(y) {
+    var until = Date.now() + SETTLE_MS;
+    var timer = null;
+    function reached() {
+      return Math.abs((window.pageYOffset || 0) - y) < 2;
+    }
+    function stop() {
+      if (timer !== null) { window.clearInterval(timer); }
+      timer = null;
+      SETTLE_STOPPERS.forEach(function (name) { window.removeEventListener(name, stop, true); });
+    }
+    function step() {
+      window.scrollTo(0, y);
+      if (reached() || Date.now() > until) { stop(); }
+    }
+    window.scrollTo(0, y);
+    if (reached()) { return; }
+    SETTLE_STOPPERS.forEach(function (name) { window.addEventListener(name, stop, true); });
+    timer = window.setInterval(step, SETTLE_STEP_MS);
+  }
+
   var BP_SID = /^bs_[0-9a-f]{16}$/;
   var BP_MAX = 2000;
   var BP_LINE_PX = 12;
@@ -1687,7 +1711,8 @@
     }
     if (data.type === "pub-scroll-to" && event.source === window.parent && event.origin === ORIGIN &&
         typeof data.y === "number" && isFinite(data.y)) {
-      window.scrollTo(0, Math.max(0, data.y));
+      if (data.settle === true) { scrollToSettled(Math.max(0, data.y)); }
+      else { window.scrollTo(0, Math.max(0, data.y)); }
     }
     if (data.type === "pub-active") { markActive(typeof data.tid === "string" ? data.tid : ""); }
     if (data.type === "pub-bp-report" && event.source === window.parent && event.origin === ORIGIN) {
