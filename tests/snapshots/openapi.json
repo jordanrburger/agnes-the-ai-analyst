@@ -62307,6 +62307,17 @@
         "title": "DeploymentNoteRequest",
         "type": "object"
       },
+      "DeploymentRollbackRequest": {
+        "properties": {
+          "approve": {
+            "default": false,
+            "title": "Approve",
+            "type": "boolean"
+          }
+        },
+        "title": "DeploymentRollbackRequest",
+        "type": "object"
+      },
       "DesignSystemCreate": {
         "properties": {
           "bundle": {
@@ -263174,6 +263185,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DeploymentRollbackRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

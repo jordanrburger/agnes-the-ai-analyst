@@ -975,6 +975,10 @@ _Avoid_: Selector, DOM command, UI action, screen script
 A hosted app marked running whose address does not send a page back, checked twice a few seconds apart before it is said. Shown as the app's status on its page, with Try again. Not said when Agnes could not reach the service that runs apps.
 _Avoid_: Down, offline, crashed, unresponsive, Running too long
 
+**What agents know** (an App):
+The view on an App's Agents section that shows its App description as agents read it: what the App is for, its tabs, metrics and charts, the Views agents can read and the actions they can call. It shows; it changes nothing.
+_Avoid_: More info, agent details, manifest view
+
 **Agent access** (of an App):
 The App owner's or an Admin's choice, off by default, to let agents read the App through its Views. It is ready only when the App's description is valid and synced; until then agents are refused with a plain reason. Not a grant on the App and not the App's sharing.
 _Avoid_: Agent permission, agent sharing, API access
@@ -1024,7 +1028,7 @@ How many times an Artifact or an App was opened and by how many different people
 _Avoid_: Views, hits, page views, readership
 
 **Deployment**:
-One attempt to deploy an App: its commit, outcome and error. A succeeded Deployment starts as Not approved; an Approved Deployment is the version the Library lists and a target for rollback, and the owner can revoke the approval again. A Deployment can carry a **Deployment note**: free text of at most 500 characters the owner leaves on that row, for example that it must not be rolled back to.
+One attempt to deploy an App: its commit, outcome and error. A succeeded Deployment starts as Not approved; Approved marks it as safe to go back to and makes it the version the Library lists, and the owner can revoke the approval again. Any earlier Deployment that deployed can be rolled back to; rolling back to one that is not approved approves it in the same step. The Deployment running now is marked Live. A Deployment can carry a **Deployment note**: free text of at most 500 characters the owner leaves on that row, for example that it must not be rolled back to.
 _Avoid_: Release, build, version (for an attempt that failed)
 
 **Start** (an App):

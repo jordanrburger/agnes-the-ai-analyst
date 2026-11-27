@@ -17213,7 +17213,9 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, destructive=True)
-    async def data_app_deployment_rollback(slug: str, deployment_id: str, confirm_sha: str) -> dict:
+    async def data_app_deployment_rollback(
+        slug: str, deployment_id: str, confirm_sha: str, approve: bool = False
+    ) -> dict:
         """Redeploy a hosted app at the sha of an earlier deployment - owner/Admin only.
 
         This REDEPLOYS the running app (the container restarts on the older
@@ -17225,6 +17227,10 @@ def register_foundation_tools(
             deployment_id: The deployment to roll back to.
             confirm_sha:   The first 7 or more characters of that deployment's sha;
                            the call is refused when it does not match.
+            approve:       Approve the deployment in the same call when it is not
+                           approved yet; the approval is taken back if the rollback
+                           fails. Without it an unapproved deployment is refused
+                           (``rollback_target_not_approved``).
 
         Returns ``{"state", "deployed_sha", "tables"}``. Mirrors
         ``POST /api/data-apps/{slug}/deployments/{id}/rollback`` and
@@ -17240,6 +17246,7 @@ def register_foundation_tools(
             require_matching_sha(target.json().get("sha", ""), confirm_sha)
             r = await c.post(
                 f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}/deployments/{_app_segment(deployment_id, 'deployment_id')}/rollback",
+                json={"approve": approve} if approve else None,
                 headers=headers_fn(),
                 timeout=_DATA_APP_REDEPLOY_TIMEOUT_S,
             )

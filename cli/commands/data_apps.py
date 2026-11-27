@@ -256,7 +256,7 @@ _ERROR_MESSAGES = {
     "rollback_target_not_prod": "Only a production deployment can be rolled back to.",
     "rollback_target_not_approved": (
         "That deployment hasn't been approved for production — approve it first "
-        "with `agnes app deployments approve <slug> <id>`."
+        "with `agnes app deployments approve <slug> <id>`, or pass --approve to approve and roll back in one step."
     ),
     "approve_target_not_succeeded": "Only a succeeded (or later superseded) deployment can be approved.",
     "approve_target_already_final": "That deployment is already approved.",
@@ -3587,24 +3587,33 @@ def deployments_note(
 def deployments_rollback(
     slug: str = typer.Argument(..., help="App slug"),
     deployment_id: str = typer.Argument(..., metavar="ID", help="Deployment to roll back to"),
+    approve: bool = typer.Option(
+        False, "--approve", help="Approve the deployment in the same step if it is not approved yet"
+    ),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Redeploy the app at an earlier deployment's sha (owner/Admin only)."""
     if not yes and not typer.confirm(f"Redeploy {slug} at the sha of deployment {deployment_id}? The app restarts."):
         raise typer.Abort()
-    resp = api_post(f"/api/data-apps/{slug}/deployments/{deployment_id}/rollback", json={})
+    resp = api_post(
+        f"/api/data-apps/{slug}/deployments/{deployment_id}/rollback",
+        json={"approve": True} if approve else {},
+        timeout=_DEPLOY_REQUEST_TIMEOUT_S,
+    )
     if resp.status_code == 404 and _raw_detail(resp) != "deployment_not_found":
         _not_found(slug)
-    if resp.status_code != 200:
+    if resp.status_code not in (200, 202):
         _fail(resp)
     body = resp.json()
     if json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
-    typer.echo(f"State: {body.get('state', '')}  deployed_sha={body.get('deployed_sha', '')}")
+    typer.echo(f"State: {_state_word(body)}  deployed_sha={body.get('deployed_sha', '')}")
     _print_deploy_check(body.get("deploy_check"))
     _print_tables_result(body.get("tables"))
+    if resp.status_code == 202:
+        typer.echo(f"The app is still starting. Run `agnes app readiness {slug}` to see when it answers.")
 
 
 class _AlertsGroup(TyperGroup):

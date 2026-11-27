@@ -37614,6 +37614,9 @@ export interface components {
         DeploymentNoteRequest: {
             note: string;
         };
+        DeploymentRollbackRequest: {
+            approve: boolean;
+        };
         DesignSystemCreate: {
             bundle?: {
                 [key: string]: unknown;
@@ -102604,7 +102607,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DeploymentRollbackRequest"] | null;
+            };
+        };
         responses: {
             200: {
                 headers: {

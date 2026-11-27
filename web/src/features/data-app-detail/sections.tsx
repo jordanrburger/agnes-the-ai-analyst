@@ -1532,7 +1532,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'deployments',
       icon: <History aria-hidden size={16} />,
       title: 'Deployments',
-      meta: 'Versions: approve one, or roll back to it',
+      meta: 'Every version, and rolling back to an earlier one',
       collapsible: 'closed',
       body: <DeploymentsSection api={ctx.api} app={app} canChat={ctx.canChat} />,
     })

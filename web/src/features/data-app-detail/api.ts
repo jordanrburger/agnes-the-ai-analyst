@@ -122,6 +122,8 @@ export function asCollaboratorConfirmation(error: unknown): string | null {
   return null
 }
 
+const DEPLOYMENTS_LIST_LIMIT = 200
+
 export function dataAppDetailApi(api: ApiClient) {
   return {
     collaborators: (slug: string): Promise<DataAppCollaborators> =>
@@ -235,17 +237,22 @@ export function dataAppDetailApi(api: ApiClient) {
         }),
       ),
     deployments: (slug: string): Promise<DataAppDeploymentsList> =>
-      unwrap(api.GET('/api/data-apps/{slug}/deployments', { params: { path: { slug } } })),
+      unwrap(
+        api.GET('/api/data-apps/{slug}/deployments', {
+          params: { path: { slug }, query: { limit: DEPLOYMENTS_LIST_LIMIT } },
+        }),
+      ),
     deploymentDetail: (slug: string, deploymentId: string): Promise<DataAppDeploymentDetail> =>
       unwrap(
         api.GET('/api/data-apps/{slug}/deployments/{deployment_id}', {
           params: { path: { slug, deployment_id: deploymentId } },
         }),
       ),
-    rollback: (slug: string, deploymentId: string): Promise<DataAppDeployResult> =>
+    rollback: (slug: string, deploymentId: string, approve = false): Promise<DataAppDeployResult> =>
       unwrap(
         api.POST('/api/data-apps/{slug}/deployments/{deployment_id}/rollback', {
           params: { path: { slug, deployment_id: deploymentId } },
+          body: { approve },
         }),
       ),
     approveDeployment: (slug: string, deploymentId: string): Promise<DataAppDeployment> =>
