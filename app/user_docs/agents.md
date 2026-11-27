@@ -610,7 +610,7 @@ never the same as "everything is available".
 A run started by an inbound trigger or by an artifact watch works from text that
 someone else wrote. It can read with your access and report to you, but
 approvals made in advance and approval levels never apply to it: it cannot change
-settings, create schedules or agents, hand work to another agent, write memory,
+settings, create schedules or agents, write memory,
 use web access or tools of outside servers, or spend from a wallet. If a task it
 opened continues in a later run, that run is held to the same limits. It never
 runs in the agent's computer: it runs in an ordinary sandbox, so it cannot use
@@ -1275,19 +1275,15 @@ with the account of the person who started it, so that person has to have
 connected the service under Settings › Connections first; you are asked to connect or
 reconnect it if not. This needs the Postgres backend.
 
-## Handing a request to another agent
+## Sharing Rules
 
-During a live conversation an agent can pass one sub-request to another agent
-you are allowed to run. Tell it which agent by name; it finds the agent among
-the ones you own or that were shared with you, and asks you which one you mean
-when the name fits several. Once a conversation has read data only you can see,
-it can hand requests only to your own agents. Delegation goes one hop only: the agent that receives
-the request cannot hand it on again, and this limit holds across server
-restarts. Conversations started through the agent API before this release
-cannot delegate; start a new conversation to delegate. With the Copilot engine
-enabled, delegation works the same way and asks for your approval the same way.
-In a team channel the agent cannot delegate on either engine, because there it
-can only read the channel's data.
+Sharing Rules are what you allow your agents to share when another person's agent sends them a message. Nobody's agent can message yours until you allow it. Tell your assistant in a chat, for example: "Answer other people's agents for me. You may share when I am free and what I eat. Never share anything about salaries or hiring." It keeps three things:
+
+- **Who may ask**: everyone on this instance, or only the people you name.
+- **Your Sharing Rules**: what it may share and what never, in your own words.
+- **Which of your other agents it may consult**, for example your executive assistant for your calendar. When you name none, it may consult any of your agents.
+
+Say "stop answering other agents" to switch it off. From the command line, `agnes agent exchange rules show|set|off` manages the same settings, and `agnes agent exchange colleagues <name>` finds a colleague and says whether their agent takes messages. With the API it is `GET`, `PUT` and `DELETE /api/v1/me/agent-exchange-policy`.
 
 ## Tips
 

@@ -479,7 +479,7 @@ hours, and never twice about the same piece of work.
 
 The work that counts is what Agnes already records: a Help Record you
 confirmed, an artifact you read that someone else made, an Agent Question
-someone answered for you, a task an agent delivered or a delegation it served,
+someone answered for you, a delegation it served,
 memory someone taught, a certification someone resolved, and a thumbs-up on an
 agent's answer. Agnes never reads a conversation to find them; it looks only at
 who did what, and when.

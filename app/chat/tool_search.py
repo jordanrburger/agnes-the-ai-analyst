@@ -53,8 +53,6 @@ class ToolGroup:
     admin: bool = False
 
 
-LEGACY_GROUP_ID = "agent_messaging_legacy"
-
 TOOL_GROUPS: tuple[ToolGroup, ...] = (
     ToolGroup(
         id="admin",
@@ -73,23 +71,6 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
         ),
         prefixes=("agent_computer",),
         names=frozenset({"computer_fill_login"}),
-    ),
-    ToolGroup(
-        id=LEGACY_GROUP_ID,
-        sentence="",
-        prefixes=("agent_exchange", "agent_handoff"),
-        names=frozenset(
-            {
-                "hand_off_to_agent",
-                "ask_colleague_agent",
-                "colleagues_find",
-                "channel_thread_wait",
-                "channel_reply_propose",
-                "channel_reply_send",
-                "my_sharing_rules_get",
-                "my_sharing_rules_set",
-            }
-        ),
     ),
     ToolGroup(
         id="web",
@@ -212,11 +193,11 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
     ToolGroup(
         id="people",
         sentence=(
-            "For people and colleagues (the directory, who handles what, capabilities) there are dedicated "
+            "For people and colleagues (the directory, who handles what, capabilities, your Sharing Rules) there are dedicated "
             "tools: find them with tool search."
         ),
         prefixes=("directory_", "capabilit"),
-        names=frozenset({"find_capability"}),
+        names=frozenset({"find_capability", "colleagues_find", "my_sharing_rules_get", "my_sharing_rules_set"}),
     ),
     ToolGroup(
         id="monitoring",

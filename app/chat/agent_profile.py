@@ -833,10 +833,7 @@ def graph_enabled_for(agent_row: dict | None) -> bool:
 def with_workspace_rails(rendered: str) -> str:
     from app.chat.views_rails import views_rails, without_views_rails
 
-    return (
-        without_views_rails(ensure_provenance_rails(rendered) + _colleague_rails() + _tool_lookup_rails())
-        + views_rails()
-    )
+    return without_views_rails(ensure_provenance_rails(rendered) + _tool_lookup_rails()) + views_rails()
 
 
 def workspace_prompt_override(
@@ -1082,23 +1079,6 @@ def _tone_and_greeting(agent_row: dict, surface: Surface) -> str:
     return out
 
 
-def _colleague_rails() -> str:
-    try:
-        from src.agent_exchanges.prompts import colleague_rails
-
-        rails = colleague_rails()
-    except Exception:
-        logger.warning("colleague rails unavailable", exc_info=True)
-        rails = ""
-    try:
-        from src.agent_handoffs.prompts import handoff_rails
-
-        rails += handoff_rails()
-    except Exception:
-        logger.warning("handoff rails unavailable", exc_info=True)
-    return rails
-
-
 def _tool_lookup_rails() -> str:
     try:
         from app.chat.tool_search import tool_lookup_rails
@@ -1188,7 +1168,6 @@ def build_profile(
     claude_md += _views_rails()
     claude_md += ARTIFACT_OR_APP_RAILS
     claude_md += PROVENANCE_RAILS
-    claude_md += _colleague_rails()
     claude_md += _tool_lookup_rails()
     claude_md += _semantic_layer_section(user_email)
     claude_md += _toolset_section(agent_row, user_email, toolset, surface)

@@ -853,7 +853,7 @@ next to the plugin servers, with `${VAR}` and `${VAR:-default}` expanded from
 the runner's environment, which the agent's shell already sees. The name is
 kept as written, so tools are `mcp__<name>__<tool>` as in Claude Code; a name
 outside `[A-Za-z0-9_-]{1,64}`, a reserved name (`agnes`, `agnes-foundation`,
-`agnes-core`, `agnes-delegation`, `agnes-wallet`, `browser`, `host`), a name starting with
+`agnes-core`, `agnes-wallet`, `browser`, `host`), a name starting with
 `plugin_` and a name in `disabledMcpjsonServers` of any settings file are
 skipped, and only the first 64 entries are read. A `stdio` server runs from the session directory, as Claude Code runs
 it from the project directory. Every tool goes through the MCP gate and
@@ -2983,25 +2983,23 @@ a card and its other tools ask for approval. The SDK reports a tool as
 still pair with an execution the SDK attributed to that same server, so a
 misread name is denied as unpaired.
 
-The Claude harness's in-process servers `agnes-delegation` and `agnes-wallet`
-reach Copilot as custom tools (`app/chat/copilot_native_tools.py`) named
-`agnes-delegation-delegate_to_agent`, `agnes-wallet-paid_fetch`,
-`agnes-wallet-wallet_status`, `agnes-wallet-wallet_discover` and the Purchased
-Access tools (`agnes-wallet-wallet_buy_access`, `agnes-wallet-wallet_access_*`
-and the adapter tools such as `agnes-wallet-apify_call_actor`). Both server
-names count as known servers, so each tool resolves to the same canonical
-`mcp__agnes-delegation__…` or `mcp__agnes-wallet__…` name as on the Claude
-harness and takes the same `ApprovalGate.check` decision: `delegate_to_agent`
-asks for approval, and the wallet tools the Spending Mandate covers run without
-a card. The handlers are the Claude harness's own (`_call_delegation_endpoint`,
-`_paid_fetch`, `_wallet_discover`, `_access_tool_specs` in `app/chat/runner.py`),
-so they call the same relay-routed endpoints under the session's own identity,
-and every limit (depth-1, one delegation per turn, the caller binding, the
-Spending Mandate) stays server-side. They are offered in every Copilot session
-except action mode, as on the Claude harness. In a Channel Thread the tools are
-present but the session's `channel_session` ticket reaches only the read
-allowlist in `src/chat_channels/capabilities.py`, so the delegate and wallet
-routes are refused on both harnesses. A handler runs
+The Claude harness's in-process server `agnes-wallet` reaches Copilot as
+custom tools (`app/chat/copilot_native_tools.py`) named
+`agnes-wallet-paid_fetch`, `agnes-wallet-wallet_status`,
+`agnes-wallet-wallet_discover` and the Purchased Access tools
+(`agnes-wallet-wallet_buy_access`, `agnes-wallet-wallet_access_*` and the
+adapter tools such as `agnes-wallet-apify_call_actor`). The server name counts
+as a known server, so each tool resolves to the same canonical
+`mcp__agnes-wallet__…` name as on the Claude harness and takes the same
+`ApprovalGate.check` decision: the wallet tools the Spending Mandate covers run
+without a card. The handlers are the Claude harness's own (`_paid_fetch`,
+`_wallet_discover`, `_access_tool_specs` in `app/chat/runner.py`), so they call
+the same relay-routed endpoints under the session's own identity, and every
+limit (the caller binding, the Spending Mandate) stays server-side. They are
+offered in every Copilot session except action mode, as on the Claude harness.
+In a Channel Thread the tools are present but the session's `channel_session`
+ticket reaches only the read allowlist in `src/chat_channels/capabilities.py`,
+so the wallet routes are refused on both harnesses. A handler runs
 only for the root session's current, paired and approved call; a subagent's call
 is denied.
 

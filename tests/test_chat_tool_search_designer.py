@@ -60,4 +60,4 @@ def test_every_foundation_tool_is_in_the_always_loaded_tier_or_in_a_group():
     assert not unplaced
     assert {"query", "catalog", "remember", "tool_docs", "post_to_conversation"} <= tier
     for group in tool_search.TOOL_GROUPS:
-        assert group.sentence or group.id == tool_search.LEGACY_GROUP_ID
+        assert group.sentence

@@ -24,7 +24,6 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   fact_neighbors: 'Following related topics',
   fact_edges: 'Following related topics',
   fact_claims: 'Reading the evidence',
-  delegate_to_agent: 'Asking another agent',
 }
 
 const BASH_COMMAND_LABELS: readonly (readonly [string, string])[] = [
@@ -99,7 +98,6 @@ const STEP_LABELS: Readonly<Record<string, readonly [string, string]>> = {
   monitoring_findings: ['Checking what changed', 'Checked what changed'],
   crm_forecast: ['Reading the CRM forecast', 'Read the CRM forecast'],
   crm_pipeline_summary: ['Reading the sales pipeline', 'Read the sales pipeline'],
-  hand_off_to_agent: ['Handing this to another agent', 'Handed this to another agent'],
   agent_ask: ['Asking another agent', 'Asked another agent'],
   report_cant_answer: ['Noting a gap in the data', 'Noted a gap in the data'],
   flag_semantic_issue: ['Flagging a definition problem', 'Flagged a definition problem'],

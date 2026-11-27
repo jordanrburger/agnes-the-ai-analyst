@@ -469,11 +469,6 @@ def _mirror(conn: Any, task: dict[str, Any], key: str, text: str) -> bool:
 
 def answer_question(question_id: str, user_id: str, text: str) -> dict[str, Any]:
     answer = _text(text, ANSWER_MAX_CHARS, missing="answer_required", too_long="answer_too_long")
-    from src.agent_exchanges.service import handle_owner_answer
-
-    handled = handle_owner_answer(question_id, user_id, answer)
-    if handled is not None:
-        return handled
     repo = _repo()
     with repo.engine.connect() as conn:
         probe = qstore.question_on(conn, question_id)

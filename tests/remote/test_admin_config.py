@@ -195,17 +195,6 @@ SWEEP: dict[str, SweptFlag] = {
             MarkerProbe("analyst_a", "/home", 'id="rail-report-issue"', spa_marker='"can_report_issue":true'),
         ),
     ),
-    "agent_exchanges": SweptFlag(
-        ("features", "agent_exchanges_enabled"),
-        (StatusProbe("analyst_a", "/api/v1/agent-exchanges", (404,), (200, 501), off_code="agent_exchanges_disabled"),),
-        surface_needs_on=("agent_profiles", *AUTONOMOUS_AGENT_SWITCHES, "chat_channels"),
-    ),
-    "agent_handoffs": SweptFlag(
-        ("features", "agent_handoffs_enabled"),
-        (StatusProbe("analyst_a", "/api/v1/agent-handoffs", (404,), (200, 501), off_code="agent_handoffs_disabled"),),
-        surface_needs_on=("agent_profiles", *AUTONOMOUS_AGENT_SWITCHES),
-    ),
-    "agent_handoff_chains": SweptFlag(("features", "agent_handoff_chains")),
     "unsaved_changes_guard": SweptFlag(("features", "unsaved_changes_guard")),
     "mutation_success_toast": SweptFlag(("features", "mutation_success_toast")),
     "admin_apps_status_marks": SweptFlag(("features", "admin_apps_status_marks")),

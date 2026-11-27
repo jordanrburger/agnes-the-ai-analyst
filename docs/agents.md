@@ -443,34 +443,10 @@ the `/agents` builder as clients, and run one-shot with
   no memory panel yet.
 - **Terminal chat.** `agnes chat <slug>` streams the multi-turn session API over AG-UI SSE.
   It is a plain `/api/v1` caller with no privileged backchannel.
-- **Delegation.** During a live, user-driven turn an agent may delegate one sub-request to
-  another agent the caller can run: the in-sandbox `delegate_to_agent` tool calls
-  `POST /api/v1/agents/{slug}/delegate` (the body's `agent`, when given, overrides `{slug}` so a
-  name with a `/` still arrives), naming the agent by slug, id or name (the same matching as a
-  handoff, over the agents the caller owns or was granted; once the conversation is private,
-  candidates list only the caller's own agents and a match on a shared agent is refused as
-  `session_private`). No match or several answer `agent_not_runnable` with `candidates`
-  (`id`, `slug`, `name`) and do not use up the turn's delegation; an Agent Exchange answering
-  run's consult rules are checked against the resolved agent. `ChatManager.handle_delegation` spawns the
-  delegate as a fresh child session under the original caller's identity, never either
-  agent owner's. Row-level access policies therefore bind to the caller, so a delegation
-  cannot widen what the caller sees. Delegation is depth-1 (a delegate cannot delegate) and
-  limited to one per turn. The tool exists on both chat harnesses: on Copilot it is the custom
-  tool `agnes-delegation-delegate_to_agent`, which calls the same endpoint and asks for the
-  same approval (see `docs/cloud-chat.md`). In a Channel Thread the session's
-  `channel_session` ticket reaches only the read allowlist in
-  `src/chat_channels/capabilities.py`, so the delegate route is refused on both harnesses.
-- **Handoffs and handoff chains.** `hand_off_to_agent` (`POST /api/v1/agent-handoffs`) gives
-  another agent a task to do in the background; the receiving agent runs as a task of the
-  person the work is for, never as either agent's owner. With `agent_handoff_chains` on, the
-  receiving agent may be any agent that person may use (owned or granted), and an agent
-  working on handed-off work may hand part of it on. The first handoff between two agents
-  waits for the person's one-time permission (`agent_handoff_permissions`); a handoff back to
-  an agent already in the chain is refused (`409 handoff_loop`); the chain is capped by
-  `agent_handoffs.max_chain`; and `POST /api/v1/agent-handoff-chains/{id}/stop` cancels every
-  task in the chain. A question to one of your own agents is a handoff whose result is the
-  answer; a question to someone else's agent is an Agent Exchange.
-  The approval card for `agent_ask` is skipped, with `chat.approval_auto_allowed` audited
+- **Messaging other agents.**
+
+- **Skipped approval card for `agent_ask`.**
+  The approval card is skipped, with `chat.approval_auto_allowed` audited
   as `app_agent_handoff:<slug>`, only in a `data-app-ask` session bound to an app
   (`profile_subject_id`) whose `allowed_agent_ids` hold both the session's agent and the
   named agent, while agent access is on and the person can open the app

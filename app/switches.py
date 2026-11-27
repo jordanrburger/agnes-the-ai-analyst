@@ -637,7 +637,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "A person manages their agents' handoffs, approval level, settings changes and connection access "
+            "A person manages their agents' approval level, settings changes and connection access "
             "requests from the CLI and from their Claude connector too, not only in the web chat. Agent runs "
             "still never allow, raise or confirm anything for themselves. Off: those routes keep accepting only "
             "the web session or a full-surface personal token, and the new MCP tools are hidden."
@@ -4012,82 +4012,6 @@ SWITCHES: tuple[Switch, ...] = (
             "and sessions refuse new turns, the session MCP tools are hidden and nothing is deleted; Team channels "
             "are unaffected. Postgres only."
             " Config: letting members lend their tools to colleagues is the organization's sharing choice."
-        ),
-    ),
-    Switch(
-        name="agent_exchanges",
-        purpose="rollout",
-        issue=5721,
-        introduced="2026-10-27",
-        config_keys=("features", "agent_exchanges_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Questions between people's agents: a person's agent asks another person's agent with "
-            "`ask_colleague_agent` (`POST /api/v1/agent-exchanges`) in an Agent Channel, a Chat Channel of the two "
-            "people that both see, one thread per matter. Only a person who set Sharing Rules "
-            "(`PUT /api/v1/me/agent-exchange-policy`, `my_sharing_rules_set`) can be asked (`409 "
-            "colleague_not_accepting`). Their answering agent prepares the reply as its own owner, never as the "
-            "asker, and only reads: the broker refuses its writes. Every reply waits for the owner's OK unless the "
-            "owner chose `approval: when_needed`; the owner answers in the card or by telling the agent "
-            "(`agent_exchange_reply`). The asker gets the reply in its owner's conversation and short status notes "
-            "meanwhile; a run that holds a task sleeps on the thread (`channel_thread_wait`) and wakes when someone "
-            "else writes. Limits in `agent_exchanges.*`. Needs `chat_channels` and `autonomous_agent`. Off (the "
-            "default): the routes answer 404 `agent_exchanges_disabled` and the tools are hidden. Postgres only. "
-            "Read on every request."
-        ),
-    ),
-    Switch(
-        name="agent_handoffs",
-        purpose="rollout",
-        issue=5721,
-        introduced="2026-10-27",
-        config_keys=("features", "agent_handoffs_enabled"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Background handoffs between one person's own agents: an agent hands work to another agent of the same "
-            "owner with `hand_off_to_agent` (`POST /api/v1/agent-handoffs`) and carries on. The other agent works on "
-            "it as a task, as the owner, and its result is posted into the conversation where the work was handed "
-            "off; a handing run that holds a task waits and continues with the result. An unattended run hands off only between two "
-            "agents the person allowed (`409 handoff_needs_permission`, and the run waits for the person's Allow/Deny); "
-            "the person lists, pre-allows and takes back those pairs on the agent's page, with `agnes agent "
-            "handoff-permission` or `GET|POST|DELETE /api/v1/agent-handoff-permissions`. Only the owner can hand work off (`403 handoff_owner_only`); handed-off work cannot be handed on "
-            "(`409 handoff_depth_exceeded`); limits in `agent_handoffs.*` and the agents' token budgets. Needs "
-            "`autonomous_agent`. Off (the default): the routes answer 404 `agent_handoffs_disabled` and the tools "
-            "are hidden. Postgres only. Read on every request."
-        ),
-    ),
-    Switch(
-        name="agent_handoff_chains",
-        purpose="rollout",
-        issue=5721,
-        introduced="2026-11-06",
-        config_keys=("features", "agent_handoff_chains"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Agents pass work along in chains: the person's own agent may also hand work to an agent shared with "
-            "them, an agent shared with the person hands work only to other agents of its own owner that the person "
-            "may use, and an agent that got work may hand part of it on. The first time one agent hands work to "
-            "another, the person allows it once in a card in the conversation; after that it runs on its own. A "
-            "handoff back to an agent already in the chain is refused (`409 handoff_loop`), a chain is at most "
-            "`agent_handoffs.max_chain` agents long, and the chain shows as one line in the chat with a Stop that "
-            "stops every agent in it. Needs `agent_handoffs`. Off (the default): handoffs stay between the owner's "
-            "own agents, cannot be handed on, and the chain routes answer 404 `agent_handoff_chains_disabled`. "
-            "Postgres only. Read on every request."
         ),
     ),
     Switch(

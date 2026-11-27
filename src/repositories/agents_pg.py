@@ -19,7 +19,6 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.agent_instruction_history import RevisionMeta, audit_revision, record_revision_on
-from src.repositories.agent_handoffs_pg import AgentHandoffsPgRepository
 
 _UPDATABLE = frozenset(
     {
@@ -80,7 +79,6 @@ def transfer_owner_on(
         {"to_user": to_user_id, "agent_id": agent_id, "from_user": from_user_id},
     )
     conn.execute(sa.text("DELETE FROM agent_webhooks WHERE agent_id = :agent_id"), {"agent_id": agent_id})
-    AgentHandoffsPgRepository.drop_permissions_of_agent_on(conn, agent_id)
     conn.execute(
         sa.text(
             "UPDATE personal_access_tokens SET revoked_at = :now WHERE agent_id = :agent_id AND revoked_at IS NULL"

@@ -524,17 +524,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # list` with no slug is the CLI half — the command-UX standard's
     # "default scope = everywhere", rather than a second command.
     "/api/v1/agent-schedules": ("agent schedule list", "agent_schedules"),
-    "/api/v1/agent-exchanges": ("agent exchange list", "agent_exchanges_list"),
-    "/api/v1/agent-exchanges/{exchange_id}": ("agent exchange show", "agent_exchange_get"),
-    "/api/v1/agent-exchanges/{exchange_id}/answer": ("agent exchange approve", "agent_exchange_answer"),
-    "/api/v1/agent-exchanges/{exchange_id}/withdraw": ("agent exchange withdraw", "agent_exchange_withdraw"),
     "/api/v1/colleagues": ("agent exchange colleagues", "colleagues_find"),
-    "/api/v1/agent-handoffs": ("agent exchange handoffs", "agent_handoffs_list"),
-    "/api/v1/agent-handoffs/{handoff_id}/deny": ("agent handoff deny", "agent_handoff_deny"),
-    "/api/v1/agent-handoff-chains": ("agent handoff chains", "agent_handoff_chains_list"),
-    "/api/v1/agent-handoff-chains/{chain_id}": ("agent handoff show", "agent_handoff_chain_get"),
-    "/api/v1/agent-handoff-chains/{chain_id}/stop": ("agent handoff stop", "agent_handoff_chain_stop"),
-    "/api/v1/agent-handoff-permissions": ("agent handoff-permission list", "agent_handoff_permissions_list"),
     "/api/me/preferences/approval-level": ("agent approval-level show", "approval_level_get"),
     "/api/me/preferences/approval-level/agents/{agent_id}": ("agent approval-level set", "approval_level_get"),
     # Hosted data apps control-plane (data-apps platform plan, Task 7/10/11) —
@@ -1722,9 +1712,8 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
     "writes': the import mints + vaults upstream project credentials, exactly "
     "the privilege-escalation seam that paragraph names"
 )
-_AGENT_EXCHANGE_RUN_REASON = (
-    "called from an agent's own live run with that run's session credential (a reply to another person's "
-    "agent, a wait on a thread, the owner's Sharing Rules set "
+_SHARING_RULES_RUN_REASON = (
+    "called from an agent's own live run with that run's session credential (the owner's Sharing Rules set "
     "from their own chat): the matching MCP tool is the surface. No CLI verb: a person at a terminal holds no "
     "running agent session"
 )
@@ -1849,16 +1838,6 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/data-apps/autoscaling/passes": (
         "the scheduler's trigger for the autoscaling pass, fired by the scheduler sidecar on the instance's own "
         "interval; an agent or person reads its outcome in the decisions and the admin notification, not by running it"
-    ),
-    "/api/v1/agent-handoffs/{handoff_id}/allow": (
-        "the person's one-time permission for one agent to hand work to another: the chat card or `agnes agent "
-        "handoff allow` with a full-surface personal token. No MCP analogue by design: an agent, or a model behind "
-        "a connector, must never grant a handoff permission"
-    ),
-    "/api/v1/agent-handoff-permissions/{from_agent_id}/{to_agent_id}": (
-        "the person takes back a handoff permission on the agent's page or with `agnes agent handoff-permission "
-        "revoke`. MCP gets the read tool `agent_handoff_permissions_list` only, by decision (TEAG-2105): which "
-        "agents may hand work to which stays the person's own choice on the page or in the terminal"
     ),
     "/api/admin/semantic-coverage/drafter-access": (
         "grants the semantic-drafter system group Data Packages; the CLI is `agnes admin semantic coverage "
@@ -2677,18 +2656,6 @@ _EXEMPT: dict[str, str] = {
         "query. Same reasoning as the grandfathered GET "
         "/api/graph/ingest-runs. The digest CONTENT endpoint it pairs with "
         "is itself grandfathered, and is what `agnes pull` calls"
-    ),
-    "/api/v1/agents/{slug}/delegate": (
-        "Track C7 (@delegation MVP) — sandbox-internal RPC, reachable only "
-        "by a live agent turn's own in-process delegation tool "
-        "(app/chat/runner.py's `_delegation_mcp_server`) under that turn's "
-        "own session-scoped ticket (never a durable user credential an "
-        "analyst would hold at a terminal — see app/api/agent_delegation.py's "
-        "module docstring). A CLI/MCP 'delegate now' command is a plausible "
-        "FUTURE feature, but exposing THIS exact route as a generic "
-        "analyst-facing tool would let a caller puppet another agent's turn "
-        "outside the depth-1/one-per-turn/caller-binding guarantees this "
-        "route enforces for a LIVE delegating turn"
     ),
     "/api/admin/upgrade-freeze": (
         "per-instance auto-upgrade freeze (TCRD-238) — deliberately never "
@@ -4073,11 +4040,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agent-tasks/{task_id}/retry": _AGENT_TASK_OWNER_REASON,
     "/api/v1/agent-tasks/continue": _AGENT_TASK_SESSION_REASON,
     "/api/v1/agent-tasks/ask": _AGENT_QUESTION_ASK_REASON,
-    "/api/v1/agent-exchanges/propose": _AGENT_EXCHANGE_RUN_REASON,
-    "/api/v1/agent-exchanges/send": _AGENT_EXCHANGE_RUN_REASON,
-    "/api/v1/agent-exchanges/{exchange_id}/reply": _AGENT_EXCHANGE_RUN_REASON,
-    "/api/v1/agent-thread-waits": _AGENT_EXCHANGE_RUN_REASON,
-    "/api/v1/own-sharing-rules": _AGENT_EXCHANGE_RUN_REASON,
+    "/api/v1/own-sharing-rules": _SHARING_RULES_RUN_REASON,
     "/api/v1/me/agent-exchange-policy": _EXCHANGE_POLICY_REASON,
     "/api/v1/agent-questions/{question_id}/answer": _AGENT_QUESTION_ANSWER_REASON,
     "/api/v1/agents/{agent_id}/contacts": _AGENT_QUESTION_OWNER_REASON,

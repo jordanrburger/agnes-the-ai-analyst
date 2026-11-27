@@ -242,7 +242,6 @@ export interface ChatPageProps {
   agentFirstPrompts?: boolean
   agentChatSetup?: boolean
   agentOpensReady?: boolean
-  handoffChains?: boolean
   quickChoices?: boolean
   questionOffers?: boolean
   decisionOffers?: boolean
@@ -372,7 +371,6 @@ export const ChatPage = ({
   agentFirstPrompts = false,
   agentChatSetup = false,
   agentOpensReady = false,
-  handoffChains = false,
   quickChoices = false,
   questionOffers = false,
   decisionOffers = false,
@@ -1652,8 +1650,6 @@ export const ChatPage = ({
       history={history}
       api={api}
       canMentionPeople={admin}
-      canMentionAgents={handoffChains}
-      selfAgentId={agentId ?? landingAgent?.id ?? null}
       brand={brand}
       chatId={chatId}
       sessions={sessions.data ?? []}

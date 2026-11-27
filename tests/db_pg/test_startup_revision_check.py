@@ -569,9 +569,7 @@ def test_repair_finishes_a_revision_with_an_existing_column_and_refuses_a_schema
     head, _prev = _head_and_prev()
     inspector = sa.inspect(pg_under_app)
     assert _current_revision(pg_under_app) == head
-    assert "arrived_note" in {c["name"] for c in inspector.get_columns("agent_tasks")}
-    assert "approval" in {c["name"] for c in inspector.get_columns("agent_exchanges")}
-    assert "ix_agent_handoffs_working" in {i["name"] for i in inspector.get_indexes("agent_handoffs")}
+    assert "approval" in {c["name"] for c in inspector.get_columns("agent_exchange_policies")}
 
     stranded = "0468_guard_stops_at_the_table"
     monkeypatch.setitem(
@@ -1048,7 +1046,7 @@ def test_ensure_repairs_a_published_chat_branch_without_replaying_its_existing_a
     assert inspector.has_table("artifact_spaces")
     assert not inspector.has_table("artifact_collections")
     assert inspector.has_table("data_app_user_tags")
-    assert "approval" in {c["name"] for c in inspector.get_columns("agent_exchanges")}
+    assert "approval" in {c["name"] for c in inspector.get_columns("agent_exchange_policies")}
     assert "kind" in {c["name"] for c in inspector.get_columns("home_pins")}
     assert "route_hop" in {c["name"] for c in inspector.get_columns("llm_calls")}
     assert {"user_id", "reader_binding"} <= {c["name"] for c in inspector.get_columns("artifact_visits")}

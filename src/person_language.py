@@ -3,18 +3,10 @@ from __future__ import annotations
 import logging
 import re
 
+from src.repositories import user_preferences_repo
+
 logger = logging.getLogger(__name__)
 
-LANGUAGE_NAMES = {
-    "cs": "Czech",
-    "en": "English",
-    "es": "Spanish",
-    "de": "German",
-    "fr": "French",
-    "it": "Italian",
-    "pl": "Polish",
-    "sk": "Slovak",
-}
 DEFAULT_LANGUAGE = "en"
 _WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
 _CZECH_LETTERS = frozenset("ěščřžůťďň")
@@ -104,22 +96,15 @@ def person_language(user_id: str | None) -> str:
     if not user_id:
         return DEFAULT_LANGUAGE
     try:
-        from src.repositories import user_preferences_repo
-
         preferred = user_preferences_repo().get_language(str(user_id))
         if preferred:
             return str(preferred)
     except Exception:
         logger.warning("language preference of %s unreadable", user_id, exc_info=True)
     try:
-        from src.repositories import agent_exchanges_repo
-
-        found = detect(agent_exchanges_repo().recent_user_texts(str(user_id)))
+        found = detect(user_preferences_repo().recent_user_texts(str(user_id)))
     except Exception:
         logger.warning("recent messages of %s unreadable", user_id, exc_info=True)
         found = None
     return found or DEFAULT_LANGUAGE
 
-
-def language_name(code: str) -> str:
-    return LANGUAGE_NAMES.get(code, code)

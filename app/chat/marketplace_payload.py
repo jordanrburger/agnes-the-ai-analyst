@@ -283,9 +283,7 @@ def _within(path: Path, base: Path) -> bool:
     return os.path.normpath(str(path)).startswith(base_str + os.sep)
 
 
-RESERVED_MCP_SERVER_NAMES = frozenset(
-    {"agnes", "agnes-core", "agnes-delegation", "agnes-foundation", "agnes-wallet", "host"}
-)
+RESERVED_MCP_SERVER_NAMES = frozenset({"agnes", "agnes-core", "agnes-foundation", "agnes-wallet", "host"})
 _LOGGED_SHADOWED_SKILLS: set[tuple[str, str]] = set()
 
 

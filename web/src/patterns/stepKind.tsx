@@ -65,7 +65,6 @@ const BY_TOOL: Readonly<Record<string, StepKind>> = {
   LS: 'files',
   Task: 'agents',
   Agent: 'agents',
-  delegate_to_agent: 'agents',
   Skill: 'skills',
   paid_fetch: 'wallet',
   WebSearch: 'web',
@@ -148,7 +147,6 @@ const AGNES_SERVERS = new Set([
   'agnes',
   'agnes-wallet',
   'agnes-foundation',
-  'agnes-delegation',
   'host',
 ])
 

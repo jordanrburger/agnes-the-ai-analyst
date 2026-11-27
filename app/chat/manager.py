@@ -161,7 +161,6 @@ from app.coordination.leases import default_holder_id
 from app.observability import metrics as _metrics
 from app.services.journey import mark_journey_by_email
 from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verified, summarize_answer
-from src.agent_runnable import resolve_runnable_agent
 from src.artifacts import action_dispatch
 from src.audit_helpers import log_safe
 from src.knowledge_repository import sandbox_route as knowledge_repository_sandbox
@@ -174,7 +173,6 @@ from src.repositories import (
     agents_repo,
     chat_cap_refusals_repo,
     chat_turns_repo,
-    llm_usage_repo,
     ticket_repo,
     usage_repo,
     usage_turns_repo,
@@ -184,12 +182,9 @@ from src.repositories import (
 from src.repositories.agent_job_protocol_pg import TURN_ERROR, TURN_FINAL, TURN_INTERRUPTED
 from src.repositories.agent_runs_pg import BIND_CANCELLED, RunDispatchRefused
 from src.repositories.chat_turns_pg import FINALIZE_ALREADY, FINALIZE_APPLIED, FINALIZE_FAILED, FINALIZE_FENCED
-from src.sharepoint_access.turn_marks import TurnMarksUnavailable
 from src.source_access import session_audience
-from src.source_access.refusals import SourceAccessRefusal
 from src.source_access.outside_text import ENV_FLAG as OUTSIDE_TEXT_ENV
 from src.source_access.outside_text import session_id_is_outside_text, session_is_outside_text
-from src.source_access.session_origin import inherited_origin
 from src.standing_instructions import capture as standing_capture
 
 if TYPE_CHECKING:  # import cost only where it is free
@@ -1147,31 +1142,6 @@ _STATUS_FRAME_TYPES = frozenset(
     }
 )
 
-#: Bounded wait for a delegated agent's turn to complete
-#: (``ChatManager.handle_delegation``). Kept comfortably under the idle-turn
-#: watchdog's default ``AGNES_TURN_IDLE_SECONDS`` (300s, ``app/chat/runner.py``)
-#: so a delegation that runs long degrades on its OWN bound rather than
-#: tripping the delegating turn's idle-timeout error.
-_DELEGATION_TIMEOUT_S = 180
-
-
-def _resolve_delegation_target(
-    chat_id: str, caller_user_id: str, ref: str, exclude_id: str | None
-) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
-    return resolve_runnable_agent(
-        caller_user_id, ref, exclude_id=exclude_id, owned_only=session_audience.is_private(chat_id)
-    )
-
-
-def _exchange_consult_verdict(chat_id: str, target_slug: str, caller_user_id: str) -> str | None:
-    try:
-        from src.agent_exchanges.service import consult_verdict
-
-        return consult_verdict(chat_id, target_slug, caller_user_id)
-    except Exception:
-        logger.warning("agent exchange: consult check failed for %s", chat_id, exc_info=True)
-        return "consult_check_failed"
-
 
 @dataclass
 class SinkEntry:
@@ -1398,13 +1368,6 @@ class LiveSession:
     #: ``turn_error_kind`` still carries at ``done``. Reset with the rest of
     #: the per-turn bookkeeping when the next turn is delivered.
     last_turn_outcome: str | None = None
-    #: Track C7 (@delegation MVP) — depth-1 guard. 0 for an ordinary,
-    #: user-driven session; 1 for a session ``ChatManager.handle_delegation``
-    #: created as a delegate target, so that a delegate-target session can
-    #: never itself delegate further. Every construction site derives it
-    #: from the session row via ``ChatManager._delegation_depth_of`` — never
-    #: a spawn-time default — so a rebuild (restart, resume, takeover)
-    #: cannot reset a child to 0.
     delegation_depth: int = 0
     #: The agent profile this session runs as (``chat_sessions.agent_id``),
     #: or ``None`` for a session with no agent. Read by
@@ -1443,12 +1406,6 @@ class LiveSession:
     #: bound by construction (``__post_init__``), so a live built with only
     #: its slug is never mistaken for an unbound one.
     artifact_bound: bool = False
-    #: Track C7 — one delegation per turn. Set the moment a delegation
-    #: request clears the depth guard (``handle_delegation``); reset when
-    #: the next turn starts EXECUTING — a delivery onto an idle runner, or
-    #: the ``done`` that lets a queued turn run — never merely when a message
-    #: is delivered behind a turn that is still running.
-    delegated_this_turn: bool = False
     native_exec_fingerprint: str | None = _NATIVE_FP_UNSET
     #: Serializes the profile-freshness check + respawn above across
     #: concurrent turn deliveries (co-drivers landing at once) — deliberately
@@ -4085,14 +4042,6 @@ class ChatManager:
     def list_live(self) -> list[LiveSession]:
         return list(self._live.values())
 
-    def get_live(self, chat_id: str) -> LiveSession | None:
-        """The live session for ``chat_id`` in THIS process, or ``None`` —
-        public accessor for callers outside ``app.chat`` (e.g.
-        ``app.api.agent_delegation``) that need a single session's
-        bookkeeping (delegation depth/turn state) without enumerating
-        every live session via :meth:`list_live`."""
-        return self._live.get(chat_id)
-
     async def release_idle_on_computer(self, computer_id: str, agent_id: str | None = None) -> None:
         for chat_id, live in list(self._live.items()):
             if self._live_computer_id(live) != computer_id or live.state == SessionState.DEAD:
@@ -6346,7 +6295,7 @@ class ChatManager:
         value this process recorded when it created the session (the frozen
         DuckDB backend); else it is unknown. Only an agent-API session
         (``Surface.API`` with an ``agent_id``) can be a delegate child —
-        ``handle_delegation`` creates nothing else — so any other session of
+        a conversation one agent opened in another is nothing else — so any other session of
         unknown depth is safely 0. An agent-API session of unknown depth (a
         Postgres row that predates the column, or a DuckDB row this process
         did not create) fails CLOSED: it is treated as already at the limit
@@ -8821,7 +8770,6 @@ class ChatManager:
                 await self._durable.on_done(live, finished_turn_id, self._done_completion(frame, live))
                 if live.turns_undone:
                     live.turns_undone.popleft()
-                    live.delegated_this_turn = False
                 publish_executing_turn(live.chat_id, live.turns_undone[0] if live.turns_undone else None)
                 if live.turns_undone and live.surface == Surface.WEB.value:
                     await self._broadcast(live, {"type": "follow_up_taken", "turn_ids": [live.turns_undone[0]]})
@@ -10265,20 +10213,7 @@ class ChatManager:
                     frame["mergeable"] = True
                     frame[runner.MERGE_GROUP] = sender_email.casefold()
                 payload = json.dumps(frame) + "\n"
-                # Queued BEFORE the write, still under the lock (so the queue
-                # order is the stdin order): `drain()` can yield under write
-                # back-pressure, and a runner that already started this turn
-                # must find it here — its `done` would otherwise pop nothing
-                # and leave this turn as a stale head, and its delegation
-                # would be followed by this call resetting the budget.
-                # Track C7: a turn gets its own one-delegation budget when it
-                # starts EXECUTING. Delivered behind a running turn, it is
-                # only queued — the running turn keeps the budget it already
-                # spent, and the ``done`` that lets this one run resets it
-                # (``_pump_frames``).
                 queued_turn_id = live.turn_id
-                if not live.turns_undone:
-                    live.delegated_this_turn = False
                 live.turns_undone.append(queued_turn_id)
                 publish_executing_turn(live.chat_id, live.turns_undone[0])
                 if pending_admission is None:
@@ -12321,359 +12256,6 @@ class ChatManager:
             return False
         live.last_activity = datetime.now(UTC)
         return True
-
-    @staticmethod
-    def _private_delegation_denied(chat_id: str, target_slug: str, caller_email: str) -> dict:
-        write_audit(
-            user_email=caller_email,
-            action="chat.delegation_denied",
-            details={"session_id": chat_id, "target_slug": target_slug, "reason": "session_private"},
-        )
-        return {
-            "status": "denied",
-            "reason": "session_private",
-            "agent_slug": target_slug,
-            "answer": None,
-            "message": (
-                "This conversation read data as you, so it can hand work only to your own agents. "
-                f"Start a new conversation to ask '{target_slug}'."
-            ),
-        }
-
-    async def handle_delegation(
-        self,
-        chat_id: str,
-        *,
-        target_slug: str,
-        message: str,
-        caller_user_id: str,
-        caller_email: str,
-    ) -> dict:
-        """Track C7 MVP — server-side agent-to-agent delegation.
-
-        Called from ``POST /api/v1/agents/{slug}/delegate``
-        (``app.api.agent_delegation``), itself reachable ONLY from within a
-        live agent turn's own in-process tool call — never a bare user
-        request. ``chat_id`` is the DELEGATING session (A); ``target_slug``
-        names the agent to delegate to (B), resolved exactly as
-        ``require_agent_runtime_principal`` resolves a runtime target
-        (``agents_repo().get_runnable_by_slug`` — owned, or reachable via a
-        ``ResourceType.AGENT`` grant): the caller's OWN runnable set, never
-        A's owner's.
-
-        THE SECURITY INVARIANT: B is spawned as a fresh CHILD session via
-        ``self.create_session(user_email=<the ORIGINAL caller>, agent_id=B)``
-        — never A's owner, never B's owner. This is the exact C2.3
-        shared-agent-runtime mechanism (``app.auth.pat_resolver``'s
-        ``agent_session`` JWT type / the broker's ``_mint_identity_jwt``):
-        B's own authority (``resolve_agent_authority(B)``) still applies to
-        WHICH tables/tools B can reach, but every row-level access policy
-        (``src/access_policy.py``) binds ``$user_email``/``$user_id`` to the
-        child session's stored ``user_email`` — the caller — so A can never
-        launder a wider view of the data through B than the caller already
-        has. See ``tests/test_agent_delegation.py`` for the guard test
-        (both backends).
-
-        Depth-1: a child session spawned by THIS method is created with
-        ``delegation_depth = live.delegation_depth + 1`` stored on its row
-        (``chat_sessions.delegation_depth``), before it is ever attached;
-        every LiveSession built for it — first spawn, resume, restart,
-        takeover — reads it back (``_delegation_depth_of``). A delegation
-        request against THAT session is refused before any RBAC/budget work
-        runs, so B can never itself delegate to a C.
-
-        One-delegate-per-turn: ``live.delegated_this_turn`` is set the
-        moment a request with a resolved target clears the exchange and
-        per-turn guards (regardless of whether the RBAC/budget checks that
-        follow allow or deny it) and is reset only
-        when the delegating session's next turn starts EXECUTING — not when a
-        message is merely delivered behind the running turn
-        (``LiveSession.delegated_this_turn``).
-
-        Returns a JSON-serializable result dict — ``{"status": "ok"|
-        "denied"|"degraded", "reason": str | None, "agent_slug": str,
-        "answer": str | None, "message": str | None}``. Never raises for an
-        expected denial/degrade path (RBAC denial, budget exhaustion, the
-        per-user concurrency cap, a delegate that never answered in time):
-        a delegation the caller cannot run, or that B could not complete,
-        degrades the RESULT — it must never crash A's turn.
-        """
-        live = self._live.get(chat_id)
-        if live is None:
-            return {
-                "status": "denied",
-                "reason": "session_not_live",
-                "agent_slug": target_slug,
-                "answer": None,
-                "message": "The delegating session is no longer live.",
-            }
-
-        if _artifact_bound(live) or is_artifact_profile(getattr(live, "profile", None)):
-            # B2: a delegated child runs the TARGET agent's owner-derived
-            # authority, budget and memories (see the docstring) — an
-            # identity escape from a conversation that must stay the
-            # reader's own. Refused server-side, before any target lookup.
-            write_audit(
-                user_email=caller_email,
-                action="chat.delegation_denied",
-                details={"session_id": chat_id, "target_slug": target_slug, "reason": "companion_session"},
-            )
-            return {
-                "status": "denied",
-                "reason": "companion_session",
-                "agent_slug": target_slug,
-                "answer": None,
-                "message": "Delegation is not available from a conversation bound to an artifact.",
-            }
-        if live.delegation_depth >= _MAX_DELEGATION_DEPTH:
-            return {
-                "status": "denied",
-                "reason": "depth_exceeded",
-                "agent_slug": target_slug,
-                "answer": None,
-                "message": "Delegation is depth-1 only — an agent you were delegated to cannot itself delegate.",
-            }
-        target, candidates = await asyncio.to_thread(
-            _resolve_delegation_target, chat_id, caller_user_id, target_slug, live.agent_id
-        )
-        if target is None:
-            write_audit(
-                user_email=caller_email,
-                action="chat.delegation_denied",
-                details={"session_id": chat_id, "target_slug": target_slug, "reason": "agent_not_runnable"},
-            )
-            return {
-                "status": "denied",
-                "reason": "agent_not_runnable",
-                "agent_slug": target_slug,
-                "answer": None,
-                "candidates": candidates,
-                "message": (
-                    f"No single agent you can use matches '{target_slug}'. "
-                    + (
-                        "Delegate again with the `id` of one of `candidates`, or ask the person which one they "
-                        "meant; this attempt did not use up the turn's delegation."
-                        if candidates
-                        else "There is no other agent you can use, so tell the person and continue without it."
-                    )
-                ),
-            }
-        target_slug = str(target.get("slug") or target_slug)
-        consult = await asyncio.to_thread(_exchange_consult_verdict, chat_id, str(target["id"]), caller_user_id)
-        if consult is not None and consult != "ok":
-            return {
-                "status": "denied",
-                "reason": consult,
-                "agent_slug": target_slug,
-                "answer": None,
-                "message": (
-                    "Your owner does not let you consult this agent while you prepare an answer for another "
-                    "person's agent."
-                ),
-            }
-        if live.delegated_this_turn and consult is None:
-            return {
-                "status": "denied",
-                "reason": "already_delegated_this_turn",
-                "agent_slug": target_slug,
-                "answer": None,
-                "message": "Only one delegation is allowed per turn.",
-            }
-        if is_blank_message(message):
-            return {
-                "status": "denied",
-                "reason": "message_empty",
-                "agent_slug": target_slug,
-                "answer": None,
-                "message": "Type a message to send.",
-            }
-        live.delegated_this_turn = True
-
-        try:
-            child_private = await asyncio.to_thread(
-                session_audience.delegation_child_private,
-                chat_id,
-                caller_user_id=caller_user_id,
-                caller_email=caller_email,
-                target_owner_id=target.get("owner_user_id"),
-            )
-        except SourceAccessRefusal:
-            return self._private_delegation_denied(chat_id, target_slug, caller_email)
-
-        from app.auth.run_identity import AGENT_PAUSED, agent_run_block
-
-        block = agent_run_block(target, caller_user_id)
-        if block:
-            write_audit(
-                user_email=caller_email,
-                action="chat.delegation_denied",
-                details={"session_id": chat_id, "target_slug": target_slug, "reason": block},
-            )
-            reason_text = "it has been paused" if block == AGENT_PAUSED else "its owner's account is deactivated"
-            return {
-                "status": "denied",
-                "reason": block,
-                "agent_slug": target_slug,
-                "answer": None,
-                "message": f"Agent '{target_slug}' is paused: {reason_text}.",
-            }
-
-        from app.api.broker_agent_policy import check_budget
-
-        year_month = datetime.now(UTC).strftime("%Y-%m")
-        month_total = llm_usage_repo().usage_breakdown_for_month(target["id"], year_month)["total_tokens"]
-        if check_budget(target, month_total) == "budget_exhausted":
-            write_audit(
-                user_email=caller_email,
-                action="chat.delegation_denied",
-                details={"session_id": chat_id, "target_slug": target_slug, "reason": "budget_exhausted"},
-            )
-            return {
-                "status": "degraded",
-                "reason": "budget_exhausted",
-                "agent_slug": target_slug,
-                "answer": None,
-                "message": f"Agent '{target_slug}' has exhausted its monthly token budget; continuing without it.",
-            }
-
-        from app.chat import tool_runtime
-
-        in_process = await asyncio.to_thread(tool_runtime.in_process_agent, target["id"])
-        try:
-            # The child's depth is written on its row at creation, before it
-            # is ever attached, so every later rebuild of it — this process
-            # or another, after a restart or a takeover — reads it back.
-            if in_process is not None:
-                child = await asyncio.to_thread(
-                    tool_runtime.open_session,
-                    user_email=caller_email,
-                    agent=in_process,
-                    origin=await asyncio.to_thread(inherited_origin, chat_id),
-                    delegation_depth=live.delegation_depth + 1,
-                    delegated_from=chat_id,
-                    private=child_private,
-                )
-            else:
-                child = await self.create_session(
-                    user_email=caller_email,
-                    surface=Surface.API,
-                    agent_id=target["id"],
-                    delegation_depth=live.delegation_depth + 1,
-                    origin=await asyncio.to_thread(inherited_origin, chat_id),
-                    delegated_from=chat_id,
-                    private=child_private,
-                )
-        except ConcurrencyCapHit:
-            return {
-                "status": "degraded",
-                "reason": "concurrency_cap",
-                "agent_slug": target_slug,
-                "answer": None,
-                "message": f"Agent '{target_slug}' could not be started right now (too many active sessions).",
-            }
-
-        failure: dict | None = None
-        if in_process is not None:
-            try:
-                delegated = await tool_runtime.run_one_shot(
-                    user_email=caller_email,
-                    agent=in_process,
-                    prompt=message,
-                    timeout_s=_DELEGATION_TIMEOUT_S,
-                    session=child,
-                )
-            except ConcurrencyCapHit:
-                return {
-                    "status": "degraded",
-                    "reason": "concurrency_cap",
-                    "agent_slug": target_slug,
-                    "answer": None,
-                    "message": f"Agent '{target_slug}' could not be started right now (too many active sessions).",
-                }
-            answer, timed_out, failure = delegated["answer"], delegated["timed_out"], delegated["error"]
-        else:
-            from app.chat.headless import HeadlessSink, _wait_for_sink
-
-            sink = HeadlessSink()
-            await self.attach(child.id, sink, is_primary=True)
-            await self.send_user_message(child.id, message, sender_email=caller_email)
-            timed_out = await _wait_for_sink(
-                self,
-                child.id,
-                sink,
-                _DELEGATION_TIMEOUT_S,
-                agent_id=target["id"],
-                owner_user_id=caller_user_id,
-            )
-            answer = sink.answer
-
-        try:
-            await turn_record.fold_child(_executing_turn_id(live), child.id)
-        except TurnMarksUnavailable:
-            return {
-                "status": "degraded",
-                "reason": "sp_marks_unavailable",
-                "agent_slug": target_slug,
-                "answer": None,
-                "child_session_id": child.id,
-                "message": f"Agent '{target_slug}' answered, but its sources could not be recorded; continuing without it.",
-            }
-        if answer and not await asyncio.to_thread(session_audience.delegated_answer_may_return, chat_id, child.id):
-            write_audit(
-                user_email=caller_email,
-                action="chat.delegation_denied",
-                details={
-                    "session_id": chat_id,
-                    "child_session_id": child.id,
-                    "target_slug": target_slug,
-                    "reason": "session_not_private",
-                },
-            )
-            return {
-                "status": "denied",
-                "reason": "session_not_private",
-                "agent_slug": target_slug,
-                "answer": None,
-                "child_session_id": child.id,
-                "message": SourceAccessRefusal("session_not_private").to_detail()["hint"],
-            }
-        write_audit(
-            user_email=caller_email,
-            action="chat.delegation",
-            details={
-                "session_id": chat_id,
-                "child_session_id": child.id,
-                "target_agent_id": target["id"],
-                "target_slug": target_slug,
-                "timed_out": timed_out,
-            },
-        )
-        if timed_out and not answer:
-            return {
-                "status": "degraded",
-                "reason": "timeout",
-                "agent_slug": target_slug,
-                "answer": None,
-                "child_session_id": child.id,
-                "message": f"Agent '{target_slug}' did not answer in time.",
-            }
-        if failure is not None and not answer:
-            return {
-                "status": "degraded",
-                "reason": str(failure.get("kind") or "turn_failed"),
-                "agent_slug": target_slug,
-                "answer": None,
-                "child_session_id": child.id,
-                "message": f"Agent '{target_slug}' could not finish: {failure.get('message')}",
-            }
-        return {
-            "status": "ok",
-            "reason": None,
-            "agent_slug": target_slug,
-            "answer": answer,
-            "child_session_id": child.id,
-            "message": None,
-        }
 
     async def _ensure_slack_sink(self, live: LiveSession, slack_origin: dict) -> object | None:
         """Make sure ``live`` has a ``SlackSinkBridge`` for the Slack

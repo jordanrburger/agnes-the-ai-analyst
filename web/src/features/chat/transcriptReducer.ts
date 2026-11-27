@@ -242,7 +242,6 @@ export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
     turnId: row.turn_id ?? undefined,
     ...(requestedStop(row) ? { stopRequested: true } : {}),
     agentQuestion: row.role === 'assistant' ? (row.agent_question ?? undefined) : undefined,
-    agentHandoff: row.role === 'assistant' ? (row.agent_handoff ?? undefined) : undefined,
     files: row.role === 'assistant' && row.files?.length ? row.files : undefined,
     sources: row.role === 'assistant' ? (row.sources ?? undefined) : undefined,
     standing:

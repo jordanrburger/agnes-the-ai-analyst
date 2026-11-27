@@ -205,10 +205,6 @@
     "routes/memory/items.tsx": {
       "kind": "reversible",
       "reason": "The DELETE restores a dismissed item (it removes the dismissal); dismissing again is one click."
-    },
-    "features/agent-panel-compact/HandsOffToCard.tsx": {
-      "kind": "reversible",
-      "reason": "The × takes back one handoff permission; + in the same card allows that agent again."
     }
   },
   "unsaved-changes": {
@@ -1904,10 +1900,6 @@
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
-    "features/agent-panel-compact/HandoffPickerDialog.tsx": {
-      "kind": "not-a-page",
-      "reason": "A search inside the Let … hand off to dialog; it ends when an agent is picked or the dialog closes."
     },
     "features/chat/genui/ChatViewBlock.tsx": {
       "kind": "not-a-page",

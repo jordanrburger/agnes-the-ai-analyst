@@ -108,7 +108,7 @@ async def test_background_tool_requires_current_approved_root_and_fences_late_re
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("boundary", ["root", "child", "stopped"])
-async def test_copilot_native_delegation_and_wallet_tools_reuse_the_claude_gate_and_endpoints(
+async def test_copilot_native_wallet_tools_reuse_the_claude_gate_and_endpoints(
     tmp_path, monkeypatch, boundary
 ):
     import httpx
@@ -121,15 +121,13 @@ async def test_copilot_native_delegation_and_wallet_tools_reuse_the_claude_gate_
     stop = TurnStopSignal()
     gate = ApprovalGate(frames.append, tmp_path / "absent", stop_signal=stop)
     bridge = CopilotBridge(frames.append, tmp_path, gate, None, stop, 8)
-    bridge.native_servers = frozenset({"agnes-delegation", "agnes-wallet"})
+    bridge.native_servers = frozenset({"agnes-wallet"})
     bridge.native_session_id = "native-root"
     bridge.begin("native-turn", "claude-haiku-5-5", "low")
     observed = []
 
     async def receive(request):
         observed.append((request.method, str(request.url), request.content))
-        if request.url.path.endswith("/delegate"):
-            return httpx.Response(200, json={"status": "ok", "agent_slug": "helper", "answer": "42"})
         return httpx.Response(200, json={"services": [{"merchant": "m"}]})
 
     client_type = httpx.AsyncClient
@@ -164,39 +162,6 @@ async def test_copilot_native_delegation_and_wallet_tools_reuse_the_claude_gate_
     result = await tools["agnes-wallet-wallet_discover"].handler(invocation)
     assert json.loads(result.text_result_for_llm)["services"] == [{"merchant": "m"}]
     assert observed[0][:2] == ("GET", "http://127.0.0.1:8765/agnes-api/api/v1/wallet/services?query=weather")
-
-    delegate = {"agent_slug": "helper", "message": "What is the answer?"}
-    bridge.observe(
-        {
-            "type": "tool.execution_start",
-            "sessionId": "native-root",
-            "data": {"toolCallId": "call-2", "toolName": "agnes-delegation-delegate_to_agent", "arguments": delegate},
-        }
-    )
-    pending = asyncio.create_task(
-        bridge.pre_tool(
-            {"sessionId": "native-root", "toolName": "agnes-delegation-delegate_to_agent", "toolArgs": delegate}, {}
-        )
-    )
-    while not [frame for frame in frames if frame["type"] == "approval_request"]:
-        await asyncio.sleep(0)
-    card = next(frame for frame in frames if frame["type"] == "approval_request")
-    assert card["tool"] == "mcp__agnes-delegation__delegate_to_agent"
-    gate.resolve(card["request_id"], "allow")
-    assert (await pending)["permissionDecision"] == "allow"
-    from copilot import ToolInvocation
-
-    answer = await tools["agnes-delegation-delegate_to_agent"].handler(
-        ToolInvocation(
-            session_id="native-root",
-            tool_call_id="call-2",
-            tool_name="agnes-delegation-delegate_to_agent",
-            arguments=delegate,
-        )
-    )
-    assert json.loads(answer.text_result_for_llm)["answer"] == "42"
-    assert observed[1][:2] == ("POST", "http://127.0.0.1:8765/agnes-api/api/v1/agents/helper/delegate")
-    assert json.loads(observed[1][2]) == {"message": "What is the answer?", "agent": "helper"}
 
 
 def test_copilot_session_loads_each_marketplace_skill_before_the_bundled_ones(tmp_path, monkeypatch):

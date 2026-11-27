@@ -15,7 +15,7 @@ gwChatApi -> apiCollectionsIngest "Saves a session file or chat upload to the Li
 gwChatApi -> apiProductEvents "Records product events" "in-process"
 gwChatApi -> apiWorkflows "Checks the workflow designer chat's workflow and the person's Editor level when a session is created, resumed or continued" "in-process"
 
-gwAgentSessions -> gwChatManager "create_session, turns, cancel and handle_delegation" "in-process"
+gwAgentSessions -> gwChatManager "create_session, turns and cancel" "in-process"
 gwChatManager -> apiStandingInstructions "Mints the capture context at turn admission, writes the instructions into the sandbox rules at spawn, prefixes a change to the next turn and records /remember and /forget" "in-process"
 gwAgentSessions -> coordination "Per-session turn lease" "in-process or Redis"
 gwAgentSessions -> appState "agent_runs, jobs, session artifacts, main conversations, topics and post receipts" "SQL"
@@ -127,5 +127,4 @@ gwContributedChannels -> appState "chat_channel_contributions, guard rails, invi
 gwContributedChannels -> gwGuardRailGate "Every use of a lent harness and every gated data read" "in-process"
 gwContributedChannels -> apiArtifactsSharing "Grants and removes members' editor access to the session artifact" "in-process"
 gwGuardRailGate -> wkLlmClient "Judges a use and drafts invitation guard rails on the instance's own model" "in-process"
-gwAgentExchanges -> gwChatChannels "Creates the Agent Channel of two people and posts questions, answers and withdrawals into its threads" "in-process"
-gwAgentExchanges -> appState "agent_exchange_policies, agent_channels, agent_exchanges, agent_thread_watches, agent_handoffs and the agent tasks that answer and wait" "SQL"
+gwSharingRules -> appState "agent_exchange_policies" "SQL"

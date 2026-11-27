@@ -2330,8 +2330,7 @@ the chat surfaces to gateway-role upstreams:
 - the agent session API — `/api/v1/agents/*/sessions` (create, what
   `agnes chat` opens) and everything under `/api/v1/sessions/*` (messages,
   approvals, questions, cancel, delete);
-- the one-shot and delegated agent calls — `/api/v1/agents/*/responses`,
-  `/api/v1/agents/*/delegate` — and `/api/v1/agents/*/conversation`;
+- the one-shot agent call — `/api/v1/agents/*/responses` — and `/api/v1/agents/*/conversation`;
 - `/api/artifacts/*/action-runs/*/approval`, which resumes a paused action
   run in its session;
 - `/api/artifacts/*/presence` and `/api/me/artifact-live-cursors`, the
