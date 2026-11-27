@@ -164,14 +164,12 @@ export const sameNameTwice = (files: readonly File[]): string | undefined => {
 export const uploadPath = (folder: string, name: string): string =>
   folder ? `${folder}/${name}` : name
 
-const storedPath = (file: CollectionFile): string => (file.path ?? '').replace(/^\/+/, '')
-
 export const clashes = (
   files: readonly File[],
   folder: string,
   here: readonly CollectionFile[],
 ): { replaced: string[]; copies: string[] } => {
-  const paths = new Set(here.map(storedPath))
+  const paths = new Set(here.map((file) => file.path))
   const names = new Set(here.map((file) => file.filename))
   const replaced = files.filter((f) => paths.has(uploadPath(folder, f.name))).map((f) => f.name)
   const copies = files

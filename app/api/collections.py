@@ -1910,6 +1910,10 @@ def _refuse_source_managed(connection: dict, *, operation: str = "upload") -> No
     )
 
 
+def _keep_upload_folder(collection_id: str) -> bool:
+    return file_corpora_repo().keep_folder_if_not_single(collection_id)
+
+
 @router.post("/{collection_id}/files", status_code=201)
 async def upload_files(
     collection_id: str,
@@ -1998,7 +2002,7 @@ async def upload_files(
     provenance header purged claims that were never re-sent).
     """
     # Verify the collection exists (grant check already done by the dependency).
-    corpus = file_corpora_repo().get(collection_id)
+    corpus = await run_in_threadpool(lambda: file_corpora_repo().get(collection_id))
     if not corpus:
         raise HTTPException(status_code=404, detail="collection_not_found")
 
@@ -2145,9 +2149,7 @@ async def upload_files(
     _defer_purge_to_ordered_job = not role_enabled(Role.WORKER)
     keep_folder_after_upload = False
     if target_is_folder and corpus.get("origin") in (None, "uploaded"):
-        keep_folder_after_upload = not await run_in_threadpool(
-            file_corpora_repo().keep_folder_if_not_single, collection_id
-        )
+        keep_folder_after_upload = not await run_in_threadpool(_keep_upload_folder, collection_id)
 
     results = []
     any_rejected = False
@@ -2261,9 +2263,6 @@ async def upload_files(
                 collection_gone = True
                 break
             row, needs_processing, claims_purged = upserted
-            if keep_folder_after_upload:
-                await run_in_threadpool(file_corpora_repo().keep_folder_if_not_single, collection_id)
-                keep_folder_after_upload = False
             file_id = row["id"]
             results.append({**_files_out([row], upload_scope)[0], "claims_purged": claims_purged})
             if needs_processing:
@@ -2275,6 +2274,9 @@ async def upload_files(
                 stored.sha256[:12],
                 tier,
             )
+
+    if keep_folder_after_upload and results and not collection_gone:
+        await run_in_threadpool(_keep_upload_folder, collection_id)
 
     # Kick off Tier-1 ingestion (tabular → registered DuckDB table; documents
     # → chunks). Rejected/unsupported files are not scheduled.
@@ -2532,7 +2534,8 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
     _require_sp_readable_file(file_id, user)
     if row.get("corpus_id") != collection_id:
         raise _move_conflict(row["corpus_id"], user)
-    if fc_repo.get(collection_id) is None:
+    source = fc_repo.get(collection_id)
+    if source is None:
         raise HTTPException(status_code=404, detail="file_not_found")
     if not can_user_edit_collection(user, collection_id):
         raise collection_edit_refusal(collection_id)
@@ -2558,6 +2561,8 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
     if fc_repo.get(target_id) is None:
         raise HTTPException(status_code=404, detail="target_not_found")
 
+    if source.get("origin") in (None, "uploaded") and source_managing_connection(collection_id) is None:
+        fc_repo.keep_folder_if_not_single(collection_id)
     keep_folder_after_move = (
         target_is_folder
         and target.get("origin") in (None, "uploaded")
