@@ -12735,6 +12735,16 @@ class ChatManager:
                     if reply_origin and not slack_origin:
                         rebuilt_slack_sink = await self._ensure_reply_origin_sink(live, reply_origin)
                     try:
+                        forwarded_agent = entry.get("sender_agent")
+                        if forwarded_agent and entry.get("message_id"):
+                            await self.announce_user_message(
+                                chat_id,
+                                text=text,
+                                sender_email=entry.get("sender"),
+                                message_id=entry["message_id"],
+                                client_msg_id=entry.get("client_msg_id"),
+                                sender_agent=forwarded_agent,
+                            )
                         # entry["turn_id"] (present since
                         # produce_inbound_user_message started minting it
                         # before persisting the user row) is threaded
@@ -15278,6 +15288,12 @@ SENDER_LIMIT_FRAME_KINDS = frozenset(
 )
 
 
+async def _sender_agent_view(agent_id: str) -> dict[str, str]:
+    from src.agent_messages.service import sender_agent_view
+
+    return await asyncio.to_thread(sender_agent_view, agent_id)
+
+
 def is_blank_message(text: str) -> bool:
     return not text.replace("\ufeff", "").strip()
 
@@ -15952,6 +15968,7 @@ async def produce_inbound_user_message(
             # The owning gateway cannot recover this: `live.user_email` there is
             # the session's owner, not whoever typed on this replica.
             sender=sender,
+            **({"sender_agent": await _sender_agent_view(sender_agent_id)} if sender_agent_id else {}),
             **({"response_format": response_format} if response_format is not None else {}),
         )
     except inbound.InboundPublishFailed as e:
