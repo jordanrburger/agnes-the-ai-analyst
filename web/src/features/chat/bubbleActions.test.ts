@@ -11,5 +11,11 @@ describe('bubble targets', () => {
     expect(bubbleTarget('t1', `Revenue grew 8 %. [Orders](${CITE_PREFIX}0)`)?.text).toBe(
       'Revenue grew 8 %.',
     )
+    expect(
+      bubbleTarget(
+        't1',
+        `Use \`[\` to start a class.\nOrders holds raw values. [Orders \\[EU\\]](${CITE_PREFIX}0)`,
+      )?.text,
+    ).toBe('Use `[` to start a class.\nOrders holds raw values.')
   })
 })

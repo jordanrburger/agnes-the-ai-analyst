@@ -47,7 +47,7 @@ export const clipExcerpt = (text: string) => {
 }
 
 const CITE_LINK = new RegExp(
-  `\\s?\\[[^\\]]*\\]\\(${CITE_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\d+\\)`,
+  `[ \\t]?\\[(?:\\\\.|[^[\\]\\\\\\n])*\\]\\(${CITE_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\d+\\)`,
   'g',
 )
 
