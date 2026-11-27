@@ -86,7 +86,7 @@ def restart(
     req = body.get("request") or {}
     typer.echo(f"Restart requested (id {req.get('id')}): {target}{f' / lane {lane}' if lane else ''}.")
     typer.echo(
-        "The addressed processes restart one at a time, each once the previous one is ready again (the scheduler within one tick)."
+        "The addressed processes restart one at a time, each once the previous one is ready again or after five minutes (the scheduler within one tick)."
     )
     if body.get("affects_serving_process"):
         typer.echo(

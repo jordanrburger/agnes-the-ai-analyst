@@ -57,6 +57,8 @@ TURN_TIMEOUT_SECONDS = 300
 
 TURN_LOOKBACK_SECONDS = 86_400
 
+RETURN_SETTLE_SECONDS = 10.0
+
 
 def supervisor_detected() -> bool:
     """True when this process exiting makes its supervisor start it again.

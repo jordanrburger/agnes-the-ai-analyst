@@ -17,7 +17,13 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.process_restart import OUTCOME_RETURNED, TURN_LOOKBACK_SECONDS, awaits_return, turn_held_by_other
+from src.process_restart import (
+    OUTCOME_RETURNED,
+    TARGET_SCHEDULER,
+    TURN_LOOKBACK_SECONDS,
+    awaits_return,
+    turn_held_by_other,
+)
 
 # One key for every restart request: the cooldown check and the insert are
 # serialised across processes, so two concurrent clicks cannot both pass.
@@ -147,27 +153,37 @@ class ProcessRestartRequestsPgRepository:
             return _append_ack(conn, request_id, entry) > 0
 
     def claim_turn(self, request_id: int, entry: dict[str, Any], *, turn_timeout_seconds: float) -> bool | None:
-        """Append ``entry`` (a ``restarting`` answer) unless another process
-        holds the turn on any recent request. One transaction-scoped advisory
-        lock serialises every claimer. ``None`` when the request does not
-        exist."""
+        """Append ``entry`` (a ``restarting`` answer) unless another app
+        process holds the turn on any recent request. A transaction-scoped
+        advisory lock serialises claimers; a claimer that finds it taken is
+        refused and tries again on its next poll. ``None`` when the request
+        does not exist or is too old to be claimed. The scheduler's own
+        restarts do not take part."""
         with self._engine.begin() as conn:
-            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": _TURN_LOCK_KEY})
-            if (
-                conn.execute(
-                    sa.text("SELECT 1 FROM process_restart_requests WHERE id = :id"), {"id": request_id}
-                ).first()
-                is None
-            ):
+            if not conn.execute(
+                sa.text("SELECT pg_try_advisory_xact_lock(hashtext(:k))"), {"k": _TURN_LOCK_KEY}
+            ).scalar():
+                return False
+            claimable = conn.execute(
+                sa.text(
+                    """
+                    SELECT 1 FROM process_restart_requests
+                    WHERE id = :id AND requested_at > clock_timestamp() - make_interval(secs => :max_age)
+                    """
+                ),
+                {"id": request_id, "max_age": TURN_LOOKBACK_SECONDS - turn_timeout_seconds},
+            ).first()
+            if claimable is None:
                 return None
             rows = conn.execute(
                 sa.text(
                     """
                     SELECT acks, clock_timestamp() AS now FROM process_restart_requests
                     WHERE requested_at > clock_timestamp() - make_interval(secs => :lookback)
+                      AND target <> :scheduler
                     """
                 ),
-                {"lookback": TURN_LOOKBACK_SECONDS},
+                {"lookback": TURN_LOOKBACK_SECONDS, "scheduler": TARGET_SCHEDULER},
             ).all()
             if any(
                 turn_held_by_other(list(r.acks or []), entry["process_id"], now=r.now, timeout_s=turn_timeout_seconds)

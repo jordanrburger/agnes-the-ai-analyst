@@ -12,7 +12,8 @@ finishes. The container's restart policy starts the process again.
 
 One process restarts at a time (``src.process_restart.turn_held_by_other``):
 a process claims the turn before it restarts and, once it serves again and
-its readiness checks pass, answers ``returned``, which lets the next one go.
+its readiness checks have passed for ``RETURN_SETTLE_SECONDS`` (so the proxy
+takes it back first), answers ``returned``, which lets the next one go.
 A turn never handed back expires after ``TURN_TIMEOUT_SECONDS``. Replicas
 behind the load balancer therefore stop one at a time while the rest keep
 serving.
@@ -30,6 +31,7 @@ import logging
 import os
 import signal
 import threading
+import time
 from collections.abc import Callable
 
 from src.process_restart import (
@@ -37,6 +39,7 @@ from src.process_restart import (
     OUTCOME_RESTARTING,
     OUTCOME_SKIPPED_UNSUPERVISED,
     RESTART_EXIT_CODE,
+    RETURN_SETTLE_SECONDS,
     TURN_TIMEOUT_SECONDS,
     request_matches,
     supervisor_detected,
@@ -120,6 +123,7 @@ async def restart_watch_loop(
     identity: tuple[str, list[str], list[str]] | None = None
     baseline: int | None = None
     returned_reported = False
+    ready_since: float | None = None
     waiting_on: int | None = None
     while True:
         try:
@@ -128,11 +132,16 @@ async def restart_watch_loop(
             process_id, roles, lanes = identity
             if baseline is None:
                 baseline = await to_thread_drain_on_cancel(lambda: _repo().latest_id())
-            if not returned_reported and _serving.is_set() and (await to_thread_drain_on_cancel(readiness_state))[0]:
-                handed_back = await to_thread_drain_on_cancel(lambda pid=process_id: _repo().report_returned(pid))
-                returned_reported = True
-                if handed_back:
-                    logger.info("process restart: %s serves again after request(s) %s", process_id, handed_back)
+            if not returned_reported and _serving.is_set():
+                if not (await to_thread_drain_on_cancel(readiness_state))[0]:
+                    ready_since = None
+                elif ready_since is None:
+                    ready_since = time.monotonic()
+                if ready_since is not None and time.monotonic() - ready_since >= RETURN_SETTLE_SECONDS:
+                    handed_back = await to_thread_drain_on_cancel(lambda pid=process_id: _repo().report_returned(pid))
+                    returned_reported = True
+                    if handed_back:
+                        logger.info("process restart: %s serves again after request(s) %s", process_id, handed_back)
             rows = await to_thread_drain_on_cancel(lambda after=baseline: _repo().list_after(after))
             for row in rows:
                 if not request_matches(row["target"], row["lane"], roles=roles, lanes=lanes):
