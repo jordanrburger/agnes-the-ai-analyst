@@ -40,7 +40,7 @@ describe('step budget status', () => {
 })
 
 describe('agent answer costs', () => {
-  it('finds an own agent by its id as well as its slug, a shared one only by slug', async () => {
+  it('finds an own agent by its id as well as its slug, a shared one by the value the picker writes', async () => {
     const rows = [
       {
         id: 'a-1',
@@ -50,6 +50,14 @@ describe('agent answer costs', () => {
         answer_model: 'Claude Opus 5.5',
       },
       { id: 'b-2', slug: 'lent', mine: false, answer_max_usd: 1, answer_model: null },
+      {
+        id: 'c-3',
+        slug: 'c-3',
+        owner_slug: 'borrowed',
+        mine: false,
+        answer_max_usd: 0.5,
+        answer_model: null,
+      },
     ]
     const api = {
       GET: async () => ({ data: { data: rows }, response: new Response(null, { status: 200 }) }),
@@ -59,5 +67,7 @@ describe('agent answer costs', () => {
     expect(costs.get('finance')).toEqual(opus)
     expect(costs.get('lent')?.usd).toBe(1)
     expect(costs.has('b-2')).toBe(false)
+    expect(costs.get('c-3')?.usd).toBe(0.5)
+    expect(costs.has('borrowed')).toBe(false)
   })
 })
