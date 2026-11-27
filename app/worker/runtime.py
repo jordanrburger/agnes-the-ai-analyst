@@ -1311,7 +1311,7 @@ async def _drain_in_flight(
             # an outcome that never made it to the DB).
             try:
                 if exc is not None and entry.kind_name == _DURABLE_AGENT_KIND:
-                    logger.exception(
+                    logger.error(
                         "worker %s: job %s (kind=%s) failed (finished during shutdown drain)",
                         worker_id,
                         job_id,
@@ -1327,7 +1327,7 @@ async def _drain_in_flight(
                     and (exc is not None or not isinstance(fut.result(), (HandedOff, Deferred)))
                 ):
                     if exc is not None:
-                        logger.exception(
+                        logger.error(
                             "worker %s: job %s (kind=%s) failed (finished during shutdown drain)",
                             worker_id,
                             job_id,
@@ -1357,7 +1357,7 @@ async def _drain_in_flight(
                             completion=getattr(handler_result, "completion", None),
                         )
                 elif exc is not None:
-                    logger.exception(
+                    logger.error(
                         "worker %s: job %s (kind=%s) failed (finished during shutdown drain)",
                         worker_id,
                         job_id,

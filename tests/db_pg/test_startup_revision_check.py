@@ -478,6 +478,40 @@ def test_ensure_repairs_a_database_that_applied_a_renumbered_section_revision(pg
         assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head
 
 
+@pytest.mark.parametrize(
+    ("old_id", "base", "skipped_tables"),
+    [
+        ("0668_search_index", "0667_facet_embeddings_per_model", ("decision_offers", "brain_conflict_comments")),
+        ("0677_search_index", "0676_brain_pages_brains", ("brain_conflict_comments",)),
+    ],
+)
+def test_ensure_boots_a_database_stamped_with_an_earlier_search_index_id(pg_under_app, old_id, base, skipped_tables):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    from src.db_pg import ensure_pg_at_head
+
+    cfg = _alembic_config(str(pg_under_app.url))
+    command.upgrade(cfg, base)
+    script = ScriptDirectory.from_config(cfg)
+    with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            script.get_revision("0678_search_index").module.upgrade()
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": old_id})
+
+    ensure_pg_at_head()
+
+    inspector = sa.inspect(pg_under_app)
+    assert inspector.has_table("search_documents") and inspector.has_table("search_vectors")
+    assert all(inspector.has_table(table) for table in skipped_tables)
+    head, _prev = _head_and_prev()
+    with pg_under_app.connect() as conn:
+        assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head
+
+
 def test_ensure_repair_is_idempotent_against_a_half_applied_prior_attempt(pg_under_app):
     """A crash between the repair's DDL and its re-stamp (or a manual
     operator fix applying the same DDL by hand) leaves ``ontology_drafts``

@@ -1,7 +1,7 @@
 """A workflow remembers its last finished and last successful live run; a run stores its previous success at start
 
-Revision ID: 0679_workflow_run_history
-Revises: 0678_workflow_run_reliability
+Revision ID: 0680_workflow_run_history
+Revises: 0679_workflow_run_reliability
 Create Date: 2026-11-24
 """
 
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0679_workflow_run_history"
-down_revision: str | Sequence[str] | None = "0678_workflow_run_reliability"
+revision: str = "0680_workflow_run_history"
+down_revision: str | Sequence[str] | None = "0679_workflow_run_reliability"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -1074,8 +1074,11 @@ request and in the merge queue) runs `ruff check .` over the whole tree with
 the ruff version `uv.lock` pins, and the tree must be clean. It blocks a small,
 explicit rule set, `[tool.ruff.lint] select` in `pyproject.toml`: pyflakes
 (`F`: undefined names, unused imports and variables, redefinitions, repeated
-dictionary keys) and three bugbear rules (`B006` mutable default arguments,
-`B017` `pytest.raises(Exception)`, `B023` closures over a loop variable).
+dictionary keys), three bugbear rules (`B006` mutable default arguments,
+`B017` `pytest.raises(Exception)`, `B023` closures over a loop variable),
+pylint's errors (`PLE`), logging misuse (`LOG`, such as `logger.exception`
+outside an `except` block), `RUF006` (an `asyncio` task whose reference is
+dropped) and `DTZ` (a `datetime` without a time zone).
 `B008` (calls in default arguments) is left out: FastAPI dependencies and typer
 options are declared that way, so it only flags correct code. The rule set does
 not follow ruff's defaults, so a ruff upgrade does not change what blocks. An

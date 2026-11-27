@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import secrets
+import sys
 import time
 from collections.abc import Callable, Coroutine
 from concurrent.futures import Future
@@ -4537,7 +4538,12 @@ async def _answer_delivery_failed(
         )
         message = _CONVERSATION_LIMIT_UNDELIVERED_MESSAGE
     else:
-        logger.exception("undelivered user_msg for chat %s (persisted=%s)", chat_id, persisted)
+        logger.error(
+            "undelivered user_msg for chat %s (persisted=%s)",
+            chat_id,
+            persisted,
+            exc_info=sys.exception() is not None,
+        )
         message = DELIVERY_FAILED_AFTER_PERSIST_MESSAGE if persisted else _DELIVERY_FAILED_MESSAGE
     frame: dict[str, Any] = {
         "type": "error",

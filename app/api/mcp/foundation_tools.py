@@ -6541,9 +6541,9 @@ def register_foundation_tools(
     async def package_access_offer(package: str = "", tables: str = "") -> dict:
         """Show the person a card in this chat for tables of a data package that are restricted for them.
 
-        In a web chat, a result of the `query` tool that carries `row_scope.restricted_tables` already shows this
-        card, so do not call it for those. Call it for a 403 with `restricted_by="source"`, for restricted tables
-        met through `agnes query` in Bash, or when asked about a package. Pass the package `slug` from
+        In a web chat, a result of the `query` tool or of `agnes query` in Bash that carries
+        `row_scope.restricted_tables` already shows this card, so do not call it for those. Call it for a 403 with
+        `restricted_by="source"` or when asked about a package. Pass the package `slug` from
         `request_access_packages`, the restricted table ids
         as comma-separated `tables`, or both. The card lists the restricted tables and, when the operator set up
         a destination, has a Request access button that sends the request to the operator's own approval process;
@@ -8607,7 +8607,8 @@ def register_foundation_tools(
 
         ``schema.quality`` is present when a data package you can see carries
         this table and has a stored quality report: the table's mark, the
-        package score, grade, summary and ``measured_at``. For a question about
+        package score, grade, summary, ``measured_at``, the first 3 ``recommendations`` and the counts
+        ``recommendation_count`` and ``finding_count``. For a question about
         the data quality of a package or table, answer from that stored report
         first (``full_report`` links the package page with the whole report) and profile the data
         yourself only when there is no report. Never profile a table that is
@@ -8673,7 +8674,7 @@ def register_foundation_tools(
         refused this person's own permission: say so the same way, give the
         ``request_access_packages`` link, and in a web chat call
         ``package_access_offer`` for it, since no card is shown by itself for a
-        refusal. For ``restricted_tables`` in a web chat a card is shown by itself
+        refusal. For ``restricted_tables`` in a web chat, from this tool or from ``agnes query`` in Bash, a card is shown by itself
         only for a table whose ``request_access_packages`` is not empty (with
         Request access, or, when requests are not set up, stating the table is
         restricted with the package page link; the note says which): say in one

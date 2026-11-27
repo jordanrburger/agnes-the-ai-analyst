@@ -84,9 +84,9 @@ labels each member with its source:
   about every 15 minutes while the person is active, either per person or,
   when Okta only allows reading groups, per group whose name starts with a
   chosen prefix (new matching groups appear on their own); an admin connects
-  Okta on [Instance settings](/admin/server-config). With the
-  `okta_groups_upfront` setting on, those prefix groups appear before any of
-  their members signs in, so you can give them access ahead. Synced groups are
+  Okta on [Instance settings](/admin/server-config). Those prefix groups
+  appear before any of their members signs in, so you can give them access
+  ahead, unless an admin turns the `okta_groups_upfront` setting off. Synced groups are
   read-only in {{ brand }}. To remove someone from one, change the group in
   your directory; the change applies at their next sign-in or refresh. A
   group that comes from Okta is shown by its Okta name without the group

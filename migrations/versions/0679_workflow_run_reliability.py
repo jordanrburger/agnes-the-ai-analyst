@@ -1,7 +1,7 @@
 """Workflow runs remember how long they have been blocked and how many ticks were lost; an attempt can be not sent
 
-Revision ID: 0678_workflow_run_reliability
-Revises: 0677_brain_conflict_comments
+Revision ID: 0679_workflow_run_reliability
+Revises: 0678_search_index
 Create Date: 2026-11-24
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0678_workflow_run_reliability"
-down_revision: str | Sequence[str] | None = "0677_brain_conflict_comments"
+revision: str = "0679_workflow_run_reliability"
+down_revision: str | Sequence[str] | None = "0678_search_index"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -13810,6 +13810,21 @@ server do). CLI: `agnes query --dry-run [--scope auto|local|server] [--json]`;
 a statement that would run on the caller's machine is reported with
 `check_note` and not checked. MCP: the `query` tool's `dry_run` argument.
 
+A table an access policy hides from the caller is listed in
+`row_scope.restricted_tables` (`{table, restricted_by, state, request_access_packages,
+card}`), and `row_scope.note` then names it as restricted without describing it as a
+filtered slice. `agnes query` prints these tables on stderr as one machine-readable line,
+`[restricted] ` followed by a compact JSON array of `{table, state, card, packages:
+[{slug, name}]}` (no reason text), for every output format; `agnes describe` prints it too.
+The web chat reads every such line from a Bash `agnes query` or `agnes describe` result,
+and `row_scope` from an MCP `query` or `describe` result, to show its access card; a client
+that does not find them shows no card. With the access-request switch off, the entry of a
+`no_access` sample has no `card` and the note makes no statement about packages. `GET /api/v2/sample/{table_id}` (`agnes describe`, MCP `describe`)
+returns no rows for such a table with `state: no_access` and answers with the same
+`row_scope`. The `quality` list of `GET /api/v2/schema/{table_id}` carries per entry
+`report.recommendations` (the first 3 of the report), `report.recommendation_count` and
+`report.finding_count`.
+
 - /api/query
 - /api/query/hybrid
 

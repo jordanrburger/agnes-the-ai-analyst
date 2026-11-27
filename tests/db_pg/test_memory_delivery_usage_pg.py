@@ -222,7 +222,7 @@ def test_a_cited_item_or_decision_the_reader_cannot_see_is_dropped_without_its_t
     assert _rows("chat-8") == [("delivered", crm, 1)]
     owner = world.add_user("both1")
     earlier = verdict(_answer(f"memory: {crm}"), []).to_dict()
-    assert attach_record_sources(earlier, owner, "chat-8", as_of=datetime(2000, 1, 1)) == []
+    assert attach_record_sources(earlier, owner, "chat-8", as_of=datetime(2000, 1, 1)) == []  # noqa: DTZ001
     assert earlier["claims"] == []
     assert "resolution failed" not in caplog.text
 
