@@ -253,7 +253,7 @@ def _connection_card_scenario(message: str) -> list[dict] | None:
         return None
     kind = _remember_token(message, "kind", "request_access")
     source_id = _remember_token(message, "source", "stub-source")
-    card = {
+    card: dict[str, Any] = {
         "kind": kind,
         "name": _remember_token(message, "name", "CRM"),
         "source_id": source_id,
