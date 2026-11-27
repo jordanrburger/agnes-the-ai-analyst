@@ -169,10 +169,11 @@ function isShort(value: string): boolean {
   return !value.includes('\n') && value.length <= SHORT_VALUE_CHARS
 }
 
-function PartValue({ value }: { value: string }) {
+function PartValue({ value, crowded }: { value: string; crowded: boolean }) {
   const body = <ProseInline source={withLineBreaks(value)} />
   if (isShort(value)) return body
-  return <ReadMore lines={value.includes('\n') ? 5 : 3}>{body}</ReadMore>
+  const lines = value.includes('\n') ? 5 : crowded ? 2 : 3
+  return <ReadMore lines={lines}>{body}</ReadMore>
 }
 
 function TaskText({ source }: { source: string }) {
@@ -216,7 +217,7 @@ function TaskQuestion({ task }: { task: WorkflowTask }) {
             facts={group.parts.map((part): Fact => ({
               key: part.key,
               label: part.label,
-              value: <PartValue value={part.value} />,
+              value: <PartValue value={part.value} crowded={group.parts.length > 2} />,
             }))}
             layout={group.parts.every((part) => isShort(part.value)) ? 'properties' : 'stacked'}
             label="What this question is about"
