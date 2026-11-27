@@ -65,8 +65,8 @@ export const useStickToBottom = (contentKey: unknown, followKey: number) => {
       touchedAt = performance.now()
     }
     const resize = new ResizeObserver(() => {
-      if (!following.current || held.current) return
-      if (performance.now() - touchedAt < USER_GROWTH_MS) {
+      if (held.current) return
+      if (!following.current || performance.now() - touchedAt < USER_GROWTH_MS) {
         setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX)
         return
       }
