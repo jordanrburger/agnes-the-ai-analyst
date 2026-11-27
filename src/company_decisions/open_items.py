@@ -275,6 +275,12 @@ def _proposal_authors(proposal: Mapping[str, Any]) -> frozenset[str]:
     return frozenset(people)
 
 
+def _revisions(current: Sequence[Mapping[str, Any]]) -> str:
+    if not autopilot():
+        return ""
+    return ":" + ".".join(f"{i['id']}r{i.get('revision') or 1}" for i in current)
+
+
 def _conflicts(
     proposals: Sequence[Mapping[str, Any]],
     items_by_id: Mapping[str, Mapping[str, Any]],
@@ -299,7 +305,7 @@ def _conflicts(
         current_people = frozenset().union(*(teachers.get(str(i["id"]), frozenset()) for i in current))
         out.append(
             OpenItem(
-                key=f"conflict:{proposal['id']}:{_digest(newer)}",
+                key=f"conflict:{proposal['id']}:{_digest(newer)}{_revisions(current)}",
                 kind=TWO_ANSWERS,
                 subject=subject,
                 question=f"Agnes has two answers about {subject}. Which is right?",
@@ -504,6 +510,14 @@ def _found(
     return found
 
 
+def _readable_proposals(audience: Any, proposals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from src.corporate_memory.proposal_dependencies import readable_candidates
+
+    rows = [{"proposal_id": str(p["id"])} for p in proposals]
+    readable = {str(r["proposal_id"]) for r in readable_candidates(audience.scope, rows)}
+    return [p for p in proposals if str(p["id"]) in readable]
+
+
 def collect(user: Mapping[str, Any], *, settled_keys: Iterable[str] = (), parties_only: bool = True) -> list[OpenItem]:
     from src.corporate_memory.delivery import audience_for, select_items
     from src.corporate_memory.question_screen import load_people
@@ -515,7 +529,7 @@ def collect(user: Mapping[str, Any], *, settled_keys: Iterable[str] = (), partie
     done = set(settled_keys)
     people = load_people()
     if autopilot():
-        proposals = [p for p in _open_memory_proposals() if _company_proposal(p)]
+        proposals = _readable_proposals(audience, [p for p in _open_memory_proposals() if _company_proposal(p)])
         found = _with_owners(_found(visible, proposals, definitions, unconfirmed=False), definitions)
         return [
             item

@@ -81,6 +81,7 @@ class Bucket:
         extractor: Any,
         requested_by: str | None = None,
         fold: bool = True,
+        regroup: bool = False,
     ) -> None:
         self.repo = repo
         self.audience = audience
@@ -91,6 +92,7 @@ class Bucket:
         self.requests = requests
         self.requested_by = requested_by
         self.fold = fold
+        self.regroup = regroup
         self.extractor = extractor
         self.titles: dict[Ref, str] = {}
         self.area_titles: dict[str, str] = {GENERAL_AREA: GENERAL_TITLE}
@@ -110,6 +112,7 @@ class Bucket:
             structure_requests=self.requests,
             extractor=self.extractor,
             one_subject=one_subject,
+            regroup=self.regroup and one_subject,
         )
         self.asked = result.asked
         for new in result.new_topics:

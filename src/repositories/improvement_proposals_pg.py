@@ -1507,7 +1507,7 @@ class ImprovementProposalsPgRepository:
                 proposals.c.target_kind == target_kind,
                 reader.proposal_clause(proposals),
             )
-            .order_by(proposals.c.created_at, proposals.c.id)
+            .order_by(proposals.c.decided_at, proposals.c.id)
         )
         with self._engine.connect() as conn:
             return [str(row.id) for row in conn.execute(stmt)]

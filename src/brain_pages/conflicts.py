@@ -152,12 +152,18 @@ def _open_conflicts() -> list[tuple[str, str]]:
 
 
 def post_new(actor: dict, counts: Counter[str]) -> None:
+    from src.brain_pages.audience import COMPANY, proposal_in_brain
     from src.company_decisions.open_items import conflict_for_proposal
-    from src.repositories import brain_pages_repo
+    from src.corporate_memory.sharing import DomainSharing
+    from src.repositories import brain_pages_repo, improvement_proposals_repo
 
     repo = brain_pages_repo()
+    sharing = DomainSharing.load()
     for proposal_id, item_id in _open_conflicts():
         if repo.conflict_comment(proposal_id) is not None:
+            continue
+        proposal = improvement_proposals_repo().get(proposal_id, reader=org_reader())
+        if proposal is None or not proposal_in_brain(proposal, COMPANY, sharing):
             continue
         spot = _spot(repo, item_id)
         if spot is None:

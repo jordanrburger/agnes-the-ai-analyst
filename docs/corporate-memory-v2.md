@@ -2141,9 +2141,10 @@ storing. Off, every step below behaves as described in the rest of this document
    are not read, so no `scope_held`, no team choices and no team pick: the scope is `all`, or the target item's
    scope for an update or a conflict. A Kai note keeps its connection's domains, and an update keeps its
    target item's domains. Domains already stored on items are kept, so turning the switch off restores them.
-3. **No checks.** `checks_disabled_reason()` answers `brain_autopilot on`, so `request_memory_checks` queues
-   nothing and re-check requests are skipped; the `corporate-memory-check` and `corporate-memory-recheck` jobs
-   skip; the auto-apply sweep of verified proposals does not run.
+3. **No checks.** `checked_target_kinds()` leaves out memory proposals, so `request_memory_checks` queues
+   none and the `corporate-memory-check` job checks only skill proposals (skipping when there is nothing else to
+   check); re-check requests and the `corporate-memory-recheck` job are skipped; the auto-apply sweep of verified
+   proposals does not run.
 4. **The judge.** Right after a proposal is written or gains evidence, `settle()` calls
    `src/corporate_memory/ai_judge.py`: one structured-output call (`memory_autopilot_judge`, workload
    `corporate_memory`, model `corporate_memory_v2.model` through `build_memory_extractor`) with the proposal,
@@ -2448,7 +2449,9 @@ With `brain_autopilot` on, read on every call:
   builds a catch-all ("Other", "General guidelines"), and starts a new topic for
   a fact no listed topic covers. It sees each listed topic's item titles and
   splits a topic whose items cover unrelated subjects into one topic per
-  subject. Small topics are not folded into others (`fold_small` is skipped): a
+  subject; a full sync (`agnes admin jobs enqueue brain-pages-sync` with
+  `{"full": true}`) asks it even when no fact is new, so existing mixed pages
+  are regrouped. Small topics are not folded into others (`fold_small` is skipped): a
   topic with fewer than 3 facts waits off the pages, and its facts are pushed on
   their own (see *Delivery from Brain pages*).
 - **A conflict on a page.** A disputed item's own view is attributed to the

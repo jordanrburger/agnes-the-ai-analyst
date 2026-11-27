@@ -165,6 +165,7 @@ class Run:
                 extractor=self.extractor,
                 requested_by=threads[0] if len(threads) == 1 else None,
                 fold=not self.unchecked,
+                regroup=self.full,
             )
             self.counts["restructures"] += bucket.place()
             if bucket.asked:

@@ -44,3 +44,16 @@ def test_comment_goes_on_the_body_sentence_of_the_disputed_item():
     }
     assert disputed_sentence(record, "m1") == "Petr says ARR excludes fees; Jana says it includes them."
     assert disputed_sentence(record, "m9") is None
+
+
+def test_conflict_key_changes_when_the_stored_fact_is_revised(monkeypatch):
+    from src.company_decisions import open_items
+
+    monkeypatch.setattr(open_items, "autopilot", lambda: True)
+    proposal = {"id": "p1", "payload": {"statement": "New wording", "conflict_item_ids": ["i1"]}}
+
+    def key(revision: int) -> str:
+        item = {"id": "i1", "statement": "Old wording", "revision": revision}
+        return open_items._conflicts([proposal], {"i1": item}, [], {})[0].key
+
+    assert key(1) != key(2)

@@ -62,14 +62,25 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-def _page_from(artifact: dict, topic: dict, record: dict | None, url: str | None) -> Page:
+def _dismissed_away(sentence: dict, dismissed: frozenset[str]) -> bool:
+    ids = [str(i) for i in sentence.get("item_ids") or []]
+    return bool(ids) and all(i in dismissed for i in ids)
+
+
+def _page_from(
+    artifact: dict, topic: dict, record: dict | None, url: str | None, dismissed: frozenset[str] = frozenset()
+) -> Page:
     record = record or {}
     sentences = record.get("sentences") or {}
-    ordered = [sentences[sid] for sid in record.get("order") or [] if isinstance(sentences.get(sid), dict)]
+    ordered = [
+        sentences[sid]
+        for sid in record.get("order") or []
+        if isinstance(sentences.get(sid), dict) and not _dismissed_away(sentences[sid], dismissed)
+    ]
     in_short = [s for s in ordered if s.get("section") == IN_SHORT_SECTION]
     body = tuple((int(s.get("section") or 0), _plain(s.get("text"))) for s in ordered if s not in in_short)
     short_items = tuple(dict.fromkeys(str(i) for s in in_short for i in s.get("item_ids") or []))
-    items = {str(k): int(v or 0) for k, v in (record.get("items") or {}).items()}
+    items = {str(k): int(v or 0) for k, v in (record.get("items") or {}).items() if str(k) not in dismissed}
     return Page(
         artifact_id=str(artifact["id"]),
         title=_plain(artifact.get("title")) or _plain(topic.get("title")) or "Untitled page",
@@ -82,6 +93,14 @@ def _page_from(artifact: dict, topic: dict, record: dict | None, url: str | None
     )
 
 
+def _dismissed_for(subject: Any) -> frozenset[str]:
+    from src.corporate_memory.delivery import audience_for, autopilot_on
+
+    if not autopilot_on():
+        return frozenset()
+    return audience_for(subject).dismissed
+
+
 def readable_pages(subject: Any) -> list[Page]:
     from app.instance_config import artifacts_config
     from src.artifacts.service import reader_urls_for
@@ -91,6 +110,7 @@ def readable_pages(subject: Any) -> list[Page]:
     readable = readable_brain_ids(subject)
     if not readable:
         return []
+    dismissed = _dismissed_for(subject)
     repo = brain_pages_repo()
     config = artifacts_config()
     pages: list[Page] = []
@@ -102,7 +122,9 @@ def readable_pages(subject: Any) -> list[Page]:
         if artifact is None or artifact.get("status") == "trashed":
             continue
         record = repo.page_record(artifact_id, int(artifact.get("head_version") or 0))
-        page = _page_from(artifact, topic, record, reader_urls_for(artifact, config).get("url"))
+        page = _page_from(artifact, topic, record, reader_urls_for(artifact, config).get("url"), dismissed)
+        if dismissed and (record or {}).get("items") and not page.items:
+            continue
         if page.in_short or page.sentences:
             pages.append(page)
     return sorted(pages, key=lambda p: (p.title.lower(), p.artifact_id))

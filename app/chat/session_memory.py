@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import shutil
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -277,6 +277,13 @@ def select_session_memory(session: Any, owner: dict | None = None) -> SessionMem
     bundle = _organisation_bundle(subject, as_of)
     organisation = None if bundle is None else list(bundle.get("approved") or [])
     pages = bundle.get("pages") if bundle is not None and isinstance(bundle.get("pages"), dict) else None
+    allocation_budget = budget
+    if pages is not None:
+        index_tokens = int(pages.get("token_estimate") or 0)
+        if index_tokens > budget.total:
+            pages = None
+        else:
+            allocation_budget = replace(budget, total=budget.total - index_tokens)
     notes_agent = personal_notes_agent(session, owner) if budget.total > 0 else None
     personal: list[dict] | None = None
     recipe = ""
@@ -310,10 +317,10 @@ def select_session_memory(session: Any, owner: dict | None = None) -> SessionMem
     typed = _without_repository_notes(personal or [])
     derived = [note for note in personal or [] if repository_derived(note)] if repository_capture_on() else []
     ranked = {ORGANISATION: organisation or [], PERSONAL: typed, AGENT: agent_notes, REPOSITORY: derived}
-    picks = allocate(budget, ranked, lambda entry: costs[id(entry)])
+    picks = allocate(allocation_budget, ranked, lambda entry: costs[id(entry)])
     owner_id = str(notes_agent["owner_user_id"]) if notes_agent is not None else ""
     if picks.get(REPOSITORY) and not claim_for_repository_notes(session, owner_id):
-        picks = allocate(budget, {**ranked, REPOSITORY: []}, lambda entry: costs[id(entry)])
+        picks = allocate(allocation_budget, {**ranked, REPOSITORY: []}, lambda entry: costs[id(entry)])
     chosen = {id(note) for note in [*picks[PERSONAL], *picks.get(REPOSITORY, [])]}
     return SessionMemory(
         budget=budget,

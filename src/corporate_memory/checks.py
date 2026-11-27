@@ -173,8 +173,6 @@ def checks_disabled_reason() -> str | None:
     config = get_memory_config()
     if config is None:
         return "corporate_memory_v2 disabled"
-    if autopilot_on():
-        return "brain_autopilot on"
     try:
         _require_postgres()
     except RequiresPostgresBackend:

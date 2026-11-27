@@ -12198,10 +12198,14 @@ class ChatManager:
         if live.brain_page_told or getattr(live, "channel_seat", False) or not brain_page_note.first_turn(messages):
             return ""
         try:
-            return await asyncio.wait_for(
+            note = await asyncio.wait_for(
                 asyncio.to_thread(brain_page_note.page_note, live.chat_id, live.user_email, text),
                 brain_page_note.NOTE_TIMEOUT_S,
             )
+            if note is None:
+                return ""
+            await asyncio.to_thread(brain_page_note.record_page_note, live.chat_id, note)
+            return note.text
         except Exception:
             logger.warning("brain page note failed for session %s", live.chat_id, exc_info=True)
             return ""

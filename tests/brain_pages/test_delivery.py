@@ -80,3 +80,20 @@ def test_autopilot_bundle_also_pushes_facts_no_page_holds_yet(monkeypatch):
     bundle = delivery.autopilot_bundle(object(), [on_page, revised, new], budget_tokens=None)
     assert bundle is not None and bundle["pages"]["pages"]
     assert [item["id"] for item in bundle["approved"]] == ["mi_art_hr", "mi_new"]
+
+
+def test_a_reader_does_not_get_what_they_dismissed_through_a_page():
+    from src.brain_pages.delivery import _page_from
+
+    record = {
+        "order": ["s1", "s2"],
+        "sentences": {
+            "s1": {"section": -1, "text": "Kept line.", "item_ids": ["mi_a"]},
+            "s2": {"section": -1, "text": "Dismissed line.", "item_ids": ["mi_b"]},
+        },
+        "items": {"mi_a": 1, "mi_b": 2},
+    }
+    artifact = {"id": "art_x", "title": "X", "head_version": 1}
+    page = _page_from(artifact, {}, record, None, frozenset({"mi_b"}))
+    assert page.in_short == ("Kept line.",) and page.refs() == [("mi_a", 1)]
+    assert not _page_from(artifact, {}, record, None, frozenset({"mi_a", "mi_b"})).items

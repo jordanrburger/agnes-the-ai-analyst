@@ -1,5 +1,6 @@
 """Corporate memory endpoints — domain catalog, delivery bundle, detection-run ledger."""
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -164,7 +165,7 @@ async def get_bundle(
     if domain:
         return _build_per_domain_markdown(domain, user, conn)
 
-    bundle = build_agent_bundle(user, conn)
+    bundle = await asyncio.to_thread(build_agent_bundle, user, conn)
     turn_marks.note_memory_items([*bundle["mandatory"], *bundle["approved"]])
 
     params: dict = {"mandatory_count": len(bundle["mandatory"]), "approved_count": len(bundle["approved"])}

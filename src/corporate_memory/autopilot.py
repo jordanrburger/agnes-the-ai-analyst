@@ -107,11 +107,14 @@ class Judging:
             self.extractor = build_memory_extractor()
         return self.extractor
 
-    def terms(self) -> frozenset[str]:
+    def terms(self) -> frozenset[str] | None:
         if self.defined_terms is None:
             from src.corporate_memory.source_gaps import load_defined_terms
 
-            self.defined_terms = load_defined_terms() or frozenset()
+            loaded = load_defined_terms()
+            if loaded is None:
+                return None
+            self.defined_terms = loaded
         return self.defined_terms
 
     def nearest(self, query: str) -> list:
@@ -154,7 +157,8 @@ def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
     from src.company_decisions.memory_conflicts import file_for_proposal
     from src.corporate_memory.ai_judge import judge
     from src.corporate_memory.review import ReviewError, decide, evidence_withdrawn
-    from src.corporate_memory.source_gaps import defined_terms_named
+    from src.corporate_memory.policy import DEFINED_TERMS_KEY
+    from src.corporate_memory.source_gaps import DEFINITIONS_UNREADABLE, defined_terms_named
     from src.repositories import improvement_proposals_repo
     from src.repositories.improvement_proposals_pg import OPEN_STATUSES, TARGET_KIND_MEMORY
 
@@ -183,10 +187,14 @@ def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
     if not any(row.get("withdrawn_at") is None for row in proposal.get("evidence") or []):
         return done("skipped", "no visible evidence yet")
     payload = proposal.get("payload") or {}
+    known = judging.terms()
+    terms = [DEFINITIONS_UNREADABLE] if known is None else defined_terms_named(payload.get("entities") or [], known)
+    if terms and proposal.get("action") != "retire":
+        improvement_proposals_repo().set_payload_value(proposal_id, DEFINED_TERMS_KEY, terms)
+        return done("held", HELD_DEFINED_TERMS)
     query = f"{payload.get('title') or proposal.get('subject')}. {payload.get('statement') or ''}"
     neighbours = [c for c in judging.nearest(query) if c.id != proposal.get("target_id")]
     target = _target(proposal)
-    terms = defined_terms_named(payload.get("entities") or [], judging.terms())
     verdict = judge(
         judging.model(),
         proposal,
@@ -198,6 +206,8 @@ def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
     if verdict is None:
         return done("error", "the model gave no usable answer; the next sweep retries")
     statement = str(payload.get("statement") or "")
+    if _edited_meanwhile(proposal_id, statement):
+        return done("skipped", "edited while being judged")
     edits = None
     if verdict.beyond_words or verdict.drops_stored:
         retried = _judge_trimmed(judging, proposal, target, neighbours, terms, repair_update=verdict.drops_stored)
@@ -224,6 +234,15 @@ def settle(proposal_id: str, judging: Judging | None = None) -> Settled:
         "brain autopilot: proposal %s %s in %.1fs: %s", proposal_id, settled.outcome, settled.seconds, verdict.reason
     )
     return settled
+
+
+def _edited_meanwhile(proposal_id: str, statement: str) -> bool:
+    from src.repositories import improvement_proposals_repo
+    from src.repositories.improvement_proposals_pg import normalise_statement
+
+    current = improvement_proposals_repo().get(proposal_id, reader=MemoryReader.organisation()) or {}
+    now = str((current.get("payload") or {}).get("statement") or "")
+    return normalise_statement(now) != normalise_statement(statement)
 
 
 def _judge_trimmed(

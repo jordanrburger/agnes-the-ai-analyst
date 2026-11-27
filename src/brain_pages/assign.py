@@ -332,10 +332,11 @@ def assign_items(
     structure_requests: list[str],
     extractor: Any = None,
     one_subject: bool = False,
+    regroup: bool = False,
 ) -> AssignResult:
     fresh = [item for item in items if item["id"] not in existing]
     result = AssignResult()
-    if not fresh and not structure_requests:
+    if not fresh and not structure_requests and not regroup:
         _apply([], [dict(row) for row in structure], result)
         return result
     if extractor is None:
