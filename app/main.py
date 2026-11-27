@@ -1926,7 +1926,7 @@ async def lifespan(app):
 
     from app.process_restart_watch import capture_start_baseline
 
-    await capture_start_baseline()
+    _restart_start_baseline = await capture_start_baseline()
 
     from app.startup_guards import validate_artifacts
 
@@ -3155,7 +3155,9 @@ async def lifespan(app):
     # each one decides for itself. Returns at once on the DuckDB backend.
     from app.process_restart_watch import restart_watch_loop
 
-    _restart_watch_task = asyncio.create_task(restart_watch_loop(), name="process-restart-watch")
+    _restart_watch_task = asyncio.create_task(
+        restart_watch_loop(start_baseline=_restart_start_baseline), name="process-restart-watch"
+    )
 
     from src.session_telemetry.ledger import flush_loop as otlp_ledger_flush_loop
 

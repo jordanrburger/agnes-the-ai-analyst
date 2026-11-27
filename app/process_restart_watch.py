@@ -46,19 +46,21 @@ logger = logging.getLogger(__name__)
 _HARD_EXIT_MARGIN_S = 15.0
 
 _serving = threading.Event()
-_start_baseline: int | None = None
+_START_BASELINE_TIMEOUT_S = 5.0
 
 
-async def capture_start_baseline() -> None:
-    global _start_baseline
+def _read_start_baseline() -> int | None:
     from src.repositories import use_pg
 
-    if not use_pg():
-        return
+    return _repo().latest_id() if use_pg() else None
+
+
+async def capture_start_baseline() -> int | None:
     try:
-        _start_baseline = await asyncio.to_thread(lambda: _repo().latest_id())
+        return await asyncio.wait_for(asyncio.to_thread(_read_start_baseline), timeout=_START_BASELINE_TIMEOUT_S)
     except Exception:
         logger.warning("process restart: could not read the baseline at start; reading it later", exc_info=True)
+        return None
 
 
 def mark_serving() -> None:
@@ -116,6 +118,7 @@ async def restart_watch_loop(
     poll_interval_s: float = APP_POLL_INTERVAL_SECONDS,
     restart: Callable[[], None] | None = None,
     supervised: Callable[[], bool] = supervisor_detected,
+    start_baseline: int | None = None,
 ) -> None:
     """Poll for restart requests addressed to this process; see module
     docstring. Returns after triggering a restart."""
@@ -136,8 +139,8 @@ async def restart_watch_loop(
             process_id, roles, lanes = identity
             if baseline is None:
                 baseline = (
-                    _start_baseline
-                    if _start_baseline is not None
+                    start_baseline
+                    if start_baseline is not None
                     else await to_thread_drain_on_cancel(lambda: _repo().latest_id())
                 )
             if not returned_reported and _serving.is_set():
