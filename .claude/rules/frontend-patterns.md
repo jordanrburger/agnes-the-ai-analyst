@@ -201,6 +201,10 @@ The full reasoning is D30 and D31 in `frontend-decisions.md`; the short form:
 - **Query results** (sample rows, a preview of what someone sees) are `ResultTable`: arbitrary columns, cells a policy or edit changed marked with the primary dot and named for screen readers; never a hand-built table or a `<pre>` of rows.
 - **No machine values.** Cron, ids, slugs and ISO times go through a formatter and show raw only on hover; times are in the reader's clock.
 
+## Menus open on release
+
+A dropdown menu is `OverflowMenu`, or `DropdownMenu` from `web/src/patterns/DropdownMenu` when the menu is not a list of actions (a picker, a status switch). Never `DropdownMenu` from `@keboola/design`: its trigger opens on a touch press, which iPhone Safari closes again when the finger lifts, while the pattern's opens a tap on release and keeps the mouse press and the keyboard. `web/src/patterns/dropdown-imports-guard.test.ts` enforces it.
+
 ## Filters come from the patterns
 
 A list's filters go in `IndexPage`'s `filter` slot (or `IndexSection`'s
