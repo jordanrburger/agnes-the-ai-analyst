@@ -190,7 +190,7 @@ def _substitute_default(value: Any, default: Any, *, column_name: str = "") -> A
     """
     if value is not None:
         return value
-    from datetime import date, datetime, timezone
+    from datetime import datetime, timezone
 
     from sqlalchemy.schema import DefaultClause
 
@@ -199,7 +199,7 @@ def _substitute_default(value: Any, default: Any, *, column_name: str = "") -> A
     if "CURRENT_TIMESTAMP" in sql or "NOW()" in sql:
         return datetime.now(timezone.utc)
     if "CURRENT_DATE" in sql:
-        return date.today()
+        return datetime.now(timezone.utc).date()
     literal = _STRING_LITERAL_DEFAULT.fullmatch(raw.strip())
     if literal:
         return literal.group(1).replace("''", "'")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable
 from functools import partial
@@ -11,11 +12,18 @@ from src.ingest.embeddings import (
     embed_texts,
     embeds_on_cpu,
     embedding_source_available,
+    forget_retired,
     promote_if_complete,
+    retire_old_vectors,
+    serving_model_key,
+    SERVING_TTL_S,
     target_model_key,
     transition_enabled,
 )
 from src.repositories import corpus_chunks_repo, jobs_repo
+
+
+logger = logging.getLogger(__name__)
 
 
 class EmbeddingBackfillFailed(RuntimeError):
@@ -44,6 +52,8 @@ def backfill_missing_embeddings(
         }
     repo = corpus_chunks_repo()
     target = target_model_key() if transition_enabled() else None
+    if target is not None and serving_model_key() != target:
+        forget_retired()
     for_model = {} if target is None else {"model": target}
     embed = embed_texts if target is None else partial(embed_texts, model_key=target)
     on_cpu = embeds_on_cpu()
@@ -57,12 +67,14 @@ def backfill_missing_embeddings(
         rows = repo.list_missing_embeddings(after_id=after_id, limit=batch_size, **for_model)
         if not rows:
             promote_if_complete()
+            retiring = _retire_old_vectors()
             return {
                 "status": "ok",
                 "reason": None,
                 "embedded": embedded,
-                "remaining": started_mid_table,
+                "remaining": started_mid_table or retiring,
                 "after_id": None,
+                "rest_seconds": max(SERVING_TTL_S, background_rest_seconds(clock() - started)) if retiring else 0.0,
             }
         vectors = embed([row["text"] for row in rows])
         if vectors is None or len(vectors) != len(rows):
@@ -81,6 +93,14 @@ def backfill_missing_embeddings(
         "after_id": after_id,
         "rest_seconds": rest_seconds,
     }
+
+
+def _retire_old_vectors() -> bool:
+    try:
+        return retire_old_vectors()
+    except Exception:
+        logger.exception("embeddings: removing the vectors of the previous model failed")
+        return False
 
 
 def continue_backfill(result: dict[str, Any] | None) -> bool:

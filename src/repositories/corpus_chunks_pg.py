@@ -32,6 +32,7 @@ _SELECT_NO_EMBED = "id, corpus_id, file_id, ordinal, text, section_path, page, b
 _SELECT_CC_NO_EMBED = ", ".join(f"cc.{c}" for c in _SELECT_NO_EMBED.split(", "))
 
 _STATEMENT_TIMEOUT_MS = 5_000
+_RETIRE_TIMEOUT_MS = 30_000
 _ALL_TERMS_TIMEOUT_MS = 35_000
 _ANY_TERM_TIMEOUT_MS = 10_000
 
@@ -448,6 +449,31 @@ class CorpusChunksPgRepository:
                 ).scalar():
                     found.add(key)
         return found
+
+    def drop_retired_vectors(self, keep_model: str, limit: int) -> int:
+        dim = BUILTIN_MODELS[keep_model][1]
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_RETIRE_TIMEOUT_MS}"))
+            removed = conn.execute(
+                sa.text(
+                    "DELETE FROM corpus_chunk_vectors WHERE ctid IN (SELECT o.ctid FROM corpus_chunk_vectors o "
+                    "WHERE o.model <> :model AND (EXISTS (SELECT 1 FROM corpus_chunk_vectors k "
+                    "WHERE k.chunk_id = o.chunk_id AND k.model = :model) OR EXISTS (SELECT 1 FROM corpus_chunks c "
+                    "WHERE c.id = o.chunk_id AND cardinality(c.embedding) = :dim)) LIMIT :limit)"
+                ),
+                {"model": keep_model, "dim": dim, "limit": int(limit)},
+            ).rowcount
+            if removed < limit:
+                removed += conn.execute(
+                    sa.text(
+                        "UPDATE corpus_chunks SET embedding = NULL WHERE ctid IN (SELECT c.ctid FROM corpus_chunks c "
+                        "WHERE c.embedding IS NOT NULL AND cardinality(c.embedding) <> :dim "
+                        "AND EXISTS (SELECT 1 FROM corpus_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model) "
+                        "LIMIT :limit)"
+                    ),
+                    {"model": keep_model, "dim": dim, "limit": int(limit) - removed},
+                ).rowcount
+        return removed
 
     @staticmethod
     def _missing_clause(model: str | None) -> str:
