@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-import uuid
 
 import httpx
 import pytest
 
 pytest.importorskip("mcp", reason="mcp package not installed")
 
-from tests.test_mcp_skill_read import _marketplace, _set_switch, _skill_text
+from tests.test_mcp_skill_read import _grant, _marketplace, _set_switch, _skill_text
 
 PLUGINS = 30
 PER_PLUGIN = 10
@@ -34,17 +33,10 @@ def _three_hundred_skills(data_dir) -> None:
 
 
 def _grant_all(user_id: str) -> None:
-    from src.repositories import (
-        marketplace_plugins_repo,
-        resource_grants_repo,
-        user_group_members_repo,
-        user_groups_repo,
-    )
+    from src.repositories import marketplace_plugins_repo
 
-    group = user_groups_repo().create(name=f"skills-index-{uuid.uuid4().hex[:8]}", description=None)
-    user_group_members_repo().add_member(user_id, group["id"], source="admin")
     for row in marketplace_plugins_repo().list_all():
-        resource_grants_repo().create(group["id"], "marketplace_plugin", f"{row['marketplace_id']}/{row['name']}")
+        _grant(user_id, row["marketplace_id"], row["name"])
 
 
 @pytest.fixture
