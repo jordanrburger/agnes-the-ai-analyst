@@ -106,7 +106,7 @@ def _acked_at(entry: Mapping[str, object]) -> datetime | None:
 def turn_held_by_other(
     acks: Iterable[Mapping[str, object]], process_id: str, *, now: datetime, timeout_s: float
 ) -> bool:
-    """Whether another process still holds the restart turn in ``acks``.
+    """Whether a process still holds the restart turn in ``acks``.
 
     One process restarts at a time, so replicas behind a load balancer never
     all stop together: a process holds the turn from its ``restarting``
@@ -117,7 +117,7 @@ def turn_held_by_other(
     returned = {a.get("process_id") for a in acks if a.get("outcome") == OUTCOME_RETURNED}
     for entry in acks:
         holder = entry.get("process_id")
-        if entry.get("outcome") != OUTCOME_RESTARTING or holder == process_id or holder in returned:
+        if entry.get("outcome") != OUTCOME_RESTARTING or holder in returned:
             continue
         acked_at = _acked_at(entry)
         if acked_at is not None and (now - acked_at).total_seconds() < timeout_s:

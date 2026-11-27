@@ -257,9 +257,26 @@ def _acked_restart(section: str, saved_at: datetime) -> bool:
         requested_at = _aware(req.get("requested_at"))
         if requested_at is None or requested_at <= saved_at or req.get("lane"):
             continue
-        if any(isinstance(a, dict) and a.get("outcome") == "restarting" for a in req.get("acks") or []):
+        if _restart_settled(str(req.get("target")), [a for a in req.get("acks") or [] if isinstance(a, dict)]):
             covered.add(str(req.get("target")))
     return all(t in covered for t in targets)
+
+
+_ROLLING_QUIET = timedelta(seconds=60)
+
+
+def _restart_settled(target: str, acks: list[dict[str, Any]]) -> bool:
+    from src.process_restart import TARGET_SCHEDULER, TURN_TIMEOUT_SECONDS, turn_held_by_other
+
+    if not any(a.get("outcome") == "restarting" for a in acks):
+        return False
+    if target == TARGET_SCHEDULER:
+        return True
+    now = datetime.now(UTC)
+    if turn_held_by_other(acks, "", now=now, timeout_s=TURN_TIMEOUT_SECONDS):
+        return False
+    stamps = [t for t in (_aware(a.get("acknowledged_at")) for a in acks) if t is not None]
+    return not stamps or now - max(stamps) >= _ROLLING_QUIET
 
 
 def _same(a: Any, b: Any) -> bool:

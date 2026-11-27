@@ -72,10 +72,10 @@ const RESTART_TURN_MS = 5 * 60 * 1000
 const RESTART_WATCH_MS = 30 * 60 * 1000
 
 function recentRestart(request: RestartRequest | undefined): boolean {
-  return (
-    request?.requested_at != null &&
-    Date.now() - Date.parse(request.requested_at) < RESTART_WATCH_MS
-  )
+  if (!request) return false
+  const recent = (at: string | null | undefined) =>
+    at != null && Date.now() - Date.parse(at) < RESTART_WATCH_MS
+  return recent(request.requested_at) || request.acks.some((a) => recent(a.acknowledged_at))
 }
 
 function restartInProgress(request: RestartRequest | undefined): boolean {
@@ -96,7 +96,10 @@ function lastRestart(request: RestartRequest | undefined): string {
   if (!request) return 'No restart requested yet.'
   const when = request.requested_at ? formatTimestamp(request.requested_at) : 'earlier'
   const lane = request.lane ? ` (${LANE_NAMES[request.lane] ?? request.lane})` : ''
-  if (!request.acks.length) return `Restart requested ${when}${lane}. Waiting for it to answer.`
+  if (!request.acks.length)
+    return recentRestart(request)
+      ? `Restart requested ${when}${lane}. Waiting for it to answer.`
+      : `Restart requested ${when}${lane}. No process answered it.`
   const restarted = request.acks.filter((a) => a.outcome === 'restarting').length
   if (!restarted)
     return `Restart requested ${when}${lane}, but it could not restart itself because nothing is set up to start it again.`

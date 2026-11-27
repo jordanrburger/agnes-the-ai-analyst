@@ -57,7 +57,6 @@ _serving = threading.Event()
 
 
 def mark_serving() -> None:
-    """Called by the lifespan once startup is done and the process serves."""
     _serving.set()
 
 
