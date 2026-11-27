@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { ExternalLink, FilePen, Pause, Trash2, Upload } from 'lucide-react'
+import { ExternalLink, FilePen, Pause, Trash2, Upload, WifiOff } from 'lucide-react'
 import { AppLink } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import { externalHost, type UnavailableView } from './unavailable'
@@ -13,6 +13,8 @@ export interface UnavailableStateProps {
   settingsHref: string
   starting: boolean
   onStart: () => void
+  retrying?: boolean
+  onRetry?: () => void
 }
 
 export function UnavailableState({
@@ -24,10 +26,35 @@ export function UnavailableState({
   settingsHref,
   starting,
   onStart,
+  retrying = false,
+  onRetry,
 }: UnavailableStateProps) {
   const host = externalHost(url)
+  const askOwner = ownerEmail ? (
+    <Button asChild variant="secondary">
+      <AppLink
+        href={`mailto:${ownerEmail}?subject=${encodeURIComponent(appName)}`}
+        external
+        externalMark={false}
+      >
+        {`Email ${ownerName}`}
+      </AppLink>
+    </Button>
+  ) : null
+  const logs = (
+    <Button asChild variant="secondary">
+      <AppLink href={`${settingsHref}#logs`}>Open logs</AppLink>
+    </Button>
+  )
   const action =
-    view.action === 'start' ? (
+    view.action === 'retry' ? (
+      <div className="tw:flex tw:flex-wrap tw:justify-center tw:gap-2">
+        <Button disabled={retrying} onClick={onRetry}>
+          {retrying ? 'Checking…' : 'Try again'}
+        </Button>
+        {view.also === 'logs' ? logs : view.also === 'ask_owner' ? askOwner : null}
+      </div>
+    ) : view.action === 'start' ? (
       <Button disabled={starting} onClick={onStart}>
         {starting ? 'Starting…' : 'Start'}
       </Button>
@@ -64,6 +91,7 @@ export function UnavailableState({
     unpublished: <Upload aria-hidden />,
     trash: <Trash2 aria-hidden />,
     draft: <FilePen aria-hidden />,
+    silent: <WifiOff aria-hidden />,
   }
   return (
     <StateView

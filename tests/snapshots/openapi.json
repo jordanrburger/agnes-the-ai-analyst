@@ -264155,6 +264155,16 @@
               "title": "Slug",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "serving",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Serving",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {

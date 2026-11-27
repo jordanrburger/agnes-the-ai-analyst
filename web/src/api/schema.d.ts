@@ -103253,7 +103253,9 @@ export interface operations {
     };
     get_data_app_readiness_api_data_apps__slug__readiness_get: {
         parameters: {
-            query?: never;
+            query?: {
+                serving?: boolean;
+            };
             header?: never;
             path: {
                 slug: string;
