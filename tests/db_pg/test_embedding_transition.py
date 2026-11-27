@@ -398,6 +398,7 @@ def _count(engine, sql):
 
 def test_the_old_vectors_go_only_after_the_flip_and_only_where_the_new_one_exists(memory, world, monkeypatch):
     from src.ingest import embedding_backfill
+    from src.knowledge_repository.reader import RepositoryReader
 
     index, indexer, _ = memory
     chunks, state = _repos()
@@ -414,19 +415,24 @@ def test_the_old_vectors_go_only_after_the_flip_and_only_where_the_new_one_exist
     chunks.set_missing_embeddings({"ck1": LARGE}, model="bge-m3")
     note_ids = [row["id"] for row in index.list_missing_embeddings(reader=indexer, model="bge-m3", limit=10)]
     index.set_missing_embeddings({note_ids[0]: LARGE}, reader=indexer, model="bge-m3")
+    index.set_missing_embeddings({note_ids[1]: SMALL}, reader=indexer, model="bge-small")
     state.set("bge-m3")
     emb.reset_serving_cache()
     ticks = iter(range(100))
     assert emb.retire_old_vectors(seconds=3, clock=lambda: next(ticks)) is True
     assert state.retired() is None
 
-    while emb.retire_old_vectors():
-        pass
+    for _ in range(10):
+        if not emb.retire_old_vectors():
+            break
 
     assert state.retired() == "bge-m3"
     assert _count(world, "SELECT count(*) FROM corpus_chunks WHERE embedding IS NOT NULL") == 1
     assert _count(world, "SELECT count(*) FROM corpus_chunks WHERE id = 'ck2' AND embedding IS NOT NULL") == 1
     assert _count(world, "SELECT count(*) FROM knowledge_repository_chunks WHERE embedding IS NOT NULL") == 1
+    assert _count(world, "SELECT count(*) FROM knowledge_repository_chunk_vectors WHERE model = 'bge-small'") == 0
+    with pytest.raises(ValueError):
+        index.drop_retired_vectors(reader=RepositoryReader.owner("u1"), keep_model="bge-m3", limit=1)
     assert _count(world, "SELECT count(*) FROM corpus_chunk_vectors WHERE model = 'bge-m3'") == 1
 
     result = embedding_backfill.backfill_missing_embeddings()
