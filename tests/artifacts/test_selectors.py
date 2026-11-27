@@ -415,6 +415,7 @@ class TestAnchorableText:
             "headings_in_different_positions": "EastUp.WestDown.",
             "heading_after_three_values": "NorthFlat.",
             "part_of_a_heading": "Wes",
+            "starts_inside_a_heading": "evenueMargins rose.",
             "plain_across_abbr": "ARR grows",
             "script": "Script note",
             "plain_then_script": "Sales grew. Script note",
@@ -429,6 +430,22 @@ class TestAnchorableText:
         assert resolve_anchors({k: Selector(exact=q) for k, q in quotes.items()}, html) == {
             k: "missing" if k in refused else "found" for k in quotes
         }
+
+    def test_attribute_matching_stays_bounded_when_the_quote_runs_out(self):
+        from src.artifacts.selectors import quote_anchorable, resolve_anchors
+
+        shortened = '<div data-t="Revenue"><p>grew</p></div>'
+        cells = "".join('<td data-value="N/A"></td>' for _ in range(10_000)) + '<td data-value="Cleared"></td>'
+        quotes = {
+            "past_the_end": (shortened, "Revenuegrew 12%."),
+            "repeated_cells": (f"<table><tr>{cells}</tr></table>", "N/A" * 99 + "Pending review"),
+        }
+        start = time.perf_counter()
+        assert not any(quote_anchorable(Selector(exact=q), html) for html, q in quotes.values())
+        assert {k: resolve_anchors({k: Selector(exact=q)}, html)[k] for k, (html, q) in quotes.items()} == {
+            k: "missing" for k in quotes
+        }
+        assert time.perf_counter() - start < 2
 
     def test_unterminated_script_and_quotes_are_linear(self):
         html = "<script>" + '"a\\' * 20000 + "'" * 20000

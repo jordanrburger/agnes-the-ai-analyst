@@ -587,53 +587,134 @@ def _anchor_index(html: str) -> _AnchorIndex:
     return _cached_anchor_index(html)
 
 
-def _continues_through_slots(index: _AnchorIndex, needle: str, start: tuple[int, int, int], seen: set) -> bool:
-    base, slots = index.base, index.slots
-    stack = [start]
-    while stack:
-        at, cursor, slot = stack.pop()
-        while (at, slot) not in seen:
-            seen.add((at, slot))
-            if at == len(needle):
-                return True
-            stop = slots[slot][0] if slot < len(slots) else len(base)
-            if len(needle) - at <= stop - cursor:
+def _occurrence_mask(needle: str, value: str) -> int:
+    mask = 0
+    at = needle.find(value)
+    while at != -1:
+        mask |= 1 << at
+        at = needle.find(value, at + 1)
+    return mask
+
+
+def _bits(mask: int):
+    while mask:
+        low = mask & -mask
+        yield low.bit_length() - 1
+        mask ^= low
+
+
+class _QuoteMatcher:
+    def __init__(self, index: _AnchorIndex, needle: str) -> None:
+        self.index = index
+        self.needle = needle
+        self.starts: dict[str, int] = {}
+        self.ends: dict[str, int] = {}
+        self.after_char: dict[str, int] = {}
+
+    def occurrences(self, value: str) -> int:
+        mask = self.starts.get(value)
+        if mask is None:
+            mask = self.starts[value] = _occurrence_mask(self.needle, value)
+        return mask
+
+    def ending_in(self, value: str) -> int:
+        mask = self.ends.get(value)
+        if mask is None:
+            needle, mask = self.needle, 0
+            at = needle.find(value[0], max(1, len(needle) - len(value) + 1))
+            while at != -1:
+                if value.startswith(needle[at:]):
+                    mask |= 1 << at
+                at = needle.find(value[0], at + 1)
+            self.ends[value] = mask
+        return mask
+
+    def preceded_by(self, char: str) -> int:
+        mask = self.after_char.get(char)
+        if mask is None:
+            mask = 0
+            for at, current in enumerate(self.needle[:-1]):
+                if current == char:
+                    mask |= 1 << (at + 1)
+            self.after_char[char] = mask
+        return mask
+
+    def through_text(self, frontier: int, cursor: int, length: int) -> tuple[int, bool]:
+        if not length:
+            return frontier, False
+        needle, base = self.needle, self.index.base
+        reached = 0
+        for at in _bits(frontier):
+            if len(needle) - at <= length:
                 if base.startswith(needle[at:], cursor):
+                    return 0, True
+            elif base.startswith(needle[at : at + length], cursor):
+                reached |= 1 << (at + length)
+        return reached, False
+
+    def entering(self, offset: int, values: tuple[str, ...]) -> int:
+        needle, base = self.needle, self.index.base
+        seeds = 0
+        for value in values:
+            mask = self.occurrences(value)
+            seeds |= mask & 1
+            if offset and mask:
+                for at in _bits(mask & self.preceded_by(base[offset - 1])):
+                    if at <= offset and base.startswith(needle[:at], offset - at):
+                        seeds |= 1 << at
+        return seeds
+
+    def matches(self, suffix_starts: dict[str, int], candidates: list[int]) -> bool:
+        slots, base, done = self.index.slots, self.index.base, 1 << len(self.needle)
+        frontier, cursor, position = 0, 0, 0
+        slot = candidates[0]
+        while True:
+            if slot == len(slots):
+                return self.through_text(frontier, cursor, len(base) - cursor)[1]
+            offset, values = slots[slot]
+            frontier, matched = self.through_text(frontier, cursor, offset - cursor)
+            if matched:
+                return True
+            cursor = offset
+            frontier |= self.entering(offset, values)
+            consumed = 0
+            for value in values:
+                if frontier & self.ending_in(value):
                     return True
-                break
-            if not base.startswith(needle[at : at + stop - cursor], cursor):
-                break
-            at += stop - cursor
-            cursor = stop
-            for value in slots[slot][1]:
-                if needle.startswith(value, at):
-                    stack.append((at + len(value), cursor, slot + 1))
-                elif value.startswith(needle[at:]):
-                    return True
-            slot += 1
-    return False
+                consumed |= (frontier & self.occurrences(value)) << len(value)
+                consumed |= suffix_starts.get(value, 0)
+            frontier |= consumed
+            if frontier & done:
+                return True
+            if frontier:
+                slot += 1
+                continue
+            while position < len(candidates) and candidates[position] <= slot:
+                position += 1
+            if position == len(candidates):
+                return False
+            slot = candidates[position]
 
 
 def _matches_with_attributes(index: _AnchorIndex, needle: str) -> bool:
-    seen: set = set()
+    suffix_starts: dict[str, int] = {}
+    candidates: set[int] = set()
     for value, slot_indexes in index.slots_by_value.items():
-        if value not in needle:
-            if needle in value:
-                return True
-            continue
-        at = needle.find(value)
+        if needle in value:
+            return True
+        starts = 0
+        at = value.find(needle[0], 1)
         while at != -1:
-            head = needle[:at]
-            for slot in slot_indexes:
-                offset = index.slots[slot][0]
-                if (
-                    offset >= at
-                    and index.base.startswith(head, offset - at)
-                    and _continues_through_slots(index, needle, (at + len(value), offset, slot + 1), seen)
-                ):
-                    return True
-            at = needle.find(value, at + 1)
-    return False
+            if needle.startswith(value[at:]):
+                starts |= 1 << (len(value) - at)
+            at = value.find(needle[0], at + 1)
+        if starts:
+            suffix_starts[value] = starts
+        if starts or value in needle:
+            candidates.update(slot_indexes)
+    if not candidates:
+        return False
+    return _QuoteMatcher(index, needle).matches(suffix_starts, sorted(candidates))
 
 
 def quote_anchorable(selector: Selector, html: str) -> bool:
