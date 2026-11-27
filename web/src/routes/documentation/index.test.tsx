@@ -219,6 +219,19 @@ describe('DocumentationRoute', () => {
       `${PILOT}?q=${encodeURIComponent(long)}`,
     )
     expect(await screen.findByText(/1 result for/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Search the documentation')).toHaveValue(long.slice(0, 200))
+  })
+
+  it('writes at most 200 characters into ?q=', async () => {
+    const long = 'x'.repeat(230)
+    const { router } = mount({
+      [`GET /api/documentation?q=${long.slice(0, 200)}&limit=50`]: () =>
+        json({ query: long.slice(0, 200), count: 0, pages: [] }),
+    })
+    await screen.findByText('Quickstart')
+    await userEvent.click(screen.getByLabelText('Search the documentation'))
+    await userEvent.paste(long)
+    await waitFor(() => expect(router.state.location.search).toEqual({ q: long.slice(0, 200) }))
   })
 })
 

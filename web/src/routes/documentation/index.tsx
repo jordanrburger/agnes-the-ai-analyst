@@ -87,8 +87,8 @@ function DocumentationRoute() {
           search={{
             label: 'Search the documentation',
             placeholder: 'Search the documentation',
-            value: term,
-            onChange: setTerm,
+            value: normalizeQuery(term),
+            onChange: (next) => setTerm(normalizeQuery(next)),
             server: true,
             debounce: { maxLength: MAX_QUERY_LENGTH },
           }}
