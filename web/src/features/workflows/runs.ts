@@ -61,7 +61,10 @@ export function runMark(run: Pick<WorkflowRun, 'state' | 'cancel_requested_at'>)
   }
 }
 
-type StepLike = Pick<RunStep, 'state'> & { decision?: RunStep['decision'] }
+type StepLike = Pick<RunStep, 'state'> & {
+  decision?: RunStep['decision']
+  waits_for?: RunStep['waits_for']
+}
 
 export function stepState(step: StepLike): string {
   return step.state === 'failed' && step.decision?.cancelled === true ? 'cancelled' : step.state
@@ -162,6 +165,9 @@ export function endedBadly(state: string | undefined): boolean {
 }
 
 export function stepMark(step: StepLike): Mark {
+  if (step.waits_for && stepState(step) === 'running') {
+    return { tone: 'needs-you', label: STATUS_WORDS['needs-you'] }
+  }
   switch (stepState(step)) {
     case 'pending':
     case 'skipped':
