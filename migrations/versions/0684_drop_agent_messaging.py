@@ -39,8 +39,11 @@ WHERE state IN {_OPEN_TASK_STATES} AND (
         SELECT answer_task_id FROM agent_exchanges
         WHERE answer_task_id IS NOT NULL AND state IN ('asked', 'proposed', 'sent')
     )
-    OR id IN (
-        SELECT task_id FROM agent_thread_watches WHERE task_id IS NOT NULL AND fired_at IS NULL
+    OR (
+        state = 'queued' AND next_attempt_at > now() AND id IN (
+            SELECT task_id FROM agent_thread_watches
+            WHERE task_id IS NOT NULL AND fired_at IS NULL AND expires_at > now()
+        )
     )
 )
 """
