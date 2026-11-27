@@ -532,7 +532,9 @@ class WorkdirManager:
                 session.user_email, server_url=self._server_url, access_reader=reader
             )
             override = (
-                with_workspace_rails(rendered, user_email=session.user_email) if rendered and rendered.strip() else None
+                with_workspace_rails(rendered, user_email=session.user_email, session=session)
+                if rendered and rendered.strip()
+                else None
             )
         elif resolved:
             override = workspace_prompt_override(
@@ -545,12 +547,14 @@ class WorkdirManager:
                 ),
                 narrowed=reader is not None,
                 user_email=session.user_email,
+                session=session,
             )
         if override is None and (not resolved or reader is not None):
             return with_workspace_rails(
                 (self._bundled_template_dir / "CLAUDE.md").read_text(encoding="utf-8"),
                 user_email=session.user_email,
                 agent_id=(agent_row or {}).get("id"),
+                session=session,
             )
         return override
 
@@ -577,7 +581,22 @@ class WorkdirManager:
         # a malformed env var should not cost a full template copy per session.
         if read_sentinel_server_url(self.user_workspace(user_email)) != self._server_url.strip():
             return True
-        return False
+        return self._read_roster_stamp(user_email) != self._roster_fingerprint(user_email)
+
+    @staticmethod
+    def _roster_fingerprint(user_email: str) -> str:
+        from app.chat.agent_profile import agent_roster_fingerprint
+
+        return agent_roster_fingerprint(user_email)
+
+    def _roster_stamp_path(self, user_email: str) -> Path:
+        return self.user_workspace(user_email) / ".claude" / "agent-roster"
+
+    def _read_roster_stamp(self, user_email: str) -> str | None:
+        try:
+            return self._roster_stamp_path(user_email).read_text(encoding="utf-8").strip()
+        except OSError:
+            return None
 
     def ensure_user_workdir(self, user_email: str, *, reconcile_marketplace: bool = True) -> Path:
         from app.chat import early_admission
@@ -732,6 +751,9 @@ class WorkdirManager:
                         user_email,
                     )
 
+        stamp = self._roster_stamp_path(user_email)
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.write_text(self._roster_fingerprint(user_email), encoding="utf-8")
         self._repo.upsert_workdir(
             user_email=user_email,
             marketplace_sha=self._current_marketplace_sha(),

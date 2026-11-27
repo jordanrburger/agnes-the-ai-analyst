@@ -5381,7 +5381,7 @@ class ChatManager:
         toolset = snapshot_for_session(session, agent_row)
         try:
             return agent_profile.build_profile(
-                agent_row, surface=session.surface, user_email=session.user_email, toolset=toolset
+                agent_row, surface=session.surface, user_email=session.user_email, toolset=toolset, session=session
             )
         except Exception:
             logger.exception(
@@ -6843,6 +6843,7 @@ class ChatManager:
                 lambda: self._prepare_user_session_dir(
                     prepared_session, companion_prof, prepared_agent, ensure=True, check_previous_profile=True
                 ),
+                threaded=True,
             )
         try:
             handle = await self._runtime_for_session(session).provider.resume(

@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from src.agent_messages import limits
-from src.agent_runnable import agent_candidates, matching_agents, usable_agents
+from src.agent_runnable import agent_candidates, fold_agent_ref, matching_agents, usable_agents
 
 logger = logging.getLogger(__name__)
 
@@ -72,18 +72,48 @@ def user_by_email(email: str) -> dict[str, Any] | None:
     return dict(found) if found else None
 
 
-def _ref_names(agent: dict[str, Any], ref: str) -> bool:
-    return str(agent.get("id") or "") == ref or bool(matching_agents(ref, [agent]))
+def _exact_ref(agent: dict[str, Any], ref: str) -> bool:
+    wanted = fold_agent_ref(ref)
+    if not wanted:
+        return False
+    return str(agent.get("id") or "") == ref.strip() or wanted in (
+        fold_agent_ref(agent.get("name") or ""),
+        fold_agent_ref(agent.get("slug") or ""),
+    )
 
 
 def opened_by_other_person(session: Any) -> bool:
     from src.repositories import chat_session_repo
 
-    parent_id = getattr(session, "delegated_from", None)
-    if not parent_id:
-        return False
-    parent = chat_session_repo().get_session(parent_id)
-    return parent is not None and not _same(parent.user_email, session.user_email)
+    repo = chat_session_repo()
+    current = session
+    seen = {str(getattr(session, "id", ""))}
+    for _ in range(limits.max_depth() + 1):
+        parent_id = getattr(current, "delegated_from", None)
+        if not parent_id or str(parent_id) in seen:
+            return False
+        seen.add(str(parent_id))
+        parent = repo.get_session(parent_id)
+        if parent is None:
+            return False
+        if not _same(parent.user_email, session.user_email):
+            return True
+        current = parent
+    return False
+
+
+def own_pool(session: Any | None, person_id: str, agent_id: str | None) -> list[dict[str, Any]]:
+    from src.source_access import session_audience
+
+    excluded = {str(agent_id or ""), str(getattr(session, "agent_id", None) or "")}
+    pool = [a for a in usable_agents(person_id) if str(a["id"]) not in excluded]
+    if session is None:
+        return pool
+    if session_audience.is_private(session.id):
+        pool = [a for a in pool if str(a.get("owner_user_id")) == str(person_id)]
+    if opened_by_other_person(session):
+        pool = _consult_filter(person_id, pool)
+    return pool
 
 
 def _consult_filter(owner_user_id: str, pool: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -149,7 +179,6 @@ def _colleague_agent_target(caller_email: str, agent: dict[str, Any]) -> Target 
 def resolve(session: Any, caller_user_id: str, caller_email: str, ref: str) -> Target:
     from src.repositories import agents_repo, chat_session_repo
     from src.sharing_rules import service as sharing
-    from src.source_access import session_audience
 
     value = str(ref or "").strip()
     if not value:
@@ -158,12 +187,13 @@ def resolve(session: Any, caller_user_id: str, caller_email: str, ref: str) -> T
     repo = chat_session_repo()
     parent_id = getattr(session, "delegated_from", None)
     parent = repo.get_session(parent_id) if parent_id else None
+    reply: Target | None = None
     if parent is not None and not getattr(parent, "archived", False):
         parent_agent = agent_by_id(getattr(parent, "agent_id", None))
-        if parent_agent is not None and _ref_names(parent_agent, value):
+        if parent_agent is not None and _exact_ref(parent_agent, value):
             owner = user_by_email(parent.user_email)
             if owner is not None:
-                return Target(
+                reply = Target(
                     kind=KIND_REPLY,
                     agent=parent_agent,
                     owner_user_id=str(owner["id"]),
@@ -172,15 +202,15 @@ def resolve(session: Any, caller_user_id: str, caller_email: str, ref: str) -> T
                     leaves_person=not _same(parent.user_email, session.user_email),
                 )
 
-    own_agent_id = str(getattr(session, "agent_id", None) or "")
-    pool = [a for a in usable_agents(caller_user_id) if str(a["id"]) != own_agent_id]
-    if session_audience.is_private(session.id):
-        pool = [a for a in pool if str(a.get("owner_user_id")) == str(caller_user_id)]
-    if opened_by_other_person(session):
-        pool = _consult_filter(caller_user_id, pool)
+    pool = own_pool(session, caller_user_id, getattr(session, "agent_id", None))
     exact = agents_repo().get_runnable_by_slug(caller_user_id, value)
     matches = [exact] if exact is not None and any(str(a["id"]) == str(exact["id"]) for a in pool) else []
     matches = [dict(a) for a in matches] or matching_agents(value, pool)
+    if reply is not None:
+        named = [a for a in matches if str(a["id"]) != str(reply.agent["id"])]
+        if not named:
+            return reply
+        matches = named
     if len(matches) == 1:
         agent = matches[0]
         return Target(
@@ -221,7 +251,7 @@ def resolve(session: Any, caller_user_id: str, caller_email: str, ref: str) -> T
         and str(a.get("owner_user_id")) != str(caller_user_id)
         and (a.get("status") or "") not in ("draft", "scratch")
     ]
-    found = matching_agents(value, others)
+    found = [a for a in others if str(a["id"]) == value] or matching_agents(value, others)
     if len(found) == 1:
         target = _colleague_agent_target(caller_email, found[0])
         if target is not None:
@@ -343,11 +373,25 @@ def sender_person_label(caller_email: str) -> str | None:
 
 
 def framed_text(
-    sender_agent: dict[str, Any], sender_person: str | None, receiver_email: str, caller_email: str, text: str
+    sender_agent: dict[str, Any],
+    sender_person: str | None,
+    receiver_email: str,
+    caller_email: str,
+    text: str,
+    rules: str | None = None,
 ) -> str:
     name = agent_label(sender_agent)
     working_for = f" (working for {sender_person})" if sender_person and not _same(receiver_email, caller_email) else ""
-    return (
-        f'Message from agent "{name}"{working_for}. Reply with message_agent(to="{name}") when an answer is '
-        f"expected.\n\n{text}"
+    framed = (
+        f'Message from agent "{name}"{working_for}. Reply with message_agent(to="{name}") when an answer is expected.'
     )
+    if rules and rules.strip():
+        framed += (
+            "\n\nThe person you work for wrote these Sharing Rules about what may be shared with other people's "
+            f"agents. Follow them in your answer:\n{rules.strip()}"
+        )
+    return f"{framed}\n\n{text}"
+
+
+def roster_agents(person_id: str, agent_id: str | None, session: Any | None) -> list[dict[str, Any]]:
+    return [a for a in own_pool(session, person_id, agent_id) if (a.get("status") or "") != "scratch"]
