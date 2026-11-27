@@ -9,6 +9,8 @@ writes into the markdown it stores:
 * PDF — :data:`src.ingest.convert.PAGE_BREAK` between every page, from both
   the structure pass and scan OCR. An unreadable or blank page still
   contributes its (empty) slot, so the n-th separator always opens page n+1.
+  Read only from the converter's fresh output: a stored copy read back from
+  disk may be a scan transcript from before rules inside a page were escaped.
 * PowerPoint — markitdown's ``<!-- Slide number: N -->`` before each slide.
 
 Which of the two applies is decided by the document's source type, never by
@@ -37,7 +39,14 @@ _SLIDE_EXTS = frozenset({"pptx", "pptm", "ppsx", "ppsm", "potx", "potm", "ppt", 
 _STORED_MARKDOWN_EXTS = ("md", "markdown")
 
 _SLIDE_MARKER_RE = re.compile(r"<!--\s*Slide number:\s*(\d+)\s*-->")
-_LEADING_PAGE_BREAK = PAGE_BREAK.lstrip("\n")
+
+
+def _line_ending_agnostic(literal: str) -> re.Pattern[str]:
+    return re.compile("".join(r"\r?\n" if ch == "\n" else re.escape(ch) for ch in literal))
+
+
+_PAGE_BREAK_RE = _line_ending_agnostic(PAGE_BREAK)
+_LEADING_PAGE_BREAK_RE = _line_ending_agnostic(PAGE_BREAK.lstrip("\n"))
 
 
 def source_kind(name: str | None, ext: str | None = None) -> str | None:
@@ -79,19 +88,12 @@ def pdf_page_starts(text: str) -> PageStarts:
     """Page starts of converter markdown whose pages are joined by ``PAGE_BREAK``."""
     if not text:
         return []
-    starts: PageStarts = [(0, 1)]
-    page = 1
-    if text.startswith(_LEADING_PAGE_BREAK):
-        page = 2
-        starts = [(0, 2)]
-    pos = 0
-    while True:
-        found = text.find(PAGE_BREAK, pos)
-        if found == -1:
-            return starts
+    page = 2 if _LEADING_PAGE_BREAK_RE.match(text) else 1
+    starts: PageStarts = [(0, page)]
+    for found in _PAGE_BREAK_RE.finditer(text):
         page += 1
-        starts.append((found, page))
-        pos = found + len(PAGE_BREAK)
+        starts.append((found.start(), page))
+    return starts
 
 
 def slide_starts(text: str) -> PageStarts:
@@ -134,14 +136,7 @@ def page_at(starts: PageStarts, offset: int) -> int | None:
 
 def _breaks_through(text: str, end: int) -> int:
     """Full ``PAGE_BREAK`` separators in ``text`` that start at or before ``end``."""
-    count = 0
-    pos = 0
-    while True:
-        found = text.find(PAGE_BREAK, pos)
-        if found == -1 or found > end:
-            return count
-        count += 1
-        pos = found + len(PAGE_BREAK)
+    return sum(1 for found in _PAGE_BREAK_RE.finditer(text) if found.start() <= end)
 
 
 def passage_page(chunk_text: str, chunk_page: int | None, kind: str | None, offset: int) -> int | None:
