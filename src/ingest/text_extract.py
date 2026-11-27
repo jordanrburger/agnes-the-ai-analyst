@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote
 
+from src.ingest.markdown_sections import heading_elements
 from src.ingest.convert import (
     ConversionError,
     MissingConversionDependency,
@@ -42,6 +43,7 @@ __all__ = ["ExtractResult", "UnsupportedDocument", "docling_capability", "extrac
 
 # Plain-text formats handled by a direct read (no dependency).
 _PLAIN_EXTS = {"txt", "md", "markdown", "rtf", "text", "log"}
+_MARKDOWN_EXTS = {"md", "markdown"}
 _HTML_EXTS = {"html", "htm"}
 
 # Formats the upload allowlist accepts (``src/corpus_allowlist.py``
@@ -185,6 +187,10 @@ class ExtractResult:
     notes: list[str] = field(default_factory=list)
 
 
+def markdown_result(text: str, *, image_count: int = 0) -> ExtractResult:
+    return ExtractResult(full_text=text, elements=heading_elements(text), image_count=image_count)
+
+
 class UnsupportedDocument(Exception):
     """Raised when no available extractor can read the document."""
 
@@ -245,7 +251,7 @@ def _try_docling(path: str) -> ExtractResult | None:
     md = docling_markdown(Path(path))
     if md is None or not md.strip():
         return None
-    return ExtractResult(full_text=md, elements=[(None, md)])
+    return markdown_result(md)
 
 
 def _extract_office(path: str, ext: str) -> ExtractResult:
@@ -274,7 +280,7 @@ def _extract_office(path: str, ext: str) -> ExtractResult:
             "the problem, and no extra or image variant changes this. Saving it as a PDF and "
             "uploading that instead usually works."
         ) from exc
-    return ExtractResult(full_text=converted.markdown, image_count=converted.image_count)
+    return markdown_result(converted.markdown, image_count=converted.image_count)
 
 
 _RTF_SKIPPED_DESTINATIONS = frozenset(
@@ -639,6 +645,8 @@ def _try_pdf(path: str) -> str | None:
 
 def extract_text_content(text: str, file_type: str | None, name: str = "", *, image_count: int = 0) -> ExtractResult:
     ext = _ext_of(name, file_type)
+    if ext in _MARKDOWN_EXTS:
+        return markdown_result(text, image_count=image_count)
     if ext in _PLAIN_EXTS or ext == "":
         return ExtractResult(full_text=text, image_count=image_count)
     if ext in _HTML_EXTS:
@@ -665,6 +673,8 @@ def extract_text(path: str, file_type: str | None = None) -> ExtractResult:
 
     if ext == "rtf":
         return ExtractResult(full_text=_rtf_to_text(_read_text(path)))
+    if ext in _MARKDOWN_EXTS:
+        return markdown_result(_read_text(path))
     if ext in _PLAIN_EXTS or ext == "":
         return ExtractResult(full_text=_read_text(path))
     if ext in _HTML_EXTS:

@@ -74,3 +74,68 @@ def test_nul_bytes_are_stripped_from_extract_result_full_text_and_elements():
     assert chunks[0].section_path == "Section"
     assert chunks[0].text == "first section text"
     assert "\x00" not in chunks[1].text
+
+
+_PAGE = """Preamble before any heading.
+
+# Orchestration Trigger V2
+
+Intro of the page.
+
+## Key requirements
+
+The trigger must start a job.
+
+```python
+# not a heading
+print("x")
+```
+
+## Out of scope
+
+Retries are **not** handled here.
+
+### Technical details
+
+Uses the queue.
+"""
+
+
+def test_markdown_headings_become_section_paths_and_chunks_stop_at_section_boundaries():
+    from src.ingest.text_extract import extract_text_content
+
+    chunks = chunk_text(extract_text_content(_PAGE, "md", "page.md"))
+
+    assert [c.section_path for c in chunks] == [
+        None,
+        "Orchestration Trigger V2",
+        "Orchestration Trigger V2 > Key requirements",
+        "Orchestration Trigger V2 > Out of scope",
+        "Orchestration Trigger V2 > Out of scope > Technical details",
+    ]
+    key = chunks[2].text
+    assert "# not a heading" in key and "Out of scope" not in key
+    assert "Retries are **not** handled here." in chunks[3].text
+
+
+def test_a_long_section_keeps_one_path_and_a_document_without_headings_is_unchanged():
+    from src.ingest.text_extract import extract_text_content
+
+    long_section = chunk_text(extract_text_content("# Big\n\n" + "y" * 8000, "md", "big.md"))
+    assert len(long_section) > 1 and {c.section_path for c in long_section} == {"Big"}
+
+    plain = "no headings here\n" * 400
+    assert chunk_text(extract_text_content(plain, "md", "plain.md")) == chunk_text(plain)
+    assert all(c.section_path is None for c in chunk_text(extract_text_content(plain, "md", "plain.md")))
+
+
+def test_heading_titles_drop_closing_hashes_and_emphasis_and_a_long_blank_line_is_cheap():
+    from src.ingest.markdown_sections import heading, markdown_sections
+
+    assert heading("# C# ") == (1, "C#")
+    assert heading("## Title ##") == (2, "Title")
+    assert heading("### **Bold** #") == (3, "Bold")
+    assert heading("#NoSpace") is None and heading("# ") is None
+    assert (
+        markdown_sections("# a" + " " * 50_000 + "x\n" + "#" * 3_000 + " " * 30_000)[0][0] == "a" + " " * 50_000 + "x"
+    )
