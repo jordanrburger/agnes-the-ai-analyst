@@ -213,6 +213,7 @@ import { StatusMark } from '../../patterns'
 import { ConversationHistory } from './ConversationHistory'
 import type { Bootstrap } from '../../bootstrap'
 import { waitingOn } from './waitingOn'
+import { ChatLoading } from './ChatLoading'
 
 type UserMemory = NonNullable<Bootstrap['user_memory']>
 
@@ -2148,11 +2149,7 @@ export const ChatPage = ({
           </div>
         )}
         {contentLoading && !handingOff ? (
-          <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
-            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pt-4" style={chatColumn}>
-              <StateView state="loading" message="Loading conversation…" />
-            </div>
-          </div>
+          <ChatLoading />
         ) : mode === 'designer' ? (
           <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
             <DesignerLanding
