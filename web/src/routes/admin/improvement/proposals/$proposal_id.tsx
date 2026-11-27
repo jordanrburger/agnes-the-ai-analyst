@@ -30,7 +30,6 @@ import {
   itemPath,
   proposalPath,
   reviewRoles,
-  reviewStatusOn,
   teamHintOn,
 } from '../../../../features/improvement/paths'
 import { reviewKinds } from '../../../../features/improvement/proposalList'
@@ -119,7 +118,6 @@ function ProposalRoute() {
     enabled: dialog === 'merge',
   })
   const isAdmin = bootstrap.user.is_admin
-  const statusOn = reviewStatusOn(bootstrap)
   const checksLead = !autopilotOn(bootstrap) && bootstrap.switches?.learned_check_results === true
   const reviewHref = reviewListHref(search)
 
@@ -130,8 +128,7 @@ function ProposalRoute() {
       queryFn: client.domains,
     })
     const roles = reviewRoles(bootstrap)
-    const stateFacet = statusOn ? 'status' : 'check'
-    const facets = reviewFacets(known, reviewKinds(roles), 'open', undefined, stateFacet)
+    const facets = reviewFacets(known, reviewKinds(roles), 'open', undefined, 'status')
     return nextWaitingProposal(client, roles, { search, facets }, current)
   }
 
@@ -294,7 +291,6 @@ function ProposalRoute() {
     },
     passToOwners:
       businessOwnerRoutingOn(bootstrap) && !isAdmin ? () => setDialog('pass') : undefined,
-    readable: statusOn,
     approveLabel: proposal.data
       ? retiredTargetApproveLabel(proposal.data, current.data ?? null)
       : undefined,
@@ -327,7 +323,6 @@ function ProposalRoute() {
           current: current.data ?? null,
           isAdmin,
           skillApply: handlers.skillApply,
-          readable: statusOn,
         })
       }
       aside={(p) => proposalAside(p, domains.data ?? [], teamHintOn(bootstrap))}

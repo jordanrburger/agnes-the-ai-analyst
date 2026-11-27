@@ -269,6 +269,9 @@ _Avoid_: Supported versions, spec versions
 A named set of Documents a caller can be granted access to; the unit the Knowledge Graph's evidence is scoped by.
 _Avoid_: Corpus, file corpus
 
+**Library Folder**:
+A Collection in Library → Files that people can open to manage its Documents. A folder created there stays a folder when it holds a single Document or becomes empty.
+
 **Collection Access Level**:
 What a Grant on a Collection lets its Group do: **Reader** finds, opens, searches and downloads its Documents and may ask for a Folder Reindex; **Editor** may also upload, replace, move, delete and re-ingest them. A Grant starts as Reader. The Collection's owner and admins always hold both, and a Grant to everyone can only be Reader.
 _Avoid_: Permission level, role, tier (an Audience Tier decides which version of a Claim a reader sees, not what they may change)

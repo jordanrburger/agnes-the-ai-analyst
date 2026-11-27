@@ -141,13 +141,10 @@ from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
     MAX_THREAD_BYTES,
     Selector,
-    anchor_present,
-    anchorable_text_of_html,
-    locate,
     parse_selector,
-    squash_text,
+    quote_anchorable,
+    resolve_anchors,
     validate_body,
-    visible_text_of_html,
 )
 from src.artifacts.slides import author_slide_count
 from src.artifacts.summaries import normalize_keywords, normalize_summary
@@ -3825,9 +3822,7 @@ class ArtifactsService:
             assert version_number is not None  # the dry run refused it otherwise
             version = self._comment_revision(artifact, page, int(version_number))
             anchor = self._parse_selector_or_refuse(selector)
-            if not anchor_present(
-                anchor, anchorable_text_of_html(self._comment_revision_text(artifact_id, page, version))
-            ):
+            if not quote_anchorable(anchor, self._comment_revision_text(artifact_id, page, version)):
                 raise AnchorNotFound(
                     "that quote does not occur in this version's text",
                     hint="re-select the passage on the version you are reading",
@@ -4296,14 +4291,11 @@ class ArtifactsService:
         passages = [t for t in threads if t.get("selector")]
         if not passages:
             return {}
-        text = squash_text(visible_text_of_html(self._comment_revision_text(artifact_id, page, version)))
-        return {
-            str(t["id"]): {
-                "revision": int(revision),
-                "state": locate(Selector.from_dict(t["selector"]), text, squashed=True),
-            }
-            for t in passages
-        }
+        states = resolve_anchors(
+            {str(t["id"]): Selector.from_dict(t["selector"]) for t in passages},
+            self._comment_revision_text(artifact_id, page, version),
+        )
+        return {key: {"revision": int(revision), "state": state} for key, state in states.items()}
 
     def require_thread_binding(
         self, *, actor: Any, artifact_id: str, thread_id: str, page_id: str, revision: int | None

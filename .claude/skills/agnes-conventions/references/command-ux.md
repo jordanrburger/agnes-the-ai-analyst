@@ -213,6 +213,8 @@ next correct step, not just echo the server error:
   `agnes search`.
 - MCP tools mirror the same hints with tool-appropriate wording
   (`surface="mcp"` points at the auto-routing `query` tool).
+- Before a destructive call the CLI resolves a name to a live object only and
+  refuses an ambiguous match, listing the candidates.
 
 ## MCP tool parity (one definition, every transport)
 
@@ -231,6 +233,16 @@ next correct step, not just echo the server error:
   and the read and preview tools point the admin to them.
 - Tool docstrings are the agent-facing UX: state the default scope, the
   routing behavior, and the sibling tool to use when scope is wrong.
+- A tool that reads a document or other growing text returns, while a positive
+  output budget is set, bounded parts with
+  an explicit continuation while another part can be read (and says the result
+  is incomplete when the source is cut beyond its read window), each within the
+  tool-output cap after serialization
+  (a typed error when the cap cannot hold one part);
+  its description says how to continue and how the end is marked. Verify by
+  reading a multi-part document inside the read window to its end, and, where
+  a source can exceed the window, that its last part says it is incomplete and
+  offers no continuation.
 
 ## Web search surfaces
 

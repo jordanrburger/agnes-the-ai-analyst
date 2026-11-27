@@ -12,6 +12,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.term_search import all_terms
+
 # v104 — duplicated verbatim from ``store_entities.py`` (same convention as
 # ``resource_grants`` / ``resource_grants_pg`` for the ``requirement`` enum). See
 # there for why 'organization' is stored rather than derived from Admin-group
@@ -19,6 +21,9 @@ from sqlalchemy.engine import Engine
 # the matching CHECK constraints from migration 0051.
 PUBLISHER_KINDS = ("organization", "user")
 VERIFICATION_STATES = ("none", "requested", "verified", "changes_requested")
+
+
+_QUEUE_SEARCH_FIELDS = ("title", "name", "description", "owner_username")
 
 
 class StoreEntitiesPgRepository:
@@ -551,6 +556,7 @@ class StoreEntitiesPgRepository:
         publisher_kind: Optional[str] = None,
         exclude_owner_user_id: Optional[str] = None,
         verification_state: Optional[List[str]] = None,
+        q: Optional[str] = None,
     ) -> Tuple[List[Dict[str, Any]], int]:
         """PG sibling of the DuckDB ``list`` — see that docstring, including why
         the Publisher/Verification facets are narrowing filters and never access
@@ -589,6 +595,9 @@ class StoreEntitiesPgRepository:
         if search:
             clauses.append("(LOWER(name) LIKE :search OR LOWER(description) LIKE :search)")
             params["search"] = f"%{search.lower()}%"
+        terms, term_params = all_terms(_QUEUE_SEARCH_FIELDS, q)
+        clauses += terms
+        params.update(term_params)
         if visibility_status:
             vs_keys: List[str] = []
             for i, v in enumerate(visibility_status):

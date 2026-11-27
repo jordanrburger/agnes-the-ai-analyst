@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-import logging
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from typing import Any
 
 import sqlalchemy as sa
-
-logger = logging.getLogger(__name__)
 
 KIND = "note_chunk"
 SYNC_FILES = 100
@@ -16,14 +13,6 @@ LOCK_TIMEOUT = "5s"
 
 _SOURCE_ID = "c.user_id || '/' || c.path || '#' || c.ordinal"
 _HASH = "encode(sha256(convert_to(c.text, 'UTF8')), 'hex')"
-
-
-def mirror_safely(conn: Any, action: Callable[[], None]) -> None:
-    try:
-        with conn.begin_nested():
-            action()
-    except Exception:
-        logger.exception("the search index mirror of the notes could not be updated")
 
 
 def _fingerprints() -> list[tuple[str, str, int]]:

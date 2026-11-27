@@ -12887,15 +12887,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Findings on. OFF by default. Takes effect on the next daily run and page load."
             ),
         },
-        "review_status_column": {
-            "kind": "bool",
-            "default": _flag_default("features", "review_status_column", False),
-            "hint": (
-                "The Review list shows one Status per proposal, worked out for the person viewing, and lists "
-                "what they can decide now first. ON by default. Off: separate Check and Next step columns, newest "
-                "first. Takes effect on the next page load."
-            ),
-        },
         "mcp_skill_read": {
             "kind": "bool",
             "default": _flag_default("features", "mcp_skill_read", False),
@@ -25829,6 +25820,7 @@ class ModerationVerificationRequestsResponse(BaseModel):
 @router.get("/store/verification-requests", response_model=ModerationVerificationRequestsResponse)
 async def admin_list_verification_requests(
     limit: int = 200,
+    q: str | None = Query(None, max_length=200),
     user: dict = Depends(require_admin),
 ):
     """Store entities with ``verification_state='requested'`` — the
@@ -25841,7 +25833,8 @@ async def admin_list_verification_requests(
 
     ``enabled=false`` (``store.verification_enabled`` off) returns an empty
     queue rather than 404/501 — verification is a data-shape switch, not a
-    backend requirement.
+    backend requirement. ``q`` keeps the entities whose title, name,
+    description or owner holds every word, ignoring case and accents.
     """
     from app.instance_config import get_store_verification_enabled
 
@@ -25850,7 +25843,7 @@ async def admin_list_verification_requests(
     if not enabled:
         return ModerationVerificationRequestsResponse(enabled=False, items=[], total=0, limit=limit)
 
-    items, total = store_entities_repo().list(verification_state=["requested"], limit=limit)
+    items, total = store_entities_repo().list(verification_state=["requested"], limit=limit, q=q)
     return ModerationVerificationRequestsResponse(
         enabled=True,
         items=[ModerationVerificationRequestItem(**e) for e in items],

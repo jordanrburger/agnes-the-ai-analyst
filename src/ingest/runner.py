@@ -20,6 +20,7 @@ from src.ingest.collection_lock import (
 )
 from src.ingest.document import SourceDocument, embed_chunks, extract_document
 from src.ingest.embeddings import embedding_dimension
+from src.ingest.pages import pdf_page_starts, stored_source_name
 from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
 from src.ingest.tabular import EmptyExtraction, TabularIngest, UnsupportedTabular, ingest_tabular_detailed
 from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, ScannedPdf, UnsupportedDocument
@@ -174,6 +175,11 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     chunks_repo = corpus_chunks_repo()
     current = corpus_files_repo().get(file_id) or {}
     corpus_id = current.get("corpus_id") or corpus_id
+    pages = [c.page for c in chunks]
+    if not any(page is not None for page in pages):
+        previous = chunks_repo.list_chunk_pages(file_id)
+        if [(p["ordinal"], p["text"]) for p in previous] == [(c.ordinal, c.text) for c in chunks]:
+            pages = [p["page"] for p in previous]
     chunks_repo.delete_for_file(file_id)
     rows = [
         {
@@ -182,8 +188,9 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
             "ordinal": c.ordinal,
             "text": c.text,
             "section_path": c.section_path,
+            "page": page,
         }
-        for c in chunks
+        for c, page in zip(chunks, pages)
     ]
     embedded = False
     try:
@@ -262,7 +269,7 @@ def _transcribe_scanned_pdf(storage_path: str, filename: str) -> ExtractResult:
         raise ScanOcrFailed(f"scan OCR failed: {exc}") from exc
     if not text.strip():
         raise ScanOcrFailed("scan OCR read no text on the pages")
-    return ExtractResult(full_text=text)
+    return ExtractResult(full_text=text, page_starts=pdf_page_starts(text))
 
 
 def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count: int = 0) -> str:
@@ -401,7 +408,7 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         # rather than risking un-transformed content reaching storage.
         scan_ocr_used = False
         source_document = SourceDocument(
-            name=filename,
+            name=stored_source_name(filename, row.get("path")),
             file_type=file_type,
             path=storage_path,
             text=preloaded_text if ext in _PLAIN_EXTS or ext == "" else None,

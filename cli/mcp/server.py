@@ -1128,12 +1128,14 @@ def report_issue(
 
 
 @tool(read_only=True)
-def list_my_issues(status: str = issue_status_filter.DEFAULT, limit: int = 50) -> dict:
+def list_my_issues(status: str = issue_status_filter.DEFAULT, limit: int = 50, q: str = "") -> dict:
     """List your own issue reports.
 
     status: active (not resolved, the default) | open | awaiting_customer |
     resolved | all. ``awaiting_customer`` is set by the support tracker or
     staff and means the reporter is the one being waited on.
+    q: only reports whose title or message holds every word, ignoring case
+    and accents; ``#N`` also matches report N.
 
     Same tool as the server's `list_my_issues`.
     """
@@ -1143,7 +1145,8 @@ def list_my_issues(status: str = issue_status_filter.DEFAULT, limit: int = 50) -
     # refuses a token the caller never chose, and only that token is retried.
     for token in (status, issue_status_filter.FALLBACK):
         try:
-            return api_get_json("/api/issues/mine", status=token, limit=limit, headers=_ISSUE_HEADERS)
+            search = {"q": q.strip()} if q.strip() else {}
+            return api_get_json("/api/issues/mine", status=token, limit=limit, headers=_ISSUE_HEADERS, **search)
         except V2ClientError as exc:
             retryable = token == issue_status_filter.DEFAULT and issue_status_filter.refuses_the_token(
                 exc.status_code, exc.body

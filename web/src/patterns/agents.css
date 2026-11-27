@@ -1425,13 +1425,6 @@
   list-style: none;
 }
 
-.agent-panel-compact__row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
 .agent-panel-compact__actions {
   display: flex;
   gap: 8px;

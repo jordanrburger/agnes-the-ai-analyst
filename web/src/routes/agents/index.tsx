@@ -1652,6 +1652,12 @@ function AgentsRoute() {
         agent={openAgent}
         brand={brand}
         schedules={schedulesByAgent.get(openAgent.id) ?? []}
+        schedulesRunsAvailable={ownerSchedules.data?.runs_available ?? false}
+        scheduleClient={scheduleClient}
+        onSchedulesChanged={() => {
+          void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
+          void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+        }}
         client={client}
         panelApi={panelApi}
         sessionId={panelSession}

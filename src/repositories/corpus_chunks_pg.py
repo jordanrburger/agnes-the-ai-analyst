@@ -522,6 +522,46 @@ class CorpusChunksPgRepository:
                 updated += result.rowcount or 0
         return updated
 
+    def list_files_missing_pages(self, *, after_file_id: str | None, limit: int) -> list[str]:
+        """File ids with at least one page-less chunk, ascending, keyset-paginated.
+
+        Walks ``corpus_files`` by primary key and probes each file's chunks
+        through the ``file_id`` index, stopping at the first page-less one,
+        so the cost follows the files visited, not the chunk table's size.
+        """
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
+            rows = conn.execute(
+                sa.text(
+                    "SELECT f.id FROM corpus_files f WHERE f.id > :after "
+                    "AND EXISTS (SELECT 1 FROM corpus_chunks c WHERE c.file_id = f.id AND c.page IS NULL) "
+                    "ORDER BY f.id LIMIT :limit"
+                ),
+                {"after": after_file_id or "", "limit": limit},
+            ).all()
+        return [r[0] for r in rows]
+
+    def list_chunk_pages(self, file_id: str) -> list[dict[str, Any]]:
+        """One file's chunks as ``id``/``ordinal``/``text``/``page``, by ordinal — no embeddings."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id, ordinal, text, page FROM corpus_chunks WHERE file_id = :file_id ORDER BY ordinal"),
+                {"file_id": file_id},
+            ).all()
+        return [{"id": r[0], "ordinal": r[1], "text": r[2], "page": r[3]} for r in rows]
+
+    def set_missing_pages(self, pages: dict[str, int]) -> int:
+        """Set ``page`` on chunks that have none; a chunk that already has one is left alone."""
+        updated = 0
+        with self._engine.begin() as conn:
+            for chunk_id, page in pages.items():
+                result = conn.execute(
+                    sa.text("UPDATE corpus_chunks SET page = :page WHERE id = :id AND page IS NULL"),
+                    {"id": chunk_id, "page": int(page)},
+                )
+                updated += result.rowcount or 0
+        return updated
+
     def search_candidates(
         self,
         scope: RetrievalScope,

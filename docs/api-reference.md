@@ -2021,6 +2021,8 @@ With super admin mode on, `facets`, `kpis` and `views` need Audit log access (`4
 
 ### `/api/admin/adoption` — Adoption dashboard (admin)
 
+`top-users` takes `limit` up to 2000, so one call per window returns every person; fewer rows than `limit` means the list is complete. A row counts the same tokens and prompts as that person's `users/{user_id}/kpis`, except sessions under a username that several people's emails share, which only `kpis` counts.
+
 - /api/admin/adoption/kpis
 - /api/admin/adoption/series
 - /api/admin/adoption/top-skills
@@ -11895,7 +11897,7 @@ route answers `200` for any signed-in caller, `401` otherwise, and is exempt
 from audit as UI support.
 
 `GET /api/page-data/settings` — `{memory, watches, personal_agent, personal_agent_href, inbox}`: which of the caller's settings areas the settings pages show.
-`GET /api/page-data/memory-review` — `{curator, metric_owner, curated_domain_ids, topic_findings?, review_status?}`: the caller's memory review roles for the Improvement pages.
+`GET /api/page-data/memory-review` — `{curator, metric_owner, curated_domain_ids, topic_findings?}`: the caller's memory review roles for the Improvement pages.
 `GET /api/page-data/artifacts` — the instance's Artifact settings (`web_editor`, `editor_assistant`, `edit_prompt`, `static_previews`, `public_links`, `default_visibility`, `host`, `origin`, `apps`, `metric_governance`).
 `GET /api/page-data/chat` — `{artifacts, web_journey_metrics, user_memory, media_upload, pin_to_home, voice}`: what the chat composer offers the caller.
 `GET /api/page-data/personal-agent` — `{agent_conversations, standing_instructions}`.
@@ -13724,8 +13726,9 @@ filtered slice. `agnes query` prints these tables on stderr as one machine-reada
 [{slug, name}]}` (no reason text), for every output format; `agnes describe` prints it too.
 The web chat reads every such line from a Bash `agnes query` or `agnes describe` result,
 and `row_scope` from an MCP `query` or `describe` result, to show its access card; a client
-that does not find them shows no card. With the access-request switch off, the entry of a
-`no_access` sample has no `card` and the note makes no statement about packages. `GET /api/v2/sample/{table_id}` (`agnes describe`, MCP `describe`)
+that does not find them shows no card. A `no_access` table is listed whether or not the `package_access_requests` switch is on; with it off, the entry is
+only `{table, restricted_by, state}` (no `card`, no `request_access_packages`) and the note makes no statement about
+packages. A `partial` table is listed only with the switch on. `GET /api/v2/sample/{table_id}` (`agnes describe`, MCP `describe`)
 returns no rows for such a table with `state: no_access` and answers with the same
 `row_scope`. The `quality` list of `GET /api/v2/schema/{table_id}` carries per entry
 `report.recommendations` (the first 3 of the report), `report.recommendation_count` and

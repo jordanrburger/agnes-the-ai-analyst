@@ -1284,3 +1284,21 @@ def test_document_mode_scope_hides_sharepoint_origin_files_from_every_chunk_and_
     only_col_a = collection_scope([CORPUS_ID], sp_enforced=True)
     names = {r["id"] for r in files.match_filenames(only_col_a, ["doc"], extra_file_ids=["cf_sp", "cf_up"], limit=10)}
     assert names == {FILE_ID, "cf_up"}
+
+
+def test_missing_pages_are_listed_by_file_and_filled_once(repo):
+    repo.add_many(
+        [
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "has a page", "page": 1},
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "no page yet"},
+        ]
+    )
+
+    assert repo.list_files_missing_pages(after_file_id=None, limit=10) == [FILE_ID]
+    assert repo.list_files_missing_pages(after_file_id=FILE_ID, limit=10) == []
+    chunks = repo.list_chunk_pages(FILE_ID)
+    assert [(c["ordinal"], c["text"], c["page"]) for c in chunks] == [(0, "has a page", 1), (1, "no page yet", None)]
+
+    assert repo.set_missing_pages({c["id"]: 7 for c in chunks}) == 1
+    assert [c["page"] for c in repo.list_chunk_pages(FILE_ID)] == [1, 7]
+    assert repo.list_files_missing_pages(after_file_id=None, limit=10) == []

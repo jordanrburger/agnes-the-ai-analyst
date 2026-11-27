@@ -1842,27 +1842,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="review_status_column",
-        purpose="rollout",
-        issue=5706,
-        introduced="2026-10-27",
-        default_on_since="2026-11-04",
-        config_keys=("features", "review_status_column"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Review list worked out for the viewer: each waiting proposal shows one Status, the next step "
-            "for the person looking with the check result as a second line, and Waiting lists what that "
-            "person can decide now first. Applied and Rejected show who decided, when and the note, newest "
-            "decision first. Semantic-layer proposals are titled by metric and field and show the edit as "
-            "a before and after. Off: separate Check and Next step columns, newest first, as before."
-        ),
-    ),
-    Switch(
         name="session_analysis_skill_proposals",
         purpose="config",
         config_keys=("session_analysis", "skill_proposals", "enabled"),
@@ -6414,8 +6393,9 @@ SWITCHES: tuple[Switch, ...] = (
             "columns, a table read with the reader's own source permissions shows a neutral notice, and the "
             "tables section counts the restricted ones. A query that touches such a table, or a source that "
             "refuses the reader's own permission, carries a restricted marker in its response and the agent "
-            "guidance says the table is restricted instead of answering no data. Off: none of this shows and "
-            "the query response has no marker, as before. Read on every call."
+            "guidance says the table is restricted instead of answering no data. Off: none of this shows, "
+            "except that a table the reader has no access to still carries its restricted marker, without "
+            "a package or card. Read on every call."
         ),
     ),
     Switch(

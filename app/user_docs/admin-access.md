@@ -321,7 +321,9 @@ ID or an email), attach an access policy to the table.
   sentence, up to 200 characters) to tell readers who decides access, for
   example the team or process to ask; empty shows "Access is decided by the people
   who manage this package." A query that touches such a table tells the agent to
-  say it is restricted, not that there is no data.
+  say it is restricted, not that there is no data. That last part holds for a
+  table the policy gives the reader no rows of whether or not the switch is on;
+  with it off, no package or **Request access** is offered.
 
 - **Request access.** Set `access_requests.destination` in [Instance
   settings](/admin/server-config) (it needs the `package_access_requests` switch

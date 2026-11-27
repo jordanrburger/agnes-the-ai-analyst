@@ -153,6 +153,9 @@ function FileRoute() {
   }
 
   const menu = (file: FilePage): OverflowMenuItem[] => [
+    ...(file.collection_single && file.via_collection
+      ? [{ label: 'Open containing folder', href: collectionHref(file, '/') }]
+      : []),
     ...(file.source_url
       ? [{ label: 'Open in source', href: file.source_url, external: true }]
       : []),

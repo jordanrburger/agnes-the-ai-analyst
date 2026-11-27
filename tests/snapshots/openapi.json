@@ -12511,6 +12511,17 @@
             ],
             "title": "Merchant Id"
           },
+          "q": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q"
+          },
           "since": {
             "anyOf": [
               {
@@ -43720,6 +43731,11 @@
             "title": "Is Admin",
             "type": "boolean"
           },
+          "is_folder": {
+            "default": false,
+            "title": "Is Folder",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -45984,6 +46000,17 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "oauth_setup_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oauth Setup Href"
           },
           "owner": {
             "default": false,
@@ -51076,6 +51103,18 @@
               }
             ],
             "title": "Description"
+          },
+          "is_folder": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Keep this collection as a folder regardless of its file count.",
+            "title": "Is Folder"
           },
           "name": {
             "maxLength": 255,
@@ -102554,17 +102593,6 @@
             ],
             "title": "Questions"
           },
-          "review_status": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Review Status"
-          },
           "skill_proposals": {
             "anyOf": [
               {
@@ -107623,6 +107651,17 @@
             "minLength": 1,
             "title": "Target Collection Id",
             "type": "string"
+          },
+          "target_is_folder": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Is Folder"
           }
         },
         "required": [
@@ -109613,6 +109652,11 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "upkeep": {
+            "default": false,
+            "title": "Upkeep",
+            "type": "boolean"
           },
           "url": {
             "anyOf": [
@@ -170456,6 +170500,11 @@
             "title": "Count",
             "type": "integer"
           },
+          "needs_fixing": {
+            "default": 0,
+            "title": "Needs Fixing",
+            "type": "integer"
+          },
           "needs_you": {
             "default": 0,
             "title": "Needs You",
@@ -188729,7 +188778,7 @@
             "required": false,
             "schema": {
               "default": 10,
-              "maximum": 100,
+              "maximum": 2000,
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
@@ -204324,7 +204373,7 @@
     },
     "/api/admin/issues": {
       "get": {
-        "description": "The full queue across every reporter (admin only).",
+        "description": "The full queue across every reporter (admin only).\n\n`q` keeps the reports whose title, message or reporter holds every word, ignoring case and accents; `#N` also\nmatches report N. Reports withheld from the caller stay out of the results.",
         "operationId": "list_issue_queue_api_admin_issues_get",
         "parameters": [
           {
@@ -204351,6 +204400,23 @@
               "default": 100,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {
@@ -223781,7 +223847,7 @@
     },
     "/api/admin/share-requests": {
       "get": {
-        "description": "Comma-separated ``status`` (``pending``/``approved``/``rejected``/``withdrawn``),\ne.g. ``?status=pending``. Omitted returns every decision, newest first \u2014\nthe queue is also the audit trail of past approve/reject calls.",
+        "description": "Comma-separated ``status`` (``pending``/``approved``/``rejected``/``withdrawn``),\ne.g. ``?status=pending``. Omitted returns every decision, newest first \u2014\nthe queue is also the audit trail of past approve/reject calls. ``q`` keeps\nthe requests whose agent or template name, its description or the person\nwho asked holds every word, ignoring case and accents.",
         "operationId": "list_share_requests_api_admin_share_requests_get",
         "parameters": [
           {
@@ -223851,6 +223917,23 @@
               "maximum": 9007199254740991,
               "title": "Skip",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {
@@ -230845,7 +230928,7 @@
     },
     "/api/admin/store/verification-requests": {
       "get": {
-        "description": "Store entities with ``verification_state='requested'`` \u2014 the\nmoderation hub's admin queue, no visibility filter so a pending/hidden\nentity still surfaces. ``GET /api/store/entities``'s own ``verification``\nfacet only distinguishes ``verified``/``unverified`` (the union of\n``none``/``requested``/``changes_requested``) for the public browse\ngrid, so it cannot select ``requested`` alone; this is the read model\n``/admin/store`` needs that no existing endpoint gives.\n\n``enabled=false`` (``store.verification_enabled`` off) returns an empty\nqueue rather than 404/501 \u2014 verification is a data-shape switch, not a\nbackend requirement.",
+        "description": "Store entities with ``verification_state='requested'`` \u2014 the\nmoderation hub's admin queue, no visibility filter so a pending/hidden\nentity still surfaces. ``GET /api/store/entities``'s own ``verification``\nfacet only distinguishes ``verified``/``unverified`` (the union of\n``none``/``requested``/``changes_requested``) for the public browse\ngrid, so it cannot select ``requested`` alone; this is the read model\n``/admin/store`` needs that no existing endpoint gives.\n\n``enabled=false`` (``store.verification_enabled`` off) returns an empty\nqueue rather than 404/501 \u2014 verification is a data-shape switch, not a\nbackend requirement. ``q`` keeps the entities whose title, name,\ndescription or owner holds every word, ignoring case and accents.",
         "operationId": "admin_list_verification_requests_api_admin_store_verification_requests_get",
         "parameters": [
           {
@@ -230856,6 +230939,23 @@
               "default": 200,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {
@@ -258698,6 +258798,16 @@
             }
           },
           {
+            "in": "query",
+            "name": "target_is_folder",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Target Is Folder",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -273407,7 +273517,7 @@
     },
     "/api/issues/assigned": {
       "get": {
-        "description": "The reports assigned to a responder group the caller is in, newest activity first.\n\nA group the rubric names as a responder, or the coordinators group behind the default responder (which also\ntakes reports whose responder left the rubric). Needs issue triage and responder queues on and the rubric on\n(`404 not_found` otherwise); `403 not_a_responder` when the caller is in no responder group. Restricted reports\nare filtered by the caller's rights, as on the admin queue.",
+        "description": "The reports assigned to a responder group the caller is in, newest activity first.\n\nA group the rubric names as a responder, or the coordinators group behind the default responder (which also\ntakes reports whose responder left the rubric). Needs issue triage and responder queues on and the rubric on\n(`404 not_found` otherwise); `403 not_a_responder` when the caller is in no responder group. Restricted reports\nare filtered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or\nreporter holds every word, ignoring case and accents; `#N` also matches report N.",
         "operationId": "list_assigned_issues_api_issues_assigned_get",
         "parameters": [
           {
@@ -273434,6 +273544,23 @@
               "default": 100,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {
@@ -273489,7 +273616,7 @@
     },
     "/api/issues/mine": {
       "get": {
-        "description": "The caller's own reports, newest activity first.",
+        "description": "The caller's own reports, newest activity first.\n\n`q` keeps the reports whose title or message holds every word, ignoring case and accents; `#N` also matches\nreport N. It searches only the caller's own reports.",
         "operationId": "list_my_issues_api_issues_mine_get",
         "parameters": [
           {
@@ -273516,6 +273643,23 @@
               "default": 50,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {
@@ -273571,7 +273715,7 @@
     },
     "/api/issues/shared": {
       "get": {
-        "description": "The reports the caller takes part in as a participant, newest activity first.\n\nSomeone else filed them and added the caller, or a responder or an admin did. Restricted reports are\nfiltered by the caller's rights, as on the admin queue.",
+        "description": "The reports the caller takes part in as a participant, newest activity first.\n\nSomeone else filed them and added the caller, or a responder or an admin did. Restricted reports are\nfiltered by the caller's rights, as on the admin queue. `q` keeps the reports whose title, message or reporter\nemail holds every word, ignoring case and accents; `#N` also matches report N.",
         "operationId": "list_shared_issues_api_issues_shared_get",
         "parameters": [
           {
@@ -273598,6 +273742,23 @@
               "default": 50,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {
@@ -292746,7 +292907,7 @@
     },
     "/api/notifications/unread-count": {
       "get": {
-        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany things still wait on you, read or not, an admin queue's roll-up row counting as its whole backlog,\nand ``needs_you_new`` how many items arrived or came back since you last called ``POST /seen``, such a row\ncounting as one. ``needs_you_badge`` is ``needs_you_new`` without the roll-up rows, for an app icon.\n``updates_unread`` counts unread items that ask nothing of you. ``agents_need_you`` and, for an admin,\n``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to\n``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,\nso this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in\nepoch milliseconds of the read that counted ``needs_you_new`` and ``needs_you_badge``, so a client can drop an older count.",
+        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how many things wait on you by name,\nread or not, one per row. Shared workspace upkeep (admin queues, service problems; ``upkeep`` on the item)\nstays listed in Needs you but never counts here: ``needs_fixing`` counts it instead, one per queue.\n``needs_you_new`` is how many of your own items arrived or came back since you last called ``POST /seen``,\nand ``needs_you_badge`` the same without roll-up rows, for an app icon. ``updates_unread`` counts unread\nitems that ask nothing of you. ``agents_need_you`` is the agent runs waiting on you; Home adds it to\n``needs_you``. ``admin_signals``, for an admin, is the admin checks with something to fix: workspace\nupkeep, never added to ``needs_you``. It is left out until the admin checks have been worked out once,\nso this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in epoch\nmilliseconds of the read that counted ``needs_you_new`` and ``needs_you_badge``, so a client can drop an\nolder count.",
         "operationId": "unread_count_api_notifications_unread_count_get",
         "parameters": [
           {
@@ -315672,7 +315833,7 @@
     },
     "/api/v1/chat-connections/card": {
       "get": {
-        "description": "The card a chat shows for one connection, by `source_id` or by a service name (`service`).\n\n`kind`: `connect` (sign in; `href` starts it and returns to the chat), `attach` (connected, the agent does not\nuse it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),\n`request_access` (ask an admin; with `admin` true the person is an admin who can approve their own request\nnow, which leaves out an admin who paused Admin mode in this browser; `admin` is only ever set for the\nperson's own credential, never for the chat's, which cannot know the browser's Admin mode), `requested`,\n`setup_needed` (the person is an admin, the connection is not shared with them, and its member access or\ntools have to be set up before a card can give access; with `admin` true `href` opens that setup, and for an\nadmin who paused Admin mode in this browser `admin` is false and `href` is where they turn it back on; the\nchat's credential always gets `admin` true), or\n`not_registered` (no such service; `admin` says whether the person can add it at `href`). The state is the\none the chat has: a chat acts without the person's admin rights, so an admin needs access through a group\nlike everyone else. Called by the `connection_offer` tool and by the card itself in the browser with\n`?session=`.",
+        "description": "The card a chat shows for one connection, by `source_id` or by a service name (`service`).\n\n`kind`: `connect` (sign in; `href` starts it and returns to the chat; when the connection takes a token but its\nservice can sign in with OAuth, `oauth_setup_href` is set for an admin and opens the source in MCP sources\nwhere that is set up: another source at the same endpoint that already signs in with OAuth, else this one when\nits endpoint is a catalog service that signs in with OAuth; an admin who paused Admin mode in this browser\ngets none),\n`attach` (connected, the agent does not\nuse it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),\n`request_access` (ask an admin; with `admin` true the person is an admin who can approve their own request\nnow, which leaves out an admin who paused Admin mode in this browser; `admin` is only ever set for the\nperson's own credential, never for the chat's, which cannot know the browser's Admin mode), `requested`,\n`setup_needed` (the person is an admin, the connection is not shared with them, and its member access or\ntools have to be set up before a card can give access; with `admin` true `href` opens that setup, and for an\nadmin who paused Admin mode in this browser `admin` is false and `href` is where they turn it back on; the\nchat's credential always gets `admin` true), or\n`not_registered` (no such service; `admin` says whether the person can add it at `href`). The state is the\none the chat has: a chat acts without the person's admin rights, so an admin needs access through a group\nlike everyone else. Called by the `connection_offer` tool and by the card itself in the browser with\n`?session=`.",
         "operationId": "chat_connection_card_api_v1_chat_connections_card_get",
         "parameters": [
           {
@@ -325640,6 +325801,25 @@
             }
           },
           {
+            "description": "Only accesses whose service holds every word, ignoring case and accents",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only accesses whose service holds every word, ignoring case and accents",
+              "title": "Q"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -326556,6 +326736,25 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only accesses whose service, buying agent or Funding User holds every word, ignoring case and accents",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only accesses whose service, buying agent or Funding User holds every word, ignoring case and accents",
+              "title": "Q"
             }
           },
           {
@@ -327686,7 +327885,7 @@
     },
     "/api/v1/wallet/finance/mandates": {
       "get": {
-        "description": "Every Spending Mandate, or the one `mandate_id` names, with its usage in the enforcement window and the limits that bind it.\n\nA `monthly` mandate reports the current UTC month by reservation date, a lifetime one every\npurchase. `effective_limits` adds the Funding User's remaining allowance, the instance ceiling,\nthe wallet's available balance, and notes that per-merchant limits apply at purchase time.\n`mandate_remaining_usd` is the mandate's own headroom, not guaranteed spending power: a\npurchase within it can still be refused by the allowance, a merchant limit, the per-purchase\ncap, the instance ceiling or the wallet's available balance. A malformed instance ceiling\nanswers `422 invalid_wallet_setting`.\nA cursor reused with other filters answers `422 invalid_cursor`.",
+        "description": "Every Spending Mandate, or the one `mandate_id` names, with its usage in the enforcement window and the limits that bind it.\n\nA `monthly` mandate reports the current UTC month by reservation date, a lifetime one every\npurchase. `effective_limits` adds the Funding User's remaining allowance, the instance ceiling,\nthe wallet's available balance, and notes that per-merchant limits apply at purchase time.\n`mandate_remaining_usd` is the mandate's own headroom, not guaranteed spending power: a\npurchase within it can still be refused by the allowance, a merchant limit, the per-purchase\ncap, the instance ceiling or the wallet's available balance. A malformed instance ceiling\nanswers `422 invalid_wallet_setting`.\n`q` keeps the mandates whose task, agent or Funding User holds every word, ignoring case and accents.\nA cursor reused with other filters or another `q` answers `422 invalid_cursor`.",
         "operationId": "list_finance_mandates_api_v1_wallet_finance_mandates_get",
         "parameters": [
           {
@@ -327756,6 +327955,23 @@
                 }
               ],
               "title": "Mandate Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {
@@ -328044,7 +328260,7 @@
     },
     "/api/v1/wallet/finance/purchases": {
       "get": {
-        "description": "Wallet Purchases across every user, one page at a time, or every matching purchase as a CSV export.\n\nPages are keyset-paged: pass `next_cursor` back as `cursor` with the same filters, sort and order; a cursor\nreused under other filters is refused with `422 invalid_cursor`. `last_page` is true when nothing follows.\n`since` and `until` bound the reservation date (UTC, `until` exclusive). `format=csv` streams every matching\npurchase from one snapshot, uncapped, with the filters and the snapshot time (`X-Export-As-Of`) on every row.\n`purpose` and `url` are untrusted text written by an agent or a Merchant.",
+        "description": "Wallet Purchases across every user, one page at a time, or every matching purchase as a CSV export.\n\nPages are keyset-paged: pass `next_cursor` back as `cursor` with the same filters, sort and order; a cursor\nreused under other filters is refused with `422 invalid_cursor`. `last_page` is true when nothing follows.\n`since` and `until` bound the reservation date (UTC, `until` exclusive). `q` keeps the purchases whose merchant,\npurpose, agent or Funding User holds every word, ignoring case and accents. `format=csv` streams every matching\npurchase from one snapshot, uncapped, with the filters and the snapshot time (`X-Export-As-Of`) on every row.\n`purpose` and `url` are untrusted text written by an agent or a Merchant.",
         "operationId": "list_wallet_purchases_api_v1_wallet_finance_purchases_get",
         "parameters": [
           {
@@ -328162,6 +328378,23 @@
                 }
               ],
               "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {
@@ -329660,7 +329893,7 @@
     },
     "/api/v1/wallet/notices": {
       "get": {
-        "description": "Every Agent Wallet notice, delivered or not, newest first.\n\nThis list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and\nemail goes out only where the instance has mail configured. `kind` narrows it to one notice kind and `status` to\n`open`, `acknowledged`, `resolved` or `unresolved` (open and acknowledged together). `before` (with `before_id` to break a tie) is an exclusive keyset cursor:\npass the `created_at` and `id` of the last notice of the previous page to get the next, older one.\n`incident_key` groups a notice with the live condition it belongs to; `related` links the record it is about.\nTitle, message and resolution note may quote untrusted text. `workflow` is `condition`, `investigation` or\n`activity`; `resolved_automatically` is true for a notice Agnes closed itself, and `can_manage_notices` says\nwhether the caller may acknowledge and resolve.",
+        "description": "Every Agent Wallet notice, delivered or not, newest first.\n\nThis list is the lasting record of the notices: in-app delivery reaches only people online at that moment, and\nemail goes out only where the instance has mail configured. `kind` narrows it to one notice kind and `status` to\n`open`, `acknowledged`, `resolved` or `unresolved` (open and acknowledged together). `before` (with `before_id` to break a tie) is an exclusive keyset cursor:\npass the `created_at` and `id` of the last notice of the previous page to get the next, older one.\n`q` keeps the notices whose title or message holds every word, ignoring case and accents; the cursor works the\nsame way under it.\n`incident_key` groups a notice with the live condition it belongs to; `related` links the record it is about.\nTitle, message and resolution note may quote untrusted text. `workflow` is `condition`, `investigation` or\n`activity`; `resolved_automatically` is true for a notice Agnes closed itself, and `can_manage_notices` says\nwhether the caller may acknowledge and resolve.",
         "operationId": "list_wallet_notices_api_v1_wallet_notices_get",
         "parameters": [
           {
@@ -329738,6 +329971,23 @@
                 }
               ],
               "title": "Before Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {
