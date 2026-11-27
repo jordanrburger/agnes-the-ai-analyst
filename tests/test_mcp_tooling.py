@@ -1204,7 +1204,8 @@ def test_knowledge_search_fences_survive_compaction(budget):
 
 
 @pytest.mark.parametrize("tool", ["collections_search", "knowledge_search"])
-def test_search_hit_carries_bounded_read_after_compaction(tool):
+@pytest.mark.parametrize("budget", [6000, 0])
+def test_search_hit_carries_bounded_read_after_compaction(tool, budget):
     from src.mcp_tooling import compact_search_results as protected_search
 
     payload = _incident_payload(3)
@@ -1215,8 +1216,9 @@ def test_search_hit_carries_bounded_read_after_compaction(tool):
     payload["results"][1]["matched_on"] = "filename"
     if tool == "knowledge_search":
         payload["results"][2]["type"] = "table"
-    result = protected_search(payload, tool, budget=6000)
-    assert wire_size(result) <= 6000
+    result = protected_search(payload, tool, budget=budget)
+    assert not budget or wire_size(result) <= budget
+    assert "collections_document_counts" in result["notice"]
     first, second, third = result["results"]
     assert next(iter(first)) == "read"
     assert first["read"] == {
@@ -1226,8 +1228,15 @@ def test_search_hit_carries_bounded_read_after_compaction(tool):
     assert second["read"]["arguments"] == {"collection_id": second["corpus_id"], "file_id": second["file_id"]}
     if tool == "knowledge_search":
         assert "read" not in third
+        only_table = protected_search({"results": [payload["results"][2]]}, tool)
+        assert "collections_document_counts" not in only_table["notice"]
+        mixed = [{"type": "table", "name": "example"}, {**payload["results"][0], "source_url": "u" * 4000}]
+        cut = protected_search({"results": mixed}, tool, budget=2000)
+        assert [hit["type"] for hit in cut["results"]] == ["table"]
+        assert "collections_document_counts" not in cut["notice"]
         local = protected_search({**_incident_payload(), "source": "local"}, tool)
         assert all("read" not in hit for hit in local["results"])
+        assert "collections_document_counts" not in local["notice"]
 
 
 def test_knowledge_search_tiny_budget_keeps_trust_metadata():
