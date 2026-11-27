@@ -7,7 +7,7 @@ import {
   type IndexOrdering,
 } from '../../patterns'
 import { whenShort } from '../agents-list/when'
-import { workflowPage, workflowRunDiagramHref } from './paths'
+import { workflowPage, workflowRunDiagramHref, workflowRunHref } from './paths'
 import { personLabel, workflowState } from './present'
 import { runMark } from './runs'
 import type { Viewer, WorkflowListItem } from './types'
@@ -47,11 +47,16 @@ export function byStateThenActivity(a: WorkflowListItem, b: WorkflowListItem): n
   )
 }
 
+export function cannotSeeDefinition(row: WorkflowListItem): boolean {
+  return row.viewer_is_deputy === true && !row.preview && (row.steps ?? []).length === 0
+}
+
 export function workflowHref(row: WorkflowListItem): string {
   const page = workflowPage(row.artifact_id, row.instance)
-  return row.open_live_run
-    ? workflowRunDiagramHref(row.artifact_id, row.open_live_run.id, row.instance)
-    : page
+  if (!row.open_live_run) return page
+  return cannotSeeDefinition(row)
+    ? workflowRunHref(row.artifact_id, row.open_live_run.id, row.instance)
+    : workflowRunDiagramHref(row.artifact_id, row.open_live_run.id, row.instance)
 }
 
 export const ORDERINGS: IndexOrdering<WorkflowListItem>[] = [

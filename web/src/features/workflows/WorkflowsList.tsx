@@ -35,7 +35,7 @@ import {
   type RowActions,
 } from './listCards'
 import { splitList, type WorkflowsSearch } from './listState'
-import { workflowPage, workflowRunDiagramHref } from './paths'
+import { workflowPage } from './paths'
 import { workflowState } from './present'
 import { runMark } from './runs'
 import { SpaceFolders, spaceTitle, workflowFolders } from './SpaceFolders'
@@ -205,10 +205,7 @@ export function WorkflowsList({
     checked: new Set(),
     onCheck: () => undefined,
     detailsHref: (row, hash) => {
-      const open = row.workflow?.open_live_run
-      const base = open
-        ? workflowRunDiagramHref(row.id, open.id, row.workflow?.instance)
-        : workflowPage(row.id, row.workflow?.instance)
+      const base = row.workflow ? workflowHref(row.workflow) : workflowPage(row.id, undefined)
       return `${base}${hash ? `#${hash}` : ''}`
     },
     onWatch: () => undefined,
