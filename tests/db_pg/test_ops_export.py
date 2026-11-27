@@ -100,6 +100,23 @@ TABLES = {
         ],
         "primaryKey": ["instance", "as_of"],
     },
+    "graph_coverage": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "as_of",
+            "documents_total",
+            "documents_extracted",
+            "documents_with_claims",
+            "units",
+            "flagged_units",
+            "rows",
+            "rows_quoted",
+            "rows_tied",
+            "second_pass_documents",
+        ],
+        "primaryKey": ["instance", "as_of"],
+    },
     "search_index": {
         "columns": [
             "instance",
@@ -459,7 +476,7 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
 
     env.storage.import_status["actions_daily"] = 400
     result = runner.tick(force=True)
-    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 9
+    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 10
 
     status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
     assert status["state"] == "failing" and status["consecutive_failures"] == 1
@@ -584,6 +601,73 @@ def test_graph_size_reads_the_claims_until_the_statistics_are_rebuilt(env, monke
     assert [{k: v for k, v in row.items() if not k.startswith("ontology_")} for row in exported] == [
         {"nodes": 1, "edges": 1, "claims": 3, "documents_with_claims": 2, "graph_enabled": True}
     ]
+
+
+def test_graph_coverage_counts_each_document_once_by_its_latest_record_and_names_nothing(env, monkeypatch):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.ops_export.instance_tables import read_instance_table
+
+    coverage = (
+        "INSERT INTO extraction_coverage (id, connection_id, file_id, content_sha256, job_id, units, rows, "
+        "rows_quoted, rows_tied, flagged_units, second_pass, created_at) VALUES "
+        "('v1', 'k', 'f1', 'a', 'j1', 5, 10, 4, 3, 1, NULL, now() - interval '2 days'), "
+        "('v2', 'k', 'f1', 'b', 'j2', 7, 20, 8, 6, 2, '{\"status\": \"done\", \"calls\": 3}'::jsonb, now()), "
+        "('v3', 'k', 'f2', 'c', 'j1', 2, 0, 0, 0, 0, '{\"status\": \"not_needed\", \"calls\": 0}'::jsonb, now()), "
+        "('v4', 'k', 'f4', 'd', 'j1', 100, 100, 100, 100, 100, '{\"status\": \"done\", \"calls\": 5}'::jsonb, now())"
+    )
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
+        for table in ("extraction_coverage", "corpus_file_sources", "corpus_files", "graph_collection_stats"):
+            conn.execute(sa.text(f"DELETE FROM {table}"))
+        for file_id, status, anchored in (
+            ("f1", "indexed", True),
+            ("f2", "indexed", True),
+            ("f3", "indexed", False),
+            ("f4", "failed", True),
+        ):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO corpus_files (id, corpus_id, filename, sha256, file_type, processing_status) "
+                    "VALUES (:id, 'c1', :id, 'x', 'txt', :status)"
+                ),
+                {"id": file_id, "status": status},
+            )
+            if anchored:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO corpus_file_sources (corpus_file_id, corpus_id, source_stable_id, source_doc_id) "
+                        "VALUES (:id, 'c1', :doc, :doc)"
+                    ),
+                    {"id": file_id, "doc": f"doc-{file_id}"},
+                )
+        conn.execute(sa.text(coverage))
+        conn.execute(
+            sa.text(
+                "INSERT INTO graph_collection_stats (corpus_id, nodes_count, claims_count, edges_count, "
+                "documents_with_claims) VALUES ('c1', 1, 1, 1, 2)"
+            )
+        )
+
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
+    _, off = read_instance_table("graph_coverage")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    columns, [on] = read_instance_table("graph_coverage")
+
+    assert on == {
+        "documents_total": 2,
+        "documents_extracted": 2,
+        "documents_with_claims": 2,
+        "units": 9,
+        "flagged_units": 2,
+        "rows": 20,
+        "rows_quoted": 8,
+        "rows_tied": 6,
+        "second_pass_documents": 1,
+    }
+    assert off[0]["documents_with_claims"] == 0 and off[0]["documents_extracted"] == 2
+    assert {column["name"] for column in columns if column["type"] != "integer"} == set()
 
 
 _ONTOLOGY_DOCUMENT = {

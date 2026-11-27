@@ -73,6 +73,21 @@ _GRAPH_SIZE_TOTALS = (
     "FROM per_collection"
 )
 
+_GRAPH_COVERAGE_TOTALS = (
+    "WITH inventory AS (SELECT cf.id AS file_id FROM corpus_files cf "
+    "JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
+    "WHERE cf.processing_status = 'indexed' AND cfs.source_doc_id IS NOT NULL), "
+    "latest AS (SELECT DISTINCT ON (e.file_id) e.file_id, e.units, e.rows, e.rows_quoted, e.rows_tied, "
+    "e.flagged_units, e.second_pass FROM extraction_coverage e JOIN inventory i ON i.file_id = e.file_id "
+    "ORDER BY e.file_id, e.created_at DESC, e.id) "
+    "SELECT (SELECT count(*) FROM inventory) AS documents_total, "
+    "count(*) AS documents_extracted, COALESCE(SUM(units), 0) AS units, "
+    'COALESCE(SUM(flagged_units), 0) AS flagged_units, COALESCE(SUM(rows), 0) AS "rows", '
+    "COALESCE(SUM(rows_quoted), 0) AS rows_quoted, COALESCE(SUM(rows_tied), 0) AS rows_tied, "
+    "count(*) FILTER (WHERE second_pass->>'calls' ~ '^[0-9]{1,9}$' AND (second_pass->>'calls')::int > 0) "
+    "AS second_pass_documents FROM latest"
+)
+
 _GRAPH_SIZE_STATEMENT_TIMEOUT_MS = 30_000
 
 _SEARCH_INDEX_STATEMENT_TIMEOUT_MS = 15_000
@@ -260,6 +275,12 @@ class OpsExportPgRepository:
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_GRAPH_SIZE_STATEMENT_TIMEOUT_MS}"))
             row = conn.execute(sa.text(_GRAPH_SIZE_TOTALS)).mappings().one()
+        return {name: int(value) for name, value in row.items()}
+
+    def graph_coverage_totals(self) -> dict[str, int]:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_GRAPH_SIZE_STATEMENT_TIMEOUT_MS}"))
+            row = conn.execute(sa.text(_GRAPH_COVERAGE_TOTALS)).mappings().one()
         return {name: int(value) for name, value in row.items()}
 
     def search_index_stats(self) -> dict[str, int | bool]:

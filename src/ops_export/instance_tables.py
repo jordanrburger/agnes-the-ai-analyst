@@ -20,6 +20,14 @@ IMPACT_PROPOSAL_COUNTS = (
 ROUTES_WINDOW_DAYS = 30
 ROUTE_FIELDS = ("model", "cascade_model", "source", "escalations", "format_failures")
 GRAPH_READS_WINDOW_DAYS = 90
+GRAPH_COVERAGE_COUNTS = (
+    "units",
+    "flagged_units",
+    "rows",
+    "rows_quoted",
+    "rows_tied",
+    "second_pass_documents",
+)
 NODE_COUNTS = ("attributed", "attributed_succeeded", "unattributed", "unattributed_succeeded")
 
 
@@ -172,6 +180,22 @@ def _graph_size_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     return _columns(row), [row]
 
 
+def _graph_coverage_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from app.switches import switch_value
+    from src.repositories import ops_export_repo
+
+    repo = ops_export_repo()
+    totals = repo.graph_coverage_totals()
+    with_claims = repo.graph_size_totals()["documents_with_claims"] if switch_value("graph") else 0
+    row = {
+        "documents_total": totals["documents_total"],
+        "documents_extracted": totals["documents_extracted"],
+        "documents_with_claims": with_claims,
+        **{name: totals[name] for name in GRAPH_COVERAGE_COUNTS},
+    }
+    return _columns(row), [row]
+
+
 def _search_index_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     from src.ingest.embeddings import embedding_dimension, embedding_model_name
     from src.repositories import ops_export_repo
@@ -239,6 +263,8 @@ def read_instance_table(
         return _chat_table()
     if table == "graph_size":
         return _graph_size_table()
+    if table == "graph_coverage":
+        return _graph_coverage_table()
     if table == "graph_reads_daily":
         return _graph_reads_table()
     if table == "fast_path_daily":
