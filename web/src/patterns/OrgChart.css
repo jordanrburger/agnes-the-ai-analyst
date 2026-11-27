@@ -659,6 +659,7 @@
 
 .org-chart__node .list-row__mark {
   flex: none;
+  min-width: 0;
   max-width: calc(32px * (1 - var(--oc-wf)));
   overflow: hidden;
   opacity: calc(1 - var(--oc-wf) * 1.6);
@@ -719,8 +720,8 @@
 }
 
 .org-chart__count {
-  height: calc(20px + 10px * var(--oc-wf));
-  min-width: calc(24px + 12px * var(--oc-wf));
-  padding: 0 calc(7px + 3px * var(--oc-wf));
-  font-size: calc(11px + 7px * var(--oc-wf));
+  height: calc(20px + 4px * var(--oc-wf));
+  min-width: calc(24px + 6px * var(--oc-wf));
+  padding: 0 calc(7px + 1px * var(--oc-wf));
+  font-size: calc(11px + 3px * var(--oc-wf));
 }

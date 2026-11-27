@@ -88,7 +88,7 @@ card. Filled numbers mean the card is closed. A person's agents hang under
 their card as a short list of names. What a card says follows the zoom: zoomed
 out it is the name and role in a smaller box, zoomed far out the name alone,
 so more of the company fits, and at normal size the box also holds the
-unit, the email, the counts in words and an absence. If
+unit, the email and an absence. If
 you are not in the directory yet, it opens from the top and says so.
 
 With a Highlight on, the chart opens the way down to each card it picks and

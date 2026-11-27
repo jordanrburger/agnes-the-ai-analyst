@@ -9,4 +9,4 @@
   Expand all, Collapse all and Export… share one bar; zoom and Fit moved into
   the canvas's corner. A card says more, in a bigger box, the closer you zoom:
   the name alone in a small box when zoomed far out, name and role in
-  between, and the unit, email, counts and an absence when zoomed in. The exported PNG and SVG follow the same look.
+  between, and the unit, email and an absence at normal size and closer. The exported PNG and SVG follow the same look.

@@ -246,12 +246,9 @@ function chartNode(
     countsLabel: facts ?? undefined,
     details:
       node.kind === 'person'
-        ? [
-            node.title ? node.unit : undefined,
-            node.email,
-            facts,
-            note === away ? undefined : away,
-          ].filter((line): line is string => Boolean(line))
+        ? [node.title ? node.unit : undefined, node.email, note === away ? undefined : away].filter(
+            (line): line is string => Boolean(line),
+          )
         : undefined,
     subtitle: sub,
     note,
