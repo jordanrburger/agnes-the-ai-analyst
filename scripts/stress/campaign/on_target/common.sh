@@ -20,9 +20,11 @@ admin_call() {
   [ -s "$ADMIN_JWT" ] || { echo "no admin token at $ADMIN_JWT; run mint_admin.sh" >&2; exit 1; }
   host=$1; method=$2; path=$3; body=${4:-}
   check_host "$host"
+  case "$path" in /api/*) ;; *) echo "admin path must start with /api/" >&2; exit 1 ;; esac
+  case "$path" in *@*|*" "*|*"\\"*) echo "admin path holds a forbidden character" >&2; exit 1 ;; esac
   if [ -n "$body" ]; then
-    sed 's/^/Authorization: Bearer /' "$ADMIN_JWT" | curl -sS --fail-with-body --max-time 60 -H @- -H 'Content-Type: application/json' -X "$method" -d "$body" "https://$host$path"
+    sed 's/^/Authorization: Bearer /' "$ADMIN_JWT" | curl -sS --globoff --fail-with-body --max-time 60 -H @- -H 'Content-Type: application/json' -X "$method" -d "$body" "https://$host$path"
   else
-    sed 's/^/Authorization: Bearer /' "$ADMIN_JWT" | curl -sS --fail-with-body --max-time 60 -H @- -X "$method" "https://$host$path"
+    sed 's/^/Authorization: Bearer /' "$ADMIN_JWT" | curl -sS --globoff --fail-with-body --max-time 60 -H @- -X "$method" "https://$host$path"
   fi
 }

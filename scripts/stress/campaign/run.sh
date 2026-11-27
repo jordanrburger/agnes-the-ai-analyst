@@ -167,15 +167,17 @@ for _ in $(seq 1 30); do lg "test -f $REMOTE/$G_RUN/otlp.exit" && { GEN_DONE=1; 
 [ "$GEN_DONE" = 1 ] || abort "otlp_ingest.py did not finish within 300 s of its end"
 sleep "$SETTLE"
 tg "sudo sh -c 'kill -0 \$(cat $T_RUN/caddy.pid)'" || { log "the Caddy log follower died during the run"; CADDY_DIED=1; }
+tg "sudo sh -c 'kill -0 \$(cat $T_RUN/health.pid)'" || echo health_poller_died >> "$R/collection-errors.txt"
+tg "sudo sh -c 'kill -0 \$(cat $T_RUN/sampler.pid)'" || echo sampler_died >> "$R/collection-errors.txt"
 stop_monitors
 collect_error() { echo "$1" >> "$R/collection-errors.txt"; log "could not collect $1"; }
 target_sudo ledger_dump.sh "$T0" > "$R/ledger.csv" || collect_error ledger
-target_sudo admin_api.sh "$STRESS_TARGET_HOST" GET "/api/admin/telemetry/health?window=1h" > "$R/health-1h.json"
+target_sudo admin_api.sh "$STRESS_TARGET_HOST" GET "/api/admin/telemetry/health?window=1h" > "$R/health-1h.json" || collect_error health-1h
 if [ "$RESTART_KIND" = "admin" ]; then
   target_sudo admin_api.sh "$STRESS_TARGET_HOST" GET "/api/admin/processes/restarts?limit=20" > "$R/restarts.json" || collect_error restarts
 fi
 if [ -z "${CADDY_DIED:-}" ] && tg "sudo test -s $T_RUN/caddy.log"; then
-  tg "sudo sh -c 'python3 $T_DIR/on_target/caddy_log.py < $T_RUN/caddy.log'" > "$R/caddy-non200.txt"
+  tg "sudo sh -c 'python3 $T_DIR/on_target/caddy_log.py < $T_RUN/caddy.log'" > "$R/caddy-non200.txt" || collect_error caddy-detail
   tg "sudo sh -c 'python3 $T_DIR/on_target/caddy_log.py --summary < $T_RUN/caddy.log'" > "$R/caddy-summary.txt" || { rm -f "$R/caddy-summary.txt"; collect_error caddy; }
 else
   log "no complete Caddy log; the run has no Caddy record"

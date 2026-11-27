@@ -177,6 +177,7 @@ class AdminApi:
             headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
             timeout=timeout,
             follow_redirects=False,
+            trust_env=False,
         )
 
     def close(self) -> None:
@@ -423,6 +424,7 @@ def create_user_identity(
         headers={"Cookie": f"web_csrf={csrf}"},
         timeout=30.0,
         follow_redirects=False,
+        trust_env=False,
     )
     if signed_in.status_code == 429:
         raise SystemExit(f"web sign-in for {email} rate-limited (429) despite pacing — retry the run")
@@ -436,6 +438,7 @@ def create_user_identity(
         headers={"Cookie": f"web_csrf={csrf}", "X-CSRF-Token": csrf},
         timeout=30.0,
         follow_redirects=False,
+        trust_env=False,
     )
     if confirm.status_code == 429:
         raise SystemExit(f"reset confirm for {email} rate-limited (429) despite pacing — retry the run")

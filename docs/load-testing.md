@@ -546,7 +546,10 @@ minute and every minute from it, without one into the first and last 15 minutes.
   minute medians and maxima) and `heavy_before` with `heavy_after`.
 - **No hidden damage**: `containers.*` shows OOM kills and observed restarts (0 outside
   the planned restart; counters are summed per container lifetime, so a restarted
-  replica's numbers stay valid), cores and throttled share per replica, memory growth;
+  replica's CPU stays valid, but an OOM kill just before a restart can be missed, so
+  `oom_kill_events` is a lower bound: check `containers-after.txt` and `dmesg` when a
+  replica restarted unplanned; a run without a planned restart is incomplete when an
+  api replica was seen not running), cores and throttled share per replica, memory growth;
   `drain` shows whether ingest kept up: the inbox (`inbox_pending_rows_max`,
   `inbox_oldest_pending_age_s_max`, `inbox_failed_rows_max`) for store-first ingest, the
   projection (`behind_any` false, no failed jobs), and no `failed_polls` (health) or

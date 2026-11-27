@@ -10,10 +10,16 @@ OVERLAY=$HERE/replicas.yml
 [ -s "$OVERLAY" ] || { echo "no $OVERLAY; generate it with replica_overlay.py" >&2; exit 1; }
 B=$STATE/backup
 cd "$APP"
-mkdir -p "$STATE"
-chmod 700 "$STATE"
+if [ ! -e "$STATE" ]; then
+  mkdir -p "$(dirname "$STATE")"
+  mkdir -m 700 "$STATE"
+fi
+[ "$(stat -c '%u %a' "$STATE")" = "0 700" ] || { echo "$STATE must be a root-owned directory with mode 700; use a dedicated directory" >&2; exit 1; }
 if [ -e "$B" ] && [ ! -f "$B/complete" ]; then
   echo "$B exists but is not a complete campaign backup; move it away first" >&2; exit 1
+fi
+if [ -f "$B/complete" ] && [ "$(cat "$B/app-dir" 2>/dev/null)" != "$APP" ]; then
+  echo "$B belongs to another compose directory; use a separate state directory" >&2; exit 1
 fi
 if [ -e "$B.partial" ]; then
   echo "$B.partial is left from an interrupted setup; inspect and remove it first" >&2; exit 1
@@ -35,6 +41,7 @@ json.dump({"state": "present" if path.exists() else "absent", "text": path.read_
 ' > "$B.partial/instance-overlay.json"
   python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["state"] in ("present", "absent") and isinstance(d["text"], str)' "$B.partial/instance-overlay.json"
   echo instance-overlay.json >> "$B.partial/files.txt"
+  printf '%s\n' "$APP" > "$B.partial/app-dir"
   touch "$B.partial/complete"
   mv "$B.partial" "$B"
 fi

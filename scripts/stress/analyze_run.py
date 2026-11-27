@@ -516,6 +516,10 @@ def analyze(directory: Path) -> dict[str, Any]:
         missing.append("mcp_streams_in_load")
     if "caddy" in out and out["caddy"]["load_minutes_without_otlp_access"]:
         missing.append("caddy_access_entries")
+    if run.meta.get("restart", "none") == "none" and any(
+        c.get("not_running_samples") for n, c in out.get("containers", {}).items() if "-api" in n
+    ):
+        missing.append("unplanned_replica_downtime")
     if "containers" in out and not out.get("sampler_covers_load"):
         missing.append("sampler_coverage")
     if "containers" in out and any(not c.get("cgroup", False) for c in out["containers"].values()):

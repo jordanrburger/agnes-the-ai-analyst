@@ -98,7 +98,7 @@ async def heavy_queries(args: argparse.Namespace) -> int:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
 
-    async with httpx.AsyncClient(base_url=base_url, timeout=timeout, limits=limits) as client:
+    async with httpx.AsyncClient(base_url=base_url, timeout=timeout, limits=limits, trust_env=False) as client:
 
         async def fire() -> None:
             started = time.time()
@@ -224,7 +224,7 @@ async def mcp_streams(args: argparse.Namespace) -> int:
 
     limits = httpx.Limits(max_connections=args.streams + 10, max_keepalive_connections=0)
     timeout = httpx.Timeout(connect=args.connect_timeout, read=None, write=10.0, pool=10.0)
-    async with httpx.AsyncClient(base_url=base_url, limits=limits, timeout=timeout) as client:
+    async with httpx.AsyncClient(base_url=base_url, limits=limits, timeout=timeout, trust_env=False) as client:
         holders = []
         for index in range(args.streams):
             if stop.is_set():
