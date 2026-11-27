@@ -67,7 +67,7 @@ refuse() {
   exit 1
 }
 
-if ! lg "mkdir -p $REMOTE/runs && mkdir $LOCK && { echo $OWNER > $LOCK/owner || { rmdir $LOCK; exit 1; }; }"; then
+if ! lg "mkdir -p $REMOTE/runs && mkdir $LOCK && { echo $OWNER > $LOCK/owner || { rm -rf $LOCK; exit 1; }; }"; then
   fail "another campaign holds $LOCK on the generator; one campaign per host pair"
 fi
 trap 'abort interrupted' INT TERM
@@ -81,7 +81,11 @@ if [ "$RESTART_KIND" = container ]; then
 fi
 APIS=$(compose "ps --format '{{.Name}}'" | grep -E -- '-api[0-9]+-[0-9]+$' | sort -V)
 [ -n "$APIS" ] || abort "no api replicas found on the target"
-for c in $APIS; do echo "$c $(tg "sudo docker inspect -f '{{.Config.Hostname}}' $c")"; done > "$R/replicas.txt"
+for c in $APIS; do
+  h=$(tg "sudo docker inspect -f '{{.Config.Hostname}}' $c")
+  [ -n "$h" ] || abort "could not read the host name of $c"
+  echo "$c $h"
+done > "$R/replicas.txt"
 CADDY=$(compose "ps --format '{{.Name}}' caddy" | head -1)
 [ -n "$CADDY" ] || abort "no caddy container on the target"
 PREFIX=${CADDY%caddy-*}
@@ -145,6 +149,8 @@ while [ "$REMAINING" -gt 0 ]; do
 done
 log "load window over"
 stop_side_load
+for _ in $(seq 1 12); do lg "! pgrep -f '$STRESS_REMOTE_DIR/[c]oncurrent_load.py .*$MINE' >/dev/null" && break; sleep 5; stop_side_load; done
+lg "! pgrep -f '$STRESS_REMOTE_DIR/[c]oncurrent_load.py .*$MINE' >/dev/null" || abort "the side load did not stop; stop it by hand before the next run"
 for _ in $(seq 1 30); do lg "test -f $REMOTE/$G_RUN/otlp.exit" && break; sleep 10; done
 sleep "$SETTLE"
 tg "sudo sh -c 'kill -0 \$(cat $T_RUN/caddy.pid)'" || { log "the Caddy log follower died during the run"; CADDY_DIED=1; }

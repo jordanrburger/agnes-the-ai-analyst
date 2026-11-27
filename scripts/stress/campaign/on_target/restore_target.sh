@@ -11,7 +11,9 @@ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["state"] i
 for f in .env Caddyfile instance-overlay.json; do
   [ -s "$B/$f" ] || { echo "backup is missing $f" >&2; exit 1; }
 done
-for f in $(sed -n 's/^COMPOSE_FILE=//p' "$B/.env" | tail -1 | tr -d "\"'" | tr ':' ' '); do
+SAVED_FILES=$(sed -n 's/^COMPOSE_FILE=//p' "$B/.env" | tail -1 | tr -d "\"'" | tr ':' ' ')
+[ -n "$SAVED_FILES" ] || { echo "the saved .env has no COMPOSE_FILE" >&2; exit 1; }
+for f in $SAVED_FILES; do
   [ -f "$B/$f" ] || { echo "the saved COMPOSE_FILE names $f, which is not in the backup" >&2; exit 1; }
 done
 (cd "$B" && docker compose --profile tls config -q) || { echo "the saved compose configuration does not validate" >&2; exit 1; }

@@ -532,10 +532,12 @@ minute and every minute from it, without one into the first and last 15 minutes.
   and isolated 503s with an empty body and `Retry-After: 1` look like Caddy's error page
   on `/api/otlp`. The per-minute counts alone do not prove which process wrote a
   response.
-- **Loss needs both sides**: `gen_*.lost_batches` counts batches the client never saw
-  delivered after the exporter's retries; the ledger's `client_gone_stored` shows how
-  many of those the receiver stored anyway (the answer was lost, not the data), and
-  `client_gone_lost` the ones it did not. `gen_step_summary.batches` splits delivery into
+- **Client-side loss is not server-side loss**: `gen_*.lost_batches` counts batches the
+  client never saw delivered after the exporter's retries. The ledger's
+  `client_gone_stored` and `client_gone_lost` count requests where the receiver itself
+  saw the client leave, stored or not; an answer lost after the receiver recorded
+  `accepted` shows in neither. Which client-lost batches landed can only be settled by
+  matching batch identities against the stored events. `gen_step_summary.batches` splits delivery into
   first try, after retry, lost, dropped at the cap and dropped by the scheduler. A step marked
   `client_limited` measured the generator, not the target.
 - **Latency must not grow with time**: compare `gen_before` with `gen_after` (p95 and p99
@@ -548,8 +550,10 @@ minute and every minute from it, without one into the first and last 15 minutes.
   projection (`behind_any` false, no failed jobs), and no `failed_polls`.
 - **`complete` must be true** (ledger rows, generator windows in every comparison
   window and its summary, the Caddy summary, container samples, valid health and inbox
-  polls, heavy-query minutes with successful queries for at least 90 % of the load, MCP
-  stream ticks covering the whole load with streams open, and for an admin restart a
+  polls, sampler rows covering the load with readable cgroup counters, OTLP access entries
+  in the Caddy summary, heavy-query minutes with successful queries for at least 90 % of
+  the load, MCP stream ticks covering the whole load with at least 95 % of the configured
+  streams open until the restart (`open_ok_min_in_load` shows the drop after it), and for an admin restart a
   `restarting` acknowledgement from every replica it targets) and `t0_source` should be `generator`. Generator windows
   run on the generator's clock, so a comparison window uses only the generator windows
   wholly inside its minutes.

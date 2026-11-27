@@ -69,6 +69,7 @@ def sample_containers(prefix: str) -> dict[str, Any]:
         cpu = key_values(cgroup / "cpu.stat") if cgroup else {}
         events = key_values(cgroup / "memory.events") if cgroup else {}
         containers[name.lstrip("/")] = {
+            "cgroup": cgroup is not None,
             "started": started,
             "restarts": int(restarts),
             "oom_killed": oom == "true",

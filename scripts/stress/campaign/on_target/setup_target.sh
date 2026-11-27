@@ -54,6 +54,9 @@ grep -q '^COMPOSE_FILE=.*docker-compose.stress-replicas.yml' .env \
   || sed -i 's|^\(COMPOSE_FILE=.*\)$|\1:docker-compose.stress-replicas.yml|' .env
 grep -q '^COMPOSE_FILE=.*docker-compose.stress-replicas.yml' .env \
   || { echo "COMPOSE_FILE missing from .env; add the overlay by hand" >&2; exit 1; }
+docker compose --profile tls config -q \
+  || { echo "the campaign compose configuration does not validate; the app is untouched, put the files back with restore_target.sh" >&2; exit 1; }
+docker compose --profile tls pull -q --ignore-buildable
 STANDALONE=$(docker ps -aq --filter "label=com.docker.compose.project.working_dir=$APP" --filter label=com.docker.compose.service=app)
 [ -z "$STANDALONE" ] || echo "$STANDALONE" | xargs docker rm -f >/dev/null
 docker compose --profile tls up -d --remove-orphans

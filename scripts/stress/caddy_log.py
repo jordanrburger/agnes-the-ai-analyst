@@ -16,8 +16,9 @@ whose URI contains one of --path (default /api/otlp and /api/query): UTC time,
 level, logger, message, URI, status, upstream, error id, error text, duration.
 Error-log entries of the reverse proxy (dial errors, upstream resets) are printed
 for the same paths whatever their status. --since and --until bound the window
-(HH:MM:SS, UTC). --summary counts access-log entries only, once each, per minute,
-matched --path and status (tab-separated): the number to compare against the outcome
+(HH:MM:SS, UTC). --summary counts access-log entries only, once each, per UTC minute
+(YYYY-MM-DDTHH:MM), matched --path and status, plus a "total" row per minute and path
+with every access entry including the served ones (tab-separated): the number to compare against the outcome
 ledger. A refusal the application wrote shows in both; a 503 Caddy wrote itself has
 no ledger row. OTLP 5xx well above the ledger's refusals and failures around the same
 minutes are a reason to read the matching access and error lines; the counts alone do
@@ -38,8 +39,12 @@ def entries(stream: TextIO) -> Iterator[dict[str, object]]:
             yield record
 
 
+def moment(ts: object) -> datetime:
+    return datetime.fromtimestamp(float(str(ts)), tz=timezone.utc)
+
+
 def clock(ts: object) -> str:
-    return datetime.fromtimestamp(float(str(ts)), tz=timezone.utc).strftime("%H:%M:%S.%f")[:-3]
+    return moment(ts).strftime("%H:%M:%S.%f")[:-3]
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -62,14 +67,17 @@ def main(argv: Optional[list[str]] = None) -> int:
         if matched is None:
             continue
         status = record.get("status")
-        if isinstance(status, int) and status in ok:
-            continue
         when = clock(record["ts"])
         if (args.since and when < args.since) or (args.until and when[:8] > args.until):
             continue
         if args.summary:
             if str(record.get("logger", "")).startswith("http.log.access") and status is not None:
-                per_minute[(when[:5], matched, str(status))] += 1
+                minute = moment(record["ts"]).strftime("%Y-%m-%dT%H:%M")
+                per_minute[(minute, matched, "total")] += 1
+                if not (isinstance(status, int) and status in ok):
+                    per_minute[(minute, matched, str(status))] += 1
+            continue
+        if isinstance(status, int) and status in ok:
             continue
         duration = record.get("duration")
         print(

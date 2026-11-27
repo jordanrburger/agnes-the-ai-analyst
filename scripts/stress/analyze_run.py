@@ -43,6 +43,8 @@ complete      false when a record the run needs is missing or empty
 REFUSED = {"busy", "db_unavailable", "inbox_full", "client_gone_lost", "too_large", "undecodable"}
 FAILED = {"failed"}
 TICK_GAP_S = 60
+STREAMS_KEPT = 0.95
+SAMPLE_GAP_S = 60
 PROCESSING = {"processed", "processing_undecodable", "processing_failed"}
 
 
@@ -259,10 +261,14 @@ def mcp(run: Run) -> dict[str, Any]:
             "error_kinds": sorted({f"{r.get('status')}/{r.get('err')}" for r in errors}),
             "non_200_opens": sum(1 for r in rows if r.get("ev") == "open" and r.get("status") != 200),
             "open_ok_min_in_load": min((t.get("open_ok", 0) for t in ticks), default=0),
+            "open_ok_min_before_restart": min(
+                (t.get("open_ok", 0) for t in ticks if run.restart is None or t["t"] < run.restart.timestamp()),
+                default=0,
+            ),
             "ticks_cover_load": bool(ticks)
             and ticks[0]["t"] <= low + TICK_GAP_S
             and ticks[-1]["t"] >= high - TICK_GAP_S
-            and all(b["t"] - a["t"] <= TICK_GAP_S for a, b in zip(ticks, ticks[1:])),
+            and all(b["t"] - a["t"] < TICK_GAP_S for a, b in zip(ticks, ticks[1:])),
         }
     }
 
@@ -273,7 +279,8 @@ def caddy(run: Run) -> dict[str, Any]:
         return {}
     by_status: dict[str, Counter[str]] = defaultdict(Counter)
     gateway_by_minute: dict[str, Counter[str]] = defaultdict(Counter)
-    in_load = {m.strftime("%H:%M") for m in run.minutes}
+    access: Counter[str] = Counter()
+    in_load = {m.strftime("%Y-%m-%dT%H:%M") for m in run.minutes}
     for line in path.read_text().splitlines():
         parts = line.split("\t")
         if len(parts) != 4:
@@ -281,12 +288,16 @@ def caddy(run: Run) -> dict[str, Any]:
         minute, kind, status, count = parts
         if minute not in in_load:
             continue
+        if status == "total":
+            access[kind] += int(count)
+            continue
         by_status[kind][status] += int(count)
         if status in ("502", "503", "504"):
             gateway_by_minute[kind][minute] += int(count)
     return {
         "caddy": {
             "load_minutes_only": True,
+            "access_entries": dict(access),
             "non_2xx_by_status": {k: dict(v) for k, v in by_status.items()},
             "gateway_errors_by_minute": {k: dict(sorted(v.items())) for k, v in gateway_by_minute.items()},
         }
@@ -328,21 +339,29 @@ def containers(run: Run) -> dict[str, Any]:
     rows = [r for r in jsonl(run.dir / "sampler.jsonl") if low <= r["t"] <= high]
     if len(rows) < 3:
         return {}
+    times = [r["t"] for r in rows]
+    covers = (
+        times[0] <= low + SAMPLE_GAP_S
+        and times[-1] >= high - SAMPLE_GAP_S
+        and all(b - a < SAMPLE_GAP_S for a, b in zip(times, times[1:]))
+    )
     names = sorted({name for row in rows for name in row["c"]})
     result: dict[str, Any] = {}
     for name in names:
-        samples = [r["c"][name] for r in rows if name in r["c"]]
-        periods = lifetime_delta(rows, name, "nr_periods", run.load_start)
-        usage, usage_from = lifetime_span(rows, name, "usage_usec", run.load_start)
+        own = [r for r in rows if name in r["c"]]
+        samples = [r["c"][name] for r in own]
+        periods = lifetime_delta(own, name, "nr_periods", run.load_start)
+        usage, usage_from = lifetime_span(own, name, "usage_usec", run.load_start)
         lifetimes = sorted({s["started"] for s in samples})
         result[name] = {
-            "cores": round(usage / 1e6 / max(1.0, rows[-1]["t"] - usage_from), 2),
-            "throttled_share": round(lifetime_delta(rows, name, "nr_throttled", run.load_start) / periods, 3)
+            "cgroup": all(s.get("cgroup", True) for s in samples),
+            "cores": round(usage / 1e6 / max(1.0, own[-1]["t"] - usage_from), 2),
+            "throttled_share": round(lifetime_delta(own, name, "nr_throttled", run.load_start) / periods, 3)
             if periods > 0
             else None,
             "mem_gib_max": round(max(s["mem"] for s in samples) / 2**30, 2),
             "mem_gib_end": round(samples[-1]["mem"] / 2**30, 2),
-            "oom_kill_events": lifetime_delta(rows, name, "oom_kill_events", run.load_start),
+            "oom_kill_events": lifetime_delta(own, name, "oom_kill_events", run.load_start),
             "oom_killed_flag": any(s["oom_killed"] for s in samples),
             "observed_restarts": len(lifetimes) - 1,
         }
@@ -350,6 +369,7 @@ def containers(run: Run) -> dict[str, Any]:
     available = [r["host_mem_avail_kb"] for r in rows if r.get("host_mem_avail_kb")]
     return {
         "containers": result,
+        "sampler_covers_load": covers,
         "host_load_max": max(loads, default=None),
         "host_mem_avail_gib_min": round(min(available) / 2**20, 1) if available else None,
     }
@@ -366,6 +386,7 @@ def drain(run: Run) -> dict[str, Any]:
         "drain": {
             "polls": len(polls),
             "failed_polls": len(polls) - len(fresh),
+            "inbox_failed_polls": len(polls) - len(inbox),
             "lag_s_max": max((f.get("lag_seconds") or 0 for f in fresh), default=None),
             "sessions_behind_max": max((f.get("sessions_behind") or 0 for f in fresh), default=None),
             "queued_jobs_max": max((f.get("queued_jobs") or 0 for f in fresh), default=None),
@@ -441,16 +462,25 @@ def analyze(directory: Path) -> dict[str, Any]:
         run.minutes
     ):
         missing.append("heavy_minutes")
-    if run.meta.get("streams", "0") != "0" and not (
-        out.get("mcp", {}).get("open_ok_min_in_load") and out["mcp"].get("ticks_cover_load")
+    streams = int(run.meta.get("streams", "0"))
+    if streams and not (
+        out.get("mcp", {}).get("open_ok_min_before_restart", 0) >= STREAMS_KEPT * streams
+        and out["mcp"].get("ticks_cover_load")
     ):
         missing.append("mcp_streams_in_load")
+    if "caddy" in out and not out["caddy"]["access_entries"].get("/api/otlp"):
+        missing.append("caddy_access_entries")
+    if "containers" in out and not out.get("sampler_covers_load"):
+        missing.append("sampler_coverage")
+    if "containers" in out and any(not c["cgroup"] for c in out["containers"].values()):
+        missing.append("cgroup_counters")
     restart_spec = run.meta.get("restart", "none")
     if restart_spec.startswith("admin:"):
         restarting = out.get("restart_restarting", 0)
         expected = len(replica_hosts(run.dir / "replicas.txt")) if restart_spec.startswith("admin:api@") else 1
         if restarting < expected:
             missing.append("restart_acks")
+        out["restart_expected_min"] = expected
     out["missing"] = missing
     out["complete"] = not missing
     return out
