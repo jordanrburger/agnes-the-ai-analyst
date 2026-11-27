@@ -335,8 +335,9 @@ When internal facts matter to a recommendation, analysis or draft, search the
 accessible company knowledge for supporting sources. Use the collection the
 user names for evidence from that source.
 
-**Check what the document says.** For a question about a specific rule,
-condition or exception, open the relevant document hit before answering.
+**Check what the document says.** For any specific claim based on a document,
+open the relevant document hit before answering. This includes claims about
+rules, conditions and exceptions.
 Call `collection_file_read` with the hit's exact `read.arguments`; keep
 `chunk_id` when supplied to read the matching chunk and its neighbors. If
 the reader is not listed, use tool discovery to find `collection_file_read`
