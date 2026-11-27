@@ -2250,3 +2250,158 @@ describe('Inbox fixes an agent in place', () => {
     vi.useRealTimers()
   })
 })
+
+function serveSignal(signal: Partial<{ key: string; href: string | null; failed: boolean }> = {}) {
+  handlers.set('GET /api/v1/agents/index', () => json({ agents: [] }))
+  handlers.set('GET /api/v1/agent-schedules', () => json({ data: [] }))
+  handlers.set('GET /api/admin/dashboard/signals', () =>
+    json({
+      zone: 'needs_fixing',
+      signals: [
+        {
+          key: 'artifact_viewer_held',
+          title: 'Viewer data held by code review',
+          zone: 'needs_fixing',
+          severity: 'action',
+          failed: false,
+          count: 1,
+          href: '/admin/legacy-queue',
+          blurb: '1 version’s viewer data waits for an admin.',
+          ...signal,
+        },
+      ],
+    }),
+  )
+}
+
+describe('Inbox admin checks', () => {
+  const SIGNAL_ROW = 'lead:signal:artifact_viewer_held'
+
+  it('opens an admin check in the pane instead of leaving for Admin', async () => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    serveSignal()
+    const router = mount([], [[]], { admin: true })
+    const checks = await screen.findByRole('region', { name: 'Admin checks' })
+    expect(checks.querySelector('a[href="/admin/legacy-queue"]')).toBeNull()
+    await userEvent.click(within(checks).getByText('Viewer data held by code review'))
+    expect(router.state.location.search).toMatchObject({ item: SIGNAL_ROW })
+    const pane = await screen.findByRole('region', { name: 'Viewer data held by code review' })
+    expect(
+      within(pane).getByText('1 version’s viewer data waits for an admin.'),
+    ).toBeInTheDocument()
+    expect(within(pane).getByRole('link', { name: 'Open in Admin' })).toHaveAttribute(
+      'href',
+      '/admin/legacy-queue',
+    )
+    expect(checks.querySelector(`[data-inbox-row="${SIGNAL_ROW}"] [data-selected]`)).not.toBeNull()
+    expect(go).not.toHaveBeenCalled()
+    go.mockRestore()
+  })
+
+  it('opens the pane from Review too', async () => {
+    serveSignal()
+    const router = mount([], [[]], { admin: true })
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Review: Viewer data held by code review' }),
+    )
+    expect(router.state.location.search).toMatchObject({ item: SIGNAL_ROW })
+    expect(
+      await screen.findByRole('region', { name: 'Viewer data held by code review' }),
+    ).toBeInTheDocument()
+  })
+
+  it('renders the Admin page natively in the pane when the web app serves it', async () => {
+    serveSignal({ href: '/me/issues' })
+    mount([], [[]], { admin: true, at: `${PAGE}?item=${SIGNAL_ROW}` })
+    const pane = await screen.findByRole('region', { name: 'Viewer data held by code review' })
+    expect(
+      within(pane).getByText('1 version’s viewer data waits for an admin.'),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(pane.querySelector('.index-page')).not.toBeNull())
+    expect(within(pane).getByRole('link', { name: 'Open in Admin' })).toHaveAttribute(
+      'href',
+      '/me/issues',
+    )
+  })
+
+  it('says why when a check could not run', async () => {
+    serveSignal({ failed: true })
+    mount([], [[]], { admin: true, at: `${PAGE}?item=${SIGNAL_ROW}` })
+    const pane = await screen.findByRole('region', {
+      name: 'Viewer data held by code review: couldn’t check',
+    })
+    expect(within(pane).getByText(/Agnes couldn’t run this check/)).toBeInTheDocument()
+  })
+
+  it('opens a focused check with Enter, walks on with the arrow keys and closes with Esc', async () => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    serveSignal()
+    const router = mount([request('r1', 'Lucie wants access', { read_at: read })], [[]], {
+      admin: true,
+    })
+    const checks = await screen.findByRole('region', { name: 'Admin checks' })
+    const checkRow = checks.querySelector<HTMLElement>(`[data-inbox-row="${SIGNAL_ROW}"]`)
+    await userEvent.keyboard('{ArrowDown}')
+    expect(checkRow).toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    expect(router.state.location.search).toMatchObject({ item: SIGNAL_ROW })
+    expect(go).not.toHaveBeenCalled()
+    await userEvent.keyboard('{ArrowDown}')
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ item: 'r1' }))
+    await userEvent.keyboard('{ArrowUp}')
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ item: SIGNAL_ROW }))
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(router.state.location.search).not.toHaveProperty('item'))
+    go.mockRestore()
+  })
+
+  it('says the check is clear when it is gone from the list', async () => {
+    serveSignal()
+    mount([], [[]], { admin: true, at: `${PAGE}?item=lead:signal:store_lint` })
+    expect(await screen.findByText('Nothing waits here any more')).toBeInTheDocument()
+  })
+
+  it('is a link to its own Inbox address, so it can open in a new tab', async () => {
+    serveSignal()
+    mount([], [[]], { admin: true })
+    const checks = await screen.findByRole('region', { name: 'Admin checks' })
+    const link = within(checks).getByText('Viewer data held by code review').closest('a')
+    expect(link?.getAttribute('href')).toContain('item=lead%3Asignal%3Aartifact_viewer_held')
+  })
+
+  it('waits for the admin checks before saying a linked one is clear', async () => {
+    serveSignal()
+    let release = () => {}
+    const signals = handlers.get('GET /api/admin/dashboard/signals')!
+    handlers.set(
+      'GET /api/admin/dashboard/signals',
+      (req) => new Promise<Response>((done) => (release = () => done(signals(req) as Response))),
+    )
+    mount([], [[]], { admin: true, at: `${PAGE}?item=${SIGNAL_ROW}` })
+    await screen.findByRole('region', { name: 'Admin check' })
+    expect(screen.queryByText('Nothing waits here any more')).not.toBeInTheDocument()
+    release()
+    expect(
+      await screen.findByRole('region', { name: 'Viewer data held by code review' }),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps the open check when a type filter is picked', async () => {
+    serveSignal()
+    mount([request('r1', 'Lucie wants access')], [[]], {
+      admin: true,
+      at: `${PAGE}?item=${SIGNAL_ROW}&type=Access%20request`,
+    })
+    expect(
+      await screen.findByRole('region', { name: 'Viewer data held by code review' }),
+    ).toBeInTheDocument()
+  })
+
+  it('still sends agent rows to the agent', async () => {
+    serveFailedAgent()
+    handlers.set('GET /api/admin/dashboard/signals', () => json({ zone: 'x', signals: [] }))
+    mount([], [[]], { admin: true })
+    const agents = await screen.findByRole('region', { name: 'Agents' })
+    expect(agents.querySelector('[data-inbox-lead] a[href]')).not.toBeNull()
+  })
+})

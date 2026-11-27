@@ -1,0 +1,206 @@
+import { Button, Tooltip } from '@keboola/design'
+import { ChevronLeftIcon, Maximize2Icon, XIcon } from '@keboola/design/icons'
+import { useState } from 'react'
+import { AppLink, OutcomeView, StateView } from '../../patterns'
+import { RecordTitle } from '../../patterns/RecordTitle'
+import type { DayItem } from '../dashboard/dayModel'
+import { InboxMark } from './InboxMark'
+import { NativePage } from './NativePage'
+import { PANE_ID } from './InboxPane'
+import { paneContent, type PaneRoute } from './paneContent'
+import { PaneSkeleton } from './skeletons'
+
+export type SignalDay = Extract<DayItem, { kind: 'signal' }>
+
+export const SIGNAL_ROW_PREFIX = 'lead:signal:'
+
+export const isSignalRowId = (id: string | undefined): id is string =>
+  !!id && id.startsWith(SIGNAL_ROW_PREFIX)
+
+export function signalPaneContent(href: string, routes: PaneRoute[], origin?: string) {
+  return paneContent(
+    { kind: 'admin_queue', url: href, frame_url: null, target_id: null },
+    routes,
+    origin,
+  )
+}
+
+export function signalWhy(day: SignalDay): string {
+  if (day.signal.failed) return 'Agnes couldn’t run this check. Open it in Admin to see why.'
+  return day.signal.blurb
+}
+
+const ICON_STYLE = { color: 'var(--ds-text-muted)' } as const
+const PANE_STYLE = { height: '100%', minHeight: 0 } as const
+const BODY_STYLE = { flex: 1, minHeight: 0, overflow: 'auto' } as const
+
+export interface SignalPaneProps {
+  day: SignalDay | undefined
+  loading: boolean
+  failed?: boolean
+  onRetry?: () => void
+  routes: PaneRoute[]
+  fullScreen: boolean
+  onClose: () => void
+  onLeave: (href: string) => void
+}
+
+export function SignalPane({
+  day,
+  loading,
+  failed = false,
+  onRetry,
+  routes,
+  fullScreen,
+  onClose,
+  onLeave,
+}: SignalPaneProps) {
+  const href = day?.action.href ?? null
+  const content = href ? signalPaneContent(href, routes) : null
+  const native = content?.kind === 'native' ? content : null
+  const [deniedHref, setDeniedHref] = useState<string | null>(null)
+  const denied = !!native && deniedHref === native.href
+  const [current, setCurrent] = useState<{ from: string; at: string } | null>(null)
+  const fullHref = native && current?.from === native.href ? current.at : href
+  const pad = fullScreen ? '16px' : '20px 24px'
+  return (
+    <section
+      id={PANE_ID}
+      tabIndex={-1}
+      aria-label={day ? day.title : 'Admin check'}
+      data-pane="detail"
+      data-signal-pane={day?.signal.key ?? ''}
+      className="tw:flex tw:flex-col"
+      style={PANE_STYLE}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          height: fullScreen ? 52 : 48,
+          flex: '0 0 auto',
+          padding: fullScreen ? '0 8px' : '0 16px',
+          borderBottom: '1px solid var(--ds-border)',
+          boxSizing: 'border-box',
+        }}
+      >
+        {fullScreen && (
+          <Button
+            variant="invisible"
+            size="icon-sm"
+            aria-label="Back"
+            style={{ width: 44, height: 44, ...ICON_STYLE }}
+            onClick={onClose}
+          >
+            <ChevronLeftIcon aria-hidden size={20} />
+          </Button>
+        )}
+        {day && (
+          <InboxMark
+            kind="admin_queue"
+            targetType={day.signal.key}
+            size={20}
+            classic={{ size: 20, glyph: 12, radius: 6 }}
+          />
+        )}
+        {day && (
+          <RecordTitle variant="bar" title={day.title}>
+            {day.title}
+          </RecordTitle>
+        )}
+        <div className="tw:ml-auto tw:flex tw:items-center tw:gap-1">
+          {day && fullHref && native && !denied && (
+            <Tooltip tooltip="Open in Admin" triggerAsChild>
+              <Button asChild variant="invisible" size="icon-sm" style={ICON_STYLE}>
+                <AppLink href={fullHref} aria-label="Open in Admin">
+                  <Maximize2Icon aria-hidden size={16} />
+                </AppLink>
+              </Button>
+            </Tooltip>
+          )}
+          {!fullScreen && (
+            <Tooltip tooltip="Close · Esc" triggerAsChild>
+              <Button
+                variant="invisible"
+                size="icon-sm"
+                aria-label="Close"
+                style={ICON_STYLE}
+                onClick={onClose}
+              >
+                <XIcon aria-hidden size={16} />
+              </Button>
+            </Tooltip>
+          )}
+        </div>
+      </div>
+      <div className="inbox-pane__body" style={BODY_STYLE}>
+        {!day && loading ? (
+          <PaneSkeleton />
+        ) : !day && failed ? (
+          <StateView
+            state="failed"
+            size="page"
+            message="Admin checks could not be loaded."
+            action={
+              onRetry && (
+                <Button type="button" variant="secondary" size="small" onClick={onRetry}>
+                  Try again
+                </Button>
+              )
+            }
+          />
+        ) : !day ? (
+          <StateView
+            state="empty"
+            size="page"
+            title="Nothing waits here any more"
+            message="This admin check is clear now, or it is no longer in your Inbox."
+          />
+        ) : native ? (
+          <div style={{ padding: pad }}>
+            <div className="tw:mb-4 tw:flex tw:flex-col tw:items-start tw:gap-3">
+              <p className="tw:m-0 tw:text-sm tw:text-muted-foreground" data-signal-why>
+                {signalWhy(day)}
+              </p>
+              {day.signal.failed && (
+                <Button asChild variant="secondary" size="small">
+                  <AppLink href={fullHref ?? day.action.href}>Open in Admin</AppLink>
+                </Button>
+              )}
+            </div>
+            <NativePage
+              key={native.href}
+              href={native.href}
+              stylesheets={native.stylesheets}
+              onLocation={(at) => setCurrent({ from: native.href, at })}
+              onLeave={onLeave}
+              onUnavailable={(unavailable) => {
+                if (unavailable) setDeniedHref(native.href)
+              }}
+            />
+          </div>
+        ) : (
+          <OutcomeView
+            mark={
+              <InboxMark
+                kind="admin_queue"
+                targetType={day.signal.key}
+                size={44}
+                classic={{ size: 64, glyph: 28, radius: 16 }}
+              />
+            }
+            title={day.title}
+            description={signalWhy(day)}
+            actions={
+              <Button asChild variant="primary" size="small">
+                <AppLink href={day.action.href}>Open in Admin</AppLink>
+              </Button>
+            }
+            footnote="Only admins see this check."
+          />
+        )}
+      </div>
+    </section>
+  )
+}

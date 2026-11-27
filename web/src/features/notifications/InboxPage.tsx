@@ -5,6 +5,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useRouter } from '@tanstack/react-router'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { toast } from '../../patterns/toast'
@@ -40,7 +41,7 @@ import { isBacklog, kindLabel } from './kinds'
 import { ListSkeleton } from './skeletons'
 import { LoadMore as ClassicLoadMore } from './LoadMore'
 import { useLookNext } from '../../patterns/look'
-import { NEEDS_YOU_KEY, useNeedsYou } from '../dashboard/needsYouSource'
+import { NEEDS_YOU_KEY, SIGNALS_KEY, useNeedsYou } from '../dashboard/needsYouSource'
 import { useInboxKeys } from './useInboxKeys'
 import { useFoldedGroups } from './useFoldedGroups'
 import { SplitView } from '../../patterns/SplitView'
@@ -49,6 +50,7 @@ import { agentFix } from '../agent-fixes/model'
 import { syncRailBadge } from './railBadge'
 import { LeadResolve, NotificationResolve, RequestNotice } from './ResolveActions'
 import { inlineKind, useInboxResolve } from './useInboxResolve'
+import { SignalPane, isSignalRowId, type SignalDay } from './SignalPane'
 import { PHONE_QUERY, SPLIT_QUERY, useNarrow } from '../../patterns/useNarrow'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
@@ -210,6 +212,7 @@ export function InboxPage({
   const refocus = useRef<string | null>(null)
   const rows = useRef<Map<string, HTMLElement>>(new Map())
   const openId = search.item
+  const router = useRouter()
 
   const needs = useNeedsYou(
     api,
@@ -499,30 +502,42 @@ export function InboxPage({
       />
     )
   }
+  const leadHref = (rowKey: string) =>
+    router.buildLocation({ to: '/inbox', search: { ...search, item: rowKey } }).href
+  const openLead = (rowKey: string, replace = false) =>
+    onSearch({ ...search, item: rowKey }, replace)
   const lead: InboxLeadGroup[] = LEAD_GROUPS.map(({ key, label, kind }) => ({
     key,
     label,
     rows: leadItems
       .filter((item) => item.kind === kind && !resolvedGone.has(`lead:${item.id}`))
-      .map((item) => ({
-        key: `lead:${item.id}`,
-        href: item.action.href,
-        node: (
-          <InboxLeadRow
-            item={item}
-            now={now}
-            phone={phone}
-            action={leadAction(item, `lead:${item.id}`)}
-          />
-        ),
-      })),
+      .map((item) => {
+        const rowKey = `lead:${item.id}`
+        const opens = item.kind === 'signal'
+        return {
+          key: rowKey,
+          href: item.action.href,
+          open: opens ? (replace?: boolean) => openLead(rowKey, replace) : undefined,
+          node: (
+            <InboxLeadRow
+              item={item}
+              now={now}
+              phone={phone}
+              action={leadAction(item, rowKey)}
+              selected={opens ? openId === rowKey : undefined}
+              onOpen={opens ? () => openLead(rowKey) : undefined}
+              paneHref={opens ? leadHref(rowKey) : undefined}
+            />
+          ),
+        }
+      }),
   })).filter((group) => group.rows.length > 0)
   const agentCount = lead.find((group) => group.key === 'lead-agents')?.rows.length ?? 0
 
   const [folded, toggleGroup] = useFoldedGroups()
   const leadOrder = lead
     .filter((group) => !folded.has(group.key))
-    .flatMap((group) => group.rows.map((row) => ({ id: row.key, href: row.href })))
+    .flatMap((group) => group.rows.map((row) => ({ id: row.key, href: row.href, open: row.open })))
   const order = useMemo(
     () =>
       groups.flatMap((group) =>
@@ -538,6 +553,12 @@ export function InboxPage({
   const selected = openId
     ? (needsRows.find((item) => item.id === openId) ??
       updateRows.find((item) => item.id === openId))
+    : undefined
+  const signalOpen = isSignalRowId(openId)
+  const selectedSignal = signalOpen
+    ? needs.group.items.find(
+        (item): item is SignalDay => item.kind === 'signal' && `lead:${item.id}` === openId,
+      )
     : undefined
 
   useEffect(() => {
@@ -892,12 +913,35 @@ export function InboxPage({
         {listBody}
       </div>
       <p className="tw:sr-only" aria-live="polite">
-        {selected ? `Opened: ${selected.title}` : ''}
+        {selected
+          ? `Opened: ${selected.title}`
+          : selectedSignal
+            ? `Opened: ${selectedSignal.title}`
+            : ''}
       </p>
     </div>
   )
 
-  const pane = openId ? (
+  const pane = signalOpen ? (
+    <SignalPane
+      day={selectedSignal}
+      loading={
+        needs.group.state === 'loading' ||
+        needsYou.isPending ||
+        (isAdmin && needs.summary.signals === undefined)
+      }
+      failed={needs.failed}
+      onRetry={() => {
+        void queryClient.refetchQueries({ queryKey: SIGNALS_KEY })
+        needs.retryAgents()
+        needs.retryInbox()
+      }}
+      routes={routes}
+      fullScreen={narrow}
+      onClose={close}
+      onLeave={onLeave}
+    />
+  ) : openId ? (
     <InboxPane
       api={api}
       item={selected}
