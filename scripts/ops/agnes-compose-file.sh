@@ -268,33 +268,6 @@ agnes_gcp_logging_probe() {
     return 1
 }
 
-agnes_kai_overlay_adopt_gcp_logging() {
-    _acf_cdir=$1
-    _acf_kai="$_acf_cdir/docker-compose.kai-agent.yml"
-    _acf_gcp="$_acf_cdir/docker-compose.gcp-logging.yml"
-    [ -f "$_acf_kai" ] && [ -f "$_acf_gcp" ] || return 1
-    grep -q '^    logging:' "$_acf_kai" && return 0
-    if awk '
-        FNR == NR {
-            if ($0 ~ /^x-gcp-logging: &gcp-logging[[:space:]]*$/) { inside = 1; next }
-            if (inside && $0 ~ /^[^[:space:]]/) { inside = 0 }
-            if (inside && $0 !~ /^[[:space:]]*(#.*)?$/) { block[n++] = "    " $0 }
-            next
-        }
-        n == 0 { exit 1 }
-        { print }
-        /^  [A-Za-z0-9_.-]+:[[:space:]]*$/ {
-            print "    logging:"
-            for (i = 0; i < n; i++) print block[i]
-        }
-    ' "$_acf_gcp" "$_acf_kai" > "$_acf_kai.tmp"; then
-        mv "$_acf_kai.tmp" "$_acf_kai"
-    else
-        rm -f "$_acf_kai.tmp"
-        return 1
-    fi
-}
-
 # agnes_resolve_compose_file <compose_dir> <state_dir> [backend_override]
 #
 # Prints the colon-separated COMPOSE_FILE value to stdout.
@@ -388,7 +361,7 @@ AGNES_MANAGED_OVERLAYS="docker-compose.yml docker-compose.prod.yml \
 docker-compose.postgres.yml docker-compose.host-mount.yml \
 docker-compose.postgres-host-mount.yml docker-compose.tls.yml \
 docker-compose.gcp-logging.yml docker-compose.caddy-memory.yml \
-docker-compose.postgres-memory.yml"
+docker-compose.postgres-memory.yml docker-compose.kai-agent.yml"
 
 # agnes_compose_file_reconcile <resolved> <candidate>
 #
@@ -468,7 +441,6 @@ docker-compose.tls.yml
 Caddyfile
 static/maintenance.html
 scripts/ops/agnes-compose-file.sh
-scripts/ops/agnes-chat-runtime-reconcile.py
 scripts/ops/agnes-chat-sandbox-image.sh
 scripts/ops/agnes-native-runtime-bundle.py
 LIST

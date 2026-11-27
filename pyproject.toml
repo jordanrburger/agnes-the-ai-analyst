@@ -491,7 +491,6 @@ select = ["F", "B006", "B017", "B023", "PLE", "LOG", "RUF006", "DTZ"]
 "tests/test_chat_deck_preview_routes.py" = ["F811"]
 "tests/test_data_app_secrets_api.py" = ["F811"]
 "tests/test_data_app_settings_api.py" = ["F811"]
-"tests/test_kai_sandbox_profile_claim.py" = ["F811"]
 "tests/test_route_shadow_compare.py" = ["F811"]
 
 [tool.uv]

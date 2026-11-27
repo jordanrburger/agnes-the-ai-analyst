@@ -190,7 +190,6 @@ flowchart TB
     e_extracts[("Extracts tree<br/>[Container: Filesystem]")]
     e_analytics[("Analytics plane<br/>[Container: DuckDB #124; DuckLake]")]
     e_stateDisk[("Instance data disk<br/>[Container: Filesystem]")]
-    e_nativeRuntimeHost["Native runtime host operations<br/>[Container: Python, systemd, Docker CLI]"]
   end
   subgraph b2["Analyst workstation"]
     e_cli["agnes CLI<br/>[Container: Python]"]
@@ -287,9 +286,6 @@ flowchart TB
   e_telegramBot -->|"Linked chat ids and pending verification codes as JSON [File]"| e_stateDisk
   e_scheduler -->|"Last-run timestamps; reads the instance.yaml overlay [File]"| e_stateDisk
   e_appsRunner -->|"Data-app config.json, live memory reserve and shared admission lock [File]"| e_stateDisk
-  e_nativeRuntimeHost -->|"Reads the admin-selected runtime settings and imports verified conversation…"| e_stateDisk
-  e_nativeRuntimeHost -->|"Verifies conversation revisions and backup restoration [SQL]"| e_appState
-  e_nativeRuntimeHost -->|"Recreates the pinned runner as part of the selected host topology [Docker…"| e_appsRunner
   e_dbBackupJobs -->|"Dumps the database and restores it into scratch databases [Docker socket]"| e_appState
   e_hostCollector -->|"Scrapes /metrics and probes readyz and /api/health [HTTP]"| e_api
   e_hostCollector -->|"Reads database-level statistics as the monitoring role [SQL]"| e_appState
@@ -303,7 +299,7 @@ flowchart TB
   class e_spa,e_api,e_gateway,e_worker,e_cli,e_claudeCode,e_codex,e_grokBot container
   class e_appState,e_extracts,e_analytics,e_stateDisk,e_localAnalytics datastore
   class e_renderBrowser,e_renderEgressProxy,e_stepEgressProxy,e_computer,e_sandbox,e_sandboxMetadataGuard,e_fetchSqlRunner,e_sheetEngineWorker,e_dataApp ephemeral
-  class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_previewBrowser,e_previewEgressProxy,e_computersRunner,e_computersHost,e_telegramBot,e_coordination,e_nativeRuntimeHost infra
+  class e_caddy,e_scheduler,e_migrate,e_stateApplier,e_hostCollector,e_dbBackupJobs,e_dataMigrate,e_oneShotExtract,e_appsRunner,e_egressProxy,e_dataAppsEgressProxy,e_previewBrowser,e_previewEgressProxy,e_computersRunner,e_computersHost,e_telegramBot,e_coordination infra
   class e_businessUser,e_administrator person
 ```
 

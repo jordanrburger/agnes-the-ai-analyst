@@ -170,7 +170,7 @@ hard ceiling.
 ### Pinning the proxy and Postgres images
 
 The reverse proxy runs `caddy:2-alpine` and every Postgres side-car (the
-app-state `postgres`, plus `dispatcher-pg` where enabled, and `kai-agent-pg` where the deprecated Kai engine overlay is still on)
+app-state `postgres`, plus `dispatcher-pg` where enabled)
 runs `postgres:16-alpine`. To pin them by digest instead, typically to images
 in a registry you control, set the module variables `caddy_image` and
 `postgres_image`:
@@ -193,8 +193,8 @@ Postgres check finds the side-cars by that image name.
 The `postgres_image` digest must be of the Alpine variant of the official
 `postgres` image, or of an image with the same `postgres` user (uid 70) and
 the same entrypoint, at the major version the instance already runs. The
-module creates and owns the data directories of the `postgres`,
-`dispatcher-pg` and `kai-agent-pg` side-cars as uid 70, so an image whose
+module creates and owns the data directories of the `postgres` and
+`dispatcher-pg` side-cars as uid 70, so an image whose
 `postgres` user has another uid (the Debian variants use 999) cannot open
 them, and Postgres does not start on a data directory from another major
 version. An existing VM picks the value up on its next recreate. On a Compose self-host, set the same two
@@ -2211,9 +2211,10 @@ Sessions run on the **docker** provider: a self-hosted container per session on
 the host's own Docker daemon. The former embedded **kai-agent** turn engine
 provider is removed; see
 [`cloud-chat.md`](cloud-chat.md#removed-the-kai-agent-provider). The
-`customer-instance` Terraform module still accepts `kai_agent_enabled` and the
-`kai_agent_*` variables; they are deprecated and will be removed in a follow-up
-change, so leave `kai_agent_enabled` at `false` and set `chat_provider = "docker"`.
+`customer-instance` Terraform module no longer runs the engine: set
+`chat_provider = "docker"`, and delete the `kai_agent_*` and `kai_sandbox_*`
+inputs from the root module (the module-level ones are ignored for one release,
+then removed).
 
 **Full operator guide** — provider setup and prerequisites: [`cloud-chat.md`](cloud-chat.md)
 

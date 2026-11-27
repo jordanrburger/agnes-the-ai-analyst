@@ -1159,9 +1159,9 @@ fi
 if scenario_selected P; then
 run_scenario P
 app=ghcr.io/keboola/agnes-the-ai-analyst
-kai=europe-west1-docker.pkg.dev/example/agnes-sidecars/kai-agent
+dispatcher=europe-west1-docker.pkg.dev/example/agnes-sidecars/dispatcher
 {
-    echo "KAI_AGENT_IMAGE=$kai:new"
+    echo "DISPATCHER_IMAGE=$dispatcher:new"
     echo "AGNES_EXTRACTION_WORKER_IMAGE=$app:worker-pin"
     echo "AGNES_DATA_APPS_RUNTIME_IMAGE=example/data-app-runtime:1"
 } >> "$tmp/opt/agnes/.env"
@@ -1173,8 +1173,8 @@ $app:prev-running sha256:apprunning
 $app:worker-pin sha256:workerpin
 $app:alias-a sha256:multitag
 $app:alias-b sha256:multitag
-$kai:new sha256:kainew
-$kai:old sha256:kaiold
+$dispatcher:new sha256:dispatchernew
+$dispatcher:old sha256:dispatcherold
 example/data-app-runtime:1 sha256:runtime
 example/data-app-runtime:0 sha256:runtimeold
 EOF
@@ -1183,16 +1183,16 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
     READYZ_STATE_DIR="$readyz_state_dir" \
     FAKE_TOPOLOGY=single \
     FAKE_GC_IMAGES="$gc_images" \
-    FAKE_GC_IN_USE="sha256:apprunning sha256:kainew" \
+    FAKE_GC_IN_USE="sha256:apprunning sha256:dispatchernew" \
     WEBHOOK_URL="" \
     PATH="$fake_bin:$PATH" \
     bash "$sandboxed" || rc=$?
 [ "$rc" -eq 0 ] || fail "P: the tick must exit 0 (got $rc)"
 grep -qxF "docker image rm sha256:appstale" "$transcript" \
     || fail "P: the unused previous app tag must be removed"
-grep -qxF "docker image rm sha256:kaiold" "$transcript" \
-    || fail "P: the unused previous kai-agent tag must be removed"
-for kept in appcurrent apprunning workerpin multitag kainew runtime runtimeold; do
+grep -qxF "docker image rm sha256:dispatcherold" "$transcript" \
+    || fail "P: the unused previous dispatcher tag must be removed"
+for kept in appcurrent apprunning workerpin multitag dispatchernew runtime runtimeold; do
     grep -qF "docker image rm sha256:$kept" "$transcript" \
         && fail "P: sha256:$kept must never be removed"
 done
@@ -1206,7 +1206,7 @@ fi
 
 if scenario_selected Q; then
 run_scenario Q
-echo "KAI_AGENT_IMAGE=europe-west1-docker.pkg.dev/example/agnes-sidecars/kai-agent:new" >> "$tmp/opt/agnes/.env"
+echo "DISPATCHER_IMAGE=europe-west1-docker.pkg.dev/example/agnes-sidecars/dispatcher:new" >> "$tmp/opt/agnes/.env"
 gc_images=$tmp/gc-images
 cat > "$gc_images" <<EOF
 ghcr.io/keboola/agnes-the-ai-analyst:test-tag sha256:appcurrent
@@ -1380,19 +1380,21 @@ rm -rf "$tmp"
 fi
 
 if scenario_selected provider; then
-for provider_case in absolute-state-symlink kai default pin-kai malformed unreadable unsupported invalid-shape invalid-type missing-yaml runtime-unavailable; do
+for provider_case in absolute-state-symlink retired default pin-retired malformed unreadable unsupported invalid-shape invalid-type missing-yaml runtime-unavailable; do
     run_scenario "provider-$provider_case"
     provider_error=""
     case "$provider_case" in
         absolute-state-symlink)
-            printf 'chat:\n  provider: kai-agent\n' > "$tmp/opt/agnes/state/config.yaml"
+            printf 'chat: {}\n' > "$tmp/opt/agnes/state/config.yaml"
             ln -s "$tmp/opt/agnes/state/config.yaml" "$tmp/opt/agnes/state/instance.yaml"
             ;;
-        kai|missing-yaml|runtime-unavailable) printf 'chat:\n  provider: " kai-agent "\n' > "$tmp/opt/agnes/state/instance.yaml" ;;
+        retired) printf 'chat:\n  provider: " kai-agent "\n' > "$tmp/opt/agnes/state/instance.yaml"; provider_error=unsupported ;;
+        missing-yaml|runtime-unavailable) printf 'chat: {}\n' > "$tmp/opt/agnes/state/instance.yaml" ;;
         default) printf 'chat: {}\n' > "$tmp/opt/agnes/state/instance.yaml" ;;
-        pin-kai)
+        pin-retired)
             printf 'AGNES_CHAT_PROVIDER=" kai-agent "\n' >> "$tmp/opt/agnes/.env"
             printf 'chat:\n  provider: docker\n' > "$tmp/opt/agnes/state/instance.yaml"
+            provider_error=unsupported
             ;;
         malformed) printf 'chat: [secret-sentinel\n' > "$tmp/opt/agnes/state/instance.yaml"; provider_error=invalid ;;
         unreadable) mkdir "$tmp/opt/agnes/state/instance.yaml"; provider_error=unreadable ;;
@@ -1411,14 +1413,14 @@ for provider_case in absolute-state-symlink kai default pin-kai malformed unread
         WEBHOOK_URL="http://hook.invalid/x" PATH="$fake_bin:$PATH" \
         bash "$sandboxed" || rc=$?
     if [ -z "$provider_error" ]; then
-        [ "$rc" -eq 0 ] || fail "provider-$provider_case: Kai must upgrade without host PyYAML"
+        [ "$rc" -eq 0 ] || fail "provider-$provider_case: a host without Docker chat must upgrade without host PyYAML"
         grep -qF "docker compose up -d" "$transcript" || fail "provider-$provider_case: application must adopt"
-        grep -qF -- "--profile apps" "$transcript" && fail "provider-$provider_case: Kai must not select Docker chat"
+        grep -qF -- "--profile apps" "$transcript" && fail "provider-$provider_case: an unset provider must not select Docker chat"
         [ ! -s "$curl_called_file" ] || fail "provider-$provider_case: valid provider must not alert"
-        if [ "$provider_case" = pin-kai ]; then
-            grep -qF -- "--mount" "$transcript" && fail "provider-pin-kai: pin must bypass writable Docker config"
-        fi
     else
+        if [ "$provider_case" = pin-retired ]; then
+            grep -qF -- "--mount" "$transcript" && fail "provider-pin-retired: pin must bypass writable Docker config"
+        fi
         [ "$rc" -ne 0 ] || fail "provider-$provider_case: invalid config must stop adoption"
         grep -qF "docker compose up -d" "$transcript" && fail "provider-$provider_case: serving release must remain"
         [ "$(wc -l < "$curl_called_file" | tr -d ' ')" = 1 ] || fail "provider-$provider_case: failure must alert once"

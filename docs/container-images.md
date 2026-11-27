@@ -24,8 +24,8 @@ keboola/agnes-fleet. A developer machine reads them after
 `gcloud auth configure-docker europe-west1-docker.pkg.dev`. A VM reads them with
 its service account through the same credential helper, which the
 customer-instance startup script configures for the hosts of `image_repo`,
-`caddy_image`, `postgres_image`, `redis_image`, `extraction_worker_image`, `kai_agent_image`,
-`kai_sandbox_image` and `data_apps_runtime_image` when they are
+`caddy_image`, `postgres_image`, `redis_image`, `extraction_worker_image` and
+`data_apps_runtime_image` when they are
 `*-docker.pkg.dev`. It does not for `dispatcher_image`: moving it to a private
 registry on another host also needs that host's credential helper configured.
 

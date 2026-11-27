@@ -4,8 +4,8 @@ The manager used to write the row the moment the ``tool_call`` frame
 arrived — before the tool had run — so every row's ``duration_ms`` was NULL
 and the observability KPIs could say nothing about how long chat tools take.
 The engine emits a ``tool_result`` frame for every call, paired on
-``tool_use_id`` (``app/chat/runner.py`` and ``app/chat/kai_engine_provider.py``
-both stamp it), so the row is now written when the RESULT arrives, timed from
+``tool_use_id`` (``app/chat/runner.py`` stamps it), so the row is now
+written when the RESULT arrives, timed from
 the call frame's arrival at the manager, with ``result`` taken from the
 result frame's own ``is_error`` verdict. A call whose result never comes
 (the turn was aborted, the sandbox died) is still recorded — at turn end,

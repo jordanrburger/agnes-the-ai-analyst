@@ -164,13 +164,6 @@ EXPECTED = {
         "role": "roles/secretmanager.secretAccessor",
         "secret_id": "${each.value}",
     },
-    ("main.tf", "resource", "google_secret_manager_secret_iam_member", "vm_kai_agent"): {
-        "for_each": "${local.kai_agent_secrets}",
-        "member": "serviceAccount:${google_service_account.vm.email}",
-        "project": "${var.gcp_project_id}",
-        "role": "roles/secretmanager.secretAccessor",
-        "secret_id": "${each.value}",
-    },
     ("main.tf", "resource", "google_secret_manager_secret_iam_member", "vm_oauth"): {
         "for_each": "${local.per_instance_oauth_secrets}",
         "member": "serviceAccount:${google_service_account.vm.email}",
@@ -243,7 +236,7 @@ EXPECTED_DEFINITIONS = {
     "setsubtract(toset(compact([var.datadog_api_key_secret])), "
     "setunion(toset(keys(var.runtime_secret_env)), "
     "toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), "
-    "local.dispatcher_secrets, local.kai_agent_secrets, "
+    "local.dispatcher_secrets, "
     "local.per_instance_oauth_secrets)) : toset([])}",
     (".", "local.dev_defaults"): {
         "data_disk_gb": 20,
@@ -260,13 +253,6 @@ EXPECTED_DEFINITIONS = {
     (".", "local.dispatcher_secrets"): "${local.dispatcher_any_enabled ? "
     "toset(compact([var.dispatcher_key_secret, "
     "var.dispatcher_vertex_sa_secret])) : toset([])}",
-    (".", "local.kai_agent_any_enabled"): "${anytrue([for inst in local.all_instances : inst.kai_agent_enabled])}",
-    (".", "local.kai_agent_secrets"): "${local.kai_agent_any_enabled ? "
-    "setsubtract(toset(compact([var.kai_agent_jwt_secret])), "
-    "setunion(toset(keys(var.runtime_secret_env)), "
-    "toset(keys(var.runtime_secret_env_multiline)), "
-    "toset(var.runtime_secrets), local.dispatcher_secrets, "
-    "local.per_instance_oauth_secrets)) : toset([])}",
     (
         ".",
         "local.otel_collector_any_enabled",
@@ -275,7 +261,7 @@ EXPECTED_DEFINITIONS = {
     "setsubtract(toset(compact([var.otel_collector.token_secret])), "
     "setunion(toset(keys(var.runtime_secret_env)), "
     "toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), "
-    "local.dispatcher_secrets, local.kai_agent_secrets, "
+    "local.dispatcher_secrets, "
     "local.per_instance_oauth_secrets, local.datadog_secrets, "
     "toset(flatten([for inst in local.all_instances : keys(inst.runtime_secret_env)])))) : toset([])}",
     (".", "local.per_instance_oauth_secrets"): "${toset(flatten([for k, v in local.per_vm_oauth : [v.id, v.secret]]))}",
@@ -290,7 +276,7 @@ EXPECTED_DEFINITIONS = {
     "setunion(toset(keys(var.runtime_secret_env)), "
     "toset(keys(var.runtime_secret_env_multiline)), "
     "toset(var.runtime_secrets), local.dispatcher_secrets, "
-    "local.kai_agent_secrets, local.per_instance_oauth_secrets, "
+    "local.per_instance_oauth_secrets, "
     "local.datadog_secrets))}",
     (".", "local.runtime_secret_env_effective"): "${merge(var.runtime_secret_env, local.artifacts_secret_env)}",
     (".", "var.artifacts_enabled"): {"default": False, "type": "bool"},
@@ -319,15 +305,7 @@ EXPECTED_DEFINITIONS = {
         '"1.0"), dispatcher_enabled = optional(bool, false), '
         "data_apps_enabled = optional(bool, false), "
         'data_apps_subdomain_base = optional(string, ""), artifacts_host = '
-        'optional(string, ""), kai_agent_enabled = optional(bool, false), '
-        'kai_sandbox_backend = optional(string, "e2b"), '
-        "kai_sandbox_gateway_enabled = optional(bool), "
-        "kai_sandbox_warm_pool = optional(number, 0), kai_agent_image = "
-        'optional(string, ""), kai_agent_mem_limit = optional(string, '
-        '"2g"), kai_agent_cpus = optional(string, "1.0"), '
-        'kai_agent_pg_mem_limit = optional(string, "1g"), '
-        "kai_agent_broker_mcp_enabled = optional(bool, false), "
-        "kai_agent_broker_otlp_enabled = optional(bool, false), "
+        'optional(string, ""), '
         'deployment_env = optional(string, ""), otel_collector_enabled = '
         "optional(bool, false), runtime_secret_env = optional(map(string), "
         "{}), extraction_worker_enabled = optional(bool, false), "
@@ -359,7 +337,6 @@ EXPECTED_DEFINITIONS = {
     (".", "var.enable_datadog"): {"default": False, "type": "bool"},
     (".", "var.enable_gcp_logging"): {"default": True, "type": "bool"},
     (".", "var.gcp_project_id"): {"type": "string"},
-    (".", "var.kai_agent_jwt_secret"): {"default": "", "type": "string"},
     (".", "var.oauth_secret_name_template"): {"default": "", "type": "string"},
     (".", "var.prod_instance"): {
         "type": "${object({name = string, machine_type = optional(string, "
@@ -379,15 +356,7 @@ EXPECTED_DEFINITIONS = {
         '"1.0"), dispatcher_enabled = optional(bool, false), '
         "data_apps_enabled = optional(bool, false), "
         'data_apps_subdomain_base = optional(string, ""), artifacts_host = '
-        'optional(string, ""), kai_agent_enabled = optional(bool, false), '
-        'kai_sandbox_backend = optional(string, "e2b"), '
-        "kai_sandbox_gateway_enabled = optional(bool), "
-        "kai_sandbox_warm_pool = optional(number, 0), kai_agent_image = "
-        'optional(string, ""), kai_agent_mem_limit = optional(string, '
-        '"2g"), kai_agent_cpus = optional(string, "1.0"), '
-        'kai_agent_pg_mem_limit = optional(string, "1g"), '
-        "kai_agent_broker_mcp_enabled = optional(bool, false), "
-        "kai_agent_broker_otlp_enabled = optional(bool, false), "
+        'optional(string, ""), '
         'deployment_env = optional(string, ""), otel_collector_enabled = '
         "optional(bool, false), runtime_secret_env = optional(map(string), "
         "{}), extraction_worker_enabled = optional(bool, false), "

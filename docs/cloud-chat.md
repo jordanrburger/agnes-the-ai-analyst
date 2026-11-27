@@ -62,24 +62,26 @@ What to do:
   `AGNES_CHAT_PROVIDER=docker`), or `chat_provider = "docker"` in the
   `customer-instance` module's variables, then restart. Do not just delete the
   key: the app reads a missing provider as `docker`, but the host updater
-  (`agnes-auto-upgrade.sh`) still reads it as `kai-agent` and then skips the
-  docker sandbox preparation. The module provisions apps-runner, the sandbox
+  (`agnes-auto-upgrade.sh`) reads it as "no docker chat" and skips the docker
+  sandbox preparation, and it refuses to upgrade a host whose provider is still
+  pinned to `kai-agent`, alerting instead. The module provisions apps-runner, the sandbox
   image and `AGNES_INTERNAL_URL` for it. Until the provider is pinned, the
   admin overview shows chat as off with the removed provider named, and
   `/api/admin/chat/readiness` lists `chat_provider` under `missing`.
-- History of Kai chats stays readable. A Kai chat is imported into the docker
-  provider with the prepared workspace snapshot and continues there on its
-  next start; see
-  [Kai chats on the docker provider](#kai-chats-on-the-docker-provider-prepare-existing-workspaces-first),
-  [workspace transfer](native-runtime-workspace-transfer.md) and the
-  [native runtime migration](native-runtime-migration.md).
+- History of Kai chats stays readable. A Kai chat with a prepared workspace
+  snapshot continues on the docker provider on its next start; see
+  [Kai chats on the docker provider](#kai-chats-on-the-docker-provider) and
+  [Prepared Kai workspaces on native chat](native-runtime-workspace-transfer.md).
 - Remove the engine-only settings; Agnes no longer reads them:
   `chat.kai_agent_url`, `AGNES_CHAT_KAI_AGENT_URL`, `KAI_HOST_JWT_SECRET`,
   `KAI_BROKER_MCP_ENABLED`, the engine's E2B key settings and the
   `agnes admin kai` CLI group. The `/api/kai/*` routes and
   `/api/admin/kai/e2b-key` are gone.
-- The `customer-instance` module's `kai_agent_enabled` input is deprecated
-  and will be removed in a follow-up infra change; leave it `false`.
+- The `customer-instance` module no longer runs the engine. Its per-instance
+  `kai_agent_*` and `kai_sandbox_*` fields are ignored, the module-level
+  `kai_agent_*` and `kai_sandbox_image` inputs are ignored for one release and
+  then removed, and `chat_provider = "kai-agent"` fails the plan. Delete those
+  inputs from the root module and set `chat_provider = "docker"`.
 
 ## Removed: the `e2b` provider
 
@@ -2138,14 +2140,15 @@ apps-runner sidecar and an operator-built sandbox image; see
 The `kai-agent` provider is gone; see
 [Removed: the `kai-agent` provider](#removed-the-kai-agent-provider).
 
-## Kai chats on the docker provider: prepare existing workspaces first
+## Kai chats on the docker provider
 
-`chat.provider` is a restart-effect switch. Handoff retains the Agnes chat ID,
-messages, uploads and artifact objects. Durable per-chat state tracks runtime
-generations even after a sandbox reference is cleared.
+Handoff retains the Agnes chat ID, messages, uploads and artifact objects.
+Durable per-chat state tracks runtime generations even after a sandbox
+reference is cleared.
 
-- **Kai chat → docker.** Before cutover, stop source writers and import a complete
-  workspace archive using the [workspace-transfer runbook](native-runtime-workspace-transfer.md).
+- **Kai chat → docker.** A Kai chat continues from the workspace snapshot
+  prepared at cutover; see
+  [Prepared Kai workspaces on native chat](native-runtime-workspace-transfer.md).
   Native mode performs no Kai recovery requests. A missing, stale or invalid
   snapshot blocks the chat. When no snapshot was imported at all, the person gets
   the `session_awaiting_import` error, which turns the conversation read-only and
@@ -2157,13 +2160,6 @@ generations even after a sandbox reference is cleared.
   and keeps previous host files for recovery. The runner receives a bounded prompt
   excerpt plus the full persisted transcript at `/tmp/agnes-history.md`, including
   message parts and tool-call records.
-Every Kai-to-native import requires a complete export. Kai's
-file-browser API omits hidden/internal files and refuses some downloads, so it
-cannot prove a complete export. An operator must obtain the archive through the
-sandbox provider's administrative export facility. Managed roots are preserved
-in the private source archive but regenerated in the active workspace; custom
-skills or changes to managed scripts require explicit migration. Fully automatic
-switching with complete functional parity is not supported by this release.
 
 ## LLM provider: Google Vertex AI
 
@@ -3198,10 +3194,6 @@ chat turn a recorded thing instead of an in-memory one. See
   returns 503 until it recovers.
 
 ### Bundled native runtime releases
-
-For an existing instance, follow the [manual native runtime migration
-runbook](native-runtime-migration.md), including complete workspace transfer,
-shared host capacity, backup verification and managed boot reconciliation.
 
 The manually dispatched **Native runtime release variant** workflow takes a
 published application digest and its full revision. It builds the sandbox from
