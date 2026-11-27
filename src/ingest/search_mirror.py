@@ -13,7 +13,6 @@ BATCH = 1000
 BLOCK = 20000
 LOCK_TIMEOUT = "5s"
 STATEMENT_TIMEOUT = "30s"
-BUSY_STATES = frozenset({"55P03", "40P01"})
 
 _HASH = "encode(sha256(convert_to(COALESCE(c.text, ''), 'UTF8')), 'hex')"
 _UPSERT_VECTOR = (
@@ -224,18 +223,12 @@ def scan_window(conn: Any, after: str) -> Window:
     return Window(list(drifted), end)
 
 
-def repair(engine: Any, chunk_ids: Sequence[str]) -> bool:
-    try:
-        with engine.begin() as conn:
-            conn.execute(sa.text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
-            conn.execute(sa.text(f"SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT}'"))
-            lock_chunks(conn, chunk_ids)
-            sync_chunks(conn, chunk_ids)
-    except sa.exc.OperationalError as exc:
-        if getattr(exc.orig, "sqlstate", None) in BUSY_STATES:
-            return False
-        raise
-    return True
+def repair(engine: Any, chunk_ids: Sequence[str]) -> None:
+    with engine.begin() as conn:
+        conn.execute(sa.text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
+        conn.execute(sa.text(f"SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT}'"))
+        lock_chunks(conn, chunk_ids)
+        sync_chunks(conn, chunk_ids)
 
 
 def scan(engine: Any, after: str) -> Window:

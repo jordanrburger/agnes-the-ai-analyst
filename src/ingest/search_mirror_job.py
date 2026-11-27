@@ -6,8 +6,9 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from src import disk_guard
-from src.ingest import search_mirror
+import sqlalchemy as sa
+
+from src.ingest import search_mirror, search_mirror_disk
 
 logger = logging.getLogger(__name__)
 
@@ -18,9 +19,13 @@ COARSE_SECONDS = 2.0
 PROBE_SECONDS = 3.0
 REST_RATIO = 1.0
 BUSY_REST_SECONDS = 60.0
-FAILURE_REST_SECONDS = 300.0
+TIMEOUT_REST_SECONDS = 300.0
 LOW_DISK_REST_SECONDS = 1800.0
-CHUNK_BYTES_ESTIMATE = 8 * 1024
+RETRY_STATES = {
+    "55P03": ("busy", BUSY_REST_SECONDS),
+    "40P01": ("busy", BUSY_REST_SECONDS),
+    "57014": ("timeout", TIMEOUT_REST_SECONDS),
+}
 CONTINUATION_PRIORITY = -1
 
 _CURSOR_LOCK = threading.Lock()
@@ -43,16 +48,6 @@ def _move_deep(position: str | None) -> None:
     global _deep_after
     with _CURSOR_LOCK:
         _deep_after = position or ""
-
-
-def _low_disk() -> disk_guard.LowDisk | None:
-    from src.db import _get_data_dir
-
-    reading = disk_guard.reading(_get_data_dir())
-    if reading is None:
-        return None
-    budget = disk_guard.DiskBudget(reading.free_bytes, reading.floor_bytes, (), 0)
-    return budget.admit(disk_guard.DiskNeed(output_bytes=search_mirror.BATCH * CHUNK_BYTES_ESTIMATE))
 
 
 def _result(
@@ -89,38 +84,65 @@ def _coarse_probe(engine: Any) -> str | None:
     return None
 
 
+def _retry(exc: Exception) -> tuple[str, float] | None:
+    if isinstance(exc, sa.exc.OperationalError):
+        return RETRY_STATES.get(getattr(exc.orig, "sqlstate", None))
+    return None
+
+
+def _retry_result(exc: Exception, started: float, synced: int, cursor: str | None, where: str) -> dict[str, Any]:
+    retry = _retry(exc)
+    if retry is None:
+        raise exc
+    status, rest = retry
+    logger.warning("collections search mirror: %s after %d chunks %s, retrying: %s", status, synced, where, exc.orig)
+    return _result(status, started, synced, cursor or None, True, rest, error=str(exc.orig))
+
+
+def _refused(
+    verdict: search_mirror_disk.Verdict, started: float, synced: int, cursor: str, first: bool
+) -> dict[str, Any]:
+    logger.warning(
+        "collections search mirror: not %s after %d chunks, %s; it retries in %d min",
+        "started" if first else "continued",
+        synced,
+        verdict.reason,
+        LOW_DISK_REST_SECONDS // 60,
+    )
+    return _result(
+        verdict.status,
+        started,
+        synced,
+        cursor or None,
+        True,
+        LOW_DISK_REST_SECONDS,
+        reason=verdict.reason,
+        free_bytes=verdict.free_bytes,
+        floor_bytes=verdict.floor_bytes,
+        needed_bytes=verdict.needed_bytes,
+        preflight=first,
+    )
+
+
 def _sweep(engine: Any, started: float, cursor: str, probing_deep: bool) -> dict[str, Any]:
     repairing = False
     synced = 0
+    disk = None
     while True:
         try:
             window = search_mirror.scan(engine, cursor)
             if window.drifted:
                 repairing = True
-                low = _low_disk()
-                if low is not None:
-                    logger.warning(
-                        "collections search mirror: stopped after %d chunks, %s; it continues once space is free",
-                        synced,
-                        low.reason,
-                    )
-                    return _result(
-                        "low_disk",
-                        started,
-                        synced,
-                        cursor,
-                        True,
-                        LOW_DISK_REST_SECONDS,
-                        reason=low.reason,
-                        free_bytes=low.free_bytes,
-                        floor_bytes=low.floor_bytes,
-                    )
-                if not search_mirror.repair(engine, window.drifted):
-                    return _result("busy", started, synced, cursor, True, BUSY_REST_SECONDS)
+                first = disk is None
+                disk = disk or search_mirror_disk.open_disk(engine)
+                batch_bytes = search_mirror.BATCH * search_mirror_disk.BYTES_PER_CHUNK_ESTIMATE
+                verdict = disk.verdict(max(disk.estimate_bytes, batch_bytes) if first else batch_bytes)
+                if verdict is not None:
+                    return _refused(verdict, started, synced, cursor, first)
+                search_mirror.repair(engine, window.drifted)
                 synced += len(window.drifted)
         except Exception as exc:
-            logger.exception("collections search mirror: the batch after %s failed", cursor or "the start")
-            return _result("failed", started, synced, cursor or None, True, FAILURE_REST_SECONDS, error=str(exc))
+            return _retry_result(exc, started, synced, cursor, f"at {cursor or 'the start'}")
         if probing_deep and not repairing:
             _move_deep(window.upper)
         if window.upper is None or (repairing and not window.drifted):
@@ -145,8 +167,7 @@ def run_mirror_job(payload: dict | None) -> dict[str, Any]:
         try:
             cursor = _coarse_probe(engine)
         except Exception as exc:
-            logger.exception("collections search mirror: the probe failed")
-            return _result("failed", started, 0, None, True, FAILURE_REST_SECONDS, error=str(exc))
+            return _retry_result(exc, started, 0, None, "in the probe")
         if cursor is None:
             cursor, probing_deep = _positions()[1], True
     return _sweep(engine, started, cursor, probing_deep)

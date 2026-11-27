@@ -344,7 +344,7 @@ def test_a_probe_after_a_restart_skips_the_copied_prefix_and_resumes_at_the_fron
     monkeypatch.setattr(search_mirror, "BLOCK", 500)
     _seed(pg_engine, 3000, dim=dim)
     copied = [f"ck_{n:08d}" for n in range(1, 1501)]
-    assert search_mirror.repair(_engine(), copied)
+    search_mirror.repair(_engine(), copied)
 
     result = search_mirror_job.run_mirror_job({})
 
@@ -368,33 +368,49 @@ def test_an_idle_probe_finds_a_missing_vector_that_the_document_counts_cannot_sh
     assert _in_sync(pg_engine)
 
 
-def test_a_failed_batch_logs_once_and_keeps_the_cursor(state_backend, pg_engine, caplog):
+def test_an_unexpected_error_is_surfaced_and_leaves_the_cursors_alone(state_backend, pg_engine):
     _, dim = _serving()
     _seed(pg_engine, 30, dim=dim)
     with pg_engine.begin() as conn:
         conn.execute(sa.text("ALTER TABLE search_vectors RENAME TO search_vectors_off"))
     try:
-        with caplog.at_level(logging.ERROR):
-            result = search_mirror_job.run_mirror_job({})
+        with pytest.raises(sa.exc.ProgrammingError, match="search_vectors"):
+            search_mirror_job.run_mirror_job({})
     finally:
         with pg_engine.begin() as conn:
             conn.execute(sa.text("ALTER TABLE search_vectors_off RENAME TO search_vectors"))
 
-    assert (result["status"], result["remaining"], result["rest_seconds"]) == ("failed", True, 300.0)
-    assert len([r for r in caplog.records if "collections search mirror" in r.getMessage()]) == 1
+    assert search_mirror_job._positions() == ("", "")
     assert _scalar(pg_engine, "SELECT count(*) FROM search_documents") == 0
+    assert search_mirror_job.run_mirror_job({})["synced"] == 30
 
 
-def test_the_disk_guard_stops_the_copy_below_its_floor_and_lets_it_run_above(
-    state_backend, pg_engine, caplog, monkeypatch
-):
+def test_a_statement_timeout_is_a_normal_retry_that_logs_one_line(state_backend, pg_engine, monkeypatch, caplog):
+    _, dim = _serving()
+    _seed(pg_engine, 30, dim=dim)
+    monkeypatch.setattr(search_mirror, "STATEMENT_TIMEOUT", "200ms")
+
+    with pg_engine.connect() as holder:
+        holder.execute(sa.text("LOCK TABLE corpus_chunks IN ACCESS EXCLUSIVE MODE"))
+        with caplog.at_level(logging.WARNING):
+            timed_out = search_mirror_job.run_mirror_job({})
+        holder.rollback()
+
+    assert (timed_out["status"], timed_out["remaining"], timed_out["rest_seconds"]) == ("timeout", True, 300.0)
+    assert "statement timeout" in timed_out["error"]
+    assert len([r for r in caplog.records if "collections search mirror" in r.getMessage()]) == 1
+    assert search_mirror_job.continue_mirror(timed_out) is True
+    monkeypatch.setattr(search_mirror, "STATEMENT_TIMEOUT", "30s")
+    assert search_mirror_job.run_mirror_job({})["synced"] == 30
+
+
+@pytest.fixture
+def disk_settings(state_backend, monkeypatch):
     import yaml
 
     from app.instance_config import _overlay_file, reset_cache
     from app.secrets import _state_dir
 
-    _, dim = _serving()
-    _seed(pg_engine, 30, dim=dim)
     monkeypatch.delenv("STATE_DIR", raising=False)
     overlay = _overlay_file(_state_dir())
     overlay.parent.mkdir(parents=True, exist_ok=True)
@@ -406,24 +422,83 @@ def test_the_disk_guard_stops_the_copy_below_its_floor_and_lets_it_run_above(
         overlay.write_text(yaml.safe_dump(current))
         reset_cache()
 
-    try:
-        guard(floor_pct=100)
-        with caplog.at_level(logging.WARNING):
-            stopped = search_mirror_job.run_mirror_job({})
-        assert (stopped["status"], stopped["synced"], stopped["remaining"]) == ("low_disk", 0, True)
-        assert stopped["free_bytes"] < stopped["floor_bytes"] and "waiting_for_disk" in stopped["reason"]
-        assert len([r for r in caplog.records if "stopped after 0 chunks" in r.getMessage()]) == 1
-        assert _scalar(pg_engine, "SELECT count(*) FROM search_documents") == 0
+    yield guard
+    if before is None:
+        overlay.unlink(missing_ok=True)
+    else:
+        overlay.write_text(before)
+    reset_cache()
 
-        guard(floor_gib=0.001, floor_pct=0.001)
-        assert search_mirror_job.run_mirror_job({})["synced"] == 30
-        assert _in_sync(pg_engine)
-    finally:
-        if before is None:
-            overlay.unlink(missing_ok=True)
-        else:
-            overlay.write_text(before)
-        reset_cache()
+
+def test_the_disk_guard_stops_the_copy_below_its_floor_and_lets_it_run_above(pg_engine, caplog, disk_settings):
+    _, dim = _serving()
+    _seed(pg_engine, 30, dim=dim)
+
+    disk_settings(floor_pct=100)
+    with caplog.at_level(logging.WARNING):
+        stopped = search_mirror_job.run_mirror_job({})
+    assert (stopped["status"], stopped["synced"], stopped["remaining"]) == ("low_disk", 0, True)
+    assert stopped["free_bytes"] < stopped["floor_bytes"] and "waiting_for_disk" in stopped["reason"]
+    assert len([r for r in caplog.records if "not started after 0 chunks" in r.getMessage()]) == 1
+    assert _scalar(pg_engine, "SELECT count(*) FROM search_documents") == 0
+
+    disk_settings(floor_gib=0.001, floor_pct=0.001)
+    assert search_mirror_job.run_mirror_job({})["synced"] == 30
+    assert _in_sync(pg_engine)
+
+
+def test_the_copy_refuses_to_start_when_its_estimate_does_not_fit_above_the_floor(
+    pg_engine, monkeypatch, disk_settings
+):
+    import os
+    import shutil
+
+    from src.ingest import search_mirror_disk
+
+    _, dim = _serving()
+    _seed(pg_engine, 3000, dim=dim)
+    with pg_engine.execution_options(isolation_level="AUTOCOMMIT").connect() as conn:
+        conn.execute(sa.text("ANALYZE corpus_chunks"))
+    disk_settings(floor_gib=0.001, floor_pct=0.001)
+    free = shutil.disk_usage(os.environ["DATA_DIR"]).free
+    monkeypatch.setattr(search_mirror_disk, "BYTES_PER_CHUNK_ESTIMATE", free // 2500)
+
+    refused = search_mirror_job.run_mirror_job({})
+
+    assert (refused["status"], refused["synced"], refused["remaining"], refused["preflight"]) == (
+        "low_disk",
+        0,
+        True,
+        True,
+    )
+    assert refused["needed_bytes"] > refused["free_bytes"] - refused["floor_bytes"]
+    assert _scalar(pg_engine, "SELECT count(*) FROM search_documents") == 0
+
+
+@pytest.mark.parametrize("volume", [None, "/no/such/volume"])
+def test_a_volume_whose_free_space_cannot_be_read_stops_the_copy_instead_of_letting_it_run(volume):
+    from src.ingest.search_mirror_disk import DISK_UNKNOWN, Disk
+
+    verdict = Disk(volume, 0).verdict(1)
+
+    assert verdict is not None and verdict.status == DISK_UNKNOWN and "cannot be read" in verdict.reason
+
+
+@pytest.mark.parametrize(
+    ("url", "data_directory", "expected"),
+    [
+        ("postgresql+psycopg://u:p@db.example.com/x", None, None),
+        ("postgresql+psycopg://u:p@db.example.com/x", "/no/such/dir", None),
+        ("postgresql+psycopg://u:p@postgres:5432/x", "/var/lib/postgresql/data", "/data"),
+        ("postgresql+psycopg://u:p@localhost/x", None, "/data"),
+        ("postgresql+psycopg://u:p@/x?host=/var/run/postgresql", None, "/data"),
+        ("postgresql+psycopg://u:p@db.example.com/x", "/", "/"),
+    ],
+)
+def test_the_volume_to_read_is_the_servers_own_or_the_data_disk_of_a_local_server(url, data_directory, expected):
+    from src.ingest.search_mirror_disk import volume_path
+
+    assert volume_path(sa.engine.make_url(url), data_directory, "/data") == expected
 
 
 def test_a_writer_and_a_second_connection_lock_chunk_rows_in_one_order(state_backend, pg_engine):
@@ -511,7 +586,7 @@ def test_a_repair_never_writes_a_version_older_than_the_committed_source(state_b
 
     repo.delete_for_file("file_3")
     _raw(pg_engine, "UPDATE corpus_chunks SET text = 'rewritten', tsv = NULL WHERE id = 'ck_00000004'")
-    assert search_mirror.repair(_engine(), window.drifted) is True
+    search_mirror.repair(_engine(), window.drifted)
 
     assert _in_sync(pg_engine)
     assert _scalar(pg_engine, "SELECT count(*) FROM search_documents") == 18
