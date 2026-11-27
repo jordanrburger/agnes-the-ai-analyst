@@ -88,8 +88,22 @@ const changePart = (document: FoundDocument): ReactNode => {
   )
 }
 
+const folderPart = (shown: string, full: string): ReactNode => {
+  if (!shown) return null
+  if (shown === full) return shown
+  return (
+    <>
+      <span aria-hidden>{shown}</span>
+      <span className="tw:sr-only">{full}</span>
+    </>
+  )
+}
+
 const metaText = (document: FoundDocument, showCollection: boolean) => {
-  const page = document.snippet && document.page ? `p. ${document.page}` : ''
+  const page =
+    document.snippet && document.page
+      ? `${SLIDES.has(extension(document.title)) ? 'slide' : 'p.'} ${document.page}`
+      : ''
   const when = document.modifiedAt ? changedWhen(document.modifiedAt) : ''
   const changed =
     when || document.modifiedBy
@@ -304,10 +318,11 @@ const FoundList = ({
                 ) : (
                   document.collection
                 )}
-                {folders.get(document.key) ? ` › ${folders.get(document.key)}` : ''}
+                {folders.get(document.key) ? ' › ' : ''}
+                {folderPart(folders.get(document.key) ?? '', document.folder)}
               </span>
             ) : (
-              folders.get(document.key) || null
+              folderPart(folders.get(document.key) ?? '', document.folder)
             )
           const parts = [pagePart(document), where, changePart(document)].filter(Boolean)
           return parts.length > 0 ? (

@@ -104,7 +104,12 @@ const STOP_WORDS: ReadonlySet<string> = new Set([
 
 export const searchTerms = (query: string): string[] => [
   ...new Set(
-    (query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((word) => !STOP_WORDS.has(word)),
+    (
+      query
+        .normalize('NFC')
+        .toLowerCase()
+        .match(/[\p{L}\p{N}]{3,}/gu) ?? []
+    ).filter((word) => !STOP_WORDS.has(word)),
   ),
 ]
 
@@ -149,11 +154,33 @@ const clipped = (raw: string) => {
 
 const snippetOf = (value: JsonValue | undefined) => {
   const line = text(value)
+    .normalize('NFC')
     .replace(/^#{1,6}\s+(.*)$/gm, '$1 ·')
     .replace(/(\*\*|__|`)/g, '')
     .replace(/\s+/g, ' ')
     .trim()
   return line.length > SNIPPET_CHARS ? `${line.slice(0, SNIPPET_CHARS - 1).trimEnd()}…` : line
+}
+
+const QUOTE_LEAD = 60
+const QUOTE_BACK = 30
+
+const startsSentence = (before: string, from: string) =>
+  before.trim() === '' ||
+  /\n\s*$/.test(before) ||
+  (/(?<!\d)[.!?]\s*$/.test(before) &&
+    /^\s+\p{Lu}|^\p{Lu}/u.test(from) &&
+    /\s$|^\s/.test(before.slice(-1) + from.slice(0, 1)))
+
+const quoteOf = (body: string, from: string, terms: readonly string[]) => {
+  const lower = from.toLowerCase()
+  const first = Math.min(...terms.map((term) => lower.indexOf(term)).filter((index) => index >= 0))
+  if (Number.isFinite(first) && first > QUOTE_LEAD) {
+    const cut = from.lastIndexOf(' ', first - QUOTE_BACK)
+    return `…${snippetOf(from.slice(cut > 0 ? cut + 1 : first))}`
+  }
+  const before = body.slice(0, body.length - from.length)
+  return `${startsSentence(before, from) ? '' : '…'}${snippetOf(from)}`
 }
 
 export const strength = (document: FoundDocument) =>
@@ -194,7 +221,7 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
       name,
       title,
       url: httpUrl(hit.source_url),
-      snippet: snippetOf(focus.from),
+      snippet: quoteOf(body, focus.from, terms),
       passage: nameOnly ? '' : clipped(focus.passage),
       folder: folderOf(hit.path, name, title),
       collectionSlug: text(hit.collection_slug),
@@ -215,7 +242,10 @@ const escaped = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 export const matchedParts = (text: string, terms: readonly string[]) => {
   const words = [...terms].sort((a, b) => b.length - a.length).map(escaped)
   if (words.length === 0) return [{ text, match: false }]
-  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.join('|')})[\\p{L}\\p{N}]*`, 'giu')
+  const pattern = new RegExp(
+    `(?<![\\p{L}\\p{N}])(?:${words.join('|')})(?:es|s|['’]s)?(?![\\p{L}\\p{N}])`,
+    'giu',
+  )
   const parts: { text: string; match: boolean }[] = []
   let at = 0
   for (const found of text.matchAll(pattern)) {
@@ -241,7 +271,7 @@ export const compactFolders = (documents: readonly FoundDocument[]) => {
     let shared = 0
     while (
       group.length > 1 &&
-      shared < shortest - 1 &&
+      shared < shortest - 2 &&
       paths.every((path) => path[shared] === paths[0]?.[shared])
     )
       shared += 1

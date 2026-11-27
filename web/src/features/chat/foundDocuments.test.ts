@@ -199,7 +199,7 @@ describe('found documents', () => {
     expect(matchedParts('plain', [])).toEqual([{ text: 'plain', match: false }])
   })
 
-  it('drops the folder levels every result in a collection shares, keeping the last one', () => {
+  it('drops the folder levels every result in a collection shares, keeping two', () => {
     const [acme, north, alone] = documentsOf(
       search([
         {
@@ -213,7 +213,7 @@ describe('found documents', () => {
           file_id: 'b',
           corpus_id: 'c1',
           filename: 'b.md',
-          path: 'Customers/North/b.md',
+          path: 'Customers/North/Legal/b.md',
           text: 'sow',
         },
         { file_id: 'c', corpus_id: 'c2', filename: 'c.md', path: 'Team/Notes/c.md', text: 'sow' },
@@ -221,7 +221,39 @@ describe('found documents', () => {
     )
     const folders = compactFolders([acme, north, alone].filter((d) => d !== undefined))
     expect(folders.get('a')).toBe('Acme › Sales')
-    expect(folders.get('b')).toBe('North')
+    expect(folders.get('b')).toBe('North › Legal')
     expect(folders.get('c')).toBe('Team › Notes')
+  })
+
+  it('marks the plural of a searched word but not a longer different word', () => {
+    const marked = (text: string, query: string) =>
+      matchedParts(text, searchTerms(query))
+        .filter((part) => part.match)
+        .map((part) => part.text)
+    expect(marked('art articles artificial arts', 'art')).toEqual(['art', 'arts'])
+    const [decomposed] = documentsOf({
+      ...search([{ file_id: 'a', filename: 'A.md', text: 'Zpráva za c\u030ctvrtletí.' }]),
+      args: { query: 'čtvrtletí' },
+    })
+    expect(marked(decomposed?.snippet ?? '', 'čtvrtletí')).toEqual(['čtvrtletí'])
+  })
+
+  it('opens the quote with … unless it starts a real sentence, and moves to a late match', () => {
+    const [mid, real, late] = documentsOf({
+      ...search([
+        { file_id: 'a', filename: 'A.md', text: 'Revenue grew 3.5 million after the renewal.' },
+        { file_id: 'b', filename: 'B.md', text: 'Intro line. The renewal is due.' },
+        {
+          file_id: 'c',
+          filename: 'C.md',
+          text: `${'Long preamble words '.repeat(6)}and then the renewal clause applies.`,
+        },
+      ]),
+      args: { query: 'renewal' },
+    })
+    expect(mid?.snippet.startsWith('…')).toBe(true)
+    expect(real?.snippet).toBe('The renewal is due.')
+    expect(late?.snippet.startsWith('…')).toBe(true)
+    expect(late?.snippet.indexOf('renewal')).toBeLessThan(60)
   })
 })

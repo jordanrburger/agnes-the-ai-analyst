@@ -142,7 +142,8 @@
   text-decoration: none;
 }
 
-.chat-things[data-variant='documents'] .chat-things__meta a:hover {
+.chat-things[data-variant='documents'] .chat-things__meta a:hover,
+.chat-things[data-variant='documents'] .chat-things__meta a:focus-visible {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
