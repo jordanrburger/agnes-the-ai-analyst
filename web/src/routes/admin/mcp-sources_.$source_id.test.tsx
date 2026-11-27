@@ -335,6 +335,52 @@ describe('McpSourceDetailRoute', () => {
     expect(calls.some((c) => c.path === '/api/admin/mcp-tools')).toBe(false)
   })
 
+  it('replaces a Google sign-in client with an agent client and keeps its endpoints and scopes', async () => {
+    const user = userEvent.setup()
+    const google = {
+      ...SOURCE,
+      auth_method: 'oauth',
+      scope: 'per_user',
+      url: 'https://gmailmcp.googleapis.com/mcp/v1',
+      oauth_client: {
+        source_id: 's1',
+        issuer: 'https://accounts.google.com',
+        client_id: 'signin.apps.googleusercontent.com',
+        has_client_secret: true,
+        authorization_endpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
+        token_endpoint: 'https://oauth2.googleapis.com/token',
+        scopes: 'https://www.googleapis.com/auth/gmail.readonly',
+        google_sign_in_client: true,
+        redirect_uri: 'https://agnes.example/api/mcp/oauth-client/callback',
+      },
+    }
+    mount({
+      'GET /api/admin/mcp-sources/s1': () => json(google),
+      'PUT /api/admin/mcp-sources/s1/oauth/client': () => json(google.oauth_client),
+    })
+    await screen.findByText('Google refuses this sign-in client')
+    await user.click(screen.getAllByRole('button', { name: 'Enter manually instead' })[0]!)
+    expect(
+      await screen.findByText(/create a Web application client with that option on/),
+    ).toBeInTheDocument()
+    expect(screen.getAllByText('https://agnes.example/api/mcp/oauth-client/callback')).toHaveLength(
+      2,
+    )
+    await user.type(screen.getByLabelText(/^Client ID/), 'agent.apps.googleusercontent.com')
+    await user.type(screen.getByLabelText(/^Client secret/), 'agent-secret')
+    await user.click(screen.getByRole('button', { name: 'Save manual client' }))
+    await toastShown('OAuth client saved')
+    const put = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/oauth/client'))
+    expect(put?.body).toEqual({
+      client_id: 'agent.apps.googleusercontent.com',
+      client_secret: 'agent-secret',
+      authorization_endpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
+      token_endpoint: 'https://oauth2.googleapis.com/token',
+      issuer: 'https://accounts.google.com',
+      scopes: 'https://www.googleapis.com/auth/gmail.readonly',
+    })
+  })
+
   it('announces a failed OAuth connect resolved by the server', async () => {
     mount(
       {

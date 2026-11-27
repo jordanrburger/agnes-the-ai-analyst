@@ -90,7 +90,12 @@ function McpSourceDetailRoute() {
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const [proposals, setProposals] = useState<MCPToolProposal[] | null>(null)
   const [toolsDirty, setToolsDirty] = useState(false)
-  const [manual, setManual] = useState({ open: false, generation: 0, values: EMPTY_MANUAL })
+  const [manual, setManual] = useState<{
+    open: boolean
+    generation: number
+    values: FormValues
+    agentRedirectUri: string | null
+  }>({ open: false, generation: 0, values: EMPTY_MANUAL, agentRedirectUri: null })
   const [busyToolId, setBusyToolId] = useState<string | null>(null)
 
   const queryKey = ['mcp-source', source_id] as const
@@ -188,6 +193,7 @@ function McpSourceDetailRoute() {
             issuer: detail.issuer,
             scopes: detail.scopes,
           },
+          agentRedirectUri: detail.agentClient ? detail.redirectUri : null,
         }))
       }
     },
@@ -418,7 +424,16 @@ function McpSourceDetailRoute() {
               setManual((m) => ({
                 open: true,
                 generation: m.generation + 1,
-                values: EMPTY_MANUAL,
+                values: {
+                  ...EMPTY_MANUAL,
+                  authorization_endpoint: d.oauth_client?.authorization_endpoint ?? '',
+                  token_endpoint: d.oauth_client?.token_endpoint ?? '',
+                  issuer: d.oauth_client?.issuer ?? '',
+                  scopes: d.oauth_client?.scopes ?? '',
+                },
+                agentRedirectUri: d.oauth_client?.google_sign_in_client
+                  ? (d.oauth_client.redirect_uri ?? null)
+                  : null,
               })),
             onSaveManual: async (values) => {
               const issuer = str(values, 'issuer')

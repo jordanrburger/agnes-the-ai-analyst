@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { Badge, Button, Switch } from '@keboola/design'
 import { SettingRow } from '../../patterns/SettingRow'
 import {
+  CopyValue,
   EditableRows,
   FactList,
   IndexBody,
@@ -173,7 +174,12 @@ export interface SourceSectionsContext {
   oauth: {
     registering: boolean
     onRegister: () => void
-    manual: { open: boolean; generation: number; values: FormValues }
+    manual: {
+      open: boolean
+      generation: number
+      values: FormValues
+      agentRedirectUri: string | null
+    }
     onOpenManual: () => void
     onSaveManual: (values: FormValues) => Promise<unknown>
   }
@@ -323,10 +329,26 @@ function coverageSection(source: MCPSourceDetail): DetailSection {
 const OAUTH_DESCRIPTION =
   'Register an OAuth client for this source’s authorization server before any analyst can connect their own account. Auto-discovery (RFC 9728 + RFC 8414 + dynamic client registration) works for most servers; use manual entry for one that doesn’t support DCR.'
 
+function agentClientIntro(redirectUri: string): ReactNode {
+  return (
+    <>
+      <Muted>
+        Google’s MCP servers accept only a client marked “Use this client for an AI-powered agent”.
+        In Google Cloud, create a Web application client with that option on, separate from the
+        client people sign in to this instance with, give it the redirect URL below and enable the
+        service’s MCP API in the same project.
+      </Muted>
+      <CopyValue label="Redirect URL to give the app" value={redirectUri} />
+    </>
+  )
+}
+
 function manualOAuthSection(ctx: SourceSectionsContext): FormSection {
+  const { agentRedirectUri } = ctx.oauth.manual
   return {
     id: `oauth-manual-${ctx.oauth.manual.generation}`,
     title: 'Manual OAuth client',
+    ...(agentRedirectUri !== null ? { intro: agentClientIntro(agentRedirectUri) } : {}),
     fields: [
       {
         kind: 'text',

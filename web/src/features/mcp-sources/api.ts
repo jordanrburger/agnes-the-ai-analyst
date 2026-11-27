@@ -56,7 +56,7 @@ export function isPublicUrlMissing(error: unknown): boolean {
   return errorDetail(error).error === 'public_url_not_configured'
 }
 
-const DISCOVERY_PREFIX = /^oauth_discovery_failed:\s*(OAuthDiscoveryError:\s*)?/
+const DISCOVERY_PREFIX = /^oauth_discovery_failed:\s*(\w+(?:Error|Required):\s*)?/
 
 const API_HINT = /[;,.]?\s*\b(configure|use)\b[^;]*?\bPUT\b.*$/is
 
