@@ -4,13 +4,15 @@ Three scripts under [`../scripts/stress/`](../scripts/stress/) measure what a ro
 of people actually experiences: provision throwaway identities, drive them through a
 journey over the same WebSocket a browser uses, and capture the server-side evidence the
 dashboards cannot see. A fourth loads the session telemetry receiver
-([OTLP ingest load](#otlp-ingest-load)).
+([OTLP ingest load](#otlp-ingest-load)), and a campaign harness around it measures a
+production shape under a realistic mix ([OTLP capacity campaign](#otlp-capacity-campaign)).
 
 ```
 provision.py   N identities + a group + its grants, and the teardown that revokes them
 runner.py      N concurrent virtual users through a journey, one JSONL row per phase
 watch.py       live container logs + cgroup CPU throttling over SSH, and the abort
 otlp_ingest.py open-loop OTLP logs/traces load at a target rate, one JSONL row per 10 s
+campaign/      OTLP + heavy queries + MCP streams + optional restart on a production shape
 ```
 
 The journey is a YAML file you supply, so nothing here carries a question, a corpus or a
@@ -339,6 +341,214 @@ underscores); the command line wins.
   `GET /api/admin/telemetry/ingest` show what landed and what waits in the inbox;
   requests carry the user agent `agnes-otlp-loadgen/1` (`--user-agent`), so access
   logs and the rejected-token ledger tell them apart from real exporters.
+
+## OTLP capacity campaign
+
+`otlp_ingest.py` alone answers "how many OTLP requests a minute does this receiver
+take". A capacity verdict for a production shape needs more: the api replicas busy
+with the CPU an analyst population spends, the in-flight MCP streams that pin
+connections to replicas, and, for a change to restarts or routing, a replica restart
+in the middle of the load. The campaign harness under
+[`../scripts/stress/campaign/`](../scripts/stress/campaign/) runs that mix on a pair of
+disposable hosts and collects three independent records of every run.
+
+```
+replica_overlay.py       compose overlay: N single-process api replicas, gateway, workers,
+                         redis, Caddy least_conn plus the separate MCP stream pool
+concurrent_load.py       heavy-queries (CPU-heavy /api/query, open loop) and mcp-streams
+                         (held GET /api/mcp/http streams that reconnect after a random hold)
+container_sampler.py     on the target: per-container cgroup CPU, throttling, memory, OOM
+                         and restarts, plus Caddy's per-upstream in-flight counts
+caddy_log.py             non-2xx answers from the Caddy log, per line or per minute
+analyze_run.py           one JSON summary per run directory
+campaign/env.sh          the connection settings every campaign script reads
+campaign/prepare.sh      copy the tools, build the generator venv, reshape the target
+campaign/provision.sh    create, deactivate and purge the load identities
+campaign/run.sh          one run: streams, OTLP, heavy queries, optional restart, collect
+campaign/on_target/*.sh  run on the target as root: setup and restore, switches, the
+                         admin session token, admin API calls, ledger dump, health polls
+```
+
+Only ever against disposable instances. Every script refuses to start with a required
+setting missing; nothing in the repository names a host.
+
+### Provision the target and the generator
+
+Two hosts, in the same region and different zones:
+
+- **Target**: an instance big enough for the shape under test, with its own Postgres
+  app-state. The reference campaigns used an `n2-standard-16` with 10 api replicas.
+  Start it as an ordinary single-container instance with nothing that adds load or cost
+  of its own: no release channel or auto-upgrade (the build is pinned by `prepare.sh`),
+  no chat or model access, no metrics agent.
+- **Generator**: a separate VM (the reference campaigns used an `e2-standard-8`) with
+  Python 3.11+ and outbound HTTPS to the target. If it was created from the same
+  instance module, stop its own Agnes containers first so they do not compete for CPU.
+
+On Keboola's fleet both are ordinary instance definitions in agnes-fleet: see the
+`chore(instances)` pull requests keboola/agnes-fleet#876, #895 and #898 for a target
+and generator pair (`release_channel = "none"`, `auto_upgrade = false`, no Vertex, no
+Datadog agent, `capacity_reservation` on the target) and the follow-up pull requests
+that removed them. Outside the fleet any two VMs with Docker and SSH work.
+
+### Configure
+
+Copy `campaign/stress.env.example` outside the repository, fill it in and export it
+(`set -a; . /path/stress.env; set +a`). The connection settings:
+
+| Variable | Meaning |
+|---|---|
+| `STRESS_TARGET_SSH`, `STRESS_GENERATOR_SSH` | command prefix that runs a remote command given as its last argument (`ssh host`, `gcloud compute ssh … --command`), as in `watch.py --ssh`; stdin must reach the remote command |
+| `STRESS_TARGET_HOST` | the target's public host name |
+| `STRESS_TARGET_APP_DIR` | the compose directory on the target (`/opt/agnes` on a VM) |
+| `STRESS_TARGET_STATE_DIR` | a root-only directory on the target for the backup of the original files, the admin session token and the samplers' output |
+| `STRESS_REMOTE_DIR` | work directory under the login home on both hosts |
+| `STRESS_RUNS_DIR` | local directory that receives one subdirectory per run |
+
+`prepare.sh` also needs `STRESS_IMAGE_REPO`, `STRESS_REPLICAS`, `STRESS_DATA_MOUNT`
+(`/data:/data` on a VM with the host-mount overlay, `data:/data` with the named volume),
+`STRESS_REDIS_IMAGE` (from a registry the target may pull from),
+`STRESS_PG_MAX_CONNECTIONS` (for all replicas together) and `STRESS_ADMIN_TOKEN_HOURS`;
+`provision.sh create` needs `STRESS_TELEMETRY_IDENTITIES` and `STRESS_PAT_IDENTITIES`.
+
+### Prepare
+
+```bash
+scripts/stress/campaign/prepare.sh <image-tag> otlp_store_first otlp_grouped_drain telemetry_health
+scripts/stress/campaign/provision.sh create
+```
+
+`prepare.sh <tag> [switch ...]`:
+
+1. Copies `otlp_ingest.py`, `provision.py` and `concurrent_load.py` to the generator
+   and installs httpx, PyYAML, opentelemetry-proto and protobuf there in a venv, pinned
+   to the versions in `uv.lock`.
+2. Copies the target scripts, `container_sampler.py`, `caddy_log.py` and the overlay
+   from `replica_overlay.py` to the target, and runs `on_target/setup_target.sh`: backs up
+   `.env`, `Caddyfile` and the compose files once, pulls `<repo>:<tag>`, installs that
+   image's compose files and Caddyfile (the one with the stream pool), sets
+   `AGNES_IMAGE_REPO`, `AGNES_TAG`, Redis coordination and `AGNES_PG_MAX_CONNECTIONS`,
+   adds the overlay to `COMPOSE_FILE`, removes the standalone app container, brings the
+   stack up with `--profile tls` and turns on the named switches.
+3. Mints a short-lived admin session token for the seed admin inside the api container
+   (`on_target/mint_admin.sh`, written `0600` to the state directory, never printed) and
+   waits for `/api/health`.
+
+`provision.sh create` copies that token to the generator through a local temporary file
+and creates two sets of identities with `provision.py`: person accounts with telemetry
+tokens (`telemetry.json`, the OTLP senders) and service accounts with PATs (`pats.json`,
+the heavy queries and MCP streams).
+
+### Run
+
+```bash
+scripts/stress/campaign/run.sh steady-a 3750 2100
+scripts/stress/campaign/run.sh restart-admin-a 3750 1800 admin:api@480
+scripts/stress/campaign/run.sh restart-one-a 3750 2520 container:api3@720
+```
+
+`run.sh <name> <otlp-per-minute> <load-seconds> [restart]` opens the MCP streams, waits
+until they are up, starts the OTLP generator for warm-up plus load seconds and the heavy
+queries for the same time, and starts the container sampler and the health poller on the
+target. The restart is `none` (default), `container:<service>@<s>` (`docker compose
+restart` of one service) or `admin:<target>@<s>` (`POST /api/admin/processes/restart`,
+what an admin's **Restart processes** does), `<s>` seconds after the warm-up. After the
+load it stops the side load, waits for in-flight work to settle and collects everything
+into `$STRESS_RUNS_DIR/<name>/`, then writes `analysis.json`. Run names must be new.
+
+Tunables, from the environment, with the reference campaigns' values as defaults:
+`STRESS_WARMUP_SECONDS` 120, `STRESS_VIRTUAL_USERS` 250, `STRESS_BYTES_PER_RECORD`
+4000, `STRESS_STREAMS` 600 (0 turns them off), `STRESS_HEAVY_RATE` 330 per minute (0
+turns them off), `STRESS_HEAVY_ROWS` 100,000,000, `STRESS_SAMPLER_SECONDS` 10,
+`STRESS_HEALTH_SECONDS` 60, `STRESS_SETTLE_SECONDS` 90, `STRESS_DETACH_SECONDS` 20 (how
+long a detaching remote start may take). The first line of `timeline.txt` records the
+values a run used.
+
+**Calibrate the mix before trusting a verdict.** The heavy queries stand in for the CPU
+real traffic spends on the replicas; size them from the production instance's per-replica
+CPU (the reference mix put each 1-CPU replica at about 0.68 cores and ~45 % of CFS periods
+throttled). The stream count matters as much: post-restart refusals under the old routing
+reproduced with 60 streams per replica and not with 40.
+
+### What each record measures
+
+Three records of the same run, because each one misses something the others see:
+
+| Record | File | Sees | Misses |
+|---|---|---|---|
+| Client | `otlp.jsonl`, `heavy.jsonl`, `mcp.jsonl` | what a sender experiences: every status, latency, retries, lost batches, timeouts, stream drops | where a failure came from |
+| Caddy log | `caddy-non200.txt`, `caddy-summary.txt` | every non-2xx answer on `/api/otlp` and `/api/query`, including the 502/503 Caddy writes itself when no replica takes the request | anything that was answered 200 |
+| Outcome ledger | `ledger.csv` (`otlp_outcome_minutes`) | the application's own verdict per minute and replica: accepted, busy, client gone, slot wait | requests that never reached a replica |
+
+Beside them: `sampler.jsonl` (container CPU, throttling, memory, OOM, restarts, Caddy
+in-flight per upstream), `health.jsonl` and `health-1h.json` (drain lag, sessions behind,
+failed drain jobs, slot utilisation), `replica-status.txt`, `containers-before.txt` /
+`containers-after.txt` (including the OOM count from `dmesg`), `upstreams-before.json`,
+`replicas.txt` (container to host name, the ledger's replica key), and for an admin
+restart `restarts.json` and `restart-log.txt` (each replica's restart and wait lines).
+
+### Reading the results
+
+`analyze_run.py <run-dir> ...` prints one JSON object per run. Load minutes are the whole
+minutes after warm-up; with a restart they split into the ten minutes before the restart
+minute and every minute from it, without one into the first and last 15 minutes.
+
+- **Refused share comes from the ledger** (`ledger_*.refused_pct`, `worst_minute_pct`):
+  busy, database unavailable, inbox full, too large, undecodable, failed and client gone.
+  Hold it against the target for the whole run and for the worst minute.
+- **Then add what the ledger cannot see**: `caddy.gateway_errors_by_minute` counts the
+  502/503/504 answers from Caddy. A cluster of them in the restart minute means replicas
+  left the pool together; a few isolated 503s with an empty body and `Retry-After: 1` are
+  Caddy's own error page on `/api/otlp`, with no ledger row.
+- **The client has the final word on loss**: `gen_*.lost_batches` is what never landed
+  after the exporter's retries, and `gen_step_summary.batches` splits delivery into first
+  try, after retry, lost, dropped at the cap and dropped by the scheduler. A step marked
+  `client_limited` measured the generator, not the target.
+- **Latency must not grow with time**: compare `gen_before` with `gen_after` (p95 and p99
+  minute medians and maxima) and `heavy_before` with `heavy_after`.
+- **No hidden damage**: `containers.*` shows OOM kills and restarts (0 outside the planned
+  restart), cores and throttled share per replica, memory growth; `drain` shows whether
+  the inbox kept up (`behind_any` false, no failed jobs).
+- **After a restart**: `replica_share_after_pct` shows how quickly the restarted replicas
+  took their share again; `restart_acks` and `restart_log` show whether replicas restarted
+  together or one after another.
+
+Repeat each variant at least twice and compare like with like: the same build line, the
+same mix, the same restart minute.
+
+### Reference results
+
+From the campaigns that sized the OTLP receiver for a production instance (10
+single-process api replicas at 1 CPU / 6 GiB, gateway, worker 3 CPU, worker-light,
+Redis, Postgres app-state, Caddy `least_conn` with the separate MCP stream pool,
+`otlp_store_first` and `otlp_grouped_drain` on), each with 250 virtual users on 100
+telemetry tokens, 4,000 bytes per record, 330 heavy queries a minute and 600 MCP streams:
+
+| Run | Load minutes | Refused (ledger) | Caddy 503 on OTLP | Lost batches | OTLP p95 / p99 (minute medians) | Heavy p50 / p95 |
+|---|---|---|---|---|---|---|
+| 3,750/min steady, two runs | 34 each | 0 | 1, 2 | 0 | 43-66 ms / 81-88 ms | 1.04-1.07 s / 2.55-2.73 s |
+| 3,750/min, one replica restarted (`docker restart`) at minute 12 | 41 | 0 | 1 | 0 | 56 ms / 84-85 ms, before and after | 1.10 s / 2.60 s |
+| 3,750/min, admin restart of all api processes at minute 8, before the fix: all replicas at once | 30 | 574 (worst minute 13.9 %) | 966 | 691 | | |
+| the same after keboola/agnes-the-ai-analyst#8485: one replica at a time over 10 minutes | 30 | 1-7 (client gone) | 1-3 | 1-7 | 95-151 ms p95 over the run | |
+
+Replicas ran at 0.67-0.69 cores and 0.82 GiB each, throttled in 42-48 % of periods, with
+no OOM kill; the drain held a ~30 s lag under load and caught up within 3 minutes after
+it. Earlier campaigns on the same harness compared Caddy routing policies: random
+routing removed post-restart refusals but raised steady-state OTLP p95 from ~40 ms to
+~450 ms, while the separate MCP stream pool (#8154) kept both at the `least_conn`
+baseline. Related fixes: #7796 (store-first ingest and grouped drain), #7883 (api
+replicas), #8154 (MCP stream pool), #8485 (Restart processes one replica at a time).
+
+### Tear down
+
+1. `provision.sh deactivate` once the last run is collected.
+2. Wait until `GET /api/admin/telemetry/ingest` reports no pending rows
+   (`source scripts/stress/campaign/env.sh; target_sudo admin_api.sh "$STRESS_TARGET_HOST" GET /api/admin/telemetry/ingest`).
+3. `provision.sh purge` deletes the identities and groups, which revokes their tokens,
+   and removes the admin token copy from the generator.
+4. Either destroy both hosts (on the fleet, a pull request that deletes the two
+   instance files) or put the target back with `on_target/restore_target.sh`, which restores
+   the backed-up files and deletes the admin session token.
 
 ## Cost and blast radius
 

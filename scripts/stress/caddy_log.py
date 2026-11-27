@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import Counter
+from datetime import datetime, timezone
+from typing import Iterator, Optional, TextIO
+
+DESCRIPTION = """\
+Filter a Caddy JSON log (docker logs of the Caddy container) down to the answers
+that were not served.
+
+Prints one tab-separated line per access-log entry whose status is not in --ok and
+whose URI contains one of --path (default /api/otlp and /api/query): UTC time,
+level, logger, message, URI, status, upstream, error id, error text, duration.
+Error-log entries of the reverse proxy (dial errors, upstream resets) are printed
+for the same paths whatever their status. --since and --until bound the window
+(HH:MM:SS, UTC). --summary prints counts per minute and status instead, the number
+to compare against the outcome ledger: a 503 written by Caddy itself never reaches
+the application and has no ledger row.
+"""
+
+
+def entries(stream: TextIO) -> Iterator[dict[str, object]]:
+    for line in stream:
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and "ts" in record:
+            yield record
+
+
+def clock(ts: object) -> str:
+    return datetime.fromtimestamp(float(str(ts)), tz=timezone.utc).strftime("%H:%M:%S.%f")[:-3]
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description=DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--path", action="append", default=None, help="URI substring; repeatable")
+    parser.add_argument("--ok", default="200,101", help="statuses that count as served, comma-separated")
+    parser.add_argument("--since", default=None, help="HH:MM:SS UTC, inclusive")
+    parser.add_argument("--until", default=None, help="HH:MM:SS UTC, inclusive")
+    parser.add_argument("--summary", action="store_true", help="counts per minute and status")
+    args = parser.parse_args(argv)
+    paths = args.path or ["/api/otlp", "/api/query"]
+    ok = {int(s) for s in args.ok.split(",") if s.strip()}
+    per_minute: Counter[tuple[str, str]] = Counter()
+    for record in entries(sys.stdin):
+        if record.get("msg") == "aborting with incomplete response":
+            continue
+        request = record.get("request")
+        uri = str(request.get("uri", "")) if isinstance(request, dict) else ""
+        if not any(p in uri for p in paths):
+            continue
+        status = record.get("status")
+        if isinstance(status, int) and status in ok:
+            continue
+        when = clock(record["ts"])
+        if (args.since and when < args.since) or (args.until and when[:8] > args.until):
+            continue
+        if args.summary:
+            per_minute[(when[:5], str(status if status is not None else record.get("msg")))] += 1
+            continue
+        duration = record.get("duration")
+        print(
+            "\t".join(
+                str(v)
+                for v in (
+                    when,
+                    record.get("level"),
+                    record.get("logger"),
+                    record.get("msg"),
+                    uri,
+                    status,
+                    record.get("upstream", ""),
+                    record.get("err_id", ""),
+                    str(record.get("error", ""))[:240],
+                    round(float(duration), 3) if isinstance(duration, (int, float)) else "",
+                )
+            )
+        )
+    if args.summary:
+        for (minute, status), count in sorted(per_minute.items()):
+            print(f"{minute}\t{status}\t{count}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
