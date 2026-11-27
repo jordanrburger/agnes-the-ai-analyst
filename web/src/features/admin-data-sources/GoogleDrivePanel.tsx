@@ -81,8 +81,10 @@ function SetupSummary({
     ) : (
       'Done'
     )
+  ) : watch.unrecorded ? (
+    'No result was recorded for this run. Open the connection details for the last recorded result.'
   ) : watch.superseded ? (
-    'Completed. Open the connection details for the latest sync result.'
+    'A newer sync result is available in the connection details.'
   ) : watch.expired ? (
     'Couldn’t check this sync. Open the connection details to check again.'
   ) : (

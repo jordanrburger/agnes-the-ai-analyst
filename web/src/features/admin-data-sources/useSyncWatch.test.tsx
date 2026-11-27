@@ -33,7 +33,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-it('keeps watching a 31-minute first sync and reports the result for its job', async () => {
+it('resumes a first sync after two hours away and reports the result for its job', async () => {
   let done = false
   let polls = 0
   const cache = new QueryClient()
@@ -49,7 +49,7 @@ it('keeps watching a 31-minute first sync and reports the result for its job', a
   await advance(60_000)
   wizard.unmount()
   const atClose = polls
-  await advance(20 * 60_000)
+  await advance(2 * 60 * 60_000)
   expect(polls).toBe(atClose)
   document.cookie = 'agnes_ident=other-person'
   const otherPerson = watch(respond, cache, 'source', null)
@@ -85,8 +85,19 @@ it('keeps the action pending through a temporary outage and releases a supersede
   const cache = new QueryClient()
   const { result, unmount } = watch((path) => {
     if (!available) return Response.json({ detail: 'unavailable' }, { status: 503 })
-    if (path === '/api/jobs/run') return Response.json({ job: { id: 'run', status: 'done' } })
-    return Response.json({ config: { sync: { last_job_id: 'later', last_result: { added: 99 } } } })
+    if (path === '/api/jobs/run')
+      return Response.json({
+        job: { id: 'run', status: 'done', finished_at: '2026-11-27T10:20:00.000400+00:00' },
+      })
+    return Response.json({
+      config: {
+        sync: {
+          last_job_id: 'later',
+          last_run_at: '2026-11-27T10:20:00.001100+00:00',
+          last_result: { added: 99 },
+        },
+      },
+    })
   }, cache)
   await advance(1)
   expect(result.current).toMatchObject({
@@ -103,6 +114,7 @@ it('keeps the action pending through a temporary outage and releases a supersede
     finished: false,
     expired: false,
     superseded: true,
+    unrecorded: false,
     sync: {},
   })
   expect(cache.getQueryData(['admin-source-connection', 'source'])).toMatchObject({
@@ -125,3 +137,47 @@ it('keeps the action pending through a temporary outage and releases a supersede
   })
   reopened.unmount()
 })
+
+it.each(['2026-11-27T09:00:00+00:00', '2026-11-27T10:20:00.000300+00:00'])(
+  'does not attribute the previous saved result to a locked sync (%s)',
+  async (lastRunAt) => {
+    const { result, unmount } = watch((path) => {
+      if (path === '/api/jobs/run')
+        return Response.json({
+          job: {
+            id: 'run',
+            status: 'done',
+            finished_at: '2026-11-27T10:20:00.000400+00:00',
+            payload: {
+              connection_id: 'source',
+              result: {
+                connections: 1,
+                added: 0,
+                updated: 0,
+                unchanged: 0,
+                deleted: 0,
+                failed: 0,
+                deferred: 0,
+                errors: [{ slug: 'source', error: 'the connection is being synced or edited' }],
+              },
+            },
+          },
+        })
+      return Response.json({
+        config: {
+          sync: { last_job_id: 'earlier', last_run_at: lastRunAt, last_result: { added: 99 } },
+        },
+      })
+    })
+    await advance(1)
+    expect(result.current).toMatchObject({
+      finished: false,
+      pending: false,
+      expired: false,
+      unrecorded: true,
+      superseded: false,
+      sync: {},
+    })
+    unmount()
+  },
+)

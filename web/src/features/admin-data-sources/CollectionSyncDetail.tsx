@@ -155,7 +155,11 @@ export function CollectionSyncDetail({
   }
 
   const syncing = busy || watch.pending
-  const latest = watch.finished ? watch.sync : cell
+  const overviewIsCurrent =
+    cell.last_run_at &&
+    watch.sync.last_run_at &&
+    Date.parse(cell.last_run_at) >= Date.parse(watch.sync.last_run_at)
+  const latest = watch.finished && !overviewIsCurrent ? watch.sync : cell
   const canSync = connection?.has_secret === true
   const credential = drive ? 'Google service account key' : 'scoped API token'
   const missingCredential = `Agnes could not confirm a stored ${credential}. Check again, or edit the connection if it still needs one.`
