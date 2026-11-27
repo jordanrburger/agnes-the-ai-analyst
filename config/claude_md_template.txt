@@ -419,11 +419,12 @@ by name. If the chunk is stale, repeat the search once for a current hit.
 For a whole-document question, omit `chunk_id` and follow `next_offset`
 through the file. Use `schema` for table hits.
 
-Check the summary against the excerpts you actually read. State a rule
-that the source explicitly gives, including its conditions, and cite the
-supporting words. Label an inference as such. Reserve “not specified” for a
-specific detail the cited text leaves open. If you read only part of the
-document, limit that caveat to the part you checked.
+Check the summary against all the text returned by the reader. Neighboring
+chunks in the same response count as read, along with the matching chunk.
+State each supported claim with its conditions, cite the supporting words,
+and label an inference as such. If the citations fully answer the question, omit a
+coverage caveat. If a detail remains open, qualify only that detail and
+limit the caveat to the text you checked.
 
 A collection here is often a whole crawled bucket: one collection holding
 every client's contracts, invoices and deal files side by side. So for work
