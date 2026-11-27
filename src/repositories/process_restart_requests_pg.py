@@ -193,8 +193,24 @@ class ProcessRestartRequestsPgRepository:
                 for r in rows
             ):
                 return False
-            _append_ack(conn, request_id, entry)
-        return True
+            appended = conn.execute(
+                sa.text(
+                    """
+                    UPDATE process_restart_requests
+                    SET acks = acks || jsonb_build_array(
+                        CAST(:entry AS jsonb)
+                        || jsonb_build_object('acknowledged_at', to_jsonb(clock_timestamp()))
+                    )
+                    WHERE id = :id AND requested_at > clock_timestamp() - make_interval(secs => :max_age)
+                    """
+                ),
+                {
+                    "id": request_id,
+                    "entry": json.dumps(entry),
+                    "max_age": TURN_LOOKBACK_SECONDS - 2 * turn_timeout_seconds,
+                },
+            ).rowcount
+        return True if appended else None
 
     def report_returned(self, process_id: str) -> list[int]:
         """Answer ``returned`` on every recent request where ``process_id``
