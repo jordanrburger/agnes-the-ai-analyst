@@ -1446,6 +1446,30 @@ def test_an_agent_steps_read_contract_on_a_lent_connection_uses_the_owners_own_a
     assert report.ready, [c.public() for c in report.checks if c.status != "ok"]
 
 
+def test_an_agent_bound_by_its_id_activates_and_runs_but_only_for_its_owner(world):
+    from src.repositories import agents_repo, workflow_dispatch_repo
+
+    raw = _definition()
+    raw["bindings"]["reviewer"] = {"agent": "wfa-agent"}
+    aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
+        "artifact_id"
+    ]
+    assert "agent_missing" not in {c.code for c in readiness(aid, 1, prober=Prober()).checks if c.status != "ok"}
+    run = _run(_activate(aid))
+    decision = authorize_operation(Operation(run["id"], "agent.start", step="read", agent_slug="wfa-agent"))
+    assert decision.allowed, decision.denials
+    assert workflow_dispatch_repo().claim_attempt(
+        _plan_slack(run, "agent", contract_name="agent.start")["id"], worker="w1"
+    )
+
+    agents_repo().create(id="wfa-stranger-agent", owner_user_id=STRANGER, name="S", slug="theirs", status="ready")
+    raw["bindings"]["reviewer"] = {"agent": "wfa-stranger-agent"}
+    other = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
+        "artifact_id"
+    ]
+    assert "agent_missing" in {c.code for c in readiness(other, 1, prober=Prober()).checks if c.status != "ok"}
+
+
 def test_the_claim_rechecks_the_agent_owner_and_the_owner_account_in_its_transaction(world):
     from src.repositories import workflow_dispatch_repo
 
