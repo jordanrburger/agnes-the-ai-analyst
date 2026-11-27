@@ -50,9 +50,13 @@ _START_BASELINE_TIMEOUT_S = 5.0
 
 
 def _read_start_baseline() -> int | None:
+    from src.db_pg import bounded_statements
     from src.repositories import use_pg
 
-    return _repo().latest_id() if use_pg() else None
+    if not use_pg():
+        return None
+    with bounded_statements(int(_START_BASELINE_TIMEOUT_S * 1000)):
+        return _repo().latest_id()
 
 
 async def capture_start_baseline() -> int | None:
