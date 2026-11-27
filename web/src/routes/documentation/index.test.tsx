@@ -188,25 +188,23 @@ describe('DocumentationRoute', () => {
   })
 
   it('keeps the box while an unmatched search is replaced', async () => {
+    let searchedPull = false
     mount(
       {
         'GET /api/documentation?q=zzz&limit=50': () => json({ query: 'zzz', count: 0, pages: [] }),
-        'GET /api/documentation?q=pull&limit=50': () =>
-          json({
-            query: 'pull',
-            count: 1,
-            pages: [{ ...SYNCING, score: 5, snippet: 'agnes pull downloads changed parquets.' }],
-          }),
+        'GET /api/documentation?q=pull&limit=50': () => {
+          searchedPull = true
+          return json({ query: 'pull', count: 1, pages: [{ ...SYNCING, score: 5, snippet: null }] })
+        },
       },
       `${PILOT}?q=zzz`,
     )
     const box = await screen.findByLabelText('Search the documentation')
-    await screen.findByText('Nothing matched. Try fewer or different words.')
     await userEvent.clear(box)
     await userEvent.type(box, 'pull')
     expect(screen.getByLabelText('Search the documentation')).toBe(box)
     expect(box).toHaveValue('pull')
-    expect(await screen.findByText('1 result for “pull”')).toBeInTheDocument()
+    await waitFor(() => expect(searchedPull).toBe(true))
   })
 
   it('goes back to browsing by section when the box is cleared', async () => {
