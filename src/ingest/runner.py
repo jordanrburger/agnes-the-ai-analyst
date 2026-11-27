@@ -403,8 +403,6 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         # rather than risking un-transformed content reaching storage.
         scan_ocr_used = False
         source_document = SourceDocument(
-            # Typed by its path too: a SharePoint conversion of report.pdf is
-            # stored as report.md, and its page markers depend on the source.
             name=stored_source_name(filename, row.get("path")),
             file_type=file_type,
             path=storage_path,

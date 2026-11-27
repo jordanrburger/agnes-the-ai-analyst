@@ -609,7 +609,7 @@ def _as_heading(block: list[_Line], body: float) -> list[str] | None:
 _STRUCTURAL_PREFIXES = ("#", "|", "---", ">")
 
 
-_LONE_RULE_RE = re.compile(r"(^|\n\n)---(?=\n\n|$)")
+_LONE_RULE_RE = re.compile(r"(^|\r?\n\r?\n)---(?=\r?\n\r?\n|$)")
 
 
 def neutralize_page_breaks(page_text: str) -> str:

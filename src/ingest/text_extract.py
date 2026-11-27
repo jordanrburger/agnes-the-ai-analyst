@@ -207,6 +207,12 @@ def _ext_of(path: str, file_type: str | None) -> str:
     return ""
 
 
+def _read_text_exactly(path: str) -> str:
+    """The stored text with its line endings kept, as the sync indexed it."""
+    with open(path, encoding="utf-8", errors="replace", newline="") as f:
+        return f.read()
+
+
 def _read_text(path: str) -> str:
     with open(path, encoding="utf-8", errors="replace") as f:
         return f.read()
@@ -280,8 +286,6 @@ def _extract_office(path: str, ext: str) -> ExtractResult:
             "the problem, and no extra or image variant changes this. Saving it as a PDF and "
             "uploading that instead usually works."
         ) from exc
-    # markitdown writes a slide-number comment before every slide; Docling
-    # writes none, so its decks simply get no slide numbers.
     starts = slide_starts(converted.markdown) if source_kind(None, ext) == "slides" else []
     return ExtractResult(full_text=converted.markdown, image_count=converted.image_count, page_starts=starts)
 
@@ -675,10 +679,7 @@ def extract_text(path: str, file_type: str | None = None, *, name: str | None = 
 
     page_kind = source_kind(name, ext) if ext in _PLAIN_EXTS else None
     if page_kind is not None:
-        # A stored conversion (``report.pdf.md``) is already the converter's
-        # markdown: read it as the crawl indexed it. Running Docling over it
-        # again would re-render the text and drop the page markers.
-        text = _read_text(path)
+        text = _read_text_exactly(path)
         return ExtractResult(full_text=text, page_starts=marker_page_starts(text, page_kind))
 
     doc = _try_docling(path)

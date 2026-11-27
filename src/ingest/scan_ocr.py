@@ -1447,8 +1447,6 @@ class ScanTranscriber:
             chunks = self._transcribe_sequentially(pdf, limit, begin=begin)
         else:
             chunks = self._transcribe_concurrently(pdf, limit, self.concurrency, begin=begin)
-        # Pages are joined by PAGE_BREAK and numbered from it: a transcript's
-        # own rule line must not read back as one more page.
         return [neutralize_page_breaks(chunk) for chunk in chunks]
 
     def transcribe(self, path: Path | str) -> str:

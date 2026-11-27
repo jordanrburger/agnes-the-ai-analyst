@@ -59,9 +59,6 @@ class Chunk:
     ordinal: int
     text: str
     section_path: Optional[str] = None
-    # The page (or slide) the chunk's first non-blank character is on, when
-    # the extractor could tell pages apart. A chunk that runs onto the next
-    # page keeps the page it starts on: that is where a reader begins.
     page: Optional[int] = None
 
 
@@ -142,8 +139,6 @@ def chunk_text(
                 chunks.append(Chunk(ordinal=ordinal, text=piece, section_path=section_path))
                 ordinal += 1
     else:
-        # Pages are only placed on this path: page offsets index full_text,
-        # and no reader that records them also emits elements.
         for offset, piece in _window_spans(full, target_chars, overlap_chars):
             page = _chunk_page(page_starts, offset, piece) if page_starts else None
             chunks.append(Chunk(ordinal=ordinal, text=piece, page=page))
