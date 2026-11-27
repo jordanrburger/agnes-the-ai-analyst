@@ -1,7 +1,5 @@
 import asyncio
 import json
-import time
-from pathlib import Path
 
 import pytest
 
@@ -105,60 +103,6 @@ def test_the_agent_is_told_how_to_end_the_turn_by_surface(monkeypatch):
     assert approval_timeout.reply_mode(Surface.WEB) == runner.TIMEOUT_REPLY_CARD
     assert approval_timeout.reply_mode(Surface.SLACK_THREAD) == runner.TIMEOUT_REPLY_SENTENCE
     assert approval_timeout.reply_mode(Surface.TEAMS_DM) == runner.TIMEOUT_REPLY_SENTENCE
-
-
-def test_the_kai_engine_closing_a_card_after_its_window_is_a_timeout():
-    from app.chat.kai_engine_provider import _ENGINE_APPROVAL_WINDOW_SECONDS, _engine_resolution
-
-    assert _engine_resolution(time.monotonic() - _ENGINE_APPROVAL_WINDOW_SECONDS) == "timeout"
-    assert _engine_resolution(time.monotonic() - 5) == "cancelled"
-    assert _engine_resolution(None) == "cancelled"
-
-
-@pytest.mark.parametrize(
-    ("reply", "configured", "expected"),
-    [
-        ("", 40, {"seconds": 40}),
-        (
-            runner.TIMEOUT_REPLY_CARD,
-            40,
-            {"seconds": 40, "message": runner.mcp_timeout_message(runner.TIMEOUT_REPLY_CARD, 40), "endTurn": True},
-        ),
-        (
-            runner.TIMEOUT_REPLY_SENTENCE,
-            900,
-            {
-                "seconds": 300,
-                "message": runner.mcp_timeout_message(runner.TIMEOUT_REPLY_SENTENCE, 300),
-                "endTurn": False,
-            },
-        ),
-    ],
-)
-def test_the_kai_engine_is_told_the_window_and_the_agnes_timeout_wording(reply, configured, expected):
-    from app.chat.kai_engine_provider import KaiEngineProvider
-    from tests.test_kai_engine_provider import FakeEngine, _drain_until_done, _mint_factory, _send
-
-    async def _run():
-        engine = FakeEngine()
-        engine.turns = [{"pre": [{"type": "start"}, {"type": "finish"}]}]
-        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
-        handle = await provider.spawn(
-            workdir=Path("/tmp"),
-            env={
-                "AGNES_SESSION_ID": "s-1",
-                "AGNES_USER_EMAIL": "u@x",
-                "AGNES_APPROVAL_TIMEOUT_SECONDS": str(configured),
-                runner.TIMEOUT_REPLY_ENV: reply,
-            },
-            argv=[],
-        )
-        await _send(handle, {"type": "user_msg", "text": "hi"})
-        await _drain_until_done(handle)
-        await handle.kill()
-        return engine.chat_requests[0]["body"]["approvalTimeout"]
-
-    assert asyncio.run(_run()) == expected
 
 
 def test_a_resumed_engine_handle_keeps_the_reply_mode_of_its_surface(monkeypatch):

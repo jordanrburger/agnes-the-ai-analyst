@@ -1597,18 +1597,12 @@ def _artifact_chat_projection(s: Any) -> dict | None:
     return {"bound": is_artifact_bound(s)}
 
 
-def _companion_refusal(s: Any, user: dict, *, engine: bool = False) -> str | None:
+def _companion_refusal(s: Any, user: dict) -> str | None:
     """The reason the per-turn gate would refuse a turn on row ``s`` as
     ``user`` right now, or ``None`` when it would pass (or ``s`` is not
     artifact-bound — a companion or a bound Discuss conversation).
 
-    ``engine`` is whether the chat provider is one that cannot refresh a
-    running persona (the embedded kai-agent engine,
-    ``provides_own_credentials``): there the gate also refuses a pinned
-    conversation whose pin's instructions changed since it was created
-    (``companion_persona_changed`` — ``ChatManager._companion_persona_
-    stale_on_engine``), so the finder must not hand such a row back as
-    adoptable. Synchronous: artifact + agent reads."""
+    Synchronous: artifact + agent reads."""
     from app.chat.artifact_chat import ArtifactChatBinding, is_artifact_bound, validate_artifact_chat
     from app.chat.artifact_companion import CompanionBinding, validate_binding
 
@@ -1616,28 +1610,15 @@ def _companion_refusal(s: Any, user: dict, *, engine: bool = False) -> str | Non
         return None
     try:
         if getattr(s, "profile", None) == ARTIFACT_COMPANION_SLUG:
-            resolution: Any = validate_binding(user, CompanionBinding.from_stored(getattr(s, "profile_context", None)))
+            validate_binding(user, CompanionBinding.from_stored(getattr(s, "profile_context", None)))
         else:
-            resolution = validate_artifact_chat(
-                user, ArtifactChatBinding.from_stored(getattr(s, "profile_context", None))
-            )
+            validate_artifact_chat(user, ArtifactChatBinding.from_stored(getattr(s, "profile_context", None)))
     except CompanionRefused as refused:
         return refused.reason
     except Exception:
         logger.warning("companion: could not validate row %s for the listing", getattr(s, "id", "?"), exc_info=True)
         return "companion_validation_failed"
-    if engine and resolution.pin_fingerprint != (resolution.binding.pin_fingerprint or ""):
-        return "companion_persona_changed"
     return None
-
-
-def _provider_cannot_refresh_persona(request: Request) -> bool:
-    """Whether this instance's chat provider keeps its own process and so
-    cannot be handed a fresh persona (the kai-agent engine) — the provider
-    ``ChatManager._companion_persona_stale_on_engine`` asks the same of."""
-    mgr = getattr(request.app.state, "chat_manager", None)
-    provider = getattr(mgr, "_provider", None)
-    return getattr(provider, "provides_own_credentials", False) is True
 
 
 def _artifact_subject_aliases(ref: str, user: dict) -> list[str]:
@@ -1886,8 +1867,6 @@ def list_sessions(
         if found is None or session_audience.hidden_under_view_as(found, user):
             return []
 
-        engine = _provider_cannot_refresh_persona(request)
-
         def _project() -> dict:
             subject_map = _resolve_session_subjects([found], user)
             row = _project_sessions(user["id"], [found], {}, _subject_resolver(subject_map))[0]
@@ -1896,7 +1875,7 @@ def list_sessions(
             # this subject — but a page that adopts it is trapped: every
             # send is refused. Say so, with the gate's own reason, so the
             # page starts afresh instead. Same validator as every turn.
-            refused = _companion_refusal(found, user, engine=engine)
+            refused = _companion_refusal(found, user)
             if refused is not None and isinstance(row.get("profile_context"), dict):
                 row["profile_context"]["refused"] = refused
             if refused is not None and isinstance(row.get("artifact_chat"), dict):
@@ -3283,7 +3262,7 @@ async def list_skills(
     (``source="bundled"``) and the caller's RBAC-filtered marketplace/store
     plugin skills (``source="marketplace"``) — the same set that is materialized
     into the session's project scope, by ``app/chat/workdir.py`` (docker)
-    or by the workspace archive ``app/api/kai.py`` serves (kai-agent). **Shadowing**: when a skill name is
+    **Shadowing**: when a skill name is
     present in both sources, the marketplace entry wins (it is the more
     user-specific grant). Either source failing to list degrades non-fatally —
     a warning is logged and the other source's skills still come back.
@@ -3296,8 +3275,7 @@ async def list_skills(
     (``commands/*.md``). Their token, unlike a skill's, depends on how the
     plugin was delivered — ``/<plugin>:<command>`` where Agnes installed a real
     plugin (docker, and the Copilot engine, where Agnes expands the command
-    itself), ``/<command>`` where it could only flatten the plugin into project
-    files (kai-agent). ``list_marketplace_commands`` documents the
+    itself). ``list_marketplace_commands`` documents the
     CLI handshake that table was verified against. Plugin AGENTS are delivered
     but deliberately not listed: they are dispatched by the Task tool, not by a
     slash command.
@@ -3756,15 +3734,13 @@ async def prepare_session(
 ):
     """Pre-warm this session's sandbox, on the bet that a message is coming.
 
-    The browser calls this when the composer takes focus. On the kai-agent
-    provider the engine's pre-model envelope — the container, the workspace
-    materialization, the agent process and the MCP connects it blocks on — is
-    most of the wait before a first answer, and none of it depends on what the
-    user is about to type. Doing it while they type is the whole feature.
+    The browser calls this when the composer takes focus. The
+    container and the workspace materialization are most of the wait before a
+    first answer, and none of it depends on what the user is about to type.
+    Doing it while they type is the whole feature.
 
     A pre-warm that cannot happen is still 202: a provider that cannot
-    pre-warm, an engine build without the route and a pre-warm that simply
-    errors all answer ``{"started": false}`` and leave the next message to pay
+    pre-warm and a pre-warm that simply errors all answer ``{"started": false}`` and leave the next message to pay
     what it would have paid anyway. The refusals are 404 for an unknown
     session or someone else's, and 409 when the conversation's runtime can no
     longer start at all — the composer then offers a new conversation. A

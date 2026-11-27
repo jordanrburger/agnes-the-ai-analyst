@@ -138,7 +138,8 @@ export function ExecutionSection({
             ? 'Runtime, answer review, sandbox'
             : 'Runtime, sandbox'
           : 'Sandbox'}{' '}
-        image, extra network egress and per-run limits — always inside the bounds your admin sets.
+        image, extra network egress for workflow steps and per-run limits — always inside the bounds
+        your admin sets.
       </p>
       {failure ? (
         <SectionLoadFailure kind={failure} what="Execution settings" />
@@ -219,12 +220,12 @@ export function ExecutionSection({
           )}
           {policy.allowed_egress_hosts.length ? (
             <ChipField
-              label="Extra egress hosts — kai engine only"
+              label="Extra egress hosts — workflow steps only"
               values={form.hosts}
               draft={form.hostsDraft}
               placeholder="e.g. api.github.com"
               busy={execution.busy}
-              help={`Each host must match one your admin allows: ${policy.allowed_egress_hosts.join(' ')}`}
+              help={`A workflow step of this agent may reach only these hosts. Each host must match one your admin allows: ${policy.allowed_egress_hosts.join(' ')}`}
               onChange={(hosts, hostsDraft) => execution.setForm({ ...form, hosts, hostsDraft })}
             />
           ) : (
@@ -248,8 +249,8 @@ export function ExecutionSection({
             unit="seconds"
             hint={
               toolsRuntime
-                ? 'Per tool call on the kai engine and on tools only; a per-turn allowance on the native runner.'
-                : 'Per tool call on the kai engine; a per-turn allowance on the native runner.'
+                ? 'Per tool call on tools only; a per-turn allowance in the sandbox.'
+                : 'A per-turn allowance in the sandbox.'
             }
             disabled={execution.busy}
             onChange={(value) => set('toolTimeout', value)}

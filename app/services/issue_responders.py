@@ -59,9 +59,9 @@ def responder_ref(responder: Responder) -> dict[str, str]:
 
 def tracker_refusal(row: Mapping[str, Any]) -> str | None:
     from app import support_config
-    from src.issue_privacy import withheld_from_sinks
+    from src.issue_privacy import withheld_from_tracker
 
-    if withheld_from_sinks(row):
+    if withheld_from_tracker(row):
         return REFUSED_RESTRICTED
     from src.repositories import issue_triage_repo
 

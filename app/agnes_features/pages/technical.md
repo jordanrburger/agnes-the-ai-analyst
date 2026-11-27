@@ -63,7 +63,7 @@ All paths exist at commit `9010741966`:
 |---|---|---|---|
 | Instance URL and a browser sign-in | — | ask your admin | — |
 | Agent profiles (`agent_profiles`) | Available (on) | an operator kill switch, not editable in `/admin/server-config` | every `/api/v1/agents*` call: `403 {"kind": "agent_profiles_disabled"}` |
-| Cloud chat (`chat.enabled`) | Admin turns on | admin, `/admin/server-config`; takes effect after a restart. The chat provider (`kai-agent` by default, or `docker`) and an AI provider key are set up by your operator | `503 chat_disabled` |
+| Cloud chat (`chat.enabled`) | Admin turns on | admin, `/admin/server-config`; takes effect after a restart. The chat provider (`docker`) and an AI provider key are set up by your operator | `503 chat_disabled` |
 | A Cloud chat grant | none by default (admins pass) | admin grants resource `chat` / `chat` to one of your groups at `/admin/access` | `403 chat_access_denied` |
 | Postgres app state | default for new Docker installs | operator | the answer still comes back, but no run is recorded (`run_id` absent, `/runs` unavailable) |
 | A full-surface personal access token | — | `/settings/api` → **Personal access tokens**; the token is shown once | `401` |
@@ -137,7 +137,7 @@ caption: Everything enters through one image over HTTPS: analysts with a PAT, br
 ```diagram
 title: What runs beside Agnes
 kind: context
-nodes: Agnes (Caddy, api, gateway, worker, scheduler); Chat runtime (kai-agent turn engine (E2B-backed sandbox) or Docker); Postgres (app state); Redis (coordination); Extracts + analytics DuckDB/DuckLake; Object store (S3-compatible)
+nodes: Agnes (Caddy, api, gateway, worker, scheduler); Chat runtime (Docker sandboxes); Postgres (app state); Redis (coordination); Extracts + analytics DuckDB/DuckLake; Object store (S3-compatible)
 edges: Agnes (Caddy, api, gateway, worker, scheduler) -> Chat runtime: spawn per session; Chat runtime -> Agnes (Caddy, api, gateway, worker, scheduler): broker, tickets only; Agnes (Caddy, api, gateway, worker, scheduler) -> Postgres: app state (SQL); Agnes (Caddy, api, gateway, worker, scheduler) -> Redis: leases, pub/sub, tickets; Agnes (Caddy, api, gateway, worker, scheduler) -> Extracts + analytics: rebuild views; Agnes (Caddy, api, gateway, worker, scheduler) -> Object store: parquet mirror, artifact blobs
 caption: The sandbox reaches the outside world only through the broker.
 ```
@@ -272,7 +272,7 @@ Producers call `app/notifications.py::publish_notification(user, payload)`. It p
 
 ## 6. Agent runtime
 
-**Status.** Agent profiles: **Available** (`agent_profiles` defaults on; an operator kill switch, not editable in `/admin/server-config`). Cloud chat itself: **Admin turns on** (`chat.enabled` defaults off; the default provider is `kai-agent`); running an agent needs it. Inbound triggers: **Admin turns on** (`agents.inbound_triggers.enabled`; set up by your operator, not editable in `/admin/server-config`).
+**Status.** Agent profiles: **Available** (`agent_profiles` defaults on; an operator kill switch, not editable in `/admin/server-config`). Cloud chat itself: **Admin turns on** (`chat.enabled` defaults off; the provider is `docker`); running an agent needs it. Inbound triggers: **Admin turns on** (`agents.inbound_triggers.enabled`; set up by your operator, not editable in `/admin/server-config`).
 
 ### Agent profiles
 
@@ -312,7 +312,7 @@ caption: The browser never talks to the sandbox; the sandbox never holds a crede
 6. Frames get monotonic sequence numbers and go into `chat-out:{id}`; a reconnect with `last_seq` receives the gap or a full refresh.
 7. After `done`: assistant message persisted, usage drained into session cost, artifacts harvested (clients fetch them; there is no artifact event in the stream).
 
-Providers (`chat.provider`): `kai-agent` (default; an external turn engine, `app/chat/kai_engine_provider.py`) or `docker` (`app/chat/docker_provider.py` with the in-sandbox `app/chat/runner.py`).
+Provider (`chat.provider`): `docker` (`app/chat/docker_provider.py` with the in-sandbox `app/chat/runner.py`), the only one; `kai-agent` was removed and is refused at boot.
 
 ### Broker and credential flow
 

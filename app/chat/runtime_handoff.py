@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import fcntl
-import hashlib
 import json
 import logging
 import os
@@ -19,8 +18,6 @@ Runtime = Literal["kai-agent", "docker", "copilot-gateway"]
 ENGINE_REF_PREFIX = "kai-engine:"
 DOCKER_REF_PREFIX = "agnes-chatsbx-"
 
-OUTPUTS_DIRNAME = "outputs"
-
 _ENGINE_KEY_NAMESPACE = uuid.UUID("9f1d2a40-6b7c-4e1a-9d3f-2c5b8e7a1f04")
 
 
@@ -34,7 +31,6 @@ def engine_chat_key(chat_id: str) -> str:
         return str(uuid.uuid5(_ENGINE_KEY_NAMESPACE, str(chat_id)))
 
 
-MARK_ENGINE_SEEDED = "engine_seeded"
 MARK_OUTPUTS_RESTORED = "outputs_restored"
 MARK_HANDOFF_FROM_ENGINE = "handoff_from_engine"
 _MARKERS_DIRNAME = "chat_runtime"
@@ -95,31 +91,6 @@ def note_native_runtime_entry(chat_id: str) -> None:
     with _locked_runtime_state(chat_id) as state:
         if state.get("runtime") != "docker":
             state.update(runtime="docker", engine_generation=str(uuid.uuid4()), seed_pending=True)
-
-
-def note_engine_runtime_entry(chat_id: str) -> None:
-    with _locked_runtime_state(chat_id) as state:
-        if state.get("engine_generation"):
-            state["runtime"] = "kai-agent"
-
-
-def engine_seed_pending(chat_id: str) -> bool:
-    state = runtime_state(chat_id)
-    if state.get("engine_generation"):
-        return state.get("seed_pending") is True
-    return not is_engine_born(chat_id) and not marked(chat_id, MARK_ENGINE_SEEDED)
-
-
-def start_fresh_engine_period(chat_id: str) -> None:
-    with _locked_runtime_state(chat_id) as state:
-        state.update(runtime="kai-agent", engine_generation=str(uuid.uuid4()), seed_pending=False)
-
-
-def note_engine_answer(chat_id: str) -> None:
-    with _locked_runtime_state(chat_id) as state:
-        if state.get("engine_generation"):
-            state.update(runtime="kai-agent", seed_pending=False)
-    mark(chat_id, MARK_ENGINE_SEEDED)
 
 
 def history_messages(repo: Any, session: Any) -> list[Any]:
@@ -216,79 +187,6 @@ def is_foreign_runtime_ref(sandbox_id: str | None, *, current: str) -> bool:
     """
     previous = runtime_of_ref(sandbox_id)
     return previous is not None and previous != current
-
-
-def _safe_output_name(filename: str) -> str | None:
-    """A bare file name, or ``None`` when the harvested name cannot be placed
-    under ``outputs/`` without escaping it."""
-    from app.chat.artifact_harvest import sanitize_filename
-
-    name = sanitize_filename(str(filename or ""))
-    if not name or name in {".", ".."} or "/" in name or "\\" in name:
-        return None
-    return name
-
-
-def restore_harvested_outputs(
-    session_id: str,
-    session_dir: Path,
-    *,
-    rows: Iterable[dict[str, Any]],
-    store: Any,
-    report_failures: bool = False,
-) -> Any:
-    """Write the session's harvested artifacts into ``<session_dir>/outputs``.
-
-    ``rows`` are ``agent_artifacts`` rows in creation order (``filename``,
-    ``object_key``, ``md5``); for a name harvested more than once the newest
-    version wins, matching what the Files panel serves. A file already present
-    with the same digest is left untouched, so a plain crash respawn of a
-    docker session (whose host dir already holds everything) costs one stat
-    per row and writes nothing. Returns the names written. Never raises: a
-    missing object or a failing store skips that file and is logged.
-    """
-    newest: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        name = _safe_output_name(row.get("filename", ""))
-        if name is None or not row.get("object_key"):
-            continue
-        newest[name] = row
-    if not newest:
-        return []
-    outputs = session_dir / OUTPUTS_DIRNAME
-    if outputs.is_symlink() or (outputs.exists() and not outputs.is_dir()):
-        logger.warning(
-            "runtime handoff: %s/outputs is not a real directory — restoring nothing for %s", session_dir, session_id
-        )
-        return []
-    written: list[str] = []
-    failed: list[str] = []
-    for name, row in newest.items():
-        dest = outputs / name
-        try:
-            if dest.is_symlink():
-                logger.warning("runtime handoff: %s is a symlink — not restoring it for %s", dest, session_id)
-                continue
-            if dest.is_file() and row.get("md5") and hashlib.md5(dest.read_bytes()).hexdigest() == row["md5"]:
-                continue
-            data = store.get_bytes(row["object_key"])
-            if data is None:
-                logger.warning(
-                    "runtime handoff: harvested object %s for %s is gone — skipping", row["object_key"], session_id
-                )
-                failed.append(name)
-                continue
-            outputs.mkdir(parents=True, exist_ok=True)
-            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
-            try:
-                os.write(fd, data)
-            finally:
-                os.close(fd)
-            written.append(name)
-        except Exception:
-            logger.warning("runtime handoff: restoring %s for %s failed — skipping", name, session_id, exc_info=True)
-            failed.append(name)
-    return (written, failed) if report_failures else written
 
 
 def full_history_markdown(messages: Iterable[Any], *, max_chars: int | None = None) -> str:

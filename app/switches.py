@@ -947,6 +947,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="support_session_analysis_reports",
+        purpose="config",
+        config_keys=("support", "session_analysis_reports"),
+        env_var="",
+        kind="select",
+        options=("auto", "send", "withhold"),
+        default="auto",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Whether the reports session analysis files without conversation links can go to the support "
+            "tracker. Set it from whether the support team can read this instance's conversations. auto: "
+            "withheld while super admin mode is on, sent otherwise. send: triage and the support mirror send "
+            "them like a person's report. withhold: they never reach the tracker. Reports filed from a "
+            "transcript or audit log page are not affected. Live, read on every call."
+        ),
+    ),
+    Switch(
         name="issue_triage",
         purpose="config",
         config_keys=("features", "issue_triage"),
@@ -1293,13 +1312,13 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Chat on the kai-agent provider starts each conversation with a data overview "
+            "Chat starts each conversation with a data overview "
             "in its workspace (.claude/rules/agnes_data.md): the caller's tables ordered by "
             "their own query history, columns for the ones they use, and metric SQL, plus "
             "the semantic-model files under semantic/<slug>/. The agent is then told to plan "
             "from that overview and to call catalog/schema only for what it does not show. "
-            "Off: the workspace and the instructions are exactly as before. No effect on the "
-            "docker provider or on a laptop workspace."
+            "Off: the workspace and the instructions are exactly as before. No effect on a "
+            "laptop workspace."
         ),
     ),
     Switch(
@@ -1315,7 +1334,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Web chat on the kai-agent provider remembers its user between conversations: "
+            "Web chat remembers its user between conversations: "
             "the agent saves a note (a standing preference, what the person works on) "
             "automatically and the user can undo or edit it, and saved notes are loaded into "
             "that user's own later conversations, never a shared one. Each user can choose to be "
@@ -1465,25 +1484,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="chat_pdf_conversion",
-        purpose="kill",
-        config_keys=("features", "chat_pdf_conversion"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Fallback for a chat upload the agent cannot read: a Word, PowerPoint, OpenDocument or "
-            "RTF file is rendered to a PDF by a background job, stored next to the original, and its "
-            "text reaches the agent in a following message. The original is never changed and a "
-            "document whose markup is over the size limit is refused, not converted. Requires a "
-            "Postgres-backed instance and LibreOffice in the image. Off: an unreadable upload gets "
-            "the plain note that the document could not be read."
-        ),
-    ),
-    Switch(
         name="chat_stream_block_sealing",
         purpose="kill",
         config_keys=("features", "chat_stream_block_sealing"),
@@ -1593,24 +1593,20 @@ SWITCHES: tuple[Switch, ...] = (
         config_keys=("chat", "provider"),
         env_var="AGNES_CHAT_PROVIDER",
         kind="select",
-        options=("docker", "kai-agent"),
-        default="kai-agent",
+        options=("docker",),
+        default="docker",
         effect="restart",
         category="product",
         editable=True,
         runtime_view="provider",
         description=(
-            "Which engine runs web/Slack chat sessions: `kai-agent` (the embedded kai-agent "
-            "turn engine, the default — see docs/cloud-chat.md) or `docker` (self-hosted "
-            "container per session). Resolved by `load_chat_config` "
-            "(env > instance.yaml > default) at boot, not through `switch_value` — hence "
-            "`runtime_view`. Editable because the whole `chat` section is (a raw section edit "
-            "could always write it); the real guards sit elsewhere: every provider rides "
-            "deployment-provisioned backing (kai-agent sidecar + KAI_HOST_JWT_SECRET, or the "
-            "apps-runner sidecar), and app/main.py's boot gates refuse a provider "
-            "whose backing is absent, loudly, at the restart the save already requires. Pin "
-            "it in infrastructure via the customer-instance module's per-VM `chat_provider` "
-            "(AGNES_CHAT_PROVIDER) so a fresh data disk boots into the right engine."
+            "Which provider runs web/Slack chat sessions: `docker` (self-hosted container per "
+            "session through the apps-runner sidecar), the only supported value. A stale `kai-agent` "
+            "or `e2b` value boots with chat disabled and an actionable error log. Resolved by "
+            "`load_chat_config` (env > instance.yaml > default) at boot, not through "
+            "`switch_value` — hence `runtime_view`. Pin it in infrastructure via the "
+            "customer-instance module's per-VM `chat_provider` (AGNES_CHAT_PROVIDER) so a fresh "
+            "data disk boots into the right provider."
         ),
     ),
     Switch(
@@ -2694,29 +2690,6 @@ SWITCHES: tuple[Switch, ...] = (
             "in again. Off: nothing else changes. Tools that run several sessions on one sign-in can "
             "present old tokens in normal use, so read the audit log before turning this on. Requires a "
             "Postgres-backed instance; on DuckDB reuse is neither recorded nor acted on."
-        ),
-    ),
-    Switch(
-        name="kai_broker_mcp_enabled",
-        purpose="config",
-        config_keys=("kai", "broker_mcp_enabled"),
-        env_var="KAI_BROKER_MCP_ENABLED",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="operations",
-        editable=False,
-        lock_reason=(
-            "Only meaningful on an instance that embeds the kai-agent turn engine, which is "
-            "itself gated on the KAI_HOST_JWT_SECRET deployment secret — so the dependency this "
-            "switch rides on is not something the admin UI can satisfy."
-        ),
-        description=(
-            "Let the embedded kai-agent engine's sandbox reach this instance's own MCP server, by "
-            "issuing the `kai_mcp` ticket scope alongside the `llm` one. Off by default: the engine "
-            "then registers no host MCP server and runs on its built-in tools only. Turning it on "
-            "gives the agent the caller's own tool surface — the tools that caller could invoke "
-            "themselves, under their own stack and grants, never an admin's."
         ),
     ),
     Switch(

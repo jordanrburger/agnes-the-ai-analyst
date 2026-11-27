@@ -208,6 +208,8 @@ function AdminIssuesRoute() {
         columns: issueColumns(showCategory, {
           basePath: '/admin/issues',
           showTeam: (rows ?? []).some((r) => r.responder != null),
+          showTicket:
+            issues.data?.categorizes === true || (rows ?? []).some((r) => Boolean(r.external_key)),
           onOpen: (r) => openReport(r.id),
         }),
         rowKey: (r: IssueQueueRow) => r.id,

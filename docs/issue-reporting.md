@@ -523,7 +523,21 @@ mode is on) skips the job and goes straight to the default responder. A report
 session analysis files without conversation links (`source_surface =
 'session_analysis_signals'`) is classified like a person's report, on its
 identifiers alone: a platform code goes to whichever responder takes Agnes's
-own problems, the support tracker when the rubric says so.
+own problems, the support tracker when the rubric says so. Whether such a
+report may reach the tracker is `support.session_analysis_reports`, because only
+the instance's operator knows whether the support team can read its
+conversations: `auto` (the default) withholds it while super admin mode is on,
+`send` lets it go, `withhold` keeps it inside the instance. A change applies to
+reports not yet sent or kept back; one already kept back stays on the instance.
+
+**The support tracker is offered only when it would take the report.** For a
+report the sender would refuse (withheld from it, the outbound mirror not
+configured, filed before the cutover, a withdrawal still pending), the job
+leaves the support tracker out of the rubric it gives the model. A held report
+routed to the support tracker after its answer, and a report the sender finds
+withheld after triage gave it to the tracker, go to the default responder
+instead, with the reason `the support tracker would refuse it, so it
+goes to the coordinators`. Reassign refuses the same reports.
 
 **How the job decides.** One structured LLM call per report, on the
 instance's own `ai:` key, labelled with the `issue_triage` workload in the
@@ -554,6 +568,7 @@ Each outcome is a row in `issue_responder_moves`, so tuning has the data:
 | Failed: no AI key, a timeout, a provider error, or an answer outside the schema | `failed` | `triage_failed` | default | `triage failed: <error type>` |
 | The pick's group is gone | `decided` | `triage` | default | `` the chosen responder is gone: picked `<id>`: `` and the model's reason |
 | Withheld from outside services | `skipped` | `triage` | default | `withheld from outside services` |
+| The rubric's only responder is a support tracker that would refuse the report | `decided` | `triage` | default | `the support tracker would refuse it, so it goes to the coordinators` |
 
 The confidence is stored on the move and the triage row in every case the
 model answered. The doctor's `issue-triage` check warns when, over the last

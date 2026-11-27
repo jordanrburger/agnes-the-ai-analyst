@@ -454,7 +454,7 @@ def record_ducklake_snapshot_age(age_seconds: float) -> None:
 
 _CHAT_START_BUCKETS = (0.5, 1, 2, 3, 4, 5, 6, 8, 10, 13, 16, 20, 25, 30, 45, 60, 120, float("inf"))
 
-_CHAT_ENGINES = frozenset({"kai", "runner"})
+_CHAT_ENGINES = frozenset({"runner"})
 
 _CHAT_TURNS = frozenset({"first", "subsequent"})
 
@@ -469,7 +469,7 @@ chat_first_token_seconds = Histogram(
 chat_model_start_seconds = Histogram(
     "agnes_chat_model_start_seconds",
     "Seconds from a chat turn being opened to the model starting to think. "
-    "Reported only by engines that emit a thinking activity frame (kai).",
+    "Reported only when the runner emits a thinking activity frame.",
     ["engine", "surface", "turn", "role"],
     buckets=_CHAT_START_BUCKETS,
     registry=REGISTRY,

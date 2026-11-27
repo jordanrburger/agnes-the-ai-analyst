@@ -1128,7 +1128,7 @@ session analysis audit before routing.
 ## Chat through an LLM gateway
 
 Chat does not use the `ai:` factory: the chat broker forwards the Anthropic
-Messages calls of the docker sandbox's CLI and of the kai-agent engine to one
+Messages calls of the docker sandbox's CLI to one
 upstream, picked by `chat.llm.provider` (`anthropic`, `vertex`, `gateway`, or
 `main`, which follows the main provider of the `ai:` section when it is
 Anthropic or Vertex; see

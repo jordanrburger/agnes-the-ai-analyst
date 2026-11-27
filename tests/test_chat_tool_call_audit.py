@@ -322,15 +322,14 @@ def test_a_producer_stamp_on_only_one_side_is_ignored(manager, audit_rows):
     asyncio.run(_run())
 
 
-def test_both_frame_producers_stamp_emitted_at():
-    """The two frame producers must keep stamping the pairing clock, or the
+def test_the_frame_producer_stamps_emitted_at():
+    """The frame producer must keep stamping the pairing clock, or the
     manager silently degrades to arrival times."""
     import inspect
 
-    from app.chat import kai_engine_provider, runner
+    from app.chat import runner
 
     stamp = '"emitted_at": time.monotonic()'
-    assert inspect.getsource(kai_engine_provider.KaiEngineHandle._translate).count(stamp) == 2
     assert inspect.getsource(runner._consume_turn).count(stamp) == 2
 
 

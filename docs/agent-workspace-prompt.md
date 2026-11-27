@@ -105,7 +105,7 @@ PUT validation time, so the admin is notified immediately.
 | `now` | datetime (UTC, tz-aware) | Server time at render |
 | `today` | string (`YYYY-MM-DD`) | Server date |
 | `is_sandbox` | bool | `True` when rendering for the ephemeral chat sandbox, `False` for a laptop workspace (`GET /api/welcome`, the default). Use this to branch wording that differs by surface — e.g. whether a saved file path is reachable by the user. |
-| `data_overview.shipped` | bool | `True` only when this render is for a `kai-agent` session whose workspace archive carries `.claude/rules/agnes_data.md` (switch `chat_data_overview` on, a plain solo session, at least one accessible table). A custom template should tell the agent to plan from that file only under this condition; the shipped one does. |
+| `data_overview.shipped` | bool | `True` only when this render is for a session whose workspace carries `.claude/rules/agnes_data.md` (switch `chat_data_overview` on, a plain solo session, at least one accessible table). A custom template should tell the agent to plan from that file only under this condition; the shipped one does. |
 | `chat_icons` | list[str] | The inline icon names the web chat renders for `icon:<name>` tokens (canonical list: `src/chat_icons.py`). The shipped template's "Icons — never emoji" rule (sandbox renders only) offers the model exactly this list. |
 
 ## Example: iterating tables

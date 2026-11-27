@@ -179,25 +179,6 @@ def test_telemetry_arriving_while_a_projection_runs_queues_another(pg_factories)
     assert sorted(_jobs(pg_factories)) == [("queued", "s-1"), ("queued", "s-2"), ("running", "s-1")]
 
 
-def test_a_job_a_person_waits_for_is_claimed_before_older_sweeps_and_projections(pg_factories, tmp_path):
-    from app.chat import pdf_conversion
-    from app.chat.sandbox_uploads import UploadEntry
-    from app.worker.kinds_client_session_projection import KIND, enqueue_projection
-    from src.repositories import jobs_repo
-
-    assert enqueue_projection("s-1") is True
-    jobs_repo().enqueue("workflow-sweep", {})
-    entry = UploadEntry(name="a.docx", path=tmp_path / "a.docx", size=1, mtime_ns=1, inode=1)
-    pdf_conversion._enqueue("anna@example.com", "chat-1", "up-1", entry)
-    with pg_factories.begin() as conn:
-        conn.execute(sa.text("update jobs set run_after = null"))
-
-    kinds = [KIND, "workflow-sweep", pdf_conversion.JOB_KIND]
-    claimed = [jobs_repo().claim_next(kinds=kinds, worker_id="t")["kind"] for _ in kinds]
-
-    assert claimed == [pdf_conversion.JOB_KIND, "workflow-sweep", KIND]
-
-
 def test_a_revision_that_moves_during_the_build_is_projected_before_the_job_ends(pg_factories, monkeypatch):
     from src.repositories import client_sessions_repo
     from src.session_telemetry import projection

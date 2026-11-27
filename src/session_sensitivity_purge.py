@@ -232,3 +232,4 @@ def _erase_chat_content(chat_id: str) -> None:
             remove_upload_storage(email, upload)
             uploads.delete(owner_email=email, upload_id=str(upload["id"]))
         chat_upload_conversions_repo().delete(str(upload["id"]))
+    chat_upload_conversions_repo().delete_for_chat(chat_id)
