@@ -48,7 +48,7 @@ only its first few items behind "Show N more", or whose items open from a
 one-line summary to their detail (what `<details>` would do in HTML), is
 `CollapsibleList` from the barrel, placed in a section body. A vertical list that picks one item beside its detail (the
 chosen item filled, opening its description; arrow keys move the choice) is
-`ChoiceList` from the barrel. A table whose
+`ChoiceList` from the barrel. A control that sets when something runs on its own (an agent's routine, a workflow's start) is `CadenceEditor` from `patterns/CadenceEditor`: the feature maps its own schedule text to the `Cadence` model (`patterns/cadence.ts`) and back, writes the preview and the Custom help, and never builds a schedule picker of its own (review only; no guard). A table whose
 rows are edited in place and saved together (a mode per row, a name, a
 schedule only some rows use) is `EditableRows` from the barrel: `choice`
 (a few options as a toggle group), `select` (a filterable option list, whose
@@ -176,8 +176,8 @@ A new pattern or an extension comes with its own story and a row in the
 catalogue (`web/src/patterns/README.md`). Decision D47 records this ladder. The catalogue row is enforced by
 `web/src/patterns/catalogue-coverage.test.ts`, the story by
 `web/src/patterns/stories-coverage.test.ts` and published at
-<https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → *Patterns
-Storybook*). Changing an
+<https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → _Patterns
+Storybook_). Changing an
 existing archetype re-verifies every page already built on it in the same
 change, since every consumer shares the one implementation.
 
@@ -266,7 +266,15 @@ box, an oversized empty state, a default-blue link or a heading glued to the
 text under it is a pattern defect — fix it in `web/src/patterns/patterns.css`
 so every page gets it. `web/gates/layout.spec.ts` (`pnpm --dir web
 gates:layout`) fails on all four on every React page (`docs/frontend-spa.md` →
-*Spacing and frames*, `heading-typography` in `.claude/rules/ux-principles.md`).
+_Spacing and frames_, `heading-typography` in `.claude/rules/ux-principles.md`).
+
+## A user page and its admin twin render one shared list
+
+When a user page and an admin page list the same records (Apps and Admin › Apps, Workflows and Admin › Service workflows), both render one list built once in the feature folder: a component that is an `IndexPage` root (`WorkflowsList`), or a hook that returns `{ props, search, body }` for a route-owned `IndexPage` (`useAppsList`). Register the pair in `web/src/build-plugins/shared-lists.ts` (`SHARED_LISTS`: `name`, `kind`, `export`, `module`, `user`, `admin`); that one table is the registry the archetype guard and the route-archetype build plugin read.
+
+What differs between the two pages goes through slots, never an `if admin` or a boolean switch inside the list: `title` and `subtitle`, `views` (items with their `href` and `keep`, supplied by the route), `extraFacets`, `extraColumns`, `primaryAction`, row and panel actions (`rowMenu`, `panel`), `messages` (`empty`, and `off` or `disabled`), and extra sections or dialogs. The layout, search, filters, sort and selection live in the URL search of the route, the same way on both pages. A new twin pair builds the list once and registers it before the second page exists.
+
+`web/src/patterns/archetype-guard.test.ts` enforces it: each registered route imports the shared list and renders it as its root, renders no list-building element or call of its own (`ArtifactCard`, `DisplayMenu`, `ViewTabs`, `FacetFilter`, `SearchBox`, `IndexBody`, `columns`, `useQuery`), a route that imports a shared list must be registered, an admin page whose user counterpart is registered must be too, and no unregistered route renders the list card.
 
 ## Bespoke is rare
 

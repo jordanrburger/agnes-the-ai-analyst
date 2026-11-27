@@ -2628,6 +2628,11 @@ class DataAppDetailOut(DataAppOut):
     last_deployment: DataAppLastDeploymentOut | None = None
     alerts_available: bool | None = None
     can_author: bool | None = None
+    opens_in_admin: bool | None = Field(
+        default=None,
+        description="True for a service app the caller reaches only as an admin (not shared with them); "
+        "its page is `/admin/apps/{slug}`. Absent otherwise.",
+    )
 
 
 class DataAppPatchOut(DataAppSerialized):
@@ -2725,6 +2730,14 @@ def _granted_data_app_slugs(user_id: str) -> set[str]:
     return {g["resource_id"] for g in grants_reaching_user(user_id) if g["resource_type"] == "data_app"}
 
 
+def opens_in_admin(user: dict, row: dict) -> bool:
+    from app.auth.access import is_admin_session
+
+    if service_account_of(row) is None or not is_admin_session(user):
+        return False
+    return row["slug"] not in _granted_data_app_slugs(user["id"])
+
+
 def _matches_query(app: dict, terms: list[str]) -> bool:
     haystack = _fold_text(
         " ".join(str(app.get(field) or "") for field in ("name", "slug", "effective_description", "owner_email"))
@@ -2794,7 +2807,7 @@ async def list_data_apps(
     repo = data_apps_repo()
     collaborating_ids = _collaborating_app_ids(user)
     personal_scope = caller_is_admin and view in ("mine", "shared")
-    granted_slugs = _granted_data_app_slugs(user["id"]) if caller_is_admin else set()
+    service_apps_need_a_share = not trashed and not instance_view
     if trashed:
         rows = repo.list(include_drafts=False, trashed_only=True)
     elif kind == "linked":
@@ -2813,11 +2826,17 @@ async def list_data_apps(
         rows = repo.list(include_drafts=False, ids=tagged_ids) if tagged_ids else []
     else:
         rows = repo.list(include_drafts=False)
+    needs_grants = caller_is_admin or (
+        service_apps_need_a_share and any(service_account_of(r) is not None for r in rows)
+    )
+    granted_slugs = _granted_data_app_slugs(user["id"]) if needs_grants else set()
     visible: list[tuple[dict, str]] = []
     for r in rows:
         if r.get("state") == "linked_hidden":
             continue  # soft-deleted linked app — not shown
         if trashed and not _trash_visible_to(user, r):
+            continue
+        if service_apps_need_a_share and service_account_of(r) is not None and r["slug"] not in granted_slugs:
             continue
         collaborates = r["id"] in collaborating_ids
         mine = collaborates or r["owner_user_id"] == user["id"]
@@ -3601,6 +3620,8 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     if out["kind"] == "hosted":
         out["cover_url"] = _cover_url(slug, _cover_paths([row["id"]]).get(row["id"]), _effective_config())
     out["last_deployment"] = _last_deployment_summary(row["id"], viewer=not out["can_edit"])
+    if await run_in_threadpool(opens_in_admin, user, row):
+        out["opens_in_admin"] = True
     if out["can_edit"] and out["kind"] == "hosted":
         out["can_author"] = await run_in_threadpool(_has_data_app_authoring, user)
     if out["kind"] == "hosted" and not row.get("is_draft") and out["my_role"] in ("owner", "admin") and use_pg():

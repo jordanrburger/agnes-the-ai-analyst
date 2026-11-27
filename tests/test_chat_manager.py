@@ -1918,6 +1918,12 @@ def test_daily_spend_prices_each_turn_at_its_own_model():
     assert [frame_spend_usd(turn) for turn in turns] == pytest.approx([6.2, 0.1, 2.25, 0.75])
 
 
+def test_daily_spend_prices_one_hour_cache_writes_at_twice_the_input_rate():
+    written = {"model": "claude-opus-5-5", "tokens_in": 0, "tokens_out": 0, "cache_creation_tokens": 1_000_000}
+    assert frame_spend_usd(written) == pytest.approx(5.0)
+    assert frame_spend_usd({**written, "cache_creation_1h_tokens": 1_000_000}) == pytest.approx(8.0)
+
+
 def test_turn_buffer_cleared_after_assistant_message(manager: ChatManager):
     """After a full turn completes (assistant_message frame), a newly added
     sink must NOT receive any token replay."""

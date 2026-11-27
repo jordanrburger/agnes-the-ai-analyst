@@ -339,6 +339,14 @@ runaway-conversation guard — ten context windows of re-sent input; the
 per-sender daily spend cap is the cost control. When it trips, the user is
 told the conversation has reached its token budget and to start a new one;
 the reason string surfaces to operators as `max_session_tokens_exhausted`.
+Two kinds of conversation count from a fresh start instead of from their
+first message: an agent's main conversation and topics count from their
+current segment, and a workflow designer conversation (profile
+`workflow-designer`) counts from its last clear. A designer conversation that
+has reached the budget is cleared by the server before the socket admits the
+next message, with a divider whose stored part carries
+`reason: "length_limit"`, so the person keeps working in the same
+conversation instead of being refused; a clear by hand resets the count too.
 
 **Session lifecycle.** What a session holds depends on the provider:
 under `docker` it is a per-session container; under `kai-agent` it is a
@@ -2328,6 +2336,13 @@ Dropped on purpose:
 | `thinking` | the agent or the model is working | "Thinking…" | "Thinking…" |
 | `tool_input` | the model is writing a tool call's arguments; `tool` names the tool | the tool card's generic headline, such as "Running a command…"; "Thinking…" for a call that never becomes a card (`AskUserQuestion`, the data-app preview tools) | "Running *tool*…" |
 | `compacting` | the engine is compacting the conversation's context | "Compacting the conversation…" | "Compacting the conversation…" |
+
+The native runner (the `docker` provider) sends one kind of its own:
+`tool_input`, with the tool's full name, when the model starts writing a
+top-level tool call (a `content_block_start` of type `tool_use` on its
+token stream). The workflow designer's dock then reads **Drafting the
+change…** while the model writes a `workflow_edit_preview`, instead of
+showing only the last finished step.
 
 On `/chat` the label sits beside the waiting dots and fades in only when the
 wait outlasts about a second. A `tool_input` frame also seals a streaming text

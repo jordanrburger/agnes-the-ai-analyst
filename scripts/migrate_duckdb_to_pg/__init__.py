@@ -87,6 +87,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "data_app_signal_follows": ["user_id", "app_id"],
     "data_app_signal_reports": ["app_id"],
     "agent_channels": ["channel_id"],
+    "workflow_run_history": ["artifact_id"],
     "agent_exchange_policies": ["owner_user_id"],
     "agent_handoff_permissions": ["owner_user_id", "from_agent_id", "to_agent_id"],
     "workflow_event_webhooks": ["workflow_artifact_id"],

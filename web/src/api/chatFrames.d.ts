@@ -112,6 +112,7 @@ export interface components {
         };
         AssistantMessageFrame: {
             artifacts?: components["schemas"]["ConversationArtifact"][] | null;
+            cache_creation_1h_tokens?: number | null;
             cache_creation_tokens?: number | null;
             cache_read_tokens?: number | null;
             content: string;
@@ -179,6 +180,7 @@ export interface components {
             created_at?: string | null;
             id?: string | null;
             message_id?: string | null;
+            reason?: "length_limit" | null;
             sender_email?: string | null;
             seq?: number | null;
             type: "context_cleared";
@@ -540,8 +542,15 @@ export interface components {
         WorkingCopy: {
             artifact_id: string;
             base_version: number;
+            page?: components["schemas"]["WorkingCopyPage"];
             selected_step?: string;
             yaml: string;
+        };
+        WorkingCopyPage: {
+            run_id?: string;
+            summary?: string;
+            tab: "diagram" | "readiness" | "runs" | "approvals" | "definition" | "settings";
+            version?: number;
         };
     };
     responses: never;
@@ -618,5 +627,6 @@ export type UserMessageNackFrame = components['schemas']['UserMessageNackFrame']
 export type UserMsgFrame = components['schemas']['UserMsgFrame'];
 export type VoiceCallFrame = components['schemas']['VoiceCallFrame'];
 export type WorkingCopy = components['schemas']['WorkingCopy'];
+export type WorkingCopyPage = components['schemas']['WorkingCopyPage'];
 export type $defs = Record<string, never>;
 export type operations = Record<string, never>;

@@ -124,6 +124,9 @@ export const LIST: WorkflowListItem[] = [
     paused_reason: null,
     updated_at: '2026-10-20T09:00:00Z',
     instance: false,
+    step_count: 0,
+    viewer_is_deputy: false,
+    needs_reactivation: false,
   },
   {
     artifact_id: 'wf-2',
@@ -136,6 +139,9 @@ export const LIST: WorkflowListItem[] = [
     paused_reason: null,
     updated_at: '2026-10-15T09:00:00Z',
     instance: false,
+    step_count: 0,
+    viewer_is_deputy: false,
+    needs_reactivation: false,
   },
   {
     artifact_id: 'wf-3',
@@ -148,6 +154,9 @@ export const LIST: WorkflowListItem[] = [
     paused_reason: 'failure_threshold',
     updated_at: '2026-10-12T09:00:00Z',
     instance: false,
+    step_count: 0,
+    viewer_is_deputy: false,
+    needs_reactivation: false,
   },
 ]
 

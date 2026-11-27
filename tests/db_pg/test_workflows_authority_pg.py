@@ -1556,7 +1556,11 @@ def test_a_deputy_who_cannot_open_the_workflow_sees_only_the_verdict(api, switch
     seen = c.get(f"/api/workflows/{aid}/readiness", headers=deputy)
     assert seen.status_code == 200
     body = seen.json()
-    assert body["digest"] is None and body["disclosure"] == {"acknowledgements_required": [], "blocked": []}
+    assert body["digest"] is None and body["disclosure"] == {
+        "acknowledgements_required": [],
+        "blocked": [],
+        "acknowledgements": [],
+    }
     assert all(check["message"] == "" and check["path"] == "" for check in body["checks"])
     assert all(
         check["fix_text"] is None and check["fix_link"] is None and check["fix_actor"] is None and check["steps"] == []

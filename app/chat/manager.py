@@ -105,7 +105,7 @@ from app.chat.config import (
     daily_spend_cap_for,
     sandbox_rails_url,
 )
-from app.chat.context_clear import is_clear_command
+from app.chat.context_clear import clear_allowed, is_clear_text
 from app.chat.document_links import apply_document_claim_urls, resolve_document_claim_urls
 from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing, DurableTurns, TurnAlreadySettled
 from app.chat.frame_seq import stamp_frame
@@ -3906,10 +3906,49 @@ class ChatManager:
             await self._seat_sink(renewed, entry.sink, is_primary=index == 0)
         return renewed
 
+    async def session_profile(self, chat_id: str) -> str | None:
+        live = self._live.get(chat_id)
+        if live is not None:
+            return live.profile
+        session = await asyncio.to_thread(self._repo.get_session, chat_id)
+        return getattr(session, "profile", None)
+
+    async def clear_spent_designer(self, chat_id: str, *, sender_email: str | None = None) -> bool:
+        from app.chat.context_clear import LENGTH_LIMIT, ContextClearRefused
+        from app.chat.workflow_designer import is_designer_session
+
+        cap = self._config.max_session_tokens
+        if cap <= 0:
+            return False
+        live = self._live.get(chat_id)
+        if live is not None and live.profile != WORKFLOW_DESIGNER_SLUG:
+            return False
+        session = await asyncio.to_thread(self._repo.get_session, chat_id)
+        if session is None or not is_designer_session(session):
+            return False
+        total = await asyncio.to_thread(self._repo.session_total_tokens, chat_id)
+        if total - session.thread_segment_token_base < cap:
+            return False
+        try:
+            await self.clear_context(chat_id, sender_email=sender_email, reason=LENGTH_LIMIT)
+        except ContextClearRefused as refused:
+            logger.info("designer %s reached its length limit but was not cleared: %s", chat_id, refused.code)
+            return False
+        except Exception:
+            logger.warning("designer %s reached its length limit and clearing it failed", chat_id, exc_info=True)
+            return False
+        return True
+
     async def clear_context(
-        self, chat_id: str, *, sender_email: str | None = None, client_msg_id: str | None = None
+        self,
+        chat_id: str,
+        *,
+        sender_email: str | None = None,
+        client_msg_id: str | None = None,
+        reason: str | None = None,
     ) -> str | None:
         from app.chat.agent_conversations import is_agent_thread
+        from app.chat.workflow_designer import is_designer_session
         from app.chat.context_clear import (
             CLEAR_COMMAND,
             OWNED_ELSEWHERE_MESSAGE,
@@ -3952,7 +3991,7 @@ class ChatManager:
                     session_id=chat_id,
                     role="system",
                     content=CLEAR_COMMAND,
-                    parts=marker_parts(),
+                    parts=marker_parts(reason),
                     sender_email=sender,
                     client_msg_id=client_msg_id,
                 )
@@ -3962,6 +4001,11 @@ class ChatManager:
             if is_agent_thread(session):
                 total = await asyncio.to_thread(self._repo.session_total_tokens, chat_id)
                 await asyncio.to_thread(agent_conversation_repo().start_segment, chat_id, total)
+            elif is_designer_session(session):
+                total = await asyncio.to_thread(self._repo.session_total_tokens, chat_id)
+                await asyncio.to_thread(
+                    agent_conversation_repo().start_profile_segment, chat_id, session.profile, total
+                )
             try:
                 renewed = await self._reseat_sinks_locked(chat_id, sinks)
             except BaseException:
@@ -3971,10 +4015,15 @@ class ChatManager:
                 if marker_id:
                     await asyncio.to_thread(self._repo.delete_message, chat_id, marker_id)
                 raise
-            write_audit(user_email=sender, action="chat.context_cleared", details={"session_id": chat_id})
+            write_audit(
+                user_email=sender,
+                action="chat.context_cleared",
+                details={"session_id": chat_id, **({"reason": reason} if reason else {})},
+            )
             if renewed is not None:
                 await self._broadcast(renewed, cleared_frame(marker))
-                await self._broadcast(renewed, {"type": "done"})
+                if reason is None:
+                    await self._broadcast(renewed, {"type": "done"})
                 if await asyncio.to_thread(self._admin_writes_on):
                     await self._deliver_outside_content(renewed)
             return getattr(marker, "id", None)
@@ -8040,6 +8089,10 @@ class ChatManager:
                     step_claim.network, step_claim.profile, started_at=getattr(session, "started_at", None)
                 )
                 env.update(_step_network.web_hosts_env(step_claim.network))
+                if step_claim.data:
+                    from src.workflows import step_data as _step_data
+
+                    env.update(await asyncio.to_thread(_step_data.sandbox_env, step_claim.data))
             if step_claim is not None:
                 exec_profile = step_claim.profile
             else:
@@ -8057,6 +8110,10 @@ class ChatManager:
 
         if tool_search_enabled():
             env["AGNES_TOOL_SEARCH"] = "1"
+        from app.chat.workflow_designer import is_designer_session
+
+        if is_designer_session(session):
+            env[DESIGNER_CACHE_TTL_ENV] = DESIGNER_CACHE_TTL
         if getattr(self._config, "harness", "claude-code") != "copilot" and self._is_kai_session(session) is not True:
             spawn_model = await asyncio.to_thread(runner_model, getattr(session, "agent_id", None))
             if spawn_model:
@@ -14427,7 +14484,12 @@ class ChatManager:
         await self._refuse_revoked_main_conversation(chat_id)
         await self._refuse_if_computers_off(chat_id, self._live.get(chat_id))
         channel_seat = await self._guard_channel_delivery(chat_id, turn_id, sender_email)
-        if turn_id is None and not channel_seat and is_clear_command(text):
+        if (
+            turn_id is None
+            and not channel_seat
+            and is_clear_text(text)
+            and clear_allowed(await self.session_profile(chat_id))
+        ):
             return await self.clear_context(chat_id, sender_email=sender_email, client_msg_id=client_msg_id)
         if content_refusal(text) is not None:
             resident = self._live.get(chat_id)
@@ -16459,6 +16521,10 @@ def call_spend_usd(model: str | None, usage: dict[str, int]) -> float:
     return _to_micro_usd(usd) / 1_000_000
 
 
+DESIGNER_CACHE_TTL_ENV = "CLAUDE_CODE_PROMPT_CACHE_TTL"
+DESIGNER_CACHE_TTL = "1h"
+
+
 def frame_spend_usd(frame: dict) -> float:
     settled = frame.get("cost_usd") if frame.get("cost_complete") else None
     usd = (
@@ -16471,8 +16537,19 @@ def frame_spend_usd(frame: dict) -> float:
             cache_read_tokens=frame.get("cache_read_tokens"),
             cache_creation_tokens=frame.get("cache_creation_tokens"),
         )
+        + _hour_cache_write_usd(frame)
     )
     return _to_micro_usd(usd) / 1_000_000
+
+
+def _hour_cache_write_usd(frame: dict) -> float:
+    from src.llm_pricing import cache_write_1h_extra_usd
+
+    try:
+        tokens = min(int(frame.get("cache_creation_1h_tokens") or 0), int(frame.get("cache_creation_tokens") or 0))
+    except (TypeError, ValueError):
+        return 0.0
+    return cache_write_1h_extra_usd(frame.get("model"), tokens, external_rates=True)
 
 
 def daily_spend_usd(repo: ChatRepository, sender: str, *, strict: bool = False) -> float:
@@ -16793,7 +16870,9 @@ async def enforce_sender_limits(
         session_tokens = repo.session_total_tokens(chat_id)
         if session_tokens >= config.max_session_tokens:
             segment = repo.get_session(chat_id)
-            if segment is not None and segment.agent_thread in ("main", "topic"):
+            if segment is not None and (
+                segment.agent_thread in ("main", "topic") or segment.profile == WORKFLOW_DESIGNER_SLUG
+            ):
                 session_tokens -= segment.thread_segment_token_base
         if session_tokens >= config.max_session_tokens:
             if on_limit is not None:

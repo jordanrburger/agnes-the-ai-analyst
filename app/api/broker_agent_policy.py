@@ -169,10 +169,16 @@ def _budget_tokens(row: Dict[str, Any]) -> int:
     )
 
 
+def _hour_writes(usage: Dict[str, Any]) -> int:
+    creation = usage.get("cache_creation")
+    return _to_int(creation.get("ephemeral_1h_input_tokens", 0)) if isinstance(creation, dict) else 0
+
+
 def _normalize_usage(usage: Dict[str, Any], model: Optional[str]) -> Dict[str, Any]:
     row: Dict[str, Any] = {"model": model}
     for src_key, dst_key in _USAGE_FIELD_MAP:
         row[dst_key] = _to_int(usage.get(src_key, 0))
+    row["cache_creation_1h_tokens"] = _hour_writes(usage)
     return row
 
 
@@ -234,6 +240,7 @@ def _parse_sse_usage(resp_body: bytes) -> Optional[Dict[str, Any]]:
     text = resp_body.decode("utf-8", errors="replace")
     model: Optional[str] = None
     totals = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+    hour_writes = 0
     seen = False
     for event_type, data in _iter_sse_events(text, ("message_start", "message_delta")):
         if event_type == "message_start":
@@ -248,6 +255,7 @@ def _parse_sse_usage(resp_body: bytes) -> Optional[Dict[str, Any]]:
             for key in totals:
                 # Cumulative per event — keep the largest value seen, never add.
                 totals[key] = max(totals[key], _to_int(usage.get(key, 0)))
+            hour_writes = max(hour_writes, _hour_writes(usage))
     if not seen:
         return None
     return {
@@ -256,6 +264,7 @@ def _parse_sse_usage(resp_body: bytes) -> Optional[Dict[str, Any]]:
         "output_tokens": totals["output_tokens"],
         "cache_read_tokens": totals["cache_read_input_tokens"],
         "cache_creation_tokens": totals["cache_creation_input_tokens"],
+        "cache_creation_1h_tokens": hour_writes,
     }
 
 
@@ -303,6 +312,7 @@ def parse_usage_from_edges(head: bytes, tail: bytes, content_type: str) -> Optio
             "cache_read_input_tokens": 0,
             "cache_creation_input_tokens": 0,
         }
+        hour_writes = 0
         seen = False
         head_text = head.decode("utf-8", errors="replace")
         for _event_type, data in _iter_sse_events(head_text, ("message_start",)):
@@ -315,6 +325,7 @@ def parse_usage_from_edges(head: bytes, tail: bytes, content_type: str) -> Optio
                 seen = True
                 for key in totals:
                     totals[key] = max(totals[key], _to_int(usage.get(key, 0)))
+                hour_writes = max(hour_writes, _hour_writes(usage))
         tail_text = tail.decode("utf-8", errors="replace")
         for _event_type, data in _iter_sse_events(tail_text, ("message_delta",)):
             delta = data.get("delta")
@@ -326,6 +337,7 @@ def parse_usage_from_edges(head: bytes, tail: bytes, content_type: str) -> Optio
                 seen = True
                 for key in totals:
                     totals[key] = max(totals[key], _to_int(usage.get(key, 0)))
+                hour_writes = max(hour_writes, _hour_writes(usage))
         if not seen:
             return None
         return {
@@ -334,6 +346,7 @@ def parse_usage_from_edges(head: bytes, tail: bytes, content_type: str) -> Optio
             "output_tokens": totals["output_tokens"],
             "cache_read_tokens": totals["cache_read_input_tokens"],
             "cache_creation_tokens": totals["cache_creation_input_tokens"],
+            "cache_creation_1h_tokens": hour_writes,
             "stop_reason": stop_reason,
         }
     except Exception:
@@ -358,9 +371,7 @@ def check_budget(agent_row: Dict[str, Any], month_total: int) -> Optional[str]:
     return None
 
 
-def run_budget_state(
-    agent_id: str, session_id: Optional[str], session: Any = None
-) -> Optional[tuple[float, float]]:
+def run_budget_state(agent_id: str, session_id: Optional[str], session: Any = None) -> Optional[tuple[float, float]]:
     """``(run_budget_usd, spent_usd)`` for a session whose agent's execution
     profile sets a per-run budget, else ``None``.
 
@@ -458,6 +469,69 @@ def mark_budget_refused(session_id: str | None, code: str) -> None:
         coordination().kv_set(budget_refusal_key(session_id), code, ttl_s=RUN_BUDGET_REFUSAL_TTL_S)
     except Exception:
         logger.warning("budget refusal marker for session %s not recorded", session_id, exc_info=True)
+    if code == "run_budget_exhausted":
+        record_budget_stop(session_id, BUDGET_STOP_REFUSED)
+
+
+BUDGET_STOP_REFUSED = "refused"
+BUDGET_STOP_CAPPED = "max_tokens"
+BUDGET_STOPS = frozenset({BUDGET_STOP_REFUSED, BUDGET_STOP_CAPPED})
+
+
+def budget_stop_key(session_id: str) -> str:
+    return f"agent-run-budget-stop:{session_id}"
+
+
+def record_budget_stop(session_id: str | None, reason: str) -> None:
+    if not session_id:
+        return
+    try:
+        coordination().kv_set(budget_stop_key(session_id), reason, ttl_s=RUN_SPEND_TTL_S)
+    except Exception:
+        logger.warning("budget stop marker for session %s not recorded", session_id, exc_info=True)
+
+
+CACHE_PREFIX_TTL_S = 300
+
+
+def cache_prefix_key(session_id: str) -> str:
+    return f"agent-run-cache-prefix:{session_id}"
+
+
+def record_cache_prefix(session_id: str | None, model: str | None, usage: Optional[Dict[str, Any]]) -> None:
+    if not session_id or not model or not usage:
+        return
+    tokens = _to_int(usage.get("cache_read_tokens")) + _to_int(usage.get("cache_creation_tokens"))
+    try:
+        if tokens > 0:
+            coordination().kv_set(cache_prefix_key(session_id), f"{tokens}|{model}", ttl_s=CACHE_PREFIX_TTL_S)
+        else:
+            coordination().kv_delete(cache_prefix_key(session_id))
+    except Exception:
+        logger.warning("cached prefix of session %s not recorded", session_id, exc_info=True)
+
+
+def cached_prefix_tokens(session_id: str | None, model: str | None) -> int:
+    if not session_id or not model:
+        return 0
+    try:
+        raw = coordination().kv_get(cache_prefix_key(session_id))
+    except Exception:
+        logger.warning("cached prefix of session %s not readable", session_id, exc_info=True)
+        return 0
+    tokens, _, cached_model = str(raw or "").partition("|")
+    return _to_int(tokens) if cached_model == model else 0
+
+
+def budget_stop(session_id: str | None) -> Optional[str]:
+    if not session_id:
+        return None
+    try:
+        reason = coordination().kv_get(budget_stop_key(session_id))
+    except Exception:
+        logger.warning("budget stop marker for session %s not readable", session_id, exc_info=True)
+        return None
+    return reason if reason in BUDGET_STOPS else None
 
 
 def consume_budget_refusal(session_id: str) -> Optional[str]:

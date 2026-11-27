@@ -4893,6 +4893,17 @@
             "title": "Owner Email",
             "type": "string"
           },
+          "service_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppServiceAccountRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The service account a service app runs as, with its name; null for every other app."
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -13117,6 +13128,17 @@
       },
       "ApprovalDetail": {
         "properties": {
+          "approver_unavailable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApproverUnavailableOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while an agent stage waits because the approving agent could not answer (an error, not a refusal). Nothing is sent; the owner or an active deputy answers with retry or hand_to_person."
+          },
           "artifact_id": {
             "anyOf": [
               {
@@ -13223,7 +13245,7 @@
             "type": "integer"
           },
           "state": {
-            "description": "pending, approved, consumed, denied, expired or cancelled; a pending approval past its deadline reads expired.",
+            "description": "pending, approved, consumed, denied, expired, cancelled or escalated (handed to a person); a pending approval past its deadline reads expired.",
             "title": "State",
             "type": "string"
           },
@@ -13303,6 +13325,17 @@
       },
       "ApprovalItem": {
         "properties": {
+          "approver_unavailable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApproverUnavailableOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while an agent stage waits because the approving agent could not answer (an error, not a refusal). Nothing is sent; the owner or an active deputy answers with retry or hand_to_person."
+          },
           "artifact_id": {
             "anyOf": [
               {
@@ -13603,6 +13636,36 @@
           "received_sha"
         ],
         "title": "ApproveInstructionsRequest",
+        "type": "object"
+      },
+      "ApproverUnavailableOut": {
+        "properties": {
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The approving agent's name.",
+            "title": "Agent Name"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What went wrong, for support.",
+            "title": "Reason"
+          }
+        },
+        "title": "ApproverUnavailableOut",
         "type": "object"
       },
       "ArchiveSessionBody": {
@@ -33238,6 +33301,24 @@
         "title": "BriefSource",
         "type": "object"
       },
+      "BudgetStopsOut": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days",
+          "count"
+        ],
+        "title": "BudgetStopsOut",
+        "type": "object"
+      },
       "BuilderAttachment": {
         "description": "One file the author attached to this turn, already read as text.\n\nThe page reads the file \u2014 it is the only party that HAS it \u2014 and sends\nthe text. Nothing is stored: the material exists for the length of one\nmodel call and then only in whatever the author accepted into the panel.\n\nEvery field truncates rather than rejecting, for the same reason\n:class:`BuilderMessage` does. A file over the cap is a normal thing to\nattach, not a malformed request, and a 422 whose text blamed the author's\nlast message would be a lie about what went wrong.\n\n``total_chars`` is what the file actually held before the page clipped it,\nso the prompt (and the reply) can say \"the first N of M\" instead of\nquietly reasoning about a fragment. It is untrusted like everything else\nhere and is used for one sentence of display.",
         "properties": {
@@ -35200,6 +35281,18 @@
             ],
             "title": "Description"
           },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The name to show a person: for a table made from an uploaded file, the file's name; otherwise the table's name.",
+            "title": "Display Name"
+          },
           "downloaded_at": {
             "anyOf": [
               {
@@ -35245,6 +35338,18 @@
             "default": "local",
             "title": "Query Mode",
             "type": "string"
+          },
+          "query_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The name a query reads the table by, the one to write in SQL.",
+            "title": "Query Name"
           },
           "refresh_mode": {
             "anyOf": [
@@ -43527,6 +43632,14 @@
             ],
             "title": "Source Url"
           },
+          "tables": {
+            "description": "The tables this file became that the caller may query, in the order they were loaded. Empty for a file that is not a table.",
+            "items": {
+              "$ref": "#/components/schemas/CollectionFileTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          },
           "via_collection": {
             "title": "Via Collection",
             "type": "boolean"
@@ -43559,6 +43672,26 @@
           "graph_available"
         ],
         "title": "CollectionFilePageResponse",
+        "type": "object"
+      },
+      "CollectionFileTable": {
+        "properties": {
+          "id": {
+            "description": "The table's id in the catalog.",
+            "title": "Id",
+            "type": "string"
+          },
+          "query_name": {
+            "description": "The name a query reads the table by, the one to write in SQL.",
+            "title": "Query Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "query_name"
+        ],
+        "title": "CollectionFileTable",
         "type": "object"
       },
       "CollectionFolderReindex": {
@@ -46387,6 +46520,36 @@
         "title": "ConnectionOffers",
         "type": "object"
       },
+      "ConnectionSourceOut": {
+        "properties": {
+          "connected": {
+            "description": "True when the caller has signed in to it, or it needs no personal sign-in.",
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "personal_login": {
+            "description": "True when each person signs in to the connection as themselves; only such connections serve an agent step's tools.",
+            "title": "Personal Login",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "personal_login",
+          "connected"
+        ],
+        "title": "ConnectionSourceOut",
+        "type": "object"
+      },
       "ConnectionTable": {
         "additionalProperties": true,
         "description": "One Keboola table a connection's token can read.",
@@ -46545,6 +46708,70 @@
           "results"
         ],
         "title": "ConnectionTestsResponse",
+        "type": "object"
+      },
+      "ConnectionToolOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "input_schema": {
+            "additionalProperties": true,
+            "description": "The JSON Schema of the tool's arguments.",
+            "title": "Input Schema",
+            "type": "object"
+          },
+          "may_call": {
+            "description": "True when the caller may call it, including the grant to change things a mutating tool needs. A hint for the editor: readiness decides for the workflow's owner.",
+            "title": "May Call",
+            "type": "boolean"
+          },
+          "mutating": {
+            "description": "True when the registry says the tool may change something.",
+            "title": "Mutating",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The tool's original name on the connected server, as a step's tool input names it.",
+            "title": "Name",
+            "type": "string"
+          },
+          "read_only": {
+            "description": "True when an admin marked it read-only; only then a step may use tool.read.",
+            "title": "Read Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "input_schema",
+          "read_only",
+          "mutating",
+          "may_call"
+        ],
+        "title": "ConnectionToolOut",
+        "type": "object"
+      },
+      "ConnectionToolsOut": {
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ConnectionSourceOut"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionToolOut"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "tools"
+        ],
+        "title": "ConnectionToolsOut",
         "type": "object"
       },
       "ConnectorAck": {
@@ -54733,6 +54960,18 @@
             "title": "Name",
             "type": "string"
           },
+          "opens_in_admin": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True for a service app the caller reaches only as an admin (not shared with them); its page is `/admin/apps/{slug}`. Absent otherwise.",
+            "title": "Opens In Admin"
+          },
           "opens_total": {
             "anyOf": [
               {
@@ -55425,6 +55664,23 @@
             "title": "Started At",
             "type": "string"
           },
+          "started_by": {
+            "default": "",
+            "description": "Who started it, in words: `The schedule`, the person's email, `Workflow <name>` when you may open that workflow's run, otherwise `A workflow`.",
+            "title": "Started By",
+            "type": "string"
+          },
+          "started_by_workflow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppJobRunWorkflowOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The workflow run that started it, only when you may open it."
+          },
           "status": {
             "description": "`running`, `succeeded` (exit code 0), `failed`, `timed_out` (stopped at the job's `timeout_s`, exit code 124 when the time limit ended it) or `lost` (its container was gone before it finished).",
             "enum": [
@@ -55558,6 +55814,23 @@
             "title": "Started At",
             "type": "string"
           },
+          "started_by": {
+            "default": "",
+            "description": "Who started it, in words: `The schedule`, the person's email, `Workflow <name>` when you may open that workflow's run, otherwise `A workflow`.",
+            "title": "Started By",
+            "type": "string"
+          },
+          "started_by_workflow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppJobRunWorkflowOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The workflow run that started it, only when you may open it."
+          },
           "status": {
             "description": "`running`, `succeeded` (exit code 0), `failed`, `timed_out` (stopped at the job's `timeout_s`, exit code 124 when the time limit ended it) or `lost` (its container was gone before it finished).",
             "enum": [
@@ -55608,6 +55881,36 @@
           "timeout_s"
         ],
         "title": "DataAppJobRunOut",
+        "type": "object"
+      },
+      "DataAppJobRunWorkflowOut": {
+        "description": "The workflow run that started a job run.",
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "description": "The workflow's page, opened on that run.",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "title",
+          "run_id",
+          "url"
+        ],
+        "title": "DataAppJobRunWorkflowOut",
         "type": "object"
       },
       "DataAppJobRunsOut": {
@@ -60121,9 +60424,12 @@
       "DecisionBody": {
         "properties": {
           "decision": {
+            "description": "approve or reject a person approval. For an agent stage whose approving agent could not answer: retry asks the agent again, hand_to_person lets a person decide instead (the next stage when it is a person's, else the person named for escalation or the owner).",
             "enum": [
               "approve",
-              "reject"
+              "reject",
+              "retry",
+              "hand_to_person"
             ],
             "title": "Decision",
             "type": "string"
@@ -70991,6 +71297,29 @@
           "agent_id": {
             "title": "Agent Id",
             "type": "string"
+          },
+          "answer_max_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The most one answer of the agent's model can cost, in USD.",
+            "title": "Answer Max Usd"
+          },
+          "budget_stops": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BudgetStopsOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many of the agent's runs stopped at a budget in the last `days` days."
           },
           "effective": {
             "anyOf": [
@@ -89699,6 +90028,75 @@
         "title": "JobRecord",
         "type": "object"
       },
+      "JobRunRefOut": {
+        "properties": {
+          "app_name": {
+            "title": "App Name",
+            "type": "string"
+          },
+          "app_slug": {
+            "title": "App Slug",
+            "type": "string"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "href": {
+            "description": "The app's page, opened on this job run while the app keeps it.",
+            "title": "Href",
+            "type": "string"
+          },
+          "job_name": {
+            "title": "Job Name",
+            "type": "string"
+          },
+          "job_run_id": {
+            "title": "Job Run Id",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The job run's status now; null once the app no longer keeps the run.",
+            "title": "Status"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last line the job run printed.",
+            "title": "Summary"
+          }
+        },
+        "required": [
+          "app_slug",
+          "app_name",
+          "job_name",
+          "job_run_id",
+          "href"
+        ],
+        "title": "JobRunRefOut",
+        "type": "object"
+      },
       "JourneyState": {
         "description": "The caller's onboarding milestones and their count of successful answers.",
         "properties": {
@@ -105789,6 +106187,18 @@
               }
             ],
             "title": "Message Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "const": "length_limit",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           },
           "sender_email": {
             "anyOf": [
@@ -133185,6 +133595,18 @@
             ],
             "title": "Error"
           },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The code of the error that ended the run failed or blocked, for support.",
+            "title": "Error Code"
+          },
           "finished_at": {
             "anyOf": [
               {
@@ -136337,6 +136759,14 @@
             ],
             "title": "Initiator Name"
           },
+          "job_runs": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JobRunRefOut"
+            },
+            "description": "Per step run id: the service app job a live app.run_job step started, and where to open it.",
+            "title": "Job Runs",
+            "type": "object"
+          },
           "progress": {
             "$ref": "#/components/schemas/ProgressOut"
           },
@@ -136436,6 +136866,30 @@
               }
             ],
             "title": "Error"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The code of the error that ended the run failed or blocked, for support.",
+            "title": "Error Code"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a failed run: why it failed in plain words, never the raw error.",
+            "title": "Failure Reason"
           },
           "finished_at": {
             "anyOf": [
@@ -136681,6 +137135,17 @@
             "title": "Invocations",
             "type": "array"
           },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunJobOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The queue job that drives this open run. Empty for a run that ended, or for one the next workflow sweep queues again."
+          },
           "paths": {
             "additionalProperties": true,
             "title": "Paths",
@@ -136704,6 +137169,7 @@
             "type": "array"
           },
           "steps": {
+            "description": "The run's steps. A step an approval stopped or decided carries `approval`: `{outcome, decided_via, decided_by_name, agent_slug, reason, decided_at}`; outcome is approved, denied, expired, or unavailable when the approving agent could not answer. An agent step that names Agnes data carries `data_reads`, every query, search and read its agent ran in order (`{kind, sql?, collection?, query?, file?, sources, rows, truncated?, outcome, error?, at}`), and `data_limits` `{queries, rows, queries_used, rows_used}`.",
             "items": {
               "additionalProperties": true,
               "type": "object"
@@ -136855,6 +137321,65 @@
         "title": "RunFixOut",
         "type": "object"
       },
+      "RunJobOut": {
+        "properties": {
+          "attempts": {
+            "description": "Ticks of this job that ended without handing the run back to the queue.",
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When a queued run is woken next; empty when it is due now or running.",
+            "title": "Due At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "max_attempts": {
+            "title": "Max Attempts",
+            "type": "integer"
+          },
+          "queued_at": {
+            "format": "date-time",
+            "title": "Queued At",
+            "type": "string"
+          },
+          "status": {
+            "description": "queued: it waits for its next wake; running: a tick runs now.",
+            "enum": [
+              "queued",
+              "running"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "attempts",
+          "max_attempts",
+          "queued_at"
+        ],
+        "title": "RunJobOut",
+        "type": "object"
+      },
       "RunListConsoleOut": {
         "properties": {
           "data": {
@@ -136986,6 +137511,18 @@
               }
             ],
             "title": "Error"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The code of the error that ended the run failed or blocked, for support.",
+            "title": "Error Code"
           },
           "finished_at": {
             "anyOf": [
@@ -159956,6 +160493,304 @@
         "title": "SteeringOutcome",
         "type": "object"
       },
+      "StepDataLimitsOut": {
+        "properties": {
+          "queries": {
+            "title": "Queries",
+            "type": "integer"
+          },
+          "queries_used": {
+            "title": "Queries Used",
+            "type": "integer"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
+          "rows_used": {
+            "title": "Rows Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queries",
+          "rows",
+          "queries_used",
+          "rows_used"
+        ],
+        "title": "StepDataLimitsOut",
+        "type": "object"
+      },
+      "StepQueryIn": {
+        "properties": {
+          "sql": {
+            "description": "One read-only SELECT.",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Sql",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sql"
+        ],
+        "title": "StepQueryIn",
+        "type": "object"
+      },
+      "StepQueryOut": {
+        "properties": {
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/StepDataLimitsOut"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "items": {},
+              "type": "array"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "columns",
+          "rows",
+          "row_count",
+          "truncated",
+          "sources",
+          "limits"
+        ],
+        "title": "StepQueryOut",
+        "type": "object"
+      },
+      "StepReadIn": {
+        "properties": {
+          "collection": {
+            "description": "A collection id or binding the step names.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Collection",
+            "type": "string"
+          },
+          "file_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "File Id",
+            "type": "string"
+          },
+          "offset": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collection",
+          "file_id"
+        ],
+        "title": "StepReadIn",
+        "type": "object"
+      },
+      "StepReadOut": {
+        "properties": {
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Id"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/StepDataLimitsOut"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "total_chars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Chars"
+          },
+          "truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated"
+          }
+        },
+        "required": [
+          "sources",
+          "limits"
+        ],
+        "title": "StepReadOut",
+        "type": "object"
+      },
+      "StepSearchIn": {
+        "properties": {
+          "collection": {
+            "description": "A collection id or binding the step names.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Collection",
+            "type": "string"
+          },
+          "query": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "top_k": {
+            "default": 5,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collection",
+          "query"
+        ],
+        "title": "StepSearchIn",
+        "type": "object"
+      },
+      "StepSearchOut": {
+        "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/StepDataLimitsOut"
+          },
+          "results": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results",
+          "sources",
+          "limits"
+        ],
+        "title": "StepSearchOut",
+        "type": "object"
+      },
       "StepsBody": {
         "properties": {
           "steps": {
@@ -180209,7 +181044,7 @@
       "WorkflowActivateBody": {
         "properties": {
           "acknowledged": {
-            "description": "pair_id of every disclosure the owner acknowledges, as listed by the readiness check.",
+            "description": "acknowledgement_id (ack_...) of every destination the owner acknowledges, as listed in the readiness check's disclosure.acknowledgements; one covers every source listed for that destination. A pair_id (pair_...) of disclosure.acknowledgements_required still acknowledges that one pair.",
             "items": {
               "type": "string"
             },
@@ -180228,6 +181063,17 @@
             ],
             "description": "The activation id the readiness check showed as active (null: nothing was active). Omit it to skip the check; when it differs from the current one the request is refused with 409 active_changed.",
             "title": "Expected Active Activation Id"
+          },
+          "job_grant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowActivationJobGrant"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Service workflows only (admins): grant this job in the same step. Readiness checks the version against it, and the grant is written in the activation's transaction, so the version that was active never runs with a grant it does not start."
           },
           "note": {
             "anyOf": [
@@ -180256,6 +181102,30 @@
           }
         },
         "title": "WorkflowActivateBody",
+        "type": "object"
+      },
+      "WorkflowActivationJobGrant": {
+        "properties": {
+          "app": {
+            "description": "The service app's slug.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "App",
+            "type": "string"
+          },
+          "job": {
+            "description": "The job's name in the app's jobs.json.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Job",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "job"
+        ],
+        "title": "WorkflowActivationJobGrant",
         "type": "object"
       },
       "WorkflowActivationOut": {
@@ -181596,6 +182466,18 @@
             "title": "Scope For",
             "type": "array"
           },
+          "working_copy": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start from the unsaved working copy the diagram editor sent with the current turn of this workflow's own designer chat, so the caller sends only its operations. Only that chat's credential may use it; send it instead of definition and yaml.",
+            "title": "Working Copy"
+          },
           "yaml": {
             "anyOf": [
               {
@@ -181639,6 +182521,15 @@
           "head_version": {
             "title": "Head Version",
             "type": "integer"
+          },
+          "next_runs": {
+            "description": "The next three starts of a cron schedule, in UTC, worked out in the schedule's time zone the way the scheduler does; empty for every, after and any other trigger.",
+            "items": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "title": "Next Runs",
+            "type": "array"
           },
           "ops": {
             "items": {
@@ -182208,10 +183099,23 @@
               "inputs",
               "service_app",
               "service_job",
-              "job_params"
+              "job_params",
+              "data_sources"
             ],
             "title": "Control",
             "type": "string"
+          },
+          "default": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The value that applies while the field is empty.",
+            "title": "Default"
           },
           "help": {
             "title": "Help",
@@ -182878,6 +183782,49 @@
         "title": "WorkflowJobGrantShown",
         "type": "object"
       },
+      "WorkflowLastRun": {
+        "properties": {
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "description": "The run's state, such as succeeded, failed, running or waiting_for_approval.",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "WorkflowLastRun",
+        "type": "object"
+      },
       "WorkflowListItem": {
         "properties": {
           "active_version": {
@@ -182901,6 +183848,30 @@
             "title": "Instance",
             "type": "boolean"
           },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowLastRun"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest live run of the active version, or of the latest activation while none is active; test runs and replay test runs do not count. Null when that version never ran live."
+          },
+          "latest_run_activity_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When any live run of the workflow was last created or finished; null without runs or when the caller may not inspect runs.",
+            "title": "Latest Run Activity At"
+          },
           "latest_version": {
             "anyOf": [
               {
@@ -182911,6 +183882,36 @@
               }
             ],
             "title": "Latest Version"
+          },
+          "needs_reactivation": {
+            "default": false,
+            "description": "True when its authority changed since activation, so the owner activates it again.",
+            "title": "Needs Reactivation",
+            "type": "boolean"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The next scheduled start of the active version when its trigger is a schedule; null for any other trigger, a paused or draft workflow.",
+            "title": "Next Run At"
+          },
+          "open_live_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowOpenRun"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest live run that has not finished, whatever its version; null when none is open or the caller may not inspect runs."
           },
           "owner_email": {
             "anyOf": [
@@ -182956,6 +183957,65 @@
             ],
             "title": "Paused Reason"
           },
+          "preview": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The trigger and steps of that version with long texts clipped, for drawing a diagram preview.",
+            "title": "Preview"
+          },
+          "schedule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "That version's schedule, as written in its trigger.",
+            "title": "Schedule"
+          },
+          "spaces": {
+            "description": "The Spaces that hold this workflow and that the caller can open; membership grants no access.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowSpaceRef"
+            },
+            "title": "Spaces",
+            "type": "array"
+          },
+          "step_count": {
+            "default": 0,
+            "description": "How many top-level steps that version has.",
+            "title": "Step Count",
+            "type": "integer"
+          },
+          "steps": {
+            "description": "The first top-level steps of the active version, else the latest one, for a preview.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowStepOutline"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The time zone of that schedule, when one is named.",
+            "title": "Timezone"
+          },
           "title": {
             "anyOf": [
               {
@@ -182967,10 +184027,35 @@
             ],
             "title": "Title"
           },
+          "trigger_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "manual",
+                  "schedule",
+                  "webhook",
+                  "event",
+                  "form"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the active version starts; null when no version is active.",
+            "title": "Trigger Kind"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "viewer_is_deputy": {
+            "default": false,
+            "description": "True when the caller is an active deputy of it.",
+            "title": "Viewer Is Deputy",
+            "type": "boolean"
           }
         },
         "required": [
@@ -183001,6 +184086,12 @@
             "description": "Set when the caller's credential leaves workflows out that they could see with another one, such as service workflows for an admin with a stack-surface token; it says why.",
             "title": "Note"
           },
+          "spaces_enabled": {
+            "default": false,
+            "description": "True when Spaces are switched on, so the list can group workflows by Space.",
+            "title": "Spaces Enabled",
+            "type": "boolean"
+          },
           "truncated": {
             "default": false,
             "description": "True when the list may be incomplete: the limit or the scan budget was reached.",
@@ -183012,6 +184103,43 @@
           "data"
         ],
         "title": "WorkflowListResponse",
+        "type": "object"
+      },
+      "WorkflowOpenRun": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "description": "The run's state: queued, running, waiting_for_approval, blocked or outcome_unknown.",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "created_at"
+        ],
+        "title": "WorkflowOpenRun",
         "type": "object"
       },
       "WorkflowPauseOut": {
@@ -183145,6 +184273,14 @@
           "ready": {
             "title": "Ready",
             "type": "boolean"
+          },
+          "reusable_acknowledgements": {
+            "description": "acknowledgement_id of each destination whose sources, destination and text are exactly those the active activation recorded, so a client may tick them for the owner. Anything not listed needs a fresh acknowledgement.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Reusable Acknowledgements",
+            "type": "array"
           },
           "to_confirm_count": {
             "description": "Disclosures not yet confirmed, explicitly or by the activation being checked; the activation dialog still asks.",
@@ -183643,6 +184779,24 @@
         "title": "WorkflowShow",
         "type": "object"
       },
+      "WorkflowSpaceRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "WorkflowSpaceRef",
+        "type": "object"
+      },
       "WorkflowStepChangeOut": {
         "properties": {
           "change": {
@@ -183664,6 +184818,59 @@
           "change"
         ],
         "title": "WorkflowStepChangeOut",
+        "type": "object"
+      },
+      "WorkflowStepOutline": {
+        "properties": {
+          "call": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The action a call step runs, such as slack.post_message.",
+            "title": "Call"
+          },
+          "kind": {
+            "enum": [
+              "agent",
+              "call",
+              "human",
+              "workflow",
+              "dedupe",
+              "switch",
+              "fork",
+              "loop",
+              "rework",
+              "group"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "title": "WorkflowStepOutline",
         "type": "object"
       },
       "WorkflowStepRefOut": {
@@ -195257,6 +196464,18 @@
                 }
               ],
               "title": "Days"
+            }
+          },
+          {
+            "description": "Only service apps: hosted apps bound to a service account.",
+            "in": "query",
+            "name": "service",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only service apps: hosted apps bound to a service account.",
+              "title": "Service",
+              "type": "boolean"
             }
           },
           {
@@ -333912,7 +335131,7 @@
     },
     "/api/workflow-approvals/{approval_id}/decision": {
       "post": {
-        "description": "Approve or reject one workflow action. Only a person in an interactive session may; tokens and agents are refused.",
+        "description": "Approve or reject one workflow action, or answer an agent stage whose approving agent could not answer. Only a person in an interactive session may; tokens and agents are refused.",
         "operationId": "decide_approval_api_workflow_approvals__approval_id__decision_post",
         "parameters": [
           {
@@ -334278,6 +335497,204 @@
           }
         },
         "summary": "Rerun Failed Run",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-steps/data/query": {
+      "post": {
+        "description": "Run one SELECT for the agent of a running workflow step, against only the tables its step names, as the workflow's owner. Callable only from that step's own agent session; every query is kept in the run with its row count, within the step's query and row limits.",
+        "operationId": "query_step_tables_api_workflow_steps_data_query_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepQueryIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepQueryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Query Step Tables",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-steps/data/read": {
+      "post": {
+        "description": "Read one page of a file in a collection the running workflow step names, for that step's own agent session, as the workflow's owner. Every page read is kept in the run.",
+        "operationId": "read_step_collection_file_api_workflow_steps_data_read_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepReadIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepReadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Step Collection File",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-steps/data/search": {
+      "post": {
+        "description": "Search one collection the running workflow step names, for that step's own agent session, as the workflow's owner. Every search is kept in the run with the number of passages it returned.",
+        "operationId": "search_step_collection_api_workflow_steps_data_search_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepSearchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepSearchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Step Collection",
         "tags": [
           "workflows"
         ]
@@ -334790,6 +336207,75 @@
           }
         },
         "summary": "Import Bpmn",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/connection-tools": {
+      "get": {
+        "description": "The passthrough tools of one connection that the caller may use, for the diagram editor's tool picker.",
+        "operationId": "get_connection_tools_api_workflows_connection_tools_get",
+        "parameters": [
+          {
+            "description": "A connection's id or name.",
+            "in": "query",
+            "name": "connection",
+            "required": true,
+            "schema": {
+              "description": "A connection's id or name.",
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Connection",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionToolsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Connection Tools",
         "tags": [
           "workflows"
         ]
@@ -335944,6 +337430,9 @@
           },
           "403": {
             "description": "Insufficient permissions"
+          },
+          "409": {
+            "description": "working_copy is true but the caller is not this workflow's designer chat, or the chat's current turn carried no working copy: {error: working_copy_unavailable, reason, message}."
           },
           "422": {
             "content": {

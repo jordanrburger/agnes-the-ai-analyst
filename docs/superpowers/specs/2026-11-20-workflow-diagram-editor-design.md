@@ -171,8 +171,11 @@ with **Edit as YAML** and **Ask the designer** beside them.
 - A step's `profile`, `sandbox`, `retry` and `checks`; `dedupe_by` and the `by`
   dedupe step; `scope` and `source`.
 - Nested workflow steps beyond their title (which workflow, its digest).
-- Connected tool steps (`tool.read`, `tool.write`) beyond their title: choosing a
-  connection's tool needs the tool listing, which is later work, not part of W101.
+- Connected tool steps (`tool.read`, `tool.write`) were YAML-only in W101 for want of a tool
+  listing. They are editable now (TEAG-2812): `GET /api/workflows/connection-tools` lists a
+  connection's tools, the Action select and the insert menu offer them, the tool is a select
+  and `arguments` is drawn from the tool's input schema. What the schema form cannot draw, and
+  an argument given as one reference, stays YAML-only.
 - The trigger's `form` fields and the Jira `event`; arming a webhook stays in
   Settings.
 - The `consents` block.

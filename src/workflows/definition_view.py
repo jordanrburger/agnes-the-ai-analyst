@@ -135,6 +135,26 @@ def agent_steps(definition: dict[str, Any]) -> list[AgentStep]:
     return out
 
 
+SPENDING_CALLS = frozenset({"phone.call"})
+
+
+def spending_steps(definition: dict[str, Any]) -> list[str]:
+    from src.workflows.approval_policy import parse_policy
+
+    out: list[str] = []
+    for name, body in iter_steps(definition.get("do") or []):
+        if not isinstance(body, dict):
+            continue
+        if (
+            "agent" in body
+            or "workflow" in body
+            or str(body.get("call") or body.get("action") or "") in SPENDING_CALLS
+            or any(stage.mode == "agent" for stage in parse_policy(body.get("approval")))
+        ):
+            out.append(name)
+    return out
+
+
 def call_steps(definition: dict[str, Any]) -> list[tuple[str, str, dict[str, Any]]]:
     out: list[tuple[str, str, dict[str, Any]]] = []
     for name, body in iter_steps(definition.get("do") or []):

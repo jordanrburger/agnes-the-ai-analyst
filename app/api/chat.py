@@ -5370,11 +5370,13 @@ async def _admit_on_socket(
             await refuse("early_admission_unavailable")
             return
     text: str = raw_text
-    from app.chat.context_clear import is_clear_command
+    from app.chat.context_clear import clear_allowed, is_clear_text
 
-    if is_clear_command(text):
+    if is_clear_text(text) and clear_allowed(await mgr.session_profile(chat_id)):
         await _deliver_user_msg(ws, mgr, chat_id, text, sender_email=user_email, client_msg_id=client_id)
         return
+    if advertised:
+        await mgr.clear_spent_designer(chat_id, sender_email=user_email)
     dispatch: dict[str, JsonValue] = {
         key: frame[key] for key in ("artifacts", "selection", "reply_to_run_id", "about") if frame.get(key) is not None
     }
@@ -5601,6 +5603,14 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     if blocked:
                         await _refuse_paused_agent_turn(ws, chat_id_v, client_msg_id, blocked)
                         continue
+                    from app.chat.context_clear import clear_allowed, is_clear_text
+
+                    if is_clear_text(text) and clear_allowed(await mgr.session_profile(chat_id_v)):
+                        await _deliver_user_msg(
+                            ws, mgr, chat_id_v, text, sender_email=user_email, client_msg_id=client_msg_id
+                        )
+                        continue
+                    await mgr.clear_spent_designer(chat_id_v, sender_email=user_email)
                     if frame.get("reply_to_run_id") and isinstance(text, str):
                         text = await asyncio.to_thread(
                             _text_about_run,
