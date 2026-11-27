@@ -43,18 +43,22 @@ def test_tasks_waiting_on_a_retired_handoff_or_exchange_are_settled(pg_engine):
         _task(conn, "t_exchange", "agent-thread:x1", "queued")
         _task(conn, "t_other", "something-else")
         _task(conn, "t_parked", "scheduled-report", "queued")
-        _task(conn, "t_resumed", "scheduled-resumed", "queued")
-        conn.execute(sa.text("UPDATE agent_tasks SET next_attempt_at = now() + interval '1 day' WHERE id = 't_parked'"))
+        _task(conn, "t_due", "scheduled-due", "queued")
+        _task(conn, "t_expired", "scheduled-expired", "queued")
         conn.execute(
-            sa.text("UPDATE agent_tasks SET next_attempt_at = now() - interval '1 hour' WHERE id = 't_resumed'")
+            sa.text(
+                "UPDATE agent_tasks SET next_attempt_at = now() + interval '1 day' WHERE id IN ('t_parked', 't_expired')"
+            )
         )
+        conn.execute(sa.text("UPDATE agent_tasks SET next_attempt_at = now() - interval '1 hour' WHERE id = 't_due'"))
         _task(conn, "t_same_topic", "scheduled-other", "queued")
         conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
         conn.execute(
             sa.text(
                 "INSERT INTO agent_thread_watches (id, thread_id, agent_id, owner_user_id, task_id, after_seq, "
                 "expires_at) VALUES ('w1', 'th1', 'ag1', 'u1', 't_parked', 1, now() + interval '1 day'), "
-                "('w2', 'th1', 'ag1', 'u1', 't_resumed', 1, now() - interval '1 hour')"
+                "('w2', 'th1', 'ag1', 'u1', 't_due', 1, now() + interval '1 day'), "
+                "('w3', 'th1', 'ag1', 'u1', 't_expired', 1, now() - interval '1 hour')"
             )
         )
         conn.execute(
@@ -87,7 +91,8 @@ def test_tasks_waiting_on_a_retired_handoff_or_exchange_are_settled(pg_engine):
     assert rows["t_other"] == ("cancelled", "messaging_retired")
     assert rows["t_parked"] == ("cancelled", "messaging_retired")
     assert rows["t_same_topic"][0] == "queued"
-    assert rows["t_resumed"][0] == "queued"
+    assert rows["t_due"][0] == "queued"
+    assert rows["t_expired"][0] == "queued"
     with pg_engine.connect() as conn:
         assert conn.execute(sa.text("SELECT state FROM agent_questions WHERE id = 'q1'")).scalar() == "cancelled"
         assert conn.execute(sa.text("SELECT resolved_at FROM notifications WHERE id = 'n1'")).scalar() is not None
