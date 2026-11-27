@@ -300,6 +300,26 @@
   -webkit-line-clamp: 2;
 }
 
+.chat-things__quote {
+  display: flex;
+  align-items: flex-end;
+  align-items: last baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chat-things__quote > .chat-things__snippet {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.chat-things__snippet-end {
+  flex: none;
+  color: var(--ds-text-muted);
+  font-size: var(--fs-12, 12px);
+  white-space: nowrap;
+}
+
 .chat-things__actions {
   display: inline-flex;
   align-items: center;

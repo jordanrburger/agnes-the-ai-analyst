@@ -120,4 +120,28 @@ describe('found documents', () => {
     expect(documentsOf({ ...search([{ filename: 'a' }]), tool: 'mcp__agnes__query' })).toEqual([])
     expect(documentsOf({ ...search([{ filename: 'a' }]), state: 'output-error' })).toEqual([])
   })
+
+  it('keeps when and by whom the source changed the file, and the page of the quoted passage', () => {
+    const [changed, upload, byName] = documentsOf(
+      search([
+        {
+          file_id: 'f1',
+          filename: 'MSA.pdf.md',
+          text: 'sow renewal',
+          modified_at: '2026-10-06T14:32:00+00:00',
+          modified_by: 'Anna Fields',
+          page: 4,
+        },
+        { file_id: 'f2', filename: 'Notes.md', text: 'sow', modified_at: null, page: 0 },
+        { file_id: 'f3', filename: 'sow.xlsx', matched_on: 'filename', page: 2 },
+      ]),
+    )
+    expect([changed?.modifiedAt, changed?.modifiedBy, changed?.page]).toEqual([
+      '2026-10-06T14:32:00+00:00',
+      'Anna Fields',
+      4,
+    ])
+    expect([upload?.modifiedAt, upload?.modifiedBy, upload?.page]).toEqual([null, null, null])
+    expect(byName?.page).toBeNull()
+  })
 })

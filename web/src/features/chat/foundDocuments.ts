@@ -20,6 +20,9 @@ export interface FoundDocument {
   folder: string
   collectionSlug: string
   collection: string
+  modifiedAt: string | null
+  modifiedBy: string | null
+  page: number | null
 }
 
 const DOCUMENT_TOOLS: ReadonlySet<string> = new Set(['collections_search'])
@@ -31,6 +34,9 @@ const isRecord = (value: JsonValue | undefined): value is Record<string, JsonVal
 
 const text = (value: JsonValue | undefined) =>
   typeof value === 'string' ? withoutFence(value).trim() : ''
+
+const pageOf = (value: JsonValue | undefined) =>
+  typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null
 
 const httpUrl = (value: JsonValue | undefined) => {
   const url = text(value)
@@ -174,6 +180,9 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
       folder: folderOf(hit.path, name),
       collectionSlug: text(hit.collection_slug),
       collection: text(hit.collection_name),
+      modifiedAt: text(hit.modified_at) || null,
+      modifiedBy: text(hit.modified_by) || null,
+      page: nameOnly ? null : pageOf(hit.page),
       nameOnly,
       partial,
     })

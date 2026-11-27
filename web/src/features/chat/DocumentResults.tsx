@@ -1,6 +1,6 @@
 import { Button, Tooltip } from '@keboola/design'
 import { Copy, Eye, FileSearch } from '@keboola/design/icons'
-import { Fragment, memo, useState } from 'react'
+import { Fragment, memo, useState, type ReactNode } from 'react'
 import { AppLink } from '../../patterns/AppLink'
 import { ChatCaption, ChatThingList, type ChatThingTone } from '../../patterns/ChatBlocks'
 import { pluralize, pluralWord } from '../../patterns/pluralize'
@@ -15,9 +15,14 @@ import {
 } from './foundDocuments'
 import { retriesSearch, searchOutcomeCopy } from './searchOutcome'
 import { previewId } from './documentPreview'
+import { changedLabel, changedTitle, shortPerson } from './documentChange'
 import { previewable } from './useDocumentPane'
 
 export const DOCUMENTS_SHOWN = 5
+
+/** The index stores a converted copy of a source file as "<name>.<ext>.md";
+ * the person knows the file by its source name and type. */
+export const sourceName = (name: string) => name.replace(/(\.[a-z0-9]{2,4})\.md$/i, '$1')
 
 const extension = (name: string) => /\.([a-z0-9]{2,4})$/i.exec(name)?.[1]?.toUpperCase() ?? 'FILE'
 
@@ -40,6 +45,42 @@ const breakable = (name: string) =>
       {part}
     </Fragment>
   ))
+
+const SEPARATOR = ' · '
+
+const joined = (parts: readonly ReactNode[]) =>
+  parts.map((part, index) => (
+    <Fragment key={index}>
+      {index > 0 && SEPARATOR}
+      {part}
+    </Fragment>
+  ))
+
+const changeParts = (document: FoundDocument): ReactNode[] => {
+  const label = document.modifiedAt ? changedLabel(document.modifiedAt) : ''
+  const short = document.modifiedBy ? shortPerson(document.modifiedBy) : ''
+  return [
+    label && document.modifiedAt ? (
+      <time
+        className="tw:whitespace-nowrap"
+        dateTime={document.modifiedAt}
+        title={changedTitle(document.modifiedAt, document.modifiedBy)}
+      >
+        <span className="tw:sr-only">Changed </span>
+        {label}
+      </time>
+    ) : null,
+    short ? (
+      <span
+        className="tw:whitespace-nowrap"
+        title={short === document.modifiedBy ? undefined : (document.modifiedBy ?? undefined)}
+      >
+        <span className="tw:sr-only">by </span>
+        {short}
+      </span>
+    ) : null,
+  ].filter(Boolean)
+}
 
 export const searchAgainMessage = (asked: string) => asked.trim() || 'Search my documents again.'
 
@@ -199,25 +240,25 @@ const FoundList = ({
       }
       items={shown.map((document) => ({
         key: document.key,
-        kind: extension(document.name),
-        tone: KINDS[extension(document.name)],
+        kind: extension(sourceName(document.name)),
+        tone: KINDS[extension(sourceName(document.name))],
         select:
           selecting && (document.url || onAskAbout)
             ? {
                 checked: picked.has(document.key),
                 onChange: (checked: boolean) => toggle(document.key, checked),
-                label: `Select ${document.name}`,
+                label: `Select ${sourceName(document.name)}`,
               }
             : undefined,
         name: (() => {
           const href = selecting ? null : (document.url ?? detailsHref?.(document) ?? null)
-          if (!href) return <span>{breakable(document.name)}</span>
+          if (!href) return <span>{breakable(sourceName(document.name))}</span>
           return document.url ? (
             <AppLink href={href} external>
-              {breakable(document.name)}
+              {breakable(sourceName(document.name))}
             </AppLink>
           ) : (
-            <AppLink href={href}>{breakable(document.name)}</AppLink>
+            <AppLink href={href}>{breakable(sourceName(document.name))}</AppLink>
           )
         })(),
         hint:
@@ -228,22 +269,27 @@ const FoundList = ({
           ]
             .filter(Boolean)
             .join(' · ') || undefined,
-        meta:
-          showCollection && document.collection ? (
-            <>
-              {document.collectionSlug && !selecting ? (
-                <AppLink href={`/library/${encodeURIComponent(document.collectionSlug)}`}>
-                  {document.collection}
-                </AppLink>
-              ) : (
-                document.collection
-              )}
-              {document.folder ? ` › ${document.folder}` : ''}
-            </>
-          ) : (
-            document.folder || undefined
-          ),
+        meta: (() => {
+          const where =
+            showCollection && document.collection ? (
+              <span>
+                {document.collectionSlug && !selecting ? (
+                  <AppLink href={`/library/${encodeURIComponent(document.collectionSlug)}`}>
+                    {document.collection}
+                  </AppLink>
+                ) : (
+                  document.collection
+                )}
+                {document.folder ? ` › ${document.folder}` : ''}
+              </span>
+            ) : (
+              document.folder || null
+            )
+          const parts = [...changeParts(document), ...(where ? [where] : [])]
+          return parts.length > 0 ? joined(parts) : undefined
+        })(),
         snippet: document.snippet || undefined,
+        snippetEnd: document.snippet && document.page ? `p. ${document.page}` : undefined,
         onOpen: canPreview(document) ? () => onPreview?.(document, anchor) : undefined,
         current: !selecting && isPreviewing(document),
         hoverActions:
@@ -254,7 +300,7 @@ const FoundList = ({
                   <Button
                     variant="invisible"
                     size="icon-xs"
-                    aria-label={`Preview ${document.name}`}
+                    aria-label={`Preview ${sourceName(document.name)}`}
                     aria-pressed={isPreviewing(document)}
                     onClick={() => onPreview?.(document, anchor)}
                   >
@@ -267,7 +313,7 @@ const FoundList = ({
                   <Button
                     variant="invisible"
                     size="icon-xs"
-                    aria-label={`Copy link to ${document.name}`}
+                    aria-label={`Copy link to ${sourceName(document.name)}`}
                     onClick={() => void copyText(document.url ?? '', { copied: 'Link copied' })}
                   >
                     <Copy aria-hidden />

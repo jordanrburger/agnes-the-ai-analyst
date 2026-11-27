@@ -4,9 +4,9 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from src.source_links import safe_source_url, sync_source_url
+from src.source_links import safe_source_url, safe_source_person, sync_source_url
 
-__all__ = ["item_modified_at", "item_source_url", "sync_source_url"]
+__all__ = ["item_modified_at", "item_modified_by", "item_source_url", "sync_source_url"]
 
 
 def item_source_url(item: Mapping[str, Any], *, anonymize: bool) -> str | None:
@@ -27,3 +27,20 @@ def item_modified_at(item: Mapping[str, Any]) -> datetime | None:
     except ValueError:
         return None
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def item_modified_by(item: Mapping[str, Any], *, anonymize: bool) -> str | None:
+    """Display name of whoever last changed the item, as Graph reports it.
+
+    A person's name is exactly what an anonymized scope exists to keep out,
+    so it is dropped there the same way the source link is.
+    """
+    if anonymize:
+        return None
+    by = item.get("lastModifiedBy")
+    if not isinstance(by, Mapping):
+        return None
+    user = by.get("user")
+    if not isinstance(user, Mapping):
+        return None
+    return safe_source_person(user.get("displayName"))

@@ -86,6 +86,7 @@ export interface ChatThingItem {
   hint?: ReactNode
   meta?: ReactNode
   snippet?: ReactNode
+  snippetEnd?: ReactNode
   actions?: ReactNode
   hoverActions?: ReactNode
   select?: { checked: boolean; onChange: (checked: boolean) => void; label: string }
@@ -160,7 +161,15 @@ export function ChatThingList({
                   {item.hint && <span className="chat-things__hint">{item.hint}</span>}
                 </span>
                 {item.meta && <span className="chat-things__meta">{item.meta}</span>}
-                {item.snippet && <span className="chat-things__snippet">{item.snippet}</span>}
+                {item.snippet &&
+                  (item.snippetEnd ? (
+                    <span className="chat-things__quote">
+                      <span className="chat-things__snippet">{item.snippet}</span>
+                      <span className="chat-things__snippet-end">{item.snippetEnd}</span>
+                    </span>
+                  ) : (
+                    <span className="chat-things__snippet">{item.snippet}</span>
+                  ))}
               </span>
               {(item.actions || item.hoverActions) && (
                 <span className="chat-things__actions">

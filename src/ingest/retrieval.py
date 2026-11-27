@@ -93,7 +93,7 @@ from src.ingest.embeddings import (
 )
 from src.repositories import corpus_chunks_repo, corpus_files_repo
 from src.search.words import words as _tokenize
-from src.source_links import source_urls_for_files
+from src.source_links import source_details_for_files
 
 if TYPE_CHECKING:
     from src.search.scope import RetrievalScope
@@ -1019,17 +1019,24 @@ def _search_with_meta(
             body_unavailable=body_timed_out and not body_chunks,
         )
 
-    source_urls = source_urls_for_files(scope, (ch.get("file_id") for _score, ch in top))
+    sources = source_details_for_files(scope, (ch.get("file_id") for _score, ch in top))
     results: list[dict[str, Any]] = []
     for score, ch in top:
+        source = sources.get(ch.get("file_id") or "") or {}
         results.append(
             {
                 "chunk_id": ch.get("id"),
                 "corpus_id": ch.get("corpus_id"),
                 "file_id": ch.get("file_id"),
                 "filename": _filename(ch.get("file_id")),
-                "source_url": source_urls.get(ch.get("file_id") or ""),
+                "source_url": source.get("url"),
+                # When the source system last changed the file and who did,
+                # for a file that came from one (SharePoint); null for an
+                # upload and whenever the source did not say.
+                "modified_at": source.get("modified_at"),
+                "modified_by": source.get("modified_by"),
                 "ordinal": ch.get("ordinal"),
+                "page": _page_of(ch.get("page")),
                 "section_path": ch.get("section_path"),
                 "text": ch.get("text"),
                 "score": round(float(score), 4),
@@ -1058,6 +1065,13 @@ def _search_with_meta(
         "truncated_source": truncated_source,
         "timed_out": body_timed_out,
     }
+
+
+def _page_of(value: Any) -> int | None:
+    """The chunk's 1-based page, or None when the index does not know it."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return None
+    return value
 
 
 def search_with_meta(
