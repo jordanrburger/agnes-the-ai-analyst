@@ -16,13 +16,20 @@ _PLACEHOLDER = re.compile(r"\$ARGUMENTS\[(\d+)\]|\$ARGUMENTS|\$(\d+)")
 
 
 def split_typed_text(text: str) -> tuple[str, str]:
-    from app.chat import day_context, run_context, working_copy
+    from app.chat import day_context, reply_context, run_context, working_copy
     from app.chat.artifact_attachments import split_attached
     from app.chat.artifact_selection import split_grounded
 
     typed = text
     while True:
-        for split in (split_attached, working_copy.split, day_context.split, run_context.split, split_grounded):
+        for split in (
+            split_attached,
+            working_copy.split,
+            day_context.split,
+            run_context.split,
+            split_grounded,
+            reply_context.split,
+        ):
             parsed = split(typed)
             if parsed is not None:
                 typed = parsed[1]

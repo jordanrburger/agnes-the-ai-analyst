@@ -160,6 +160,7 @@ export const Composer = ({
   const hasContext =
     context.selection !== null ||
     context.run !== null ||
+    Boolean(context.reply) ||
     codeAsk !== null ||
     context.about?.about.kind === 'documents'
   const pendingView = usePendingView(chatId)

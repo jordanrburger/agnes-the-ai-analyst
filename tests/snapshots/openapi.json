@@ -33313,6 +33313,65 @@
         "title": "BriefSource",
         "type": "object"
       },
+      "BubbleReaction": {
+        "properties": {
+          "anchor": {
+            "title": "Anchor",
+            "type": "string"
+          },
+          "emoji": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emoji"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "anchor"
+        ],
+        "title": "BubbleReaction",
+        "type": "object"
+      },
+      "BubbleReactions": {
+        "properties": {
+          "choices": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "quick": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Quick",
+            "type": "array"
+          },
+          "reactions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BubbleReaction"
+            },
+            "title": "Reactions",
+            "type": "array"
+          }
+        },
+        "title": "BubbleReactions",
+        "type": "object"
+      },
       "BudgetStopsOut": {
         "properties": {
           "count": {
@@ -127866,6 +127925,46 @@
           "name"
         ],
         "title": "ReachItem",
+        "type": "object"
+      },
+      "ReactionBody": {
+        "properties": {
+          "anchor": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Anchor",
+            "type": "string"
+          },
+          "emoji": {
+            "anyOf": [
+              {
+                "maxLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emoji"
+          },
+          "excerpt": {
+            "default": "",
+            "maxLength": 8000,
+            "title": "Excerpt",
+            "type": "string"
+          },
+          "turn_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "anchor"
+        ],
+        "title": "ReactionBody",
         "type": "object"
       },
       "ReadingOut": {
@@ -258745,6 +258844,142 @@
           }
         },
         "summary": "Prepare Session",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/reactions": {
+      "get": {
+        "operationId": "list_reactions_api_chat_sessions__chat_id__reactions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BubbleReactions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Reactions",
+        "tags": [
+          "chat"
+        ]
+      },
+      "put": {
+        "operationId": "set_reaction_api_chat_sessions__chat_id__reactions_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReactionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BubbleReaction"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Reaction",
         "tags": [
           "chat"
         ]
