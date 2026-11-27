@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
@@ -10,10 +13,26 @@ from sqlalchemy import Engine
 
 from src.search.index_scope import DocumentScope
 
+logger = logging.getLogger(__name__)
+
 BATCH = 500
 VECTOR_SCAN_CAP = 50000
+HNSW_MAX_DIMENSIONS = 4000
+HNSW_EF_SEARCH_MAX = 1000
+_HNSW_BUILD_LOCK = "hashtext('search_vectors:hnsw')"
+_HNSW_PREFIX = "ix_search_vectors_hnsw_"
+_MODEL_LITERAL = re.compile(r"[A-Za-z0-9._:/|@+=-]{1,200}")
+_INDEX_DIMENSIONS = re.compile(r"halfvec\((\d+)\)")
 
 _DOC_COLUMNS = "d.id, d.kind, d.source_id, d.owner_ref, d.content, d.metadata"
+
+
+def hnsw_index_name(model: str) -> str:
+    return _HNSW_PREFIX + hashlib.sha1(model.encode()).hexdigest()[:16]
+
+
+def _vector_literal(values: Sequence[float]) -> str:
+    return "[" + ",".join(repr(float(x)) for x in values) + "]"
 
 
 def _batches(rows: Sequence[Any], size: int = BATCH) -> Iterable[Sequence[Any]]:
@@ -155,9 +174,98 @@ class SearchIndexPgRepository:
 
     def delete_other_models(self, keep: Sequence[str]) -> int:
         with self._engine.begin() as conn:
-            return conn.execute(
+            deleted = conn.execute(
                 sa.text("DELETE FROM search_vectors WHERE NOT (model = ANY(:keep))"), {"keep": list(keep)}
             ).rowcount
+        self._drop_indexes_except({hnsw_index_name(model) for model in keep})
+        return deleted
+
+    def _drop_indexes_except(self, keep: set[str]) -> None:
+        with self._engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            names = conn.execute(
+                sa.text("SELECT indexname FROM pg_indexes WHERE tablename = 'search_vectors' AND indexname LIKE :p"),
+                {"p": _HNSW_PREFIX + "%"},
+            ).scalars()
+            for name in [n for n in names if n not in keep]:
+                conn.execute(sa.text(f"DROP INDEX CONCURRENTLY IF EXISTS {name}"))
+
+    def model_dimensions(self, model: str) -> int | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT array_length(embedding, 1) FROM search_vectors WHERE model = :model LIMIT 1"),
+                {"model": model},
+            ).scalar()
+
+    def _index_state(self, conn: sa.Connection, model: str) -> tuple[bool, int | None] | None:
+        row = conn.execute(
+            sa.text(
+                "SELECT i.indisvalid, pg_get_indexdef(i.indexrelid) FROM pg_index i "
+                "WHERE i.indexrelid = to_regclass(:name)"
+            ),
+            {"name": hnsw_index_name(model)},
+        ).first()
+        if row is None:
+            return None
+        found = _INDEX_DIMENSIONS.search(row[1])
+        return bool(row[0]), int(found.group(1)) if found else None
+
+    def vector_index_dimensions(self, model: str) -> int | None:
+        with self._engine.connect() as conn:
+            state = self._index_state(conn, model)
+        return state[1] if state and state[0] else None
+
+    def _vector_extension_ready(self) -> bool:
+        with self._engine.connect() as conn:
+            if conn.execute(sa.text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")).first():
+                return True
+            if not conn.execute(sa.text("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")).first():
+                return False
+        try:
+            with self._engine.begin() as conn:
+                conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS vector"))
+        except sa.exc.DBAPIError:
+            logger.warning("search_vectors: the vector extension is available but could not be created", exc_info=True)
+            return False
+        return True
+
+    def ensure_vector_index(self, model: str) -> bool:
+        if not _MODEL_LITERAL.fullmatch(model):
+            return False
+        dims = self.model_dimensions(model)
+        if not dims or dims > HNSW_MAX_DIMENSIONS or not self._vector_extension_ready():
+            return False
+        name = hnsw_index_name(model)
+        with self._engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            if not conn.execute(sa.text(f"SELECT pg_try_advisory_lock({_HNSW_BUILD_LOCK})")).scalar():
+                return False
+            try:
+                state = self._index_state(conn, model)
+                if state is not None and state[0] and state[1] == dims:
+                    return True
+                if state is not None:
+                    conn.execute(sa.text(f"DROP INDEX CONCURRENTLY IF EXISTS {name}"))
+                conn.execute(
+                    sa.text(
+                        f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON search_vectors "
+                        f"USING hnsw ((embedding::halfvec({dims})) halfvec_cosine_ops) WHERE model = '{model}'"
+                    )
+                )
+                state = self._index_state(conn, model)
+                return state is not None and state[0]
+            except sa.exc.DBAPIError:
+                logger.warning("search_vectors: building the index for %s failed", model, exc_info=True)
+                return False
+            finally:
+                conn.execute(sa.text(f"SELECT pg_advisory_unlock({_HNSW_BUILD_LOCK})"))
+
+    def ensure_vector_indexes(self, min_rows: int = VECTOR_SCAN_CAP) -> list[str]:
+        with self._engine.connect() as conn:
+            large = conn.execute(
+                sa.text("SELECT model FROM search_vectors GROUP BY model HAVING count(*) > :n ORDER BY model"),
+                {"n": int(min_rows)},
+            ).scalars()
+            models = list(large)
+        return [model for model in models if self.ensure_vector_index(model)]
 
     def word_candidates(
         self, query: str, scope: DocumentScope, limit: int, kinds: Sequence[str] | None = None
@@ -189,6 +297,9 @@ class SearchIndexPgRepository:
         if scope.reaches_nothing:
             return []
         readable = scope.readable_documents("d")
+        indexed = self.vector_index_dimensions(model) if _MODEL_LITERAL.fullmatch(model) else None
+        if indexed is not None and indexed == len(query_vector):
+            return self._indexed_candidates(model, query_vector, readable, limit, kinds)
         kind_filter = " WHERE d.kind = ANY(:kinds)" if kinds else ""
         stmt = sa.text(
             f"SELECT {_DOC_COLUMNS}, v.embedding FROM {readable.text} "
@@ -208,3 +319,33 @@ class SearchIndexPgRepository:
         scores = (matrix @ query) / np.where(norms == 0, 1.0, norms)
         order = np.argsort(-scores, kind="stable")[: int(limit)]
         return [{**rows[i], "score": float(scores[i])} for i in order]
+
+    @staticmethod
+    def _indexed_statement(
+        model: str, dims: int, readable: Any, limit: int, kinds: Sequence[str] | None, query_vector: Sequence[float]
+    ) -> tuple[sa.TextClause, dict[str, Any]]:
+        kind_filter = " AND d.kind = ANY(:kinds)" if kinds else ""
+        distance = f"v.embedding::halfvec({dims}) <=> CAST(:q AS halfvec({dims}))"
+        stmt = sa.text(
+            f"SELECT * FROM (SELECT {_DOC_COLUMNS}, 1 - ({distance}) AS score FROM search_vectors v "
+            f"JOIN {readable.text} ON d.id = v.doc_id WHERE v.model = '{model}'{kind_filter} "
+            f"ORDER BY {distance} LIMIT :limit) ranked ORDER BY score DESC, id"
+        )
+        params = {**readable.params, "q": _vector_literal(query_vector), "limit": int(limit)}
+        if kinds:
+            params["kinds"] = list(kinds)
+        return stmt, params
+
+    def _indexed_candidates(
+        self, model: str, query_vector: Sequence[float], readable: Any, limit: int, kinds: Sequence[str] | None
+    ) -> list[dict[str, Any]]:
+        stmt, params = self._indexed_statement(model, len(query_vector), readable, limit, kinds, query_vector)
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"),
+                {"ef": str(min(max(100, 4 * int(limit)), HNSW_EF_SEARCH_MAX))},
+            )
+            version = conn.execute(sa.text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")).scalar()
+            if version and tuple(int(x) for x in re.findall(r"\d+", version)[:2]) >= (0, 8):
+                conn.execute(sa.text("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)"))
+            return [dict(row) for row in conn.execute(stmt, params).mappings()]
