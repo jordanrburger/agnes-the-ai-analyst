@@ -1607,8 +1607,11 @@ attached by link.
   classified on its title, body and context, so a responder group gets the
   codes it takes and the support tracker the rest; with triage off, the
   support mirror sends it and its comments wherever `support:` sends a
-  person's report. While super admin mode is on it still never reaches the
-  tracker. Each filing and each comment is audited as
+  person's report. Whether it may reach the tracker at all is
+  `support.session_analysis_reports`, set from whether the support team can
+  read this instance's conversations: `auto` (the default) withholds it while
+  super admin mode is on, `send` always lets it go, `withhold` never does
+  ([issue reporting](issue-reporting.md)). Each filing and each comment is audited as
   `session_analysis.failure_issue.filed` /
   `session_analysis.failure_issue.evidence_appended` with
   `client_kind = system`.

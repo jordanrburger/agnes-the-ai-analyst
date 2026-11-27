@@ -2975,7 +2975,7 @@ async def mark_assigned_awaiting_reporter(
 
 
 _TRACKER_REFUSALS: dict[str, str] = {
-    REFUSED_RESTRICTED: "#{n} was filed from a page that needs a right, so it does not leave this instance.",
+    REFUSED_RESTRICTED: "This instance keeps #{n} inside it, so it does not go to the support tracker.",
     REFUSED_TRACKER_UNAVAILABLE: (
         "This instance does not send #{n} to the support tracker: the tracker is not configured, or the report "
         "was filed before the cutover."

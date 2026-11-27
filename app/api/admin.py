@@ -4569,6 +4569,7 @@ def _resolve_support_defaults(fields: dict[str, Any]) -> None:
     support["retry_interval"]["default"] = support_config.retry_interval_seconds()
     support["inbound"]["default"] = switch_value("support_inbound")
     support["pull_interval"]["default"] = support_config.pull_interval_seconds()
+    support["session_analysis_reports"]["default"] = switch_value("support_session_analysis_reports")
 
 
 def _apply_support_env_overrides(sections: dict[str, Any]) -> None:
@@ -6934,6 +6935,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Seconds between two asks for tracker changes when inbound is pull: a multiple of 60, "
                 "min 60, default 300. Read by the scheduler every minute."
+            ),
+        },
+        "session_analysis_reports": {
+            "kind": "select",
+            "options": ["auto", "send", "withhold"],
+            "default": _switch_default_path(("support", "session_analysis_reports"), "auto"),
+            "hint": (
+                "Whether the reports session analysis files without conversation links go to the support "
+                "tracker. auto: withheld while super admin mode is on, sent otherwise. send: like a person's "
+                "report. withhold: never. Read on every send."
             ),
         },
     },

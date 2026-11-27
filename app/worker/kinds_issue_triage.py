@@ -62,8 +62,11 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
     if restricted is not None:
         state, responder, reason = "skipped", default_responder(rubric), restricted
     else:
+        from app.services.issue_responders import tracker_refusal
+
+        offer_tracker = tracker_refusal(report) is None
         try:
-            decision = classify(report, rubric)
+            decision = classify(report, rubric, offer_tracker=offer_tracker)
             state = "decided"
         except Exception as exc:
             if (

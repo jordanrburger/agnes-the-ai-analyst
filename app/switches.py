@@ -947,6 +947,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="support_session_analysis_reports",
+        purpose="config",
+        config_keys=("support", "session_analysis_reports"),
+        env_var="",
+        kind="select",
+        options=("auto", "send", "withhold"),
+        default="auto",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Whether the reports session analysis files without conversation links can go to the support "
+            "tracker. Set it from whether the support team can read this instance's conversations. auto: "
+            "withheld while super admin mode is on, sent otherwise. send: triage and the support mirror send "
+            "them like a person's report. withhold: they never reach the tracker. Reports filed from a "
+            "transcript or audit log page are not affected. Live, read on every call."
+        ),
+    ),
+    Switch(
         name="issue_triage",
         purpose="config",
         config_keys=("features", "issue_triage"),

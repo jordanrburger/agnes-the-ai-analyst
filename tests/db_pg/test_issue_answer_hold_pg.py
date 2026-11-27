@@ -188,6 +188,23 @@ def test_a_held_report_whose_reporter_is_its_groups_only_member_routes_to_the_co
     assert issue_triage_repo().get(awaited)["responder_id"] == "default"
 
 
+def test_a_held_report_the_tracker_would_now_refuse_routes_to_the_coordinators(env, monkeypatch):
+    from src.issue_triage import REASON_TRACKER_REFUSED
+    from src.repositories import issue_triage_repo
+
+    env["picks"].responder_id = "support"
+    issue_id = env["fake"].file(ANA, "The export fails").report_id
+    assert run_triage(issue_id) == {"state": "decided", "responder_id": "support", "held": True}
+    monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", (datetime.now(UTC) + timedelta(days=1)).isoformat())
+
+    _time_out(issue_id)
+
+    moves = issue_triage_repo().list_moves(issue_id)
+    assert [(m["move"], m["to_responder_id"]) for m in moves] == [("triage", "support"), ("answer_routed", "default")]
+    assert moves[-1]["reason"].endswith(REASON_TRACKER_REFUSED)
+    assert env["filed"] == [] and needs_you(issue_id) == ["coord1"]
+
+
 def test_the_sweep_routes_a_hold_whose_timeout_job_was_lost(env):
     from app.worker.kinds_issue_triage import sweep
     from src.db_pg import get_engine
