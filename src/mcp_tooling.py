@@ -700,10 +700,12 @@ def compact_search_results(payload: Any, tool_name: str, *, budget: int | None =
         protected = protect_knowledge_content(result, search=True)
         if len(result["results"]) > first_document:
             protected["notice"] += (
-                " For same-title counts, duplicates or independent sources, call collections_document_counts("
-                'collection_id=hit.corpus_id, name=hit.filename without its final extension, match="exact"). '
-                "On complete, use matched_files and distinct_contents, group by sha256 and cite source_url. "
-                "Matching excerpts alone cannot verify equality."
+                " For same-title files, call collections_document_counts with collection_id=hit.corpus_id, "
+                'match="exact" and name set to the plain requested title or the filename inside its fences '
+                "minus its final prepared extension. On complete, matched_files and distinct_contents cover the Collection. "
+                "For a folder total, count only matching file IDs whose paths you verify in the complete inventory. "
+                "Equal sha256 confirms identical prepared text. Different hashes alone cannot establish independent "
+                "sources. Cite source_url when available, else file_id."
             )
         return protected
 
