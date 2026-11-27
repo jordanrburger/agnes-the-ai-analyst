@@ -7,6 +7,7 @@ import { ChatDock, chatColumn, SidePanel, useNarrow } from '../../patterns'
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type { ApiClient } from '../../api/client'
 import { nearbyOn } from '../nearby/nearby'
 import { StateView } from '../../patterns'
@@ -865,7 +866,9 @@ export const ChatPage = ({
   const setReply = composerContext.setReply
   const replyTo = useCallback(
     (target: BubbleTarget) => {
-      setReply({ turnId: target.turnId, text: clipExcerpt(target.text), author: agent.label })
+      flushSync(() =>
+        setReply({ turnId: target.turnId, text: clipExcerpt(target.text), author: agent.label }),
+      )
       textareaRef.current?.focus()
     },
     [setReply, agent.label],
