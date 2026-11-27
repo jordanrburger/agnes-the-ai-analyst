@@ -134,6 +134,36 @@ def test_a_merged_collection_moves_every_document_of_its_sources(pg_app):
     assert {d.owner_ref for d in _docs(pg_app).values()} == {"col_c"}
 
 
+def test_a_merge_of_collections_through_the_consolidation_moves_the_documents(pg_app):
+    from src.repositories import sharepoint_collection_consolidation_repo
+
+    corpus_chunks_repo().add_many([_chunk("cf_1", 0, "alpha text"), _chunk("cf_2", 0, "gamma text")])
+
+    sharepoint_collection_consolidation_repo().consolidate(source_ids=["col_a"], target_id="col_b")
+
+    assert {d.owner_ref for d in _docs(pg_app).values()} == {"col_b"}
+
+
+def test_vectors_of_an_endpoint_model_carry_its_fingerprint_and_not_a_built_in_one(pg_app, monkeypatch):
+    from src.artifacts.search_models import EmbeddingsConfig
+
+    config = EmbeddingsConfig(
+        url="https://models.example.com/v1/embeddings", model="vendor/model-x", dimensions=7, timeout_ms=1000, batch=8
+    )
+    monkeypatch.setattr("src.artifacts.search_models.embeddings_config", lambda: config)
+    with pg_app.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO corpus_chunks (id, corpus_id, file_id, ordinal, text, embedding) "
+                "VALUES ('ep_1', 'col_a', 'cf_1', 0, 'endpoint text', :e), ('ep_2', 'col_a', 'cf_1', 1, 'odd text', :o)"
+            ),
+            {"e": [0.5] * 7, "o": [0.5] * 9},
+        )
+        collection_mirror.sync_chunks(conn, ["ep_1", "ep_2"])
+
+    assert _vectors(pg_app) == [("ep_1", config.fingerprint)]
+
+
 def test_vectors_follow_the_chunk_for_the_serving_model_the_target_model_and_a_retirement(pg_app):
     repo = corpus_chunks_repo()
     repo.add_many([_chunk("cf_1", 0, "alpha text"), _chunk("cf_1", 1, "beta text")])

@@ -11,15 +11,22 @@ _HASH = "encode(sha256(convert_to(c.text, 'UTF8')), 'hex')"
 _HAS_TEXT = "c.text IS NOT NULL AND c.text <> ''"
 
 
-def _fingerprints() -> list[tuple[str, str, int]]:
-    from src.artifacts.search_models import builtin_config_for
+def _fingerprints() -> list[tuple[str | None, str, int]]:
+    from src.artifacts.search_models import builtin_config_for, embeddings_config
     from src.ingest.embeddings import BUILTIN_MODELS
 
-    found = []
+    active = embeddings_config()
+    found: list[tuple[str | None, str, int]] = []
     for key, (_, dimensions) in BUILTIN_MODELS.items():
         config = builtin_config_for(key)
-        if config is not None and not config.revision:
+        if config is None:
+            continue
+        if active is not None and active.dimensions == dimensions:
+            found.append((key if active.builtin else None, active.fingerprint, dimensions))
+        else:
             found.append((key, config.fingerprint, dimensions))
+    if active is not None and not any(entry[2] == active.dimensions for entry in found):
+        found.append((None, active.fingerprint, active.dimensions))
     return found
 
 
@@ -90,6 +97,8 @@ def sync_chunk_vectors(conn: Any, chunk_ids: Sequence[str]) -> None:
             ),
             extra,
         )
+        if key is None:
+            continue
         conn.execute(
             sa.text(
                 "INSERT INTO search_vectors (doc_id, model, embedding) "
