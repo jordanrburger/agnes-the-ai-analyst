@@ -216,6 +216,7 @@ __all__ = [
     "agent_schedule_proposals_repo",
     "knowledge_repositories_repo",
     "knowledge_repository_index_repo",
+    "search_index_repo",
     "knowledge_repository_leases_repo",
     "knowledge_repository_share_stops_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
@@ -968,6 +969,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "knowledge_repository_index": {
         PG: ("src.repositories.knowledge_repository_index_pg", "KnowledgeRepositoryIndexPgRepository"),
+    },
+    "search_index": {
+        PG: ("src.repositories.search_index_pg", "SearchIndexPgRepository"),
     },
     "knowledge_repository_leases": {
         PG: ("src.repositories.knowledge_repository_leases_pg", "KnowledgeRepositoryLeasesPgRepository"),
@@ -2266,6 +2270,10 @@ def knowledge_repositories_repo() -> Any:
 
 def knowledge_repository_index_repo() -> Any:
     return _build("knowledge_repository_index")
+
+
+def search_index_repo() -> Any:
+    return _build("search_index")
 
 
 def knowledge_repository_leases_repo() -> Any:
