@@ -722,7 +722,11 @@ cards. A card shows only once it has something in it:
 - **In progress**: work handed between this agent and your other agents that
   is still running or waiting for you.
 - **Outputs**: files from this conversation and from the agent's runs.
-- **Schedule**: when the agent runs on its own, with **Manage schedules**.
+- **Schedule**: when the agent runs on its own. For your own agent, each
+  schedule's **⋯** menu has **Run now**, **Pause** or **Resume** and
+  **Delete…** (it asks first), also for your default agent; **Manage
+  schedules** and **Edit…** open the agent builder, which the default agent
+  does not have.
 - **Spending**: for the person who funds it, the agent's Spending Mandate and
   how much of it the agent has spent this period.
 

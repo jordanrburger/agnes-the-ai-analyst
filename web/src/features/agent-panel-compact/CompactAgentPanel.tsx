@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { SidePanel, StateView } from '../../patterns'
 import type { HandoffsApi } from '../agent-handoffs/api'
 import type { HandoffPermissionsApi } from '../agent-handoffs/permissionsApi'
+import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentsListApi } from '../agents-list/api'
 import {
@@ -28,6 +29,8 @@ export function CompactAgentPanel({
   agent,
   brand,
   schedules,
+  scheduleClient,
+  onSchedulesChanged,
   client,
   panelApi,
   handoffs,
@@ -45,6 +48,8 @@ export function CompactAgentPanel({
   agent: AgentIndexRow
   brand: string
   schedules: ScheduleRow[]
+  scheduleClient: AgentSchedulesApi
+  onSchedulesChanged: () => void
   client: AgentsListApi
   panelApi: CompactPanelApi
   handoffs?: HandoffsApi
@@ -148,8 +153,12 @@ export function CompactAgentPanel({
           <OutputsCard agent={agent} sessionId={sessionId} conversation={conversation} />
           {recipient ? null : (
             <ScheduleCard
+              slug={slug}
               schedules={schedules}
-              manageHref={canManage ? `${builderHref(agent)}&section=schedules` : undefined}
+              client={scheduleClient}
+              onChanged={onSchedulesChanged}
+              manage={agent.editable}
+              editHref={canManage ? `${builderHref(agent)}&section=schedules` : undefined}
             />
           )}
           <BudgetCard api={panelApi} agentId={agent.id} />

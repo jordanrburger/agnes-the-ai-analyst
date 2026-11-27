@@ -1,0 +1,56 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import type { AgentSchedulesApi } from '../agent-schedules/api'
+import type { ScheduleRow } from '../agent-schedules/types'
+import { ScheduleCard } from './ScheduleCard'
+
+const ROUTINE = {
+  id: 's1',
+  name: 'Morning ARR',
+  schedule: 'daily 08:00',
+  schedule_label: 'Every day at 08:00',
+  enabled: true,
+  next_run_at: null,
+  last_run: null,
+  run_count: 0,
+  connection_issues: [],
+} as unknown as ScheduleRow
+
+function renderCard(client: Partial<AgentSchedulesApi>, onChanged = vi.fn()) {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ScheduleCard
+        slug="default"
+        schedules={[ROUTINE]}
+        client={client as AgentSchedulesApi}
+        onChanged={onChanged}
+        manage
+      />
+    </QueryClientProvider>,
+  )
+  return onChanged
+}
+
+describe('ScheduleCard', () => {
+  it('lets the owner of an agent without a builder run, pause and delete a routine', async () => {
+    const runNow = vi.fn().mockResolvedValue({ run_id: 'r1', job_id: 'j1' })
+    const remove = vi.fn().mockResolvedValue(undefined)
+    const onChanged = renderCard({ runNow, remove, update: vi.fn() })
+    expect(screen.queryByText('Manage schedules')).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Schedule actions' }))
+    const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent)
+    expect(items).toEqual(['Run now', 'Pause', 'Delete…'])
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Run now' }))
+    expect(runNow).toHaveBeenCalledWith('default', 's1')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Schedule actions' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete…' }))
+    expect(remove).not.toHaveBeenCalled()
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete schedule' }))
+    expect(remove).toHaveBeenCalledWith('default', 's1')
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2))
+  })
+})
