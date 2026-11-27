@@ -461,7 +461,7 @@ def test_the_copy_refuses_to_start_when_its_estimate_does_not_fit_above_the_floo
         conn.execute(sa.text("ANALYZE corpus_chunks"))
     disk_settings(floor_gib=0.001, floor_pct=0.001)
     free = shutil.disk_usage(os.environ["DATA_DIR"]).free
-    monkeypatch.setattr(search_mirror_disk, "BYTES_PER_CHUNK_ESTIMATE", free // 2500)
+    monkeypatch.setattr(search_mirror_disk, "FALLBACK_BYTES_PER_CHUNK", free // 2500)
 
     refused = search_mirror_job.run_mirror_job({})
 
@@ -471,15 +471,83 @@ def test_the_copy_refuses_to_start_when_its_estimate_does_not_fit_above_the_floo
         True,
         True,
     )
+    assert refused["bytes_per_chunk"] == free // 2500
     assert refused["needed_bytes"] > refused["free_bytes"] - refused["floor_bytes"]
     assert _scalar(pg_engine, "SELECT count(*) FROM search_documents") == 0
+
+
+def test_a_batch_is_reserved_at_the_per_chunk_figure_even_when_nothing_is_estimated_to_copy(
+    pg_engine, monkeypatch, disk_settings
+):
+    import os
+    import shutil
+
+    from src.ingest import search_mirror_disk
+
+    _, dim = _serving()
+    _seed(pg_engine, 30, dim=dim)
+    disk_settings(floor_gib=0.001, floor_pct=0.001)
+    free = shutil.disk_usage(os.environ["DATA_DIR"]).free
+    monkeypatch.setattr(search_mirror_disk, "FALLBACK_BYTES_PER_CHUNK", free // 500)
+
+    refused = search_mirror_job.run_mirror_job({})
+
+    assert (refused["status"], refused["synced"]) == ("low_disk", 0)
+    assert refused["needed_bytes"] == search_mirror.BATCH * (free // 500)
+
+
+def _analyze(pg_engine):
+    with pg_engine.execution_options(isolation_level="AUTOCOMMIT").connect() as conn:
+        for table in ("corpus_chunks", "search_documents", "search_vectors"):
+            conn.execute(sa.text(f"ANALYZE {table}"))
+
+
+def test_the_per_chunk_estimate_is_the_fallback_until_enough_documents_are_mirrored(state_backend, pg_engine):
+    from src.ingest.search_mirror_disk import FALLBACK_BYTES_PER_CHUNK, open_disk
+
+    _, dim = _serving()
+    _seed(pg_engine, 40, dim=dim)
+    search_mirror_job.run_mirror_job({})
+    _analyze(pg_engine)
+
+    assert open_disk(_engine()).bytes_per_chunk == FALLBACK_BYTES_PER_CHUNK == 14 * 1024
+
+
+def test_the_per_chunk_estimate_follows_the_real_tables_once_5000_documents_are_mirrored(
+    pg_engine, monkeypatch, disk_settings
+):
+    import os
+    import shutil
+
+    from src.ingest import search_mirror_disk
+
+    _, dim = _serving()
+    _seed(pg_engine, 5200, dim=dim)
+    search_mirror_job.run_mirror_job({"after": "ck_00000000"})
+    _analyze(pg_engine)
+    assert _scalar(pg_engine, "SELECT count(*) FROM search_documents") == 5200
+    monkeypatch.setattr(search_mirror_disk, "MIN_BYTES_PER_CHUNK", 7777)
+    monkeypatch.setattr(search_mirror_disk, "MAX_BYTES_PER_CHUNK", 7777)
+    assert search_mirror_disk.open_disk(_engine()).bytes_per_chunk == 7777
+
+    _seed(pg_engine, 3000, start=10_000, dim=dim)
+    _analyze(pg_engine)
+    disk_settings(floor_gib=0.001, floor_pct=0.001)
+    free = shutil.disk_usage(os.environ["DATA_DIR"]).free
+    monkeypatch.setattr(search_mirror_disk, "MIN_BYTES_PER_CHUNK", free // 2500)
+    monkeypatch.setattr(search_mirror_disk, "MAX_BYTES_PER_CHUNK", free // 2500)
+
+    refused = search_mirror_job.run_mirror_job({})
+
+    assert (refused["status"], refused["preflight"], refused["bytes_per_chunk"]) == ("low_disk", True, free // 2500)
+    assert _scalar(pg_engine, "SELECT count(*) FROM search_documents") == 5200
 
 
 @pytest.mark.parametrize("volume", [None, "/no/such/volume"])
 def test_a_volume_whose_free_space_cannot_be_read_stops_the_copy_instead_of_letting_it_run(volume):
     from src.ingest.search_mirror_disk import DISK_UNKNOWN, Disk
 
-    verdict = Disk(volume, 0).verdict(1)
+    verdict = Disk(volume, 0, 1).verdict(1)
 
     assert verdict is not None and verdict.status == DISK_UNKNOWN and "cannot be read" in verdict.reason
 
