@@ -1237,8 +1237,8 @@ uploaded files; `agent_session_files` and `agnes agent files` list everything.
 ### Extra egress hosts
 
 `agnes agent profile set <slug> --egress-host <host>` asks for an extra network
-host the agent's sandbox may reach (DNS names, no IP addresses; the Docker runner takes its network policy from the instance, so an
-extra host is recorded but not applied there). Two different things are involved: your request, and the instance
+host a workflow step of the agent may reach (DNS names, no IP addresses). The agent's chat takes its network
+policy from the instance, so an extra host does not reach it. Two different things are involved: your request, and the instance
 ceiling `agents.execution.allowed_egress_hosts`, which the operator sets in
 `instance.yaml`. It is not editable in [Instance settings](/admin/server-config)
 today. A request outside the ceiling is refused, and the message tells you

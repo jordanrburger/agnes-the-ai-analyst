@@ -4,6 +4,7 @@ import { Note, StateView } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { RaiseBudgetDialog } from '../budget/RaiseBudgetDialog'
 import { BuilderSection } from '../../patterns/BuilderShell'
+import { ChipField } from './ChipField'
 import {
   canResetExec,
   effectiveDiffs,
@@ -137,7 +138,7 @@ export function ExecutionSection({
             ? 'Runtime, answer review, sandbox'
             : 'Runtime, sandbox'
           : 'Sandbox'}{' '}
-        image and per-run limits — always inside the bounds your admin sets.
+        image, extra network egress for workflow steps and per-run limits — always inside the bounds your admin sets.
       </p>
       {failure ? (
         <SectionLoadFailure kind={failure} what="Execution settings" />
@@ -214,6 +215,23 @@ export function ExecutionSection({
               label="Sandbox template"
               value="Default image"
               hint="Your admin has not allowed any other template."
+            />
+          )}
+          {policy.allowed_egress_hosts.length ? (
+            <ChipField
+              label="Extra egress hosts — workflow steps only"
+              values={form.hosts}
+              draft={form.hostsDraft}
+              placeholder="e.g. api.github.com"
+              busy={execution.busy}
+              help={`A workflow step of this agent may reach only these hosts. Each host must match one your admin allows: ${policy.allowed_egress_hosts.join(' ')}`}
+              onChange={(hosts, hostsDraft) => execution.setForm({ ...form, hosts, hostsDraft })}
+            />
+          ) : (
+            <ReadOnlyField
+              label="Extra egress hosts"
+              value="None"
+              hint="Your admin allows no extra egress."
             />
           )}
           <NumberField

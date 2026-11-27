@@ -2379,12 +2379,12 @@ studio:
 
 # Agent execution profiles — the operator's bounds on what an agent's owner
 # may set per agent (GET|PUT /api/v1/agents/{agent_id}/execution-profile,
-# `agnes agent profile set`): sandbox template, turn cap, per-tool timeout,
-# per-run USD budget. A value above a ceiling is refused (422); lowering a
-# ceiling clamps saved profiles at their next run. Postgres app-state only.
-# Each template name must map to an image in chat.docker_images. Extra egress
-# hosts have no effect: the sandbox follows chat.docker_egress_mode. See
-# docs/cloud-chat.md -> "Agent execution profiles".
+# `agnes agent profile set`): sandbox template, extra egress hosts (the
+# hosts a workflow agent step may reach; chat follows chat.docker_egress_mode),
+# turn cap, per-tool timeout, per-run USD budget. A value above a ceiling is
+# refused (422); lowering a ceiling clamps saved profiles at their next run.
+# Postgres app-state only. Each template name must map to an image in
+# chat.docker_images. See docs/cloud-chat.md -> "Agent execution profiles".
 # agents:
 #   execution:
 #     allowed_templates: []          # e.g. ["python-heavy"]; empty = no template may be picked

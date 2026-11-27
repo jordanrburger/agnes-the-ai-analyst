@@ -2031,7 +2031,7 @@ clamps saved profiles at the next run. How each field lands:
 | `max_turns` | runner env `AGNES_MAX_TURNS` -> SDK `max_turns` |
 | `tool_timeout_s` | runner env `AGNES_PER_TOOL_CALL_SECONDS` (overrides `chat.per_tool_call_seconds`) |
 | `sandbox_template` | image from `chat.docker_images` (unmapped -> `chat.docker_image`) |
-| `egress_allow` | **not supported** — the sandbox's network is `chat.docker_egress_mode`, instance-wide |
+| `egress_allow` | not applied to the agent's chat, whose network is `chat.docker_egress_mode`, instance-wide; it bounds the hosts a workflow agent step of the agent may declare |
 | `max_run_minutes` | how long the `agent_response` job waits for the run, in place of the default 30 minutes; needs `scout_runtime` |
 
 `chat.docker_images` is a mapping like `docker_image` itself

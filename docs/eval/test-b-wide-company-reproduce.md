@@ -1,5 +1,9 @@
 # Reproducing Test B on the wide company
 
+The stack this run used (`scripts/bench_memory/stack.sh` and `stub_stack.sh`, answering through the Kai chat engine)
+was removed together with that engine, so the stack commands below record how the run was made and no longer run as
+written. The build, load and scoring steps still apply against an instance whose chat runs on the docker provider.
+
 This page lists every step of the November 2026 Test B run on the generated wide company (`outfitters_wide`), in order, so
 someone else can repeat it or extend it. The ground rules, the scorer and each command's options are in the
 [evaluator runbook](company-brain-evaluator-runbook.md).

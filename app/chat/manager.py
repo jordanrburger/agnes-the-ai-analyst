@@ -9817,7 +9817,7 @@ class ChatManager:
             live.native_exec_fingerprint = current
 
     async def _sync_native_uploads(self, live: LiveSession) -> None:
-        if getattr(self._provider, "provides_own_credentials", False) is True or live.session_dir is None:
+        if live.session_dir is None:
             return
         try:
             await asyncio.to_thread(

@@ -219,8 +219,8 @@ skip what does not apply, and say in the PR what you checked.
 - In the running app: [`verify-agnes-app`](../skills/verify-agnes-app/SKILL.md).
 - On the synthetic company: `python -m scripts.eval.run_eval check`, baseline arm
   against candidate arm
-  ([runbook](../../docs/eval/company-brain-evaluator-runbook.md)). The free
-  stub stack proves the plumbing; a paid run measures quality. A run prints its
+  ([runbook](../../docs/eval/company-brain-evaluator-runbook.md)), against an
+  instance whose chat runs on the docker provider. A run prints its
   cost estimate before its first call; set `--max-usd` to it. Above $100
   estimated, ask the Brain owner first.
 - A switch is on or off for a whole instance, so it is not a holdout.

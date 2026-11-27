@@ -302,7 +302,6 @@ def test_the_foundation_route_needs_a_ticket(seeded_app):
         ("/api/broker/agnes-mcp", {"method": "GET", "path": "/api/catalog"}),
         ("/api/broker/data-apps", {"method": "GET", "path": "/api/data-apps"}),
         ("/api/broker/anthropic/v1/messages", {}),
-        ("/api/broker/otlp/v1/traces", {}),
         ("/api/broker/data-apps.git/some-app/info/refs", {}),
         ("/api/broker/git/github.com/o/r/info/refs", {}),
     ],

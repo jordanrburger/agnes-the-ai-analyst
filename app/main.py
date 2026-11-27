@@ -175,7 +175,7 @@ def _chat_llm_provider_ok(chat_config) -> bool:
     its message wins over a misleading "ANTHROPIC_API_KEY missing" log. An
     unknown provider is refused rather than silently mapped to ``anthropic``
     (a fallback would switch which credential spends money). Config-shape
-    conflicts are checked before the TESTING bypass ; only the ADC credential probe is bypassed under
+    conflicts are checked before the TESTING bypass; only the ADC credential probe is bypassed under
     tests.
     """
     if not chat_config.enabled:
