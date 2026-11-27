@@ -5,11 +5,6 @@ endpoint:
 
   - ``restart``  → ``POST /api/admin/processes/restart``
   - ``restarts`` → ``GET  /api/admin/processes/restarts``
-
-A restart is a request, not an action: the addressed processes restart
-themselves one at a time, each once the previous one is ready again (the
-scheduler within one tick), through their normal graceful shutdown, and each
-container's restart policy starts its process again.
 """
 
 from __future__ import annotations

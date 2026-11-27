@@ -1917,6 +1917,9 @@ def _tune_server_runtime_once() -> None:
 
 @asynccontextmanager
 async def lifespan(app):
+    from app.process_restart_watch import mark_started
+
+    mark_started()
     # Refuse to boot an unsafe multi-process topology (role split or
     # UVICORN_WORKERS>1) before any DB/backend is touched — spec §3.2.
     # No-op in default all-in-one, single-worker mode.

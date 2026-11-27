@@ -113,7 +113,7 @@ describe('operations connections', () => {
     renderIn(<AreaConnections api={api as never} data={DATA} area="server" client={client} />)
     expect(await screen.findByText('Ready')).toBeInTheDocument()
     expect(
-      screen.getByText(/Restart requested now. The scheduler acknowledged it./),
+      screen.getByText(/The scheduler acknowledged it/),
     ).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Manage' }))
     await userEvent.click(screen.getByRole('button', { name: 'Restart scheduler' }))

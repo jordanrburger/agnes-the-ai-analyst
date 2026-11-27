@@ -4,19 +4,11 @@ Started from ``app/main.py``'s lifespan on every app process (api, gateway,
 worker, or all three). It reads the newest ``process_restart_requests`` id
 as its baseline — every older request is already satisfied by this process
 having started — then polls for newer rows. The first that addresses this
-process (``src.process_restart.request_matches``) is answered with
-:func:`trigger_self_restart`: the same SIGTERM ``docker stop`` sends, so
-uvicorn finishes in-flight requests and the lifespan drains the worker
-exactly as on a deploy, with a hard-exit backstop for a shutdown that never
-finishes. The container's restart policy starts the process again.
-
-One process restarts at a time (``src.process_restart.turn_held_by_other``):
-a process claims the turn before it restarts and, once it serves again and
-its readiness checks have passed for ``RETURN_SETTLE_SECONDS`` (so the proxy
-takes it back first), answers ``returned``, which lets the next one go.
-A turn never handed back expires after ``TURN_TIMEOUT_SECONDS``. Replicas
-behind the load balancer therefore stop one at a time while the rest keep
-serving.
+process (``src.process_restart.request_matches``) is acked in the row and
+answered with :func:`trigger_self_restart`: the same SIGTERM ``docker stop``
+sends, so uvicorn finishes in-flight requests and the lifespan drains the
+worker exactly as on a deploy, with a hard-exit backstop for a shutdown that
+never finishes. The container's restart policy starts the process again.
 
 Postgres-only, like the table: on the frozen DuckDB app-state backend the
 loop returns at once. Design:
@@ -33,6 +25,7 @@ import signal
 import threading
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 from src.process_restart import (
     APP_POLL_INTERVAL_SECONDS,
@@ -54,6 +47,12 @@ logger = logging.getLogger(__name__)
 _HARD_EXIT_MARGIN_S = 15.0
 
 _serving = threading.Event()
+_started_at: datetime | None = None
+
+
+def mark_started() -> None:
+    global _started_at
+    _started_at = datetime.now(UTC)
 
 
 def mark_serving() -> None:
@@ -114,7 +113,7 @@ async def restart_watch_loop(
 ) -> None:
     """Poll for restart requests addressed to this process; see module
     docstring. Returns after triggering a restart."""
-    from app.api.health_probes import readiness_state, to_thread_drain_on_cancel
+    from app.api.health_probes import readiness, readiness_state, to_thread_drain_on_cancel
     from src.repositories import use_pg
 
     if not use_pg():
@@ -130,9 +129,9 @@ async def restart_watch_loop(
                 identity = _identity()
             process_id, roles, lanes = identity
             if baseline is None:
-                baseline = await to_thread_drain_on_cancel(lambda: _repo().latest_id())
+                baseline = await to_thread_drain_on_cancel(lambda: _repo().latest_id(before=_started_at))
             if not returned_reported and _serving.is_set():
-                if not (await to_thread_drain_on_cancel(readiness_state))[0]:
+                if not ((await to_thread_drain_on_cancel(readiness_state))[0] and readiness.last_canary_ok()):
                     ready_since = None
                 elif ready_since is None:
                     ready_since = time.monotonic()

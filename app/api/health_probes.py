@@ -70,6 +70,10 @@ class ReadinessState:
         with self._lock:
             return self._ready
 
+    def last_canary_ok(self) -> bool:
+        with self._lock:
+            return self._consec_ok > 0
+
     def snapshot(self) -> dict:
         with self._lock:
             return {

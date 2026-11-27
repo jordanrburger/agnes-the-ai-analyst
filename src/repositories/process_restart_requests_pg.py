@@ -12,6 +12,7 @@ app-wide handler answers with a typed ``501``.
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -99,11 +100,17 @@ class ProcessRestartRequestsPgRepository:
             ).one()
         return _row(row), 0
 
-    def latest_id(self) -> int:
+    def latest_id(self, *, before: datetime | None = None) -> int:
         """The newest request id, ``0`` when there is none — the baseline a
         process reads at start."""
         with self._engine.connect() as conn:
-            value = conn.execute(sa.text("SELECT COALESCE(max(id), 0) FROM process_restart_requests")).scalar()
+            value = conn.execute(
+                sa.text(
+                    "SELECT COALESCE(max(id), 0) FROM process_restart_requests "
+                    "WHERE CAST(:before AS timestamptz) IS NULL OR requested_at < CAST(:before AS timestamptz)"
+                ),
+                {"before": before},
+            ).scalar()
         return int(value or 0)
 
     def list_after(self, after_id: int, *, limit: int = 100) -> list[dict[str, Any]]:
