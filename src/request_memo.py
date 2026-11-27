@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import re
+import sys
 from collections.abc import AsyncIterator, Callable, Hashable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -80,6 +81,10 @@ def _tables(tables: Iterable[str] | None) -> frozenset[str] | None:
 
 @contextmanager
 def request_memo() -> Iterator[dict[Hashable, Any]]:
+    current = _memo.get()
+    if isinstance(current, _ReadStore):
+        yield current
+        return
     token = _memo.set({})
     try:
         yield _memo.get()
@@ -89,7 +94,7 @@ def request_memo() -> Iterator[dict[Hashable, Any]]:
 
 @contextmanager
 def ensure_request_memo() -> Iterator[None]:
-    if active():
+    if isinstance(_memo.get(), _ReadStore) or active():
         yield
         return
     with request_memo():
@@ -98,7 +103,7 @@ def ensure_request_memo() -> Iterator[None]:
 
 @contextmanager
 def operation_memo() -> Iterator[None]:
-    if isinstance(_memo.get(), _OperationStore):
+    if isinstance(_memo.get(), (_OperationStore, _ReadStore)):
         yield
         return
     token = _memo.set(_OperationStore())
@@ -120,9 +125,18 @@ def without_request_memo() -> Iterator[None]:
 _NO_REPOSITORY = object()
 
 
+def _factory_backing() -> tuple[_Identity, _Identity]:
+    pg = sys.modules.get("src.db_pg")
+    duck = sys.modules.get("src.db")
+    return (
+        _Identity(getattr(pg, "_engine", None) if pg is not None else None),
+        _Identity(getattr(duck, "_system_db_conn", None) if duck is not None else None),
+    )
+
+
 def _repository_key(key: Hashable, on: object) -> Hashable | None:
     if on is _NO_REPOSITORY:
-        return key
+        return (key, _factory_backing())
     backing = _backing_store(on)
     return None if backing is None else (key, backing)
 
@@ -298,6 +312,46 @@ _WRITES = frozenset(
 )
 _NOT_AN_IDENT = _WRITES | _READ_FIRST | {"ONLY", "FROM", "WHERE", "VALUES", "DEFAULT", "AS", "TABLE"}
 _CACHED_UP_TO = 2048
+REPOSITORY_FUNCTIONS = frozenset(
+    {
+        "agnes_ops_label",
+        "agnes_ops_model_label",
+        "agnes_ops_window_start",
+        "artifact_comment_threads_anchor_guard",
+        "artifact_comment_threads_default_page",
+        "artifact_page_versions_home_guard",
+        "artifact_pages_identity_guard",
+        "artifacts_create_home_page",
+        "artifacts_import_state_guard",
+        "bump_bigquery_enforcement_epoch",
+        "client_session_events_mark_projection",
+        "error_class",
+        "fp",
+        "issue_connector_event_on_comment",
+        "issue_connector_event_on_responder",
+        "issue_connector_event_on_status",
+        "issue_connector_event_write",
+        "json_key",
+        "ncam_apply",
+        "ncam_apply_claim_groups",
+        "ncam_bindings_changed",
+        "ncam_claims_changed",
+        "ncam_file_deleting",
+        "ncam_files_changed",
+        "ncam_lock",
+        "ncam_lock_claim_files",
+        "ncam_lock_files",
+        "ncam_move_files",
+        "ncam_read_key",
+        "ncam_rebuild",
+        "ncam_truncated",
+        "node_match_key_sources_purge",
+        "numbers",
+        "push_inbox_note_closure",
+        "withdraw_memory_item_links",
+        "workflow_runs_record_finish",
+    }
+)
 
 
 def _without_comments_and_literals(sql: str) -> str | None:
@@ -408,6 +462,9 @@ def _classify(statement: str) -> frozenset[str] | None:
     if not tokens:
         return frozenset()
     words = [token.upper() if token[0].isalpha() or token[0] == "_" else "" for token in tokens]
+    for at in range(len(tokens) - 1):
+        if tokens[at + 1] == "(" and tokens[at].strip('"').lower() in REPOSITORY_FUNCTIONS:
+            return None
     first = words[0]
     if first in _READ_FIRST:
         return frozenset() if not _WRITES.intersection(words) else None
@@ -511,7 +568,7 @@ async def read_memo_scope(request: Request) -> AsyncIterator[None]:
         yield
         return
     current = _memo.get()
-    if isinstance(current, _ReadStore) and current.open:
+    if isinstance(current, _ReadStore):
         yield
         return
     store = _ReadStore()

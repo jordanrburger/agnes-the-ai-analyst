@@ -256,3 +256,60 @@ def test_repositories_on_different_engines_never_share_a_remembered_row():
             assert calls == ["a", "b", None, None]
 
     asyncio.run(run())
+
+
+def _run_sql(statement):
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        conn.execution_options(no_parameters=True).exec_driver_sql(statement)
+        conn.commit()
+
+
+def _reactivate():
+    _run_sql("UPDATE users SET active = true WHERE id = 'analyst1'")
+
+
+def test_a_closed_read_memo_stays_in_place_for_nested_memos(counted_user_reads):
+    from app.auth import super_admin
+    from src.request_memo import ensure_request_memo, operation_memo, request_memo
+
+    async def run():
+        async with _scope():
+            _run_sql("DELETE FROM user_groups WHERE name = 'no such group for the memo probe'")
+            with ensure_request_memo(), request_memo(), operation_memo():
+                assert super_admin._user_row("analyst1")["active"] is True
+                _run_sql(_DEACTIVATE)
+                assert super_admin._user_row("analyst1")["active"] is False
+
+    try:
+        asyncio.run(run())
+    finally:
+        _reactivate()
+
+
+def test_a_select_calling_a_writing_repository_function_closes_the_memo(counted_user_reads, monkeypatch):
+    from src import request_memo
+    from src.repositories import users_repo
+
+    _run_sql(
+        "CREATE OR REPLACE FUNCTION memo_probe_deactivate() RETURNS void LANGUAGE sql AS "
+        "$$ UPDATE users SET active = false WHERE id = 'analyst1' $$"
+    )
+    monkeypatch.setattr(
+        request_memo, "REPOSITORY_FUNCTIONS", request_memo.REPOSITORY_FUNCTIONS | {"memo_probe_deactivate"}
+    )
+    request_memo._classify_cached.cache_clear()
+
+    async def run():
+        async with _scope():
+            assert users_repo().get_by_id("analyst1")["active"] is True
+            _run_sql("SELECT memo_probe_deactivate()")
+            assert users_repo().get_by_id("analyst1")["active"] is False
+
+    try:
+        asyncio.run(run())
+    finally:
+        request_memo._classify_cached.cache_clear()
+        _run_sql("DROP FUNCTION IF EXISTS memo_probe_deactivate()")
+        _reactivate()
