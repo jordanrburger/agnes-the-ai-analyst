@@ -78,7 +78,13 @@ export function DiagramTab({
   const head = saved !== null && (listed === null || saved > listed) ? saved : listed
   const active = show.active_version ?? null
   const basis = `${active}:${head}`
-  const [pick, setPick] = useState<{ version: number; basis: string } | null>(null)
+  const search = useRouterState({ select: (state) => state.location.search }) as Record<
+    string,
+    unknown
+  >
+  const [pick, setPick] = useState<{ version: number; basis: string } | null>(() =>
+    search.panel === 'settings' && head !== null ? { version: head, basis } : null,
+  )
   const narrow = useNarrow()
   const [yamlStart, setYamlStart] = useState<EditStart | null>(null)
   const [held, setHeld] = useState(false)
@@ -105,10 +111,6 @@ export function DiagramTab({
     () => (version && definition ? { version: version.version_number, definition } : null),
     [version, definition],
   )
-  const search = useRouterState({ select: (state) => state.location.search }) as Record<
-    string,
-    unknown
-  >
   const fromUrl = typeof search.run === 'string' && search.run !== ''
   const [selected, setSelected] = useState<string | null>(null)
   const [chosenRun, setChosenRun] = useState<string | null>(null)
