@@ -58,6 +58,7 @@ from app.auth.read_scope import get_read_scope, require_collection_read
 from app.cursor import MAX_OFFSET
 from app.services.journey import mark_journey
 from src.audit_helpers import log_safe
+from src.collection_kinds import FOLDER_ORIGIN
 from src.collection_sources import collection_source, collection_sources, connections_for_collection
 from src.corpus_allowlist import classify
 from src.file_storage import delete_corpus_file, store_corpus_bytes, store_corpus_file
@@ -120,6 +121,7 @@ def _clamp_file_list_offset(offset: int) -> int:
 
 
 class CreateCollectionRequest(BaseModel):
+    is_folder: bool = Field(False, description="Keep this collection as a folder regardless of its file count.")
     name: str = Field(..., min_length=1, max_length=255)
     slug: str | None = Field(None, max_length=100)
     description: str | None = Field(None, max_length=2000)
@@ -296,6 +298,7 @@ async def create_collection(
             slug=slug,
             description=payload.description,
             created_by=user["id"],
+            origin=FOLDER_ORIGIN if payload.is_folder else "uploaded",
         )
     except Exception as exc:
         # DuckDB raises ConstraintException; PG raises IntegrityError.
@@ -1917,6 +1920,7 @@ async def upload_files(
     source_doc_ids: list[str] | None = Form(None),
     source_sha256s: list[str] | None = Form(None),
     document_dates: list[str] | None = Form(None),
+    target_is_folder: bool = False,
     user=Depends(require_collection_edit("{collection_id}")),
 ):
     """Upload one or more files into a collection.
@@ -2139,6 +2143,11 @@ async def upload_files(
     from app.roles import Role, role_enabled
 
     _defer_purge_to_ordered_job = not role_enabled(Role.WORKER)
+    keep_folder_after_upload = False
+    if target_is_folder and corpus.get("origin") in (None, "uploaded"):
+        keep_folder_after_upload = not await run_in_threadpool(
+            file_corpora_repo().keep_folder_if_not_single, collection_id
+        )
 
     results = []
     any_rejected = False
@@ -2252,6 +2261,9 @@ async def upload_files(
                 collection_gone = True
                 break
             row, needs_processing, claims_purged = upserted
+            if keep_folder_after_upload:
+                await run_in_threadpool(file_corpora_repo().keep_folder_if_not_single, collection_id)
+                keep_folder_after_upload = False
             file_id = row["id"]
             results.append({**_files_out([row], upload_scope)[0], "claims_purged": claims_purged})
             if needs_processing:
@@ -2375,6 +2387,7 @@ def list_files(
 
 class MoveFileBody(BaseModel):
     target_collection_id: str = Field(min_length=1)
+    target_is_folder: bool = False
 
 
 def _undo_content_move(file_id: str, source_corpus_id: str, attempted_corpus_id: str, table_ids: list[str]) -> None:
@@ -2445,7 +2458,7 @@ def _emptied_source_may_be_retired(collection_id: str, user) -> bool:
     if isinstance(user, PRINCIPAL_TYPES):
         return False
     source = file_corpora_repo().get(collection_id)
-    if not source or corpus_files_repo().list_for_corpus(collection_id):
+    if not source or source.get("origin") == FOLDER_ORIGIN or corpus_files_repo().list_for_corpus(collection_id):
         return False
     owner_id = source.get("created_by")
     if owner_id != user["id"] and not unrestricted_admin_reaches(user, owner_id):
@@ -2505,10 +2518,10 @@ def move_file(
         raise HTTPException(status_code=404, detail="file_not_found")
     _require_sp_readable_file(file_id, user)
     with _corpus_file_write_lock:
-        return _move_file_serialized(collection_id, file_id, target_id, user)
+        return _move_file_serialized(collection_id, file_id, target_id, user, target_is_folder=payload.target_is_folder)
 
 
-def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user) -> dict:
+def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user, *, target_is_folder: bool) -> dict:
     cf_repo = corpus_files_repo()
     fc_repo = file_corpora_repo()
     row = cf_repo.get(file_id)
@@ -2542,6 +2555,12 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
         _refuse_source_managed(managing)
     if fc_repo.get(target_id) is None:
         raise HTTPException(status_code=404, detail="target_not_found")
+
+    keep_folder_after_move = (
+        target_is_folder
+        and target.get("origin") in (None, "uploaded")
+        and not fc_repo.keep_folder_if_not_single(target_id)
+    )
 
     derived_ids = [r["id"] for r in _derived_rows_for_file(collection_id, file_id)]
 
@@ -2633,6 +2652,8 @@ def _move_file_serialized(collection_id: str, file_id: str, target_id: str, user
         )
         raise _move_conflict(current["corpus_id"], user)
 
+    if keep_folder_after_move:
+        fc_repo.keep_folder_if_not_single(target_id)
     _relabel_moved_tables(moved_tables, collection_id, target_id)
 
     source_emptied = False

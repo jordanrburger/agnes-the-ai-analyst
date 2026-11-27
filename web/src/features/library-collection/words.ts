@@ -28,10 +28,11 @@ export const statusWord = (status: string): string => {
 
 export const isFileStatus = (value: string): value is FileStatus => value in STATUS_LABEL
 
-export const isSingle = (page: CollectionPage): boolean => page.files_total_all === 1
+export const isSingle = (page: CollectionPage): boolean =>
+  !page.is_folder && page.files_total_all === 1
 
-export const noun = (page: CollectionPage): 'file' | 'collection' =>
-  isSingle(page) ? 'file' : 'collection'
+export const noun = (page: CollectionPage): 'file' | 'folder' | 'collection' =>
+  page.is_folder ? 'folder' : isSingle(page) ? 'file' : 'collection'
 
 export const pageTitle = (page: CollectionPage): string =>
   page.name || page.single_file?.filename || ''

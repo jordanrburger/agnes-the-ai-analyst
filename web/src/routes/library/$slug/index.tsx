@@ -81,6 +81,10 @@ function CollectionRoute() {
   const query = useQuery({
     queryKey,
     queryFn: () => client.page(slug, search),
+    select: (page) =>
+      search.folder && page.opens_as_file
+        ? { ...page, opens_as_file: false, is_folder: true }
+        : page,
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === slug ? previous : undefined,
   })
@@ -231,7 +235,7 @@ function CollectionRoute() {
     <DetailPage<CollectionPage>
       query={shown}
       header={(p) => ({
-        eyebrow: 'Collection',
+        eyebrow: p.is_folder ? 'Folder' : 'Collection',
         title: pageTitle(p),
         subtitle: p.description ? (
           <>

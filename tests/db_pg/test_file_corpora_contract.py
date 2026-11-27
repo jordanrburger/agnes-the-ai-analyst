@@ -199,6 +199,11 @@ def test_retire_if_empty_refuses_a_collection_with_files(repo):
     empty = repo.create(name="Empty", slug="retire-empty", description=None, created_by="u")
     files.add(corpus_id=full, filename="f.txt", sha256="s", file_type="txt", size_bytes=1, storage_path=None)
 
+    assert repo.keep_folder_if_not_single(full) is False
+    assert repo.get(full)["origin"] == "uploaded"
+    folder = repo.create(name="Folder", slug="keep-folder", description=None, created_by="u")
+    assert repo.keep_folder_if_not_single(folder) is True
+    assert repo.retire_if_empty(folder) is False
     assert repo.retire_if_empty(full) is False
     assert repo.get(full) is not None
     assert repo.retire_if_empty(empty) is True
