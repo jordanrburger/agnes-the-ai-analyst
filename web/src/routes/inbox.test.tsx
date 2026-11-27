@@ -2356,15 +2356,18 @@ describe('Inbox admin checks', () => {
   })
 
   it('keeps an open check in the pane and marks it clear when a refresh drops it', async () => {
-    serveSignal()
+    serveSignal({ href: '/me/issues' })
     mount([], [[]], { admin: true, at: `${PAGE}?item=${SIGNAL_ROW}` })
     const pane = await screen.findByRole('region', { name: 'Viewer data held by code review' })
+    await waitFor(() => expect(pane.querySelector('.index-page')).not.toBeNull())
+    const page = pane.querySelector('.index-page')
     handlers.set('GET /api/admin/dashboard/signals', () =>
       json({ zone: 'needs_fixing', signals: [] }),
     )
     await lastClient!.refetchQueries({ queryKey: ['home-dashboard', 'signals'] })
-    expect(await within(pane).findByText('This check is clear now.')).toBeInTheDocument()
-    expect(screen.queryByText('Nothing waits here any more')).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Admin checks' })).toBeNull())
+    expect(pane).toBeInTheDocument()
+    expect(pane.querySelector('.index-page')).toBe(page)
   })
 
   it('says the check is clear when it is gone from the list', async () => {

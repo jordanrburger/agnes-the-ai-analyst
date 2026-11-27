@@ -561,9 +561,18 @@ export function InboxPage({
       )
     : undefined
   const [heldSignal, setHeldSignal] = useState(selectedSignal)
-  if (selectedSignal && selectedSignal.id !== heldSignal?.id) setHeldSignal(selectedSignal)
+  if (
+    selectedSignal &&
+    (selectedSignal.id !== heldSignal?.id ||
+      selectedSignal.action.href !== heldSignal.action.href ||
+      selectedSignal.signal.failed !== heldSignal.signal.failed)
+  )
+    setHeldSignal(selectedSignal)
   const shownSignal =
-    selectedSignal ?? (heldSignal && `lead:${heldSignal.id}` === openId ? heldSignal : undefined)
+    selectedSignal ??
+    (heldSignal && !needs.signalsFailed && `lead:${heldSignal.id}` === openId
+      ? heldSignal
+      : undefined)
 
   useEffect(() => {
     if (selected) markReadNow(selected)
