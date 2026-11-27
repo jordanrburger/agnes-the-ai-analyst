@@ -3620,7 +3620,8 @@ SWITCHES: tuple[Switch, ...] = (
             "MCP tools are hidden, and the Activity center leaderboard takes its teams from groups even "
             "when `instance.activity_leaderboard_teams` is `directory`; rows already imported stay "
             "stored. These routes are also available while the `people` switch is on. Postgres only. Read on every request."
-            " Config: it needs the organization's structure imported from its HR system or identity provider."
+            " Config: it holds the organization's structure from its HR system or identity provider, "
+            "which not every instance has; importing needs it or `people` on."
         ),
     ),
     Switch(
@@ -3648,7 +3649,8 @@ SWITCHES: tuple[Switch, ...] = (
             "stored stay stored. An agent proposes its own Responsibilities and Capabilities only while agent "
             "conversations and agent chat setup are on, because the owner confirms them as a setting change; "
             "without them the owner writes those lines. Postgres only. Read on every request."
-            " Config: it shows the organization's structure, so it is on once that structure is imported."
+            " Config: showing the organization's structure is the instance's choice; "
+            "importing or syncing that structure needs it on."
         ),
     ),
     Switch(
