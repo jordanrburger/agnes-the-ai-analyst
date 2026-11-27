@@ -817,10 +817,7 @@ def _search_with_meta(
     ``path_prefix`` narrows candidate selection to files under one folder —
     BOTH the body and the filename path, since a scoped search that let a
     name from outside the scope answer would not be scoped at all. See the
-    module docstring's "Scoping". ``formats`` (file extensions without the
-    dot, case-insensitive) narrows candidate selection the same way, on
-    every candidate path, so a format filter never hides matches that sit
-    below the top-k.
+    module docstring's "Scoping".
 
     Bounded (P0 OOM fix, 2026-09): candidate SELECTION happens in SQL, not
     Python. This used to call ``list_for_corpora``, which loaded EVERY chunk

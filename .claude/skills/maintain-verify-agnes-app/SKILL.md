@@ -57,8 +57,8 @@ comments in scripts, nothing that ships in the image, no CHANGELOG fragment.
 
 3. **Reconcile.** Every feature file has a returned summary. Merge the recipes
    into as few launches as practical (most features share the plain
-   `agnes-verify` launch; chat turns need `agnes-verify-chat`,
-   which starts its own stub engine; data apps need the background launch with
+   `agnes-verify` launch; chat turns need the docker provider
+   and a real key, which no launch provides; data apps need the background launch with
    `AGNES_DATA_APPS_ENABLED=true`). Spot-check cited drift; do not re-prove
    clean claims. Sweep recent churn (`git log --since=<last pass> --
    app/web web/pages app/api cli/commands app/user_docs`) for user-facing
@@ -80,9 +80,8 @@ comments in scripts, nothing that ships in the image, no CHANGELOG fragment.
    2. Evidence survives every cleanup: check it is listed by
       `scripts/cleanup.sh`, do not assume.
    3. Nothing a drive started outlives it: `preview_stop` every preview you
-      started (`agnes-verify`, `agnes-verify-chat`), `scripts/cleanup.sh`
-      (it also stops the chat stub on `9101`), then `lsof -nP -iTCP:9100
-      -iTCP:9101 -iTCP:55100 -sTCP:LISTEN` prints nothing. Never kill by
+      started (`agnes-verify`), `scripts/cleanup.sh`, then `lsof -nP -iTCP:9100
+      -iTCP:55100 -sTCP:LISTEN` prints nothing. Never kill by
       process name.
 
    A Doctor failure caused by a stale helper is drift: fix it within edit

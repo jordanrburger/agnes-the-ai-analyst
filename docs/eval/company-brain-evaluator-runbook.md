@@ -17,8 +17,7 @@ Every command runs from a checkout of this repository with its virtualenv active
   `--max-usd` refuses a run whose estimate is over it and stops a running arm on real spend, though it can pass the cap by
   what the last answers cost (see [Running a check](#running-a-check)). `wide_company answer` differs: over its estimate it
   warns and starts anyway, then stops at the cap with its answers kept. `--provider scripted` replaces the judge only:
-  the answers still come from the stack, so a run is free only on a stack whose chat engine is the model-free stub
-  (`services/kai_engine_stub`). On a stack with a real model, a `--max-usd 0`
+  the answers still come from the stack, so a run is never free on a stack with a real model: a `--max-usd 0`
   run stops once the stack reports its first spend, about 35 s after the first answer.
 
 ## The fixture
@@ -38,18 +37,12 @@ for tests and model-free runs: ten documents, fifteen facts, a split and a saved
 
 ## The stack
 
-`run_eval check` does not start the stack. There are two:
+`run_eval check` does not start the stack. The two stacks this runbook used, the paid `scripts/bench_memory/stack.sh`
+and the free `scripts/bench_memory/stub_stack.sh` with `scripts/eval/stub_engine.py`, answered through the Kai chat
+engine and were removed together with it. The corpora, builds, scoring and reports below still work; an end-to-end run
+needs an Agnes instance whose chat runs on the docker provider, passed with `--base-url` and `--instance-dir`.
 
-- **The paid stack**, `scripts/bench_memory/stack.sh up`, runs the real engine and needs an Anthropic key. It uses the
-  `agnes-bench-*` containers and default ports unless `BENCH_PREFIX` and the `BENCH_*_PORT` variables move it, and `stack.sh reset` drops a database shared across worktrees, so
-  run `docker ps --filter name=agnes-bench` first and check nothing else is using it.
-- **The free stack**, `scripts/bench_memory/stub_stack.sh up`, runs on its own ports (8775, 5445, 3015) and in its own
-  `.bench-runs/stub/` directory, with Postgres from the virtualenv and `scripts/eval/stub_engine.py` as the engine. That
-  engine calls no model. It lists the tools the session is really offered, searches the graph when it is offered, and
-  answers with the quotes it may read, so `graph_mode` and every permission check are real. Point commands at it with
-  `--base-url http://127.0.0.1:8775 --instance-dir .bench-runs/stub/instance`.
-
-Neither stack turns the graph on at start. `build-company` and `load-build` do, through `/api/admin/server-config`, so
+The stack does not turn the graph on at start. `build-company` and `load-build` do, through `/api/admin/server-config`, so
 other benches keep their graph-off stack.
 
 ## The wide company

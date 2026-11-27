@@ -581,8 +581,8 @@ to the rule that produced it rather than being a black box:
    override: Agnes's error signal is a fact, not a heuristic guess.
 4. **`run_end`** — the conversation's latest agent run ended in a way the platform recorded as a
    stop: `timed_out`, `budget_exhausted`, `max_turns`, `context_exhausted`,
-   `error`, `interrupted` or `output_truncated`. `unknown`, which many runs on
-   the kai engine report even when they finish well, is not evidence and
+   `error`, `interrupted` or `output_truncated`. `unknown`, which many runs recorded by the former Kai engine report even
+   when they finish well, is not evidence and
    leaves the verdict to the rules below. Stored rows keep their verdict until
    the conversation is extracted again.
 5. **`abrupt_termination`** — the conversation ended after a tool call with no
@@ -791,7 +791,7 @@ when requested from the conversation's latest agent run, and the conversation
 panel shows it as **How the run ended**: end reason, run status, trigger,
 compactions, the model's stop reason, cause, error code and provider status. It
 is a read-only fact behind Transcript access, needs no switch, and covers rows
-extracted long ago as long as the run row exists. The kai engine mostly records
+extracted long ago as long as the run row exists. Runs recorded by the former Kai engine mostly carry
 `unknown`, even for runs that finish well, so read `unknown` as "not recorded"
 rather than as a problem; the compaction count and stop reason say more there.
 
@@ -896,8 +896,7 @@ extracted.
 The table is `FAILURE_SIGNATURES` in `src/session_analysis/deterministic.py`;
 its order is the priority order and its second column says whether the code
 files a report. `claimed_no_tool` marks a claim made without looking: a turn
-that searched for tools (`ToolSearch`, which is also how the Copilot runtime
-records `agnes_tools_search`) or hit another code, such as an egress block,
+that searched for tools (`ToolSearch`) or hit another code, such as an egress block,
 has a reason for the claim and is not counted. The turn is the `turn_id` the
 chat export puts on each message and tool call. It is counted only: on the 35
 conversations it was calibrated on, 2 of its 3 hits claimed a tool was missing
@@ -1533,8 +1532,8 @@ attached by link.
   differently in every conversation and would split every cluster. Only tool
   names Agnes itself knows reach a report: the chat runtime's built-in tools,
   the foundation MCP tools and the tools in the tool registry, matched exactly
-  under the `agnes`, `agnes-foundation` and kai `host` MCP servers
-  (`mcp__agnes-foundation__<tool>`, `mcp__host__<tool>`,
+  under the `agnes` and `agnes-foundation` MCP servers
+  (`mcp__agnes-foundation__<tool>`,
   `mcp__agnes__<exposed_name>`, `mcp__agnes__<source>.<exposed_name>` or
   `mcp__agnes__<source>_<exposed_name>`). Any other name, such as one an
   uploaded analyst session recorded, a malformed one included, is replaced by
@@ -1608,8 +1607,11 @@ attached by link.
   classified on its title, body and context, so a responder group gets the
   codes it takes and the support tracker the rest; with triage off, the
   support mirror sends it and its comments wherever `support:` sends a
-  person's report. While super admin mode is on it still never reaches the
-  tracker. Each filing and each comment is audited as
+  person's report. Whether it may reach the tracker at all is
+  `support.session_analysis_reports`, set from whether the support team can
+  read this instance's conversations: `auto` (the default) withholds it while
+  super admin mode is on, `send` always lets it go, `withhold` never does
+  ([issue reporting](issue-reporting.md)). Each filing and each comment is audited as
   `session_analysis.failure_issue.filed` /
   `session_analysis.failure_issue.evidence_appended` with
   `client_kind = system`.

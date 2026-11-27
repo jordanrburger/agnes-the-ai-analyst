@@ -13,7 +13,6 @@ from app.services.passthrough_call import (
     FORBIDDEN,
     NEEDS_CONNECTION,
     OK,
-    THROTTLED,
     UPSTREAM_ERROR,
     PassthroughOutcome,
 )
@@ -37,7 +36,7 @@ from tests.artifacts.test_certified_entries import (  # noqa: F401
     svc,
     sync_states,
 )
-from tests.artifacts.test_fetch_live import BUNDLE, OTHER, cache, registry, upstream  # noqa: F401
+from tests.artifacts.test_fetch_live import BUNDLE, OTHER, _throttled_once, cache, registry, upstream  # noqa: F401
 from tests.artifacts.test_verified_numbers import _metric_governance_on  # noqa: F401
 
 SQL = "SELECT s.amount, i.id FROM subs s JOIN issues i ON i.id > $n"
@@ -295,10 +294,17 @@ def test_a_failed_input_drops_the_earlier_rows(live, pub, upstream, cache):
     assert live.snapshot(pub, "big", viewer=VIEWER)["rows"] == []
 
 
-def test_a_refresh_does_not_wait_for_a_throttled_input(live, pub, upstream):
-    upstream.answer = PassthroughOutcome(
-        THROTTLED, "upstream_rate_limited", "slow down", retry_after=1.0, source_id="src-gh"
-    )
+def test_a_refresh_repeats_a_throttled_input_after_a_wait_that_ends_before_the_deadline(
+    live, pub, upstream, monkeypatch
+):
+    _throttled_once(upstream, monkeypatch, 0.01)
+    assert _refresh(live, pub)["rows"] == [[1]]
+    assert len(upstream.calls) == 2
+
+
+@pytest.mark.parametrize("retry_after", [None, 3600.0])
+def test_a_throttled_input_fails_the_refresh_at_once_when_no_wait_fits(live, pub, upstream, monkeypatch, retry_after):
+    _throttled_once(upstream, monkeypatch, retry_after)
     assert _refresh(live, pub)["error"]
     assert len(upstream.calls) == 1
 

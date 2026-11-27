@@ -779,7 +779,6 @@ POSTURE: dict[str, str] = {
     # (`agent.git.fetch` for upload-pack, `agent.git.push` for receive-pack,
     # incl. refusals); the middleware never can — a ticket is no user auth.
     "POST /api/broker/git/{host}/{owner}/{repo}/{path:path}": "agent.git.push",
-    "POST /api/broker/otlp/v1/{signal}": "broker_ticket_scope_mismatch",
     # -- app.api.cache_warmup --------------------------------------------------
     "POST /api/admin/cache-warmup/run": "cache_warmup.run",
     # -- app.api.catalog -------------------------------------------------------
@@ -981,10 +980,6 @@ POSTURE: dict[str, str] = {
     "POST /webhooks/jira": "webhook.jira_received",
     # -- app.api.jobs ----------------------------------------------------------
     "POST /api/jobs": "job.enqueue",
-    # -- app.api.kai -----------------------------------------------------------
-    "POST /api/kai/mcp": "broker_ticket_scope_mismatch",
-    "POST /api/kai/sessions": "kai.session_create",
-    "POST /api/kai/tickets": "kai.tickets_issue",
     # -- app.api.keboola_login_projects ----------------------------------------
     "POST /api/auth/keboola/projects": "keboola.projects_import",
     "POST /api/knowledge/reports": "knowledge_report.sent",
@@ -1528,6 +1523,9 @@ POSTURE: dict[str, str] = {
     "POST /api/workflows/{artifact_id}/test-runs": "workflow.run.test",
     "POST /api/workflows/{artifact_id}/form-runs": "workflow.run.form",
     "POST /api/workflow-runs/{run_id}/cancel": "workflow.run.cancel",
+    "POST /api/workflow-steps/data/query": "workflow.step_data.query",
+    "POST /api/workflow-steps/data/search": "workflow.step_data.search",
+    "POST /api/workflow-steps/data/read": "workflow.step_data.read",
     "POST /api/workflow-runs/{run_id}/rerun": "workflow.run.rerun",
     "POST /api/workflow-runs/{run_id}/invocations/{invocation_id}/reconcile": "workflow.invocation.reconcile",
     "POST /api/workflows/validate": "exempt:ui_support",
@@ -1671,9 +1669,6 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/observability/otlp-headers": "observability.otlp_headers.set",
     "DELETE /api/admin/observability/otlp-headers": "observability.otlp_headers.clear",
     "POST /api/admin/observability/otlp-test": "observability.otlp_test",
-    "PUT /api/admin/kai/e2b-key": "kai.e2b_key.set",
-    "DELETE /api/admin/kai/e2b-key": "kai.e2b_key.clear",
-    "PUT /api/admin/kai/e2b-domain": "instance_config.update",
     "POST /api/v1/help-records": "help_record.record",
     "POST /api/v1/help-records/{record_id}/decide": "help_record.decide",
     "POST /api/directory/me/capabilities": "capability.declare",
@@ -2526,8 +2521,6 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.jobs --
     "GET /api/jobs": "exempt:noise",
     "GET /api/jobs/{job_id}": "exempt:noise",
-    # -- app.api.kai --
-    "GET /api/kai/workspace": "exempt:self",
     # -- app.api.keboola_login_projects --
     "GET /api/auth/keboola/projects": "exempt:self",
     # -- app.api.keboola_semantic_layer_refresh --
@@ -2967,6 +2960,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/workflows/{artifact_id}/run-card": "workflow.run_card.view",
     "GET /api/workflow-runs/{run_id}": "workflow.run.read",
     "GET /api/workflows/dsl": "exempt:static",
+    "GET /api/workflows/connection-tools": "exempt:ui_support",
     "GET /api/workflows/templates": "exempt:static",
     "GET /api/workflows/templates/{template_id}": "exempt:static",
     "GET /api/workflow-approvals": "exempt:self",
@@ -3197,7 +3191,6 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_otlp_headers --
     "GET /api/admin/observability/otlp-headers": "observability.otlp_headers.read",
     "GET /api/admin/observability/otlp-status": "observability.otlp_status.read",
-    "GET /api/admin/kai/e2b-key": "kai.e2b_key.read",
     "GET /api/admin/telemetry/ingest": "telemetry.ingest_status.read",
     "GET /api/admin/telemetry/identities": "telemetry.identities.read",
     "GET /api/admin/telemetry/identities/{identity_id}/claims": "telemetry.identity.claims_read",
@@ -3266,7 +3259,6 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/adoption/users/{user_id}/kpis",
         "GET /api/me/home/usage/{key}",
         "GET /api/me/home/metrics/{metric_id:path}",
-        "GET /api/admin/kai/e2b-key",
         "GET /api/admin/reports/marketplace-digest",
         "GET /api/admin/sessions/{username}/{session_file}/download",
         "GET /api/admin/sessions/{username}/{session_file}/transcript",
@@ -3503,7 +3495,6 @@ JOB_POSTURE: dict[str, str] = {
     # already writes is the only one, so there is nothing more specific to
     # name (see "Supplements" above).
     "session-facets": "job.run",
-    "chat-upload-pdf-convert": "chat_upload.pdf_conversion",
     "client-session-projection": "job.run",
     "client-session-reprojection": "job.run",
     "private-session-batch-purge": "job.run",
@@ -3550,6 +3541,7 @@ JOB_POSTURE: dict[str, str] = {
     "support-pull": "job.run",
     "sharepoint-subtree-sweep": "job.run",
     "artifact-read-aloud-render": "job.run",
+    "chat-upload-pdf-convert": "job.run",
     "sharepoint-folder-reindex": "job.run",
     "sharepoint-facts-extraction": "job.run",
     # Conditionally registered (only on a process hosting a live ChatManager

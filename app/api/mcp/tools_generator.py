@@ -411,7 +411,7 @@ def passthrough_annotations(mutating: Any) -> ToolAnnotations:
     """Behaviour hints for one passthrough tool, derived from ``tool_registry.mutating``.
 
     An MCP client that auto-approves read-only calls keys on
-    ``annotations.readOnlyHint`` — the kai-agent engine's sandbox does exactly
+    ``annotations.readOnlyHint`` — a sandbox gate does exactly
     that, and raises a ``tool-approval-request`` for every tool without it
     (issue #2161: every passthrough search tool asked for approval on every
     call, because the passthrough registration carried no annotations at all

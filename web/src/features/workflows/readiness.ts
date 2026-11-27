@@ -1,5 +1,6 @@
 import type { WorkflowCheck, WorkflowReadiness } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { workflowPage } from './paths'
 
 export function safeFixPath(link: string | null | undefined): string | null {
   if (typeof link !== 'string' || link === '') return null
@@ -9,6 +10,31 @@ export function safeFixPath(link: string | null | undefined): string | null {
     if (code <= 0x20 || code === 0x7f || char === '\\' || /\s/.test(char)) return null
   }
   return link
+}
+
+const OWN_PAGE = /^\/(?:workflows|admin\/service-workflows)\/([^/]+)\/?$/
+
+function pageId(pathname: string): string | null {
+  const id = OWN_PAGE.exec(pathname)?.[1]
+  if (!id) return null
+  try {
+    return decodeURIComponent(id)
+  } catch {
+    return id
+  }
+}
+
+export function fixHref(link: string | null | undefined, here: string): string | null {
+  const href = safeFixPath(link)
+  if (!href) return null
+  const current = pageId(here)
+  if (current === null) return href
+  const target = new URL(href, 'https://agnes.invalid')
+  if (pageId(target.pathname) !== current) return href
+  target.searchParams.delete('designer')
+  const rest = target.searchParams.toString()
+  if (!rest && !target.hash) return null
+  return `${here}${rest ? `?${rest}` : ''}${target.hash}`
 }
 
 export function isDisclosureRow(check: WorkflowCheck): boolean {
@@ -35,44 +61,44 @@ export function checksNeedAttention(count: number): string {
 }
 
 export interface ReadinessBanner {
-  tone: 'neutral' | 'danger'
-  heading: string
+  tone: 'quiet' | 'warn' | 'danger'
   body: string
 }
 
-function probeScopeNote(scope: WorkflowReadiness['probe_scope']): string {
-  if (scope === 'live') return 'connections were checked live'
-  if (scope === 'recent') return 'connections were judged from recent answers'
-  return 'connections were not checked live'
+function probeScopeNote(scope: WorkflowReadiness['probe_scope'], canAsk: boolean): string {
+  if (scope === 'live') return 'Connections were asked.'
+  if (scope === 'recent') return 'Connections were judged from recent answers.'
+  return canAsk
+    ? 'Connections were not asked; Check connections asks them.'
+    : 'Connections were not asked.'
 }
 
-export function readinessBanner(report: WorkflowReadiness): ReadinessBanner {
+export function readinessBanner(
+  report: WorkflowReadiness,
+  checks: readonly WorkflowCheck[],
+  canAsk = true,
+): ReadinessBanner {
   const version = report.version_number ?? 'the latest'
-  if (report.blocking_count > 0 || report.readiness_state === 'needs_attention')
+  const hasRed = checks.some((check) => check.status === 'red')
+  if (report.blocking_count > 0)
+    return {
+      tone: hasRed ? 'danger' : 'warn',
+      body: `${checksNeedAttention(report.blocking_count)} for version ${version}. Activating waits for them.`,
+    }
+  if (report.readiness_state === 'needs_attention')
     return {
       tone: 'danger',
-      heading: 'Not ready yet',
-      body:
-        report.blocking_count > 0
-          ? `${checksNeedAttention(report.blocking_count)} for version ${version}. Activating is blocked until they are fixed.`
-          : `Version ${version} cannot be activated until the check passes.`,
+      body: `Version ${version} cannot be activated until the check passes.`,
     }
-  if (report.to_confirm_count > 0)
-    return {
-      tone: 'neutral',
-      heading: 'Ready to activate',
-      body: `All checks passed. Confirm ${pluralize(report.to_confirm_count, 'disclosure')} when activating.`,
-    }
-  if (report.readiness_state === 'active_ok')
-    return {
-      tone: 'neutral',
-      heading: 'Active',
-      body: `Active: all performed readiness checks pass for version ${version}; ${probeScopeNote(report.probe_scope)}.`,
-    }
+  const passing = pluralize(checks.filter((check) => check.status === 'ok').length, 'check')
+  const lead = report.readiness_state === 'active_ok' ? 'Ready' : 'Ready to activate'
+  const confirm =
+    report.to_confirm_count > 0
+      ? ` Confirm ${pluralize(report.to_confirm_count, 'disclosure')} when activating.`
+      : ''
   return {
-    tone: 'neutral',
-    heading: 'Ready to activate',
-    body: `Every check passed for version ${version}. Nothing here called a model.`,
+    tone: 'quiet',
+    body: `${lead}: ${passing} pass for version ${version}.${confirm} ${probeScopeNote(report.probe_scope, canAsk)}`,
   }
 }
 
@@ -81,7 +107,11 @@ export function positiveInteger(raw: string | null | undefined): number | null {
   return Number(raw)
 }
 
-export function readinessHref(id: string, version: number | null): string {
-  const base = `/workflows/${encodeURIComponent(id)}?tab=readiness`
+export function readinessHref(
+  id: string,
+  version: number | null,
+  instance?: boolean | null,
+): string {
+  const base = `${workflowPage(id, instance)}?tab=readiness`
   return version === null ? base : `${base}&version=${version}`
 }

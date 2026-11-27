@@ -62,7 +62,7 @@ def upload_entity(
         body = api_post_multipart("/api/store/entities", files=files, data=data)
     except V2ClientError as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     typer.echo(
         f"Uploaded: id={body['id']} name={body['name']} invocation={body['invocation_name']} version={body['version']}"
     )
@@ -110,7 +110,7 @@ def publish_markdown(
         body = api_post_json("/api/store/entities/from-markdown", payload)
     except V2ClientError as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     typer.echo(f"Published: id={body['id']} name={body['name']} version={body['version']}")
     if body.get("visibility_status") == "pending":
         typer.echo(f"Held for automated review — check progress with: agnes store status {body['id']} --wait")
@@ -130,7 +130,7 @@ def show_markdown(
         body = api_get_json(f"/api/store/entities/{entity_id}/markdown")
     except V2ClientError as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     text = body.get("skill_md") or ""
     if out:
         out.write_text(text, encoding="utf-8")
@@ -172,7 +172,7 @@ def edit_markdown(
         current = api_get_json(f"/api/store/entities/{entity_id}/markdown")
     except V2ClientError as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     payload: dict = {
         "name": name or current.get("name") or "",
         "skill_md": read_user_text(skill_md),
@@ -189,7 +189,7 @@ def edit_markdown(
         body = api_put_json(f"/api/store/entities/{entity_id}/from-markdown", payload)
     except V2ClientError as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     typer.echo(f"Updated: id={body['id']} name={body['name']} version={body['version']}")
     if body.get("visibility_status") == "pending" or _review_in_flight(body["id"]):
         typer.echo(f"Held for automated review — check progress with: agnes store status {body['id']} --wait")
@@ -230,7 +230,7 @@ def compose_plugin(
         body = api_post_json("/api/store/entities/from-components", payload)
     except V2ClientError as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     typer.echo(f"Composed: id={body['id']} name={body['name']} version={body['version']}")
     if body.get("visibility_status") == "pending":
         typer.echo(f"Held for automated review — check progress with: agnes store status {body['id']} --wait")
@@ -251,7 +251,7 @@ def delete_entity(
         # only that case and say what to do instead.
         try:
             confirm = typer.confirm(f"Delete entity {entity_id}?")
-        except typer.Abort:
+        except typer.Abort as exc:
             # `click.confirm` raises `Abort` for BOTH EOFError and
             # KeyboardInterrupt, so the exception alone cannot tell "nothing
             # was ever going to answer" from "a person pressed Ctrl-C". On a
@@ -265,14 +265,14 @@ def delete_entity(
                 f"Refusing to delete {entity_id} without confirmation: no interactive terminal. Re-run with --yes.",
                 err=True,
             )
-            raise typer.Exit(1)
+            raise typer.Exit(1) from exc
         if not confirm:
             raise typer.Abort()
     try:
         api_delete(f"/api/store/entities/{entity_id}")
     except V2ClientError as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     typer.echo(f"Deleted: {entity_id}")
 
 
@@ -361,7 +361,7 @@ def update_entity(
         )
     except V2ClientError as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     typer.echo(f"Updated: id={body['id']} version={body['version']}")
 
 
@@ -443,7 +443,7 @@ def entity_status(
             body = api_get_json(f"/api/store/entities/{entity_id}/status")
         except V2ClientError as e:
             typer.echo(str(e), err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from e
         if as_json:
             # Per-poll output is suppressed in JSON mode; the single final
             # document is emitted below once the loop terminates.
@@ -512,7 +512,7 @@ def pull_my_entities(
                 api_get_stream("/api/store/bundle.zip", str(zip_path), owner="me")
             except V2ClientError as e:
                 typer.echo(str(e), err=True)
-                raise typer.Exit(1)
+                raise typer.Exit(1) from e
             if unpack.exists():
                 _shutil.rmtree(unpack)
             unpack.mkdir(parents=True, exist_ok=True)
@@ -531,7 +531,7 @@ def pull_my_entities(
         size = api_get_stream("/api/store/bundle.zip", str(out), owner="me")
     except V2ClientError as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     if as_json:
         typer.echo(json.dumps({"bytes": size, "path": str(out)}))
     else:
@@ -563,5 +563,5 @@ def rate_entity(
         body = api_post_json(f"/api/store/entities/{entity_id}/rate", {"vote": vote})
     except V2ClientError as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     typer.echo(f"up={body['up']} down={body['down']} my_vote={body['my_vote']}")

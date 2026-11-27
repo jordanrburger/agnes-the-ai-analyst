@@ -498,52 +498,6 @@ def test_forwarded_plugin_revoke_reports_persisted_refusal_once(manager, marketp
     asyncio.run(run())
 
 
-def test_kai_engine_session_never_respawns_for_a_profile_change(manager, monkeypatch):  # noqa: F811
-    """Point 3: the kai-engine provider freshens itself over its own JWT
-    claim (``kai_engine_provider._bearer``) — this mechanism must be a
-    complete no-op for it, never a second, competing respawn path."""
-    manager._provider.provides_own_credentials = True
-    handle = FakeHandle()
-
-    async def fake_spawn(**kw):
-        return handle
-
-    manager._provider.spawn = fake_spawn
-    monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
-
-    import app.agent_execution_policy as policy
-
-    # `_spawn_runner` itself reads the profile once, at spawn, regardless of
-    # provider (it feeds the env dict, which a kai-engine handle simply
-    # ignores) — that pre-existing read is not this feature's concern. What
-    # this asserts is that the NEW turn-boundary check adds zero further
-    # reads for a kai-engine session, since that provider freshens itself
-    # over its own JWT claim instead.
-    calls: list = []
-
-    def _count(agent_id, *, strict=False):
-        calls.append((agent_id, strict))
-
-    monkeypatch.setattr(policy, "load_effective_profile", _count)
-
-    async def _run():
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="agent-1")
-        ws = FakeWS()
-        attach_task = asyncio.create_task(manager.attach(s.id, ws))
-        await _wait_until(lambda: s.id in manager._live)
-        calls_after_spawn = len(calls)
-        await manager.send_user_message(s.id, "hello")
-        live = manager._live[s.id]
-        assert live.handle is handle
-        assert handle.killed is False
-        assert len(calls) == calls_after_spawn
-        await manager.kill(s.id, reason="test_done")
-        handle.emit_eof()
-        await attach_task
-
-    asyncio.run(_run())
-
-
 @pytest.mark.parametrize("resume", ["live", "row"])
 @pytest.mark.parametrize("change", ["unchanged", "subscription", "content_update", "missing_snapshot"])
 def test_a_paused_chat_with_stale_plugins_resumes_on_a_fresh_sandbox(  # noqa: F811

@@ -47,8 +47,7 @@ foreground as uvicorn).
 Run dir: `$TMPDIR/agnes-verify-<port>/` — `state/` (Postgres, `DATA_DIR`,
 config, artifact blobs, CLI home and token) is disposable, `evidence/` is
 kept. A second, parallel instance: `AGNES_VERIFY_PORT=9102` (Postgres moves to
-`55102`, run dir to `agnes-verify-9102`; not `9101`, which a chat launch on
-`9100` takes for its stub) on every helper call; the Browser pane
+`55102`, run dir to `agnes-verify-9102`) on every helper call; the Browser pane
 entry is fixed to `9100`. One launch per port at a time: two launches racing on
 the same port share one run dir. `AGNES_VERIFY_PORT=auto` derives the port
 from the checkout path (`9110`-`9900`, step 10, printed by `scripts/port.sh`),
@@ -56,12 +55,8 @@ so parallel worktrees outside the Browser pane need no bookkeeping; set it the
 same way on every helper call, and if the launcher refuses the port as taken,
 pick one by hand.
 
-Two more switches on `launch.sh`, both stopped by Cleanup:
+One more switch on `launch.sh`, stopped by Cleanup:
 
-- `AGNES_VERIFY_CHAT=stub` starts the scripted chat engine
-  (`services.kai_engine_stub`, no model, no key) on the app port + 1, logs to
-  `<run dir>/stub.log`, and points chat at it. The Browser pane entry
-  `agnes-verify-chat` sets it.
 - `AGNES_VERIFY_WEB_WATCH=1` keeps `vite build --watch` running after the
   first build (`<run dir>/web-watch.log`), so edits under `web/` reach the app
   on reload. The launcher always sets
@@ -191,7 +186,7 @@ touches it. For each verified behavior keep:
 Rules: drive the real user path, not internal setters, test-only endpoints or
 direct database writes; a success message alone is not proof — reopen or
 re-list; the only acceptable stand-ins are the ones a production boundary
-already isolates (no LLM key, so chat runs against the kai-agent stub engine).
+already isolates (no LLM key, so a chat turn cannot be answered).
 When a journey cannot be completed, report it as failed with the reason, and
 record the reason in that feature's `Gotchas`. Never weaken the journey to
 make it pass, and never report a path you skipped as verified through another.

@@ -13,13 +13,11 @@ const TINT = {
   mine: {
     label: 'Only in your copy',
     background: 'var(--ds-accent-danger-bg)',
-    line: 'var(--ds-accent-danger-line)',
     ink: 'var(--ds-accent-danger-ink)',
   },
   theirs: {
     label: 'Only in the newest version',
     background: 'var(--ds-accent-success-bg)',
-    line: 'var(--ds-accent-success-line)',
     ink: 'var(--ds-accent-success-ink)',
   },
 } as const
@@ -49,7 +47,6 @@ function Tinted({ side, blocks }: { side: 'mine' | 'theirs'; blocks: string[] })
       style={{
         margin: '0 0 12px',
         padding: '8px 12px',
-        borderLeft: `4px solid ${tint.line}`,
         borderRadius: 'var(--ds-radius-sm)',
         background: tint.background,
       }}
@@ -253,7 +250,6 @@ function PartsSide({
     <div
       style={{
         padding: '8px 12px',
-        borderLeft: `4px solid ${chosen ? tint.line : 'var(--ds-border)'}`,
         borderRadius: 'var(--ds-radius-sm)',
         background: chosen ? tint.background : 'transparent',
         opacity: chosen ? 1 : 0.65,

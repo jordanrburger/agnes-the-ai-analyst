@@ -1853,7 +1853,7 @@ def _repair_empty_instance_id(path, tmp, value: str) -> str:
     token = _lock_owner_token()
     try:
         lock_fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-    except FileExistsError:
+    except FileExistsError as exc:
         # Another process is repairing right now — its value is the
         # instance's id.
         waited = _await_instance_id(path, time.monotonic() + _REPAIR_WAIT_SECONDS)
@@ -1866,7 +1866,7 @@ def _repair_empty_instance_id(path, tmp, value: str) -> str:
             if waited:
                 return waited
             if not _lock_is_abandoned(lock):
-                raise RuntimeError(f"instance id repair lock {lock} held by a live process for too long")
+                raise RuntimeError(f"instance id repair lock {lock} held by a live process for too long") from exc
         try:
             os.unlink(str(lock))
         except OSError:

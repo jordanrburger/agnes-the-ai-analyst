@@ -1,4 +1,4 @@
-import { useLocation, useRouteContext } from '@tanstack/react-router'
+import { useLocation, useRouteContext, useRouterState } from '@tanstack/react-router'
 import {
   useCallback,
   useEffect,
@@ -216,13 +216,23 @@ export function AppRail({ nav }: { nav: Nav }) {
 
   useEffect(() => {
     setNavOpen(false)
-    if (adminPage) return
+  }, [pathname, searchStr])
+
+  const shown = useRouterState({ select: (state) => state.resolvedLocation })
+  const leaving = useRouteContext({
+    from: '__root__',
+    select: (context) => context.gate?.state === 'leave',
+  })
+  const shownUrl = shown ? shown.pathname + shown.searchStr : null
+  const shownAdmin = shown ? isAdminPage(nav, railPlace(shown.pathname, shown.searchStr)) : true
+  useEffect(() => {
+    if (!shownUrl || leaving || shownAdmin) return
     try {
-      sessionStorage.setItem(LAST_APP_URL_KEY, pathname + searchStr)
+      sessionStorage.setItem(LAST_APP_URL_KEY, shownUrl)
     } catch {
       return
     }
-  }, [pathname, searchStr, adminPage])
+  }, [shownUrl, leaving, shownAdmin])
 
   useEffect(() => {
     const narrow = window.matchMedia('(max-width: 1024px)')

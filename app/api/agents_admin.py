@@ -92,6 +92,7 @@ from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_cal
 from src.audit_helpers import log_safe
 from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
 from src.corporate_memory.notebook import notebook_reader, notebook_scope
+from src.llm_pricing import answer_model, largest_answer_usd, model_label
 from src.corporate_memory.scope import MemoryReader
 from src.corporate_memory.scope_moves import ScopeMoveRefused, move
 from src.corporate_memory.scope_moves import promote as scope_promote
@@ -1561,6 +1562,8 @@ def _agent_picker_rows(user: dict) -> list[dict[str, Any]]:
                 "mine": mine,
                 "initials": agent_initials(r.get("name") or ""),
                 "model": r.get("model") or None,
+                "answer_max_usd": largest_answer_usd(answer_model(r.get("model"))),
+                "answer_model": model_label(answer_model(r.get("model"))),
                 "voice_enabled": str(r["id"]) in voice_enabled_ids,
             }
             if not mine:

@@ -754,6 +754,10 @@ def test_a_deputy_sees_runs_but_cannot_cancel_them_and_a_deputy_pause_names_the_
     listed = c.get(f"{path}/runs", headers=deputy)
     assert listed.status_code == 200 and [r["id"] for r in listed.json()["data"]] == [run_id]
     assert c.get(f"{path}/runs/summary", headers=deputy).status_code == 200
+    deputy_row = next(r for r in c.get("/api/workflows", headers=deputy).json()["data"] if r["artifact_id"] == aid)
+    assert (deputy_row["preview"], deputy_row["steps"], deputy_row["step_count"]) == (None, [], 0)
+    owner_row = next(r for r in c.get("/api/workflows", headers=owner).json()["data"] if r["artifact_id"] == aid)
+    assert owner_row["preview"]["do"] and owner_row["steps"]
     detail = c.get(f"/api/workflow-runs/{run_id}", headers=deputy)
     assert detail.status_code == 200 and detail.json()["console"]["definition"] is None
     assert c.get(f"/api/workflow-runs/{run_id}", headers=owner).json()["console"]["definition"]
@@ -1556,7 +1560,11 @@ def test_a_deputy_who_cannot_open_the_workflow_sees_only_the_verdict(api, switch
     seen = c.get(f"/api/workflows/{aid}/readiness", headers=deputy)
     assert seen.status_code == 200
     body = seen.json()
-    assert body["digest"] is None and body["disclosure"] == {"acknowledgements_required": [], "blocked": []}
+    assert body["digest"] is None and body["disclosure"] == {
+        "acknowledgements_required": [],
+        "blocked": [],
+        "acknowledgements": [],
+    }
     assert all(check["message"] == "" and check["path"] == "" for check in body["checks"])
     assert all(
         check["fix_text"] is None and check["fix_link"] is None and check["fix_actor"] is None and check["steps"] == []

@@ -188,14 +188,14 @@ def _explore_local(table: str, as_json: bool):
         _run_explore_local(table, as_json)
     except WorkspaceProfileMismatch as exc:
         refuse_profile_mismatch(exc, f"explore --remote {table}")
-    except _LocalDbMissing:
+    except _LocalDbMissing as err:
         typer.echo("Local DuckDB not found. Run: agnes pull", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from err
     except _LocalTableMiss as miss:
         typer.echo(f"Table '{terminal_plain(miss.table)}' not found. Available:", err=True)
         for name in miss.available:
             typer.echo(f"  {terminal_plain(name)}")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from miss
 
 
 def _explore_auto(table: str, as_json: bool):

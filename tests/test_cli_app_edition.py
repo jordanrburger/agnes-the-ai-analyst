@@ -55,7 +55,7 @@ def test_help_for_the_whole_command_tree_needs_none_of_the_packages_the_app_edit
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_NO_UPDATE_CHECK", "1")
 
-    with app_edition_exclusions_blocked(fresh_modules=True) as attempts:
+    with app_edition_exclusions_blocked(fresh_modules=True, only_current_thread=True) as attempts:
         import cli.main as fresh_main
 
         root = get_command(fresh_main.app)

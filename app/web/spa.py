@@ -425,7 +425,6 @@ REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "knowledge_repository": _knowledge_repository_available,
     "personal_artifact_agent": _personal_agent_available,
     "agent_workflows": lambda _request, user: workflows_available(user),
-    "workflows_page": lambda _request, user: workflows_available(user) or is_admin_session(user),
     "agent_workflows_instance_authoring": lambda _request, user: instance_workflow_authoring_available(user),
 }
 NOT_FOUND_GUARDS: Final = frozenset(
@@ -441,7 +440,6 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "email_login",
         "data_apps",
         "agent_workflows",
-        "workflows_page",
         "agent_workflows_authoring",
         "telemetry_health",
         "open_counts",
@@ -782,13 +780,10 @@ def _apps_into_artifacts_redirect(request: Request, _user: dict[str, Any] | None
     }.get(view or params.get("kind") or ("linked" if states == ["linked"] else ""))
     status = [_APP_STATE_STATUS[s] for s in states if s in _APP_STATE_STATUS]
     sort = _APP_SORT.get(params.get("sort") or "")
-    types = [t.strip() for t in (params.get("type") or "").split(",") if t.strip()]
-    app_type = "Service app" if view == "service" else ",".join(types)
     query = {
         "kind": "App",
         **({"view": view} if view in ("mine", "shared", "instance") else {}),
         **({"hosting": hosting} if hosting else {}),
-        **({"type": app_type} if app_type else {}),
         **({"state": ",".join(dict.fromkeys(status))} if status else {}),
         **({"q": params["q"]} if params.get("q") else {}),
         **({"sort": sort} if sort else {}),
@@ -798,6 +793,52 @@ def _apps_into_artifacts_redirect(request: Request, _user: dict[str, Any] | None
     if sel:
         return f"/apps/detail/{quote(sel, safe='')}?" + urlencode({"return": target})
     return target
+
+
+def _service_workflows_admin_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
+    if request.query_params.get("view") != "service" or not user or not is_admin_session(user):
+        return None
+    return "/admin/service-workflows"
+
+
+def _is_service_workflow(artifact_id: str) -> bool | None:
+    from src.repositories import RequiresPostgresBackend, workflows_repo
+    from src.workflows.exposure import is_instance_workflow
+
+    try:
+        workflow = workflows_repo().get(artifact_id)
+    except RequiresPostgresBackend:
+        return None
+    return None if workflow is None else is_instance_workflow(workflow)
+
+
+def _workflow_page_redirect(under_admin: bool) -> Callable[[Request, dict[str, Any] | None], str | None]:
+    def redirect(request: Request, user: dict[str, Any] | None) -> str | None:
+        artifact_id = request.path_params.get("artifact_id", "")
+        if not artifact_id or not user or (not under_admin and not is_admin_session(user)):
+            return None
+        service = _is_service_workflow(artifact_id)
+        if service is None or service == under_admin:
+            return None
+        home = "/admin/service-workflows" if service else "/workflows"
+        query = request.url.query
+        return f"{home}/{quote(artifact_id, safe='')}" + (f"?{query}" if query else "")
+
+    return redirect
+
+
+def _service_app_admin_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
+    from app.api.data_apps import opens_in_admin
+    from src.repositories import data_apps_repo
+
+    slug = request.path_params.get("slug", "")
+    if not slug or not user:
+        return None
+    row = data_apps_repo().get_by_slug(slug)
+    if row is None or not opens_in_admin(user, row):
+        return None
+    query = request.url.query
+    return f"/admin/apps/{quote(slug, safe='')}" + (f"?{query}" if query else "")
 
 
 def _artifact_ask_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
@@ -850,6 +891,10 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "home_dashboard": _home_dashboard_redirect,
     "data_packages_named": _named_destination_redirect("/library?section=data_package"),
     "artifact_ask": _artifact_ask_redirect,
+    "service_workflows_admin": _service_workflows_admin_redirect,
+    "service_workflow_page": _workflow_page_redirect(under_admin=False),
+    "people_workflow_page": _workflow_page_redirect(under_admin=True),
+    "service_app_admin_page": _service_app_admin_redirect,
 }
 PERMANENT_REDIRECTS: Final = frozenset({"access_view"})
 _DOCUMENT_TEMPLATES: Final = {

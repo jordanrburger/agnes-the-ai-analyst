@@ -47,7 +47,9 @@ def agent_owned_on(conn: Any, agent_id: str, owner_user_id: str) -> bool:
     return row is not None and row["deleted_at"] is None and str(row["owner_user_id"]) == str(owner_user_id)
 
 
-def agent_block_reason_on(conn: Any, agent_id: str, owner_user_id: str, action: str = "create") -> str | None:
+def agent_block_reason_on(
+    conn: Any, agent_id: str, owner_user_id: str, action: str = "create", default_allowed: bool = False
+) -> str | None:
     row = (
         conn.execute(
             sa.text("SELECT owner_user_id, status, is_default, deleted_at FROM agents WHERE id = :a"),
@@ -60,7 +62,7 @@ def agent_block_reason_on(conn: Any, agent_id: str, owner_user_id: str, action: 
         return "agent_not_found"
     if action in LENIENT_ACTIONS:
         return None
-    if row["is_default"]:
+    if row["is_default"] and not default_allowed:
         return "default_agent"
     if (row["status"] or "") == "draft":
         return "agent_is_draft"
@@ -73,9 +75,11 @@ class AgentScheduleProposalsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
-    def agent_block_reason(self, agent_id: str, owner_user_id: str, action: str = "create") -> str | None:
+    def agent_block_reason(
+        self, agent_id: str, owner_user_id: str, action: str = "create", default_allowed: bool = False
+    ) -> str | None:
         with self._engine.connect() as conn:
-            return agent_block_reason_on(conn, agent_id, owner_user_id, action)
+            return agent_block_reason_on(conn, agent_id, owner_user_id, action, default_allowed)
 
     def create(
         self,
@@ -296,7 +300,9 @@ class AgentScheduleProposalsPgRepository:
                 raise ProposalRefusal("proposal_expired")
             return self._stamp(conn, id, "declined", now)
 
-    def confirm(self, id: str, owner_user_id: str, cap: int, schedule_id: str) -> tuple[dict[str, Any], bool]:
+    def confirm(
+        self, id: str, owner_user_id: str, cap: int, schedule_id: str, default_allowed: bool = False
+    ) -> tuple[dict[str, Any], bool]:
         now = datetime.now(UTC)
         with self._engine.begin() as conn:
             proposal = self._lock_owned(conn, id, owner_user_id, now)
@@ -312,7 +318,7 @@ class AgentScheduleProposalsPgRepository:
                 raise ProposalRefusal("proposal_superseded")
             action = proposal["action"]
             lock_agent_shared_on(conn, proposal["agent_id"])
-            blocked = agent_block_reason_on(conn, proposal["agent_id"], owner_user_id, action)
+            blocked = agent_block_reason_on(conn, proposal["agent_id"], owner_user_id, action, default_allowed)
             if blocked is not None:
                 raise ProposalRefusal(blocked, 404 if blocked == "agent_not_found" else 409)
             if action == "create":

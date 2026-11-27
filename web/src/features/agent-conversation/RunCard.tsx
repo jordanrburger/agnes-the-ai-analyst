@@ -211,7 +211,7 @@ function failedActions(card: RunCardData, on: RunCardHandlers, oneClick: CardFix
   if (oneClick.action) actions.push(oneClick.action)
   else if (fix && fix.href && !oneClick.note)
     actions.push({ label: fix.label, href: fix.href, target: '_top' })
-  if (last.schedule_id && card.live && !fix && !card.busy)
+  if (last.schedule_id && last.schedule_name && card.live && !fix && !card.busy)
     actions.push({ label: 'Run again', onClick: () => on.onRunAgain(last) })
   if (card.items.length > 1)
     actions.push({ label: card.expanded ? 'Hide the runs' : 'Show the runs', onClick: on.onToggle })

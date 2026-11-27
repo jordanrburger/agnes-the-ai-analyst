@@ -119,14 +119,16 @@ correctness review, and keeps that review's conclusion before returning to
 routine work. If that escalation is unavailable, the conclusion is marked
 unverified.
 
-With the Copilot engine enabled, eligible new private web chats, agent
-conversations and topics with an agent you own use a lightweight conversation.
-These conversations keep the smaller model throughout an answer, including
-follow-up questions; they do not switch
-to a stronger tier within that answer. An explicitly chosen agent model takes
-precedence. You can keep working in the same lightweight conversation past
-one hour, including while an answer is in progress. Shared conversations and
-unattended work use their existing model selection.
+With the Copilot engine enabled, every conversation without an explicitly
+chosen model uses automatic model choice, including new private web chats,
+agent conversations and topics. A conversation stays on one fixed model
+instead when its agent has a chosen model, when you chose a model for the
+conversation, or when your administrator set one model for all conversations
+to a model from a named provider. A conversation that earlier stayed on the
+smaller model switches to automatic model choice with your next message and
+keeps its history. You can keep working in the same conversation past one
+hour, including while an answer is in progress. Unattended work uses its
+existing model selection.
 
 With the Copilot engine enabled, the assistant can hand a piece of work to a
 subagent, as it does on the default engine, including the agents the plugins
@@ -665,34 +667,9 @@ Good to know:
   when you start a new chat from that empty conversation, and when you switch
   agent before sending. It is only left behind if you open a conversation that
   already exists.
-- A large PDF, Word or PowerPoint file attached to a conversation that is
-  already running reaches the assistant as its extracted text rather than the
-  original file. Images, charts and layout in the document are not included,
-  and the assistant says so. Start a new conversation if you need it to see
-  the original. A very large document arrives in numbered parts over several
-  automatic turns — you don't need to send anything to keep it going, and
-  you'll see a short progress note as each part lands. A document too large
-  to finish this way after many parts stops with the remainder undelivered;
-  you see a note saying delivery stopped and the assistant is told so. A document with no readable text (a scan, a
-  password-protected or damaged file) cannot be delivered this way, and the
-  assistant is told why. When several large documents arrive in one message,
-  the extra ones reach the assistant with a later message.
-- A Word, PowerPoint, OpenDocument or RTF file of more than about 640 KiB that
-  you send in the middle of a conversation, and that cannot be read directly or
-  has a format with no text reader (`.doc`, `.ppt`, `.odt`, `.odp`, `.rtf`,
-  `.potx`), is converted to PDF by {{ brand }} in the background; smaller
-  files are sent to the assistant as they are. Your original is never changed.
-  The assistant receives the text of the PDF with your next message once the
-  conversion has finished, so send another message when the file in your sent
-  message says Converted to PDF. That label, and the one in the attachment
-  picker, shows the state of each file: Converting to PDF, Converted to PDF, or a
-  note that the conversion failed, was refused or is unavailable. A document whose contents expand to an unusually large size, or
-  that links to pictures or files stored elsewhere, is refused, and Excel files
-  are not converted. On a server that cannot run the conversion without network
-  access, `.doc`, `.ppt`, `.odt`, `.odp` and `.rtf` files show as unavailable and
-  are tried again later; ask your administrator. When conversion does not
-  happen, the assistant is told the file could not be read. An administrator can
-  turn the conversion off or change its limits in Instance settings.
+- A file you attach to a conversation that is already running is saved in
+  the conversation's workspace under `uploads/`, and the assistant opens it
+  there with its own tools. Your original is never changed.
 - Two conversations can each have their own file with the same name, for
   example `data.csv`. Each conversation reads its own, and adding a file in
   one never changes the other's. Adding a file with the same name to the

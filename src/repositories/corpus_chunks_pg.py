@@ -805,11 +805,6 @@ class CorpusChunksPgRepository:
 
         ``alias`` is the ``corpus_chunks`` alias to correlate on (``""`` for
         an unaliased table, ``"cc"`` inside the filename JOIN).
-
-        ``formats`` (extensions without the dot) additionally restrict to
-        files whose filename ends in ``.<ext>``, case-insensitively — the
-        same file-id subquery, so every candidate path honours it exactly
-        like the prefix. Mirrored by the DuckDB sibling.
         """
         prefix = (path_prefix or "").strip()
         exts = [f.strip().lstrip(".").lower() for f in (formats or []) if f and f.strip()]
@@ -824,9 +819,6 @@ class CorpusChunksPgRepository:
             conds.append("path LIKE :path_prefix ESCAPE '\\'")
             params["path_prefix"] = f"{escaped}%"
         if exts:
-            # Same rule as the Library's File format filter (`_file_ext` in
-            # app/library_model.py): the recorded file_type wins, the
-            # filename's extension stands in when none was recorded.
             types = []
             names = []
             for i, ext in enumerate(exts):

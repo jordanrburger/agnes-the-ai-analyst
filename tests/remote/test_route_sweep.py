@@ -18,7 +18,6 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/auth/logout": "ends the caller's session",
     "/api/admin/telemetry/export": "full telemetry export, unbounded size",
     "/api/admin/conversations/corpus": "full conversation corpus export, unbounded size",
-    "/api/kai/workspace": "workspace archive download",
     "/api/initial-workspace.zip": "workspace archive download",
     "/api/store/bundle.zip": "store bundle archive download",
     "/marketplace.zip": "marketplace archive download",

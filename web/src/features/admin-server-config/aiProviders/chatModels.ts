@@ -4,7 +4,6 @@ import { modelName } from '../copy'
 
 export type ChatModels = NonNullable<OverviewResponse['ai_chat']>
 type ChatOption = ChatModels['options'][number]
-type LastChatModel = OverviewResponse['chat_model']
 
 export const CHAT_MODELS_GROUP = 'Chat models'
 export const CHAT_MODEL_NOTE = 'chat.model'
@@ -195,8 +194,7 @@ function effortItem(item: SettingItem, otherProvider: boolean): SettingItem {
   }
 }
 
-function noteItem(chat: ChatModels, last: LastChatModel): SettingItem {
-  const kai = chat.engine === 'kai-agent'
+function noteItem(): SettingItem {
   return {
     key: CHAT_MODEL_NOTE,
     area: 'ai',
@@ -205,25 +203,20 @@ function noteItem(chat: ChatModels, last: LastChatModel): SettingItem {
     label: 'Model for chat',
     tier: 'basic',
     kind: 'readonly',
-    value: kai
-      ? (last?.name ?? 'Set by whoever runs the server')
-      : 'Chosen by Claude Code, unless an agent is set to its own model',
+    value: 'Chosen by Claude Code, unless an agent is set to its own model',
     defaultValue: null,
     source: 'default',
     effect: 'live',
-    help: kai
-      ? `${last ? 'Chat’s last answer came from this model. ' : ''}This instance’s chat engine takes its model from how the server is set up, so whoever runs the server changes it.`
-      : 'This instance’s chat engine, Claude Code, picks its own model. To run an agent on another model, set it in the agent’s settings.',
+    help: 'This instance’s chat engine, Claude Code, picks its own model. To run an agent on another model, set it in the agent’s settings.',
   }
 }
 
 export function chatModelItems(
   items: SettingItem[],
   chat: ChatModels | null | undefined,
-  last: LastChatModel,
 ): SettingItem[] {
   if (!chat) return []
-  if (!chat.sets_models) return [noteItem(chat, last)]
+  if (!chat.sets_models) return [noteItem()]
   const byKey = new Map(items.map((i) => [i.key, i]))
   const named = new Set(chat.options.filter((o) => !o.claude).map((o) => o.id))
   const placed = ORDER.flatMap((key) => {

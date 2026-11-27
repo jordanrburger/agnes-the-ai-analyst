@@ -39,6 +39,7 @@ export type WorkflowRun = components['schemas']['RunConsoleOut']
 export type RunsSummary = components['schemas']['RunsSummaryOut']
 export type WorkflowRunDetail = components['schemas']['RunDetailConsoleOut']
 export type RunConsole = components['schemas']['RunConsoleDetailOut']
+export type JobRunRef = components['schemas']['JobRunRefOut']
 export type RunCost = components['schemas']['RunCostOut']
 export type RunActivity = components['schemas']['ActivityOut']
 export type NextSchedule = components['schemas']['RunNextScheduleOut']
@@ -59,6 +60,16 @@ export interface RunStep {
   output: unknown
   started_at: string | null
   finished_at: string | null
+  data_reads?: unknown
+  data_limits?: unknown
+  waits_for?: StepWait | null
+}
+
+export interface StepWait {
+  kind: 'question' | 'approval'
+  who: 'person' | 'owner' | 'agent'
+  name: string | null
+  you: boolean
 }
 
 export interface RunAttempt {
@@ -74,6 +85,21 @@ export interface RunReceipt {
   provider_ref: string | null
 }
 
+export interface RunApproval {
+  id: string
+  stage: number
+  policy: string
+  state: string
+  owner_routed?: boolean
+  approver_agent_id?: string | null
+  decided_via?: string | null
+  decided_at?: string | null
+  decision_reason?: string | null
+  decision_code?: string | null
+  escalated_from?: string | null
+  expires_at?: string | null
+}
+
 export interface RunInvocation {
   id: string
   run_id: string
@@ -84,6 +110,7 @@ export interface RunInvocation {
   attempts: RunAttempt[]
   receipts: RunReceipt[]
   can_reconcile?: boolean
+  approvals?: RunApproval[]
 }
 
 export interface RunPaths {
@@ -102,6 +129,7 @@ export type WorkflowApproval = components['schemas']['ApprovalItem']
 export type FieldOrigin = components['schemas']['FieldOriginOut']
 export type OriginSource = components['schemas']['OriginSourceOut']
 export type WorkflowApprovalDetail = components['schemas']['ApprovalDetail']
+export type ApprovalAnswer = components['schemas']['DecisionBody']['decision']
 export type WorkflowApprovalDecision =
   components['schemas']['app__api__workflow_approvals__DecisionOut']
 
@@ -109,6 +137,7 @@ export type WorkflowTask = components['schemas']['WorkflowTaskItem']
 export type WorkflowTaskAnswered = components['schemas']['WorkflowTaskAnswerOut']
 
 export type WorkflowDsl = components['schemas']['DslOut']
+export type ConnectionToolsView = components['schemas']['ConnectionToolsOut']
 export type EditorCatalogue = components['schemas']['WorkflowEditorCatalogue']
 export type EditorField = components['schemas']['WorkflowEditorField']
 export type EditorKind = components['schemas']['WorkflowEditorKind']
@@ -148,6 +177,7 @@ export interface ContractView {
   name: string
   title: string
   provider?: string
+  credential_source?: string
   service?: string
   service_icon?: EditorIcon
   description?: string
@@ -156,6 +186,7 @@ export interface ContractView {
   inputs: ContractInput[]
   destinations: ContractDestination[]
   requires_person_approval?: boolean
+  sender_binding?: string
 }
 
 export type Definition = Record<string, unknown>
@@ -166,7 +197,7 @@ export interface StepBody {
 }
 
 export interface Disclosure {
-  pair_id: string
+  id: string
   text: string
 }
 

@@ -259,6 +259,14 @@
     if (!body || !Array.isArray(body.columns)) {
       return { ok: false, columns: [], rows: [], truncated: false, verification: null, refreshedAt: null, reason: "Data unavailable" };
     }
+    if (body.columns.length === 0 && !(body.row_count > 0) && !(Array.isArray(body.rows) && body.rows.length) && typeof body.last_error === "string" && body.last_error) {
+      var withheld = /^[a-z0-9_]+$/.test(body.last_error) ? body.last_error.replace(/_/g, " ") : body.last_error;
+      return {
+        ok: false, columns: [], rows: [], truncated: false,
+        verification: body.verification || null, refreshedAt: body.refreshed_at || null,
+        reason: withheld.charAt(0).toUpperCase() + withheld.slice(1)
+      };
+    }
     return {
       echo: body.filters_echo || null,
       resultId: body.filters_echo ? body.result_id || null : null,

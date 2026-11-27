@@ -59,3 +59,15 @@ Since `agent_chat_setup`, an agent changes its own schedules through `agent_sett
 - `agent_schedule_propose` and its browser-only confirm are unchanged.
 
 Consequence: a person who chose "Everything" accepts that an agent may set up its own routines in their live chat, and sees each one with an Undo.
+
+## Amendment (2026-11-27): the default agent may take a schedule from its chat
+
+Status: accepted (TEAG-3001, product owner decision 2026-11-27).
+
+Decision 2 refused a default agent without a reason of its own. The invariant does not depend on it: a default agent's schedule is still created only by the owner's browser click (or, at "Everything", applied in their live turn with Undo), exactly as for a named agent. What the refusal really prevented was a schedule nobody sees run: the default agent has no main conversation, so its scheduled runs landed nowhere in the chat.
+
+- A schedule of a default agent remembers its home chat (`agent_schedules.home_session_id`), the owner's own web chat it was set up or last changed from: a confirmed proposal (the proposal's chat), `PUT /api/v1/own-schedules/{name}`, `PATCH /api/v1/own-settings` and an applied settings change or its undo (the change's chat). A change confirmed from an unattended run's session, or from a chat of another agent or person, never moves the home. In a full schedules list only new or changed schedules move.
+- Each run records the home it was dispatched to (`agent_runs.home_session_id`), so its card stays in that chat after the schedule is edited, moved or deleted, and the chat lists its runs by that column.
+- A schedule with no usable home when a run is dispatched (never set up from a chat, restored by an undo, or its chat permanently deleted) gets a new web chat named after it, opened by one assistant line saying its runs show up there. Permanently deleting a chat clears it as a home on schedules and runs, so the run-conversation lookup never answers a deleted chat.
+- The refusal stays where that chat cannot show the runs: `default_agent` is still answered when chat background runs are unavailable (another engine than Copilot, or the DuckDB app-state backend).
+- A scheduled run of the default agent no longer creates a main conversation for it.

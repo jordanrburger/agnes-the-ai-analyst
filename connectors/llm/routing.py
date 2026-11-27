@@ -110,6 +110,7 @@ class LabelledExtractor:
         timeout_s: float | None = None,
         max_attempts: int | None = None,
         before_attempt: Callable[[], None] | None = None,
+        disable_thinking: bool = False,
     ) -> dict:
         with llm_context(workload=self._workload, purpose=self._purpose, route_source=self.decision.source):
             return self._inner.extract_json(
@@ -121,6 +122,7 @@ class LabelledExtractor:
                 timeout_s=timeout_s,
                 max_attempts=max_attempts,
                 before_attempt=before_attempt,
+                **({"disable_thinking": True} if disable_thinking else {}),
             )
 
 

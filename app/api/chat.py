@@ -1056,6 +1056,34 @@ def _default_background_run(agent_ref: str, run_id: str, user: dict) -> tuple[di
     return agent, _owned_schedule_run(agent, run_id, user), background
 
 
+def _homed_schedule_runs(agent: dict, session_id: str, user: dict) -> list[dict]:
+    from app.chat.schedule_home import reports_in_chat
+    from src.repositories import agent_runs_repo
+
+    if not reports_in_chat(agent):
+        return []
+    return agent_runs_repo().list_homed_in(str(agent["id"]), str(user["id"]), session_id)
+
+
+def _default_schedule_run(agent_ref: str, run_id: str, user: dict) -> tuple[dict, dict, str] | None:
+    from app.chat.schedule_home import reports_in_chat
+    from src.repositories import agent_runs_repo
+
+    agent = _default_background_agent(agent_ref, user)
+    if agent is None or not reports_in_chat(agent):
+        return None
+    run = agent_runs_repo().get(run_id)
+    if (
+        run is None
+        or run.get("agent_id") != agent["id"]
+        or run.get("trigger_kind") != "schedule"
+        or run.get("owner_user_id") != user["id"]
+        or not run.get("home_session_id")
+    ):
+        return None
+    return agent, run, str(run["home_session_id"])
+
+
 RUN_CARD_DETAIL_LIMIT = 30
 
 
@@ -1220,7 +1248,8 @@ async def list_agent_conversation_runs(
                 runs = await asyncio.to_thread(
                     repository().list_for_parent, session_id, user["id"], default_agent["id"]
                 )
-                items = await asyncio.to_thread(_agent_run_cards, default_agent, runs, user)
+                homed = await asyncio.to_thread(_homed_schedule_runs, default_agent, session_id, user)
+                items = await asyncio.to_thread(_agent_run_cards, default_agent, [*runs, *homed], user)
                 return {"items": items, "live": not parent.archived}
     agent, _repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
     background_rows = []
@@ -1266,6 +1295,11 @@ async def get_agent_conversation_run(
         agent, run, _binding = background
         items = await asyncio.to_thread(_agent_run_cards, agent, [run], user)
         return items[0]
+    scheduled = await asyncio.to_thread(_default_schedule_run, agent_ref, run_id, user)
+    if scheduled is not None:
+        agent, run, _home = scheduled
+        items = await asyncio.to_thread(_agent_run_cards, agent, [run], user)
+        return items[0]
     agent = await asyncio.to_thread(_conversation_agent, agent_ref, user)
     run = await asyncio.to_thread(_owned_schedule_run, agent, run_id, user)
     items = await asyncio.to_thread(_agent_run_cards, agent, [run], user)
@@ -1285,6 +1319,9 @@ async def get_agent_run_conversation(
     default_background = await asyncio.to_thread(_default_background_run, agent_ref, run_id, user)
     if default_background is not None:
         return {"session_id": default_background[2]["parent_session_id"], "live": True}
+    default_scheduled = await asyncio.to_thread(_default_schedule_run, agent_ref, run_id, user)
+    if default_scheduled is not None:
+        return {"session_id": default_scheduled[2], "live": True}
     agent, _repo, rows = await asyncio.to_thread(_agent_conversations, agent_ref, request, user)
     run = await asyncio.to_thread(_owned_schedule_run, agent, run_id, user)
     from app.chat.copilot_background_runs import owned_binding
@@ -1595,18 +1632,12 @@ def _artifact_chat_projection(s: Any) -> dict | None:
     return {"bound": is_artifact_bound(s)}
 
 
-def _companion_refusal(s: Any, user: dict, *, engine: bool = False) -> str | None:
+def _companion_refusal(s: Any, user: dict) -> str | None:
     """The reason the per-turn gate would refuse a turn on row ``s`` as
     ``user`` right now, or ``None`` when it would pass (or ``s`` is not
     artifact-bound — a companion or a bound Discuss conversation).
 
-    ``engine`` is whether the chat provider is one that cannot refresh a
-    running persona (the embedded kai-agent engine,
-    ``provides_own_credentials``): there the gate also refuses a pinned
-    conversation whose pin's instructions changed since it was created
-    (``companion_persona_changed`` — ``ChatManager._companion_persona_
-    stale_on_engine``), so the finder must not hand such a row back as
-    adoptable. Synchronous: artifact + agent reads."""
+    Synchronous: artifact + agent reads."""
     from app.chat.artifact_chat import ArtifactChatBinding, is_artifact_bound, validate_artifact_chat
     from app.chat.artifact_companion import CompanionBinding, validate_binding
 
@@ -1614,28 +1645,15 @@ def _companion_refusal(s: Any, user: dict, *, engine: bool = False) -> str | Non
         return None
     try:
         if getattr(s, "profile", None) == ARTIFACT_COMPANION_SLUG:
-            resolution: Any = validate_binding(user, CompanionBinding.from_stored(getattr(s, "profile_context", None)))
+            validate_binding(user, CompanionBinding.from_stored(getattr(s, "profile_context", None)))
         else:
-            resolution = validate_artifact_chat(
-                user, ArtifactChatBinding.from_stored(getattr(s, "profile_context", None))
-            )
+            validate_artifact_chat(user, ArtifactChatBinding.from_stored(getattr(s, "profile_context", None)))
     except CompanionRefused as refused:
         return refused.reason
     except Exception:
         logger.warning("companion: could not validate row %s for the listing", getattr(s, "id", "?"), exc_info=True)
         return "companion_validation_failed"
-    if engine and resolution.pin_fingerprint != (resolution.binding.pin_fingerprint or ""):
-        return "companion_persona_changed"
     return None
-
-
-def _provider_cannot_refresh_persona(request: Request) -> bool:
-    """Whether this instance's chat provider keeps its own process and so
-    cannot be handed a fresh persona (the kai-agent engine) — the provider
-    ``ChatManager._companion_persona_stale_on_engine`` asks the same of."""
-    mgr = getattr(request.app.state, "chat_manager", None)
-    provider = getattr(mgr, "_provider", None)
-    return getattr(provider, "provides_own_credentials", False) is True
 
 
 def _artifact_subject_aliases(ref: str, user: dict) -> list[str]:
@@ -1884,8 +1902,6 @@ def list_sessions(
         if found is None or session_audience.hidden_under_view_as(found, user):
             return []
 
-        engine = _provider_cannot_refresh_persona(request)
-
         def _project() -> dict:
             subject_map = _resolve_session_subjects([found], user)
             row = _project_sessions(user["id"], [found], {}, _subject_resolver(subject_map))[0]
@@ -1894,7 +1910,7 @@ def list_sessions(
             # this subject — but a page that adopts it is trapped: every
             # send is refused. Say so, with the gate's own reason, so the
             # page starts afresh instead. Same validator as every turn.
-            refused = _companion_refusal(found, user, engine=engine)
+            refused = _companion_refusal(found, user)
             if refused is not None and isinstance(row.get("profile_context"), dict):
                 row["profile_context"]["refused"] = refused
             if refused is not None and isinstance(row.get("artifact_chat"), dict):
@@ -2650,7 +2666,7 @@ def session_cost(
     try:
         since = window_since(window)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     repo = _get_repo(request)
     s = repo.get_session(chat_id)
     if s is None or s.user_email != user["email"]:
@@ -3194,7 +3210,7 @@ async def list_skills(
     (``source="bundled"``) and the caller's RBAC-filtered marketplace/store
     plugin skills (``source="marketplace"``) — the same set that is materialized
     into the session's project scope, by ``app/chat/workdir.py`` (docker)
-    or by the workspace archive ``app/api/kai.py`` serves (kai-agent). **Shadowing**: when a skill name is
+    **Shadowing**: when a skill name is
     present in both sources, the marketplace entry wins (it is the more
     user-specific grant). Either source failing to list degrades non-fatally —
     a warning is logged and the other source's skills still come back.
@@ -3207,8 +3223,7 @@ async def list_skills(
     (``commands/*.md``). Their token, unlike a skill's, depends on how the
     plugin was delivered — ``/<plugin>:<command>`` where Agnes installed a real
     plugin (docker, and the Copilot engine, where Agnes expands the command
-    itself), ``/<command>`` where it could only flatten the plugin into project
-    files (kai-agent). ``list_marketplace_commands`` documents the
+    itself). ``list_marketplace_commands`` documents the
     CLI handshake that table was verified against. Plugin AGENTS are delivered
     but deliberately not listed: they are dispatched by the Task tool, not by a
     slash command.
@@ -3667,15 +3682,13 @@ async def prepare_session(
 ):
     """Pre-warm this session's sandbox, on the bet that a message is coming.
 
-    The browser calls this when the composer takes focus. On the kai-agent
-    provider the engine's pre-model envelope — the container, the workspace
-    materialization, the agent process and the MCP connects it blocks on — is
-    most of the wait before a first answer, and none of it depends on what the
-    user is about to type. Doing it while they type is the whole feature.
+    The browser calls this when the composer takes focus. The
+    container and the workspace materialization are most of the wait before a
+    first answer, and none of it depends on what the user is about to type.
+    Doing it while they type is the whole feature.
 
     A pre-warm that cannot happen is still 202: a provider that cannot
-    pre-warm, an engine build without the route and a pre-warm that simply
-    errors all answer ``{"started": false}`` and leave the next message to pay
+    pre-warm and a pre-warm that simply errors all answer ``{"started": false}`` and leave the next message to pay
     what it would have paid anyway. The refusals are 404 for an unknown
     session or someone else's, and 409 when the conversation's runtime can no
     longer start at all — the composer then offers a new conversation. A
@@ -5376,11 +5389,13 @@ async def _admit_on_socket(
             await refuse("early_admission_unavailable")
             return
     text: str = raw_text
-    from app.chat.context_clear import is_clear_command
+    from app.chat.context_clear import clear_allowed, is_clear_text
 
-    if is_clear_command(text):
+    if is_clear_text(text) and clear_allowed(await mgr.session_profile(chat_id)):
         await _deliver_user_msg(ws, mgr, chat_id, text, sender_email=user_email, client_msg_id=client_id)
         return
+    if advertised:
+        await mgr.clear_spent_designer(chat_id, sender_email=user_email)
     dispatch: dict[str, JsonValue] = {
         key: frame[key] for key in ("artifacts", "selection", "reply_to_run_id", "about") if frame.get(key) is not None
     }
@@ -5607,6 +5622,14 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     if blocked:
                         await _refuse_paused_agent_turn(ws, chat_id_v, client_msg_id, blocked)
                         continue
+                    from app.chat.context_clear import clear_allowed, is_clear_text
+
+                    if is_clear_text(text) and clear_allowed(await mgr.session_profile(chat_id_v)):
+                        await _deliver_user_msg(
+                            ws, mgr, chat_id_v, text, sender_email=user_email, client_msg_id=client_msg_id
+                        )
+                        continue
+                    await mgr.clear_spent_designer(chat_id_v, sender_email=user_email)
                     if frame.get("reply_to_run_id") and isinstance(text, str):
                         text = await asyncio.to_thread(
                             _text_about_run,

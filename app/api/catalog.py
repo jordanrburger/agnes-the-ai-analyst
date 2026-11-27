@@ -6,13 +6,13 @@ from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.table_docs import TableGotcha, normalize_gotchas, normalize_platforms
 from app.auth.access import _allowed_ids_for_user, is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.utils import get_data_dir as _get_data_dir
-from src.registry_view_name import display_name_for_registry_row
+from src.registry_view_name import display_name_for_registry_row, view_name_for_registry_row
 from src.rbac import can_access_table, get_accessible_ids, get_accessible_tables, switched_off_table
 from src.table_retirement import catalog_retirement_fields, retired_refusal, retirement_of
 from src.repositories import (
@@ -37,6 +37,14 @@ class CatalogRetirement(BaseModel):
 class CatalogTableItem(BaseModel):
     id: str
     name: str
+    display_name: str | None = Field(
+        default=None,
+        description="The name to show a person: for a table made from an uploaded file, the file's name; "
+        "otherwise the table's name.",
+    )
+    query_name: str | None = Field(
+        default=None, description="The name a query reads the table by, the one to write in SQL."
+    )
     description: str | None = None
     source_type: str | None = None
     sync_strategy: str | None = None
@@ -79,6 +87,12 @@ class CatalogParentPackage(BaseModel):
     name: str
 
 
+class CatalogTableRestriction(BaseModel):
+    state: str
+    reason: str
+    hidden_columns: list[str] = []
+
+
 class CatalogTableDetail(BaseModel):
     id: str
     name: str
@@ -101,6 +115,7 @@ class CatalogTableDetail(BaseModel):
     partition_col: str | None = None
     history: str | None = None
     gotchas: list[TableGotcha] = []
+    restriction: CatalogTableRestriction | None = None
 
 
 def _access_denied(table_name: str, user: dict, conn) -> HTTPException:
@@ -263,6 +278,7 @@ def list_catalog_tables(
                 "id": t["id"],
                 "name": t["name"],
                 "display_name": display_name_for_registry_row(t),
+                "query_name": view_name_for_registry_row(t),
                 "description": t.get("description"),
                 "source_type": t.get("source_type"),
                 "sync_strategy": t.get("sync_strategy"),
@@ -349,6 +365,13 @@ def get_catalog_table_detail(
         else (last_sync_state.get("file_size_bytes") or last_sync_state.get("uncompressed_size_bytes"))
     )
 
+    from app.services.restricted_tables import NO_ACCESS, table_restriction
+
+    restriction = table_restriction(table_id, user)
+    no_access = restriction is not None and restriction["state"] == NO_ACCESS
+    if no_access:
+        size_bytes = None
+
     return {
         "id": table["id"],
         "name": table["name"],
@@ -358,7 +381,7 @@ def get_catalog_table_detail(
         "icon": table.get("icon"),
         "query_mode": table.get("query_mode") or "local",
         "source_type": table.get("source_type"),
-        "rows": None if is_remote else last_sync_state.get("rows"),
+        "rows": None if is_remote or no_access else last_sync_state.get("rows"),
         "size_bytes": size_bytes,
         "last_sync": last_sync.isoformat() if hasattr(last_sync, "isoformat") else last_sync,
         "columns": columns,
@@ -371,6 +394,7 @@ def get_catalog_table_detail(
         "partition_col": table.get("partition_col"),
         "history": table.get("history"),
         "gotchas": normalize_gotchas(table.get("gotchas")),
+        "restriction": restriction,
     }
 
 
@@ -445,4 +469,4 @@ def refresh_profile(
             return {"status": "ok", **restricted}
         return {"status": "ok", "table": table_name, "columns": len(profile.get("columns", {}))}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Profile failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Profile failed: {e}") from e

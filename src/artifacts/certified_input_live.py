@@ -469,14 +469,16 @@ def _compute(
     from src.artifacts.live_data import _ViewerQueryBusy
     from src.query_inputs import input_refusal
     from src.source_access.refusals import refused_connection
+    from src.table_registry_read_scope import ensure_table_registry_read_scope
 
     live, viewer = run.live, run.viewer
     sql = str(state.sql)
     assert state.definition is not None and state.values is not None
     try:
         live._assert_executable_sql(sql)
-        dependencies = live._dependencies(sql, viewer, state.input_names)
-        live._assert_remote_allowed(run.artifact, sql, dependencies["tables"], state.input_names)
+        with ensure_table_registry_read_scope():
+            dependencies = live._dependencies(sql, viewer, state.input_names)
+            live._assert_remote_allowed(run.artifact, sql, dependencies["tables"], state.input_names)
     except ArtifactError as exc:
         return Failure("invalid", exc.code, exc.message)
     except Exception:

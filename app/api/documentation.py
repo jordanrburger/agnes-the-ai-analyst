@@ -120,11 +120,11 @@ async def get_api_reference(
     md_path = Path(__file__).resolve().parent.parent.parent / "docs" / "api-reference.md"
     try:
         markdown = md_path.read_text(encoding="utf-8")
-    except OSError:
+    except OSError as exc:
         raise HTTPException(
             status_code=404,
             detail="The API reference is missing from this deployment.",
-        )
+        ) from exc
     headings = [line[3:].strip() for line in markdown.splitlines() if line.startswith("## ")]
     return {
         "slug": "api-reference",

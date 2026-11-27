@@ -298,7 +298,13 @@ agnes agent instruction-artifact <slug> --clear          # back to the typed ins
   Create, only you can do it, and a proposal expires after a day. The agent
   must be ready (not a draft or paused), and proposals work in a web chat
   only, not in Slack or Teams. Your time zone is the one in your personal
-  agent settings, else the instance default.
+  agent settings, else the instance default. In a chat with the default
+  assistant (a new chat, not one of your named agents) you can ask the same
+  way, for example "send me the actual ARR every morning". Each run of that
+  schedule then shows as a run card in the chat where you asked for it, and
+  a later change to it from another chat moves its next runs there. If you
+  delete that chat for good, the next run opens a new chat named after the
+  schedule and its runs show up there.
 
 - **Ask your agent to change them:** where the chat card is switched on, say
   in plain words what you want about the agent's schedules: "move the morning
@@ -385,12 +391,21 @@ you keeps its **Runs** tab, the list of your own runs of it.
 A run that reaches its run budget stops there: the conversation says the
 run budget was reached, and the run is recorded as failed for that reason, so
 it is never filed as a generic engine error. Raising the budget is the fix.
-On the Kai engine, an agent that has used up its monthly token cap is
-refused the same way: a new run fails at once, before the AI is asked
-anything, and says the monthly token budget is used up; raising the cap or
-waiting for the next month is the fix. A cap of 0 is always used up, so every
-run is refused until the cap is raised or removed. On the built-in Docker runner such a
-run also fails quickly, but as a general error.
+Each answer the agent asks for is cut to what is left of its run budget,
+counting the exact size of what the agent sends when the budget is tight, so a
+run stops within its budget instead of overshooting it with one long answer;
+when not even a short answer fits, the next call is refused. When some of the
+agent's runs stopped at a budget in the last 7 days, **Execution** says how
+many under **Run budget**, with **Raise budget**: it shows the limits that
+apply, what one answer of the agent's model can cost at most, and quick picks
+of 1, 2 and 5 USD. The new run budget applies at once to the agent's chats and
+schedules and to the next runs of every workflow that uses it, active ones
+included; a step that is already running keeps the budget it started with. An
+amount above what your admin allows cannot be saved.
+An agent that has used up its monthly token cap is refused too: a new run
+fails quickly, before the AI is asked anything, but as a general error.
+Raising the cap or waiting for the next month is the fix. A cap of 0 is always
+used up, so every run is refused until the cap is raised or removed.
 
 A later successful run clears a schedule's earlier failures on its own, and
 its card then reads "fixed by the next run". The failed runs stay in the
@@ -1228,8 +1243,8 @@ uploaded files; `agent_session_files` and `agnes agent files` list everything.
 ### Extra egress hosts
 
 `agnes agent profile set <slug> --egress-host <host>` asks for an extra network
-host the agent's sandbox may reach (kai engine on E2B only, DNS names, no IP
-addresses). Two different things are involved: your request, and the instance
+host a workflow step of the agent may reach (DNS names, no IP addresses). The agent's chat takes its network
+policy from the instance, so an extra host does not reach it. Two different things are involved: your request, and the instance
 ceiling `agents.execution.allowed_egress_hosts`, which the operator sets in
 `instance.yaml`. It is not editable in [Instance settings](/admin/server-config)
 today. A request outside the ceiling is refused, and the message tells you

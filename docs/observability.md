@@ -519,7 +519,11 @@ Two honesty markers, both load-bearing:
   the provider's closing usage frame (a stopped turn, status `incomplete`, or
   a stream the upstream ended with an error) prices the recorded
   `completion_chars` at one token per four characters and says so with
-  `output_tokens_estimated: true`. `completion_chars` is the size of the
+  `output_tokens_estimated: true`. A call that wrote part of its cache with the
+  1-hour TTL (the workflow designer's chat, `CLAUDE_CODE_PROMPT_CACHE_TTL=1h`)
+  prices those tokens at 2x input instead of 1.25x and records how many in
+  `cache_write_1h_tokens`; the token columns stay the four kinds, and the chat's
+  daily spend counter adds the same difference. `completion_chars` is the size of the
   serialized completion, so the estimate runs slightly high, most on a very
   short answer. A provider-reported count that is higher wins and carries no
   such flag.
@@ -1465,9 +1469,9 @@ sample identically — see the table below.
 | `agnes_sharepoint_content_unsynced` | Gauge | `connection_id` only | **Global.** 1 when a content-managed drive of the connection has not committed its first content round yet, else 0. Normal for minutes after a drive becomes managed; held for hours, the first round is stuck (a drive that is blocked from the start has no `content_synced_at` to age). Shipped as `agnes.sharepoint.content_unsynced`. | `max() by (connection_id)` |
 | `agnes_sharepoint_acl_stale_seconds` | Gauge | `connection_id` only | **Global.** Same, for the permission stream (`acl_read_at`, else `delta_synced_at`, which only a successful walk or a permission round moves): how long revoked access may not be applied. Present while `sharepoint.enabled` is on. Shipped as `agnes.sharepoint.acl_stale_seconds`. | `max() by (connection_id)` |
 | `agnes_sharepoint_crawl_stalled` | Gauge | `connection_id` only | **Global.** 1 when a running crawl of the connection, or one of its shards, is `stalled` by the same rule the admin UI uses (no checkpoint for `extraction.stall_after_s`, default 900 s), else 0. Absent while no crawl runs. A crawl that keeps its job lease but makes no progress shows here, because only progress writes `checkpoint_at`. Shipped as `agnes.sharepoint.crawl_stalled`. | `max() by (connection_id)` |
-| `agnes_metrics_collector_errors_total` | Counter | `collector` | Per-replica | `sum() by (collector)` — additive; nonzero means a scrape-time collector (`jobs_queued`, `coordination`, `coordination_backend`, `readiness`, `sharepoint_sync`) swallowed an exception instead of reporting — investigate, don't ignore. |
-| `agnes_chat_first_token_seconds` | Histogram | `engine` (`kai`\|`runner`), `surface` (`web`, `slack_dm`, `slack_thread`, `teams_dm`, `api`, else `other`), `turn` (`first`\|`subsequent`) | Per-replica, observed by the process that owns the chat session. Carries `role` but no `replica` label, like the other histograms, to keep the series count bounded. | `sum() by (...)` — additive. Seconds from the turn being opened (`ChatManager._open_turn`) to the first `token` frame of the answer, once per turn, measured at the frame's arrival from the engine, before it is broadcast. `turn="first"` is the first turn opened on a live session (the sandbox is already spawned by then, so its creation is not included; on the kai-agent engine the engine's own cold start is); a turn queued behind another starts its clock when it starts executing, not when it was sent. Buckets 0.5 s to 120 s, 1–5 s apart up to 30 s. Every turn that produces a token also logs its value once, at that token, rounded to the millisecond, as a JSON line with `event: chat_turn_start_latency` carrying `first_token_seconds`, `model_start_seconds` (null when the engine emits no thinking frame), `engine`, `surface`, `turn`, `session_id` and `turn_id`. |
-| `agnes_chat_model_start_seconds` | Histogram | same as above | Per-replica; `role` only, no `replica` label. | `sum() by (...)` — additive. Seconds from the turn being opened to the arrival of the first `activity` frame of kind `thinking`, once per turn. Only the kai-agent engine emits activity frames, so the series is absent for `engine="runner"`; the gap between this and `agnes_chat_first_token_seconds` is the model's own time to first token. |
+| `agnes_metrics_collector_errors_total` | Counter | `collector` | Per-replica | `sum() by (collector)` — additive; nonzero means a scrape-time collector (`jobs_queued`, `coordination`, `coordination_backend`, `readiness`, `sharepoint_sync`, `workflow_runs`) swallowed an exception instead of reporting — investigate, don't ignore. |
+| `agnes_chat_first_token_seconds` | Histogram | `engine` (`runner`), `surface` (`web`, `slack_dm`, `slack_thread`, `teams_dm`, `api`, else `other`), `turn` (`first`\|`subsequent`) | Per-replica, observed by the process that owns the chat session. Carries `role` but no `replica` label, like the other histograms, to keep the series count bounded. | `sum() by (...)` — additive. Seconds from the turn being opened (`ChatManager._open_turn`) to the first `token` frame of the answer, once per turn, measured at the frame's arrival from the engine, before it is broadcast. `turn="first"` is the first turn opened on a live session (the sandbox is already spawned by then, so its creation is not included); a turn queued behind another starts its clock when it starts executing, not when it was sent. Buckets 0.5 s to 120 s, 1–5 s apart up to 30 s. Every turn that produces a token also logs its value once, at that token, rounded to the millisecond, as a JSON line with `event: chat_turn_start_latency` carrying `first_token_seconds`, `model_start_seconds` (null when no thinking frame is emitted), `engine`, `surface`, `turn`, `session_id` and `turn_id`. |
+| `agnes_chat_model_start_seconds` | Histogram | same as above | Per-replica; `role` only, no `replica` label. | `sum() by (...)` — additive. Seconds from the turn being opened to the arrival of the first `activity` frame of kind `thinking`, once per turn. The docker runner emits no activity frames, so the series is normally absent; the gap between this and `agnes_chat_first_token_seconds` is the model's own time to first token. |
 | `agnes_artifact_preview_queue_depth` | Gauge | `status` (`queued`, `running`) | **Global.** Artifact preview queue rows, sampled at scrape time. | `max() by (status)`; never `sum()`. |
 | `agnes_artifact_preview_oldest_queued_age_seconds` | Gauge | — | **Global.** Age of the oldest queued preview row, 0 when none waits; keeps rising while the preview service makes no progress. | `max()`. |
 | `agnes_artifact_preview_render_seconds` | Histogram | `outcome` | Per-replica | `sum() by (...)` — additive. |
@@ -1476,6 +1480,12 @@ sample identically — see the table below.
 | `agnes_artifact_searches_total` | Counter | `mode` (`semantic`, `degraded`), `partial` (`true`, `false`) | Per-replica | `sum() by (...)` — additive. Artifact searches ranked by relevance; the share of `degraded` is the first abort figure of a `better_search` rollout. Shipped to Datadog as `agnes.artifact.searches.count`. |
 | `agnes_artifact_live_phase_seconds` | Histogram | `phase` (`version`, `audience`, `hold`, `manifest`, `viewer_cache`, `entitlement`, `fetch_gate`, `approvals`, `refresh_state`, `frame`) | Per-replica | `sum() by (phase)` — additive. Time each step of answering an artifact's live-data state took, recorded only when the step ran; `manifest` covers `viewer_cache`, `entitlement` and `fetch_gate`, and the steps inside `manifest` also run for the artifact data routes. What runs before `version` (the read-access check, the rate limit and building the live-data service) is not timed as a step: it is the rest of the route's `agnes_http_request_duration_seconds`. Shipped to Datadog as `agnes.artifact.live_phase_seconds.sum` and `.count`, without buckets. |
 | `agnes_search_model_calls_total` | Counter | `endpoint` (`embeddings`, `reranker`), `result` (`ok`, `error`, `timeout`, `paused`) | Per-replica | `sum() by (...)` — additive. Search-time calls to the embedding and re-ranking models, Collections retrieval through the same endpoint included (not indexing, not the admin check); a call cut short by the search deadline counts as `timeout`, an answer the checks reject as `error`; `paused` is a search that skipped the model because it is paused after repeated failures. Shipped as `agnes.search.model_calls.count`. |
+| `agnes_workflow_runs_open` | Gauge | `state` (`queued`, `running`, `waiting_for_approval`, `blocked`, `outcome_unknown`) | **Global.** Live root workflow runs that have not ended, sampled at scrape time from `workflow_runs` (`_WorkflowRunsCollector`). Shipped as `agnes.workflow.runs_open`. | `max() by (state)`; alert on `blocked` or `outcome_unknown` staying above zero. |
+| `agnes_workflow_runs_oldest_open_age_seconds` | Gauge | `state` | **Global.** Age of the oldest open live run in each state, 0 when none: from its creation, and for `blocked` from when it became blocked (`blocked_since`). A blocked run fails after `workflows.blocked_run_max_minutes`, so `blocked` stays under that limit plus about 15 minutes; a run waiting for a person may age for days. Shipped as `agnes.workflow.runs_oldest_open_age_seconds`. | `max() by (state)` |
+| `agnes_workflow_outcomes_unknown` | Gauge | none | **Global.** Writes of live runs whose outcome is unknown and waits for a person to settle it (`workflow_invocations.state = 'outcome_unknown'`). Shipped as `agnes.workflow.outcomes_unknown`. | `max()` |
+| `agnes_workflow_sweep_duration_seconds` | Gauge | `role`, `replica` | Per-replica, set by the process that ran the last `workflow-sweep` job. The sweep runs every minute; a value near 60 means it no longer keeps up. Shipped as `agnes.workflow.sweep_duration_seconds`. | `max()` |
+| `agnes_workflow_tick_duration_seconds` | Histogram | `result` (`done`, `waiting`, `abandoned`, `error`), `role` | Per-replica. One `workflow-run` job: one tick of a run. `abandoned` is a tick whose worker lost its lease; `error` one that raised. Shipped as `.sum` and `.count` (no buckets). | `sum(rate(..._sum)) / sum(rate(..._count))` for the mean tick |
+| `agnes_workflow_schedule_slots_skipped_total` | Counter | `reason` (`paused`, `inactive`, `open_run`, `other`), `role` | Per-replica | `sum() by (reason)` — additive. Scheduled workflow slots the sweep did not start, each slot once; `open_run` means the previous run was still open, so a rising count is a workflow whose runs outlast their schedule. The activation keeps the latest one (`skipped_slot_at`, `skipped_slot_reason`, `skipped_slots`). Shipped as `agnes.workflow.schedule_slots_skipped.count`. |
 
 Request-id → job log correlation (not a Prometheus series, but part of the
 same observability wave): `app/job_correlation.py` stamps the originating
@@ -1803,8 +1813,7 @@ names the collector, and both halves live in the instance:
   otlp-headers set` (hidden prompt, or one line on stdin) or
   `PUT /api/admin/observability/otlp-headers`. Write-only: nothing
   returns it. Without a row the export is sent without headers; a row that
-  cannot be read or is not a valid header set pauses the export (and the
-  engine relay) with a one-time warning rather than sending it without the
+  cannot be read or is not a valid header set pauses the export with a one-time warning rather than sending it without the
   credential.
 
 ```yaml
@@ -1996,8 +2005,7 @@ observability:
 Rules, enforced in `src/observability/otel.py` and
 `src/observability/content_policy.py`:
 
-- **A mode without a basis is `off`.** `capture_content_enabled()` (and the
-  relay's `content_export_mode()`) return true only when `mode != off` AND
+- **A mode without a basis is `off`.** `capture_content_enabled()` returns true only when `mode != off` AND
   `basis`, `approved_by`, `placement` are ALL non-empty; an unfinished
   record is logged at WARNING at startup ("content export requested
   without a recorded basis; exporting sizes only") and treated as `off`.
@@ -2058,69 +2066,13 @@ Every content producer passes its own workload to the gate
 which reads `content_export_mode(workload=...)` in
 `src/observability/content_policy.py`): a completion span's is the chat
 turn's (or `agent_api` for an agent-bound call), a generation span's is the
-ambient `llm_context`'s, and the engine's telemetry relay (below) is `chat`
-by definition. A workload name the vocabulary does not know is dropped
+ambient `llm_context`'s. A workload name the vocabulary does not know is dropped
 from the allowlist and warned about at startup rather than kept, so a typo
 cannot silently expand "only these workloads" into "everything". The
 other direction is closed too: a `workloads` value that names nothing valid
 (a typo-only list, a mapping) disables content export with a warning instead
 of widening it, and a bare string (`workloads: chat`) is read as a one-entry
 list.
-
-### The embedded engine's own spans
-
-The broker sees a completion, not the agent loop around it. The embedded
-turn engine's sandbox traces that loop itself — one span per turn, per
-model step and per tool call, properly nested — and exports it through its
-in-sandbox relay's `otlp` scope to `POST /api/broker/otlp/v1/{signal}` on
-this instance, which swaps the per-turn `kai_otlp` ticket for the same
-collector credential the app's own export uses and forwards the batch.
-`/api/kai/tickets` mints the scope on every turn. With a collector
-configured the sandbox's traces land wherever the broker's do; without one
-the route accepts each batch and drops it with the signal's empty OTLP
-success response, so the engine neither retries nor fails the turn.
-
-The engine's `HOST_BROKER_OTLP_URL` is what makes the sandbox initialize
-OTel at all, and it also makes `otlp` an *active* relay scope that every
-turn needs a ticket for. The ticket does not depend on the collector, so
-the URL and the collector are independent: either can be set or cleared
-first, and clearing the collector never takes chat down.
-
-Not exported by anything: HTTP request spans and database calls.
-
-#### The relay under the same policy
-
-The sandbox's own spans carry the same content classes the broker's
-completion spans do — the prompt, the tool calls, the answer — so
-`otlp_proxy` (`app/api/broker.py`) decodes the protobuf batch it is about
-to forward and applies the SAME `observability.content_export` policy, at
-workload `chat` by definition (the relay carries one turn's own prompt and
-answer):
-
-- **`off`** (the default) — the content attributes (`gen_ai.prompt`,
-  `gen_ai.completion`, `gen_ai.input.messages`, `gen_ai.output.messages`)
-  are stripped from every span and span event, and
-  `agnes.content_stripped=true` is added wherever something was actually
-  removed; the structural turn/step/tool spans still flow — refusing the
-  whole batch would lose what answers "what did this turn do" to protect
-  something a removal already protects. A logs batch is accepted and its
-  bodies dropped, so the exporter sees a 2xx rather than retrying a
-  decision the operator made.
-- **`pseudonymized`** — every content attribute and log body is rewritten
-  through the instance anonymizer, and the batch is re-serialised
-  uncompressed (the caller drops the `content-encoding` header it was
-  about to forward).
-- **`full`** — the bytes are forwarded byte-for-byte, compression header
-  and all — no decode, no re-serialise.
-
-Metrics (`/v1/metrics`) are always forwarded as sent — counts, never
-content. A gzip-encoded batch is decompressed for scrubbing and re-sent
-uncompressed; a batch that cannot be decoded (bad gzip, not a valid
-protobuf of the declared signal, or a decompression past the relay's own
-ceiling) is refused with `400 otlp_batch_undecodable` rather than
-forwarded unstripped — a relay that cannot read a batch cannot claim the
-batch is free of content, so it fails **closed** under `off`/`pseudonymized`,
-the same way `export_text` fails closed for the app's own spans.
 
 ## Conversation corpus export — for evaluation, under the content policy
 

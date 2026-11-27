@@ -2628,6 +2628,11 @@ class DataAppDetailOut(DataAppOut):
     last_deployment: DataAppLastDeploymentOut | None = None
     alerts_available: bool | None = None
     can_author: bool | None = None
+    opens_in_admin: bool | None = Field(
+        default=None,
+        description="True for a service app the caller reaches only as an admin (not shared with them); "
+        "its page is `/admin/apps/{slug}`. Absent otherwise.",
+    )
 
 
 class DataAppPatchOut(DataAppSerialized):
@@ -2725,6 +2730,14 @@ def _granted_data_app_slugs(user_id: str) -> set[str]:
     return {g["resource_id"] for g in grants_reaching_user(user_id) if g["resource_type"] == "data_app"}
 
 
+def opens_in_admin(user: dict, row: dict) -> bool:
+    from app.auth.access import is_admin_session
+
+    if service_account_of(row) is None or not is_admin_session(user):
+        return False
+    return row["slug"] not in _granted_data_app_slugs(user["id"])
+
+
 def _matches_query(app: dict, terms: list[str]) -> bool:
     haystack = _fold_text(
         " ".join(str(app.get(field) or "") for field in ("name", "slug", "effective_description", "owner_email"))
@@ -2794,7 +2807,7 @@ async def list_data_apps(
     repo = data_apps_repo()
     collaborating_ids = _collaborating_app_ids(user)
     personal_scope = caller_is_admin and view in ("mine", "shared")
-    granted_slugs = _granted_data_app_slugs(user["id"]) if caller_is_admin else set()
+    service_apps_need_a_share = not trashed and not instance_view
     if trashed:
         rows = repo.list(include_drafts=False, trashed_only=True)
     elif kind == "linked":
@@ -2813,11 +2826,17 @@ async def list_data_apps(
         rows = repo.list(include_drafts=False, ids=tagged_ids) if tagged_ids else []
     else:
         rows = repo.list(include_drafts=False)
+    needs_grants = caller_is_admin or (
+        service_apps_need_a_share and any(service_account_of(r) is not None for r in rows)
+    )
+    granted_slugs = await run_in_threadpool(_granted_data_app_slugs, user["id"]) if needs_grants else set()
     visible: list[tuple[dict, str]] = []
     for r in rows:
         if r.get("state") == "linked_hidden":
             continue  # soft-deleted linked app — not shown
         if trashed and not _trash_visible_to(user, r):
+            continue
+        if service_apps_need_a_share and service_account_of(r) is not None and r["slug"] not in granted_slugs:
             continue
         collaborates = r["id"] in collaborating_ids
         mine = collaborates or r["owner_user_id"] == user["id"]
@@ -3448,8 +3467,8 @@ async def create_data_app(
                     owner_user_id=user["id"],
                     managed=False,
                 )
-            except (duckdb.ConstraintException, sa_exc.IntegrityError):
-                raise HTTPException(status_code=409, detail="slug_exists")
+            except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+                raise HTTPException(status_code=409, detail="slug_exists") from exc
             try:
                 await run_in_threadpool(_claim_fresh_slug, payload.slug)
             except Exception:
@@ -3482,8 +3501,8 @@ async def create_data_app(
 
         try:
             app_id = repo.create(**kwargs)
-        except (duckdb.ConstraintException, sa_exc.IntegrityError):
-            raise HTTPException(status_code=409, detail="slug_exists")
+        except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+            raise HTTPException(status_code=409, detail="slug_exists") from exc
         try:
             await run_in_threadpool(_claim_fresh_slug, payload.slug)
         except Exception:
@@ -3601,6 +3620,8 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     if out["kind"] == "hosted":
         out["cover_url"] = _cover_url(slug, _cover_paths([row["id"]]).get(row["id"]), _effective_config())
     out["last_deployment"] = _last_deployment_summary(row["id"], viewer=not out["can_edit"])
+    if await run_in_threadpool(opens_in_admin, user, row):
+        out["opens_in_admin"] = True
     if out["can_edit"] and out["kind"] == "hosted":
         out["can_author"] = await run_in_threadpool(_has_data_app_authoring, user)
     if out["kind"] == "hosted" and not row.get("is_draft") and out["my_role"] in ("owner", "admin") and use_pg():
@@ -3807,8 +3828,8 @@ async def _deploy_locked(
                 sha = fast_forward_live(slug, payload.sha)
             except ValueError as exc:
                 if "no commits to deploy" in str(exc):
-                    raise HTTPException(status_code=409, detail="deploy_empty_repo")
-                raise HTTPException(status_code=400, detail=str(exc))
+                    raise HTTPException(status_code=409, detail="deploy_empty_repo") from exc
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         # Deploy-time `agnes-config/tables.json` (soft-fail, never blocks the
         # deploy below): applied BEFORE `redeploy_current` so any table it
@@ -3866,17 +3887,17 @@ async def _deploy_locked(
             await run_in_threadpool(redeploy_current, row)
         except ServiceAccountUnavailableError as exc:
             raise service_account_unavailable(exc) from exc
-        except OwnerNotFoundError:
-            raise HTTPException(status_code=500, detail="owner_not_found")
-        except DraftParentMissingError:
-            raise HTTPException(status_code=409, detail="parent_not_found")
+        except OwnerNotFoundError as err:
+            raise HTTPException(status_code=500, detail="owner_not_found") from err
+        except DraftParentMissingError as err:
+            raise HTTPException(status_code=409, detail="parent_not_found") from err
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except (RunnerUnavailable, RunnerError) as exc:
             # `redeploy_current` already recorded state=error + state_detail
             # via `_handle_runner_failure`; this only decides what the caller
             # of THIS request is told.
-            raise _runner_http_error(exc)
+            raise _runner_http_error(exc) from exc
 
         repo.record_deploy(row["id"], sha)
         repo.set_state(row["id"], "deploying", "starting")
@@ -3925,9 +3946,9 @@ async def mint_git_credential(
     user: dict = Depends(require_data_app_authoring),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Return a git clone URL for the app; for a PAT, browser or Kai-engine caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.
+    """Return a git clone URL for the app; for a PAT or browser caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.
 
-    An Admin reaching someone else's app on an MCP connector, Kai engine or
+    An Admin reaching someone else's app on an MCP connector or
     chat token gets `403 sandbox_credential_not_allowed`, even when also a
     collaborator: that credential would carry the owner's identity and outlive
     the token that asked for it. The app's owner and a collaborator who is not
@@ -3961,8 +3982,8 @@ async def mint_git_credential(
     _reject_linked(row)
     try:
         url = await run_in_threadpool(_git_url_for_caller, row, request, user)
-    except OwnerNotFoundError:
-        raise HTTPException(status_code=500, detail="owner_not_found")
+    except OwnerNotFoundError as exc:
+        raise HTTPException(status_code=500, detail="owner_not_found") from exc
     _audit(conn, user["id"], "data_app.git_credential", f"data_app:{slug}", {})
     return {"git_clone_url": url}
 
@@ -4017,14 +4038,14 @@ async def create_preview_grant(
             anchor_claims=request_credential_anchor_claims(request),
             secure=cookie_secure(request),
         )
-    except SlugNotCookieSafeError:
+    except SlugNotCookieSafeError as exc:
         # The mint's own header-safety refusal (slug unsafe in a cookie name)
         # is deliberate and side-effect-free — surface it as a clean 400, not
         # an unhandled 500. Caught by its dedicated type only: a blanket
         # ValueError catch also relabelled unrelated backend faults
         # (create_access_token claims, repo validation) as a bad app name;
         # those must keep surfacing as 500s (Devin Review on this PR).
-        raise HTTPException(status_code=400, detail="slug_not_cookie_safe")
+        raise HTTPException(status_code=400, detail="slug_not_cookie_safe") from exc
     expires_at = datetime.now(UTC) + timedelta(seconds=_PREVIEW_TOKEN_TTL_S)
     _audit(conn, user["id"], "data_app.preview_grant", f"data_app:{slug}", {})
     # Install the cookie via a real Set-Cookie response header, not just the JSON
@@ -4056,8 +4077,8 @@ async def create_draft(
     they're a ref + a registry row layered on top of the parent's); the
     clone URL handed back points at the parent's repo, since that's the repo
     the branch — and thus any push — actually lives in; it carries a minted
-    credential only for a PAT, browser or Kai-engine caller, and never for a
-    Kai engine token of an Admin who does not own the app
+    credential only for a PAT or browser caller, and never for a
+    chat token of an Admin who does not own the app
     (``_git_url_for_caller``).
 
     The draft starts with its parent's data identity and follows later changes
@@ -4092,8 +4113,8 @@ async def create_draft(
     # must not change WHICH error a caller sees, only when.
     try:
         await run_in_threadpool(_require_owner_can_author, parent, _collaborator_subject(parent, user))
-    except OwnerNotFoundError:
-        raise HTTPException(status_code=500, detail="owner_not_found")
+    except OwnerNotFoundError as exc:
+        raise HTTPException(status_code=500, detail="owner_not_found") from exc
     draft_slug = _draft_slug(slug, payload.branch)
 
     repo = data_apps_repo()
@@ -4107,8 +4128,8 @@ async def create_draft(
             owner_user_id=parent["owner_user_id"],
             idle_timeout_s=min(_DRAFT_IDLE_TIMEOUT_S, _owner_idle_timeout_limit(cfg)),
         )
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        raise HTTPException(status_code=409, detail="slug_exists")
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+        raise HTTPException(status_code=409, detail="slug_exists") from exc
     latest_parent = repo.get_by_slug(slug, include_trashed=True)
     if latest_parent is None or latest_parent.get("trashed_at") is not None:
         repo.delete(draft_id)
@@ -4129,10 +4150,10 @@ async def create_draft(
 
     try:
         ensure_branch(slug, payload.branch, base="main")
-    except ValueError:
+    except ValueError as exc:
         repo.delete(draft_id)
-        raise HTTPException(status_code=409, detail="parent_has_no_main")
-    except subprocess.CalledProcessError:
+        raise HTTPException(status_code=409, detail="parent_has_no_main") from exc
+    except subprocess.CalledProcessError as exc:
         # Belt-and-braces: `_is_git_valid_branch` should already reject
         # everything `git update-ref` refuses, but if some other
         # git-invalid form ever slips past it, fail the same way (400
@@ -4140,7 +4161,7 @@ async def create_draft(
         # unhandled 500 and leaving an orphaned draft row that would turn a
         # retry into a misleading 409 `slug_exists`.
         repo.delete(draft_id)
-        raise HTTPException(status_code=400, detail="invalid_branch")
+        raise HTTPException(status_code=400, detail="invalid_branch") from exc
 
     try:
         # Push credential is against the PROD repo — and bound to the caller's
@@ -4148,14 +4169,14 @@ async def create_draft(
         # hands back the same 24-hour token and must not be the one surface
         # that forgets the binding.
         git_url = await run_in_threadpool(_git_url_for_caller, parent, request, user)
-    except OwnerNotFoundError:
+    except OwnerNotFoundError as exc:
         # Same rollback contract as the two failure paths above — a failed
         # create-draft call must never leave the row or the branch behind,
         # or a retry gets a misleading 409 `slug_exists`.
         repo.delete(draft_id)
         with contextlib.suppress(ValueError):
             delete_branch(slug, payload.branch)
-        raise HTTPException(status_code=500, detail="owner_not_found")
+        raise HTTPException(status_code=500, detail="owner_not_found") from exc
 
     _audit(
         conn,
@@ -4314,10 +4335,10 @@ def _fast_forward_main_to_draft(slug: str, branch: str, expected_head: str) -> t
         raise HTTPException(status_code=409, detail="draft_behind")
     try:
         code_store.fast_forward_branch(slug, "main", head, expected_old=main)
-    except code_store.BranchMoved:
-        raise HTTPException(status_code=409, detail="draft_moved")
-    except code_store.CodeStoreError:
-        raise HTTPException(status_code=409, detail="draft_behind")
+    except code_store.BranchMoved as exc:
+        raise HTTPException(status_code=409, detail="draft_moved") from exc
+    except code_store.CodeStoreError as exc:
+        raise HTTPException(status_code=409, detail="draft_behind") from exc
     return main, head
 
 
@@ -4414,7 +4435,7 @@ async def stop_data_app(
             await run_in_threadpool(_runner().stop, slug, "recreate")
         except (RunnerUnavailable, RunnerError) as exc:
             await run_in_threadpool(_handle_runner_failure, repo, row["id"], exc)
-            raise _runner_http_error(exc)
+            raise _runner_http_error(exc) from exc
 
         repo.set_state(row["id"], "stopped")
         # Spec §8/§10: an explicit stop revokes the service token — unlike
@@ -4471,7 +4492,7 @@ async def trash_data_app(
                 try:
                     await run_in_threadpool(_runner().stop, slug, "recreate")
                 except (RunnerUnavailable, RunnerError) as exc:
-                    raise _runner_http_error(exc)
+                    raise _runner_http_error(exc) from exc
             await run_in_threadpool(_stop_job_runs, current)
             _revoke_service_token(current)
             await run_in_threadpool(repo.update, current["id"], service_token_id="")
@@ -4754,7 +4775,7 @@ async def get_data_app_logs(slug: str, tail: int = 200, user: dict = Depends(get
     try:
         logs = await run_in_threadpool(_runner().logs, slug, tail)
     except (RunnerUnavailable, RunnerError) as exc:
-        raise _runner_http_error(exc)
+        raise _runner_http_error(exc) from exc
     return {"logs": logs}
 
 
@@ -4982,8 +5003,8 @@ async def record_runner_event(
         raise HTTPException(status_code=400, detail="unknown_action")
     try:
         params_size = len(json.dumps(payload.params, default=str).encode("utf-8"))
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=400, detail="params_not_serializable")
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="params_not_serializable") from exc
     if params_size > _MAX_RUNNER_EVENT_PARAMS_BYTES:
         raise HTTPException(status_code=400, detail="params_too_large")
     slug = payload.params.get("slug")

@@ -43,7 +43,7 @@ gwChatManager -> gwTurnHandoff "Publishes the turn record; reads broker-metered 
 gwChatManager -> apiLlmObservability "Hydrates routed turns from actual call records while preserving known usage floors" "in-process"
 gwChatManager -> gwSlackBot "Streams a Slack-started turn back through SlackSinkBridge" "in-process"
 gwChatManager -> gwSlackBot "Streams a Teams-started turn back through TeamsSinkBridge, built from the reply origin on a forwarded message" "in-process"
-gwChatManager -> apiBroker "Checks the token budget; mints kai-agent engine session tokens" "in-process"
+gwChatManager -> apiBroker "Checks the token budget" "in-process"
 gwChatManager -> appState "chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs, unseen agent-post cursors and one chat_card_facts row per card a person could answer" "SQL"
 gwChatManager -> coordination "Per-user session status pub/sub, push presence for the person's open chat, and grants of one-time Slack posting permits" "in-process or Redis"
 gwChatManager -> apiNotify "Queues a push notification when an answer completes or an approval or question is left unanswered, and a retract when that card closes; lists an open card in its sender's Needs you and closes it with the card" "in-process"
@@ -61,7 +61,6 @@ gwNotifications -> coordination "Subscribes to notify:{user}" "in-process or Red
 
 
 gwProvider -> appsRunner "up, pause, resume, rm and stdin; NDJSON frame stream; file read and write" "HTTP + bearer"
-gwProvider -> kaiAgent "Turns, stop, approval and sandbox file reads" "HTTP + SSE, engine JWT"
 gwProvider -> stateDisk "Bind-mounts the user's workspace; caches captured CLI wheel bytes for an exact read-only file mount on selected Copilot starts" "File"
 gwProvider -> apiBroker "Mints the engine session token; consumes the broker's run-budget refusal" "in-process"
 

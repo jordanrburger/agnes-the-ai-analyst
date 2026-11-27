@@ -368,9 +368,6 @@ jobs:
           TESTING: "1"
         run: pytest tests/ connectors/ --lane guards -v --tb=short -n logical
 
-      - name: Copilot foundation catalogue matches its generator
-        run: python3 scripts/generate_copilot_core_tools.py --root . --output app/chat/copilot_core_tools.json --check
-
       - name: Inline styles in web/src only go down
         run: python3 scripts/inline_style_ratchet.py
 

@@ -51,7 +51,11 @@ export function activationConsequences(
       "If the workflow's webhook is turned on in Settings, anything that calls it will start this version.",
     )
   if (typeof trigger.schedule === 'string') {
-    const when = scheduleText(trigger.schedule).replace(/ \((counted from activation)\)$/, ', $1')
+    const zone = typeof trigger.timezone === 'string' ? trigger.timezone : ''
+    const when = scheduleText(trigger.schedule, zone).replace(
+      / \((counted from activation)\)$/,
+      ', $1',
+    )
     lines.push(`Scheduled runs (${when}) will use this version.`)
   }
   return lines

@@ -92,8 +92,8 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
         padded = cursor + "=" * (-len(cursor) % 4)
         stamp, _, notification_id = base64.urlsafe_b64decode(padded.encode()).decode().partition("|")
         created_at = datetime.fromisoformat(stamp)
-    except (ValueError, binascii.Error, UnicodeDecodeError):
-        raise HTTPException(status_code=400, detail="invalid_cursor")
+    except (ValueError, binascii.Error, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="invalid_cursor") from exc
     if not notification_id or created_at.tzinfo is None:
         raise HTTPException(status_code=400, detail="invalid_cursor")
     return created_at, notification_id

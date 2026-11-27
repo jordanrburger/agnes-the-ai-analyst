@@ -57,7 +57,7 @@ agent's owner, each `granted_by` granter, a non-owner caller
 (`src/grant_intersection.py::compute_viewer_intersection`), so no one reaches
 a table through an agent or an app that they could not read directly.
 A person on a stack-scoped credential (an `agnes init` token, an MCP connector,
-the kai-agent web chat) is held to the same god-mode-free rule for the tables on
+the web chat) is held to the same god-mode-free rule for the tables on
 these two paths, admins included: an admin there reads the tables derived from the
 collections they created or are granted, not every collection's. The collections
 and their files still follow admin god-mode on that credential.
@@ -741,7 +741,7 @@ who does not own the app, even if that admin is also a collaborator. The
 credential it issues carries the app owner's identity for 24 hours, so an agent
 token must not obtain it. `POST /api/data-apps/{slug}/drafts` still creates the
 draft on such a token but returns a URL with no credential. The app's owner and a
-collaborator who is not an admin keep both routes on their own connector and Kai
+collaborator who is not an admin keep both routes on their own connector and sandbox
 tokens, and a browser session and a stack PAT are unchanged.
 
 The pause belongs to the admin who set it. `can_access` is also asked about
@@ -773,10 +773,7 @@ Admin god-mode on grants does not apply (ADR
 [0012](adr/0012-native-sandbox-foundation-mcp.md)). The one existing opening
 is a read-only admin route the broker replays under `chat_broker_admin_reads`.
 Co-sessions (participant intersection), agent sessions (`AgentPrincipal`) and
-channel threads never carry an admin identity at all. The embedded kai
-engine's tool token (`app/auth/run_identity.py`, `KAI_ENGINE`) carries no such
-claim, so a kai-engine chat's tools already act with the person's admin rights
-on the `stack` surface; nothing below changes that.
+channel threads never carry an admin identity at all.
 
 The person's admin status is reported separately from the chat's: `GET
 /api/me` (`whoami`) and `server_info` carry `person_is_admin` beside
@@ -803,9 +800,7 @@ Any other method keeps the closure unless the `chat_admin_writes` rollout
 switch is on. The runner's approval card inside the sandbox is not a
 server-side guarantee, because a process the agent starts can reach the broker
 without it. So a write is decided on the server, as described next (ADR
-[0019](adr/0019-chat-admin-delegation.md)). Kai engine chats are not handled:
-their tool token carries no closure, so they keep making admin writes with no
-category and no card.
+[0019](adr/0019-chat-admin-delegation.md)).
 
 #### Categories and defaults
 

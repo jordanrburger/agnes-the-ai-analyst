@@ -2536,8 +2536,8 @@ _CALL_SHAPE = re.compile(r"\A(?P<name>[\w.\-]+)\((?P<args>.*?)\)?\Z", re.DOTALL)
 
 
 def _masked_command(command: str, safe: frozenset[str]) -> str:
-    """The visible ``command`` with each secret blanked. Two shapes reach
-    here: the engine's bare JSON and the native runner's ``name(<json>)``.
+    """The visible ``command`` with each secret blanked. The shape that reaches
+    here is the native runner's ``name(<json>)`` (or a bare JSON object).
     Anything that cannot be parsed keeps only the tool name — better a thin
     disclosure than a password on screen."""
     match = _CALL_SHAPE.match(command.strip())

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { diagramModel, nodeForIssue, overlayFor, stepAnchor, WORKFLOW_LANES } from './diagram'
+import { layoutFlow } from '../../patterns/flowLayout'
+import {
+  AFTER_DECISION,
+  diagramModel,
+  nodeForIssue,
+  overlayFor,
+  stepAnchor,
+  WORKFLOW_LANES,
+} from './diagram'
 import { summarizeSteps } from './present'
 import { DEFINITION_V2 } from './testing/fixtures'
 
@@ -7,27 +15,38 @@ function graphOf(definition: Parameters<typeof diagramModel>[0]) {
   const model = diagramModel(definition)
   const { nodes, edges } = model
   const byTitle = (title: string) => nodes.find((n) => n.title === title)!
-  const next = (from: string) => edges.filter((e) => e.from === from).map((e) => e.to)
+  const next = (from: string) => [
+    ...edges.filter((e) => e.from === from).map((e) => e.to),
+    ...(nodes.find((n) => n.id === from)?.scope === 'branch'
+      ? nodes.filter((n) => n.parent === from && n.shape !== 'slot').map((n) => n.id)
+      : []),
+  ]
+  const intoBranch = (title: string) =>
+    edges.find((e) => e.to === nodes.find((n) => n.title === title)!.parent)
   const reaches = (from: string, to: string, seen = new Set<string>()): boolean => {
     if (from === to) return true
     if (seen.has(from)) return false
     seen.add(from)
     return next(from).some((n) => reaches(n, to, seen))
   }
-  return { ...model, byTitle, next, reaches }
+  return { ...model, byTitle, next, reaches, intoBranch }
 }
 
 describe('diagramModel', () => {
-  it('draws each kind of step as its own card, a decision as a pill and an approval as a gate', () => {
+  it('draws each kind of step as its own card, a decision as a pill and an approval on its action', () => {
     const g = graphOf(DEFINITION_V2)
     expect(g.byTitle('Read')).toMatchObject({ shape: 'card', tone: 'agent', kindLabel: 'Agent' })
     expect(g.byTitle('Ask')).toMatchObject({ shape: 'card', tone: 'person' })
     expect(g.byTitle('Decide?')).toMatchObject({ shape: 'pill', glyph: 'decision' })
-    expect(g.byTitle('Notify')).toMatchObject({ tone: 'action', kindLabel: 'Slack' })
-    expect(g.byTitle('Notify').logo).toBeUndefined()
-    const gate = g.byTitle('Person approves')
-    expect(gate).toMatchObject({ shape: 'gate', detail: 'before Notify' })
-    expect(g.next(gate.id)).toEqual([g.byTitle('Notify').id])
+    const notify = g.byTitle('Notify')
+    expect(notify).toMatchObject({
+      tone: 'action',
+      kindLabel: 'Slack',
+      note: 'Approved by: Person',
+    })
+    expect(notify.logo).toBeUndefined()
+    expect(g.nodes.some((n) => n.shape === 'gate')).toBe(false)
+    expect(g.info.get(notify.noteTarget!)).toMatchObject({ stepKey: 'notify', gate: true })
   })
 
   it('names the Agnes calls by what they do instead of the product name', () => {
@@ -71,15 +90,15 @@ describe('diagramModel', () => {
         },
       ],
     })
-    expect(g.edges.find((e) => e.to === g.byTitle('One').id)?.label).toBe('Always')
-    expect(g.edges.find((e) => e.to === g.byTitle('Two').id)?.label).toBe('Never')
+    expect(g.intoBranch('One')?.label).toBe('Always')
+    expect(g.intoBranch('Two')?.label).toBe('Never')
   })
 
   it('calls a case without a condition an option', () => {
     const g = graphOf({
       do: [{ pick: { switch: [{ do: [{ one: { agent: 'a' } }] }, { default: 'end' }] } }],
     })
-    expect(g.edges.find((e) => e.to === g.byTitle('One').id)?.label).toBe('Option 1')
+    expect(g.intoBranch('One')?.label).toBe('Option 1')
   })
 
   it('starts at a trigger card that says when it runs', () => {
@@ -94,13 +113,14 @@ describe('diagramModel', () => {
   it('ends the workflow where a switch defaults to end, and where there is no default', () => {
     const withEnd = graphOf(DEFINITION_V2)
     const decide = withEnd.byTitle('Decide?').id
-    expect(withEnd.reaches(withEnd.byTitle('Ask').id, withEnd.byTitle('Person approves').id)).toBe(
-      true,
-    )
+    expect(withEnd.reaches(withEnd.byTitle('Ask').parent!, withEnd.byTitle('Notify').id)).toBe(true)
     const end = withEnd.byTitle('End')
-    expect(withEnd.next(decide)).toContain(end.id)
+    const closing = withEnd.nodes.find((n) => n.id === end.parent)!
+    expect(closing).toMatchObject({ shape: 'group', title: 'otherwise', scope: 'branch' })
+    expect(withEnd.next(decide)).toContain(closing.id)
     expect(withEnd.next(end.id)).toEqual([])
-    expect(withEnd.edges.find((e) => e.to === end.id)?.label).toBe('otherwise')
+    expect(withEnd.next(closing.id)).toEqual([end.id])
+    expect(withEnd.edges.find((e) => e.to === closing.id)?.label).toBe('otherwise')
 
     const noDefault = graphOf({
       do: [
@@ -109,9 +129,11 @@ describe('diagramModel', () => {
       ],
     })
     const pick = noDefault.byTitle('Pick?').id
-    expect(noDefault.next(pick)).toContain(noDefault.byTitle('End').id)
+    expect(noDefault.next(pick)).toContain(noDefault.byTitle('End').parent)
     expect(noDefault.next(pick)).not.toContain(noDefault.byTitle('After').id)
-    expect(noDefault.reaches(noDefault.byTitle('One').id, noDefault.byTitle('After').id)).toBe(true)
+    expect(noDefault.reaches(noDefault.byTitle('One').parent!, noDefault.byTitle('After').id)).toBe(
+      true,
+    )
   })
 
   it('draws a fork and a loop as groups holding their steps, and leaves them as one', () => {
@@ -149,7 +171,8 @@ describe('diagramModel', () => {
         },
       ],
     })
-    expect(g.byTitle('End').parent).toBe(g.byTitle('Again').id)
+    const closing = g.nodes.find((n) => n.id === g.byTitle('End').parent)!
+    expect(closing.parent).toBe(g.byTitle('Again').id)
   })
 
   it('draws a nested workflow as a stacked card and an empty group without failing', () => {
@@ -262,12 +285,11 @@ describe('editing addresses', () => {
     expect(first?.to).toBe(idOf(model, 'draft'))
     expect(first?.insert?.id).toBe('slot::do:^')
     expect(first?.insert?.label).toBe('Add a step at the start')
-    const always = model.edges.find((e) => e.insert?.id === 'slot:route:case:0:^')
-    expect(always?.label).toBe('Always')
-    expect(always?.to).toBe(idOf(model, 'send', true))
-    expect(model.edges.filter((e) => e.insert?.id === 'slot::do:route').map((e) => e.from)).toEqual(
-      ['slot:route:case:0:send', 'slot:route:default:log'],
-    )
+    const always = model.edges.find((e) => e.label === 'Always')
+    expect(model.nodes.find((n) => n.id === always?.to)).toMatchObject({ scope: 'branch' })
+    expect(model.nodes.find((n) => n.id === 'slot:route:case:0:^')?.parent).toBe(always?.to)
+    const joined = model.edges.find((e) => e.insert?.id === 'slot::do:route')
+    expect(model.nodes.find((n) => n.id === joined?.from)?.title).toBe(AFTER_DECISION)
     expect(model.nodes.find((n) => n.id === 'slot:again:do:^')?.parent).toBe(idOf(model, 'again'))
     expect(model.nodes.find((n) => n.id === 'slot:left:do:one')?.parent).toBe(idOf(model, 'fan'))
   })
@@ -298,9 +320,7 @@ describe('editing addresses', () => {
     expect(at('draft')).toBe('do[0].draft')
     expect(at('route')).toBe('do[1].route')
     expect(at('send')).toBe('do[1].route.switch[0].do[0].send')
-    expect(model.info.get(idOf(model, 'send', true))?.validatorPath).toBe(
-      'do[1].route.switch[0].do[0].send',
-    )
+    expect(model.info.get(idOf(model, 'send', true))?.validatorPath).toBeUndefined()
     expect(at('log')).toBe('do[1].route.switch[1].default[0].log')
     expect(at('one')).toBe('do[2].fan.fork.left.do[0].one')
     expect(at('right')).toBe('do[2].fan.fork.right')
@@ -317,7 +337,7 @@ describe('editing addresses', () => {
       idOf(model, 'send'),
     )
     expect(nodeForIssue(model, 'do[1].route.switch[0].do[0].send.approval')).toBe(
-      idOf(model, 'send', true),
+      idOf(model, 'send'),
     )
     expect(nodeForIssue(model, 'do[1].route.switch[0].do[0].sender')).toBe(idOf(model, 'route'))
     expect(nodeForIssue(model, 'do[3].again.for.max_iterations')).toBe(idOf(model, 'again'))
@@ -337,7 +357,7 @@ describe('editing addresses', () => {
     })
     expect(g.byTitle('Draft summary').kindLabel).toBe('Agent')
     expect(g.info.get(g.byTitle('Draft summary').id)?.path).toBe('Draft summary')
-    expect(g.byTitle('Person approves').detail).toBe('before Tell finance')
+    expect(g.byTitle('Tell finance').note).toBe('Approved by: Person')
     expect(g.byTitle('Is it urgent?').shape).toBe('pill')
     expect(g.byTitle('Plain')).toBeTruthy()
   })
@@ -365,24 +385,16 @@ describe('overlayFor', () => {
     expect(run(['read', 'running'])[idOf('Read')]).toMatchObject({ tone: 'running' })
   })
 
-  it('shows a waiting approval on the gate and not on the action', () => {
-    const marks = run(['notify', 'waiting_for_approval'])
-    expect(marks[idOf('Person approves')]).toMatchObject({ tone: 'needs-you' })
-    expect(marks[idOf('Notify')]).toBeUndefined()
-    const sent = run(['notify', 'succeeded'])
-    expect(sent[idOf('Person approves')]).toMatchObject({ finished: true })
-    expect(sent[idOf('Notify')]).toMatchObject({ finished: true })
-    const refused = run(['notify', 'rejected'])
-    expect(refused[idOf('Person approves')]).toMatchObject({ tone: 'failed' })
-    expect(refused[idOf('Notify')]).toBeUndefined()
-  })
-
-  it('reads a refusal from the decision, so the gate shows it and the action stays unmarked', () => {
-    const marks = overlayFor(g, [
+  it('shows a waiting or refused approval on the action itself', () => {
+    expect(run(['notify', 'waiting_for_approval'])[idOf('Notify')]).toMatchObject({
+      tone: 'needs-you',
+    })
+    expect(run(['notify', 'succeeded'])[idOf('Notify')]).toMatchObject({ finished: true })
+    expect(run(['notify', 'rejected'])[idOf('Notify')]).toMatchObject({ tone: 'failed' })
+    const decided = overlayFor(g, [
       { step_path: 'notify', state: 'failed', decision: { rejected: true } },
     ])
-    expect(marks[idOf('Person approves')]).toMatchObject({ tone: 'failed' })
-    expect(marks[idOf('Notify')]).toBeUndefined()
+    expect(decided[idOf('Notify')]).toMatchObject({ tone: 'failed' })
   })
 
   it('marks a step the run stopped as stopped, not failed', () => {
@@ -392,16 +404,15 @@ describe('overlayFor', () => {
     expect(marks[idOf('Ask')]).toMatchObject({ tone: 'stopped' })
   })
 
-  it('marks an approval stopped, not finished or unreached, when the run stopped its step', () => {
+  it('marks an approved or unapproved step stopped when the run stopped it', () => {
     const marks = overlayFor(g, [
       { step_path: 'notify', state: 'failed', decision: { cancelled: true } },
     ])
-    expect(marks[idOf('Person approves')]).toMatchObject({ tone: 'stopped', label: 'Stopped' })
+    expect(marks[idOf('Notify')]).toMatchObject({ tone: 'stopped', label: 'Stopped' })
     const approved = overlayFor(g, [
       { step_path: 'notify', state: 'failed', decision: { cancelled: true }, approved: true },
     ])
-    expect(approved[idOf('Person approves')]).toMatchObject({ finished: true })
-    expect(marks[idOf('Notify')]).toMatchObject({ tone: 'stopped' })
+    expect(approved[idOf('Notify')]).toMatchObject({ tone: 'stopped' })
   })
 
   it('takes the worst state when a step ran several times', () => {
@@ -420,16 +431,45 @@ describe('workflow lanes', () => {
     return nodes.map((n) => [n.kindLabel === 'Approval' ? 'Approval' : n.title, n.lane])
   }
 
-  it('names the four lanes top to bottom', () => {
+  it('names the lanes top to bottom', () => {
     expect(WORKFLOW_LANES.map((lane) => lane.label)).toEqual([
       'People',
       'Agents',
       'Checks',
+      'Agnes data',
+      'Artifacts',
       'Actions',
     ])
   })
 
-  it('files each element by its category and keeps the action apart from its approval', () => {
+  it('files an Agnes data or Artifacts action in its own lane', () => {
+    const actions = new Map([
+      ['agnes.query', { title: 'Run a fixed query', icon: 'data', service: 'Agnes data' }],
+      [
+        'artifact.publish',
+        { title: 'Publish a new version', icon: 'artifact', service: 'Artifacts' },
+      ],
+      ['slack.post_message', { title: 'Post a Slack message', icon: 'slack', service: 'Slack' }],
+    ])
+    const { nodes } = diagramModel(
+      {
+        do: [
+          { read: { call: 'agnes.query' } },
+          { publish: { call: 'artifact.publish' } },
+          { send: { call: 'slack.post_message' } },
+        ],
+      },
+      { actions },
+    )
+    const steps = nodes.filter((n) => ['Read', 'Publish', 'Send'].includes(n.title))
+    expect(steps.map((n) => [n.title, n.lane])).toEqual([
+      ['Read', 'data'],
+      ['Publish', 'artifacts'],
+      ['Send', 'actions'],
+    ])
+  })
+
+  it('files each element by its category and keeps an approval on its action', () => {
     expect(
       lanesOf({
         do: [
@@ -450,15 +490,12 @@ describe('workflow lanes', () => {
       ['Think', 'agents'],
       ['Person', 'people'],
       ['Read', 'actions'],
-      ['Approval', 'people'],
       ['Send', 'actions'],
-      ['Approval', 'checks'],
       ['Wire', 'actions'],
-      ['Approval', 'checks'],
       ['Both', 'actions'],
-      ['Approval', 'checks'],
       ['Hand', 'actions'],
       ['Pick?', 'checks'],
+      ['otherwise', undefined],
       ['End', undefined],
       ['Once', 'checks'],
       ['Child', 'actions'],
@@ -536,5 +573,86 @@ describe('an action step', () => {
     expect(summarizeSteps(definition, { actionTitles: titles })[0]?.text).toBe(
       'Post a Slack message, no approval needed',
     )
+  })
+})
+
+describe('a switch branch that wraps onto a new row', () => {
+  const definition = {
+    do: [
+      { ask: { human: 'someone', title: 'Ask' } },
+      {
+        approve: {
+          title: 'Price fix approval',
+          switch: [
+            {
+              when: '${ask.approved}',
+              do: [
+                {
+                  draft: {
+                    agent: 'analyst',
+                    task: 'Draft new list prices',
+                    title: 'Draft the list',
+                  },
+                },
+                { stage: { call: 'artifact.write', title: 'Stage the new prices' } },
+              ],
+            },
+            { default: 'end' },
+          ],
+        },
+      },
+    ],
+  } as Parameters<typeof diagramModel>[0]
+
+  it('frames each branch, joins them before what follows, and names the two add buttons apart', () => {
+    const model = diagramModel(definition, { edit: true })
+    const frame = model.nodes.find((n) => n.scope === 'branch' && n.shape === 'group')
+    expect(frame).toBeDefined()
+    const inside = model.nodes.filter((n) => n.parent === frame!.id).map((n) => n.title)
+    expect(inside).toEqual(expect.arrayContaining(['Draft the list', 'Stage the new prices']))
+    const after = model.nodes.find((n) => n.title === AFTER_DECISION)!
+    expect(model.edges.filter((e) => e.to === after.id).map((e) => e.from)).toContain(frame!.id)
+    const labels = model.slots.map((slot) => slot.label)
+    expect(labels.filter((label) => label.startsWith('Add a step to “'))).toHaveLength(2)
+    expect(labels).toContain('Add a step after the decision “Price fix approval”')
+    const branchEnd = model.nodes.find(
+      (n) => n.shape === 'slot' && n.title.includes('after “Stage'),
+    )!
+    const decisionAdd = model.nodes.find((n) => n.shape === 'slot' && n.scope === 'decision')!
+    expect(branchEnd).toMatchObject({ scope: 'branch', parent: frame!.id })
+    expect(decisionAdd.parent).toBeUndefined()
+    expect(model.edges.some((e) => e.from === branchEnd.id && e.to === decisionAdd.id)).toBe(false)
+  })
+
+  it('wraps a whole decision onto the new row, its lines running only rightwards or down', async () => {
+    const lead = ['one', 'two', 'three', 'four'].map((name) => ({
+      [name]: { agent: 'analyst', task: `Do ${name}` },
+    }))
+    const long = {
+      do: [...lead, ...(definition.do as unknown[])],
+    } as Parameters<typeof diagramModel>[0]
+    const model = diagramModel(long, { edit: true })
+    const layout = await layoutFlow(model.nodes, model.edges, false, false, 1400)
+    expect(layout.wrapped).toBe(true)
+    const placed = new Map(layout.nodes.map((n) => [n.id, n]))
+    const pill = model.nodes.find((n) => n.title === 'Price fix approval?')!
+    const unit = model.nodes.filter((n) => n.unit === pill.id && n.shape === 'group')
+    expect(unit).toHaveLength(2)
+    const at = placed.get(pill.id)!
+    for (const frame of unit) {
+      const box = placed.get(frame.id)!
+      expect(box.x).toBeGreaterThan(at.x + at.width)
+      expect(box.y + box.height).toBeGreaterThan(at.y)
+      expect(box.y).toBeLessThan(at.y + at.height + 200)
+    }
+    const inside = new Set([
+      pill.id,
+      ...model.nodes.filter((n) => n.unit === pill.id).map((n) => n.id),
+    ])
+    for (const edge of layout.edges.filter((e) => inside.has(e.from) && inside.has(e.to))) {
+      for (let i = 1; i < edge.points.length; i++) {
+        expect(edge.points[i]!.x).toBeGreaterThanOrEqual(edge.points[i - 1]!.x)
+      }
+    }
   })
 })

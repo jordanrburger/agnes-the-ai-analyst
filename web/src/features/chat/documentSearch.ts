@@ -10,6 +10,7 @@ export interface SearchedIn {
   count: number
   names: string[]
   folders: string[]
+  formats?: string[]
 }
 
 export interface DocumentSearch {
@@ -36,10 +37,25 @@ const searchedInOf = (part: ToolPart): SearchedIn | null => {
       typeof where.path_prefix === 'string' && where.path_prefix.trim()
         ? [where.path_prefix.trim()]
         : [],
+    ...(Array.isArray(where.formats) && where.formats.length > 0
+      ? {
+          formats: where.formats.filter(
+            (format): format is string => typeof format === 'string' && format !== '',
+          ),
+        }
+      : {}),
   }
 }
 
-export const searchedInText = (where: SearchedIn): string => {
+const onlyFormats = (where: SearchedIn) =>
+  where.formats?.length
+    ? ` (${where.formats.map((format) => format.toUpperCase()).join(', ')} only)`
+    : ''
+
+export const searchedInText = (where: SearchedIn): string =>
+  `${scopeText(where)}${onlyFormats(where)}`
+
+const scopeText = (where: SearchedIn): string => {
   const folders = where.folders.map(folderLabel)
   if (folders.length === 1) return `Searched ${folders[0]}`
   if (folders.length === 2) return `Searched ${folders[0]} and ${folders[1]}`
@@ -55,10 +71,15 @@ const mergeSearchedIn = (all: readonly SearchedIn[]): SearchedIn | null => {
   if (all.length === 0) return null
   const names = [...new Set(all.flatMap((where) => where.names))].sort()
   const scoped = all.every((where) => where.folders.length > 0)
+  const formatsKey = (where: SearchedIn) => [...(where.formats ?? [])].sort().join(',')
+  const first = all[0]?.formats ?? []
+  const narrowed =
+    first.length > 0 && all.every((where) => formatsKey(where) === formatsKey(all[0] ?? where))
   return {
     count: Math.max(...all.map((where) => where.count), names.length),
     names,
     folders: scoped ? [...new Set(all.flatMap((where) => where.folders))] : [],
+    ...(narrowed ? { formats: first } : {}),
   }
 }
 

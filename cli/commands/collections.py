@@ -81,7 +81,7 @@ def create_collection(
         if as_json:
             render_typed_error(exc, as_json=True)
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     if as_json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
@@ -139,7 +139,7 @@ def edit_collection(
         body = api_patch_json(f"/api/collections/{collection_id}", payload)
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     if as_json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
@@ -164,7 +164,7 @@ def list_collections(
         body = api_get_json("/api/collections")
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     if as_json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
@@ -223,7 +223,7 @@ def search_collections(
         body = api_get_json("/api/collections/search", **params)
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     from src.mcp_tooling import fence_knowledge_text, mark_knowledge_json
 
@@ -244,6 +244,9 @@ def search_collections(
             typer.echo("   or `agnes collections show <id> --q <term>` to see the real paths.)")
         else:
             typer.echo("No matches.")
+        if format_clean and body.get("searched_collections"):
+            listed = ", ".join(f.lstrip(".").upper() for f in format_clean)
+            typer.echo(f"  (searched only {listed} files. Drop --format to search every format.)")
         return
     lines = []
     for r in results:
@@ -280,7 +283,7 @@ def show_collection(
         detail = api_get_json(f"/api/collections/{collection_id}")
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     # A blank `--q` means "no filter", never "match nothing" — omit it
     # entirely rather than sending `q=""` to the server.
@@ -292,7 +295,7 @@ def show_collection(
         files_page = api_get_json(f"/api/collections/{collection_id}/files", **params)
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     files = files_page.get("files", [])
     total = files_page.get("total", len(files))
@@ -467,7 +470,7 @@ def cat_file(
             return api_get_json(path, **params)
         except V2ClientError as exc:
             typer.echo(str(exc), err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from exc
 
     if as_json:
         typer.echo(json_lib.dumps(mark_knowledge_json(_page(offset, limit)), indent=2, default=str))
@@ -593,7 +596,7 @@ def reingest_file(
         out = api_post_json(f"/api/collections/{collection_id}/files/{file_id}/reingest", {})
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
     typer.echo(f"reingest queued: {out.get('file_id', file_id)} status={out.get('processing_status', '?')}")
 
 
@@ -716,7 +719,7 @@ def remove_collection(
         api_delete(f"/api/collections/{collection_id}")
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
     typer.echo(f"Deleted: {collection_id} (its documents are being purged in the background)")
 
 
@@ -740,5 +743,5 @@ def remove_file(
         api_delete(f"/api/collections/{collection_id}/files/{file_id}")
     except V2ClientError as exc:
         typer.echo(str(exc), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
     typer.echo(f"Deleted file: {file_id}")

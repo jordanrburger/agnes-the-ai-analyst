@@ -188,6 +188,23 @@ def test_a_held_report_whose_reporter_is_its_groups_only_member_routes_to_the_co
     assert issue_triage_repo().get(awaited)["responder_id"] == "default"
 
 
+def test_a_held_report_the_tracker_would_now_refuse_routes_to_the_coordinators(env, monkeypatch):
+    from src.issue_triage import REASON_TRACKER_REFUSED
+    from src.repositories import issue_triage_repo
+
+    env["picks"].responder_id = "support"
+    issue_id = env["fake"].file(ANA, "The export fails").report_id
+    assert run_triage(issue_id) == {"state": "decided", "responder_id": "support", "held": True}
+    monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", (datetime.now(UTC) + timedelta(days=1)).isoformat())
+
+    _time_out(issue_id)
+
+    moves = issue_triage_repo().list_moves(issue_id)
+    assert [(m["move"], m["to_responder_id"]) for m in moves] == [("triage", "support"), ("answer_routed", "default")]
+    assert moves[-1]["reason"].endswith(REASON_TRACKER_REFUSED)
+    assert env["filed"] == [] and needs_you(issue_id) == ["coord1"]
+
+
 def test_the_sweep_routes_a_hold_whose_timeout_job_was_lost(env):
     from app.worker.kinds_issue_triage import sweep
     from src.db_pg import get_engine
@@ -408,6 +425,42 @@ def test_the_conversation_before_routing_goes_with_the_filing_and_is_not_sent_ag
     for pending in repo().list_pending_comments():
         sender.deliver_comment(pending)
     assert [p["comment"]["id"] for p in sent[1:]] == [reply_id]
+
+
+def test_a_followup_on_a_filed_report_reaches_the_tracker_at_once_and_in_order(env, monkeypatch):
+    import app.services.support_sender as sender
+
+    env["picks"].responder_id = "support"
+    fake = env["fake"]
+    thread = fake.file(ANA, "Login loops")
+    issue_id = thread.report_id
+    run_triage(issue_id)
+    sent: list[str] = []
+
+    def _post(payload, *, op):
+        sent.append(payload["comment"]["id"])
+        return {"external_comment_id": f"C-{payload['comment']['id']}"}
+
+    monkeypatch.setattr(sender, "_post", _post)
+    assert (
+        _answer(fake, report_id=issue_id, message_id="A1", body="Clear cookies.", verdict="solved").status_code == 200
+    )
+    held = _followup(fake, report_id=issue_id, message_id="F1", body="Then sign in again.")
+    assert held.status_code == 201, held.text
+    assert sent == [] and env["filed"] == []
+
+    staff = env["client"].post(f"/api/issues/{issue_id}/comments", json={"body": "On it."}, headers=env["admin"])
+    assert staff.status_code == 201, staff.text
+    run_route(issue_id)
+    assert env["filed"] == [issue_id]
+    for pending in repo().list_pending_comments():
+        sender.deliver_comment(pending)
+    sent.clear()
+
+    followup = _followup(fake, report_id=issue_id, message_id="F2", body="Also clear the cache.")
+    assert followup.status_code == 201, followup.text
+    reply = fake.send(thread, ANA, "still looping")
+    assert sent == [followup.json()["comment_id"], reply["comment_id"]]
 
 
 def test_answers_are_refused_late_and_from_another_connector(env):

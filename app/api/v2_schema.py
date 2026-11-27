@@ -61,7 +61,7 @@ def _fetch_bq_schema(bq, dataset: str, table: str, *, project: str | None = None
     except Exception as e:
         # Any other BQ-side exception goes through translate_bq_error so
         # the response status is classified correctly.
-        raise translate_bq_error(e, bq.projects, bad_request_status="upstream_error")
+        raise translate_bq_error(e, bq.projects, bad_request_status="upstream_error")  # noqa: B904
 
     return [
         {
@@ -536,21 +536,21 @@ def schema(
         except Exception:
             logger.exception("audit_log write failed on error path for catalog.schema; continuing")
         if isinstance(exc, NotFound):
-            raise HTTPException(status_code=404, detail=f"table {table_id!r} not found")
+            raise HTTPException(status_code=404, detail=f"table {table_id!r} not found") from exc
         if isinstance(exc, PermissionError):
             from src.rbac import deny_table
 
-            raise deny_table(user, table_id, surface="catalog.schema")
+            raise deny_table(user, table_id, surface="catalog.schema") from exc
         if isinstance(exc, ValueError):
             raise HTTPException(
                 status_code=400,
                 detail={"error": "unsafe_identifier", "message": str(exc), "details": {}},
-            )
+            ) from exc
         if isinstance(exc, PolicyIdentityUnresolvable):
-            raise HTTPException(status_code=403, detail=exc.detail())
+            raise HTTPException(status_code=403, detail=exc.detail()) from exc
         if isinstance(exc, PolicyError):
-            raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+            raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
         raise HTTPException(
             status_code=BqAccessError.HTTP_STATUS.get(exc.kind, 500),  # type: ignore[union-attr]
             detail={"error": exc.kind, "message": exc.message, "details": exc.details},  # type: ignore[union-attr]
-        )
+        ) from exc

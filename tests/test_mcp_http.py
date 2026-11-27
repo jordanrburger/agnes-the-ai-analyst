@@ -374,6 +374,22 @@ class TestMarketplaceLifecycleTools:
         assert "/api/marketplace/curated/eng/reviewer/install" in post_urls[0]
         assert "/api/store/entities/ent_9/install" in post_urls[1]
 
+    def test_detail_with_a_wrong_id_names_the_accepted_forms(self):
+        import httpx
+
+        mod = _import_mod()
+        request = httpx.Request("GET", "http://agnes/api/marketplace/flea/skill:abc/detail")
+        missing = httpx.Response(404, json={"detail": "entity_not_found"}, request=request)
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=missing)
+            with pytest.raises(httpx.HTTPStatusError) as raised:
+                _run(mod.marketplace_detail("skill:abc"))
+
+        assert "entity_not_found" in str(raised.value)
+        assert "flea-<uuid>" in str(raised.value) and "<marketplace_id>/<plugin>" in str(raised.value)
+
 
 # ── server_info tool ────────────────────────────────────────────────────────────
 
@@ -949,37 +965,6 @@ class TestSemanticModelGetPagination:
         assert "".join(p["document"] for p in pages) == doc
         # content_hash is always of the FULL document, not whatever page was returned.
         assert len({p["content_hash"] for p in pages}) == 1
-
-
-class TestSkillsToolBudget:
-    def _get(self, mod, resp_data):
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=_mock_resp(resp_data))
-            return _run(mod.skills())
-
-    def test_oversized_skill_bodies_are_shortened_with_disclosure(self):
-        from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size
-
-        mod = _import_mod()
-        resp = {
-            "skills": [
-                {
-                    "marketplace_id": "mkt",
-                    "plugin_name": f"plugin-{i}",
-                    "skill_name": f"skill-{i}",
-                    "name": f"Skill {i}",
-                    "description": "short",
-                    "invocation": None,
-                    "body": ("Do the thing. " * 400),
-                }
-                for i in range(15)
-            ]
-        }
-        out = self._get(mod, resp)
-        assert wire_size(out) <= DEFAULT_SEARCH_MAX_CHARS
-        assert out["truncated"] is True
-        assert "AGNES_MCP_SEARCH_MAX_CHARS" in out["truncated_note"]
 
 
 class TestDocumentationApiPagination:

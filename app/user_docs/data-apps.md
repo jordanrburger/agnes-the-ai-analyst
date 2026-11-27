@@ -47,12 +47,14 @@ stop it, read its logs and change who can see it. If Artifacts is turned off
 on your instance, apps have their own [Apps](/apps) page instead.
 
 An app that runs as a service account (see *Running an app as a service
-account* below) is still a hosted app, and it carries a second mark, **Service
-app**, with the name of the account it runs as. It is listed with your other
-apps. On the [Apps](/apps) page **Filter → Type → Service app** lists only
-those apps, and **Filter → Type → Not a service app** hides them. Where apps are listed in Artifacts, the row shows the same mark and
-**Filter → Type** works the same way. `agnes app list` shows such an app as
-`hosted (service app)`.
+account* below) is a service app. It does a job for the instance, so admins
+manage it in Admin, and it is listed with your apps only when it has been
+shared with you, with a group you are in or with everyone, for example a
+dashboard you use. Owning it, collaborating on it or being an admin does not
+list it. Where it is listed it is still a hosted app and carries a second
+mark, **Service app**, with the name of the account it runs as; `agnes app
+list` shows it as `hosted (service app)`. Its page opens at its usual address
+for everyone who may open it.
 
 ## Who can build one
 
@@ -174,6 +176,9 @@ an admin shares one with a group or with everyone, and {{ brand }} asks the
 admin to confirm first and records the confirmation in the audit log. Its
 owner and collaborators can still make it private or remove a group. An admin
 who binds an app that is already shared is asked to confirm in the same way.
+Admins find every service app in Admin › Apps (**Filter → Type → Service
+app**), on the service account's page and with `agnes admin apps usage
+--service`.
 
 If an admin adds a row-level access rule to a table after an owner-mode app has been shared, the admin is warned and the change is audited, but the app keeps running unchanged until you switch it. A linked app, which {{ brand }} does not run, is flagged too, and what its viewers see depends on the identity the app itself uses to query {{ brand }}.
 
@@ -1018,11 +1023,11 @@ headers your app reads, in the same file, and sync it:
 }
 ```
 
-An action has a `name`, a `description`, a `method` (`POST`, `PUT`, `PATCH` or
-`DELETE`), a `path` inside your app (`{parameter}` in it is filled with that
+An action has a `name`, a `description`, a `method` (`GET`, `POST`, `PUT`, `PATCH` or
+`DELETE`; `GET` only with `"read_only": true`), a `path` inside your app (`{parameter}` in it is filled with that
 parameter's value, which must be required or have a default) and typed
 `parameters`; the others are sent as a JSON body (as a query string for
-`DELETE`). Agnes calls the app itself, as the person the agent acts for, and
+`DELETE` and `GET`). Agnes calls the app itself, as the person the agent acts for, and
 adds a signed `X-Agnes-Viewer` header plus the headers you list in
 `identity_headers`. A header value is plain ASCII text with `{email}`, `{name}`, `{id}`
 (the person the agent acts for), `{agent}` (the agent's id) and `{acting_as}`
@@ -1039,9 +1044,10 @@ need at least one header.
 
 An agent calls an action with `agnes app actions call <slug> <action> --param
 name=value` or the `data_app_action_call` tool; a sleeping app is started, and the call
-runs at once when the app is up in time, otherwise it answers `409 app_waking` and the agent calls again after
-about 30 seconds; a stopped or failed app
-answers `409 app_not_running`. The call is audited as
+runs at once when the app is up in time. Otherwise the answer is `409 app_waking` (the app was asleep and has just been
+started) or `409 app_starting` (it was already starting), each with `retry_after_seconds: 30` and a message that tells the
+agent to say so to the person and call the same action again after about 30 seconds, as long as it gets one of
+them; a stopped or failed app answers `409 app_not_running` and the agent does not retry. The call is audited as
 `data_app.agent_action_call` without its parameters, and what the app answers
 comes back as untrusted data with the app's status code. Only the agents you
 allowed (**Limit to these agents**) can call it.
@@ -1057,7 +1063,19 @@ nothing in your app, for example a lookup that must go through your own logic. T
 the Ask panel then runs it with the `data_app_action_read` tool, or
 `agnes app actions call --read-only`, with no approval card; Agnes refuses that call with
 `409 action_not_read_only` for any action that is not marked. Every other action keeps the
-Allow card. Agnes cannot check your code, so only declare `read_only` for an action that
+Allow card.
+
+**Data that stays in your app or at a third party.** A read-only action is also the way to
+let an agent read data that is not registered in Agnes and is never copied into it, for
+example rows your app reads live from another system. Declare a `GET` action, check the
+caller's rights in your app from the signed `X-Agnes-Viewer` identity (a refusal, such as
+`403`, comes back to the agent as the app's status code), and answer with JSON rows (a list
+of objects, or `{"rows": [...]}`). Agnes then adds a `table` (`columns`, `rows`, `row_count`,
+`truncated`) next to the raw `body`. Nothing is stored in Agnes; the answer is limited to
+64 KB, so aggregate in the app or let the action take paging parameters (an offset and a limit)
+that the agent sets, and keep every page under 64 KB. When the agent reads in a chat, the answer it received is part of that chat's history, like any other message in it.
+
+Agnes cannot check your code, so only declare `read_only` for an action that
 truly only reads: the flag is yours, an agent trusts it, and every call is audited with
 the flag's value.
 

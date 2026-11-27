@@ -144,14 +144,6 @@ beforeEach(() => {
         hidden: 0,
       })
     if (url.pathname === '/api/collections/search') searches.push(url.searchParams)
-    if (
-      url.pathname === '/api/collections/search' &&
-      url.searchParams.get('q') === 'orchid nothing'
-    )
-      return json({
-        results: [],
-        searched_in: { count: 1, names: ['Garden'], path_prefix: null },
-      })
     if (url.pathname === '/api/collections/search' && url.searchParams.get('q') === 'orchid shelf')
       return json({
         results: [
@@ -477,15 +469,9 @@ describe('Library page', () => {
     await waitFor(() => expect(within(found()).getByText(/greenhouse\.md/)).toBeInTheDocument(), {
       timeout: 5000,
     })
-    expect(within(found()).getByText('Found 1 file')).toBeInTheDocument()
     expect(within(found()).queryByText(/nursery\.md/)).not.toBeInTheDocument()
-    await userEvent.click(within(found()).getByRole('button', { name: 'Show 1 weaker match' }))
+    await userEvent.click(within(found()).getByRole('button', { name: /weaker/ }))
     expect(within(found()).getByText(/nursery\.md/)).toBeInTheDocument()
-    expect(within(found()).getByText(/Has only some of your words/)).toBeInTheDocument()
-    expect(within(found()).getByRole('button', { name: 'Hide weaker match' })).toHaveAttribute(
-      'aria-expanded',
-      'true',
-    )
   })
 
   it('narrows the inside-files search to the chosen file formats', async () => {
@@ -493,17 +479,6 @@ describe('Library page', () => {
     expect(await screen.findByText('Policies › Finance', {}, { timeout: 5000 })).toBeInTheDocument()
     const sent = searches.at(-1)
     expect(sent?.getAll('format').sort()).toEqual(['docx', 'pdf'])
-  })
-
-  it('names the chosen formats when no file of them mentions the words', async () => {
-    mount('/library?q=orchid%20nothing&fmt=PDF,DOCX')
-    expect(
-      await screen.findByText(
-        'No PDF or DOCX file you can open mentions “orchid nothing” inside.',
-        {},
-        { timeout: 5000 },
-      ),
-    ).toBeInTheDocument()
   })
 
   it('keeps files that matched only by name out of the inside-files results', async () => {

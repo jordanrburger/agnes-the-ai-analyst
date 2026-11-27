@@ -25,8 +25,9 @@ Two files carry it:
 | `docker-compose.gcp-logging.yml` | puts every service on the `fluentd` driver, addressed at loopback |
 | `infra/modules/customer-instance/files/ops-agent-config.yaml` | the agent's receiver + the two processors that make the entries structured |
 
-The kai-agent turn engine (`kai-agent`, `kai-agent-migrate`, `kai-agent-pg`)
-is defined only in the module-written `docker-compose.kai-agent.yml`, so the
+The deprecated kai-agent turn engine overlay (`kai-agent`, `kai-agent-migrate`,
+`kai-agent-pg`; removed from the application, kept in the infra module until a
+follow-up change) is defined only in the module-written `docker-compose.kai-agent.yml`, so the
 overlay above cannot name it. When the overlay is armed, at boot or by a
 later auto-upgrade tick whose probe finds the collector, the same `logging`
 block is copied into each of those services

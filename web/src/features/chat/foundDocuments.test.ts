@@ -118,6 +118,49 @@ describe('found documents', () => {
     ])
   })
 
+  it('needs every search word as a whole word, short ones included', () => {
+    const documents = documentsOf({
+      ...search([
+        { file_id: 'f1', filename: 'a.md', text: 'The Q1 budget for the implant line.' },
+        { file_id: 'f2', filename: 'b.md', text: 'The Q4 budget for the plant.' },
+      ]),
+      args: { query: 'Q4 budget of plant' },
+    })
+    expect(documents.map((d) => [d.name, d.partial])).toEqual([
+      ['b.md', false],
+      ['a.md', true],
+    ])
+  })
+
+  it('ignores possessive endings but keeps a quoted letter when judging full matches', () => {
+    const owner = documentsOf({
+      ...search([{ file_id: 'f1', filename: 'a.md', text: 'Customer account setup.' }]),
+      args: { query: 'customer’s account' },
+    })
+    expect(owner.map((d) => d.partial)).toEqual([false])
+    const shares = documentsOf({
+      ...search([
+        { file_id: 'f1', filename: 'a.md', text: 'Class S shares vest.' },
+        { file_id: 'f2', filename: 'b.md', text: 'Class A shares vest.' },
+      ]),
+      args: { query: "Class 'S' shares" },
+    })
+    expect(shares.map((d) => [d.name, d.partial])).toEqual([
+      ['a.md', false],
+      ['b.md', true],
+    ])
+  })
+
+  it('requires exactly the words search uses, whatever their case', () => {
+    const partial = (query: string, text: string) =>
+      documentsOf({ ...search([{ file_id: 'f1', filename: 'a.md', text }]), args: { query } })[0]
+        ?.partial
+    expect(partial('sales BY region', 'Region: Europe. Sales grew.')).toBe(false)
+    expect(partial('CEO AND CFO salaries', 'CEO/CFO salaries for Q4.')).toBe(false)
+    expect(partial('Q4’s revenue', 'Q4 revenue grew.')).toBe(false)
+    expect(partial('İstanbul budget', 'The İstanbul budget.')).toBe(false)
+  })
+
   it('drops filler words from the search terms', () => {
     expect(searchTerms('What is the renewal fee for Acme?')).toEqual(['renewal', 'fee', 'acme'])
   })

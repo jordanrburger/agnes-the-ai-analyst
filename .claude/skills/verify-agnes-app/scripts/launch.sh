@@ -7,9 +7,6 @@ cd "$ROOT"
 PORT="$("$ROOT/.claude/skills/verify-agnes-app/scripts/port.sh")"
 AUTH="${AGNES_VERIFY_AUTH:-dev}"
 [[ "$AUTH" == dev || "$AUTH" == real ]] || { echo "launch: AGNES_VERIFY_AUTH must be dev or real, not $AUTH" >&2; exit 1; }
-CHAT="${AGNES_VERIFY_CHAT:-}"
-[[ -z "$CHAT" || "$CHAT" == stub ]] || { echo "launch: AGNES_VERIFY_CHAT must be empty or stub, not $CHAT" >&2; exit 1; }
-STUB_PORT=$((PORT + 1))
 PG_PORT="${AGNES_VERIFY_PG_PORT:-$((PORT + 46000))}"
 TMP_ROOT="${TMPDIR:-/tmp}"
 RUN_DIR="${AGNES_VERIFY_RUN_DIR:-${TMP_ROOT%/}/agnes-verify-$PORT}"
@@ -26,10 +23,6 @@ command -v "${PNPM[0]}" >/dev/null || { echo "launch: neither corepack nor pnpm 
 [[ -x .venv/bin/uvicorn ]] || { echo "launch: .venv/bin/uvicorn missing; run scripts/dev/worktree-link-shared.sh \"$ROOT\"" >&2; exit 1; }
 if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
   echo "launch: port $PORT is already taken by a process this run did not start; pick AGNES_VERIFY_PORT" >&2
-  exit 1
-fi
-if [[ "$CHAT" == stub ]] && lsof -nP -iTCP:"$STUB_PORT" -sTCP:LISTEN -t >/dev/null 2>&1; then
-  echo "launch: stub port $STUB_PORT is already taken; run cleanup.sh or pick AGNES_VERIFY_PORT" >&2
   exit 1
 fi
 
@@ -93,13 +86,6 @@ fi
 
 .venv/bin/python -m app.db_migrate >"$STATE/migrate.log" 2>&1 || { tail -20 "$STATE/migrate.log" >&2; exit 1; }
 
-if [[ "$CHAT" == stub ]]; then
-  export AGNES_CHAT_PROVIDER=kai-agent AGNES_CHAT_KAI_AGENT_URL="http://127.0.0.1:$STUB_PORT"
-  export KAI_HOST_JWT_SECRET="${KAI_HOST_JWT_SECRET:-local-dev-secret}"
-  KAI_STUB_HOST=127.0.0.1 KAI_STUB_PORT="$STUB_PORT" KAI_STUB_HOST_URL="http://127.0.0.1:$PORT" nohup .venv/bin/python -m services.kai_engine_stub \
-    >"$RUN_DIR/stub.log" 2>&1 </dev/null &
-  echo $! >"$RUN_DIR/stub.pid"
-fi
 if [[ "${AGNES_VERIFY_WEB_WATCH:-0}" == 1 ]]; then
   (cd web && exec nohup "${PNPM[@]}" exec vite build --watch >"$RUN_DIR/web-watch.log" 2>&1 </dev/null) &
   echo $! >"$RUN_DIR/web-watch.pid"
@@ -118,5 +104,5 @@ if [[ "$AUTH" == real ]]; then
     >"$STATE/bootstrap.log" 2>&1 </dev/null &
   echo $! >"$RUN_DIR/bootstrap.pid"
 fi
-echo "launch: run dir $RUN_DIR, app http://127.0.0.1:$PORT, Postgres 127.0.0.1:$PG_PORT, auth $AUTH${CHAT:+, chat stub 127.0.0.1:$STUB_PORT}"
+echo "launch: run dir $RUN_DIR, app http://127.0.0.1:$PORT, Postgres 127.0.0.1:$PG_PORT, auth $AUTH"
 exec .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port "$PORT"

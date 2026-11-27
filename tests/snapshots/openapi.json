@@ -4893,6 +4893,17 @@
             "title": "Owner Email",
             "type": "string"
           },
+          "service_account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppServiceAccountRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The service account a service app runs as, with its name; null for every other app."
+          },
           "slug": {
             "title": "Slug",
             "type": "string"
@@ -13117,6 +13128,17 @@
       },
       "ApprovalDetail": {
         "properties": {
+          "approver_unavailable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApproverUnavailableOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while an agent stage waits because the approving agent could not answer (an error, not a refusal). Nothing is sent; the owner or an active deputy answers with retry or hand_to_person."
+          },
           "artifact_id": {
             "anyOf": [
               {
@@ -13223,7 +13245,7 @@
             "type": "integer"
           },
           "state": {
-            "description": "pending, approved, consumed, denied, expired or cancelled; a pending approval past its deadline reads expired.",
+            "description": "pending, approved, consumed, denied, expired, cancelled or escalated (handed to a person); a pending approval past its deadline reads expired.",
             "title": "State",
             "type": "string"
           },
@@ -13303,6 +13325,17 @@
       },
       "ApprovalItem": {
         "properties": {
+          "approver_unavailable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApproverUnavailableOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while an agent stage waits because the approving agent could not answer (an error, not a refusal). Nothing is sent; the owner or an active deputy answers with retry or hand_to_person."
+          },
           "artifact_id": {
             "anyOf": [
               {
@@ -13603,6 +13636,36 @@
           "received_sha"
         ],
         "title": "ApproveInstructionsRequest",
+        "type": "object"
+      },
+      "ApproverUnavailableOut": {
+        "properties": {
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The approving agent's name.",
+            "title": "Agent Name"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What went wrong, for support.",
+            "title": "Reason"
+          }
+        },
+        "title": "ApproverUnavailableOut",
         "type": "object"
       },
       "ArchiveSessionBody": {
@@ -33250,6 +33313,24 @@
         "title": "BriefSource",
         "type": "object"
       },
+      "BudgetStopsOut": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days",
+          "count"
+        ],
+        "title": "BudgetStopsOut",
+        "type": "object"
+      },
       "BuilderAttachment": {
         "description": "One file the author attached to this turn, already read as text.\n\nThe page reads the file \u2014 it is the only party that HAS it \u2014 and sends\nthe text. Nothing is stored: the material exists for the length of one\nmodel call and then only in whatever the author accepted into the panel.\n\nEvery field truncates rather than rejecting, for the same reason\n:class:`BuilderMessage` does. A file over the cap is a normal thing to\nattach, not a malformed request, and a 422 whose text blamed the author's\nlast message would be a lie about what went wrong.\n\n``total_chars`` is what the file actually held before the page clipped it,\nso the prompt (and the reply) can say \"the first N of M\" instead of\nquietly reasoning about a fragment. It is untrusted like everything else\nhere and is used for one sentence of display.",
         "properties": {
@@ -35142,6 +35223,16 @@
             "title": "Query Mode",
             "type": "string"
           },
+          "restriction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogTableRestriction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "rows": {
             "anyOf": [
               {
@@ -35212,6 +35303,18 @@
             ],
             "title": "Description"
           },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The name to show a person: for a table made from an uploaded file, the file's name; otherwise the table's name.",
+            "title": "Display Name"
+          },
           "downloaded_at": {
             "anyOf": [
               {
@@ -35257,6 +35360,18 @@
             "default": "local",
             "title": "Query Mode",
             "type": "string"
+          },
+          "query_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The name a query reads the table by, the one to write in SQL.",
+            "title": "Query Name"
           },
           "refresh_mode": {
             "anyOf": [
@@ -35326,6 +35441,32 @@
           "name"
         ],
         "title": "CatalogTableItem",
+        "type": "object"
+      },
+      "CatalogTableRestriction": {
+        "properties": {
+          "hidden_columns": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Hidden Columns",
+            "type": "array"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "reason"
+        ],
+        "title": "CatalogTableRestriction",
         "type": "object"
       },
       "CatalogTablesResponse": {
@@ -40102,34 +40243,6 @@
         "title": "ChatMessage",
         "type": "object"
       },
-      "ChatModel": {
-        "properties": {
-          "current": {
-            "title": "Current",
-            "type": "boolean"
-          },
-          "model": {
-            "title": "Model",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "seen_at": {
-            "title": "Seen At",
-            "type": "string"
-          }
-        },
-        "required": [
-          "model",
-          "name",
-          "current",
-          "seen_at"
-        ],
-        "title": "ChatModel",
-        "type": "object"
-      },
       "ChatModelChoices": {
         "description": "``GET /api/chat/models``: the models a person may choose for a conversation.",
         "properties": {
@@ -40224,7 +40337,6 @@
           },
           "engine": {
             "enum": [
-              "kai-agent",
               "claude-code",
               "copilot"
             ],
@@ -41067,17 +41179,6 @@
       },
       "ChatUploadListItem": {
         "properties": {
-          "conversion": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Conversion"
-          },
           "created_at": {
             "anyOf": [
               {
@@ -43539,6 +43640,14 @@
             ],
             "title": "Source Url"
           },
+          "tables": {
+            "description": "The tables this file became that the caller may query, in the order they were loaded. Empty for a file that is not a table.",
+            "items": {
+              "$ref": "#/components/schemas/CollectionFileTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          },
           "via_collection": {
             "title": "Via Collection",
             "type": "boolean"
@@ -43571,6 +43680,26 @@
           "graph_available"
         ],
         "title": "CollectionFilePageResponse",
+        "type": "object"
+      },
+      "CollectionFileTable": {
+        "properties": {
+          "id": {
+            "description": "The table's id in the catalog.",
+            "title": "Id",
+            "type": "string"
+          },
+          "query_name": {
+            "description": "The name a query reads the table by, the one to write in SQL.",
+            "title": "Query Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "query_name"
+        ],
+        "title": "CollectionFileTable",
         "type": "object"
       },
       "CollectionFolderReindex": {
@@ -46213,6 +46342,7 @@
               "not_in_agent",
               "request_access",
               "requested",
+              "setup_needed",
               "not_registered"
             ],
             "title": "Kind",
@@ -46399,6 +46529,36 @@
         "title": "ConnectionOffers",
         "type": "object"
       },
+      "ConnectionSourceOut": {
+        "properties": {
+          "connected": {
+            "description": "True when the caller has signed in to it, or it needs no personal sign-in.",
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "personal_login": {
+            "description": "True when each person signs in to the connection as themselves; only such connections serve an agent step's tools.",
+            "title": "Personal Login",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "personal_login",
+          "connected"
+        ],
+        "title": "ConnectionSourceOut",
+        "type": "object"
+      },
       "ConnectionTable": {
         "additionalProperties": true,
         "description": "One Keboola table a connection's token can read.",
@@ -46557,6 +46717,70 @@
           "results"
         ],
         "title": "ConnectionTestsResponse",
+        "type": "object"
+      },
+      "ConnectionToolOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "input_schema": {
+            "additionalProperties": true,
+            "description": "The JSON Schema of the tool's arguments.",
+            "title": "Input Schema",
+            "type": "object"
+          },
+          "may_call": {
+            "description": "True when the caller may call it, including the grant to change things a mutating tool needs. A hint for the editor: readiness decides for the workflow's owner.",
+            "title": "May Call",
+            "type": "boolean"
+          },
+          "mutating": {
+            "description": "True when the registry says the tool may change something.",
+            "title": "Mutating",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The tool's original name on the connected server, as a step's tool input names it.",
+            "title": "Name",
+            "type": "string"
+          },
+          "read_only": {
+            "description": "True when an admin marked it read-only; only then a step may use tool.read.",
+            "title": "Read Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "input_schema",
+          "read_only",
+          "mutating",
+          "may_call"
+        ],
+        "title": "ConnectionToolOut",
+        "type": "object"
+      },
+      "ConnectionToolsOut": {
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/ConnectionSourceOut"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionToolOut"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "tools"
+        ],
+        "title": "ConnectionToolsOut",
         "type": "object"
       },
       "ConnectorAck": {
@@ -53223,7 +53447,6 @@
             "anyOf": [
               {
                 "enum": [
-                  "kai",
                   "docker",
                   "unknown"
                 ],
@@ -54745,6 +54968,18 @@
             "title": "Name",
             "type": "string"
           },
+          "opens_in_admin": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "True for a service app the caller reaches only as an admin (not shared with them); its page is `/admin/apps/{slug}`. Absent otherwise.",
+            "title": "Opens In Admin"
+          },
           "opens_total": {
             "anyOf": [
               {
@@ -55437,6 +55672,23 @@
             "title": "Started At",
             "type": "string"
           },
+          "started_by": {
+            "default": "",
+            "description": "Who started it, in words: `The schedule`, the person's email, `Workflow <name>` when you may open that workflow's run, otherwise `A workflow`.",
+            "title": "Started By",
+            "type": "string"
+          },
+          "started_by_workflow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppJobRunWorkflowOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The workflow run that started it, only when you may open it."
+          },
           "status": {
             "description": "`running`, `succeeded` (exit code 0), `failed`, `timed_out` (stopped at the job's `timeout_s`, exit code 124 when the time limit ended it) or `lost` (its container was gone before it finished).",
             "enum": [
@@ -55570,6 +55822,23 @@
             "title": "Started At",
             "type": "string"
           },
+          "started_by": {
+            "default": "",
+            "description": "Who started it, in words: `The schedule`, the person's email, `Workflow <name>` when you may open that workflow's run, otherwise `A workflow`.",
+            "title": "Started By",
+            "type": "string"
+          },
+          "started_by_workflow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataAppJobRunWorkflowOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The workflow run that started it, only when you may open it."
+          },
           "status": {
             "description": "`running`, `succeeded` (exit code 0), `failed`, `timed_out` (stopped at the job's `timeout_s`, exit code 124 when the time limit ended it) or `lost` (its container was gone before it finished).",
             "enum": [
@@ -55620,6 +55889,36 @@
           "timeout_s"
         ],
         "title": "DataAppJobRunOut",
+        "type": "object"
+      },
+      "DataAppJobRunWorkflowOut": {
+        "description": "The workflow run that started a job run.",
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "description": "The workflow's page, opened on that run.",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "title",
+          "run_id",
+          "url"
+        ],
+        "title": "DataAppJobRunWorkflowOut",
         "type": "object"
       },
       "DataAppJobRunsOut": {
@@ -60133,9 +60432,12 @@
       "DecisionBody": {
         "properties": {
           "decision": {
+            "description": "approve or reject a person approval. For an agent stage whose approving agent could not answer: retry asks the agent again, hand_to_person lets a person decide instead (the next stage when it is a person's, else the person named for escalation or the owner).",
             "enum": [
               "approve",
-              "reject"
+              "reject",
+              "retry",
+              "hand_to_person"
             ],
             "title": "Decision",
             "type": "string"
@@ -67534,50 +67836,6 @@
         "title": "DuplicatedAgentOut",
         "type": "object"
       },
-      "E2bDomainBody": {
-        "properties": {
-          "domain": {
-            "title": "Domain",
-            "type": "string"
-          }
-        },
-        "required": [
-          "domain"
-        ],
-        "title": "E2bDomainBody",
-        "type": "object"
-      },
-      "E2bKeyBody": {
-        "properties": {
-          "value": {
-            "title": "Value",
-            "type": "string"
-          }
-        },
-        "required": [
-          "value"
-        ],
-        "title": "E2bKeyBody",
-        "type": "object"
-      },
-      "E2bKeyStatus": {
-        "properties": {
-          "domain": {
-            "title": "Domain",
-            "type": "string"
-          },
-          "has_value": {
-            "title": "Has Value",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "has_value",
-          "domain"
-        ],
-        "title": "E2bKeyStatus",
-        "type": "object"
-      },
       "EditAgentTemplateRequest": {
         "properties": {
           "category": {
@@ -70850,7 +71108,7 @@
         "description": "PUT body. Every field optional; an omitted field is unset (PUT replaces).",
         "properties": {
           "egress_allow": {
-            "description": "Extra egress hostnames (kai engine only); each must match agents.execution.allowed_egress_hosts.",
+            "description": "Extra egress hostnames; each must match agents.execution.allowed_egress_hosts.",
             "items": {
               "type": "string"
             },
@@ -71003,6 +71261,29 @@
           "agent_id": {
             "title": "Agent Id",
             "type": "string"
+          },
+          "answer_max_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The most one answer of the agent's model can cost, in USD.",
+            "title": "Answer Max Usd"
+          },
+          "budget_stops": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BudgetStopsOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many of the agent's runs stopped at a budget in the last `days` days."
           },
           "effective": {
             "anyOf": [
@@ -89711,6 +89992,75 @@
         "title": "JobRecord",
         "type": "object"
       },
+      "JobRunRefOut": {
+        "properties": {
+          "app_name": {
+            "title": "App Name",
+            "type": "string"
+          },
+          "app_slug": {
+            "title": "App Slug",
+            "type": "string"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "href": {
+            "description": "The app's page, opened on this job run while the app keeps it.",
+            "title": "Href",
+            "type": "string"
+          },
+          "job_name": {
+            "title": "Job Name",
+            "type": "string"
+          },
+          "job_run_id": {
+            "title": "Job Run Id",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The job run's status now; null once the app no longer keeps the run.",
+            "title": "Status"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last line the job run printed.",
+            "title": "Summary"
+          }
+        },
+        "required": [
+          "app_slug",
+          "app_name",
+          "job_name",
+          "job_run_id",
+          "href"
+        ],
+        "title": "JobRunRefOut",
+        "type": "object"
+      },
       "JourneyState": {
         "description": "The caller's onboarding milestones and their count of successful answers.",
         "properties": {
@@ -89919,30 +90269,6 @@
           "withdrawn"
         ],
         "title": "KaiOut",
-        "type": "object"
-      },
-      "KaiSessionResponse": {
-        "description": "What a client needs to start talking to the engine: the token to send\nas ``Authorization: Bearer``, and the chat id to send as ``body.id`` so\nthe engine's chat row and our ``chat_sessions`` row share a key.",
-        "properties": {
-          "chat_id": {
-            "title": "Chat Id",
-            "type": "string"
-          },
-          "expires_at": {
-            "title": "Expires At",
-            "type": "integer"
-          },
-          "token": {
-            "title": "Token",
-            "type": "string"
-          }
-        },
-        "required": [
-          "chat_id",
-          "token",
-          "expires_at"
-        ],
-        "title": "KaiSessionResponse",
         "type": "object"
       },
       "KeboolaImport": {
@@ -105801,6 +106127,18 @@
               }
             ],
             "title": "Message Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "const": "length_limit",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           },
           "sender_email": {
             "anyOf": [
@@ -133197,6 +133535,18 @@
             ],
             "title": "Error"
           },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The code of the error that ended the run failed or blocked, for support.",
+            "title": "Error Code"
+          },
           "finished_at": {
             "anyOf": [
               {
@@ -136349,6 +136699,14 @@
             ],
             "title": "Initiator Name"
           },
+          "job_runs": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JobRunRefOut"
+            },
+            "description": "Per step run id: the service app job a live app.run_job step started, and where to open it.",
+            "title": "Job Runs",
+            "type": "object"
+          },
           "progress": {
             "$ref": "#/components/schemas/ProgressOut"
           },
@@ -136448,6 +136806,30 @@
               }
             ],
             "title": "Error"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The code of the error that ended the run failed or blocked, for support.",
+            "title": "Error Code"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a failed run: why it failed in plain words, never the raw error.",
+            "title": "Failure Reason"
           },
           "finished_at": {
             "anyOf": [
@@ -136693,6 +137075,17 @@
             "title": "Invocations",
             "type": "array"
           },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunJobOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The queue job that drives this open run. Empty for a run that ended, or for one the next workflow sweep queues again."
+          },
           "paths": {
             "additionalProperties": true,
             "title": "Paths",
@@ -136716,6 +137109,7 @@
             "type": "array"
           },
           "steps": {
+            "description": "The run's steps. A step an approval stopped or decided carries `approval`: `{outcome, decided_via, decided_by_name, agent_slug, reason, decided_at}`; outcome is approved, denied, expired, or unavailable when the approving agent could not answer. An agent step that names Agnes data carries `data_reads`, every query, search and read its agent ran in order (`{kind, sql?, collection?, query?, file?, sources, rows, truncated?, outcome, error?, at}`), and `data_limits` `{queries, rows, queries_used, rows_used}`.",
             "items": {
               "additionalProperties": true,
               "type": "object"
@@ -136867,6 +137261,65 @@
         "title": "RunFixOut",
         "type": "object"
       },
+      "RunJobOut": {
+        "properties": {
+          "attempts": {
+            "description": "Ticks of this job that ended without handing the run back to the queue.",
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When a queued run is woken next; empty when it is due now or running.",
+            "title": "Due At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "max_attempts": {
+            "title": "Max Attempts",
+            "type": "integer"
+          },
+          "queued_at": {
+            "format": "date-time",
+            "title": "Queued At",
+            "type": "string"
+          },
+          "status": {
+            "description": "queued: it waits for its next wake; running: a tick runs now.",
+            "enum": [
+              "queued",
+              "running"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "attempts",
+          "max_attempts",
+          "queued_at"
+        ],
+        "title": "RunJobOut",
+        "type": "object"
+      },
       "RunListConsoleOut": {
         "properties": {
           "data": {
@@ -136998,6 +137451,18 @@
               }
             ],
             "title": "Error"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The code of the error that ended the run failed or blocked, for support.",
+            "title": "Error Code"
           },
           "finished_at": {
             "anyOf": [
@@ -145497,16 +145962,6 @@
             },
             "title": "Attention",
             "type": "array"
-          },
-          "chat_model": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ChatModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "restart": {
             "$ref": "#/components/schemas/RestartState"
@@ -159968,6 +160423,304 @@
         "title": "SteeringOutcome",
         "type": "object"
       },
+      "StepDataLimitsOut": {
+        "properties": {
+          "queries": {
+            "title": "Queries",
+            "type": "integer"
+          },
+          "queries_used": {
+            "title": "Queries Used",
+            "type": "integer"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
+          "rows_used": {
+            "title": "Rows Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "queries",
+          "rows",
+          "queries_used",
+          "rows_used"
+        ],
+        "title": "StepDataLimitsOut",
+        "type": "object"
+      },
+      "StepQueryIn": {
+        "properties": {
+          "sql": {
+            "description": "One read-only SELECT.",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Sql",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sql"
+        ],
+        "title": "StepQueryIn",
+        "type": "object"
+      },
+      "StepQueryOut": {
+        "properties": {
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/StepDataLimitsOut"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "items": {},
+              "type": "array"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "columns",
+          "rows",
+          "row_count",
+          "truncated",
+          "sources",
+          "limits"
+        ],
+        "title": "StepQueryOut",
+        "type": "object"
+      },
+      "StepReadIn": {
+        "properties": {
+          "collection": {
+            "description": "A collection id or binding the step names.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Collection",
+            "type": "string"
+          },
+          "file_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "File Id",
+            "type": "string"
+          },
+          "offset": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collection",
+          "file_id"
+        ],
+        "title": "StepReadIn",
+        "type": "object"
+      },
+      "StepReadOut": {
+        "properties": {
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Id"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/StepDataLimitsOut"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "total_chars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Chars"
+          },
+          "truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated"
+          }
+        },
+        "required": [
+          "sources",
+          "limits"
+        ],
+        "title": "StepReadOut",
+        "type": "object"
+      },
+      "StepSearchIn": {
+        "properties": {
+          "collection": {
+            "description": "A collection id or binding the step names.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Collection",
+            "type": "string"
+          },
+          "query": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "top_k": {
+            "default": 5,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collection",
+          "query"
+        ],
+        "title": "StepSearchIn",
+        "type": "object"
+      },
+      "StepSearchOut": {
+        "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/StepDataLimitsOut"
+          },
+          "results": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results",
+          "sources",
+          "limits"
+        ],
+        "title": "StepSearchOut",
+        "type": "object"
+      },
       "StepsBody": {
         "properties": {
           "steps": {
@@ -166990,7 +167743,6 @@
           },
           "engine": {
             "enum": [
-              "kai",
               "docker",
               "unknown"
             ],
@@ -180221,7 +180973,7 @@
       "WorkflowActivateBody": {
         "properties": {
           "acknowledged": {
-            "description": "pair_id of every disclosure the owner acknowledges, as listed by the readiness check.",
+            "description": "acknowledgement_id (ack_...) of every destination the owner acknowledges, as listed in the readiness check's disclosure.acknowledgements; one covers every source listed for that destination. A pair_id (pair_...) of disclosure.acknowledgements_required still acknowledges that one pair.",
             "items": {
               "type": "string"
             },
@@ -180240,6 +180992,17 @@
             ],
             "description": "The activation id the readiness check showed as active (null: nothing was active). Omit it to skip the check; when it differs from the current one the request is refused with 409 active_changed.",
             "title": "Expected Active Activation Id"
+          },
+          "job_grant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowActivationJobGrant"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Service workflows only (admins): grant this job in the same step. Readiness checks the version against it, and the grant is written in the activation's transaction, so the version that was active never runs with a grant it does not start."
           },
           "note": {
             "anyOf": [
@@ -180268,6 +181031,30 @@
           }
         },
         "title": "WorkflowActivateBody",
+        "type": "object"
+      },
+      "WorkflowActivationJobGrant": {
+        "properties": {
+          "app": {
+            "description": "The service app's slug.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "App",
+            "type": "string"
+          },
+          "job": {
+            "description": "The job's name in the app's jobs.json.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Job",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "job"
+        ],
+        "title": "WorkflowActivationJobGrant",
         "type": "object"
       },
       "WorkflowActivationOut": {
@@ -181608,6 +182395,18 @@
             "title": "Scope For",
             "type": "array"
           },
+          "working_copy": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start from the unsaved working copy the diagram editor sent with the current turn of this workflow's own designer chat, so the caller sends only its operations. Only that chat's credential may use it; send it instead of definition and yaml.",
+            "title": "Working Copy"
+          },
           "yaml": {
             "anyOf": [
               {
@@ -181651,6 +182450,15 @@
           "head_version": {
             "title": "Head Version",
             "type": "integer"
+          },
+          "next_runs": {
+            "description": "The next three starts of a cron schedule, in UTC, worked out in the schedule's time zone the way the scheduler does; empty for every, after and any other trigger.",
+            "items": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "title": "Next Runs",
+            "type": "array"
           },
           "ops": {
             "items": {
@@ -182220,10 +183028,23 @@
               "inputs",
               "service_app",
               "service_job",
-              "job_params"
+              "job_params",
+              "data_sources"
             ],
             "title": "Control",
             "type": "string"
+          },
+          "default": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The value that applies while the field is empty.",
+            "title": "Default"
           },
           "help": {
             "title": "Help",
@@ -182890,6 +183711,49 @@
         "title": "WorkflowJobGrantShown",
         "type": "object"
       },
+      "WorkflowLastRun": {
+        "properties": {
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "description": "The run's state, such as succeeded, failed, running or waiting_for_approval.",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "WorkflowLastRun",
+        "type": "object"
+      },
       "WorkflowListItem": {
         "properties": {
           "active_version": {
@@ -182913,6 +183777,30 @@
             "title": "Instance",
             "type": "boolean"
           },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowLastRun"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest live run of the active version, or of the latest activation while none is active; test runs and replay test runs do not count. Null when that version never ran live."
+          },
+          "latest_run_activity_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When any live run of the workflow was last created or finished; null without runs or when the caller may not inspect runs.",
+            "title": "Latest Run Activity At"
+          },
           "latest_version": {
             "anyOf": [
               {
@@ -182923,6 +183811,36 @@
               }
             ],
             "title": "Latest Version"
+          },
+          "needs_reactivation": {
+            "default": false,
+            "description": "True when its authority changed since activation, so the owner activates it again.",
+            "title": "Needs Reactivation",
+            "type": "boolean"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The next scheduled start of the active version when its trigger is a schedule; null for any other trigger, a paused or draft workflow.",
+            "title": "Next Run At"
+          },
+          "open_live_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowOpenRun"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest live run that has not finished, whatever its version; null when none is open or the caller may not inspect runs."
           },
           "owner_email": {
             "anyOf": [
@@ -182968,6 +183886,65 @@
             ],
             "title": "Paused Reason"
           },
+          "preview": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The trigger and steps of that version with long texts clipped, for drawing a diagram preview.",
+            "title": "Preview"
+          },
+          "schedule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "That version's schedule, as written in its trigger.",
+            "title": "Schedule"
+          },
+          "spaces": {
+            "description": "The Spaces that hold this workflow and that the caller can open; membership grants no access.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowSpaceRef"
+            },
+            "title": "Spaces",
+            "type": "array"
+          },
+          "step_count": {
+            "default": 0,
+            "description": "How many top-level steps that version has.",
+            "title": "Step Count",
+            "type": "integer"
+          },
+          "steps": {
+            "description": "The first top-level steps of the active version, else the latest one, for a preview.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowStepOutline"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The time zone of that schedule, when one is named.",
+            "title": "Timezone"
+          },
           "title": {
             "anyOf": [
               {
@@ -182979,10 +183956,35 @@
             ],
             "title": "Title"
           },
+          "trigger_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "manual",
+                  "schedule",
+                  "webhook",
+                  "event",
+                  "form"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the active version starts; null when no version is active.",
+            "title": "Trigger Kind"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "viewer_is_deputy": {
+            "default": false,
+            "description": "True when the caller is an active deputy of it.",
+            "title": "Viewer Is Deputy",
+            "type": "boolean"
           }
         },
         "required": [
@@ -183013,6 +184015,12 @@
             "description": "Set when the caller's credential leaves workflows out that they could see with another one, such as service workflows for an admin with a stack-surface token; it says why.",
             "title": "Note"
           },
+          "spaces_enabled": {
+            "default": false,
+            "description": "True when Spaces are switched on, so the list can group workflows by Space.",
+            "title": "Spaces Enabled",
+            "type": "boolean"
+          },
           "truncated": {
             "default": false,
             "description": "True when the list may be incomplete: the limit or the scan budget was reached.",
@@ -183024,6 +184032,43 @@
           "data"
         ],
         "title": "WorkflowListResponse",
+        "type": "object"
+      },
+      "WorkflowOpenRun": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "description": "The run's state: queued, running, waiting_for_approval, blocked or outcome_unknown.",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "created_at"
+        ],
+        "title": "WorkflowOpenRun",
         "type": "object"
       },
       "WorkflowPauseOut": {
@@ -183157,6 +184202,14 @@
           "ready": {
             "title": "Ready",
             "type": "boolean"
+          },
+          "reusable_acknowledgements": {
+            "description": "acknowledgement_id of each destination whose sources, destination and text are exactly those the active activation recorded, so a client may tick them for the owner. Anything not listed needs a fresh acknowledgement.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Reusable Acknowledgements",
+            "type": "array"
           },
           "to_confirm_count": {
             "description": "Disclosures not yet confirmed, explicitly or by the activation being checked; the activation dialog still asks.",
@@ -183655,6 +184708,24 @@
         "title": "WorkflowShow",
         "type": "object"
       },
+      "WorkflowSpaceRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "WorkflowSpaceRef",
+        "type": "object"
+      },
       "WorkflowStepChangeOut": {
         "properties": {
           "change": {
@@ -183676,6 +184747,59 @@
           "change"
         ],
         "title": "WorkflowStepChangeOut",
+        "type": "object"
+      },
+      "WorkflowStepOutline": {
+        "properties": {
+          "call": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The action a call step runs, such as slack.post_message.",
+            "title": "Call"
+          },
+          "kind": {
+            "enum": [
+              "agent",
+              "call",
+              "human",
+              "workflow",
+              "dedupe",
+              "switch",
+              "fork",
+              "loop",
+              "rework",
+              "group"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "title": "WorkflowStepOutline",
         "type": "object"
       },
       "WorkflowStepRefOut": {
@@ -187195,7 +188319,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.48.0"
+    "version": "2026.47.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -187522,7 +188646,7 @@
     },
     "/admin/chat/secrets/test": {
       "post": {
-        "description": "Live-probe the currently-configured credentials. Per-key ``{ok, detail}``.\n\nThe ``anthropic_api_key`` slot probes whatever the LLM provider/auth mode\nactually uses: the static key in ``api_key`` mode, the workload-identity\nfederation (mint a token + confirm the API accepts it) in\n``workload_identity`` mode, Google ADC + a Vertex completion when\n``chat.llm.provider`` is ``vertex``, or a completion through the chat LLM\ngateway with its vault key when it is ``gateway`` \u2014 so the admin \"test connection\"\nsurface works in every mode. The slot name stays ``anthropic_api_key``\nfor UI compatibility; the detail string identifies which probe ran.\n\nThe sandbox slot is provider-aware: ``docker_sandbox`` (sidecar + daemon +\nimage, via the apps-runner probe) on a docker deployment; a kai-agent\ndeployment gets only the anthropic probe \u2014 the engine owns its own sandbox\nbacking, and a red row for a credential the instance will never use is\nnoise, not a signal.",
+        "description": "Live-probe the currently-configured credentials. Per-key ``{ok, detail}``.\n\nThe ``anthropic_api_key`` slot probes whatever the LLM provider/auth mode\nactually uses: the static key in ``api_key`` mode, the workload-identity\nfederation (mint a token + confirm the API accepts it) in\n``workload_identity`` mode, Google ADC + a Vertex completion when\n``chat.llm.provider`` is ``vertex``, or a completion through the chat LLM\ngateway with its vault key when it is ``gateway`` \u2014 so the admin \"test connection\"\nsurface works in every mode. The slot name stays ``anthropic_api_key``\nfor UI compatibility; the detail string identifies which probe ran.\n\nThe sandbox slot is provider-aware: ``docker_sandbox`` (sidecar + daemon +\nimage, via the apps-runner probe) on a docker deployment; any other\ndeployment gets only the anthropic probe, and a red row for a credential the instance will never use is\nnoise, not a signal.",
         "operationId": "test_chat_secrets_admin_chat_secrets_test_post",
         "parameters": [
           {
@@ -195269,6 +196393,18 @@
                 }
               ],
               "title": "Days"
+            }
+          },
+          {
+            "description": "Only service apps: hosted apps bound to a service account.",
+            "in": "query",
+            "name": "service",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only service apps: hosted apps bound to a service account.",
+              "title": "Service",
+              "type": "boolean"
             }
           },
           {
@@ -205396,221 +206532,6 @@
         "summary": "Set Jira Secret",
         "tags": [
           "admin-jira-secrets"
-        ]
-      }
-    },
-    "/api/admin/kai/e2b-domain": {
-      "put": {
-        "operationId": "set_e2b_domain_api_admin_kai_e2b_domain_put",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/E2bDomainBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Set E2B Domain",
-        "tags": [
-          "admin-kai"
-        ]
-      }
-    },
-    "/api/admin/kai/e2b-key": {
-      "delete": {
-        "operationId": "clear_e2b_key_api_admin_kai_e2b_key_delete",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Clear E2B Key",
-        "tags": [
-          "admin-kai"
-        ]
-      },
-      "get": {
-        "operationId": "get_e2b_key_status_api_admin_kai_e2b_key_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/E2bKeyStatus"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get E2B Key Status",
-        "tags": [
-          "admin-kai"
-        ]
-      },
-      "put": {
-        "operationId": "set_e2b_key_api_admin_kai_e2b_key_put",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/E2bKeyBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Set E2B Key",
-        "tags": [
-          "admin-kai"
         ]
       }
     },
@@ -237860,7 +238781,7 @@
     },
     "/api/agents/{agent_id}/builder/engine-reply": {
       "post": {
-        "description": "Parse one engine reply into the builder's turn envelope. Never writes.\n\nThe engine-backed conversation (the ``agent-builder`` chat profile, see\n``engine_context``) ends a configuring reply with a fenced\n``builder_patch`` block. This turns that reply into the same envelope\n``builder_turn`` answers with \u2014 ``reply`` stripped of its trailers,\n``patch`` reduced by ``_sanitize_patch`` to what the owner may set,\n``slots`` over the merged draft \u2014 so the page merges it into its unsaved\nworking copy exactly as it merges a one-shot turn's. ``agent`` is always\n``None``: there is no ``apply`` on this path, Save is the only write.",
+        "description": "Parse one engine reply into the builder's turn envelope. Never writes.\n\nThe chat conversation (the ``agent-builder`` chat profile, see\n``engine_context``) ends a configuring reply with a fenced\n``builder_patch`` block. This turns that reply into the same envelope\n``builder_turn`` answers with \u2014 ``reply`` stripped of its trailers,\n``patch`` reduced by ``_sanitize_patch`` to what the owner may set,\n``slots`` over the merged draft \u2014 so the page merges it into its unsaved\nworking copy exactly as it merges a one-shot turn's. ``agent`` is always\n``None``: there is no ``apply`` on this path, Save is the only write.",
         "operationId": "builder_engine_reply_api_agents__agent_id__builder_engine_reply_post",
         "parameters": [
           {
@@ -252761,7 +253682,7 @@
     },
     "/api/broker/anthropic": {
       "post": {
-        "description": "Inject the real Anthropic API key server-side and forward to the\npinned Anthropic API \u2014 the sandbox's dummy key is discarded, and the\ntarget host is never taken from the agent-supplied request.\n\nRegistered for both the bare path and any sub-path: the Anthropic SDK\nappends ``/v1/messages`` (etc.) to its base URL, so the real request\narrives at ``/api/broker/anthropic/v1/messages``. The sub-path is\nrecomputed from ``request.url.path`` and forwarded to the pinned host \u2014\nthe agent-supplied request still cannot choose the target host (Devin\nreview on #849). When LLM_DISPATCHER_URL is set, POST /v1/messages is\ninstead forwarded to that dispatcher with LLM_DISPATCHER_API_KEY\n(token-arbitrage PoC); all other subpaths keep the pinned Anthropic\nupstream.\n\nAccepts `llm` alongside `main`: the embedded turn engine's egress ticket\n(`app/api/kai.py`) is minted in that narrower scope precisely so it cannot\nalso authenticate `agnes-api`, which requires `main` and replays the whole\nnon-admin `/api/*` surface. Found by Devin Review on #1235.",
+        "description": "Inject the real Anthropic API key server-side and forward to the\npinned Anthropic API \u2014 the sandbox's dummy key is discarded, and the\ntarget host is never taken from the agent-supplied request.\n\nRegistered for both the bare path and any sub-path: the Anthropic SDK\nappends ``/v1/messages`` (etc.) to its base URL, so the real request\narrives at ``/api/broker/anthropic/v1/messages``. The sub-path is\nrecomputed from ``request.url.path`` and forwarded to the pinned host \u2014\nthe agent-supplied request still cannot choose the target host (Devin\nreview on #849). When LLM_DISPATCHER_URL is set, POST /v1/messages is\ninstead forwarded to that dispatcher with LLM_DISPATCHER_API_KEY\n(token-arbitrage PoC); all other subpaths keep the pinned Anthropic\nupstream.\n\nAccepts `llm` alongside `main`: the `llm`-scoped egress ticket is a narrower\nscope that cannot also authenticate `agnes-api`, which requires `main` and\nreplays the whole non-admin `/api/*` surface.",
         "operationId": "anthropic_proxy_bare_api_broker_anthropic_post",
         "responses": {
           "200": {
@@ -252787,7 +253708,7 @@
     },
     "/api/broker/anthropic/{subpath}": {
       "post": {
-        "description": "Inject the real Anthropic API key server-side and forward to the\npinned Anthropic API \u2014 the sandbox's dummy key is discarded, and the\ntarget host is never taken from the agent-supplied request.\n\nRegistered for both the bare path and any sub-path: the Anthropic SDK\nappends ``/v1/messages`` (etc.) to its base URL, so the real request\narrives at ``/api/broker/anthropic/v1/messages``. The sub-path is\nrecomputed from ``request.url.path`` and forwarded to the pinned host \u2014\nthe agent-supplied request still cannot choose the target host (Devin\nreview on #849). When LLM_DISPATCHER_URL is set, POST /v1/messages is\ninstead forwarded to that dispatcher with LLM_DISPATCHER_API_KEY\n(token-arbitrage PoC); all other subpaths keep the pinned Anthropic\nupstream.\n\nAccepts `llm` alongside `main`: the embedded turn engine's egress ticket\n(`app/api/kai.py`) is minted in that narrower scope precisely so it cannot\nalso authenticate `agnes-api`, which requires `main` and replays the whole\nnon-admin `/api/*` surface. Found by Devin Review on #1235.",
+        "description": "Inject the real Anthropic API key server-side and forward to the\npinned Anthropic API \u2014 the sandbox's dummy key is discarded, and the\ntarget host is never taken from the agent-supplied request.\n\nRegistered for both the bare path and any sub-path: the Anthropic SDK\nappends ``/v1/messages`` (etc.) to its base URL, so the real request\narrives at ``/api/broker/anthropic/v1/messages``. The sub-path is\nrecomputed from ``request.url.path`` and forwarded to the pinned host \u2014\nthe agent-supplied request still cannot choose the target host (Devin\nreview on #849). When LLM_DISPATCHER_URL is set, POST /v1/messages is\ninstead forwarded to that dispatcher with LLM_DISPATCHER_API_KEY\n(token-arbitrage PoC); all other subpaths keep the pinned Anthropic\nupstream.\n\nAccepts `llm` alongside `main`: the `llm`-scoped egress ticket is a narrower\nscope that cannot also authenticate `agnes-api`, which requires `main` and\nreplays the whole non-admin `/api/*` surface.",
         "operationId": "anthropic_proxy_subpath_api_broker_anthropic__subpath__post",
         "responses": {
           "200": {
@@ -253315,53 +254236,6 @@
           }
         },
         "summary": "Responses",
-        "tags": [
-          "broker"
-        ]
-      }
-    },
-    "/api/broker/otlp/v1/{signal}": {
-      "post": {
-        "description": "Forward one OTLP/HTTP export batch from the engine's sandbox to the\ninstance's collector, credential injected server-side.\n\nAccepts ONLY the ``kai_otlp`` scope \u2014 the ticket ``/api/kai/tickets`` mints\nfor the relay's ``otlp`` scope on every turn; an ``llm``/``main`` ticket\nis refused with the usual scope-mismatch audit. The collector is the\ninstance's own (``observability.otlp.endpoint`` with the ``otlp/headers``\nvault row), reached only through the SSRF-safe client with no redirects:\nhttps to a public address, unless the deployment pins the endpoint with\n``AGNES_CONFIG_ENDPOINT_LOCKS``, which also admits a private network\naddress (plain http only to one). Without one \u2014 the endpoint unset, unreadable or\nrefused, or the vault row unreadable or not a safe header set \u2014 the\nbatch is accepted and dropped: ``200`` with the signal's empty OTLP\nsuccess response, nothing sent upstream, and the route logs nothing for\nit. Export off is a runtime setting, and the engine's turn must never\nfail on it.\n\nThe body is the SDK's protobuf batch. It is forwarded under the\ninstance's content-export policy (``observability.content_export`` \u2014\n:mod:`src.observability.content_policy`), the same record the broker's\nown completion spans obey, because the sandbox's spans carry the prompt\nand the answer in their attributes:\n\n- ``full`` \u2014 forwarded byte-for-byte with its compression header.\n- ``pseudonymized`` \u2014 traces and log bodies rewritten through the\n  instance anonymizer; the batch is re-serialized uncompressed.\n- ``off`` (the default) \u2014 the content attributes are stripped from\n  traces (the structural turn/step/tool spans still flow) and a logs\n  batch is accepted and dropped, so the exporter sees a 2xx rather than\n  retrying a decision the operator made.\n\nMetrics carry counts, never content, and are always forwarded as sent.\n\n**The relay fails closed on content:** under ``off`` / ``pseudonymized``\na batch it cannot decode is refused with ``400 otlp_batch_undecodable``,\nnever forwarded unstripped \u2014 a relay that cannot read a batch cannot\nclaim the batch is free of content.\n\nThe collector's 2xx body comes back as-is (the OTLP success response),\nits error text never does \u2014 the status (and ``Retry-After``, which the\nexporter's retry honours) is enough.",
-        "operationId": "otlp_proxy_api_broker_otlp_v1__signal__post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "signal",
-            "required": true,
-            "schema": {
-              "title": "Signal",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Otlp Proxy",
         "tags": [
           "broker"
         ]
@@ -256386,7 +257260,7 @@
     },
     "/api/chat/sessions/{chat_id}/files": {
       "get": {
-        "description": "List files in this chat session's workspace, newest-first.\n\nAnswers from two sources, harvested first (#2268): every file this\nsession's turns wrote to ``outputs/`` was copied out of the sandbox as it\nwas produced, so it is listed whether or not the sandbox still exists.\nThe live sandbox is merged on top \u2014 it wins for a file it still holds\n(fresher bytes, real mtime) and contributes everything outside\n``outputs/``, which is never harvested.\n\nThe live half walks the session dir (including the\n``.claude``/``snapshots``/\u2026 links into your workspace, where skills write\ntheir deliverables), skipping machine noise (``.git``, ``__pycache__``,\n\u2026) and anything resolving outside your own session/workspace. Returns at\nmost 300 entries, deliverables first; ``truncated`` reports when more\nexisted. Sessions on an engine-sandbox provider (``kai-agent``) never\nwalk the host dir \u2014 see the module docstring; they report\n``source=\"engine\"``.\n\nAn engine-sandbox session with no ``sandbox_id`` yet (a brand-new chat,\nor one whose sandbox was torn down) never asks the engine at all: this\nroute is polled the instant a conversation opens, well before the first\nturn can mint a sandbox, and the engine has no way to know a chat id it\nhas never seen \u2014 every such poll used to land a \"chat not found\" 404 on\nthe engine's own log for no reason. The answer is the same shape a 404\nfrom the engine gives today, just without the round trip.\n\n``supported`` in that no-sandbox answer is always ``True`` \u2014 not a claim\nthat this engine is known to expose the files channel, but the honest\nabsence of a claim that it does not. Nothing available before a sandbox\nexists can establish the negative (see the block comment above\n``_ENGINE_LISTING_FAILURE_LOGGED``), so the drawer shows \"no files here\nyet\" rather than an unearned \"upgrade your engine\" warning. A genuinely\noutdated engine still surfaces that warning honestly once THIS chat has\nits own sandbox and its own listing fails \u2014 see ``_list_engine_files``.",
+        "description": "List files in this chat session's workspace, newest-first.\n\nAnswers from two sources, harvested first (#2268): every file this\nsession's turns wrote to ``outputs/`` was copied out of the sandbox as it\nwas produced, so it is listed whether or not the sandbox still exists.\nThe live sandbox is merged on top \u2014 it wins for a file it still holds\n(fresher bytes, real mtime) and contributes everything outside\n``outputs/``, which is never harvested.\n\nThe live half walks the session dir (including the\n``.claude``/``snapshots``/\u2026 links into your workspace, where skills write\ntheir deliverables), skipping machine noise (``.git``, ``__pycache__``,\n\u2026) and anything resolving outside your own session/workspace. Returns at\nmost 300 entries, deliverables first; ``truncated`` reports when more\nexisted.",
         "operationId": "list_session_files_api_chat_sessions__chat_id__files_get",
         "parameters": [
           {
@@ -257803,7 +258677,7 @@
     },
     "/api/chat/sessions/{chat_id}/prepare": {
       "post": {
-        "description": "Pre-warm this session's sandbox, on the bet that a message is coming.\n\nThe browser calls this when the composer takes focus. On the kai-agent\nprovider the engine's pre-model envelope \u2014 the container, the workspace\nmaterialization, the agent process and the MCP connects it blocks on \u2014 is\nmost of the wait before a first answer, and none of it depends on what the\nuser is about to type. Doing it while they type is the whole feature.\n\nA pre-warm that cannot happen is still 202: a provider that cannot\npre-warm, an engine build without the route and a pre-warm that simply\nerrors all answer ``{\"started\": false}`` and leave the next message to pay\nwhat it would have paid anyway. The refusals are 404 for an unknown\nsession or someone else's, and 409 when the conversation's runtime can no\nlonger start at all \u2014 the composer then offers a new conversation. A\nplugin check that runs in the background preparation instead surfaces\nas ``session_plugins_changed`` on attach or on the next message.",
+        "description": "Pre-warm this session's sandbox, on the bet that a message is coming.\n\nThe browser calls this when the composer takes focus. The\ncontainer and the workspace materialization are most of the wait before a\nfirst answer, and none of it depends on what the user is about to type.\nDoing it while they type is the whole feature.\n\nA pre-warm that cannot happen is still 202: a provider that cannot\npre-warm and a pre-warm that simply errors all answer ``{\"started\": false}`` and leave the next message to pay\nwhat it would have paid anyway. The refusals are 404 for an unknown\nsession or someone else's, and 409 when the conversation's runtime can no\nlonger start at all \u2014 the composer then offers a new conversation. A\nplugin check that runs in the background preparation instead surfaces\nas ``session_plugins_changed`` on attach or on the next message.",
         "operationId": "prepare_session_api_chat_sessions__chat_id__prepare_post",
         "parameters": [
           {
@@ -258192,7 +259066,7 @@
     },
     "/api/chat/skills": {
       "get": {
-        "description": "Server-normalized skills + commands catalog for the composer's slash menu.\n\n``{\"skills\": [{name, description, source}], \"commands\": [{name, description}]}``.\n\nTwo sources are merged server-side (see ``app.chat.skills_catalog`` for the\nfull rationale): skills shipped in the bundled chat workspace template\n(``source=\"bundled\"``) and the caller's RBAC-filtered marketplace/store\nplugin skills (``source=\"marketplace\"``) \u2014 the same set that is materialized\ninto the session's project scope, by ``app/chat/workdir.py`` (docker)\nor by the workspace archive ``app/api/kai.py`` serves (kai-agent). **Shadowing**: when a skill name is\npresent in both sources, the marketplace entry wins (it is the more\nuser-specific grant). Either source failing to list degrades non-fatally \u2014\na warning is logged and the other source's skills still come back.\n\nNames are bare ``/<skill-name>`` tokens on every delivery path, never\n``<plugin>:<skill>`` \u2014 verified against the sandboxed CLI's own command\nlist, see the ``app.chat.skills_catalog`` module docstring.\n\n``commands`` carries the slash commands the caller's stack plugins ship\n(``commands/*.md``). Their token, unlike a skill's, depends on how the\nplugin was delivered \u2014 ``/<plugin>:<command>`` where Agnes installed a real\nplugin (docker, and the Copilot engine, where Agnes expands the command\nitself), ``/<command>`` where it could only flatten the plugin into project\nfiles (kai-agent). ``list_marketplace_commands`` documents the\nCLI handshake that table was verified against. Plugin AGENTS are delivered\nbut deliberately not listed: they are dispatched by the Task tool, not by a\nslash command.",
+        "description": "Server-normalized skills + commands catalog for the composer's slash menu.\n\n``{\"skills\": [{name, description, source}], \"commands\": [{name, description}]}``.\n\nTwo sources are merged server-side (see ``app.chat.skills_catalog`` for the\nfull rationale): skills shipped in the bundled chat workspace template\n(``source=\"bundled\"``) and the caller's RBAC-filtered marketplace/store\nplugin skills (``source=\"marketplace\"``) \u2014 the same set that is materialized\ninto the session's project scope, by ``app/chat/workdir.py`` (docker)\n**Shadowing**: when a skill name is\npresent in both sources, the marketplace entry wins (it is the more\nuser-specific grant). Either source failing to list degrades non-fatally \u2014\na warning is logged and the other source's skills still come back.\n\nNames are bare ``/<skill-name>`` tokens on every delivery path, never\n``<plugin>:<skill>`` \u2014 verified against the sandboxed CLI's own command\nlist, see the ``app.chat.skills_catalog`` module docstring.\n\n``commands`` carries the slash commands the caller's stack plugins ship\n(``commands/*.md``). Their token, unlike a skill's, depends on how the\nplugin was delivered \u2014 ``/<plugin>:<command>`` where Agnes installed a real\nplugin (docker, and the Copilot engine, where Agnes expands the command\nitself). ``list_marketplace_commands`` documents the\nCLI handshake that table was verified against. Plugin AGENTS are delivered\nbut deliberately not listed: they are dispatched by the Task tool, not by a\nslash command.",
         "operationId": "list_skills_api_chat_skills_get",
         "parameters": [
           {
@@ -258418,7 +259292,7 @@
         ]
       },
       "post": {
-        "description": "Upload a file into your chat workspace.\n\nThe file lands under ``uploads/`` in your per-user workspace so it is\navailable in your next chat sandbox session (synced on spawn) \u2014 but ONLY\nin ``chat_id``'s sandbox (TEAG-212). ``chat_id`` records which\nconversation owns this upload, and delivery to any OTHER chat is filtered\nout unless the user explicitly attaches it there\n(``POST /api/chat/uploads/{id}/attach``). A file of the same name already\nuploaded into this chat is replaced; a same-named file in another chat is\nleft alone.\n\nArgs (multipart/form-data):\n    file: The file to upload.\n    kind: One of ``data``, ``image``, ``document``.\n    chat_id: The chat this upload is attached to. Required \u2014 an upload\n        with no owning chat is not deliverable anywhere.\n    register_as_table: When ``true`` (data files only), register the file\n        as a workspace-local queryable table so ``agnes query`` can reach\n        it in-session.  Does NOT mutate the server admin table_registry.\n    table_name: Optional name for the registered table.  Defaults to the\n        filename stem (sanitized).\n\nReturns:\n    workspace_path: Path of the file inside the chat's sandbox\n        (``uploads/<filename>``).\n    filename: Sanitized filename, also the name inside the sandbox.\n    size_bytes: Number of bytes written.\n    kind: Echoed kind.\n    table_name: Name of the registered table (null when not registered).\n    hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.\n    artefact_slug: Slug of the Library copy saved for a document or image\n        (null when none was saved).\n    delivery_warning: Set when the file is too large to reach an\n        already-running engine-backed sandbox mid-conversation (TEAG-95),\n        when it could not be scoped to this chat, or when a document or\n        image was accepted for the chat but is a type the Library cannot\n        store, so no Library copy was saved; null otherwise.",
+        "description": "Upload a file into your chat workspace.\n\nThe file lands under ``uploads/`` in your per-user workspace so it is\navailable in your next chat sandbox session (synced on spawn) \u2014 but ONLY\nin ``chat_id``'s sandbox (TEAG-212). ``chat_id`` records which\nconversation owns this upload, and delivery to any OTHER chat is filtered\nout unless the user explicitly attaches it there\n(``POST /api/chat/uploads/{id}/attach``). A file of the same name already\nuploaded into this chat is replaced; a same-named file in another chat is\nleft alone.\n\nArgs (multipart/form-data):\n    file: The file to upload.\n    kind: One of ``data``, ``image``, ``document``.\n    chat_id: The chat this upload is attached to. Required \u2014 an upload\n        with no owning chat is not deliverable anywhere.\n    register_as_table: When ``true`` (data files only), register the file\n        as a workspace-local queryable table so ``agnes query`` can reach\n        it in-session.  Does NOT mutate the server admin table_registry.\n    table_name: Optional name for the registered table.  Defaults to the\n        filename stem (sanitized).\n\nReturns:\n    workspace_path: Path of the file inside the chat's sandbox\n        (``uploads/<filename>``).\n    filename: Sanitized filename, also the name inside the sandbox.\n    size_bytes: Number of bytes written.\n    kind: Echoed kind.\n    table_name: Name of the registered table (null when not registered).\n    hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.\n    artefact_slug: Slug of the Library copy saved for a document or image\n        (null when none was saved).\n    delivery_warning: Set when the file could not be scoped to this\n        chat, or when a document or\n        image was accepted for the chat but is a type the Library cannot\n        store, so no Library copy was saved; null otherwise.",
         "operationId": "chat_upload_api_chat_uploads_post",
         "parameters": [
           {
@@ -263344,7 +264218,7 @@
     },
     "/api/data-apps/{slug}/drafts": {
       "post": {
-        "description": "Create a draft copy of the prod app ``slug`` on ``payload.branch``.\n\nThe draft row (Task 1's ``create_draft``) is a full ``data_apps`` row\nwith ``is_draft=True`` and ``parent_app_id`` pointing at the prod app \u2014\nit is deployed/stopped/deleted like any other app, just excluded from\nthe default list (Task 6). ``ensure_branch`` (Task 2) creates the\nbranch on the *prod* app's git repo (drafts don't get their own repo \u2014\nthey're a ref + a registry row layered on top of the parent's); the\nclone URL handed back points at the parent's repo, since that's the repo\nthe branch \u2014 and thus any push \u2014 actually lives in; it carries a minted\ncredential only for a PAT, browser or Kai-engine caller, and never for a\nKai engine token of an Admin who does not own the app\n(``_git_url_for_caller``).\n\nThe draft starts with its parent's data identity and follows later changes\nto it (``patch_data_app``).\n\nOrdering is deliberate: the registry row is inserted BEFORE the git\nbranch is created. Doing it the other way round would leave an orphaned\nbranch on the parent's repo whenever ``create_draft`` hits a slug\ncollision (409 ``slug_exists``) \u2014 a git side effect with no\ncorresponding row, invisible to any registry-driven cleanup. With the\nrow created first, a slug collision has no git side effect at all; if\n``ensure_branch`` then fails (409 ``parent_has_no_main``), the\njust-inserted row is deleted so a failed create-draft call never leaves\na dangling draft behind either.",
+        "description": "Create a draft copy of the prod app ``slug`` on ``payload.branch``.\n\nThe draft row (Task 1's ``create_draft``) is a full ``data_apps`` row\nwith ``is_draft=True`` and ``parent_app_id`` pointing at the prod app \u2014\nit is deployed/stopped/deleted like any other app, just excluded from\nthe default list (Task 6). ``ensure_branch`` (Task 2) creates the\nbranch on the *prod* app's git repo (drafts don't get their own repo \u2014\nthey're a ref + a registry row layered on top of the parent's); the\nclone URL handed back points at the parent's repo, since that's the repo\nthe branch \u2014 and thus any push \u2014 actually lives in; it carries a minted\ncredential only for a PAT or browser caller, and never for a\nchat token of an Admin who does not own the app\n(``_git_url_for_caller``).\n\nThe draft starts with its parent's data identity and follows later changes\nto it (``patch_data_app``).\n\nOrdering is deliberate: the registry row is inserted BEFORE the git\nbranch is created. Doing it the other way round would leave an orphaned\nbranch on the parent's repo whenever ``create_draft`` hits a slug\ncollision (409 ``slug_exists``) \u2014 a git side effect with no\ncorresponding row, invisible to any registry-driven cleanup. With the\nrow created first, a slug collision has no git side effect at all; if\n``ensure_branch`` then fails (409 ``parent_has_no_main``), the\njust-inserted row is deleted so a failed create-draft call never leaves\na dangling draft behind either.",
         "operationId": "create_draft_api_data_apps__slug__drafts_post",
         "parameters": [
           {
@@ -263814,7 +264688,7 @@
     },
     "/api/data-apps/{slug}/git-credential": {
       "post": {
-        "description": "Return a git clone URL for the app; for a PAT, browser or Kai-engine caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.\n\nAn Admin reaching someone else's app on an MCP connector, Kai engine or\nchat token gets `403 sandbox_credential_not_allowed`, even when also a\ncollaborator: that credential would carry the owner's identity and outlive\nthe token that asked for it. The app's owner and a collaborator who is not\nan Admin keep this route on those tokens.\n\nA chat-session caller gets the credential-free relay URL\n(`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no\npush token reaches the conversation transcript. An MCP client connected\nthrough OAuth gets the plain repository URL with no credential and nothing\nis minted; git then signs in with the user's own personal access token.\n\nDeliberately gated by `get_current_user`, NOT `require_session_token`:\n`agnes app git-credential` authenticates with the PAT `agnes login` wrote\n(`cli/config.py::get_token`), and the same is true of this route's MCP\ntool over the PAT-authenticated SSE transport. Refusing a PAT here would\nbreak a shipped command while changing nothing an attacker can do \u2014 the\ngit surface admits a plain PAT for a push directly\n(`app/api/data_apps_git.py`: `allowed = is_owner or admin`, pinned by\n`tests/test_data_apps_git.py::test_push_allowed_for_owner`), so a PAT\nholder reaches the same repo one `git push` away with no mint call at all.\nThe mint is a convenience wrapper over authority the caller already holds,\nnot the gate that grants it.",
+        "description": "Return a git clone URL for the app; for a PAT or browser caller it embeds the app owner's 24-hour `data-app-git:<slug>` push credential.\n\nAn Admin reaching someone else's app on an MCP connector or\nchat token gets `403 sandbox_credential_not_allowed`, even when also a\ncollaborator: that credential would carry the owner's identity and outlive\nthe token that asked for it. The app's owner and a collaborator who is not\nan Admin keep this route on those tokens.\n\nA chat-session caller gets the credential-free relay URL\n(`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no\npush token reaches the conversation transcript. An MCP client connected\nthrough OAuth gets the plain repository URL with no credential and nothing\nis minted; git then signs in with the user's own personal access token.\n\nDeliberately gated by `get_current_user`, NOT `require_session_token`:\n`agnes app git-credential` authenticates with the PAT `agnes login` wrote\n(`cli/config.py::get_token`), and the same is true of this route's MCP\ntool over the PAT-authenticated SSE transport. Refusing a PAT here would\nbreak a shipped command while changing nothing an attacker can do \u2014 the\ngit surface admits a plain PAT for a push directly\n(`app/api/data_apps_git.py`: `allowed = is_owner or admin`, pinned by\n`tests/test_data_apps_git.py::test_push_allowed_for_owner`), so a PAT\nholder reaches the same repo one `git push` away with no mint call at all.\nThe mint is a convenience wrapper over authority the caller already holds,\nnot the gate that grants it.",
         "operationId": "mint_git_credential_api_data_apps__slug__git_credential_post",
         "parameters": [
           {
@@ -275758,152 +276632,6 @@
         "summary": "Get Job",
         "tags": [
           "jobs"
-        ]
-      }
-    },
-    "/api/kai/mcp": {
-      "post": {
-        "description": "Forward the engine sandbox's MCP request to Agnes's own MCP server,\nunder the ticket's real identity.\n\nScope-gated on ``kai_mcp``: neither an ``llm``-scoped ticket nor the native\nsandbox's ``mcp`` can reach the tool surface, mirroring `_require_scope` on\nevery other broker route. ``kai_mcp`` and not ``mcp`` because that native\nscope also authenticates ``/api/broker/agnes-mcp``.\n\nThe response streams chunk by chunk. A Streamable-HTTP server answers\neither as JSON or as an SSE stream, and a tool that takes a while to\nproduce its result must not be buffered whole \u2014 the same mistake the\nAnthropic proxy had to fix for token deltas, and here it additionally\ncollides with the engine relay's time-to-headers bound (see\n`_mcp_internal_base` for why this is a real HTTP hop and not an in-process\nASGI dispatch).",
-        "operationId": "kai_mcp_api_kai_mcp_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          }
-        },
-        "summary": "Kai Mcp",
-        "tags": [
-          "kai"
-        ]
-      }
-    },
-    "/api/kai/sessions": {
-      "post": {
-        "description": "Create a chat session and mint the engine session token for it.\n\nAuthenticated as an ordinary user **who holds the chat grant**: the caller\ncan only ever mint a token for **themselves**, because every identity\nclaim is taken from the resolved ``user`` and none from the request body.\nThere is no request body at all \u2014 that is the point. A body-supplied\n``sub`` would make this an impersonation endpoint.\n\n``require_chat_access`` (which resolves the caller through\n``get_current_user`` and then checks the ``chat`` resource grant) rather\nthan bare authentication: this route is the entry point to running an\nagent on this instance, so it carries the same gate the native chat\nroutes do. Without it, any authenticated user on an instance that sets\n``KAI_HOST_JWT_SECRET`` could mint a session credential and spend the\ninstance's LLM budget, chat grant or not.\n\n``async def`` + ``to_thread`` rather than a plain ``def``: the repo calls\nare synchronous DuckDB/PG work that must not run on the single uvicorn\nevent loop (Tier 1, PR #188), and a sync route body would also run inside\nthe threadpool where the dev debug-toolbar's profiler cannot stop itself\n(\"Failed to stop profiling \u2026 same thread\" \u2192 500 in local dev). Every other\nroute in this family is async for the same reason.",
-        "operationId": "create_kai_session_api_kai_sessions_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/KaiSessionResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Create Kai Session",
-        "tags": [
-          "kai"
-        ]
-      }
-    },
-    "/api/kai/tickets": {
-      "post": {
-        "description": "Mint this turn's scope-split broker tickets for the engine's relay.\n\nCalled once per turn by the engine's server (never by the sandbox), which\npushes the result into the sandbox over stdin. The engine requires ``llm``\nand treats every other key as optional host data, so an instance that\nbrokers no MCP upstream simply omits it \u2014 here that means\n``KAI_BROKER_MCP_ENABLED`` unset.\n\n``otlp`` is always issued. The engine fails every turn when its ``otlp``\nrelay scope is active (``HOST_BROKER_OTLP_URL``) and no ticket arrives,\nwhile the collector is a runtime setting an admin may clear at any time;\nwithout one, ``POST /api/broker/otlp/v1/{signal}`` accepts and drops the\nbatch, so \"export off\" never takes chat down.\n\nMinting retires the session's previous egress tickets, so one live set\nexists per chat and a stale turn's ticket cannot be replayed \u2014 mirroring\nthe engine's own contract (\"minting retires the chat's previous set\").",
-        "operationId": "issue_kai_tickets_api_kai_tickets_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "title": "Response Issue Kai Tickets Api Kai Tickets Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          }
-        },
-        "summary": "Issue Kai Tickets",
-        "tags": [
-          "kai"
-        ]
-      }
-    },
-    "/api/kai/workspace": {
-      "get": {
-        "description": "Serve this caller's workspace tree as one gzipped tarball.\n\nClosed contract: exactly ``200`` with the archive, or ``204`` for \"this\ncaller has no workspace\". Any other status fails the engine's turn, so\nthere is no partial answer \u2014 an unreadable template falls back to the\nbundled tree rather than erroring.\n\nAuthenticated by the session credential, not a broker ticket: the engine's\n*server* fetches this once per SDK process spawn, and the sandbox never\nsees it.\n\nThe payload is per-session, because the ``CLAUDE.md`` inside it is the\nRBAC-filtered Workspace Prompt and the ``.claude/skills`` overlay is the\ncaller's RBAC-filtered marketplace set. It stays byte-stable for a given\nsession and configuration \u2014 the session, not merely the caller, because the\nrendered document carries a date and is therefore pinned to\n``started_at``. That stability is what the engine's re-fetch on every SDK\nrespawn relies on; a stack change (a plugin subscribed or dropped) is a\nconfiguration change and is meant to move the bytes. So is an upload: the\ncaller's ``uploads/`` rides this payload, and a file they attached is\ncontent they expect the next sandbox to hold, not churn. Stability is\nper-STATE, not per-session-forever \u2014 two packs of the same workspace are\nbyte-identical however far apart, which is all the re-fetch needs.",
-        "operationId": "kai_workspace_api_kai_workspace_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/gzip": {
-                "schema": {
-                  "format": "binary",
-                  "type": "string"
-                }
-              }
-            },
-            "description": "gzipped tar archive of the caller's workspace tree"
-          },
-          "204": {
-            "description": "this deployment ships no workspace payload"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          }
-        },
-        "summary": "Kai Workspace",
-        "tags": [
-          "kai"
         ]
       }
     },
@@ -305562,7 +306290,7 @@
     },
     "/api/v1/agent-schedule-proposals": {
       "post": {
-        "description": "Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`), `pause`, `resume` or `delete` (each needs `schedule_id`). Nothing changes: the proposal is inert until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one.",
+        "description": "Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`), `pause`, `resume` or `delete` (each needs `schedule_id`). Nothing changes: the proposal is inert until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted; a default agent is refused only where its chat cannot show scheduled runs, and a schedule confirmed from a default agent's chat reports its runs into that chat), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one.",
         "operationId": "propose_schedule_api_v1_agent_schedule_proposals_post",
         "parameters": [
           {
@@ -317863,7 +318591,7 @@
     },
     "/api/v1/chat-connections/card": {
       "get": {
-        "description": "The card a chat shows for one connection, by `source_id` or by a service name (`service`).\n\n`kind`: `connect` (sign in; `href` starts it and returns to the chat), `attach` (connected, the agent does not\nuse it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),\n`request_access` (ask an admin; with `admin` true the person is an admin who can approve their own request\nnow, which leaves out an admin who paused Admin mode in this browser, and `href` is then set when the\nconnection's member access or tools have to be set up first; `admin` is only ever set for the person's own\ncredential, never for the chat's, which cannot know the browser's Admin mode), `requested`, or\n`not_registered` (no such service; `admin` says whether the person can add it at `href`). The state is the\none the chat has: a chat acts without the person's admin rights, so an admin needs access through a group\nlike everyone else. Called by the `connection_offer` tool and by the card itself in the browser with\n`?session=`.",
+        "description": "The card a chat shows for one connection, by `source_id` or by a service name (`service`).\n\n`kind`: `connect` (sign in; `href` starts it and returns to the chat), `attach` (connected, the agent does not\nuse it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),\n`request_access` (ask an admin; with `admin` true the person is an admin who can approve their own request\nnow, which leaves out an admin who paused Admin mode in this browser; `admin` is only ever set for the\nperson's own credential, never for the chat's, which cannot know the browser's Admin mode), `requested`,\n`setup_needed` (the person is an admin, the connection is not shared with them, and its member access or\ntools have to be set up before a card can give access; with `admin` true `href` opens that setup, and for an\nadmin who paused Admin mode in this browser `admin` is false and `href` is where they turn it back on; the\nchat's credential always gets `admin` true), or\n`not_registered` (no such service; `admin` says whether the person can add it at `href`). The state is the\none the chat has: a chat acts without the person's admin rights, so an admin needs access through a group\nlike everyone else. Called by the `connection_offer` tool and by the card itself in the browser with\n`?session=`.",
         "operationId": "chat_connection_card_api_v1_chat_connections_card_get",
         "parameters": [
           {
@@ -326772,7 +327500,7 @@
     },
     "/api/v1/sessions/{session_id}/approvals/{request_id}": {
       "post": {
-        "description": "Answer one pending approval card raised during an interactive turn.\n\n`request_id` is the card's OWN opaque id (the native runner's `appr-\u2026` or\nthe engine's toolCallId), never the SSE envelope's `id:` line. Auth is the\nsame `require_session_principal` every `/api/v1/sessions/{id}/*` route\nuses, and it re-checks the CHAT grant on every call. The first answer to a\ncard wins: a later one while the card is still open, from any surface, is\nnot sent and reports `outcome: \"failed\", reason: \"already_answered\"`. With an\n`Idempotency-Key` header, a resend of the same answer returns the first\nresult while this server still remembers the card (not after a restart),\nand the same key with a different answer is a `409\nidempotency_key_reused`. An id the session is NOT holding \u2014 already\nresolved, never raised, or a question id sent to this route \u2014 reports\n`outcome: \"failed\", reason: \"unknown_request\"`, on the native runner and\nthe embedded engine alike (`ChatManager._card_is_open`) \u2014 see\n`_answer_response`'s docstring for what `failed` does and does not mean.\nThat refusal cannot fire for an answer that merely arrives EARLY: the\nrunner's gate registers its pending future before emitting the card, and\nthe session registers the card before the fan-out that makes it visible\n(Devin review round 3).",
+        "description": "Answer one pending approval card raised during an interactive turn.\n\n`request_id` is the card's OWN opaque id (the native runner's `appr-\u2026` or\nthe engine's toolCallId), never the SSE envelope's `id:` line. Auth is the\nsame `require_session_principal` every `/api/v1/sessions/{id}/*` route\nuses, and it re-checks the CHAT grant on every call. The first answer to a\ncard wins: a later one while the card is still open, from any surface, is\nnot sent and reports `outcome: \"failed\", reason: \"already_answered\"`. With an\n`Idempotency-Key` header, a resend of the same answer returns the first\nresult while this server still remembers the card (not after a restart),\nand the same key with a different answer is a `409\nidempotency_key_reused`. An id the session is NOT holding \u2014 already\nresolved, never raised, or a question id sent to this route \u2014 reports\n`outcome: \"failed\", reason: \"unknown_request\"` (`ChatManager._card_is_open`) \u2014 see\n`_answer_response`'s docstring for what `failed` does and does not mean.\nThat refusal cannot fire for an answer that merely arrives EARLY: the\nrunner's gate registers its pending future before emitting the card, and\nthe session registers the card before the fan-out that makes it visible\n(Devin review round 3).",
         "operationId": "answer_session_approval_api_v1_sessions__session_id__approvals__request_id__post",
         "parameters": [
           {
@@ -332335,7 +333063,7 @@
     },
     "/api/v1/wallet/purchases": {
       "post": {
-        "description": "Make a Wallet Purchase for the calling agent: fetch the URL and, when the merchant answers\n402 with x402 terms, pay it from the Agent Wallet within the agent's Spending Mandate.\n\nReached by the in-sandbox `paid_fetch` tool through the chat relay, by the `wallet_paid_fetch` MCP tool\non the kai engine, or with an agent PAT (`agnes wallet buy`), which spends the standing mandate the\nagent's owner gave it. A refusal is a 402 whose `error` names the reason. Request and response bodies\ntravel base64-encoded.\n\nWith `quote_only` the merchant is asked once and its x402 terms come back (`quoted: true`, price, payee,\nnetwork, asset) with nothing reserved, signed or paid; a resource that is not behind a paywall comes back\nunpaid as usual. A quote needs no `max_amount_usd` (omit it or send 0), and it is refused with the same\nper-purchase code the purchase would get: `over_purchase_cap` above the mandate's per-purchase cap or the\nmerchant's published maximum, `over_instance_ceiling` above the instance ceiling.",
+        "description": "Make a Wallet Purchase for the calling agent: fetch the URL and, when the merchant answers\n402 with x402 terms, pay it from the Agent Wallet within the agent's Spending Mandate.\n\nReached by the in-sandbox `paid_fetch` tool through the chat relay, by the `wallet_paid_fetch` MCP tool, or with an agent PAT (`agnes wallet buy`), which spends the standing mandate the\nagent's owner gave it. A refusal is a 402 whose `error` names the reason. Request and response bodies\ntravel base64-encoded.\n\nWith `quote_only` the merchant is asked once and its x402 terms come back (`quoted: true`, price, payee,\nnetwork, asset) with nothing reserved, signed or paid; a resource that is not behind a paywall comes back\nunpaid as usual. A quote needs no `max_amount_usd` (omit it or send 0), and it is refused with the same\nper-purchase code the purchase would get: `over_purchase_cap` above the mandate's per-purchase cap or the\nmerchant's published maximum, `over_instance_ceiling` above the instance ceiling.",
         "operationId": "create_purchase_api_v1_wallet_purchases_post",
         "parameters": [
           {
@@ -333945,7 +334673,7 @@
     },
     "/api/workflow-approvals/{approval_id}/decision": {
       "post": {
-        "description": "Approve or reject one workflow action. Only a person in an interactive session may; tokens and agents are refused.",
+        "description": "Approve or reject one workflow action, or answer an agent stage whose approving agent could not answer. Only a person in an interactive session may; tokens and agents are refused.",
         "operationId": "decide_approval_api_workflow_approvals__approval_id__decision_post",
         "parameters": [
           {
@@ -334311,6 +335039,204 @@
           }
         },
         "summary": "Rerun Failed Run",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-steps/data/query": {
+      "post": {
+        "description": "Run one SELECT for the agent of a running workflow step, against only the tables its step names, as the workflow's owner. Callable only from that step's own agent session; every query is kept in the run with its row count, within the step's query and row limits.",
+        "operationId": "query_step_tables_api_workflow_steps_data_query_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepQueryIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepQueryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Query Step Tables",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-steps/data/read": {
+      "post": {
+        "description": "Read one page of a file in a collection the running workflow step names, for that step's own agent session, as the workflow's owner. Every page read is kept in the run.",
+        "operationId": "read_step_collection_file_api_workflow_steps_data_read_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepReadIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepReadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Step Collection File",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflow-steps/data/search": {
+      "post": {
+        "description": "Search one collection the running workflow step names, for that step's own agent session, as the workflow's owner. Every search is kept in the run with the number of passages it returned.",
+        "operationId": "search_step_collection_api_workflow_steps_data_search_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepSearchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepSearchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Step Collection",
         "tags": [
           "workflows"
         ]
@@ -334823,6 +335749,75 @@
           }
         },
         "summary": "Import Bpmn",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/api/workflows/connection-tools": {
+      "get": {
+        "description": "The passthrough tools of one connection that the caller may use, for the diagram editor's tool picker.",
+        "operationId": "get_connection_tools_api_workflows_connection_tools_get",
+        "parameters": [
+          {
+            "description": "A connection's id or name.",
+            "in": "query",
+            "name": "connection",
+            "required": true,
+            "schema": {
+              "description": "A connection's id or name.",
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Connection",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionToolsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Connection Tools",
         "tags": [
           "workflows"
         ]
@@ -335977,6 +336972,9 @@
           },
           "403": {
             "description": "Insufficient permissions"
+          },
+          "409": {
+            "description": "working_copy is true but the caller is not this workflow's designer chat, or the chat's current turn carried no working copy: {error: working_copy_unavailable, reason, message}."
           },
           "422": {
             "content": {

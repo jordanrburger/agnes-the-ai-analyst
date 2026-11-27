@@ -106,7 +106,7 @@ def validate_where(
     try:
         statements = sqlglot.parse(f"SELECT 1 FROM t WHERE {predicate}", dialect=dialect)
     except ParseError as e:
-        raise WhereValidationError(REJECT_PARSE, f"parse failed: {e}")
+        raise WhereValidationError(REJECT_PARSE, f"parse failed: {e}") from e
 
     if statements is None or len(statements) != 1 or statements[0] is None:
         raise WhereValidationError(REJECT_MULTI_STATEMENT, "multi-statement input not allowed")

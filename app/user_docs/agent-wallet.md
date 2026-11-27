@@ -687,9 +687,7 @@ is enough.
 
 ## For agents: quote first, then buy
 
-Inside a run, an agent buys with three core tools. On the default `kai-agent`
-engine they are `wallet_paid_fetch`, `wallet_status` and `wallet_discover`; on
-the native runner and the Copilot engine the purchase tool is called `paid_fetch`. Prepaid access adds
+Inside a run, an agent buys with three core tools. The purchase tool is called `paid_fetch`. Prepaid access adds
 `wallet_buy_access`, `wallet_access_list`, `wallet_access_share` and
 `wallet_access_usage`, and `wallet_my_purchases` lists the agent's own
 purchases. Both engines behave the same,

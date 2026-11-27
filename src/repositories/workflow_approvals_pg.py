@@ -13,6 +13,20 @@ from src.workflows.fence import Fence, assert_fence
 from src.workflows.locks import lock_root, root_of_invocation
 
 
+_STILL_UNAVAILABLE = (
+    "WHERE id = :id AND state = 'pending' AND policy = 'agent' AND decision_code = 'approver_unavailable' "
+    "AND expires_at > :now AND expires_at > clock_timestamp() RETURNING *"
+)
+_RETRY_UNAVAILABLE = (
+    "UPDATE workflow_approvals SET approver_agent_run_id = NULL, decision_code = NULL, decision_reason = NULL "
+    + _STILL_UNAVAILABLE
+)
+_HAND_TO_PERSON = (
+    "UPDATE workflow_approvals SET state = 'escalated', decided_via = 'person', decided_by_user_id = :user, "
+    "decided_at = :now, decision_code = 'handed_to_person' " + _STILL_UNAVAILABLE
+)
+
+
 def _row(mapping: Any) -> dict[str, Any] | None:
     return dict(mapping) if mapping is not None else None
 
@@ -384,6 +398,82 @@ class WorkflowApprovalsPgRepository:
             )
         return dict(updated)
 
+    def mark_unavailable(self, approval_id: str, *, agent_run_id: str, reason: str | None) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            root = conn.execute(
+                sa.text("SELECT root_run_id FROM workflow_approvals WHERE id = :id"), {"id": approval_id}
+            ).scalar()
+            if root is None:
+                raise ApprovalClosed("no such approval")
+            lock_root(conn, root)
+            conn.execute(
+                sa.text(
+                    "UPDATE workflow_approvals SET decision_code = 'approver_unavailable', decision_reason = :reason "
+                    "WHERE id = :id AND state = 'pending' AND policy = 'agent' AND approver_agent_run_id = :run"
+                ),
+                {"id": approval_id, "run": agent_run_id, "reason": reason},
+            )
+            row = (
+                conn.execute(sa.text("SELECT * FROM workflow_approvals WHERE id = :id"), {"id": approval_id})
+                .mappings()
+                .one()
+            )
+        return dict(row)
+
+    def _answer_unavailable(
+        self,
+        approval_id: str,
+        *,
+        statement: str,
+        params: dict[str, Any],
+        now: datetime,
+        in_txn: Callable[[Connection, dict[str, Any]], None] | None,
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            root = conn.execute(
+                sa.text("SELECT root_run_id FROM workflow_approvals WHERE id = :id"), {"id": approval_id}
+            ).scalar()
+            if root is None:
+                raise ApprovalClosed("no such approval")
+            lock_root(conn, root)
+            row = conn.execute(sa.text(statement), {**params, "id": approval_id, "now": now}).mappings().first()
+            if row is None:
+                raise ApprovalClosed("the approval no longer waits for this answer")
+            if in_txn is not None:
+                in_txn(conn, dict(row))
+        return dict(row)
+
+    def retry_unavailable(
+        self,
+        approval_id: str,
+        *,
+        now: datetime,
+        in_txn: Callable[[Connection, dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
+        return self._answer_unavailable(
+            approval_id,
+            statement=_RETRY_UNAVAILABLE,
+            params={},
+            now=now,
+            in_txn=in_txn,
+        )
+
+    def hand_to_person(
+        self,
+        approval_id: str,
+        *,
+        user_id: str,
+        now: datetime,
+        in_txn: Callable[[Connection, dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
+        return self._answer_unavailable(
+            approval_id,
+            statement=_HAND_TO_PERSON,
+            params={"user": user_id},
+            now=now,
+            in_txn=in_txn,
+        )
+
     def cancel_agent_rows(self, invocation_id: str) -> int:
         with self._engine.begin() as conn:
             lock_root(conn, root_of_invocation(conn, invocation_id))
@@ -419,6 +509,35 @@ class WorkflowApprovalsPgRepository:
             rows = conn.execute(
                 sa.text("SELECT * FROM workflow_approvals WHERE invocation_id = :id ORDER BY stage, created_at DESC"),
                 {"id": invocation_id},
+            ).mappings()
+            return [dict(r) for r in rows]
+
+    def for_root(self, root_run_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT * FROM workflow_approvals WHERE root_run_id = :root ORDER BY invocation_id, stage, created_at"
+                ),
+                {"root": root_run_id},
+            ).mappings()
+            return [dict(r) for r in rows]
+
+    def decisions_for_root(self, root_run_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT i.step_run_id, a.state, a.decided_via, a.decided_at, a.decision_reason, a.decision_code, "
+                    "COALESCE(NULLIF(u.name, ''), u.email) AS decided_by_name, ag.slug AS agent_slug "
+                    "FROM workflow_approvals a "
+                    "JOIN workflow_invocations i ON i.id = a.invocation_id "
+                    "LEFT JOIN users u ON u.id = a.decided_by_user_id "
+                    "LEFT JOIN agent_runs ar ON ar.id = a.approver_agent_run_id "
+                    "LEFT JOIN agents ag ON ag.id = ar.agent_id "
+                    "WHERE a.root_run_id = :root AND i.step_run_id IS NOT NULL "
+                    "AND a.state IN ('approved', 'denied', 'expired', 'consumed') "
+                    "ORDER BY COALESCE(a.decided_at, a.expires_at), a.stage, a.created_at"
+                ),
+                {"root": root_run_id},
             ).mappings()
             return [dict(r) for r in rows]
 
@@ -524,10 +643,12 @@ class WorkflowApprovalsPgRepository:
                     "SELECT a.* FROM workflow_approvals a JOIN workflow_invocations i ON i.id = a.invocation_id "
                     "JOIN workflow_runs r ON r.id = i.run_id "
                     "JOIN workflows w ON w.artifact_id = r.artifact_id WHERE a.state = 'pending' "
-                    "AND a.policy = 'person' AND a.expires_at > :now AND (a.assignee_user_id = :user OR "
-                    "(a.owner_routed AND (w.owner_user_id = :user OR EXISTS (SELECT 1 FROM workflow_deputies d "
-                    "WHERE d.artifact_id = w.artifact_id AND d.deputy_user_id = :user "
-                    "AND d.ends_at > :now)))) AND (CAST(:artifact AS VARCHAR) IS NULL OR r.artifact_id = :artifact) "
+                    "AND a.expires_at > :now AND ((a.policy = 'person' AND a.assignee_user_id = :user) OR "
+                    "((a.policy = 'person' AND a.owner_routed OR a.policy = 'agent' "
+                    "AND a.decision_code = 'approver_unavailable') AND (w.owner_user_id = :user OR EXISTS "
+                    "(SELECT 1 FROM workflow_deputies d WHERE d.artifact_id = w.artifact_id "
+                    "AND d.deputy_user_id = :user AND d.ends_at > :now)))) "
+                    "AND (CAST(:artifact AS VARCHAR) IS NULL OR r.artifact_id = :artifact) "
                     "ORDER BY a.created_at LIMIT :limit"
                 ),
                 {"user": user_id, "now": now, "limit": limit, "artifact": artifact_id},

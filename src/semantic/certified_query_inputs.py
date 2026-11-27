@@ -193,6 +193,13 @@ def _require_own_login(fetch: Fetch, source: dict[str, Any], authority: Any) -> 
 
 
 def _admit(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
+    from src.request_memo import operation_memo
+
+    with operation_memo():
+        _admit_once(fetch, specs, user)
+
+
+def _admit_once(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
     from app.api.mcp_policy import caller_authority
     from app.services.passthrough_call import (
         FORBIDDEN,
@@ -201,14 +208,13 @@ def _admit(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
         PassthroughContext,
         check_passthrough,
     )
-    from src.artifacts.mcp_fetch import resolve_tool_id
+    from src.artifacts.mcp_fetch import passthrough_tool
     from src.artifacts.mcp_fetch_admission import _schema_refusal, first_page_arguments
-    from src.repositories import mcp_sources_repo, tool_registry_repo
+    from src.repositories import mcp_sources_repo
 
     ref = fetch.tool_ref
     source = mcp_sources_repo().get_by_name(fetch.source)
-    tool_id = resolve_tool_id(fetch.source, fetch.tool) if source is not None else None
-    tool = tool_registry_repo().get(tool_id) if tool_id else None
+    tool = passthrough_tool(source, fetch.tool)
     if source is None or not source.get("enabled", True) or tool is None or not tool.get("enabled", True):
         raise _refused("input_unavailable", fetch, f"{ref} is not an enabled passthrough tool of an enabled MCP source")
     if str(source.get("scope") or "shared").lower() != "per_user":
@@ -225,7 +231,7 @@ def _admit(fetch: Fetch, specs: list[ParamSpec], user: Any) -> None:
     if code is not None:
         raise _refused("input_arguments_invalid", fetch, str(message))
     context = PassthroughContext(authority=caller_authority(user), reader_credential_only=True)
-    outcome = check_passthrough(str(tool_id), first_page_arguments(checked), context)
+    outcome = check_passthrough(str(tool["tool_id"]), first_page_arguments(checked), context, loaded=(tool, source))
     if outcome.kind == OK:
         _require_own_login(fetch, source, context.authority)
         return
@@ -435,7 +441,7 @@ def fetch(
                 admit=_run_admission({spec.name: spec for spec in declared}, specs, owner),
                 limits=limits,
                 context_factory=reader_context,
-                honour_retry_after=run_kind != RUN_ARTIFACT,
+                honour_retry_after=True,
             )
         )
     fetched_at = min([datetime.now(UTC), *reused])

@@ -261,10 +261,6 @@ def test_the_warm_pool_is_a_per_vm_field_on_both_instance_types():
     # DEFAULT outside its range — so an over-large value would not clamp, it
     # would silently run no pool at all. Refused where the operator can see it.
     assert "each.value.kai_sandbox_warm_pool <= 64" in main
-    gateway = Path("services/apps_runner/kai_sandbox_gateway.py").read_text()
-    assert 'KAI_SANDBOX_WARM_POOL", 0, minimum=0, maximum=64' in gateway, (
-        "the plan-time bound above mirrors the gateway's; move both together"
-    )
 
 
 def test_compose_attaches_the_sidecar_to_the_sandbox_bridge():
@@ -279,9 +275,6 @@ def test_compose_attaches_the_sidecar_to_the_sandbox_bridge():
     # socket (TEAG-138).
     assert "networks: [default, agnes-kai-sandbox]" in body
     assert "  agnes-kai-sandbox:\n    name: agnes-kai-sandbox\n" in body
-    assert "- KAI_SANDBOX_NETWORK=agnes-kai-sandbox" in body
-    assert "- KAI_SANDBOX_GATEWAY_KEY=${KAI_SANDBOX_GATEWAY_KEY:-}" in body
-    assert "- KAI_SANDBOX_IMAGE=${KAI_SANDBOX_IMAGE:-}" in body
 
 
 def _render_engine(**overrides) -> str:

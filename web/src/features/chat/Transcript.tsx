@@ -304,6 +304,7 @@ export const Transcript = ({
           key={itemKey(item)}
           expanded={expanded}
           onToggle={index === clearedAt ? toggleEarlier : null}
+          reason={item.cleared.reason}
         />
       )
     }
@@ -333,14 +334,7 @@ export const Transcript = ({
     if (message.role === 'user')
       return (
         <Fragment key={message.id}>
-          <UserMessage
-            message={message}
-            viewer={viewer}
-            onRetry={onRetry}
-            onDiscard={onDiscard}
-            client={notes.client}
-            chatId={notes.chatId}
-          />
+          <UserMessage message={message} viewer={viewer} onRetry={onRetry} onDiscard={onDiscard} />
           {(standing.get(message.persistedId ?? message.id) ?? []).map((event) => (
             <StandingLine key={event.revisionId} event={event} context={notes} />
           ))}

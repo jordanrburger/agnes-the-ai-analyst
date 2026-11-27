@@ -68,7 +68,7 @@ This workspace is connected to {{ server.public_url or "your Agnes instance" }}.
 - Do not use DESCRIBE/SHOW COLUMNS — use `agnes schema <table>` instead
 {% endif %}{% if is_sandbox and has_cli %}
 - Data is served live from the server — `agnes query` runs server-side automatically when nothing is synced locally. Do NOT run `agnes pull`, `agnes push`, `agnes init` or `agnes login` here; they target an analyst's own laptop workspace (see "This sandbox" below).
-- **For a question about the data quality of a package or table, use its stored quality report first.** `describe` carries `quality` for a table in a package with a report, and its `full_report` links the package page with the whole report. Profile the data yourself only when there is no report, and never profile a table that is restricted for the person.
+- **For a question about the data quality of a package or table, use its stored quality report first.** `catalog` shows the mark as `quality` on such a table; for its summary, top recommendations and counts call `describe` on a table of the package; every finding and recommendation is on the package page its `full_report` links. Profile the data yourself only when there is no report, and never profile a table that is restricted for the person.
 {% if tool_search.enabled %}- **For tables, columns, sample rows and SQL, call the `agnes-foundation` MCP tools `catalog`, `schema`, `describe` and `query` directly instead of the same `agnes` commands in Bash.** They answer in well under a second, while every `agnes` command starts a new CLI process and takes two to six seconds. The `agnes` commands below describe the same data; keep the CLI for what those tools do not cover, such as `agnes snapshot create`.
 {% endif %}{% elif not is_sandbox %}
 - Sync data regularly with `agnes pull`
@@ -1096,6 +1096,7 @@ agnes marketplace detail --json <id>            # raw payload
 ID format:
 - Curated → `marketplace_id/plugin_name` (contains `/`)
 - Flea Market → UUID (no `/`)
+- The ids `marketplace search` prints (`curated-<marketplace_id>/<plugin>`, `flea-<uuid>`) are accepted as is
 
 ### Managing your stack
 

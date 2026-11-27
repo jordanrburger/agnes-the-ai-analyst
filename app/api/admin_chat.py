@@ -119,19 +119,6 @@ async def list_active(request: Request, admin: dict = Depends(require_admin)):
     )
 
 
-# --------------------------------------------------------------------------
-# Chat readiness — secret presence + live key validation
-# --------------------------------------------------------------------------
-# Chat needs ANTHROPIC_API_KEY in the server env, plus a real
-# JWT_SECRET_KEY (and per-provider backing: KAI_HOST_JWT_SECRET for
-# kai-agent, APPS_RUNNER_TOKEN for docker). When any is missing the startup
-# gates leave chat_manager=None and chat 503s. These admin-only endpoints
-# surface that state (presence, never the value), let an admin set the keys
-# from the UI (persisted to the env-overlay), and live-test that the keys
-# actually work — so a present-but-invalid key is caught here, not at the
-# first user's sandbox spawn.
-
-
 class ChatSecretsBody(BaseModel):
     anthropic_api_key: str | None = None
 
@@ -302,9 +289,8 @@ async def test_chat_secrets(request: Request, _admin: dict = Depends(require_adm
     for UI compatibility; the detail string identifies which probe ran.
 
     The sandbox slot is provider-aware: ``docker_sandbox`` (sidecar + daemon +
-    image, via the apps-runner probe) on a docker deployment; a kai-agent
-    deployment gets only the anthropic probe — the engine owns its own sandbox
-    backing, and a red row for a credential the instance will never use is
+    image, via the apps-runner probe) on a docker deployment; any other
+    deployment gets only the anthropic probe, and a red row for a credential the instance will never use is
     noise, not a signal.
     """
     chat_config = live_config(getattr(request.app.state, "chat_config", None))
@@ -332,7 +318,7 @@ async def test_chat_secrets(request: Request, _admin: dict = Depends(require_adm
     else:
         anthropic_probe = await test_anthropic_key()
     result: dict = {"anthropic_api_key": anthropic_probe}
-    if getattr(chat_config, "provider", "kai-agent") == "docker":
+    if getattr(chat_config, "provider", "docker") == "docker":
         result["docker_sandbox"] = await test_docker_sandbox(getattr(chat_config, "docker_image", ""))
     return result
 

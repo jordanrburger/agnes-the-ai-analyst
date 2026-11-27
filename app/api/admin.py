@@ -194,8 +194,8 @@ def _validate_url_not_private(url: str, field_name: str = "url") -> None:
     """
     try:
         parsed = _urlparse(url)
-    except Exception:
-        raise HTTPException(status_code=400, detail=f"Invalid {field_name}: not a valid URL")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid {field_name}: not a valid URL") from exc
     host = parsed.hostname or ""
     if not host:
         raise HTTPException(status_code=400, detail=f"Invalid {field_name}: missing hostname")
@@ -223,11 +223,11 @@ def _validate_url_not_private(url: str, field_name: str = "url") -> None:
     # Resolve hostname to IP addresses and check each one
     try:
         addrinfos = _socket.getaddrinfo(host, None, proto=_socket.IPPROTO_TCP)
-    except Exception:
+    except Exception as exc:
         raise HTTPException(
             status_code=400,
             detail=f"Invalid {field_name}: could not resolve hostname",
-        )
+        ) from exc
 
     for family, _type, _proto, _canonname, sockaddr in addrinfos:
         ip_str = sockaddr[0]
@@ -2421,7 +2421,6 @@ _MAX_SETTING_NESTING = 12
 
 def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | None]]:
     from app.api.cli_auth import MAX_RESCOPE_ANCESTORS_CEILING
-    from app.chat.pdf_conversion import MAX_TIMEOUT_S as PDF_CONVERSION_MAX_TIMEOUT_S
     from app.instance_config import (
         AGENT_FINDINGS_FLOAT_BOUNDS,
         AGENT_FINDINGS_INT_BOUNDS,
@@ -2537,9 +2536,6 @@ def _bounded_number_rules() -> dict[tuple[str, ...], tuple[type, float, float | 
         rules[("push", key)] = (int, 1, None)
     rules[("access_policies", "native_preview_max_personas")] = (int, 1, None)
     rules[("access_policies", "native_preview_max_bytes")] = (int, 0, None)
-    for key in ("max_input_bytes", "max_output_bytes", "max_pending_per_user"):
-        rules[("chat", "pdf_conversion", key)] = (int, 1, None)
-    rules[("chat", "pdf_conversion", "timeout_s")] = (int, 1, PDF_CONVERSION_MAX_TIMEOUT_S)
     for key in ("max_file_bytes", "max_total_bytes", "max_entries"):
         rules[("chat", "marketplace_delivery", key)] = (int, 1, None)
     rules[("extraction", "scan_ocr", "max_pages")] = (int, 1, SCAN_OCR_MAX_PAGES_CEILING)
@@ -4569,6 +4565,7 @@ def _resolve_support_defaults(fields: dict[str, Any]) -> None:
     support["retry_interval"]["default"] = support_config.retry_interval_seconds()
     support["inbound"]["default"] = switch_value("support_inbound")
     support["pull_interval"]["default"] = support_config.pull_interval_seconds()
+    support["session_analysis_reports"]["default"] = switch_value("support_session_analysis_reports")
 
 
 def _apply_support_env_overrides(sections: dict[str, Any]) -> None:
@@ -5894,13 +5891,9 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "copilot"): "live",
     ("chat", "slack_recheck_seconds"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
-    ("chat", "sidecar_max_parts"): "live",
-    ("chat", "sidecar_continuation_streak_cap"): "live",
-    ("chat", "sidecar_progress_ttl_hours"): "live",
     ("chat", "replay_stream_ttl_hours"): "live",
     ("chat", "tool_search_always_load"): "live",
     ("chat", "marketplace_delivery"): "live",
-    ("chat", "pdf_conversion"): "live",
     ("chat", "llm", "gateway", "base_url"): "live",
     ("chat", "llm", "gateway", "provider"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
@@ -6542,36 +6535,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "— restart the app process after saving."
             ),
         },
-        "sidecar_max_parts": {
-            "kind": "int",
-            "default": _chat_config_default("sidecar_max_parts"),
-            "hint": (
-                "Chunked delivery of an oversized document's extracted text to a "
-                "running kai-agent sandbox: parts per document before the "
-                "remainder is reported undeliverable. Trades completeness "
-                "against the LLM-billed turns a pathological upload can drive."
-            ),
-        },
-        "sidecar_continuation_streak_cap": {
-            "kind": "int",
-            "default": _chat_config_default("sidecar_continuation_streak_cap"),
-            "hint": (
-                "Consecutive automatic chunked-delivery continuation turns that "
-                "made no delivery progress (a stuck extraction, a coordination "
-                "outage) before the chain gives up and waits for the next real "
-                "message. A turn that DOES advance a cursor resets this counter, "
-                "so it never limits a document's own part count — see "
-                "sidecar_max_parts."
-            ),
-        },
-        "sidecar_progress_ttl_hours": {
-            "kind": "int",
-            "default": _chat_config_default("sidecar_progress_ttl_hours"),
-            "hint": (
-                "How long an in-flight chunked-delivery cursor survives with no "
-                "further progress before it is treated as abandoned."
-            ),
-        },
         "replay_stream_ttl_hours": {
             "kind": "int",
             "default": _chat_config_default("replay_stream_ttl_hours"),
@@ -6604,36 +6567,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
-        "pdf_conversion": {
-            "kind": "object",
-            "hint": (
-                "Fallback for an upload the chat agent cannot read: Word, PowerPoint, OpenDocument and RTF "
-                "files are rendered to a PDF next to the original, whose text then reaches the agent. "
-                "The original is never changed. Read per call; a save applies without a restart."
-            ),
-            "fields": {
-                "max_input_bytes": {
-                    "kind": "int",
-                    "default": 48 * 1024 * 1024,
-                    "hint": "Largest upload, in bytes, that is converted. Larger files are refused.",
-                },
-                "timeout_s": {
-                    "kind": "int",
-                    "default": 120,
-                    "hint": "Seconds one conversion may run before it is stopped and reported as failed.",
-                },
-                "max_output_bytes": {
-                    "kind": "int",
-                    "default": 64 * 1024 * 1024,
-                    "hint": "Largest generated PDF, in bytes, that is kept.",
-                },
-                "max_pending_per_user": {
-                    "kind": "int",
-                    "default": 3,
-                    "hint": "Conversions one person may have waiting or running at once; further files wait for a later message.",
-                },
-            },
-        },
         "companion_copy_stale_after_seconds": {
             "kind": "int",
             "default": 1800,
@@ -6662,38 +6595,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "— and a value below 1 is refused here (turning chat off is "
                 "chat.enabled). On the docker provider the host-wide "
                 "chat.docker_max_total_sandboxes ceiling still applies on top."
-            ),
-        },
-        "kai_max_total_sandboxes": {
-            "kind": "int",
-            "default": _chat_config_default("kai_max_total_sandboxes"),
-            "hint": (
-                "Instance-wide ceiling on the sandboxes the local sandbox gateway "
-                "(chat.provider kai-agent on the docker sandbox backend) keeps on "
-                "this host, running and paused together; each can hold up to its "
-                "memory limit (1 GB by default) even while paused. Creating one "
-                "past the ceiling removes the least-recently-paused sandbox "
-                "first, and its files with it; a running sandbox is never "
-                "removed, so when all of them are running the new chat is "
-                "refused. Lowering it trims the surplus within seconds. 0 "
-                "disables the ceiling. Read by the apps-runner sidecar on every "
-                "pass, so a save applies without a restart. Has no effect on the "
-                "E2B backend or the docker provider "
-                "(chat.docker_max_total_sandboxes)."
-            ),
-        },
-        "kai_stop_paused_after_s": {
-            "kind": "int",
-            "default": _chat_config_default("kai_stop_paused_after_s"),
-            "hint": (
-                "Seconds a paused sandbox of the local sandbox gateway stays "
-                "paused before it is stopped. A paused sandbox keeps its memory; "
-                "a stopped one releases it and keeps its files, and the chat's "
-                "next turn starts it again (a container start, about a second, "
-                "instead of an unpause). Default 3600. 0 keeps sandboxes paused "
-                "until they are removed. Read by the apps-runner sidecar on every "
-                "pass, so a save applies without a restart. Has no effect on the "
-                "E2B backend or the docker provider."
             ),
         },
     },
@@ -6934,6 +6835,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Seconds between two asks for tracker changes when inbound is pull: a multiple of 60, "
                 "min 60, default 300. Read by the scheduler every minute."
+            ),
+        },
+        "session_analysis_reports": {
+            "kind": "select",
+            "options": ["auto", "send", "withhold"],
+            "default": _switch_default_path(("support", "session_analysis_reports"), "auto"),
+            "hint": (
+                "Whether the reports session analysis files without conversation links go to the support "
+                "tracker. auto: withheld while super admin mode is on, sent otherwise. send: like a person's "
+                "report. withhold: never. Read on every send."
             ),
         },
     },
@@ -7722,7 +7633,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Address of an OpenAI-compatible embeddings endpoint, for example "
                         "http://models.internal:8000/v1/embeddings. Its host must be in the deployment's "
-                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty, with the model also empty, uses the model built into the image. Read on every call."
+                        "AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Empty, with the model also empty, uses the model built into the image. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same. Read on every call."
                     ),
                 },
                 "model": {
@@ -8723,6 +8634,33 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Hours a workflow approval stays open before it expires. An expired approval never approves. "
                 "Clamped to 1-720; default 72. Read each time an approval is opened."
+            ),
+        },
+        "blocked_run_max_minutes": {
+            "kind": "int",
+            "default": 1440,
+            "hint": (
+                "Minutes a live workflow run may stay blocked (for example by a changed agent, a revoked "
+                "authority or a switched-off connection) before it fails, so the workflow's schedule runs "
+                "again. A paused workflow and runs waiting for a person are not counted. Clamped to "
+                "1-43200; default 1440 (24 hours). Read on every check of a blocked run."
+            ),
+        },
+        "person_wait_recheck_minutes": {
+            "kind": "int",
+            "default": 15,
+            "hint": (
+                "Minutes between safety checks of a workflow run that waits for a person's approval or task. "
+                "A decision or an answer wakes the run at once; this check only catches a missed wake or an "
+                "expiry. Clamped to 1-60; default 15. Read each time a run starts waiting."
+            ),
+        },
+        "run_slots": {
+            "kind": "int",
+            "default": 2,
+            "hint": (
+                "Workflow runs one worker process ticks at the same time, on the workflow lane of its own. "
+                "Clamped to 1-16; default 2. Read on every poll, so a change applies without a restart."
             ),
         },
         "email_reply_address_template": {
@@ -13467,13 +13405,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "chat_data_overview", False),
             "hint": (
-                "Chat on the kai-agent provider starts each conversation with a "
+                "Chat starts each conversation with a "
                 "data overview in its workspace (.claude/rules/agnes_data.md: the "
                 "caller's tables ordered by their own query history, columns for "
                 "the ones they use, metric SQL) plus the semantic-model files, and "
                 "the agent is told to plan from them instead of calling catalog "
                 "and schema first. OFF by default. Takes effect for conversations "
-                "started after the change; no effect on the docker provider."
+                "started after the change."
             ),
         },
         "chat_durable_turns": {
@@ -13490,7 +13428,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "chat_user_memory", True),
             "hint": (
-                "Web chat on the kai-agent provider remembers its user between "
+                "Web chat remembers its user between "
                 "conversations: the agent saves a note automatically, the user can "
                 "undo or edit it, and saved notes load into that user's own later "
                 "conversations, never a shared one or one started without memory. "
@@ -13569,17 +13507,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What people teach a named agent in its conversations also waits as a note in that "
                 "agent's notebook for its owner. OFF by default. Requires corporate memory and agent profiles."
-            ),
-        },
-        "chat_pdf_conversion": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_pdf_conversion", True),
-            "hint": (
-                "Fallback for an upload the chat agent cannot read: Word, PowerPoint, "
-                "OpenDocument and RTF files are rendered to a PDF next to the original, "
-                "whose text then reaches the agent. ON by default. Turning it off leaves "
-                "unreadable uploads with the plain export-as-PDF advice. The limits live "
-                "under chat.pdf_conversion."
             ),
         },
     },
@@ -17146,7 +17073,7 @@ class RegisterTableRequest(BaseModel):
         try:
             return parse_filters(v)
         except InvalidFilterError as e:
-            raise ValueError(str(e))
+            raise ValueError(str(e)) from e
 
     @model_validator(mode="after")
     def _check_strategy_invariants(self):
@@ -17289,7 +17216,7 @@ def _verify_keboola_source_table(request: "RegisterTableRequest") -> list[str]:
             raise HTTPException(
                 status_code=422,
                 detail=f"Keboola table '{table_id}' was not found in the project; check the bucket and table name.",
-            )
+            ) from exc
         return [f"Keboola table '{table_id}' could not be verified (HTTP {exc.status}); registered anyway."]
     except Exception as exc:
         logger.warning("keboola source-table check for %s failed: %s", table_id, type(exc).__name__)
@@ -18469,7 +18396,7 @@ class UpdateTableRequest(BaseModel):
         try:
             return parse_filters(v)
         except InvalidFilterError as e:
-            raise ValueError(str(e))
+            raise ValueError(str(e)) from e
 
     @model_validator(mode="after")
     def _check_mode_query_coherence(self):
@@ -18665,7 +18592,7 @@ async def discover_tables(
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Discovery failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Discovery failed: {e}") from e
 
 
 def _discover_bigquery(dataset: str | None) -> dict[str, Any]:
@@ -18688,7 +18615,7 @@ def _discover_bigquery(dataset: str | None) -> dict[str, Any]:
         raise HTTPException(
             status_code=BqAccessError.HTTP_STATUS.get(e.kind, 500),
             detail={"error": e.message, "kind": e.kind, "details": e.details},
-        )
+        ) from e
 
     try:
         if dataset is None:
@@ -18731,12 +18658,12 @@ def _discover_bigquery(dataset: str | None) -> dict[str, Any]:
         # so wrap in HTTPException to keep the JSON-shape contract.
         try:
             err = translate_bq_error(e, bq.projects, bad_request_status="upstream_error")
-        except Exception:
-            raise HTTPException(status_code=502, detail=f"BQ discovery failed: {e}")
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"BQ discovery failed: {e}") from exc
         raise HTTPException(
             status_code=BqAccessError.HTTP_STATUS.get(err.kind, 502),
             detail={"error": err.message, "kind": err.kind, "details": err.details},
-        )
+        ) from e
 
 
 # Bound automatic dashboard reads across tabs without changing the contract
@@ -19679,7 +19606,7 @@ def register_table(
         try:
             parse_bq_fqn(request.bq_fqn)
         except ValueError as e:
-            raise HTTPException(status_code=422, detail=str(e))
+            raise HTTPException(status_code=422, detail=str(e)) from e
 
     # §3.2 (table access policies design doc) — the physical-source twin.
     # Must run against the fully-normalized request (after the BQ coercion
@@ -19751,7 +19678,7 @@ def register_table(
             raise HTTPException(
                 status_code=500,
                 detail={"reason": "access_policy_revision_purge_failed", "table": table_id},
-            )
+            ) from e
 
         repo.register(
             id=table_id,
@@ -21529,7 +21456,7 @@ def apply_table_update(
                     try:
                         parse_bq_fqn(merged["bq_fqn"])
                     except ValueError as e:
-                        raise HTTPException(status_code=422, detail=str(e))
+                        raise HTTPException(status_code=422, detail=str(e)) from e
             else:
                 # Non-BQ row carrying bq_fqn is nonsensical — reject the same
                 # way register-table does.
@@ -22232,14 +22159,14 @@ def _policy_preview_native(row: dict, user: dict, bq: BqAccess, policy_sql: str,
             referenced=referenced,
             sample_limit=_POLICY_PREVIEW_SAMPLE_LIMIT,
         )
-    except PolicyError:
+    except PolicyError as err:
         raise HTTPException(
             status_code=422,
             detail=(
                 "policy_preview_transpile_failed: this policy body does not transpile to "
                 "bigquery SQL, which is what a live read of this remote table actually runs"
             ),
-        )
+        ) from err
     except NativePreviewRefused as exc:
         raise HTTPException(status_code=422, detail=f"{exc.reason}: {exc.detail}") from exc
 
@@ -22796,7 +22723,7 @@ def preview_table_policy(
 
         try:
             transpiled_sql = transpile_policy_sql(policy_sql, table_id=table_id, dialect=preview_dialect)
-        except PolicyError:
+        except PolicyError as err:
             # Fail-soft (§16: no engine detail leaked): a CANDIDATE body on
             # a currently-remote table is already caught earlier by
             # `validate_policy_sql`'s `for_remote` transpile check above, so
@@ -22812,7 +22739,7 @@ def preview_table_policy(
                     f"policy_preview_transpile_failed: this policy body does not transpile to "
                     f"{preview_dialect} SQL, which is what a live read of this remote table actually runs"
                 ),
-            )
+            ) from err
         transpiled = {"dialect": preview_dialect, "relation_sql": transpiled_sql}
 
     # Persona resolution -- exactly one of as_user / as_groups was required
@@ -23488,14 +23415,14 @@ def preview_table_policy_matrix(
 
         try:
             transpiled_sql = transpile_policy_sql(policy_sql, table_id=table_id, dialect=preview_dialect)
-        except PolicyError:
+        except PolicyError as err:
             raise HTTPException(
                 status_code=422,
                 detail=(
                     f"policy_preview_transpile_failed: this policy body does not transpile to "
                     f"{preview_dialect} SQL, which is what a live read of this remote table actually runs"
                 ),
-            )
+            ) from err
         transpiled = {"dialect": preview_dialect, "relation_sql": transpiled_sql}
 
     mapping_warning = _policy_preview_mapping_warning(policy_sql, table_id=table_id, table_name=row.get("name"))
@@ -24439,7 +24366,7 @@ def unregister_table(
             raise HTTPException(
                 status_code=500,
                 detail={"reason": "access_policy_revision_purge_failed", "table": table_id},
-            )
+            ) from e
 
         cascade = repo.unregister(table_id)
 
@@ -24646,7 +24573,7 @@ def configure_instance(
             client.test_connection()
         except Exception as e:
             logger.error("Keboola connection validation failed: %s", e)
-            raise HTTPException(status_code=400, detail="Keboola connection failed. Check your token and URL.")
+            raise HTTPException(status_code=400, detail="Keboola connection failed. Check your token and URL.") from e
 
     elif request.data_source == "bigquery":
         if not request.bigquery_project:
@@ -25268,7 +25195,7 @@ def discover_and_register(
         )
         return result
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Discovery and registration failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Discovery and registration failed: {e}") from e
 
 
 # ---------------------------------------------------------------------------
@@ -25938,7 +25865,7 @@ async def admin_list_store_submissions(
         # can show the operator a meaningful message instead of 500.
         msg = str(e)
         if msg.startswith("invalid_sort_key"):
-            raise HTTPException(status_code=400, detail="invalid_sort_key")
+            raise HTTPException(status_code=400, detail="invalid_sort_key") from e
         raise
     return {
         "items": items,
@@ -26373,14 +26300,14 @@ async def admin_override_store_submission(
 def _claim_review_slot(submission_id: str) -> str:
     try:
         token = review_marker.mark_scheduled(submission_id)
-    except CoordinationUnavailable:
+    except CoordinationUnavailable as exc:
         raise HTTPException(
             status_code=503,
             detail={
                 "code": "review_state_unavailable",
                 "hint": "Cannot tell whether a review is already running for this submission. Try again shortly.",
             },
-        )
+        ) from exc
     if token is None:
         raise HTTPException(
             status_code=409,

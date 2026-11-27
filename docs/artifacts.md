@@ -1713,9 +1713,10 @@ An entry may also carry `"reader_filters": ["country"]` and
   the call, compared after it, and compared with the reader's admission on
   every serve, without calling the tool. Any failed, refused or incomplete
   input leaves no rows, not even earlier ones (unlike a query over fetches),
-  with the refusal kinds of *Live data from MCP tools*. A throttled input fails at
-  once: a refresh never waits for the source, unlike certify, the daily check and a
-  direct run. A failed entry is
+  with the refusal kinds of *Live data from MCP tools*. A throttled input follows
+  the same rule as certify, the daily check and a direct run: the call is repeated
+  after the wait the source names when that wait ends before the run deadline, and
+  fails at once otherwise (see *Throttled calls* below). A failed entry is
   retried after `min_refresh_interval_s`. In an artifact with such entries a
   refresh runs only the groups that are due (catalog entries, queries over
   fetches, and each entry with inputs on its own), so a failing entry never
@@ -2396,6 +2397,19 @@ the SQL and the result); `viewer_query_concurrency_per_reader` bounds how
 many fetches run at once; `max_refreshes_per_day`, `max_rows_per_query` and
 `max_result_bytes` apply to the queries as usual.
 
+**Throttled calls.** A call the source throttles (Agnes's own per-tool rate
+limit, or an upstream HTTP 429 with `Retry-After`) releases its page slot,
+waits the time it names, at least one second, and is called again, when that
+wait ends before the run deadline. The repeated call is admitted again and
+reserves the daily budget again. Without a wait, or when the wait would reach
+the deadline, the fetch fails at once as `throttled`. The wait counts towards
+`query_timeout_s`, so it leaves less time for later pages and for the SQL of a
+query over fetches. A certified entry's SQL starts after its inputs are fetched,
+with its own `query_timeout_s`, so a wait shortens only the fetching. A
+source on the legacy SSE transport does not pass `Retry-After` on, so its 429
+is not repeated. A viewer refresh, certify, the daily check and a direct run
+of a certified query all follow this rule.
+
 **Completeness and refusal states.** A query over fetches depends on every
 fetch of the artifact: one failed fetch fails all of them, one incomplete
 fetch makes all of them incomplete. Each result (`GET /p/{share_id}/data`,
@@ -2418,7 +2432,7 @@ fetch makes all of them incomplete. Each result (`GET /p/{share_id}/data`,
 | `unavailable` | the switch was turned off, or the call path found the source or the reader's stored sign-in unusable at call time | dropped | `No access to <source> for these numbers.` |
 | `budget_exhausted` | the artifact's daily call budget is spent | carried forward, marked stale | `Daily limit reached for these numbers.` |
 
-A throttled call, an upstream error, the deadline or an SQL failure is
+A throttled call whose wait does not fit, an upstream error, the deadline or an SQL failure is
 transient: the last valid result is carried forward and marked stale.
 
 These notices are the reader host's own chrome, not the author's HTML: the
@@ -2762,7 +2776,7 @@ with a `-word` exclusion keeps requiring every word). Ranking stays weighted rel
 one word in a title can outrank several words in the body. Snippets are taken only from
 the head version's indexed text.
 
-**Semantic search (same switch).** With `search.embeddings.url` and `.model` set, or with both empty (the model built into the image, chosen by `search.embeddings.builtin_model`: 1024 dimensions for `bge-m3`, 384 for `bge-small`, fingerprint address `builtin`),
+**Semantic search (same switch).** With `search.embeddings.url` and `.model` set, or with both empty (the model built into the image, chosen by `search.embeddings.builtin_model`: 1024 dimensions for `bge-m3`, 384 for `bge-small`; the endpoint address is not part of the fingerprint),
 the `artifacts-index` job also splits
 the head version into search windows and stores their embeddings in
 `artifact_search_sections` (one row per window, primary key `artifact_id, page_id,
@@ -2838,8 +2852,9 @@ stored rows is skipped. Every write also records what the index was built from: 
 row's `index_stamp` is `<index format>:<md5 of the live Pages' id, head version and
 title>`, and each Page row's `page_version` is the Page head it was read from. The sweep
 backfills an artifact whose home row (`page_id = ''`, ordinal 0) is missing, belongs to
-an older head, to another model (`model_fingerprint` = model, dimensions, the normalized
-endpoint address and the optional `search.embeddings.model_revision`), or carries a stamp
+an older head, to another model (`model_fingerprint` = model, dimensions and the optional
+`search.embeddings.model_revision`; the endpoint address is left out, so moving between an endpoint and the built-in
+model of the same name keeps the vectors), or carries a stamp
 that differs from the one Postgres computes for its live Pages now (empty while
 `artifact_knowledge_spaces` is off), and stops at the first model failure. Raising the
 index format (`INDEX_FORMAT` in `src/repositories/artifact_search_sections_pg.py`, now
@@ -7356,8 +7371,7 @@ a bare id. The title is the author's: the untrusted-content notices cover it.
 The chat does not rely on the model doing that. `app/chat/artifact_sources.py`
 derives, from the turn's own SUCCESSFUL artifact tool calls, which artifacts
 an answer was built from — CONTENT reads only: MCP `artifact_read` /
-`artifact_query` under the Agnes server (`mcp__agnes__…`, the native
-runner) or the kai engine's host server (`mcp__host__…`) (a metadata read,
+`artifact_query` under the Agnes server (`mcp__agnes__…`) (a metadata read,
 `artifact_get` / `artifact_data`, CLI `show` / `data`, is not a source),
 never a bare or foreign-server name (a workspace MCP server can register a
 tool called `artifact_read`), or the docker runtime's `agnes artifact …` in
@@ -7589,8 +7603,7 @@ stream (`app/api/agent_sse.py`) forwards a fixed field set, so an `agnes
 chat` client gets the plain reason and the truncated `command` only. The
 seam understands three tool namings: `mcp__agnes__<tool>` (the native runner's stdio
 server), `mcp__agnes-foundation__<tool>` (the native runner's `agnes-foundation`
-HTTP server, [ADR 0012](adr/0012-native-sandbox-foundation-mcp.md)) and
-`mcp__host__<tool>` (the kai engine). The stdio `agnes mcp` server
+HTTP server, [ADR 0012](adr/0012-native-sandbox-foundation-mcp.md)). The stdio `agnes mcp` server
 (`cli/mcp/server.py`) does not register `artifact_comment`,
 `artifact_comment_reply` or `artifact_update`, so on the native runner they
 arrive through `agnes-foundation` and get the previewed card there; an agent
@@ -7828,24 +7841,13 @@ say-so. The reader's own identity, grants and budget apply throughout; a
 Because the pin is a prompt, an Editor's edit to the agent reaches a running
 session at its next turn: the manager fingerprints the pin's instructions at
 spawn, compares at every turn, and replaces the runner with one materialized
-on the current text (same artifact, same version, same pin id) — on the
-native providers. The `kai-agent` engine keeps its own SDK process and reads
-the workspace tarball only when it starts a fresh one; nothing Agnes can call
-forces that, so there a pin whose current instructions differ from the
-fingerprint stored in the binding refuses the next turn instead
-(`companion_persona_changed`: "the instructions for this artifact's chat
-changed — start a new conversation"), and the new conversation spawns on the
-current instructions. The stored fingerprint, not the runner's in-memory
-one, is what kai compares, so a gateway restart (after which nothing knows
-what persona the engine's process runs on) is not mistaken for an edit. Refusing beats pretending: a "refreshed" handle over the
-same engine process would still carry the old prompt.
+on the current text (same artifact, same version, same pin id).
 
 **What a pin never brings.** Nothing of the pin owner's: no memory notebook
 (a companion materializes no notebook at all — not the pinned agent's and not
 the reader's default agent's, and `POST /api/v1/sessions/{id}/memories`
 answers `403 companion_memory_writes_disabled`), no credentials, no
-execution profile or `git` claim (the kai `sandbox_profile` claim is minted
-for the reader's default agent), no standing unattended approvals (every
+execution profile or `git` claim, no standing unattended approvals (every
 write shows a card; companions exist on the web surface only), no budget or
 model, and no delegation (`@delegate` answers `denied: companion_session`).
 This is mitigation, not isolation: a hostile pin can still try to talk the
@@ -7861,9 +7863,7 @@ stored reference, the switch and `chat_enabled` are still on, the pinned
 version is still a published one, the pin is unchanged and the agent is not
 deleted. A failure refuses — the reader sees a `companion_access` error frame
 and an audit row `chat.companion_denied` (reason and stage, never content) is
-written — and never falls back to a plain chat, on either provider (the kai
-workspace route answers `409`, which the engine treats as fatal, rather than
-`204`, and a companion whose overlay cannot be rendered for any reason is
+written — and never falls back to a plain chat, (a companion whose overlay cannot be rendered for any reason is
 refused rather than shipped with the default agent's persona; the web socket
 closes with `4409 companion_access_revoked`, which the client does not retry).
 Forwarded continuations (an approval or answer relayed from another gateway)
@@ -8222,7 +8222,7 @@ companion has.
 Every seam that re-validates a companion re-validates a bound conversation,
 through one predicate (`is_artifact_bound`): session creation, every turn
 (both ingress paths), delivery, spawn, resume, reconnect, the crash respawn,
-an affirmative approval or answer, and the kai-agent workspace fetch. The
+and an affirmative approval or answer. The
 validator runs the companion's order without the version check — readable
 (404) → instance switch and `chat_enabled` (409) → pin unchanged → pinned
 agent alive. When chat is turned off or the pin changes, the conversation

@@ -87,7 +87,12 @@ export type FormField =
         action?: FieldAction
       })
   | (FieldBase & { kind: 'toggle' })
-  | (FieldBase & { kind: 'select'; required?: boolean; options: SelectOption[] })
+  | (FieldBase & {
+      kind: 'select'
+      required?: boolean
+      options: SelectOption[]
+      loading?: boolean
+    })
   | (FieldBase & {
       kind: 'secret'
       state: SecretState
@@ -544,8 +549,20 @@ function SearchableSelect({
         filter={(option, query) => matchesAllTerms(option.label, query)}
         itemToStringLabel={(option) => option.label}
         itemToDisabled={(option) => !!option.unavailable}
+        isLoading={spec.loading}
         itemToLabel={(option) =>
-          option.unavailable ? `${option.label} · ${option.unavailable}` : option.label
+          option.hint ? (
+            <span className="tw:flex tw:flex-col">
+              <span>
+                {option.unavailable ? `${option.label} · ${option.unavailable}` : option.label}
+              </span>
+              <span className="tw:text-xs tw:text-muted-foreground">{option.hint}</span>
+            </span>
+          ) : option.unavailable ? (
+            `${option.label} · ${option.unavailable}`
+          ) : (
+            option.label
+          )
         }
         isItemEqualToValue={(a, b) => a.value === b.value}
         onValueChange={(next) => {
@@ -854,6 +871,7 @@ function FieldControl({
                   compareTo={spec.compareTo}
                   compareLabel={spec.compareLabel}
                   tools={spec.tools}
+                  onValue={(value) => field.handleChange(value)}
                 />
               </Suspense>
             )
@@ -877,7 +895,7 @@ function FieldControl({
               />
             )
           case 'select':
-            if (spec.options.length > QUICK_FILTER_THRESHOLD)
+            if (spec.loading || spec.options.length > QUICK_FILTER_THRESHOLD)
               return (
                 <SearchableSelect
                   spec={spec}

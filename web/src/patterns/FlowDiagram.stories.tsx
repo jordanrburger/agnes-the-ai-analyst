@@ -52,6 +52,10 @@ export const Wrapped: Story = {
   args: { nodes: LONG_NODES, edges: LONG_EDGES, lanes: LANES, wrap: true },
 }
 
+export const Stacked: Story = {
+  args: { nodes: LANED_NODES, lanes: LANES, wrap: true, stack: true },
+}
+
 export const WrappedWithRun: Story = {
   args: {
     nodes: LONG_NODES,
@@ -92,6 +96,22 @@ export const WrappedNarrow: Story = {
 
 const STEPS = new Set(['read', 'decide', 'ask', 'fan', 'left', 'right', 'notify'])
 const picked = fn()
+const DROPS = [
+  'add-start',
+  'add-read',
+  'add-problem',
+  'add-ask',
+  'add-decide',
+  'add-fan',
+  'add-notify',
+]
+const around = (id: string) =>
+  new Set(
+    EDIT_EDGES.filter((edge) => edge.from === id || edge.to === id).flatMap((edge) => [
+      edge.insert?.id,
+      edge.to,
+    ]),
+  )
 
 export const Editable: Story = {
   args: {
@@ -112,16 +132,18 @@ export const Editable: Story = {
       STEPS.has(id)
         ? [
             {
-              label: 'Move up',
+              label: 'Move earlier',
               disabled: id === 'read',
               disabledReason: 'It is already the first step',
               onSelect: picked,
             },
-            { label: 'Move down', onSelect: picked },
+            { label: 'Move later', onSelect: picked },
             { label: 'Move to…', onSelect: picked },
             { label: 'Delete', danger: true, onSelect: picked },
           ]
         : [],
+    moveTargets: (id) => (STEPS.has(id) ? DROPS.filter((drop) => !around(id).has(drop)) : []),
+    onMove: fn(),
   },
 }
 

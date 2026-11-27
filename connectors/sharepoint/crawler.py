@@ -8502,7 +8502,7 @@ async def _plan_or_run_inline(
         # superseded planner must NOT be treated as "a Graph error mid-plan"
         # and answered with a whole INLINE crawl of the connection.
         recorder.finish_planning_as_stopped(reason=str(planning_abort[0]))
-        raise planning_abort[0]
+        raise planning_abort[0]  # noqa: B904
     except (CrawlError, SharePointGraphError) as exc:
         recorder.finish_planning_as_inline_fallback(reason=f"Graph error while planning: {exc}")
         return await _inline()

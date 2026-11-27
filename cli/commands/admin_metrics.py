@@ -109,7 +109,7 @@ def _import_directly(import_path: Path, *, source_ref: str | None, prune: bool, 
         )
     except ValueError as e:
         typer.echo(f"Error: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
 
 def _empty_report(*, skipped: list[str], unreadable: list[str]) -> dict:
@@ -337,7 +337,7 @@ def metric_approval_preview(
             loaded = json_lib.loads(decode_user_text(draft_file))
         except (OSError, ValueError) as e:
             typer.echo(f"Error: cannot read the draft file: {e}", err=True)
-            raise typer.Exit(2)
+            raise typer.Exit(2) from e
         if not isinstance(loaded, dict):
             typer.echo("Error: the draft file must hold a JSON object.", err=True)
             raise typer.Exit(2)
@@ -392,7 +392,7 @@ def metric_approve(
         contract_body = json_lib.loads(decode_user_text(contract))
     except (OSError, ValueError) as e:
         typer.echo(f"Error: cannot read the contract file: {e}", err=True)
-        raise typer.Exit(2)
+        raise typer.Exit(2) from e
     resp = api_put(
         f"/api/metric-approvals/{metric_id}",
         json={"contract": contract_body, "max_age_s": max_age, "expected_definition_hash": expected_hash},
