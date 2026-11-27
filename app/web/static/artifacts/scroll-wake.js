@@ -21,6 +21,7 @@
   function restore(value, priority) {
     if (value) { root.style.setProperty("padding-bottom", value, priority); }
     else { root.style.removeProperty("padding-bottom"); }
+    if (!root.getAttribute("style")) { root.removeAttribute("style"); }
   }
 
   function nudge() {
