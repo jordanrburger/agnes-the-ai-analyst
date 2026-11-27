@@ -19,7 +19,8 @@ export const readScroll = (place: ScrollPlace): number | null => {
 
 export const writeScroll = (place: ScrollPlace, y: number) => {
   try {
-    if (Number.isFinite(y) && y > 0) window.sessionStorage.setItem(keyOf(place), String(Math.round(y)))
+    if (Number.isFinite(y) && y > 0)
+      window.sessionStorage.setItem(keyOf(place), String(Math.round(y)))
     else window.sessionStorage.removeItem(keyOf(place))
   } catch {
     return
