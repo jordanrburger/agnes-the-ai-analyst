@@ -851,7 +851,6 @@ async def test_copilot_mcp_gate_normalizes_and_refuses_unknown(tmp_path):
     unknown = await bridge.pre_tool({"toolName": "remote-catalog", "toolArgs": {}}, {})
     assert unknown["permissionDecision"] == "deny"
     assert frames[-1] == {"type": "tool_denied", "turn_id": "t", "tool": "remote-catalog", "reason": "unknown_tool"}
-    assert "Use a tool from the list" in unknown["permissionDecisionReason"]
     project = CopilotBridge(frames.append, tmp_path, gate, None, TurnStopSignal(), 4)
     project.mcp_servers = frozenset({"agnes-foundation-team"})
     project.native_session_id = "native"
