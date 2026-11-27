@@ -33,14 +33,8 @@ def _auth(token: str) -> dict:
 
 
 @pytest.fixture
-def trig_env(tmp_path, monkeypatch, pg_engine_at_head):
-    """PG-backed app with an owner, an unrelated user, and one agent.
-
-    Per-test ``create_app()`` because the Postgres backend must be selected
-    through ``AGNES_DB_URL`` before the app is constructed — the same reason
-    as ``db_pg/test_agent_ask_run_bridge_pg.py::pg_bridge_env`` (both are in
-    ``tests/test_shared_app_contract.py``'s ``ALLOWED``).
-    """
+def trig_env(tmp_path, monkeypatch, pg_engine_at_head, _shared_seeded_app):
+    """PG-backed app with an owner, an unrelated user, and one agent."""
     pg_engine = pg_engine_at_head
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
@@ -65,19 +59,18 @@ def trig_env(tmp_path, monkeypatch, pg_engine_at_head):
     users_repo().create(id="other1", email="other@test.com", name="Other")
     agents_repo().create(id="ag_coder", owner_user_id="owner1", name="Coder", slug="coder")
 
-    from fastapi.testclient import TestClient
+    from tests.db_pg.conftest import _client_for, _shared_app_client_cls
 
-    from app.main import create_app
-    from tests.db_pg._parity_sweep_util import _reregister_requires_pg_handler
-
-    app = create_app()
-    _reregister_requires_pg_handler(app)
-    return {
-        "client": TestClient(app),
+    app, pristine_state = _shared_seeded_app
+    yield {
+        "client": _client_for(app, _shared_app_client_cls()),
         "owner": _auth(create_access_token("owner1", "owner@test.com")),
         "other": _auth(create_access_token("other1", "other@test.com")),
         "engine": pg_engine,
     }
+    app.state._state.clear()
+    app.state._state.update(pristine_state)
+    app.dependency_overrides.clear()
 
 
 _TEMPLATE = "Work on {{ payload.ticket }} ({{ event }})"
