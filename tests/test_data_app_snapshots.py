@@ -19,7 +19,6 @@ def _make(rows=None, caller="u1"):
         app_id="app1",
         caller_id=caller,
         action="entities",
-        key=snapshots.request_key("entities", {}),
         columns=["n", "entity", "kpi"],
         rows=rows,
     )
@@ -64,58 +63,15 @@ def test_only_the_person_who_read_it_can_open_it():
     assert snapshots.get("app1", meta.id, "u1").id == meta.id
 
 
-def test_an_old_copy_is_still_served_with_its_age_until_the_retention_ends():
+def test_a_copy_lives_one_hour_and_is_then_gone():
     meta = _make()
-    later = time.time() + snapshots.fresh_ttl_s() + 3600
-    assert meta.public(later)["fresh"] is False
-    assert meta.public(later)["age_seconds"] >= snapshots.fresh_ttl_s()
-    assert snapshots.get("app1", meta.id, "u1", now=later).id == meta.id
-    gone = time.time() + snapshots.keep_s() + 1
+    assert snapshots.get("app1", meta.id, "u1", now=time.time() + snapshots.RETENTION_S - 60).id == meta.id
     with pytest.raises(SnapshotError) as late:
-        snapshots.get("app1", meta.id, "u1", now=gone)
+        snapshots.get("app1", meta.id, "u1", now=time.time() + snapshots.RETENTION_S + 1)
     assert late.value.code == "snapshot_expired"
 
 
-def test_the_freshness_window_is_a_server_setting_defaulting_to_eight_hours(monkeypatch):
-    assert snapshots.fresh_ttl_s() == 8 * 3600
-    monkeypatch.setattr(
-        "app.instance_config.get_value", lambda *k, default=None: 3 if k[-1] == "agent_snapshot_ttl_hours" else default
-    )
-    assert snapshots.fresh_ttl_s() == 3 * 3600
-    monkeypatch.setattr("app.instance_config.get_value", lambda *k, default=None: 0)
-    assert snapshots.fresh_ttl_s() == 8 * 3600
-
-
-def test_a_copy_is_found_by_caller_and_request_only_and_a_newer_one_replaces_it():
-    meta = _make()
-    key = snapshots.request_key("entities", {})
-    assert snapshots.find_latest("app1", "u1", key).id == meta.id
-    assert snapshots.find_latest("app1", "u2", key) is None
-    assert snapshots.find_latest("app1", "u1", snapshots.request_key("entities", {"x": 1})) is None
-    newer = _make()
-    assert snapshots.find_latest("app1", "u1", key).id == newer.id
-    with pytest.raises(SnapshotError):
-        snapshots.get("app1", meta.id, "u1")
-
-
 def test_purge_removes_copies_past_the_retention():
-    meta = _make()
-    assert snapshots.purge_expired("app1", now=time.time() + snapshots.keep_s() + 1) == 1
-    assert snapshots.find_latest("app1", "u1", meta.key) is None
-
-
-def test_only_copies_nearing_the_end_of_freshness_and_still_used_are_due_for_refresh():
-    meta = _make()
-    assert snapshots.due_for_refresh() == []
-    near = time.time() + snapshots.fresh_ttl_s()
-    assert [m.id for m in snapshots.due_for_refresh(now=near)] == [meta.id]
-    abandoned = snapshots.create(
-        app_id="app2",
-        caller_id="u1",
-        action="entities",
-        key="k",
-        columns=["n"],
-        rows=[[1]],
-        last_used_at=time.time() - snapshots.keep_s() - 5,
-    )
-    assert abandoned.id not in [m.id for m in snapshots.due_for_refresh(now=near)]
+    _make()
+    assert snapshots.purge_expired("app1", now=time.time() + snapshots.RETENTION_S + 1) == 1
+    assert snapshots.purge_expired("app1") == 0

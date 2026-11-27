@@ -61,8 +61,7 @@ class SnapshotQueryOut(BaseModel):
     row_count: int
     truncated: bool
     created_at: str
-    age_seconds: int
-    fresh: bool
+    expires_at: str
     untrusted_data: bool = True
     notice: str | None = None
 
@@ -463,7 +462,6 @@ async def query_data_app_snapshot(
             "surface": surface,
             "row_count": len(rows),
             "truncated": out["truncated"],
-            "age_seconds": public["age_seconds"],
         },
         result="success",
         client_kind=client_kind,
@@ -476,10 +474,9 @@ async def query_data_app_snapshot(
         "row_count": len(rows),
         "truncated": out["truncated"],
         "created_at": public["created_at"],
-        "age_seconds": public["age_seconds"],
-        "fresh": public["fresh"],
+        "expires_at": public["expires_at"],
         "untrusted_data": True,
-        "notice": views_service.snapshot_notice(public, views_service.UNTRUSTED_NOTICE),
+        "notice": views_service.UNTRUSTED_NOTICE,
     }
 
 
@@ -600,7 +597,6 @@ async def call_data_app_action(
             "status_code": result["status_code"],
             "read_only": bool(declared and declared.read_only),
             "snapshot_id": (result.get("snapshot") or {}).get("id"),
-            "snapshot_stale": (result.get("snapshot") or {}).get("stale"),
         },
         result="success" if result["ok"] else "failure",
         client_kind=client_kind,

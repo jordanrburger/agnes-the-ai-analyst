@@ -1085,14 +1085,12 @@ larger than one answer, and give the action two number parameters the app uses f
 
 Agnes asks the app for the first page itself. When it is smaller than `page_size`, that is the
 whole answer and it is read live. Otherwise Agnes keeps asking page by page, up to `max_rows`
-(default 100 000), saves the rows in a private table named `snapshot`, fresh for **8 hours** by default, and answers
+(default 100 000), saves the rows in a private table named `snapshot` for **one hour**, and answers
 with a short preview plus the snapshot's id. The agent then runs SQL on it with
 `data_app_snapshot_query` or `agnes app snapshots query`, without asking the app again. Only the
-person who read the data can query the copy. A scheduled job refreshes copies agents still use
-before they go stale, and wakes a sleeping app to do it. If the app cannot be reached, the agent
-keeps getting the saved copy (marked `stale`, with its age in the answer) for up to 7 days. An admin
-changes the 8 hours and the 7 days in the server settings (`data_apps.agent_snapshot_ttl_hours`,
-`data_apps.agent_snapshot_keep_days`). The
+person who read the data can query the copy. Every call to the action reads the app live and
+saves a new copy; a sleeping app is woken by the call, which asks the agent to call again after
+about 30 seconds if the app is not up yet. The
 agent never sets the paging parameters; the app must return each page in its stable order and
 keep every page under 64 KB. Agnes cannot check your code, so only declare `read_only` for an action that
 truly only reads: the flag is yours, an agent trusts it, and every call is audited with

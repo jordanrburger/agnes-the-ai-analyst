@@ -13151,22 +13151,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/data-apps/refresh-snapshots": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["refresh_data_app_snapshots_api_data_apps_refresh_snapshots_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/data-apps/rotate-credentials": {
         parameters: {
             query?: never;
@@ -37059,12 +37043,6 @@ export interface components {
             max_idle_timeout_s: number;
             owner_pause_allowed: boolean;
         };
-        DataAppSnapshotRefreshOut: {
-            due: number;
-            failed: string[];
-            refreshed: number;
-            woken: string[];
-        };
         DataAppStopOut: {
             state: "created" | "stopped";
         };
@@ -51914,11 +51892,10 @@ export interface components {
             acting_as?: {
                 [key: string]: unknown;
             } | null;
-            age_seconds: number;
             app: string;
             columns: string[];
             created_at: string;
-            fresh: boolean;
+            expires_at: string;
             notice?: string | null;
             row_count: number;
             rows: unknown[][];
@@ -101555,47 +101532,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    refresh_data_app_snapshots_api_data_apps_refresh_snapshots_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DataAppSnapshotRefreshOut"];
                 };
             };
             401: {

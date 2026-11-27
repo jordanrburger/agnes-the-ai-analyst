@@ -1528,10 +1528,8 @@ def actions_call(
         typer.echo("(answer truncated)")
     snapshot = body.get("snapshot")
     if snapshot:
-        hours = int(snapshot.get("age_seconds") or 0) // 3600
-        state = f"a saved copy {hours} hour{'s' if hours != 1 else ''} old" if snapshot.get("stale") else "a fresh saved copy"
         typer.echo(
-            f"Snapshot {snapshot['id']} ({snapshot['row_count']} rows, {state}). "
+            f"Snapshot {snapshot['id']} ({snapshot['row_count']} rows, kept one hour). "
             f"Query it: agnes app snapshots query {slug} {snapshot['id']} --sql 'SELECT ... FROM snapshot'"
         )
     typer.echo(body.get("notice") or "")

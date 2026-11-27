@@ -5832,10 +5832,6 @@ _EXEMPT: dict[str, str] = {
         "admin/scheduler maintenance op, mirrors the reap-idle exemption; admins reach the same cleanup "
         "through `agnes admin apps gc --trash`"
     ),
-    "/api/data-apps/refresh-snapshots": (
-        "scheduler-driven refresh of saved app answers that agents query — admin/scheduler maintenance op, "
-        "mirrors the purge-trash exemption; agents reach the copies through data_app_snapshot_query"
-    ),
     "/api/data-apps/rotate-credentials": (
         "scheduler-driven hosted-app credential rotation sweep — "
         "admin/scheduler maintenance op, mirrors the run-knowledge-digests / "

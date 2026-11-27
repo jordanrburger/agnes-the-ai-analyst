@@ -568,23 +568,12 @@ def _tabular(body: Any) -> dict[str, Any] | None:
 
 
 SNAPSHOT_PREVIEW_ROWS = 50
-_LIVE_UNAVAILABLE = frozenset({"app_not_running", "app_unreachable", "app_timed_out"})
 
 
-def snapshot_notice(public: Mapping[str, Any], base: str) -> str:
-    if public.get("fresh"):
-        return base
-    hours = int(public["age_seconds"]) // 3600
-    age = f"{hours} hour{'s' if hours != 1 else ''}" if hours >= 1 else f"{int(public['age_seconds']) // 60} minutes"
-    return f"These rows are a saved copy {age} old, not live data; say so when you answer. {base}"
-
-
-def _snapshot_result(result: dict[str, Any], meta: Any, *, stale: bool, partial: bool) -> dict[str, Any]:
-    table = result.get("table") or {"columns": list(meta.columns), "rows": [], "row_count": 0, "truncated": False}
+def _snapshot_result(result: dict[str, Any], meta: Any, *, partial: bool) -> dict[str, Any]:
+    table = result["table"]
     preview = table["rows"][:SNAPSHOT_PREVIEW_ROWS]
     result = dict(result)
-    public = meta.public()
-    stale = stale or not public["fresh"]
     result["body"] = None
     result["table"] = {
         "columns": table["columns"],
@@ -593,13 +582,10 @@ def _snapshot_result(result: dict[str, Any], meta: Any, *, stale: bool, partial:
         "truncated": meta.row_count > len(preview),
     }
     result["snapshot"] = {
-        **public,
-        "stale": stale,
+        **meta.public(),
         "partial": partial,
         "how_to_query": "Run SQL against the table named snapshot with data_app_snapshot_query.",
     }
-    if stale:
-        result["notice"] = snapshot_notice(public, result.get("notice") or ACTION_NOTICE)
     result["truncated"] = False
     return result
 
@@ -628,7 +614,6 @@ def read_action(
     bind_action(action, supplied)
     person_id, _scope, _agent = _caller_person(caller)
     app_id = str(row["id"])
-    key = snapshots.request_key(action_name, supplied)
 
     def page(offset: int) -> dict[str, Any]:
         result, _identity = run_action(
@@ -641,29 +626,7 @@ def read_action(
         )
         return result
 
-    try:
-        first = page(0)
-    except ViewAccessError as exc:
-        if exc.code not in _LIVE_UNAVAILABLE:
-            raise
-        cached = snapshots.find_latest(app_id, person_id, key)
-        if cached is None:
-            raise
-        identity = resolve_acting_identity(row, caller)
-        base = {
-            "app": row["slug"],
-            "action": action_name,
-            "acting_as": identity.public(),
-            "status_code": 200,
-            "ok": True,
-            "body": None,
-            "truncated": False,
-            "untrusted_data": True,
-            "notice": ACTION_NOTICE,
-            "live_unavailable": exc.code,
-        }
-        snapshots.touch(cached)
-        return _snapshot_result(base, cached, stale=True, partial=False), identity
+    first = page(0)
     identity = resolve_acting_identity(row, caller)
     table = first.get("table")
     if not first["ok"] or table is None:
@@ -684,28 +647,16 @@ def read_action(
             break
     complete = len(rows) < spec.max_rows
     rows = rows[: spec.max_rows]
-    previous = snapshots.find_latest(app_id, person_id, key)
     meta = snapshots.create(
         app_id=app_id,
         caller_id=person_id,
         action=action_name,
-        key=key,
         columns=columns,
         rows=rows,
-        params=supplied,
-        last_used_at=previous.last_used_at if previous else None,
     )
     first = dict(first)
     first["table"] = {**table, "rows": table["rows"]}
-    return _snapshot_result(first, meta, stale=False, partial=not complete), identity
-
-
-def refresh_snapshot(row: Mapping[str, Any], meta: Any, declaration: ViewsDeclaration) -> bool:
-    result, _identity = read_action(
-        row, meta.action, meta.params, {"id": meta.caller_id}, declaration=declaration, require_read_only=True
-    )
-    snapshot = result.get("snapshot")
-    return bool(snapshot) and snapshot["id"] != meta.id and not snapshot["stale"]
+    return _snapshot_result(first, meta, partial=not complete), identity
 
 
 def _json_safe(value: Any) -> Any:

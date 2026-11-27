@@ -57585,41 +57585,6 @@
         "title": "DataAppSleepLimits",
         "type": "object"
       },
-      "DataAppSnapshotRefreshOut": {
-        "description": "Body of `POST /api/data-apps/refresh-snapshots`.",
-        "properties": {
-          "due": {
-            "title": "Due",
-            "type": "integer"
-          },
-          "failed": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Failed",
-            "type": "array"
-          },
-          "refreshed": {
-            "title": "Refreshed",
-            "type": "integer"
-          },
-          "woken": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Woken",
-            "type": "array"
-          }
-        },
-        "required": [
-          "due",
-          "refreshed"
-        ],
-        "title": "DataAppSnapshotRefreshOut",
-        "type": "object"
-      },
       "DataAppStopOut": {
         "description": "Body of `POST /api/data-apps/{slug}/stop`.",
         "properties": {
@@ -156617,10 +156582,6 @@
             ],
             "title": "Acting As"
           },
-          "age_seconds": {
-            "title": "Age Seconds",
-            "type": "integer"
-          },
           "app": {
             "title": "App",
             "type": "string"
@@ -156636,9 +156597,9 @@
             "title": "Created At",
             "type": "string"
           },
-          "fresh": {
-            "title": "Fresh",
-            "type": "boolean"
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
           },
           "notice": {
             "anyOf": [
@@ -156685,8 +156646,7 @@
           "row_count",
           "truncated",
           "created_at",
-          "age_seconds",
-          "fresh"
+          "expires_at"
         ],
         "title": "SnapshotQueryOut",
         "type": "object"
@@ -262389,61 +262349,6 @@
           }
         },
         "summary": "Reap Idle Data Apps",
-        "tags": [
-          "data-apps"
-        ]
-      }
-    },
-    "/api/data-apps/refresh-snapshots": {
-      "post": {
-        "operationId": "refresh_data_app_snapshots_api_data_apps_refresh_snapshots_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DataAppSnapshotRefreshOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Refresh Data App Snapshots",
         "tags": [
           "data-apps"
         ]

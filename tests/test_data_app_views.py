@@ -908,7 +908,7 @@ class TestAgentAccessRoutes:
             "truncated": False,
         }
 
-    def test_a_large_read_is_saved_served_when_the_app_is_down_and_refreshed_by_the_job(
+    def test_a_large_read_is_saved_for_sql_and_every_call_reads_the_app_live(
         self, api, monkeypatch, tmp_path
     ):
         _switch(monkeypatch, True)
@@ -956,7 +956,7 @@ class TestAgentAccessRoutes:
         total[0] = 10
         big = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h).json()
         snap = big["snapshot"]
-        assert snap["row_count"] == 10 and snap["stale"] is False
+        assert snap["row_count"] == 10 and "expires_at" in snap
         assert big["table"]["row_count"] == 4 and big["table"]["truncated"] is True
         q = api.post(
             f"/api/data-apps/demo/snapshots/{snap['id']}/query",
@@ -972,58 +972,12 @@ class TestAgentAccessRoutes:
         )
         assert other.status_code in (403, 404)
 
+        again = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h).json()
+        assert again["snapshot"]["id"] != snap["id"] and "stale" not in again["snapshot"]
+
         down[0] = True
-        stale = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h)
-        assert stale.status_code == 200, stale.text
-        assert stale.json()["snapshot"]["stale"] is True and stale.json()["snapshot"]["id"] == snap["id"]
-
-        import json
-
-        from src.data_apps import snapshots
-
-        meta_file = tmp_path / "app_snapshots" / str(app["id"]) / f"{snap['id']}.json"
-        data = json.loads(meta_file.read_text())
-        age = snapshots.fresh_ttl_s() + 600
-        data["created_at"] -= age
-        data["fresh_until"] -= age
-        meta_file.write_text(json.dumps(data))
-        old = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h).json()
-        assert old["snapshot"]["stale"] is True and old["snapshot"]["fresh"] is False
-        assert old["snapshot"]["age_seconds"] >= age and "saved copy" in old["notice"]
-
-        down[0] = False
-        row = data_apps_repo().get_by_slug("demo")
-        due = snapshots.due_for_refresh()
-        assert [m.id for m in due] == [snap["id"]]
-        assert views_service.refresh_snapshot(row, due[0], views_service.require_agent_ready(row)) is True
-        fresh = snapshots.find_latest(str(row["id"]), "u1", due[0].key)
-        assert fresh.id != snap["id"] and fresh.public()["fresh"] is True
-
-        later = tmp_path / "app_snapshots" / str(app["id"]) / f"{fresh.id}.json"
-        data = json.loads(later.read_text())
-        data["created_at"] -= age
-        data["fresh_until"] -= age
-        later.write_text(json.dumps(data))
-        data_apps_repo().set_state(app["id"], "deploying")
-
-        def settle(row):
-            data_apps_repo().set_state(row["id"], "running")
-            return "running", True
-
-        monkeypatch.setattr("app.api.data_apps.settle_readiness", settle)
-        from app.api.data_apps import _refresh_due_snapshots
-
-        due_n, refreshed, woken, failed = _refresh_due_snapshots()
-        assert (due_n, refreshed, woken, failed) == (1, 1, [], [])
-
-    def test_the_refresh_job_does_nothing_while_the_switch_is_off(self, api, monkeypatch):
-        _switch(monkeypatch, False)
-        import asyncio
-
-        from app.api.data_apps import refresh_data_app_snapshots
-
-        out = asyncio.run(refresh_data_app_snapshots({"id": "u1"}))
-        assert (out.due, out.refreshed, out.woken, out.failed) == (0, 0, [], [])
+        refused = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h)
+        assert refused.status_code >= 400 and "snapshot" not in refused.text
 
     def test_a_name_with_an_accent_is_percent_encoded_in_the_headers(self, api, monkeypatch):
         _switch(monkeypatch, True)
