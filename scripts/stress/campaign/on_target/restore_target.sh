@@ -8,6 +8,13 @@ while read -r f; do
   [ -e "$B/$f" ] || { echo "backup is missing $f" >&2; exit 1; }
 done < "$B/files.txt"
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["state"] in ("present", "absent") and isinstance(d["text"], str)' "$B/instance-overlay.json"
+for f in .env Caddyfile instance-overlay.json; do
+  [ -s "$B/$f" ] || { echo "backup is missing $f" >&2; exit 1; }
+done
+for f in $(sed -n 's/^COMPOSE_FILE=//p' "$B/.env" | tail -1 | tr -d "\"'" | tr ':' ' '); do
+  [ -f "$B/$f" ] || { echo "the saved COMPOSE_FILE names $f, which is not in the backup" >&2; exit 1; }
+done
+(cd "$B" && docker compose --profile tls config -q) || { echo "the saved compose configuration does not validate" >&2; exit 1; }
 cd "$APP"
 docker compose --profile tls down --remove-orphans || true
 rm -f docker-compose*.yml

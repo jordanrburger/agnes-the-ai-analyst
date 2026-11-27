@@ -11,13 +11,13 @@ STRESS_DETACH_SECONDS=${STRESS_DETACH_SECONDS:-20}
 for path in "$STRESS_TARGET_APP_DIR" "$STRESS_TARGET_STATE_DIR"; do
   [[ "$path" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "$path must be an absolute path of letters, digits, dot, dash, underscore and slash" >&2; exit 1; }
 done
-[[ "$STRESS_TARGET_HOST" =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || { echo "STRESS_TARGET_HOST must be a host name" >&2; exit 1; }
+[[ "$STRESS_TARGET_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "STRESS_TARGET_HOST must be a host name without a port (the target serves HTTPS on 443)" >&2; exit 1; }
 STRESS_TOOLS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 eval "TARGET_SSH=($STRESS_TARGET_SSH)"
 eval "GENERATOR_SSH=($STRESS_GENERATOR_SSH)"
 REMOTE="\$HOME/$STRESS_REMOTE_DIR"
 STATE_DIR=$STRESS_TARGET_STATE_DIR
-TARGET_HOSTNAME=${STRESS_TARGET_HOST%%:*}
+TARGET_HOSTNAME=$STRESS_TARGET_HOST
 tg() { "${TARGET_SSH[@]}" "$1"; }
 lg() { "${GENERATOR_SSH[@]}" "$1"; }
 lg_detached() {

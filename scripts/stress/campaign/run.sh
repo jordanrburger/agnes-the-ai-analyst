@@ -48,7 +48,7 @@ snapshot() { compose "ps -a --format '{{.Name}} {{.Status}} {{.Image}}'" > "$R/$
 stop_side_load() { lg "pkill -f '$STRESS_REMOTE_DIR/[c]oncurrent_load.py .*$MINE' ; true"; }
 stop_monitors() { tg "sudo sh -c 'for p in $T_RUN/sampler.pid $T_RUN/health.pid $T_RUN/caddy.pid; do [ -f \$p ] && kill \$(cat \$p) 2>/dev/null; rm -f \$p; done'"; }
 release_lock() {
-  lg "if [ \"\$(cat $LOCK/owner 2>/dev/null)\" = $OWNER ]; then rm -rf $LOCK; fi" \
+  lg "if [ ! -e $LOCK ]; then exit 0; elif [ \"\$(cat $LOCK/owner 2>/dev/null)\" = $OWNER ]; then rm -rf $LOCK; else exit 1; fi" \
     || { echo "could not release $LOCK on the generator; remove it by hand once no run is active" >&2; return 1; }
 }
 RESERVED=0
@@ -67,7 +67,7 @@ refuse() {
   exit 1
 }
 
-if ! lg "mkdir -p $REMOTE/runs && mkdir $LOCK && echo $OWNER > $LOCK/owner"; then
+if ! lg "mkdir -p $REMOTE/runs && mkdir $LOCK && { echo $OWNER > $LOCK/owner || { rmdir $LOCK; exit 1; }; }"; then
   fail "another campaign holds $LOCK on the generator; one campaign per host pair"
 fi
 trap 'abort interrupted' INT TERM
@@ -93,7 +93,11 @@ tg "sudo env STRESS_TARGET_APP_DIR=$STRESS_TARGET_APP_DIR STRESS_TARGET_STATE_DI
 sleep $(( SAMPLE_SECONDS + 5 ))
 tg "sudo test -s $T_RUN/sampler.jsonl" || abort "the container sampler wrote nothing"
 tg "sudo sh -c 'kill -0 \$(cat $T_RUN/caddy.pid)'" || abort "the Caddy log follower is not running"
-tg "sudo grep -q freshness $T_RUN/health.jsonl" || abort "the health poller got no valid answer"
+tg "sudo cat $T_RUN/health.jsonl" | python3 -c '
+import json, sys
+rows = [json.loads(line) for line in sys.stdin if line.strip()]
+sys.exit(0 if any(isinstance(r.get("freshness"), dict) and isinstance(r.get("inbox"), dict) for r in rows) else 1)' \
+  || abort "the health poller got no valid health and inbox answer"
 
 if [ "$STREAMS" != "0" ]; then
   lg_detached "cd $REMOTE && ulimit -n 8192 && setsid nohup .venv/bin/python $REMOTE/concurrent_load.py mcp-streams --base-url $BASE --tokens pats.json --streams $STREAMS --out $G_RUN/mcp.jsonl >$G_RUN/mcp.err 2>&1 </dev/null &"
@@ -143,15 +147,16 @@ log "load window over"
 stop_side_load
 for _ in $(seq 1 30); do lg "test -f $REMOTE/$G_RUN/otlp.exit" && break; sleep 10; done
 sleep "$SETTLE"
+tg "sudo sh -c 'kill -0 \$(cat $T_RUN/caddy.pid)'" || { log "the Caddy log follower died during the run"; CADDY_DIED=1; }
 stop_monitors
 target_sudo ledger_dump.sh "$T0" > "$R/ledger.csv"
 target_sudo admin_api.sh "$STRESS_TARGET_HOST" GET "/api/admin/telemetry/health?window=1h" > "$R/health-1h.json"
 [ "$RESTART_KIND" = "admin" ] && target_sudo admin_api.sh "$STRESS_TARGET_HOST" GET "/api/admin/processes/restarts?limit=20" > "$R/restarts.json"
-if tg "sudo test -s $T_RUN/caddy.log"; then
+if [ -z "${CADDY_DIED:-}" ] && tg "sudo test -s $T_RUN/caddy.log"; then
   tg "sudo sh -c 'python3 $T_DIR/on_target/caddy_log.py < $T_RUN/caddy.log'" > "$R/caddy-non200.txt"
   tg "sudo sh -c 'python3 $T_DIR/on_target/caddy_log.py --summary < $T_RUN/caddy.log'" > "$R/caddy-summary.txt" || rm -f "$R/caddy-summary.txt"
 else
-  log "the Caddy log follower captured nothing"
+  log "no complete Caddy log; the run has no Caddy record"
 fi
 for c in $APIS; do tg "sudo docker logs --since $T0 $c 2>&1 | grep -F 'process restart'" | sed "s/^/$c /"; done > "$R/restart-log.txt"
 tg "sudo cat $T_RUN/sampler.jsonl" > "$R/sampler.jsonl"

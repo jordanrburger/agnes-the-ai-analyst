@@ -14,7 +14,7 @@ pg_query() {
 check_host() {
   own=$(sed -n 's/^DOMAIN=//p' "$APP/.env" | tail -1 | tr -d "\"'")
   [ -n "$own" ] || { echo "no DOMAIN in $APP/.env; cannot bind the admin token to a host" >&2; exit 1; }
-  [ "${1%%:*}" = "$own" ] || { echo "host $1 is not this target's DOMAIN $own; refusing to send its admin token there" >&2; exit 1; }
+  [ "$1" = "$own" ] || { echo "host $1 is not this target's DOMAIN $own; refusing to send its admin token there" >&2; exit 1; }
 }
 admin_call() {
   [ -s "$ADMIN_JWT" ] || { echo "no admin token at $ADMIN_JWT; run mint_admin.sh" >&2; exit 1; }

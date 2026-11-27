@@ -42,6 +42,7 @@ complete      false when a record the run needs is missing or empty
 
 REFUSED = {"busy", "db_unavailable", "inbox_full", "client_gone_lost", "too_large", "undecodable"}
 FAILED = {"failed"}
+TICK_GAP_S = 60
 PROCESSING = {"processed", "processing_undecodable", "processing_failed"}
 
 
@@ -236,6 +237,8 @@ def heavy(run: Run) -> dict[str, Any]:
             "p50_med_s": median((r["p50"] for r in chosen), 2),
             "p95_med_s": median((r["p95"] for r in chosen), 2),
             "p95_max_s": round(max((r["p95"] or 0 for r in chosen), default=0), 2),
+            "ok_rate_med": median(sum(v for k, v in r["statuses"].items() if k.startswith("2")) for r in chosen),
+            "ok_minutes": sum(1 for r in chosen if any(k.startswith("2") for k in r["statuses"])),
             "statuses": dict(statuses),
         }
 
@@ -248,16 +251,18 @@ def mcp(run: Run) -> dict[str, Any]:
         return {}
     low, high = run.load_start.timestamp(), run.load_end.timestamp()
     errors = [r for r in rows if r.get("ev") == "error"]
+    ticks = sorted((r for r in rows if r.get("ev") == "tick" and low <= r.get("t", 0) <= high), key=lambda r: r["t"])
     return {
         "mcp": {
             "opened": sum(1 for r in rows if r.get("ev") == "open"),
             "errors_in_load": sum(1 for r in errors if low <= r.get("t", 0) <= high),
             "error_kinds": sorted({f"{r.get('status')}/{r.get('err')}" for r in errors}),
             "non_200_opens": sum(1 for r in rows if r.get("ev") == "open" and r.get("status") != 200),
-            "open_ok_min_in_load": min(
-                (r.get("open_ok", 0) for r in rows if r.get("ev") == "tick" and low <= r.get("t", 0) <= high),
-                default=0,
-            ),
+            "open_ok_min_in_load": min((t.get("open_ok", 0) for t in ticks), default=0),
+            "ticks_cover_load": bool(ticks)
+            and ticks[0]["t"] <= low + TICK_GAP_S
+            and ticks[-1]["t"] >= high - TICK_GAP_S
+            and all(b["t"] - a["t"] <= TICK_GAP_S for a, b in zip(ticks, ticks[1:])),
         }
     }
 
@@ -268,16 +273,20 @@ def caddy(run: Run) -> dict[str, Any]:
         return {}
     by_status: dict[str, Counter[str]] = defaultdict(Counter)
     gateway_by_minute: dict[str, Counter[str]] = defaultdict(Counter)
+    in_load = {m.strftime("%H:%M") for m in run.minutes}
     for line in path.read_text().splitlines():
         parts = line.split("\t")
         if len(parts) != 4:
             continue
         minute, kind, status, count = parts
+        if minute not in in_load:
+            continue
         by_status[kind][status] += int(count)
         if status in ("502", "503", "504"):
             gateway_by_minute[kind][minute] += int(count)
     return {
         "caddy": {
+            "load_minutes_only": True,
             "non_2xx_by_status": {k: dict(v) for k, v in by_status.items()},
             "gateway_errors_by_minute": {k: dict(sorted(v.items())) for k, v in gateway_by_minute.items()},
         }
@@ -292,7 +301,12 @@ def started_at(value: str) -> Optional[datetime]:
 
 
 def lifetime_delta(rows: list[dict[str, Any]], name: str, key: str, window_start: datetime) -> int:
+    return lifetime_span(rows, name, key, window_start)[0]
+
+
+def lifetime_span(rows: list[dict[str, Any]], name: str, key: str, window_start: datetime) -> tuple[int, float]:
     total = 0
+    earliest = rows[0]["t"]
     previous: Optional[dict[str, Any]] = None
     for row in rows:
         current = row["c"].get(name)
@@ -304,8 +318,9 @@ def lifetime_delta(rows: list[dict[str, Any]], name: str, key: str, window_start
             began = started_at(current["started"])
             if began is not None and began >= window_start:
                 total += current[key]
+                earliest = min(earliest, began.timestamp())
         previous = current
-    return total
+    return total, earliest
 
 
 def containers(run: Run) -> dict[str, Any]:
@@ -313,15 +328,15 @@ def containers(run: Run) -> dict[str, Any]:
     rows = [r for r in jsonl(run.dir / "sampler.jsonl") if low <= r["t"] <= high]
     if len(rows) < 3:
         return {}
-    seconds = max(1.0, rows[-1]["t"] - rows[0]["t"])
     names = sorted({name for row in rows for name in row["c"]})
     result: dict[str, Any] = {}
     for name in names:
         samples = [r["c"][name] for r in rows if name in r["c"]]
         periods = lifetime_delta(rows, name, "nr_periods", run.load_start)
+        usage, usage_from = lifetime_span(rows, name, "usage_usec", run.load_start)
         lifetimes = sorted({s["started"] for s in samples})
         result[name] = {
-            "cores": round(lifetime_delta(rows, name, "usage_usec", run.load_start) / 1e6 / seconds, 2),
+            "cores": round(usage / 1e6 / max(1.0, rows[-1]["t"] - usage_from), 2),
             "throttled_share": round(lifetime_delta(rows, name, "nr_throttled", run.load_start) / periods, 3)
             if periods > 0
             else None,
@@ -382,6 +397,7 @@ def restart(run: Run) -> dict[str, Any]:
         if matching:
             acks = matching[0].get("acks") or []
             result["restart_acks"] = [(a.get("acknowledged_at"), a.get("process_id"), a.get("outcome")) for a in acks]
+            result["restart_restarting"] = len({a.get("process_id") for a in acks if a.get("outcome") == "restarting"})
     log_path = run.dir / "restart-log.txt"
     if log_path.exists():
         lines = []
@@ -417,16 +433,24 @@ def analyze(directory: Path) -> dict[str, Any]:
     for window in ("gen_all", "gen_before", "gen_after"):
         if window in out and not out[window]["windows"]:
             missing.append(f"{window}_windows")
-    if not out.get("containers", {}).get("containers"):
+    if not out.get("containers"):
         missing.append("container_samples")
     if "drain" in out and not out["drain"]["inbox_polls"]:
         missing.append("inbox_samples")
-    if run.meta.get("heavy_rate", "0") != "0" and out.get("heavy_all", {}).get("minutes", 0) < 0.9 * len(run.minutes):
+    if run.meta.get("heavy_rate", "0") != "0" and out.get("heavy_all", {}).get("ok_minutes", 0) < 0.9 * len(
+        run.minutes
+    ):
         missing.append("heavy_minutes")
-    if run.meta.get("streams", "0") != "0" and not out.get("mcp", {}).get("open_ok_min_in_load"):
+    if run.meta.get("streams", "0") != "0" and not (
+        out.get("mcp", {}).get("open_ok_min_in_load") and out["mcp"].get("ticks_cover_load")
+    ):
         missing.append("mcp_streams_in_load")
-    if run.meta.get("restart", "none").startswith("admin:") and "restart_acks" not in out:
-        missing.append("restart_acks")
+    restart_spec = run.meta.get("restart", "none")
+    if restart_spec.startswith("admin:"):
+        restarting = out.get("restart_restarting", 0)
+        expected = len(replica_hosts(run.dir / "replicas.txt")) if restart_spec.startswith("admin:api@") else 1
+        if restarting < expected:
+            missing.append("restart_acks")
     out["missing"] = missing
     out["complete"] = not missing
     return out

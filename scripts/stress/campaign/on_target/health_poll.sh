@@ -6,23 +6,26 @@ HOST=${1:?usage: health_poll.sh <host> <out.jsonl> <interval-seconds>}
 OUT=${2:?output file}
 INTERVAL=${3:?interval seconds}
 check_host "$HOST"
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
 while true; do
   T=$(date -u +%FT%TZ)
-  HEALTH=$(admin_call "$HOST" GET "/api/admin/telemetry/health?window=1h" 2>/dev/null || true)
-  INGEST=$(admin_call "$HOST" GET "/api/admin/telemetry/ingest" 2>/dev/null || true)
-  T="$T" HEALTH="$HEALTH" INGEST="$INGEST" python3 -c '
-import json, os
+  admin_call "$HOST" GET "/api/admin/telemetry/health?window=1h" > "$WORK/health.json" 2>/dev/null || true
+  admin_call "$HOST" GET "/api/admin/telemetry/ingest" > "$WORK/ingest.json" 2>/dev/null || true
+  T="$T" python3 -c '
+import json, os, sys
 
 
-def parse(name):
+def parse(path):
     try:
-        value = json.loads(os.environ[name])
-    except ValueError:
+        with open(path) as handle:
+            value = json.load(handle)
+    except (OSError, ValueError):
         return {}
     return value if isinstance(value, dict) else {}
 
 
-health, ingest = parse("HEALTH"), parse("INGEST")
+health, ingest = parse(sys.argv[1]), parse(sys.argv[2])
 record = {"t": os.environ["T"]}
 if isinstance(health.get("freshness"), dict):
     headroom = health.get("headroom") or {}
@@ -35,6 +38,6 @@ if isinstance(ingest.get("inbox"), dict):
 else:
     record["inbox_err"] = "no inbox in the ingest answer"
 print(json.dumps(record))
-' >> "$OUT"
+' "$WORK/health.json" "$WORK/ingest.json" >> "$OUT" || true
   sleep "$INTERVAL"
 done

@@ -32,8 +32,8 @@ cp "$STRESS_TOOLS_DIR/otlp_ingest.py" "$STRESS_TOOLS_DIR/provision.py" "$STRESS_
 push lg "$WORK" otlp_ingest.py provision.py concurrent_load.py requirements.txt
 lg "cd $REMOTE && mkdir -p runs && (python3 -c 'import ensurepip' 2>/dev/null || (sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv >/dev/null)) && python3 -m venv .venv && .venv/bin/pip install -q -r requirements.txt && echo generator-ready"
 push tg "$WORK" on_target
-target_sudo setup_target.sh "$STRESS_IMAGE_REPO" "$TAG" "$STRESS_PG_MAX_CONNECTIONS" "$@"
 target_sudo check_host.sh "$STRESS_TARGET_HOST"
+target_sudo setup_target.sh "$STRESS_IMAGE_REPO" "$TAG" "$STRESS_PG_MAX_CONNECTIONS" "$@"
 target_sudo mint_admin.sh "$STRESS_ADMIN_TOKEN_HOURS"
 for _ in $(seq 1 30); do
   code=$(tg "curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://$STRESS_TARGET_HOST/api/health" || true)

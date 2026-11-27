@@ -405,7 +405,7 @@ Copy `campaign/stress.env.example` outside the repository, fill it in and export
 | Variable | Meaning |
 |---|---|
 | `STRESS_TARGET_SSH`, `STRESS_GENERATOR_SSH` | command prefix that runs a remote command given as its last argument (`ssh host`, `gcloud compute ssh … --command`), as in `watch.py --ssh`; stdin must reach the remote command |
-| `STRESS_TARGET_HOST` | the target's public host name |
+| `STRESS_TARGET_HOST` | the target's public host name, without a port; must equal `DOMAIN` in the target's `.env` |
 | `STRESS_TARGET_APP_DIR` | the compose directory on the target (`/opt/agnes` on a VM) |
 | `STRESS_TARGET_STATE_DIR` | a root-only directory on the target for the backup of the original files, the admin session token and the samplers' output |
 | `STRESS_REMOTE_DIR` | work directory under the login home on both hosts (a plain name) |
@@ -525,16 +525,18 @@ minute and every minute from it, without one into the first and last 15 minutes.
   gone, too large, undecodable; `failed` is reported apart. Hold it against the target for
   the whole run and for the worst minute.
 - **Then look for what the ledger cannot see**: `caddy.gateway_errors_by_minute` counts
-  the 502/503/504 access-log answers per path class. A refusal the application wrote is
+  the 502/503/504 access-log answers per path class in the load minutes. A refusal the application wrote is
   in both records, so OTLP 5xx well in excess of the ledger's refusals and failures
   around the same minutes are a reason to read `caddy-non200.txt` and Caddy's error
   lines: a cluster in the restart minute usually means replicas left the pool together,
   and isolated 503s with an empty body and `Retry-After: 1` look like Caddy's error page
   on `/api/otlp`. The per-minute counts alone do not prove which process wrote a
   response.
-- **The client has the final word on loss**: `gen_*.lost_batches` is what never landed
-  after the exporter's retries, and `gen_step_summary.batches` splits delivery into first
-  try, after retry, lost, dropped at the cap and dropped by the scheduler. A step marked
+- **Loss needs both sides**: `gen_*.lost_batches` counts batches the client never saw
+  delivered after the exporter's retries; the ledger's `client_gone_stored` shows how
+  many of those the receiver stored anyway (the answer was lost, not the data), and
+  `client_gone_lost` the ones it did not. `gen_step_summary.batches` splits delivery into
+  first try, after retry, lost, dropped at the cap and dropped by the scheduler. A step marked
   `client_limited` measured the generator, not the target.
 - **Latency must not grow with time**: compare `gen_before` with `gen_after` (p95 and p99
   minute medians and maxima) and `heavy_before` with `heavy_after`.
@@ -546,9 +548,9 @@ minute and every minute from it, without one into the first and last 15 minutes.
   projection (`behind_any` false, no failed jobs), and no `failed_polls`.
 - **`complete` must be true** (ledger rows, generator windows in every comparison
   window and its summary, the Caddy summary, container samples, valid health and inbox
-  polls, heavy-query minutes for at least 90 % of the load, MCP streams open throughout
-  the load when enabled, and the accepted request's acknowledgements for an admin
-  restart) and `t0_source` should be `generator`. Generator windows
+  polls, heavy-query minutes with successful queries for at least 90 % of the load, MCP
+  stream ticks covering the whole load with streams open, and for an admin restart a
+  `restarting` acknowledgement from every replica it targets) and `t0_source` should be `generator`. Generator windows
   run on the generator's clock, so a comparison window uses only the generator windows
   wholly inside its minutes.
 - **After a restart**: `replica_share_after_pct` shows how quickly the restarted replicas
