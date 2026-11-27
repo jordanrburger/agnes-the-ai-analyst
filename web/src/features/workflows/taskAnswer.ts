@@ -147,18 +147,6 @@ function scalarText(value: string | number | boolean | null): string {
   return typeof value === 'number' ? formatNumber(value) : value
 }
 
-export function agentTextFields(body: unknown): ReadonlySet<string> | undefined {
-  if (body === null || typeof body !== 'object' || Array.isArray(body)) return undefined
-  const step = body as Record<string, unknown>
-  const schema = step.output_schema
-  if (!('agent' in step) || schema === null || typeof schema !== 'object' || Array.isArray(schema))
-    return undefined
-  const names = Object.entries(schema as Record<string, unknown>)
-    .filter(([, type]) => typeof type === 'string' && type.trim() === 'string')
-    .map(([key]) => (key.endsWith('?') ? key.slice(0, -1) : key))
-  return new Set(names)
-}
-
 export function answerRows(output: unknown, agentText?: ReadonlySet<string>): AnswerRow[] | null {
   if (output === null || typeof output !== 'object' || Array.isArray(output)) return null
   const entries = Object.entries(output as Record<string, unknown>)

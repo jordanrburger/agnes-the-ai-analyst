@@ -34,7 +34,7 @@ import { DestinationView, SentView } from './ApprovalContent'
 import { ApprovalConfirm } from './ApprovalDecision'
 import { StepDataReads } from './StepDataReads'
 import { StepWaits, useViewerWaits, waitRef } from './StepWaits'
-import { agentTextFields, answerRows, type AnswerRow } from './taskAnswer'
+import { answerRows, type AnswerRow } from './taskAnswer'
 import { useAnswerTask } from './useAnswerTask'
 import { useApprovalDecision } from './useApprovalDecision'
 import { QueryRows } from './QueryRows'
@@ -259,6 +259,10 @@ function JobRunResult({ jobRun, output }: { jobRun: JobRunRef; output: string | 
 
 const MARKDOWN_LINES = 16
 
+function agentTextOf(step: RunStep): ReadonlySet<string> | undefined {
+  return step.agent_text_fields ? new Set(step.agent_text_fields) : undefined
+}
+
 function AnswerValue({ row, title }: { row: AnswerRow; title: string }) {
   if (row.kind === 'markdown') {
     return (
@@ -315,7 +319,6 @@ function StepDetail({
   rerun,
   owner,
   dataNames,
-  agentText,
   waits,
   onSettle,
 }: {
@@ -327,7 +330,6 @@ function StepDetail({
   jobRun?: JobRunRef
   owner: string
   dataNames: ReadonlyMap<string, string>
-  agentText?: ReadonlySet<string>
   rerun?: { busy: boolean; start: () => void }
   waits?: ReactNode
   onSettle: (invocation: RunInvocation, outcome: WorkflowReconcileOutcome) => void
@@ -336,7 +338,7 @@ function StepDetail({
   const planned = simulated ? plannedAction(step) : null
   const preview = previewOf(step.output)
   const query = simulated ? null : queryResultOf(step.output)
-  const answer = query ? null : answerRows(step.output, agentText)
+  const answer = query ? null : answerRows(step.output, agentTextOf(step))
   const approval = approvalOf(step)
   const refusal = approval && approval.outcome !== 'approved' ? approval : null
   const raw = typeof step.decision?.error === 'string' ? step.decision.error : null
@@ -812,7 +814,6 @@ export function RunDetail({
   }
   const run = detail.run
   const titles = stepTitles(detail.console?.definition as Definition | null | undefined)
-  const bodies = stepsOf(detail.console?.definition as Definition | null | undefined)
   const dataNames = collectionNames(detail.console?.definition)
   const steps = detail.steps as unknown as RunStep[]
   const invocations = detail.invocations as unknown as RunInvocation[]
@@ -887,7 +888,6 @@ export function RunDetail({
           jobRun={detail.console?.job_runs?.[step.id]}
           owner={ownerName}
           dataNames={dataNames}
-          agentText={agentTextFields(bodies.get(step.step_path))}
           onSettle={onSettle}
           waits={
             wait ? (

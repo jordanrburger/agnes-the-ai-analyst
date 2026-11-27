@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentTextFields, answerRows, decisionAnswer, decisionOf, taskFields } from './taskAnswer'
+import { answerRows, decisionAnswer, decisionOf, taskFields } from './taskAnswer'
 
 const free = taskFields({
   type: 'object',
@@ -56,16 +56,11 @@ describe('an answer shown on the run page', () => {
   })
 
   it("reads an agent step's free text fields as Markdown and its lists as JSON", () => {
-    const fields = agentTextFields({
-      agent: '$bindings.analyst',
-      output_schema: { page: 'string', 'note?': 'string', verdict: ['ok', 'stop'], due: 'date' },
-    })
-    expect([...(fields ?? [])]).toEqual(['page', 'note'])
-    expect(agentTextFields({ human: '$bindings.lead', output_schema: { page: 'string' } })).toBe(
-      undefined,
-    )
     expect(
-      answerRows({ page: '# Brief\n\n- one', verdict: 'ok', stock: [{ qty: 2 }] }, fields),
+      answerRows(
+        { page: '# Brief\n\n- one', verdict: 'ok', stock: [{ qty: 2 }] },
+        new Set(['page']),
+      ),
     ).toEqual([
       { label: 'Page', value: '# Brief\n\n- one', kind: 'markdown' },
       { label: 'Verdict', value: 'ok', kind: 'text' },

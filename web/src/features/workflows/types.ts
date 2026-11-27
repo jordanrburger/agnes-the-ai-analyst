@@ -63,6 +63,7 @@ export interface RunStep {
   data_reads?: unknown
   data_limits?: unknown
   waits_for?: StepWait | null
+  agent_text_fields?: string[] | null
 }
 
 export interface StepWait {
