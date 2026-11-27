@@ -33,54 +33,45 @@ from src.ingest.convert import PAGE_BREAK
 PageStarts = list[tuple[int, int]]
 
 _PDF_EXTS = frozenset({"pdf"})
-# Every presentation format the converter reads through markitdown's pptx
-# reader (legacy and OpenDocument decks are resaved as .pptx first), so all of
-# them carry the slide-number comments.
 _SLIDE_EXTS = frozenset({"pptx", "pptm", "ppsx", "ppsm", "potx", "potm", "ppt", "pps", "pot", "odp"})
-_STORED_MARKDOWN_EXTS = (".md", ".markdown")
+_STORED_MARKDOWN_EXTS = ("md", "markdown")
 
 _SLIDE_MARKER_RE = re.compile(r"<!--\s*Slide number:\s*(\d+)\s*-->")
-# The converter strips the joined pages, so when page 1 is empty the first
-# separator loses its leading blank line and the text opens with "---".
 _LEADING_PAGE_BREAK = PAGE_BREAK.lstrip("\n")
 
 
 def source_kind(name: str | None, ext: str | None = None) -> str | None:
     """``"pdf"``, ``"slides"`` or ``None`` for a document's source type.
 
-    ``ext`` is the extension the file is read as; ``name`` its filename. A
-    stored conversion (``deck.pptx.md``) is typed by its inner extension.
+    ``ext`` is the extension the file is read as. A markdown file is typed by
+    ``name`` only when ``name`` is its SOURCE name (``report.pdf``, from
+    :func:`stored_source_name`): a markdown file's own name never proves it is
+    a conversion, so ``report.pdf.md`` uploaded as markdown stays untyped.
     """
-    lowered = (name or "").lower()
-    inner = ""
-    for suffix in _STORED_MARKDOWN_EXTS:
-        if lowered.endswith(suffix):
-            stem = lowered[: -len(suffix)]
-            inner = stem.rsplit(".", 1)[-1] if "." in stem else ""
-            break
-    candidate = inner or (ext or "").lower().lstrip(".")
-    if candidate in _PDF_EXTS:
+    read_as = (ext or "").lower().lstrip(".")
+    if read_as in _STORED_MARKDOWN_EXTS:
+        lowered = (name or "").lower()
+        if lowered.endswith(tuple(f".{e}" for e in _STORED_MARKDOWN_EXTS)) or "." not in lowered:
+            return None
+        read_as = lowered.rsplit(".", 1)[-1]
+    if read_as in _PDF_EXTS:
         return "pdf"
-    if candidate in _SLIDE_EXTS:
+    if read_as in _SLIDE_EXTS:
         return "slides"
     return None
 
 
 def stored_source_name(filename: str, path: str | None) -> str:
-    """The name to type a stored conversion by.
+    """The source name of a stored conversion, or ``filename`` when it is not one.
 
     The SharePoint crawl stores ``Finance/report.pdf`` as ``report.md`` and
-    keeps the source extension only in the file's ``path``, so a markdown
-    file whose path names another format is typed as ``report.pdf.md``.
+    keeps the source extension only in the file's ``path``: a markdown file
+    whose path leaf names another format is that format's conversion.
     """
     leaf = (path or "").rsplit("/", 1)[-1]
-    if (
-        leaf
-        and filename.lower().endswith(_STORED_MARKDOWN_EXTS)
-        and not leaf.lower().endswith(_STORED_MARKDOWN_EXTS)
-        and "." in leaf
-    ):
-        return f"{leaf}.md"
+    markdown = tuple(f".{e}" for e in _STORED_MARKDOWN_EXTS)
+    if leaf and "." in leaf and filename.lower().endswith(markdown) and not leaf.lower().endswith(markdown):
+        return leaf
     return filename
 
 
@@ -171,8 +162,6 @@ def passage_page(chunk_text: str, chunk_page: int | None, kind: str | None, offs
         before = [m for m in _SLIDE_MARKER_RE.finditer(chunk_text) if m.start() <= offset]
         return int(before[-1].group(1)) if before else chunk_page
     if kind == "pdf":
-        # chunk_page is the page of the chunk's first non-blank character, so
-        # count only the separators between that character and the passage.
         first = len(chunk_text) - len(chunk_text.lstrip())
         return chunk_page + _breaks_through(chunk_text, offset) - _breaks_through(chunk_text, first)
     return chunk_page

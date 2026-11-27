@@ -122,16 +122,19 @@ def _assert_pdf_chunk_pages(chunks) -> None:
 
 def test_page_starts_from_markers_offsets_and_names():
     # Source type comes from the name (and, for a SharePoint conversion, its path).
-    assert source_kind("Quarterly report.pdf.md", "md") == "pdf"
-    assert source_kind("Board deck.PPTX.md", "md") == "slides"
-    assert source_kind("legacy.ppt.markdown", "markdown") == "slides"
+    assert source_kind("Quarterly report.pdf", "md") == "pdf"
+    assert source_kind("Board deck.PPTX", "md") == "slides"
+    assert source_kind("legacy.ppt", "markdown") == "slides"
+    # A markdown file's own name never proves it is a conversion.
+    assert source_kind("report.pdf.md", "md") is None
     assert source_kind("upload.pdf", "pdf") == "pdf"
     assert source_kind("x", "pptx") == "slides"
     for none in ("notes.md", "contract.docx.md", "budget.xlsx.md"):
         assert source_kind(none, "md") is None
     assert source_kind(None, None) is None
-    assert stored_source_name("report.md", "Finance/Q3/report.pdf") == "report.pdf.md"
-    assert stored_source_name("deck.md", "Sales/deck.pptx") == "deck.pptx.md"
+    assert stored_source_name("report.md", "Finance/Q3/report.pdf") == "report.pdf"
+    assert stored_source_name("deck.md", "Sales/deck.pptx") == "deck.pptx"
+    assert stored_source_name("report.pdf.md", "report.pdf.md") == "report.pdf.md"
     assert stored_source_name("notes.md", "Team/notes.md") == "notes.md"
     assert stored_source_name("notes.md", None) == "notes.md"
     assert stored_source_name("handbook.pdf", "handbook.pdf") == "handbook.pdf"
@@ -173,7 +176,7 @@ def test_page_starts_from_markers_offsets_and_names():
 def test_chunk_pages_never_change_chunk_text():
     pages = ["\n".join(_page_lines(n)) for n in range(1, 5)]
     markdown = PAGE_BREAK.join(pages)
-    with_pages = chunk_text(extract_text_content(markdown, "md", "r.pdf.md"))
+    with_pages = chunk_text(extract_text_content(markdown, "md", "r.pdf"))
     without = chunk_text(ExtractResult(full_text=markdown))
     assert [(c.ordinal, c.text) for c in with_pages] == [(c.ordinal, c.text) for c in without]
     assert all(c.page is None for c in without)
@@ -181,12 +184,12 @@ def test_chunk_pages_never_change_chunk_text():
 
     # A chunk starting inside a separator takes the page it opens.
     two = PAGE_BREAK.join(["a" * 3000, "b" * 3000])
-    for chunk in chunk_text(extract_text_content(two, "md", "r.pdf.md"), target_chars=1000, overlap_chars=0):
+    for chunk in chunk_text(extract_text_content(two, "md", "r.pdf"), target_chars=1000, overlap_chars=0):
         assert chunk.page == (1 if chunk.text.lstrip()[0] == "a" else 2), chunk.text[:20]
 
     # Offsets survive control-character cleanup.
     dirty = PAGE_BREAK.join(["\x00" * 50 + "a" * 1500, "\x01" * 70 + "b" * 1500, "c" * 1500])
-    cleaned = chunk_text(extract_text_content(dirty, "md", "r.pdf.md"), target_chars=400, overlap_chars=0)
+    cleaned = chunk_text(extract_text_content(dirty, "md", "r.pdf"), target_chars=400, overlap_chars=0)
     assert all("\x00" not in c.text and "\x01" not in c.text for c in cleaned)
     expected = {"a": 1, "b": 2, "c": 3}
     for chunk in cleaned:
@@ -202,7 +205,7 @@ def test_chunk_pages_never_change_chunk_text():
 
 def test_passage_page_matches_the_document_page_for_every_passage():
     markdown = PAGE_BREAK.join("\n".join(_page_lines(n)) for n in range(1, 7))
-    chunks = chunk_text(extract_text_content(markdown, "md", "r.pdf.md"))
+    chunks = chunk_text(extract_text_content(markdown, "md", "r.pdf"))
     checked = 0
     for chunk in chunks:
         for m in _PAGE_TOKEN.finditer(chunk.text):
@@ -240,7 +243,7 @@ def test_pdf_pages_from_pypdf_upload_and_from_a_stored_conversion(tmp_path, monk
     pytest.importorskip("pypdfium2")
     source = _write_pdf(tmp_path, "source.pdf", [[], _page_lines(2), _page_lines(3), [], _page_lines(5)])
     markdown = convert_to_markdown(source, "application/pdf").markdown
-    stored = extract_text_content(markdown, "md", "report.pdf.md")
+    stored = extract_text_content(markdown, "md", "report.pdf")
     assert stored.full_text == markdown
     stored_chunks = chunk_text(stored)
     _assert_pdf_chunk_pages(stored_chunks)
@@ -248,7 +251,13 @@ def test_pdf_pages_from_pypdf_upload_and_from_a_stored_conversion(tmp_path, monk
     on_disk = tmp_path / "0123abcd.md"
     on_disk.write_text(markdown, encoding="utf-8")
     # Re-read from disk (a reingest): same pages, even where Docling is installed.
-    assert extract_text(str(on_disk), "md", name="report.pdf.md").page_starts == stored.page_starts
+    monkeypatch.undo()
+    reread = extract_text(str(on_disk), "md", name="report.pdf")
+    assert reread.full_text == markdown and reread.page_starts == stored.page_starts
+    crlf = tmp_path / "crlf.md"
+    crlf.write_bytes(markdown.replace("\n", "\r\n", 1).encode("utf-8"))
+    assert extract_text(str(crlf), "md", name="report.pdf").full_text == markdown.replace("\n", "\r\n", 1)
+    assert extract_text_content(markdown, "md", "report.pdf.md").page_starts == []
 
 
 def test_decks_get_slide_numbers_uploaded_and_stored(tmp_path, monkeypatch):
@@ -269,7 +278,7 @@ def test_decks_get_slide_numbers_uploaded_and_stored(tmp_path, monkeypatch):
         assert m is not None
         assert chunk.page == int(m.group(1) or m.group(2)) or chunk.text.lstrip().startswith("<!--")
 
-    stored = extract_text_content(uploaded.full_text, "md", "deck.pptx.md")
+    stored = extract_text_content(uploaded.full_text, "md", "deck.pptx")
     assert stored.page_starts == uploaded.page_starts
 
 
@@ -332,6 +341,7 @@ def test_ingested_sharepoint_conversion_stores_pages_on_crawl_and_reingest(e2e_e
     assert ingest_file(crawled) == "indexed"  # a reingest reads the stored copy
     reingest_rows = corpus_chunks_repo().list_for_file(crawled)
     assert [(r["text"], r["page"]) for r in reingest_rows] == [(r["text"], r["page"]) for r in crawl_rows]
+    assert not {r["id"] for r in reingest_rows} & {r["id"] for r in crawl_rows}
 
     assert ingest_file(plain) == "indexed"
     assert {r["page"] for r in corpus_chunks_repo().list_for_file(plain)} == {None}
