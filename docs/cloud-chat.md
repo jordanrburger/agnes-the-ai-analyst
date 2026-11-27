@@ -3766,7 +3766,8 @@ recognises the MCP servers the session was configured with
 (`CopilotBridge.known_servers()`: the servers handed to the SDK session, plus
 `agnes-foundation` while its tools are reached lazily), not a fixed list. A
 tool name that matches no native tool and no such server, or an
-`agnes-foundation-` tool not registered yet while tools are reached lazily, is
+`agnes-foundation-` tool not registered yet while tools are reached lazily
+(unless the name also fits another configured server, which goes to pairing), is
 denied as `unknown_tool` with "No tool by this name exists in this session.",
 followed for the root session of a lazy session by "Find the tool you need with
 agnes_tools_search." and otherwise by "Use a tool from the list this session was
