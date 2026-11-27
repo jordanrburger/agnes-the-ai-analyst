@@ -655,3 +655,22 @@ def test_a_failing_mirror_never_fails_the_note_write(world, monkeypatch):
     assert _index_now()["status"] == "indexed"
     assert _chunk_hashes()
     assert _mirrored_paths() == {}
+
+
+def test_a_direct_delete_move_and_clear_reach_the_mirror_without_the_sync(vault):
+    from src.repositories import knowledge_repository_index_repo
+
+    index = knowledge_repository_index_repo()
+    index.delete_files("analyst1", ["knowledge-base/personal/vet.md"])
+    index.move_file("analyst1", "knowledge-base/topics/standup.md", "knowledge-base/topics/daily.md", vault.head)
+
+    assert _mirrored_paths() == _chunk_hashes()
+    paths = {
+        r.p for r in _mirror("SELECT DISTINCT metadata ->> 'path' AS p FROM search_documents WHERE kind = 'note_chunk'")
+    }
+    assert "knowledge-base/personal/vet.md" not in paths
+    assert "knowledge-base/topics/standup.md" not in paths
+    assert "knowledge-base/topics/daily.md" in paths
+
+    index.clear("analyst1")
+    assert _mirrored_paths() == {}
