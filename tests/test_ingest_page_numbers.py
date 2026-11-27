@@ -288,7 +288,7 @@ def test_ingested_pdf_upload_stores_page_on_each_chunk(e2e_env, tmp_path, monkey
         assert row["page"] in (token, token - 1)
 
 
-def test_ingested_sharepoint_conversion_pages_on_crawl_not_on_reingest(e2e_env, tmp_path):
+def test_ingested_sharepoint_conversion_keeps_pages_only_on_an_identical_reingest(e2e_env, tmp_path):
     from src.ingest.runner import ingest_file
     from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
@@ -318,9 +318,14 @@ def test_ingested_sharepoint_conversion_pages_on_crawl_not_on_reingest(e2e_env, 
 
     assert ingest_file(crawled) == "indexed"
     reingest_rows = corpus_chunks_repo().list_for_file(crawled)
-    assert [(r["text"], None) for r in reingest_rows] == [(r["text"], r["page"]) for r in reingest_rows]
-    assert [r["text"] for r in reingest_rows] == [r["text"] for r in crawl_rows]
+    assert [(r["text"], r["page"]) for r in reingest_rows] == [(r["text"], r["page"]) for r in crawl_rows]
     assert not {r["id"] for r in reingest_rows} & {r["id"] for r in crawl_rows}
+
+    stored_copy = corpus_files_repo().get(crawled)["storage_path"]
+    with open(stored_copy, "a", encoding="utf-8") as fh:
+        fh.write("\n\nappended later")
+    assert ingest_file(crawled) == "indexed"
+    assert {r["page"] for r in corpus_chunks_repo().list_for_file(crawled)} == {None}
 
     assert ingest_file(plain) == "indexed"
     assert {r["page"] for r in corpus_chunks_repo().list_for_file(plain)} == {None}

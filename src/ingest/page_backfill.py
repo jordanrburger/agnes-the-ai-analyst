@@ -81,8 +81,11 @@ def page_one_file(file_id: str, *, scan_ocr_never_used: bool = False) -> tuple[s
         return "unreadable", 0
     stored_pdf = kind == "pdf" and ext in _STORED_MARKDOWN_EXTS
     if stored_pdf:
-        if _is_a_known_transcript(storage_path):
-            return "no_pages", 0
+        try:
+            if _is_a_known_transcript(storage_path):
+                return "no_pages", 0
+        except OSError:
+            return "unreadable", 0
         if not scan_ocr_never_used:
             return "held_back", 0
     try:

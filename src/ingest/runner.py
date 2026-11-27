@@ -175,6 +175,11 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     chunks_repo = corpus_chunks_repo()
     current = corpus_files_repo().get(file_id) or {}
     corpus_id = current.get("corpus_id") or corpus_id
+    pages = [c.page for c in chunks]
+    if not any(page is not None for page in pages):
+        previous = chunks_repo.list_chunk_pages(file_id)
+        if [(p["ordinal"], p["text"]) for p in previous] == [(c.ordinal, c.text) for c in chunks]:
+            pages = [p["page"] for p in previous]
     chunks_repo.delete_for_file(file_id)
     rows = [
         {
@@ -183,9 +188,9 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
             "ordinal": c.ordinal,
             "text": c.text,
             "section_path": c.section_path,
-            "page": c.page,
+            "page": page,
         }
-        for c in chunks
+        for c, page in zip(chunks, pages)
     ]
     embedded = False
     try:
