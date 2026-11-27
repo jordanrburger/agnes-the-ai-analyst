@@ -109,7 +109,8 @@ def clear() -> None:
 
 
 def active() -> bool:
-    return _memo.get() is not None
+    store = _memo.get()
+    return store is not None and not isinstance(store, _OperationStore)
 
 
 def prime(key: Hashable, value: Any) -> None:
