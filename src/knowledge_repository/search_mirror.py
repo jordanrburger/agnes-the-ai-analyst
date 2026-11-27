@@ -175,6 +175,13 @@ def sync_owner(engine: Any, user_id: str, seconds: float = SYNC_SECONDS) -> bool
                     {"kind": KIND, "u": user_id},
                 )
                 return True
+            conn.execute(
+                sa.text(
+                    "SELECT 1 FROM knowledge_repository_files WHERE user_id = :u AND path = ANY(:p) "
+                    "ORDER BY path FOR UPDATE"
+                ),
+                {"u": user_id, "p": paths},
+            )
             sync_paths(conn, user_id, paths)
         after = paths[-1]
         if time.monotonic() - started >= seconds:

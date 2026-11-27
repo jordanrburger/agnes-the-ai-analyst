@@ -674,3 +674,34 @@ def test_a_direct_delete_move_and_clear_reach_the_mirror_without_the_sync(vault)
 
     index.clear("analyst1")
     assert _mirrored_paths() == {}
+
+
+def test_the_repair_waits_for_a_writer_holding_the_source_row(vault):
+    import threading
+
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.repositories import knowledge_repository_index_repo
+
+    index = knowledge_repository_index_repo()
+    _mirror("DELETE FROM search_documents WHERE kind = 'note_chunk'")
+    finished = threading.Event()
+
+    def repair():
+        index.sync_search_index("analyst1")
+        finished.set()
+
+    with get_engine().begin() as writer:
+        writer.execute(
+            sa.text(
+                "SELECT 1 FROM knowledge_repository_files "
+                "WHERE user_id = 'analyst1' AND path = 'knowledge-base/people/sam.md' FOR UPDATE"
+            )
+        )
+        thread = threading.Thread(target=repair)
+        thread.start()
+        assert not finished.wait(2.0)
+    assert finished.wait(60.0)
+    thread.join()
+    assert _mirrored_paths() == _chunk_hashes()
