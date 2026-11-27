@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { documentLinks, documentsOf, searchTerms } from './foundDocuments'
+import {
+  compactFolders,
+  documentLinks,
+  documentsOf,
+  matchedParts,
+  searchTerms,
+} from './foundDocuments'
 import type { ToolPart } from './model'
 
 const search = (results: unknown[]): ToolPart =>
@@ -48,7 +54,7 @@ describe('found documents', () => {
       args: { query: 'what is the renewal fee' },
     })
     expect(document?.collectionId).toBe('col_1')
-    expect(document?.snippet.startsWith('…The renewal fee is 40 000 EUR')).toBe(true)
+    expect(document?.snippet.startsWith('The renewal fee is 40 000 EUR')).toBe(true)
     expect(document?.passage).toContain('The renewal fee is 40 000 EUR per year.')
     expect(document?.passage).not.toContain('Section 38')
   })
@@ -176,5 +182,46 @@ describe('found documents', () => {
     )
     expect(first?.page).toBe(3)
     expect(later?.page).toBeNull()
+  })
+
+  it('marks the searched words, whole words and their endings, never inside another word', () => {
+    const marked = (text: string, query: string) =>
+      matchedParts(text, searchTerms(query))
+        .filter((part) => part.match)
+        .map((part) => part.text)
+    expect(marked('Renewals renew. The renewal fee', 'renewal fee')).toEqual([
+      'Renewals',
+      'renewal',
+      'fee',
+    ])
+    expect(marked('prerenewal (renewal)', 'renewal')).toEqual(['renewal'])
+    expect(marked('a+b (c)', 'a+b')).toEqual([])
+    expect(matchedParts('plain', [])).toEqual([{ text: 'plain', match: false }])
+  })
+
+  it('drops the folder levels every result in a collection shares, keeping the last one', () => {
+    const [acme, north, alone] = documentsOf(
+      search([
+        {
+          file_id: 'a',
+          corpus_id: 'c1',
+          filename: 'a.md',
+          path: 'Customers/Acme/Sales/a.md',
+          text: 'sow',
+        },
+        {
+          file_id: 'b',
+          corpus_id: 'c1',
+          filename: 'b.md',
+          path: 'Customers/North/b.md',
+          text: 'sow',
+        },
+        { file_id: 'c', corpus_id: 'c2', filename: 'c.md', path: 'Team/Notes/c.md', text: 'sow' },
+      ]),
+    )
+    const folders = compactFolders([acme, north, alone].filter((d) => d !== undefined))
+    expect(folders.get('a')).toBe('Acme › Sales')
+    expect(folders.get('b')).toBe('North')
+    expect(folders.get('c')).toBe('Team › Notes')
   })
 })

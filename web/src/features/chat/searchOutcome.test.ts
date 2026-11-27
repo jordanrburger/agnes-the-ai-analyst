@@ -251,6 +251,7 @@ describe('ask about chosen files', () => {
       modifiedAt: null,
       modifiedBy: null,
       page: null,
+      terms: [],
       folder: '',
       collectionSlug: '',
       collection: '',

@@ -131,6 +131,12 @@
   container-type: inline-size;
 }
 
+.chat-things[data-variant='documents'] .chat-things__match {
+  background: none;
+  color: var(--ds-text-primary);
+  font-weight: var(--fw-600, 600);
+}
+
 .chat-things[data-variant='documents'] .chat-things__meta a {
   color: inherit;
   text-decoration: none;

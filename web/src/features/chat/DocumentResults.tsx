@@ -7,8 +7,10 @@ import { pluralize, pluralWord } from '../../patterns/pluralize'
 import { copyText, copyTitledLinks } from '../../patterns/useCopy'
 import { searchedInText, type DocumentSearch } from './documentSearch'
 import {
+  compactFolders,
   documentLinks,
   documentLinksPlain,
+  matchedParts,
   weaker,
   folderLabel,
   type FoundDocument,
@@ -98,7 +100,7 @@ const metaText = (document: FoundDocument, showCollection: boolean) => {
   const where = [showCollection ? document.collection : '', document.folder]
     .filter(Boolean)
     .join(' › ')
-  return [page, changed, where].filter(Boolean).join(' · ')
+  return [page, where, changed].filter(Boolean).join(' · ')
 }
 
 export const searchAgainMessage = (asked: string) => asked.trim() || 'Search my documents again.'
@@ -149,6 +151,9 @@ const FoundList = ({
   const weak = documents.filter(weaker)
   const split = strong.length > 0 && weak.length > 0
   const main = split ? strong : documents
+  const folders = compactFolders(documents)
+  const collections = new Set(documents.map((document) => document.collectionId)).size
+  const withCollection = showCollection && collections > 1
   const shown = [
     ...(open || selecting ? main : main.slice(0, DOCUMENTS_SHOWN)),
     ...(split && (openWeak || selecting) ? weak : []),
@@ -290,7 +295,7 @@ const FoundList = ({
             .join(' · ') || undefined,
         meta: (() => {
           const where =
-            showCollection && document.collection ? (
+            withCollection && document.collection ? (
               <span>
                 {document.collectionSlug && !selecting ? (
                   <AppLink href={`/library/${encodeURIComponent(document.collectionSlug)}`}>
@@ -299,17 +304,27 @@ const FoundList = ({
                 ) : (
                   document.collection
                 )}
-                {document.folder ? ` › ${document.folder}` : ''}
+                {folders.get(document.key) ? ` › ${folders.get(document.key)}` : ''}
               </span>
             ) : (
-              document.folder || null
+              folders.get(document.key) || null
             )
-          const parts = [pagePart(document), changePart(document), where].filter(Boolean)
+          const parts = [pagePart(document), where, changePart(document)].filter(Boolean)
           return parts.length > 0 ? (
             <span title={metaText(document, showCollection)}>{joined(parts)}</span>
           ) : undefined
         })(),
-        snippet: document.snippet || undefined,
+        snippet: document.snippet
+          ? matchedParts(document.snippet, document.terms).map((part, index) =>
+              part.match ? (
+                <mark key={index} className="chat-things__match">
+                  {part.text}
+                </mark>
+              ) : (
+                <Fragment key={index}>{part.text}</Fragment>
+              ),
+            )
+          : undefined,
         onOpen: canPreview(document) ? () => onPreview?.(document, anchor) : undefined,
         current: !selecting && isPreviewing(document),
         hoverActions:

@@ -24,6 +24,7 @@ export interface FoundDocument {
   modifiedAt: string | null
   modifiedBy: string | null
   page: number | null
+  terms: readonly string[]
 }
 
 const DOCUMENT_TOOLS: ReadonlySet<string> = new Set(['collections_search'])
@@ -193,7 +194,7 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
       name,
       title,
       url: httpUrl(hit.source_url),
-      snippet: `${focus.from === body ? '' : '…'}${snippetOf(focus.from)}`,
+      snippet: snippetOf(focus.from),
       passage: nameOnly ? '' : clipped(focus.passage),
       folder: folderOf(hit.path, name, title),
       collectionSlug: text(hit.collection_slug),
@@ -201,11 +202,54 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
       modifiedAt: text(hit.modified_at) || null,
       modifiedBy: text(hit.modified_by) || null,
       page,
+      terms,
       nameOnly,
       partial,
     })
   }
   return [...seen.values()].sort((a, b) => strength(a) - strength(b))
+}
+
+const escaped = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+export const matchedParts = (text: string, terms: readonly string[]) => {
+  const words = [...terms].sort((a, b) => b.length - a.length).map(escaped)
+  if (words.length === 0) return [{ text, match: false }]
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.join('|')})[\\p{L}\\p{N}]*`, 'giu')
+  const parts: { text: string; match: boolean }[] = []
+  let at = 0
+  for (const found of text.matchAll(pattern)) {
+    if (found.index > at) parts.push({ text: text.slice(at, found.index), match: false })
+    parts.push({ text: found[0], match: true })
+    at = found.index + found[0].length
+  }
+  if (at < text.length) parts.push({ text: text.slice(at), match: false })
+  return parts
+}
+
+export const compactFolders = (documents: readonly FoundDocument[]) => {
+  const byCollection = new Map<string, FoundDocument[]>()
+  for (const document of documents)
+    byCollection.set(document.collectionId, [
+      ...(byCollection.get(document.collectionId) ?? []),
+      document,
+    ])
+  const folders = new Map<string, string>()
+  for (const group of byCollection.values()) {
+    const paths = group.map((document) => (document.folder ? document.folder.split(' › ') : []))
+    const shortest = Math.min(...paths.map((path) => path.length))
+    let shared = 0
+    while (
+      group.length > 1 &&
+      shared < shortest - 1 &&
+      paths.every((path) => path[shared] === paths[0]?.[shared])
+    )
+      shared += 1
+    group.forEach((document, index) =>
+      folders.set(document.key, (paths[index] ?? []).slice(shared).join(' › ')),
+    )
+  }
+  return folders
 }
 
 export const weaker = (document: FoundDocument) => document.nameOnly || document.partial

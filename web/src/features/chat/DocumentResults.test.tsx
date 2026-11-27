@@ -20,6 +20,7 @@ const doc = (over: Partial<FoundDocument>): FoundDocument => ({
   modifiedAt: null,
   modifiedBy: null,
   page: null,
+  terms: [],
   ...over,
 })
 
@@ -43,7 +44,7 @@ describe('document result row', () => {
     expect(order).toEqual(['chat-things__name', 'chat-things__snippet', 'chat-things__meta'])
     const meta = row?.querySelector('.chat-things__meta')
     expect(meta?.textContent).toMatch(
-      /^p\. 4page 4 · Changed .*2024 by Anna Fields · Customers › Acme$/,
+      /^p\. 4page 4 · Customers › Acme · Changed .*2024 by Anna Fields$/,
     )
     expect(meta?.querySelector('time')?.getAttribute('dateTime')).toBeTruthy()
   })

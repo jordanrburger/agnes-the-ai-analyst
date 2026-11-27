@@ -14,6 +14,7 @@ const doc = (name: string, folder = '') => ({
   modifiedAt: null,
   modifiedBy: null,
   page: null,
+  terms: [],
   folder,
   collectionSlug: 'contracts',
   collection: 'Contracts',
