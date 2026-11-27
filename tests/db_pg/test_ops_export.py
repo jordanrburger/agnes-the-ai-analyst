@@ -117,6 +117,21 @@ TABLES = {
         ],
         "primaryKey": ["instance", "as_of"],
     },
+    "graph_onboarding": {
+        "columns": [
+            "instance",
+            "captured_at",
+            "as_of",
+            "source_kind",
+            "connection_created_at",
+            "first_extraction_started_at",
+            "first_extraction_completed_at",
+            "first_node_at",
+            "first_graph_read_at",
+            "admin_changes_before_first_read",
+        ],
+        "primaryKey": ["instance", "as_of", "source_kind"],
+    },
     "search_index": {
         "columns": [
             "instance",
@@ -476,7 +491,7 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
 
     env.storage.import_status["actions_daily"] = 400
     result = runner.tick(force=True)
-    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 10
+    assert result["status"] == "failing" and result["tables_failed"] == 1 and result["tables_ok"] == 11
 
     status = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
     assert status["state"] == "failing" and status["consecutive_failures"] == 1
@@ -668,6 +683,128 @@ def test_graph_coverage_counts_each_document_once_by_its_latest_record_and_names
     }
     assert off[0]["documents_with_claims"] == 0 and off[0]["documents_extracted"] == 2
     assert {column["name"] for column in columns if column["type"] != "integer"} == set()
+
+
+def test_graph_onboarding_dates_each_step_of_a_source_kind_and_counts_admin_changes_before_the_first_read(env):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.ops_export.instance_tables import read_instance_table
+    from src.repositories import users_repo
+
+    users_repo().create(id="u1", email="u1@test.com", name="U1")
+    users_repo().create_service_account(id="svc1", email="svc1@service.local", name="Svc")
+
+    def day(n):
+        return datetime(2026, 1, n, 12, tzinfo=UTC)
+
+    connections = [
+        ("k1", "one", "sharepoint", '{"scopes": [{"collection_id": "col1", "source_scope_id": "s"}]}', day(3)),
+        ("k2", "two", "sharepoint", "not json", day(5)),
+        ("k3", "three", "bigquery", "{}", day(8)),
+    ]
+    runs = [
+        ("r1", "k1", "failed", day(3), day(3)),
+        ("r2", "k1", "done", day(4), day(5)),
+        ("r3", "k1", "done", day(9), day(9)),
+        ("r4", "k1", "done", day(4), day(4) + timedelta(hours=1)),
+    ]
+    audit = [
+        ("a1", "u1", "instance_config.update", "success", day(2)),
+        ("a2", "u1", "instance_config.update", "success", day(4)),
+        ("a3", "svc1", "instance_config.update", "success", day(4)),
+        ("a4", "u1", "chat.tool_call", "success", day(4)),
+        ("a5", "u1", "instance_config.update", "error", day(4)),
+        ("a9", "u1", "graph.ingest", "success", day(5)),
+        ("a6", "u1", "graph.search", "success", day(7)),
+        ("a7", "u1", "instance_config.update", "success", day(9)),
+        ("a8", "u1", "graph.edges", "success", day(10)),
+    ]
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
+        for table in ("extraction_runs", "claims", "source_connections", "audit_log"):
+            conn.execute(sa.text(f"DELETE FROM {table}"))
+        for cid, name, kind, config, created in connections:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO source_connections (id, name, source_type, config, created_at) "
+                    "VALUES (:id, :name, :kind, :config, :created)"
+                ),
+                {"id": cid, "name": name, "kind": kind, "config": config, "created": created},
+            )
+        for rid, cid, status, started, finished in runs:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO extraction_runs (id, connection_id, status, started_at, finished_at, parent_run_id) "
+                    "VALUES (:id, :cid, :status, :started, :finished, :parent)"
+                ),
+                {
+                    "id": rid,
+                    "cid": cid,
+                    "status": status,
+                    "started": started,
+                    "finished": finished,
+                    "parent": "r2" if rid == "r4" else None,
+                },
+            )
+        for cid, corpus, created in (
+            ("q1", "col1", day(6)),
+            ("q2", "col1", day(8)),
+            ("q3", "other", day(4)),
+            ("q4", "col1", day(2)),
+        ):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO claims (id, fact_id, corpus_file_id, corpus_id, file_sha256, quote, quote_hash, "
+                    "created_at) VALUES (:id, 'n1', 'f1', :corpus, 'x', 'q', :id, :created)"
+                ),
+                {"id": cid, "corpus": corpus, "created": created},
+            )
+        for event_id, user_id, action, result, moment in audit:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO audit_log (id, user_id, action, result, timestamp) "
+                    "VALUES (:id, :user_id, :action, :result, :moment)"
+                ),
+                {"id": event_id, "user_id": user_id, "action": action, "result": result, "moment": moment},
+            )
+
+    from src.audit_events import CATALOG
+    from src.ops_export.instance_tables import GRAPH_READ_ACTIONS
+
+    assert {CATALOG[action].category for action in GRAPH_READ_ACTIONS} == {"read"}
+
+    columns, rows = read_instance_table("graph_onboarding")
+
+    assert [column["name"] for column in columns] == [
+        "source_kind",
+        "connection_created_at",
+        "first_extraction_started_at",
+        "first_extraction_completed_at",
+        "first_node_at",
+        "first_graph_read_at",
+        "admin_changes_before_first_read",
+    ]
+    assert {row["source_kind"]: row for row in rows} == {
+        "bigquery": {
+            "source_kind": "bigquery",
+            "connection_created_at": day(8),
+            "first_extraction_started_at": None,
+            "first_extraction_completed_at": None,
+            "first_node_at": None,
+            "first_graph_read_at": day(10),
+            "admin_changes_before_first_read": 1,
+        },
+        "sharepoint": {
+            "source_kind": "sharepoint",
+            "connection_created_at": day(3),
+            "first_extraction_started_at": day(4),
+            "first_extraction_completed_at": day(5),
+            "first_node_at": day(6),
+            "first_graph_read_at": day(7),
+            "admin_changes_before_first_read": 1,
+        },
+    }
 
 
 _ONTOLOGY_DOCUMENT = {
