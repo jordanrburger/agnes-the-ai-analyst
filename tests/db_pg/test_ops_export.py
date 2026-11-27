@@ -613,8 +613,9 @@ def test_graph_coverage_counts_each_document_once_by_its_latest_record_and_names
         "INSERT INTO extraction_coverage (id, connection_id, file_id, content_sha256, job_id, units, rows, "
         "rows_quoted, rows_tied, flagged_units, second_pass, created_at) VALUES "
         "('v1', 'k', 'f1', 'a', 'j1', 5, 10, 4, 3, 1, NULL, now() - interval '2 days'), "
-        "('v2', 'k', 'f1', 'b', 'j2', 7, 20, 8, 6, 2, '{}'::jsonb, now()), "
-        "('v3', 'k', 'f2', 'c', 'j1', 2, 0, 0, 0, 0, NULL, now())"
+        "('v2', 'k', 'f1', 'b', 'j2', 7, 20, 8, 6, 2, '{\"status\": \"done\", \"calls\": 3}'::jsonb, now()), "
+        "('v3', 'k', 'f2', 'c', 'j1', 2, 0, 0, 0, 0, '{\"status\": \"not_needed\", \"calls\": 0}'::jsonb, now()), "
+        "('v4', 'k', 'f4', 'd', 'j1', 100, 100, 100, 100, 100, '{\"status\": \"done\", \"calls\": 5}'::jsonb, now())"
     )
     with get_engine().begin() as conn:
         conn.execute(sa.text("SET LOCAL session_replication_role = replica"))

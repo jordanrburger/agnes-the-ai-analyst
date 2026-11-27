@@ -74,14 +74,18 @@ _GRAPH_SIZE_TOTALS = (
 )
 
 _GRAPH_COVERAGE_TOTALS = (
-    "WITH latest AS (SELECT DISTINCT ON (file_id) file_id, units, rows, rows_quoted, rows_tied, flagged_units, "
-    "second_pass FROM extraction_coverage ORDER BY file_id, created_at DESC, id) "
-    "SELECT (SELECT count(*) FROM corpus_files cf JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
-    "WHERE cf.processing_status = 'indexed' AND cfs.source_doc_id IS NOT NULL) AS documents_total, "
+    "WITH inventory AS (SELECT cf.id AS file_id FROM corpus_files cf "
+    "JOIN corpus_file_sources cfs ON cfs.corpus_file_id = cf.id "
+    "WHERE cf.processing_status = 'indexed' AND cfs.source_doc_id IS NOT NULL), "
+    "latest AS (SELECT DISTINCT ON (e.file_id) e.file_id, e.units, e.rows, e.rows_quoted, e.rows_tied, "
+    "e.flagged_units, e.second_pass FROM extraction_coverage e JOIN inventory i ON i.file_id = e.file_id "
+    "ORDER BY e.file_id, e.created_at DESC, e.id) "
+    "SELECT (SELECT count(*) FROM inventory) AS documents_total, "
     "count(*) AS documents_extracted, COALESCE(SUM(units), 0) AS units, "
     'COALESCE(SUM(flagged_units), 0) AS flagged_units, COALESCE(SUM(rows), 0) AS "rows", '
     "COALESCE(SUM(rows_quoted), 0) AS rows_quoted, COALESCE(SUM(rows_tied), 0) AS rows_tied, "
-    "count(*) FILTER (WHERE second_pass IS NOT NULL) AS second_pass_documents FROM latest"
+    "count(*) FILTER (WHERE second_pass->>'calls' ~ '^[0-9]{1,9}$' AND (second_pass->>'calls')::int > 0) "
+    "AS second_pass_documents FROM latest"
 )
 
 _GRAPH_SIZE_STATEMENT_TIMEOUT_MS = 30_000
