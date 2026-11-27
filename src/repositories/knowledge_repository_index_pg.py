@@ -148,6 +148,7 @@ class KnowledgeRepositoryIndexPgRepository:
 
     def move_file(self, user_id: str, old_path: str, new_path: str, commit_sha: str) -> None:
         with self._engine.begin() as conn:
+            self._lock_files(conn, user_id, [old_path, new_path])
             self._delete_paths(conn, user_id, [new_path])
             params = {"u": user_id, "old": old_path, "new": new_path}
             conn.execute(
@@ -181,12 +182,24 @@ class KnowledgeRepositoryIndexPgRepository:
             with self._engine.begin() as owned:
                 self.clear(user_id, conn=owned)
             return
+        self._lock_files(conn, user_id)
         for table in ("knowledge_repository_chunks", "knowledge_repository_links", "knowledge_repository_files"):
             conn.execute(sa.text(f"DELETE FROM {table} WHERE user_id = :u"), {"u": user_id})
         search_mirror.mirror_safely(conn, lambda: search_mirror.delete_owner(conn, user_id))
 
     @staticmethod
-    def _delete_paths(conn: Any, user_id: str, paths: list[str]) -> None:
+    def _lock_files(conn: Any, user_id: str, paths: list[str] | None = None) -> None:
+        conn.execute(
+            sa.text(
+                "SELECT 1 FROM knowledge_repository_files WHERE user_id = :u "
+                "AND (CAST(:p AS text[]) IS NULL OR path = ANY(:p)) ORDER BY path FOR UPDATE"
+            ),
+            {"u": user_id, "p": None if paths is None else list(paths)},
+        )
+
+    @classmethod
+    def _delete_paths(cls, conn: Any, user_id: str, paths: list[str]) -> None:
+        cls._lock_files(conn, user_id, paths)
         params = {"u": user_id, "p": list(paths)}
         conn.execute(sa.text("DELETE FROM knowledge_repository_chunks WHERE user_id = :u AND path = ANY(:p)"), params)
         conn.execute(
@@ -411,7 +424,6 @@ class KnowledgeRepositoryIndexPgRepository:
     def drop_retired_vectors(self, *, reader: RepositoryReader, keep_model: str, limit: int) -> int:
         reader.require_vector_state()
         dim = BUILTIN_MODELS[keep_model][1]
-        params = {"model": keep_model, "dim": dim, "limit": int(limit)}
         retired = (
             "o.model <> :model AND (EXISTS (SELECT 1 FROM knowledge_repository_chunk_vectors k "
             "WHERE k.chunk_id = o.chunk_id AND k.model = :model) OR EXISTS (SELECT 1 FROM "
@@ -421,49 +433,54 @@ class KnowledgeRepositoryIndexPgRepository:
             "c.embedding IS NOT NULL AND cardinality(c.embedding) <> :dim AND EXISTS (SELECT 1 FROM "
             "knowledge_repository_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model)"
         )
+        removed = 0
+        touched: list[int] = []
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_RETIRE_TIMEOUT_MS}"))
-            candidates = list(
-                conn.execute(
-                    sa.text(
-                        f"(SELECT o.chunk_id FROM knowledge_repository_chunk_vectors o WHERE {retired} LIMIT :limit) "
-                        f"UNION (SELECT c.id FROM knowledge_repository_chunks c WHERE {superseded} LIMIT :limit)"
-                    ),
-                    params,
-                ).scalars()
-            )
-            conn.execute(
-                sa.text(
-                    "SELECT 1 FROM knowledge_repository_files f WHERE EXISTS (SELECT 1 FROM "
-                    "knowledge_repository_chunks c WHERE c.id = ANY(:ids) AND c.user_id = f.user_id "
-                    "AND c.path = f.path) ORDER BY f.user_id, f.path FOR UPDATE"
-                ),
-                {"ids": candidates},
-            )
-            touched = list(
-                conn.execute(
-                    sa.text(
-                        "DELETE FROM knowledge_repository_chunk_vectors WHERE ctid IN (SELECT o.ctid FROM "
-                        f"knowledge_repository_chunk_vectors o WHERE o.chunk_id = ANY(:ids) AND {retired} "
-                        "LIMIT :limit) RETURNING chunk_id"
-                    ),
-                    {**params, "ids": candidates},
-                ).scalars()
-            )
-            removed = len(touched)
-            if removed < limit:
-                cleared = list(
+            while removed < limit:
+                params = {"model": keep_model, "dim": dim, "room": limit - removed}
+                candidates = list(
                     conn.execute(
+                        sa.text(
+                            "(SELECT o.chunk_id FROM knowledge_repository_chunk_vectors o "
+                            f"WHERE {retired} ORDER BY o.chunk_id LIMIT :room) "
+                            "UNION (SELECT c.id FROM knowledge_repository_chunks c "
+                            f"WHERE {superseded} ORDER BY c.id LIMIT :room)"
+                        ),
+                        params,
+                    ).scalars()
+                )
+                conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM knowledge_repository_files f WHERE EXISTS (SELECT 1 FROM "
+                        "knowledge_repository_chunks c WHERE c.id = ANY(:ids) AND c.user_id = f.user_id "
+                        "AND c.path = f.path) ORDER BY f.user_id, f.path FOR UPDATE"
+                    ),
+                    {"ids": candidates},
+                )
+                handled = list(
+                    conn.execute(
+                        sa.text(
+                            "DELETE FROM knowledge_repository_chunk_vectors WHERE ctid IN (SELECT o.ctid FROM "
+                            f"knowledge_repository_chunk_vectors o WHERE o.chunk_id = ANY(:ids) AND {retired} "
+                            "LIMIT :room) RETURNING chunk_id"
+                        ),
+                        {**params, "ids": candidates},
+                    ).scalars()
+                )
+                if len(handled) < params["room"]:
+                    handled += conn.execute(
                         sa.text(
                             "UPDATE knowledge_repository_chunks SET embedding = NULL WHERE ctid IN "
                             f"(SELECT c.ctid FROM knowledge_repository_chunks c WHERE c.id = ANY(:ids) AND {superseded} "
-                            "LIMIT :limit) RETURNING id"
+                            "LIMIT :room) RETURNING id"
                         ),
-                        {**params, "ids": candidates, "limit": int(limit) - removed},
+                        {**params, "ids": candidates, "room": params["room"] - len(handled)},
                     ).scalars()
-                )
-                removed += len(cleared)
-                touched += cleared
+                removed += len(handled)
+                touched += handled
+                if set(handled) == set(candidates):
+                    break
             search_mirror.mirror_safely(conn, lambda: search_mirror.sync_chunk_vectors(conn, sorted(set(touched))))
         return removed
 
@@ -568,6 +585,7 @@ class KnowledgeRepositoryIndexPgRepository:
         if not labels:
             return
         with self._engine.begin() as conn:
+            self._lock_files(conn, user_id, list(labels))
             for path, label in labels.items():
                 conn.execute(
                     sa.text(

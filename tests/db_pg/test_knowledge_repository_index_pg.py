@@ -965,6 +965,92 @@ def test_a_retirement_waits_for_a_relabel_holding_the_note(vault, monkeypatch):
     }
 
 
+def test_a_note_delete_takes_the_note_row_before_its_chunks(vault):
+    import threading
+
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.repositories import knowledge_repository_index_repo
+
+    index = knowledge_repository_index_repo()
+    path = "knowledge-base/people/sam.md"
+    finished = threading.Event()
+
+    def delete():
+        index.delete_files("analyst1", [path])
+        finished.set()
+
+    with get_engine().begin() as holder:
+        holder.execute(
+            sa.text("SELECT 1 FROM knowledge_repository_files WHERE user_id = 'analyst1' AND path = :p FOR UPDATE"),
+            {"p": path},
+        )
+        pid = holder.execute(sa.text("SELECT pg_backend_pid()")).scalar()
+        thread = threading.Thread(target=delete)
+        thread.start()
+        assert _a_backend_waits_on_a_lock(pid)
+        with get_engine().begin() as probe:
+            free = probe.execute(
+                sa.text(
+                    "SELECT id FROM knowledge_repository_chunks WHERE user_id = 'analyst1' AND path = :p "
+                    "FOR UPDATE NOWAIT"
+                ),
+                {"p": path},
+            ).all()
+        assert free
+    assert finished.wait(60.0)
+    thread.join()
+    assert _mirror("SELECT 1 FROM knowledge_repository_files WHERE user_id = 'analyst1' AND path = :p", p=path) == []
+
+
+def test_a_retirement_fills_its_batch_again_when_a_note_vanishes_during_the_lock_wait(vault, monkeypatch):
+    import threading
+
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.repositories import knowledge_repository_index_repo
+
+    monkeypatch.setattr("src.ingest.embeddings.embedding_extra_installed", lambda: True)
+    index = knowledge_repository_index_repo()
+    _mirror("UPDATE knowledge_repository_chunks SET embedding = array_fill(0.5::real, ARRAY[384])")
+    ids = [r.id for r in _mirror("SELECT id FROM knowledge_repository_chunks ORDER BY id")]
+    index.set_missing_embeddings(
+        {chunk: [0.25] * 1024 for chunk in ids}, reader=RepositoryReader.indexer("analyst1"), model="bge-m3"
+    )
+    first = _mirror("SELECT user_id, path FROM knowledge_repository_chunks ORDER BY id LIMIT 1")[0]
+    doomed = _mirror(
+        "SELECT count(*) AS n FROM knowledge_repository_chunks WHERE user_id = :u AND path = :p",
+        u=first.user_id,
+        p=first.path,
+    )[0].n
+    batch = 2
+    assert 1 <= doomed and len(ids) - doomed >= batch
+    result: list[int] = []
+
+    def retire():
+        result.append(
+            index.drop_retired_vectors(reader=RepositoryReader.vector_state(), keep_model="bge-m3", limit=batch)
+        )
+
+    with get_engine().begin() as writer:
+        writer.execute(
+            sa.text("SELECT 1 FROM knowledge_repository_files WHERE user_id = 'analyst1' ORDER BY path FOR UPDATE")
+        )
+        pid = writer.execute(sa.text("SELECT pg_backend_pid()")).scalar()
+        thread = threading.Thread(target=retire)
+        thread.start()
+        assert _a_backend_waits_on_a_lock(pid)
+        for table in ("knowledge_repository_chunks", "knowledge_repository_files"):
+            writer.execute(
+                sa.text(f"DELETE FROM {table} WHERE user_id = :u AND path = :p"), {"u": first.user_id, "p": first.path}
+            )
+    thread.join(60.0)
+
+    assert result == [batch]
+
+
 def test_the_copy_gives_up_a_row_lock_it_cannot_get_and_resumes_later(vault, monkeypatch):
     import threading
 
