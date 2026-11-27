@@ -1077,6 +1077,25 @@ def _withdraw_unlinked(issue_id: str, key: str, current: dict[str, Any]) -> bool
     return True
 
 
+def _leave_tracker(row: dict[str, Any]) -> bool:
+    from src.issue_triage import REASON_TRACKER_REFUSED, decline_responder
+    from src.repositories import RequiresPostgresBackend, issue_triage_repo
+
+    try:
+        responder = decline_responder()
+        if responder is None:
+            return False
+        version = issue_triage_repo().leave_tracker(str(row["id"]), responder=responder, reason=REASON_TRACKER_REFUSED)
+    except RequiresPostgresBackend:
+        return False
+    if version is None:
+        return False
+    from app.services.issue_responders import announce_assignment
+
+    announce_assignment(row, responder, version)
+    return True
+
+
 def _deliver_report(issue_id: str) -> bool:
     """File one report if it still needs filing. Safe to call twice.
 
@@ -1103,7 +1122,8 @@ def _deliver_report(issue_id: str) -> bool:
     if held_from_tracker(row):
         return False
     if withheld_from_tracker(row):
-        repo.mark_external_error(issue_id, error=RESTRICTED_WITHHELD)
+        if not _leave_tracker(row):
+            repo.mark_external_error(issue_id, error=RESTRICTED_WITHHELD)
         return False
     if row.get("status") == "resolved":
         # Same exclusion `list_pending_reports` applies, repeated here

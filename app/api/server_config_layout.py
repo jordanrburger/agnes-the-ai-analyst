@@ -725,11 +725,11 @@ FIELDS: dict[str, _Field] = {
         "Use a multiple of 60, at least 60. Default 300.",
     },
     "support.session_analysis_reports": {
-        "label": "Send session analysis reports to support",
+        "label": "Send failure reports to support",
         "area": "integrations",
         "group": "Support",
         "tier": "advanced",
-        "help": "Reports session analysis files about recurring failures. Choose send only if "
+        "help": "The failure reports session analysis files. Choose send only if "
         "the support team may read this instance's conversations.",
         "control": "radio",
         "option_labels": {

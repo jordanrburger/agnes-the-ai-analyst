@@ -532,9 +532,10 @@ conversations: `auto` (the default) withholds it while super admin mode is on,
 **The support tracker is offered only when it would take the report.** For a
 report the sender would refuse (withheld from it, the outbound mirror not
 configured, filed before the cutover, a withdrawal still pending), the job
-leaves the support tracker out of the rubric it gives the model, and a held
-report routed to the support tracker after its answer goes to the default
-responder instead, with the reason `the support tracker would refuse it, so it
+leaves the support tracker out of the rubric it gives the model. A held report
+routed to the support tracker after its answer, and a report the sender finds
+withheld after triage gave it to the tracker, go to the default responder
+instead, with the reason `the support tracker would refuse it, so it
 goes to the coordinators`. Reassign refuses the same reports.
 
 **How the job decides.** One structured LLM call per report, on the

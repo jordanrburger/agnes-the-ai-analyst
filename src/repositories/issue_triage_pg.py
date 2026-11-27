@@ -308,14 +308,15 @@ def end_hold(
     reason = OUTCOME_REASONS[outcome]
     redirect = _redirect(conn, issue_id, current) if route else None
     if redirect is not None:
+        to, why = redirect
         set_responder(
             conn,
             issue_id,
             current,
             state=current["state"],
-            responder=redirect[0],
+            responder=to,
             confidence=None,
-            reason=f"{reason}; {redirect[1]}",
+            reason=f"{reason}; {why}",
             actor_id=None,
             move=MOVE_ANSWER_ROUTED,
             actor_name=actor_name,
@@ -370,6 +371,7 @@ def _redirect(conn: Connection, issue_id: str, current: Mapping[str, Any]) -> tu
     )
     if report is None:
         return None
+    row = dict(report)
     from app.services.issue_responders import past_reporter, tracker_refusal
     from src.issue_triage import default_responder, load_rubric, resolve_responder
 
@@ -377,9 +379,9 @@ def _redirect(conn: Connection, issue_id: str, current: Mapping[str, Any]) -> tu
         rubric = load_rubric()
         responder = resolve_responder(rubric, current["responder_id"])
         if "support_tracker" in (current["responder_kind"], responder.kind):
-            refused = tracker_refusal(dict(report)) is not None
+            refused = tracker_refusal(row) is not None
             return (default_responder(rubric), REASON_TRACKER_REFUSED) if refused else None
-        alone = past_reporter(rubric, responder, dict(report))
+        alone = past_reporter(rubric, responder, row)
         return None if alone is None else (alone, REASON_REPORTER_ALONE)
     except Exception:
         logger.warning("issue %s: could not check where it routes; it routes as triaged", issue_id, exc_info=True)
@@ -685,6 +687,24 @@ class IssueTriagePgRepository:
             if started is not None:
                 _request_answer(conn, issue_id, started)
             return Assigned(version, held=started is not None)
+
+    def leave_tracker(self, issue_id: str, *, responder: Responder, reason: str) -> int | None:
+        with self._engine.begin() as conn:
+            current = lock_triage(conn, issue_id)
+            if current is None or current["responder_kind"] != "support_tracker":
+                return None
+            version, _ = set_responder(
+                conn,
+                issue_id,
+                current,
+                state=current["state"],
+                responder=responder,
+                confidence=None,
+                reason=reason,
+                actor_id=None,
+                move=MOVE_TRIAGE,
+            )
+            return version
 
     def answer_hold(self, issue_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:

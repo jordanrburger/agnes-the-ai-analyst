@@ -292,17 +292,17 @@ def test_mostly_unsure_triage_warns_in_the_doctor(env):
     assert check_issue_triage()["status"] == "warning"
 
 
-def _create(title: str) -> dict:
-    return repo().create(
-        title=title,
-        body=None,
-        kind="bug",
-        created_by="analyst1",
-        created_by_email="analyst@test.com",
-        source_surface="web",
-        page_url=None,
-        context=None,
-    )
+def _create(title: str, **over: object) -> dict:
+    fields = {
+        "body": None,
+        "kind": "bug",
+        "created_by": "analyst1",
+        "created_by_email": "analyst@test.com",
+        "source_surface": "web",
+        "page_url": None,
+        "context": None,
+    }
+    return repo().create(title=title, **{**fields, **over})
 
 
 def test_the_rubric_date_decides_for_a_report_with_no_triage(env):
@@ -344,15 +344,11 @@ def test_a_restricted_report_skips_triage(env, super_admin_on, mode):
 def _signals_report() -> dict:
     from src.session_analysis.failure_issues import SIGNALS_SURFACE, SYSTEM_REPORTER_ID
 
-    return repo().create(
-        title="Recurring platform failure: unpaired_tool_call",
-        body=None,
-        kind="bug",
+    return _create(
+        "Recurring platform failure: unpaired_tool_call",
         created_by=SYSTEM_REPORTER_ID,
         created_by_email=None,
         source_surface=SIGNALS_SURFACE,
-        page_url=None,
-        context=None,
     )
 
 
@@ -417,6 +413,27 @@ def test_triage_never_offers_a_support_tracker_that_would_refuse_the_report(env)
     [move] = issue_triage_repo().list_moves(alone["id"])
     assert move["reason"] == REASON_TRACKER_REFUSED
     assert len(env["llm"].calls) == 2
+
+    from app.services.support_sender import deliver_report
+    from src.issue_triage import load_rubric
+
+    env["flags"][SIGNALS_TRACKER_SWITCH] = "send"
+    pending = _signals_report()
+    assigned = issue_triage_repo().assign(
+        pending["id"],
+        state="decided",
+        responder=load_rubric().responder("support"),
+        confidence=None,
+        reason="a platform code",
+        actor_id=None,
+        move="triage",
+        from_states=("waiting",),
+    )
+    assert assigned is not None
+    env["flags"][SIGNALS_TRACKER_SWITCH] = "withhold"
+    assert deliver_report(pending["id"]) is False
+    assert (_triage(pending["id"])["responder_id"], repo().get(pending["id"])["external_error"]) == ("default", None)
+    assert issue_triage_repo().list_moves(pending["id"])[-1]["reason"] == REASON_TRACKER_REFUSED
     assert env["filed"] == [sent["id"]]
 
 

@@ -492,7 +492,7 @@ def _schema(ids: list[str]) -> dict[str, Any]:
 def classify(report: Mapping[str, Any], rubric: Rubric, *, offer_tracker: bool = True) -> Decision:
     responders = tuple(r for r in rubric.responders if offer_tracker or r.kind != "support_tracker")
     if not responders:
-        reason = REASON_NO_RESPONDERS if len(responders) == len(rubric.responders) else REASON_TRACKER_REFUSED
+        reason = REASON_TRACKER_REFUSED if rubric.responders else REASON_NO_RESPONDERS
         return Decision(responder_id=DEFAULT_RESPONDER_ID, confidence=None, reason=reason)
     from src.observability.llm_context import llm_context
 
