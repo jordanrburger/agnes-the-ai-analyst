@@ -81,4 +81,32 @@ describe('ScheduleCard', () => {
       'Delete…',
     ])
   })
+
+  it('keeps the search and its term visible after deleting the only match drops the list to six', async () => {
+    const many = Array.from({ length: 7 }, (_, i) => ({
+      ...ROUTINE,
+      id: `s${i}`,
+      name: i === 0 ? 'Morning ARR' : `Digest ${i}`,
+    }))
+    const card = (schedules: ScheduleRow[]) => (
+      <QueryClientProvider client={new QueryClient()}>
+        <ScheduleCard
+          slug="default"
+          schedules={schedules}
+          client={{} as AgentSchedulesApi}
+          onChanged={vi.fn()}
+          manage
+          runsAvailable
+        />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(card(many))
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Find a schedule' }), 'ARR')
+    expect(screen.getByText('Morning ARR')).toBeInTheDocument()
+    rerender(card(many.slice(1)))
+    expect(screen.getByRole('searchbox', { name: 'Find a schedule' })).toHaveValue('ARR')
+    expect(screen.getByText(/Nothing matches/)).toBeInTheDocument()
+    await userEvent.click(screen.getAllByRole('button', { name: 'Clear search' }).at(-1)!)
+    expect(screen.getAllByText(/^Digest /)).toHaveLength(6)
+  })
 })
