@@ -1566,8 +1566,9 @@ An entry may also carry `"reader_filters": ["country"]` and
   refresh interval, so a result is never served for dates other than the ones
   it was computed for; a window whose resolved dates did not change (a month
   window inside one month) keeps its result. The CLI writes a relative date
-  as `--param name=months_ago:12` (also `days_ago:`, `month_end_ago:`,
-  `year_start:`).
+  as `--param name=date:months_ago:12` (also `date:days_ago:`,
+  `date:month_end_ago:`, `date:year_start:`); without the `date:` prefix the
+  value stays text.
   Certification references, `certify`, the daily check and the certified-query
   run endpoint keep literal dates only. Example dashboard: "current pipeline"
   `{"as_of": "today"}`; "last 12 closed months" `{"date_from": {"months_ago":

@@ -7,5 +7,5 @@
   as written and resolved in UTC at every run; the run evidence shows both. A
   result computed for other dates is hidden and refreshed on open. `sql` entries
   accept the same new forms, and `agnes artifact query --param` takes them as
-  `name=months_ago:12`. Certification and the certified-query run endpoint
+  `name=date:months_ago:12`. Certification and the certified-query run endpoint
   still take literal dates only.

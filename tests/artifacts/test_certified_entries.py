@@ -775,5 +775,10 @@ def test_a_viewer_result_of_moved_dates_is_a_miss(svc, repos, certified, live, r
 def test_the_cli_sends_a_relative_date_param_as_an_object():
     from cli.commands.artifact import _filters_body
 
-    body = _filters_body(None, None, None, ["from=months_ago:12", "to=year_start:-1", "as_of=today"])
-    assert body["params"] == {"from": {"months_ago": 12}, "to": {"year_start": -1}, "as_of": "today"}
+    raw = ["from=date:months_ago:12", "to=date:year_start:-1", "as_of=today", "label=months_ago:1"]
+    assert _filters_body(None, None, None, raw)["params"] == {
+        "from": {"months_ago": 12},
+        "to": {"year_start": -1},
+        "as_of": "today",
+        "label": "months_ago:1",
+    }

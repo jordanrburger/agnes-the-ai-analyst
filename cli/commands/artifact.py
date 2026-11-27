@@ -2076,11 +2076,11 @@ def _filters_body(
                 raise typer.BadParameter(f"--param takes NAME=VALUE, got {item!r}")
             if key in values:
                 raise typer.BadParameter(f"--param {key} is given twice")
-            relative = _RELATIVE_PARAM.fullmatch(raw)
+            value = _filter_value(raw)
+            relative = _RELATIVE_PARAM.fullmatch(value["date"]) if isinstance(value, dict) else None
             if relative:
                 values[key] = {relative.group(1): int(relative.group(2))}
                 continue
-            value = _filter_value(raw)
             values[key] = value["date"] if isinstance(value, dict) else value
         body["params"] = values
     if filters:
@@ -2138,8 +2138,8 @@ def query(
         None,
         "--param",
         help="NAME=VALUE for a sql entry that declares parameters (e.g. from=2026-01-01 --param to=2026-03-31). "
-        "Values are text unless prefixed int: float: or bool:; a date is YYYY-MM-DD, today, days_ago:N, "
-        "months_ago:N, month_end_ago:N or year_start:N",
+        "Values are text unless prefixed int: float: or bool:; a date is YYYY-MM-DD, today or a relative "
+        "date with the date: prefix, e.g. date:months_ago:12 (also days_ago, month_end_ago, year_start)",
     ),
 ):
     """Show one published query's current result as you would see it.
