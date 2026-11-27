@@ -111,6 +111,7 @@ from src.artifacts.service import RefChange, TrashRefused, public_webhook
 from src.artifacts.topics import row_topics
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend
+from src.request_memo import read_memo_scope
 
 log = logging.getLogger(__name__)
 
@@ -1610,6 +1611,7 @@ def _add_ownership_transfer(out: dict, pub: dict, user: Any) -> None:
 @router.get("/{artifact_id}/page-context", response_model=ArtifactPageContext)
 def get_artifact_page_context(
     request: Request,
+    _memo: None = Depends(read_memo_scope),
     page_id: str | None = Query(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$"),
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
