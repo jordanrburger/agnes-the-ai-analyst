@@ -768,11 +768,22 @@ export function linkPath(link: ChartLink): string {
 
 export type NavDirection = 'up' | 'down' | 'left' | 'right'
 
+function slimLeaf(tree: LayoutTree, id: string): boolean {
+  const node = tree.nodes.get(id)
+  return Boolean(node?.slim) && node?.childCount === 0 && !node.group
+}
+
 function siblingOrder(layout: OrgChartLayout, tree: LayoutTree, parentId: string | null): string[] {
-  const ids =
-    parentId === null
-      ? [...tree.roots, TOP_MORE_ID]
-      : [...(tree.children.get(parentId) ?? []), stubId(parentId), moreId(parentId)]
+  if (parentId === null) return [...tree.roots, TOP_MORE_ID].filter((id) => layout.byId.has(id))
+  const kids = tree.children.get(parentId) ?? []
+  const stubbed = layout.byId.has(stubId(parentId))
+  const ids = stubbed
+    ? [...kids, stubId(parentId), moreId(parentId)]
+    : [
+        ...kids.filter((id) => !slimLeaf(tree, id)),
+        moreId(parentId),
+        ...kids.filter((id) => slimLeaf(tree, id)),
+      ]
   return ids.filter((id) => layout.byId.has(id))
 }
 
