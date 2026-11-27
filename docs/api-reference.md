@@ -2027,6 +2027,17 @@ With super admin mode on, `facets`, `kpis` and `views` need Audit log access (`4
 - /api/admin/adoption/series
 - /api/admin/adoption/top-skills
 - /api/admin/adoption/top-users
+- /api/admin/adoption/usage
+
+  Every person with usage between `since` and `until` (UTC calendar days, both inclusive, at most 92 days;
+  `until` defaults to today and cannot be later): input, output, cache read and cache write tokens, their total
+  (`tokens`), prompts, sessions started and `cost_usd` (null when it cannot be priced). `by=day` gives one row per
+  person and day, whose tokens, prompts and sessions sum to the `by=person` row. Counted as on the Adoption page,
+  so on a Postgres-backed instance a person whose only activity is in a session started before `since` is listed;
+  for a range ending today a row equals that person's `top-users` row. Rows are ordered by day and person, at most `limit` (up to 10000) per call; pass `next_cursor` as
+  `after` for the next page (null on the last one). `429` while two reports are being built, `404` while the
+  `adoption_usage_export` switch is off. Mirrored by `agnes admin telemetry adoption-usage`.
+
 - /api/admin/adoption/users/{user_id}/kpis
 - /api/admin/adoption/users/{user_id}/series
 - /api/admin/adoption/users/{user_id}/top-skills

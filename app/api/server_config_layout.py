@@ -3784,6 +3784,16 @@ FIELDS: dict[str, _Field] = {
         "each closed block once. Turn off only if answers display "
         "oddly. On by default.",
     },
+    "features.adoption_usage_export": {
+        "label": "Usage export",
+        "area": "server",
+        "group": "Observability",
+        "tier": "advanced",
+        "help": "Lets admins download every person's tokens, prompts, sessions and cost for a date "
+        "range through the API and the command line. The Adoption page keeps working when it is "
+        "off. On by default.",
+        "control": "toggle",
+    },
     "features.web_journey_metrics": {
         "label": "Measure chat load timings",
         "area": "server",

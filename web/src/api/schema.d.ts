@@ -559,6 +559,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/adoption/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["adoption_usage_api_admin_adoption_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/adoption/users/{user_id}/kpis": {
         parameters: {
             query?: never;
@@ -29610,6 +29626,28 @@ export interface components {
             rows: components["schemas"]["AdoptionTopUserRow"][];
             window: "24h" | "7d" | "30d";
         };
+        AdoptionUsageResponse: {
+            by: "person" | "day";
+            next_cursor: string | null;
+            rows: components["schemas"]["AdoptionUsageRow"][];
+            since: string;
+            until: string;
+        };
+        AdoptionUsageRow: {
+            cache_read_tokens: number;
+            cache_write_tokens: number;
+            cost_usd: number | null;
+            day?: string | null;
+            email: string | null;
+            input_tokens: number;
+            name: string | null;
+            output_tokens: number;
+            prompts: number;
+            sessions: number;
+            tokens: number;
+            user_id: string | null;
+            username: string | null;
+        };
         AdoptionUserDay: {
             active_hours: number;
             connector_calls: number;
@@ -57696,6 +57734,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adoption_usage_api_admin_adoption_usage_get: {
+        parameters: {
+            query: {
+                since: string;
+                until?: string | null;
+                by?: "person" | "day";
+                limit?: number;
+                after?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdoptionUsageResponse"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };
