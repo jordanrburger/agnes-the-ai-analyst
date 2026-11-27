@@ -67,10 +67,10 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   `bigquery`): when the first connection of that kind was created, when its first successful extraction run
   started and finished, when the first claim appeared in the collections its connections route into (only
   SharePoint connections name collections, so other kinds leave it empty), when anyone first used the graph at or
-  after the connection was created, and how many configuration changes people made between the connection and that
+  after the connection was created (a search, neighbours, claims, edges or an aggregate; not an ingest), and how many configuration changes people made between the connection and that
   first use (or until now when there has been none yet). The configuration changes are the ones of the change
   events table, made by people and not by service accounts. Timestamps and one count; no connection, collection or
-  person name. A step that has not happened is empty. The time that the customer, a field engineer and a developer
+  person name. A step that has not happened is empty. Only the first successful extraction run of a connection counts, not the shards it starts, and only claims written after the connection was created. The audit log is pruned after `audit.retention_days` (365 by default), so for a connection older than that the first use and the count of changes can be missing or later than they were. The time that the customer, a field engineer and a developer
   spend is not in any system and is not exported.
 - **Graph search outcome**, one row per day for the last 90 days: how many searches ran,
   how many found nothing, the median and the 95th percentile of the number of results,

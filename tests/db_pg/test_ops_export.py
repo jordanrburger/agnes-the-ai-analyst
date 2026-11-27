@@ -707,6 +707,7 @@ def test_graph_onboarding_dates_each_step_of_a_source_kind_and_counts_admin_chan
         ("r1", "k1", "failed", day(3), day(3)),
         ("r2", "k1", "done", day(4), day(5)),
         ("r3", "k1", "done", day(9), day(9)),
+        ("r4", "k1", "done", day(4), day(4) + timedelta(hours=1)),
     ]
     audit = [
         ("a1", "u1", "instance_config.update", "success", day(2)),
@@ -714,6 +715,7 @@ def test_graph_onboarding_dates_each_step_of_a_source_kind_and_counts_admin_chan
         ("a3", "svc1", "instance_config.update", "success", day(4)),
         ("a4", "u1", "chat.tool_call", "success", day(4)),
         ("a5", "u1", "instance_config.update", "error", day(4)),
+        ("a9", "u1", "graph.ingest", "success", day(5)),
         ("a6", "u1", "graph.search", "success", day(7)),
         ("a7", "u1", "instance_config.update", "success", day(9)),
         ("a8", "u1", "graph.edges", "success", day(10)),
@@ -733,12 +735,24 @@ def test_graph_onboarding_dates_each_step_of_a_source_kind_and_counts_admin_chan
         for rid, cid, status, started, finished in runs:
             conn.execute(
                 sa.text(
-                    "INSERT INTO extraction_runs (id, connection_id, status, started_at, finished_at) "
-                    "VALUES (:id, :cid, :status, :started, :finished)"
+                    "INSERT INTO extraction_runs (id, connection_id, status, started_at, finished_at, parent_run_id) "
+                    "VALUES (:id, :cid, :status, :started, :finished, :parent)"
                 ),
-                {"id": rid, "cid": cid, "status": status, "started": started, "finished": finished},
+                {
+                    "id": rid,
+                    "cid": cid,
+                    "status": status,
+                    "started": started,
+                    "finished": finished,
+                    "parent": "r2" if rid == "r4" else None,
+                },
             )
-        for cid, corpus, created in (("q1", "col1", day(6)), ("q2", "col1", day(8)), ("q3", "other", day(4))):
+        for cid, corpus, created in (
+            ("q1", "col1", day(6)),
+            ("q2", "col1", day(8)),
+            ("q3", "other", day(4)),
+            ("q4", "col1", day(2)),
+        ):
             conn.execute(
                 sa.text(
                     "INSERT INTO claims (id, fact_id, corpus_file_id, corpus_id, file_sha256, quote, quote_hash, "
@@ -754,6 +768,11 @@ def test_graph_onboarding_dates_each_step_of_a_source_kind_and_counts_admin_chan
                 ),
                 {"id": event_id, "user_id": user_id, "action": action, "result": result, "moment": moment},
             )
+
+    from src.audit_events import CATALOG
+    from src.ops_export.instance_tables import GRAPH_READ_ACTIONS
+
+    assert {CATALOG[action].category for action in GRAPH_READ_ACTIONS} == {"read"}
 
     columns, rows = read_instance_table("graph_onboarding")
 

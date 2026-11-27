@@ -103,11 +103,13 @@ _ONBOARDING_CONNECTIONS = "SELECT config, source_type, created_at FROM source_co
 _ONBOARDING_RUNS = (
     "SELECT c.source_type AS source_kind, min(r.started_at) AS started_at, min(r.finished_at) AS finished_at "
     "FROM extraction_runs r JOIN source_connections c ON c.id = r.connection_id "
-    "WHERE r.status = 'done' GROUP BY 1"
+    "WHERE r.status = 'done' AND r.parent_run_id IS NULL GROUP BY 1"
 )
-_ONBOARDING_FIRST_CLAIM = "SELECT min(created_at) FROM claims WHERE corpus_id = ANY(CAST(:collections AS text[]))"
+_ONBOARDING_FIRST_CLAIM = (
+    "SELECT min(created_at) FROM claims WHERE corpus_id = ANY(CAST(:collections AS text[])) AND created_at >= :since"
+)
 _ONBOARDING_FIRST_READ = (
-    "SELECT min(a.timestamp) FROM audit_log a WHERE a.action LIKE 'graph.%' AND a.timestamp >= :since"
+    "SELECT min(a.timestamp) FROM audit_log a WHERE a.action = ANY(CAST(:reads AS text[])) AND a.timestamp >= :since"
 )
 _ONBOARDING_CHANGES = (
     "SELECT count(*) FROM audit_log a JOIN users u ON u.id = a.user_id "
@@ -310,7 +312,7 @@ class OpsExportPgRepository:
             row = conn.execute(sa.text(_GRAPH_COVERAGE_TOTALS)).mappings().one()
         return {name: int(value) for name, value in row.items()}
 
-    def graph_onboarding(self, *, actions: Sequence[str]) -> list[dict[str, Any]]:
+    def graph_onboarding(self, *, actions: Sequence[str], reads: Sequence[str]) -> list[dict[str, Any]]:
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_GRAPH_SIZE_STATEMENT_TIMEOUT_MS}"))
             kinds: dict[str, dict[str, Any]] = {}
@@ -325,11 +327,15 @@ class OpsExportPgRepository:
                 created = kinds[name]["created_at"]
                 collections = sorted(kinds[name]["collections"])
                 first_claim = (
-                    conn.execute(sa.text(_ONBOARDING_FIRST_CLAIM), {"collections": collections}).scalar()
+                    conn.execute(
+                        sa.text(_ONBOARDING_FIRST_CLAIM), {"collections": collections, "since": created}
+                    ).scalar()
                     if collections
                     else None
                 )
-                first_read = conn.execute(sa.text(_ONBOARDING_FIRST_READ), {"since": created}).scalar()
+                first_read = conn.execute(
+                    sa.text(_ONBOARDING_FIRST_READ), {"reads": list(reads), "since": created}
+                ).scalar()
                 changes = conn.execute(
                     sa.text(_ONBOARDING_CHANGES),
                     {"actions": list(actions), "human": HUMAN_KIND, "since": created, "until": first_read or now},

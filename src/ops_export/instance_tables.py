@@ -20,6 +20,7 @@ IMPACT_PROPOSAL_COUNTS = (
 ROUTES_WINDOW_DAYS = 30
 ROUTE_FIELDS = ("model", "cascade_model", "source", "escalations", "format_failures")
 GRAPH_READS_WINDOW_DAYS = 90
+GRAPH_READ_ACTIONS = ("graph.search", "graph.neighbors", "graph.claims", "graph.edges", "graph.aggregate")
 GRAPH_COVERAGE_COUNTS = (
     "units",
     "flagged_units",
@@ -199,7 +200,9 @@ def _graph_coverage_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]
 def _graph_onboarding_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     from src.repositories import ops_export_repo
 
-    return _listed(ops_export_repo().graph_onboarding(actions=tuple(change_events.CHANGE_KINDS)))
+    return _listed(
+        ops_export_repo().graph_onboarding(actions=tuple(change_events.CHANGE_KINDS), reads=GRAPH_READ_ACTIONS)
+    )
 
 
 def _search_index_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
