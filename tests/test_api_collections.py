@@ -3300,13 +3300,13 @@ class TestFilePreview:
         # textual row without one degrades to the explanatory shape rather than
         # erroring, so "the access gate let it through" now shows up as a real
         # response instead of as the next check's 404.
-        inside_body = preview_file(collection_id=inside, file_id=fid_in, user=principal)
+        inside_body = asyncio.run(preview_file(collection_id=inside, file_id=fid_in, user=principal))
         assert inside_body["kind"] == "none"
         assert inside_body["reason"]
 
         # Outside it: indistinguishable from "no such file".
         with pytest.raises(_HTTPException) as outside_err:
-            preview_file(collection_id=outside, file_id=fid_out, user=principal)
+            asyncio.run(preview_file(collection_id=outside, file_id=fid_out, user=principal))
         assert outside_err.value.detail == "file_not_found"
 
 
