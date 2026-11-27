@@ -308,6 +308,8 @@ def test_an_unavailable_embedder_stores_nothing_and_asks_for_no_continuation(mem
 def test_a_long_fill_continues_after_a_rest_and_the_sweep_uses_the_same_continuation_key(memory, monkeypatch):
     from src.knowledge_repository import indexer
 
+    memory[0].sync_search_index("u1")
+
     queued = []
     monkeypatch.setattr(indexer, "FILL_BATCH", 1)
     monkeypatch.setattr(indexer, "FILL_SECONDS", 0.0)
