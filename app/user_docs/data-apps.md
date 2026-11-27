@@ -1073,7 +1073,7 @@ caller's rights in your app from the signed `X-Agnes-Viewer` identity (a refusal
 of objects, or `{"rows": [...]}`). Agnes then adds a `table` (`columns`, `rows`, `row_count`,
 `truncated`) next to the raw `body`. Nothing is stored in Agnes; the answer is limited to
 64 KB, so aggregate in the app or let the action take paging parameters (an offset and a limit)
-that the agent sets, and keep every page under 64 KB.
+that the agent sets, and keep every page under 64 KB. When the agent reads in a chat, the answer it received is part of that chat's history, like any other message in it.
 
 Agnes cannot check your code, so only declare `read_only` for an action that
 truly only reads: the flag is yours, an agent trusts it, and every call is audited with
