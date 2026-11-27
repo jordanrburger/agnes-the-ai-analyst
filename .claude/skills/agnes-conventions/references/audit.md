@@ -125,11 +125,9 @@ a length floor that treats a too-short secret as auth disabled — see
 `app/auth/scheduler_token.py`. Fix both directions of a shared secret at once;
 half a fix leaves the key guessable through the other door.
 
-**A refused request is not a change.** A refused or failed request that the
-route's posture audits through the fallback (or that its handler logs itself)
-is recorded with its result when the caller is known; a self-auditing route
-that refuses before its own log call leaves no row. A history of
-successful changes built from audit rows leaves out a row whose recorded HTTP status (`params.status`,
+**A refused request is not a change.** Audit rows also record refused and
+failed requests, so a history of successful changes built from them leaves out
+a row whose recorded HTTP status (`params.status`,
 which the fallback may record alone) is 400 or more or that the shared
 classification (`classify_result` in `src/audit_helpers.py`) puts in `denied` or
 `error`, as `app/api/server_config_overview.py::_refused` does; what remains
