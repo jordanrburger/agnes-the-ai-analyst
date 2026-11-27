@@ -406,7 +406,7 @@ export function layoutToSvg(source: ExportSource): string {
       )
     const left = box.x + 14 + face + 10
     const room = box.x + box.w - 10 - left
-    const titleY = box.y + (slim ? box.h / 2 + 4 : small ? box.h / 2 - 4 : 26)
+    const titleY = box.y + (slim ? box.h / 2 + 4 : small ? box.h / 2 - 7 : 26)
     const strip = dotStrip(card, box.x + box.w - 10, titleY, palette)
     const titleRoom = strip.width > 0 ? room - strip.width - 14 : room
     parts.push(text(left, titleY, fitText(card.title, titleRoom, 13), 13, palette.text, 600))
@@ -415,7 +415,7 @@ export function layoutToSvg(source: ExportSource): string {
       parts.push(
         text(
           left,
-          box.y + (small ? box.h / 2 + 14 : 44),
+          box.y + (small ? box.h / 2 + 9 : 44),
           fitText(card.sub, room, 12),
           12,
           palette.muted,

@@ -45,6 +45,7 @@ export function useChartGestures({
       pointers.set(event.pointerId, local(event))
       if (pinch && pointers.size === 2) {
         commit(pinchView(pinch.view, pinch.from, pair()))
+        pinch = { view: view(), from: pair() }
         return
       }
       if (!drag) return

@@ -343,16 +343,15 @@ function place(
   if (stubbed) children.push(more(stubId(id), m.stubW, m.stubH))
   else if (open && node.missing > 0) children.push(more(moreId(id), m.cardW, m.moreH))
   if (!stubbed) {
-    const leaves = children.filter((child) => child.leaf)
+    const slim = children.filter(
+      (child) => child.leaf && tree.nodes.get(child.boxes[0]?.id ?? '')?.slim,
+    )
+    const leaves = children.filter((child) => child.leaf && !slim.includes(child))
     const cards = leaves.filter((child) => child.boxes[0]?.kind === 'card').length
-    const slim = leaves.filter((child) => tree.nodes.get(child.boxes[0]?.id ?? '')?.slim)
-    if (cards >= STACK_FROM)
-      children = [...children.filter((child) => !child.leaf), stack(leaves, cards, m)]
-    else if (slim.length > 0)
-      children = [
-        ...children.filter((child) => !slim.includes(child)),
-        stack(slim, 1, { ...m, rowGap: 4 }),
-      ]
+    const branches = children.filter((child) => !child.leaf)
+    children =
+      cards >= STACK_FROM ? [...branches, stack(leaves, cards, m)] : [...branches, ...leaves]
+    if (slim.length > 0) children.push(stack(slim, 1, { ...m, rowGap: 4 }))
   }
   let sub: Sub = card
   if (bare) card.leaf = true
