@@ -175,10 +175,10 @@ export function choiceLabel(choice: string): string {
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : choice
 }
 
-const BLOCK_START = /^\s*([-*+]\s|\d+[.)]\s|[|>#]|```|~~~)/
+const BLOCK_START = /^(\s*([-*+]\s|\d+[.)]\s|[|>#]|```|~~~|\[[^\]]+\]:)| {4}|\t)/
 
 export function withLineBreaks(source: string): string {
-  const lines = source.split('\n')
+  const lines = source.replace(/\r\n?/g, '\n').split('\n')
   let fenced = false
   return lines
     .map((line, index) => {

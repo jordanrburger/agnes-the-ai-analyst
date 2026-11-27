@@ -7,7 +7,7 @@ from src.workflows.engine.evaluate import EvaluationError, Expansion, Scope
 from src.workflows.expressions import REFERENCE_PATTERN
 
 MAX_LABEL_CHARS = 40
-_LABEL = rf"[^\s$:][^$:\n]{{0,{MAX_LABEL_CHARS - 1}}}"
+_LABEL = rf"[^\s$:\-*+#>|][^$:\n]{{0,{MAX_LABEL_CHARS - 1}}}"
 _ROW = re.compile(rf"^\s*(?P<label>{_LABEL}):[ \t]+(?P<value>\S.*?)\s*$")
 _HEAD = re.compile(rf"^\s*(?P<label>{_LABEL}):\s*$")
 

@@ -79,6 +79,8 @@ describe('the question a person reads', () => {
     )
     expect(withLineBreaks('- one\n- two')).toBe('- one\n- two')
     expect(withLineBreaks('First.\n\nSecond.')).toBe('First.\n\nSecond.')
+    expect(withLineBreaks('A\r\nB')).toBe('A\\\nB')
+    expect(withLineBreaks('Text\n    code()')).toBe('Text\n    code()')
   })
 
   it('takes only well-formed parts', () => {

@@ -25,4 +25,5 @@ def test_a_task_without_label_lines_is_not_split():
     assert split_task("Is the plan fine?") is None
     assert split_task("Answer this question:\n\n$find.output.question") is None
     assert split_task("Customer: Acme, a long-standing customer") is None
+    assert split_task("- Total: $x.output.total") is None
     assert split_task(None) is None
