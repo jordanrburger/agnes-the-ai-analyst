@@ -10,7 +10,7 @@ MAX_LABEL_CHARS = 40
 _LABEL = rf"[^\s$:\-*+#>|\[][^$:\n]{{0,{MAX_LABEL_CHARS - 1}}}"
 _ROW = re.compile(rf"^\s*(?P<label>{_LABEL}):[ \t]+(?P<value>\S.*?)\s*$")
 _HEAD = re.compile(rf"^\s*(?P<label>{_LABEL}):\s*$")
-_FENCE = re.compile(r"^\s*(```|~~~)")
+_FENCE = re.compile(r"^\s{0,3}(?P<fence>`{3,}|~{3,})")
 
 
 def split_task(template: Any) -> list[dict[str, str]] | None:
@@ -32,13 +32,21 @@ def split_task(template: Any) -> list[dict[str, str]] | None:
             _HEAD.match(lines[at]) and at + 1 < len(lines) and REFERENCE_PATTERN.search(lines[at + 1])
         )
 
-    fenced = False
+    fence = ""
     index = 0
     while index < len(lines):
         line = lines[index]
-        if _FENCE.match(line):
-            fenced = not fenced
-        if fenced or _FENCE.match(line):
+        mark = _FENCE.match(line)
+        if fence or mark:
+            if not fence and mark:
+                fence = mark["fence"]
+            elif (
+                mark
+                and mark["fence"][0] == fence[0]
+                and len(mark["fence"]) >= len(fence)
+                and not line.strip()[len(mark["fence"]) :].strip()
+            ):
+                fence = ""
             text.append(line)
             index += 1
             continue

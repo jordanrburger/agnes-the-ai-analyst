@@ -184,8 +184,12 @@ function count(text: string, mark: string): number {
   return text.split(mark).length - 1
 }
 
-function opensLink(line: string): boolean {
-  return count(line, '[') > count(line, ']') || count(line, '(') > count(line, ')')
+function splitsLink(line: string, next: string): boolean {
+  return (
+    /\]\(\s*$/.test(line) ||
+    /^\s*\)/.test(next) ||
+    (count(line, '[') > count(line, ']') && /\]\(/.test(next))
+  )
 }
 
 const BLOCK_START = /^(\s*([-*+]\s|\d+[.)]\s|[|>#]|```|~~~|\[[^\]]+\]:)| {4}|\t)/
@@ -204,8 +208,7 @@ export function withLineBreaks(source: string): string {
         next.trim() === '' ||
         BLOCK_START.test(line) ||
         BLOCK_START.test(next) ||
-        opensLink(line) ||
-        /^\s*[)\]]/.test(next) ||
+        splitsLink(line, next) ||
         line.endsWith('  ') ||
         line.endsWith('\\')
       )

@@ -85,6 +85,7 @@ describe('the question a person reads', () => {
     expect(withLineBreaks('[Invoice](\nhttps://x.example/1\n)')).toBe(
       '[Invoice](\nhttps://x.example/1\n)',
     )
+    expect(withLineBreaks('Price (net\nfor C-1042')).toBe('Price (net\\\nfor C-1042')
   })
 
   it('keeps choices that read the same apart', () => {

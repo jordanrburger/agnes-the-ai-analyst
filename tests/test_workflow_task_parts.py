@@ -38,3 +38,10 @@ def test_a_block_stops_at_the_next_label_and_code_is_never_split():
         {"text": "```\nKey: $x.output.y\n```"},
     ]
     assert split_task("Read the plan.\n[plan]: $x.output.url") is None
+
+
+def test_a_longer_fence_holds_a_shorter_one():
+    template = "````\n```\nKey: $x.output.y\n````\nCustomer: $intake.output.customer"
+    parts = split_task(template)
+    assert parts is not None
+    assert parts[-1] == {"label": "Customer", "value": "$intake.output.customer"}
