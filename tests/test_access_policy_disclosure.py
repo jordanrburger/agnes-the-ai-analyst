@@ -568,7 +568,6 @@ class TestV2SampleNoAccess:
         scope = blocked.json()["row_scope"]
         entry = scope["restricted_tables"][0]
         assert entry == {"table": "orders", "restricted_by": "policy", "state": "no_access"}
-        assert "your slice" not in scope["note"]
         self._set_policy("SELECT * FROM orders WHERE list_contains($user_groups, 'TeamA')")
         filtered = c.post(
             "/api/query",

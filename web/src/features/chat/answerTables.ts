@@ -110,7 +110,14 @@ export const keyNumberOf = (table: AnswerTable): KeyNumber | null => {
 }
 
 const emptyOrZero = (rows: readonly ResultRow[]) =>
-  rows.every((row) => Object.values(row).every((cell) => cell === null || cell === 0))
+  rows.every((row) => {
+    const cells = Object.values(row)
+    const numbers = cells.filter((cell) => typeof cell === 'number')
+    return (
+      numbers.every((cell) => cell === 0) &&
+      (numbers.length > 0 || cells.every((cell) => cell === null))
+    )
+  })
 
 export const answerTableOf = (part: ToolPart): AnswerTable | null => {
   if (part.state !== 'output-available' || readsDocument(part)) return null

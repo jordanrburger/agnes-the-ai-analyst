@@ -208,6 +208,10 @@ describe('spreadsheet exports', () => {
     const zero = lookup({ columns: ['n'], rows: [[0]], row_scope })
     expect(answerTableOf(zero)).toBeNull()
     expect(queryAccessOffersOf(zero)).toEqual([])
+    const labelled = lookup({ columns: ['region', 'n'], rows: [['EU', 0]], row_scope })
+    expect(answerTableOf(labelled)).toBeNull()
+    const names = lookup({ columns: ['region'], rows: [['EU']], row_scope })
+    expect(answerTableOf(names)).not.toBeNull()
   })
 
   it('reads the [restricted] lines of a Bash agnes query: no figure, and the package offered', () => {

@@ -380,14 +380,14 @@ def restricted_line(row_scope: dict | None) -> str | None:
     for entry in row_scope.get("restricted_tables") or []:
         if not isinstance(entry, dict) or not entry.get("table"):
             continue
-        packages = [
-            {"slug": p.get("slug"), "name": p.get("name")}
-            for p in entry.get("request_access_packages") or []
-            if isinstance(p, dict) and p.get("slug")
-        ]
-        entries.append(
-            {"table": entry["table"], "state": entry.get("state"), "card": entry.get("card"), "packages": packages}
-        )
+        line = {"table": entry["table"], "state": entry.get("state"), "card": entry.get("card")}
+        if "request_access_packages" in entry:
+            line["packages"] = [
+                {"slug": p.get("slug"), "name": p.get("name")}
+                for p in entry.get("request_access_packages") or []
+                if isinstance(p, dict) and p.get("slug")
+            ]
+        entries.append(line)
     if not entries:
         return None
     return RESTRICTED_PREFIX + json.dumps(entries, separators=(",", ":"), ensure_ascii=False)
@@ -447,6 +447,5 @@ def purchased_access_hint(code: str) -> str | None:
 
 def volatile_count_lines(counts: list[dict]) -> list[str]:
     return [
-        f"Hard-coded count: '{count.get('excerpt', '')}'. Point to a metric or a query instead."
-        for count in counts
+        f"Hard-coded count: '{count.get('excerpt', '')}'. Point to a metric or a query instead." for count in counts
     ]
