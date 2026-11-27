@@ -2370,7 +2370,9 @@ waits the time it names, at least one second, and is called again, when that
 wait ends before the run deadline. The repeated call is admitted again and
 reserves the daily budget again. Without a wait, or when the wait would reach
 the deadline, the fetch fails at once as `throttled`. The wait counts towards
-`query_timeout_s`, so it leaves less time for later pages and the SQL. A
+`query_timeout_s`, so it leaves less time for later pages and for the SQL of a
+query over fetches. A certified entry's SQL starts after its inputs are fetched,
+with its own `query_timeout_s`, so a wait shortens only the fetching. A
 source on the legacy SSE transport does not pass `Retry-After` on, so its 429
 is not repeated. A viewer refresh, certify, the daily check and a direct run
 of a certified query all follow this rule.
