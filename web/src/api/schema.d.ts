@@ -32443,6 +32443,9 @@ export interface components {
             params_echo?: {
                 [key: string]: unknown;
             } | null;
+            params_stored?: {
+                [key: string]: unknown;
+            } | null;
             resolved?: {
                 [key: string]: unknown;
             } | null;

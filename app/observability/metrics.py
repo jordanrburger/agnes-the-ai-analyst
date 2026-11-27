@@ -129,10 +129,12 @@ Coordination + readiness metrics (task 3):
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import socket
-from collections.abc import Mapping
+import time
+from collections.abc import Iterator, Mapping
 from datetime import datetime, timezone
 from typing import Any
 
@@ -901,6 +903,27 @@ search_model_calls_total = Counter(
     registry=REGISTRY,
 )
 
+artifact_live_phase_seconds = Histogram(
+    "agnes_artifact_live_phase_seconds",
+    "Time one step of answering an artifact's live-data state took, by step, recorded only when the step "
+    "ran. manifest covers viewer_cache, entitlement and fetch_gate.",
+    ["phase", "role"],
+    registry=REGISTRY,
+)
+
+_ARTIFACT_LIVE_PHASES = (
+    "version",
+    "audience",
+    "hold",
+    "manifest",
+    "viewer_cache",
+    "entitlement",
+    "fetch_gate",
+    "approvals",
+    "refresh_state",
+    "frame",
+)
+
 _SEARCH_MODES = ("semantic", "degraded")
 _SEARCH_MODEL_ENDPOINTS = ("embeddings", "reranker")
 _SEARCH_MODEL_RESULTS = ("ok", "error", "timeout", "paused")
@@ -1076,3 +1099,22 @@ def record_workflow_skipped_slot(reason: str) -> None:
         ).inc()
     except Exception:
         logger.exception("metrics: record_workflow_skipped_slot failed (non-fatal)")
+
+
+def record_artifact_live_phase(phase: str, seconds: float) -> None:
+    try:
+        artifact_live_phase_seconds.labels(
+            phase=phase if phase in _ARTIFACT_LIVE_PHASES else "other",
+            role=role_label(),
+        ).observe(seconds)
+    except Exception:
+        logger.exception("metrics: failed to record an artifact live-data phase")
+
+
+@contextlib.contextmanager
+def artifact_live_phase(phase: str) -> Iterator[None]:
+    started = time.perf_counter()
+    try:
+        yield
+    finally:
+        record_artifact_live_phase(phase, time.perf_counter() - started)
