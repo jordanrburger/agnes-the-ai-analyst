@@ -2590,7 +2590,7 @@ def test_routed_foreground_call_is_refused_once_parent_and_background_spend_reac
     from src.observability.llm_record import build_record
     from src.repositories import copilot_background_runs_repo, llm_calls_repo
 
-    app, session, settings, _ = copilot_app
+    app, session, settings, engine = copilot_app
     settings["features"]["agent_job_durable_runs"] = True
     accepted_bodies = []
 
@@ -2614,11 +2614,19 @@ def test_routed_foreground_call_is_refused_once_parent_and_background_spend_reac
     monkeypatch.setattr(
         "app.agent_execution_policy.load_effective_profile", lambda agent_id, strict=True: {"run_budget_usd": 1.0}
     )
-    monkeypatch.setattr(
-        copilot_background_runs_repo().__class__,
-        "cost_sessions",
-        lambda self, parent: sorted({parent, "background-child-session"}),
-    )
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO copilot_background_runs(job_id, run_id, parent_session_id, parent_turn_id, "
+                "actor_user_id, agent_id, invocation_id, goal_digest, owner_gateway, owner_generation, sandbox_id, "
+                "runner_pid, limits, current_session_id, session_ids) VALUES ('budget-job', 'budget-run', :parent, "
+                "'budget-turn', 'route-owner', 'route-agent', 'budget-invocation', repeat('0', 64), 'route-gateway', "
+                "1, 'route-sandbox', 42, '{}'::jsonb, 'background-child-session', "
+                "CAST(:sessions AS jsonb))"
+            ),
+            {"parent": session.id, "sessions": json.dumps(["background-child-session"])},
+        )
+    assert copilot_background_runs_repo().cost_sessions(session.id) == sorted([session.id, "background-child-session"])
     assert copilot_background_runs.enabled()
 
     async def run():
