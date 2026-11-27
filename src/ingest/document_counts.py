@@ -127,6 +127,7 @@ def run_document_counts(
     query: DocumentCountsQuery,
     *,
     note_file_revisions: Callable[[tuple[tuple[str, str], ...]], None] | None = None,
+    note_managed_file_revisions: Callable[[tuple[tuple[str, str], ...]], None] | None = None,
 ) -> DocumentCountsResult:
     if query.match not in ("exact", "prefix") or not 0 < len(query.name) <= 255 or not query.name.strip():
         raise ValueError("Provide a filename or prefix up to 255 characters")
@@ -152,6 +153,8 @@ def run_document_counts(
                 raise SnapshotUnavailable
         except (SnapshotUnavailable, OSError, UnicodeError, sa.exc.SQLAlchemyError):
             return DocumentCountsResult("incomplete", "scope_unavailable")
-    if note_file_revisions is not None:
-        note_file_revisions(tuple((entry.file_id, entry.sha256) for entry in entries))
+    if result.status == "complete" and entries:
+        note = note_managed_file_revisions if entries[0].proof_required else note_file_revisions
+        if note is not None:
+            note(tuple((entry.file_id, entry.sha256) for entry in entries))
     return result

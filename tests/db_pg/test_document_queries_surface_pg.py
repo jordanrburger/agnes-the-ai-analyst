@@ -292,7 +292,7 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
         assert all("document_calculations" not in item for item in plain_listing["items"])
     from src.mcp_tooling import MCPOutputTooLarge, wire_size
 
-    repos.file_corpora_repo().create(
+    plain_id = repos.file_corpora_repo().create(
         name="A plain Collection", slug="plain-collection", description="x" * 1_800, created_by=user
     )
     with monkeypatch.context() as patch:
@@ -315,6 +315,14 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
     blocked = client.post(path, headers={"Authorization": f"Bearer {chat_token}"}, json={"query": params})
     assert blocked.status_code == 200, blocked.text
     assert blocked.json()["status"] == "incomplete" and blocked.json()["items"] == []
+    chat_headers = {"Authorization": f"Bearer {chat_token}"}
+    managed_counts = client.post(count_route, headers=chat_headers, json=selectors)
+    assert managed_counts.status_code == 200
+    assert managed_counts.json()["status"] == "incomplete" and managed_counts.json()["files"] == []
+    plain_file, _ = _add(repos, plain_id, "sample")
+    plain_counts = client.post(f"/api/collections/{plain_id}/document-counts", headers=chat_headers, json=selectors)
+    assert plain_counts.status_code == 200, plain_counts.text
+    assert plain_counts.json()["total_occurrences"] == 2 and plain_counts.json()["files"][0]["file_id"] == plain_file
     local_card = collections_exhaustive_query(collection_id, **params, private_card=True)
     assert local_card == asyncio.run(foundation("missing", **params, private_card=True))
     assert local_card["render"] == "private_document_query" and "sample" not in json.dumps(local_card)

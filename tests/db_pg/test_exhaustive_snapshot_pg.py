@@ -120,8 +120,9 @@ def test_unreadable_sharepoint_file_in_same_collection_contributes_neither_text_
     assert run_exhaustive_for_collections(READER, [corpus], QUERY) == pending
 
 
-def test_document_counts_compute_over_complete_dated_files_and_recheck_their_revision(factory, monkeypatch):
-    from datetime import date
+@pytest.mark.parametrize("managed", [False, True])
+def test_document_counts_compute_over_complete_dated_files_and_recheck_their_revision(factory, monkeypatch, managed):
+    from datetime import UTC, date, datetime, timedelta
 
     from src.file_storage import store_corpus_bytes
     from src.ingest import document_counts as counts
@@ -148,13 +149,30 @@ def test_document_counts_compute_over_complete_dated_files_and_recheck_their_rev
         repo.set_status(file_id, status="indexed")
         entries.append((file_id, blob))
     query = counts.DocumentCountsQuery("notes", "prefix", date(2024, 2, 1), date(2024, 2, 29), "term")
+    if managed:
+        factory.source_connections_repo().create(id="notes-source", name="Source", source_type="test", config={})
+        access = factory.document_reader_access_repo()
+        assert access.reserve_collection("notes-source", corpus)
+        assert access.bind("notes-source", "reader", corpus, "subject")
+        refresh = access.begin_refresh("notes-source", "reader", "subject")
+        assert access.publish(
+            refresh,
+            {fid: blob.sha256 for fid, blob in entries},
+            "cursor",
+            verified_at=datetime.now(UTC),
+            lifetime=timedelta(minutes=5),
+        )
     noted = []
-    result = counts.run_document_counts(READER, corpus, query, note_file_revisions=noted.extend)
+    protected = []
+    result = counts.run_document_counts(
+        READER, corpus, query, note_file_revisions=noted.extend, note_managed_file_revisions=protected.extend
+    )
     assert result.status == "complete" and result.inventory_files == 5
     assert result.by_month == {"2024-02": 3} and result.matched_files == 3 and result.distinct_contents == 2
     assert result.files_with_word == 2 and result.total_occurrences == 4
     assert [f.occurrences for f in result.files] == [2, 2, 0]
-    assert set(noted) == {(file_id, blob.sha256) for file_id, blob in entries}
+    assert set(protected if managed else noted) == {(file_id, blob.sha256) for file_id, blob in entries}
+    assert not (noted if managed else protected)
     exact = counts.run_document_counts(READER, corpus, counts.DocumentCountsQuery("Notes 2024 02 01"))
     assert exact.matched_files == 2 and exact.distinct_contents == 1 and exact.total_occurrences is None
     count = counts._count
@@ -165,5 +183,10 @@ def test_document_counts_compute_over_complete_dated_files_and_recheck_their_rev
         return counted
 
     monkeypatch.setattr(counts, "_count", interleave)
-    failed = counts.run_document_counts(READER, corpus, query)
+    noted.clear()
+    protected.clear()
+    failed = counts.run_document_counts(
+        READER, corpus, query, note_file_revisions=noted.extend, note_managed_file_revisions=protected.extend
+    )
     assert failed.status == "incomplete" and failed.total_occurrences is None and not failed.files
+    assert not noted and not protected

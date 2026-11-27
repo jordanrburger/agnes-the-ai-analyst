@@ -93,7 +93,13 @@ def document_counts(
         description="Count files and whole-word occurrences in the visible Collection inventory.",
     )
     try:
-        return run_document_counts(user, collection_id, body, note_file_revisions=turn_marks.note_file_revisions)
+        return run_document_counts(
+            user,
+            collection_id,
+            body,
+            note_file_revisions=turn_marks.note_file_revisions,
+            note_managed_file_revisions=turn_marks.note_managed_file_revisions,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
