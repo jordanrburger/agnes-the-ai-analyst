@@ -382,7 +382,13 @@ class CorpusChunksRepository:
         return updated
 
     def search_candidates(
-        self, scope: RetrievalScope, query: str, *, limit: int, path_prefix: str | None = None
+        self,
+        scope: RetrievalScope,
+        query: str,
+        *,
+        limit: int,
+        path_prefix: str | None = None,
+        formats: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Bounded, lexically-filtered candidate set for retrieval (P0 OOM
         fix, 2026-09 — see ``CorpusChunksPgRepository.search_candidates``
@@ -455,7 +461,10 @@ class CorpusChunksRepository:
         seen: set[str] = set()
         if len(terms) > 1:
             share = -(-limit // len(terms))  # ceil, so every term gets >= 1
-            per_term = [self._ilike_candidates(scope, [term], limit=share, path_prefix=path_prefix) for term in terms]
+            per_term = [
+                self._ilike_candidates(scope, [term], limit=share, path_prefix=path_prefix, formats=formats)
+                for term in terms
+            ]
             # Round-robin: one row per term per round, so the `[:limit]`
             # slice below cannot charge the whole overflow to the terms that
             # happen to come last (see the docstring).
@@ -472,7 +481,7 @@ class CorpusChunksRepository:
         # whose matches all sit under one term must not be capped at that
         # term's share.
         if len(rows) < limit:
-            for row in self._ilike_candidates(scope, terms, limit=limit, path_prefix=path_prefix):
+            for row in self._ilike_candidates(scope, terms, limit=limit, path_prefix=path_prefix, formats=formats):
                 if row[0] in seen:
                     continue
                 seen.add(row[0])
@@ -488,6 +497,7 @@ class CorpusChunksRepository:
         *,
         limit: int,
         path_prefix: str | None = None,
+        formats: list[str] | None = None,
     ) -> list[Any]:
         """Raw rows for chunks matching ANY of ``terms``, bounded by ``limit``.
 
@@ -500,7 +510,7 @@ class CorpusChunksRepository:
         """
         collection_sql, collection_params = _collection_clause(scope, "corpus_id")
         term_clause = " OR ".join("text ILIKE ?" for _ in terms)
-        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="")
+        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="", formats=formats)
         params: list[Any] = collection_params + [f"%{t}%" for t in terms] + scope_params + [limit]
         return self.conn.execute(
             f"SELECT {_SELECT_NO_EMBED} FROM corpus_chunks "
@@ -510,7 +520,13 @@ class CorpusChunksRepository:
         ).fetchall()
 
     def search_by_filename(
-        self, scope: RetrievalScope, terms: list[str], *, limit: int, path_prefix: str | None = None
+        self,
+        scope: RetrievalScope,
+        terms: list[str],
+        *,
+        limit: int,
+        path_prefix: str | None = None,
+        formats: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Bounded candidate set of chunks whose FILE's name matches any of
         ``terms`` (P0 OOM fix, 2026-09).
@@ -546,7 +562,7 @@ class CorpusChunksRepository:
         file_sql, file_params = _collection_clause(scope, "cf.corpus_id")
         term_clause = " OR ".join("cf.filename ILIKE ?" for _ in terms)
         matched_terms = " + ".join("CAST(cf.filename ILIKE ? AS INTEGER)" for _ in terms)
-        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="cc")
+        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="cc", formats=formats)
         patterns = [f"%{t}%" for t in terms]
         params: list[Any] = chunk_params + file_params + patterns + scope_params + patterns + [limit]
         rows = self.conn.execute(
@@ -560,21 +576,51 @@ class CorpusChunksRepository:
         return [dict(zip(_COLS_NO_EMBED, r), embedding=None) for r in rows]
 
     @staticmethod
-    def _path_prefix_clause(scope: RetrievalScope, path_prefix: str | None, *, alias: str) -> tuple[str, list[Any]]:
+    def _path_prefix_clause(
+        scope: RetrievalScope,
+        path_prefix: str | None,
+        *,
+        alias: str,
+        formats: list[str] | None = None,
+    ) -> tuple[str, list[Any]]:
         """``(extra WHERE fragment, positional params)`` narrowing to files
-        under ``path_prefix`` — ``("", [])`` when no prefix is given.
+        under ``path_prefix`` and/or whose filename extension is one of
+        ``formats`` — ``("", [])`` when neither is given.
 
         Mirrors ``CorpusChunksPgRepository._path_prefix_clause`` (see it for
         why corpus scoping exists) with DuckDB's positional placeholders and
         ``IN (...)`` corpus list. The prefix is matched literally: LIKE
         metacharacters are escaped, because ``_`` is ordinary in a real
         folder name (``00_Customers/…``) and unescaped it is a wildcard.
+        ``formats`` are extensions without the dot, matched case-insensitively
+        against the end of the filename (after the last dot).
         """
         prefix = (path_prefix or "").strip()
-        if not prefix:
+        exts = [f.strip().lstrip(".").lower() for f in (formats or []) if f and f.strip()]
+        if not prefix and not exts:
             return "", []
         col = f"{alias}.file_id" if alias else "file_id"
         collection_sql, collection_params = _collection_clause(scope, "corpus_id")
-        escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        clause = f"AND {col} IN (SELECT id FROM corpus_files WHERE {collection_sql} AND path LIKE ? ESCAPE '\\')"
-        return clause, collection_params + [f"{escaped}%"]
+        where = collection_sql
+        params: list[Any] = list(collection_params)
+        if prefix:
+            escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            where += " AND path LIKE ? ESCAPE '\\'"
+            params.append(f"{escaped}%")
+        if exts:
+            # Same rule as the Library's File format filter (`_file_ext` in
+            # app/library_model.py): the recorded file_type wins, the
+            # filename's extension stands in when none was recorded.
+            marks = ", ".join("?" for _ in exts)
+            by_name = " OR ".join("lower(filename) LIKE ? ESCAPE '\\'" for _ in exts)
+            where += (
+                f" AND (ltrim(lower(coalesce(file_type, '')), '.') IN ({marks})"
+                f" OR (coalesce(file_type, '') = '' AND ({by_name})))"
+            )
+            params.extend(exts)
+            params.extend(f"%.{_like_escape(e)}" for e in exts)
+        return f"AND {col} IN (SELECT id FROM corpus_files WHERE {where})", params
+
+
+def _like_escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

@@ -580,7 +580,7 @@ def _seed_with_paths(slug: str, files: list[tuple[str, str, list[str]]]) -> str:
             corpus_id=cid,
             filename=filename,
             sha256=f"s-{filename}",
-            file_type="md",
+            file_type=filename.rsplit(".", 1)[-1].lower() if "." in filename else None,
             size_bytes=1,
             storage_path="/x",
             path=path,
@@ -735,6 +735,36 @@ def test_search_path_prefix_narrows_to_one_folder(e2e_env):
     res = search(collection_scope([cid]), "statement of work", path_prefix="00_Customers/Riveron/")
 
     assert [r["filename"] for r in res] == ["riveron-sow.md"]
+
+
+def test_search_formats_narrow_body_and_filename_paths(e2e_env):
+    """``formats`` filters candidate SELECTION on both the body and the
+    filename path, case-insensitively, and composes with ``path_prefix``."""
+    from src.ingest.retrieval import search
+
+    cid = _seed_with_paths(
+        "rs-formats",
+        [
+            ("brief-sow.pdf", "a/brief-sow.pdf", ["statement of work and fees"]),
+            ("brief-sow.docx", "a/brief-sow.docx", ["statement of work and fees"]),
+            ("brief-sow.PDF.md", "b/brief-sow.PDF.md", ["statement of work and fees"]),
+        ],
+    )
+    scope = collection_scope([cid])
+
+    assert {r["filename"] for r in search(scope, "statement of work", formats=["PDF"])} == {"brief-sow.pdf"}
+    assert {r["filename"] for r in search(scope, "statement of work", formats=["pdf", "md"])} == {
+        "brief-sow.pdf",
+        "brief-sow.PDF.md",
+    }
+    assert {r["filename"] for r in search(scope, "statement of work", formats=["pdf", "docx"], path_prefix="a/")} == {
+        "brief-sow.pdf",
+        "brief-sow.docx",
+    }
+    assert len(search(scope, "statement of work", formats=[])) == 3
+    # Filename fallback (query only matches names, not bodies).
+    by_name = search(scope, "brief sow", formats=["docx"])
+    assert by_name and all(r["filename"] == "brief-sow.docx" for r in by_name)
 
 
 def test_search_path_prefix_also_scopes_the_filename_fallback(e2e_env):

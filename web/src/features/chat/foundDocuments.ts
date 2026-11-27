@@ -16,6 +16,7 @@ export interface FoundDocument {
   snippet: string
   passage: string
   nameOnly: boolean
+  partial: boolean
   folder: string
   collectionSlug: string
   collection: string
@@ -134,6 +135,9 @@ const snippetOf = (value: JsonValue | undefined) => {
   return line.length > SNIPPET_CHARS ? `${line.slice(0, SNIPPET_CHARS - 1).trimEnd()}…` : line
 }
 
+export const strength = (document: FoundDocument) =>
+  document.nameOnly ? 2 : document.partial ? 1 : 0
+
 export const documentsOf = (part: ToolPart): FoundDocument[] => {
   if (part.state !== 'output-available' || !DOCUMENT_TOOLS.has(plainToolName(part.tool))) return []
   const value = part.result === undefined ? undefined : unwrapped(part.result)
@@ -147,9 +151,13 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
     const key = text(hit.file_id) || name
     const nameOnly =
       hit.matched_on === undefined ? hit.confidence === 'low' : hit.matched_on === 'filename'
-    const previous = seen.get(key)
-    if (previous && !(previous.nameOnly && !nameOnly)) continue
     const body = text(hit.text)
+    const where = [body, name, text(hit.path), text(hit.collection_name)].join(' ').toLowerCase()
+    const partial =
+      !nameOnly && hit.truncated !== true && terms.some((term) => !where.includes(term))
+    const previous = seen.get(key)
+    if (previous && !(previous.nameOnly && !nameOnly) && !(previous.partial && !nameOnly && !partial))
+      continue
     const focus = focusOf(body, terms)
     seen.set(key, {
       key,
@@ -163,10 +171,13 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
       collectionSlug: text(hit.collection_slug),
       collection: text(hit.collection_name),
       nameOnly,
+      partial,
     })
   }
-  return [...seen.values()].sort((a, b) => Number(a.nameOnly) - Number(b.nameOnly))
+  return [...seen.values()].sort((a, b) => strength(a) - strength(b))
 }
+
+export const weaker = (document: FoundDocument) => document.nameOnly || document.partial
 
 export const documentLinksPlain = (documents: readonly FoundDocument[]) =>
   documents

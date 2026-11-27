@@ -76,6 +76,42 @@ describe('found documents', () => {
     expect(document?.passage).toBe('Plain text here.')
   })
 
+  it('puts a file holding every search word before files holding only some', () => {
+    const documents = documentsOf({
+      ...search([
+        { file_id: 'f2', filename: 'rates.xlsx', text: 'Diligence rate card by role.' },
+        { file_id: 'f1', filename: 'SOW.docx', text: 'Notes only.' },
+        { file_id: 'f1', filename: 'SOW.docx', text: 'Technology diligence scope.' },
+      ]),
+      args: { query: 'technology diligence' },
+    })
+    expect(documents.map((d) => [d.name, d.partial, d.snippet])).toEqual([
+      ['SOW.docx', false, 'Technology diligence scope.'],
+      ['rates.xlsx', true, 'Diligence rate card by role.'],
+    ])
+  })
+
+  it('counts words in the file name, folder or collection, and trusts cut-short passages', () => {
+    const documents = documentsOf({
+      ...search([
+        {
+          file_id: 'f1',
+          filename: 'Fees.docx',
+          path: 'Acme/Fees.docx',
+          text: 'Renewal is yearly.',
+        },
+        { file_id: 'f2', filename: 'Notes.md', text: 'Renewal terms…', truncated: true },
+        { file_id: 'f3', filename: 'Other.md', text: 'Renewal of badges.' },
+      ]),
+      args: { query: 'acme renewal fees' },
+    })
+    expect(documents.map((d) => [d.name, d.partial])).toEqual([
+      ['Fees.docx', false],
+      ['Notes.md', false],
+      ['Other.md', true],
+    ])
+  })
+
   it('drops filler words from the search terms', () => {
     expect(searchTerms('What is the renewal fee for Acme?')).toEqual(['renewal', 'fee', 'acme'])
   })

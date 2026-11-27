@@ -10,6 +10,7 @@ import type { RowPage } from '../../features/library/types'
 import { createAppRouter } from '../../router'
 
 const calls: { method: string; path: string }[] = []
+const searches: URLSearchParams[] = []
 let pageStatus = 200
 let sections: (() => unknown[]) | null = null
 let membershipStatus = 200
@@ -123,6 +124,7 @@ const response = () => ({
 
 beforeEach(() => {
   calls.length = 0
+  searches.length = 0
   pageStatus = 200
   membershipStatus = 200
   inStack = false
@@ -140,6 +142,30 @@ beforeEach(() => {
         files: [{ id: 'f1', name: 'Interview notes', detail_path: '/library/f1', page: page() }],
         total: 1,
         hidden: 0,
+      })
+    if (url.pathname === '/api/collections/search') searches.push(url.searchParams)
+    if (url.pathname === '/api/collections/search' && url.searchParams.get('q') === 'orchid nothing')
+      return json({
+        results: [],
+        searched_in: { count: 1, names: ['Garden'], path_prefix: null },
+      })
+    if (url.pathname === '/api/collections/search' && url.searchParams.get('q') === 'orchid shelf')
+      return json({
+        results: [
+          {
+            file_id: 'cf7',
+            filename: 'nursery.md',
+            text: 'Water the orchid weekly.',
+            matched_on: 'body',
+          },
+          {
+            file_id: 'cf6',
+            filename: 'greenhouse.md',
+            text: 'The orchid shelf needs shade.',
+            matched_on: 'body',
+          },
+        ],
+        searched_in: { count: 1, names: ['Garden'], path_prefix: null },
       })
     if (url.pathname === '/api/collections/search' && url.searchParams.get('q') === 'orchid')
       return json({
@@ -436,6 +462,41 @@ describe('Library page', () => {
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     await waitFor(() => expect(row.closest('li')).toHaveFocus())
+  })
+
+  it('tucks files that hold only some of the searched words under their own link', async () => {
+    mount('/library?q=orchid%20shelf')
+    const found = () => screen.getByRole('region', { name: 'Found inside files' })
+    await waitFor(() => expect(within(found()).getByText(/greenhouse\.md/)).toBeInTheDocument(), {
+      timeout: 5000,
+    })
+    expect(within(found()).getByText('Found 1 file')).toBeInTheDocument()
+    expect(within(found()).queryByText(/nursery\.md/)).not.toBeInTheDocument()
+    await userEvent.click(within(found()).getByRole('button', { name: 'Show 1 weaker match' }))
+    expect(within(found()).getByText(/nursery\.md/)).toBeInTheDocument()
+    expect(within(found()).getByText(/Has only some of your words/)).toBeInTheDocument()
+    expect(within(found()).getByRole('button', { name: 'Hide weaker match' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+  })
+
+  it('narrows the inside-files search to the chosen file formats', async () => {
+    mount('/library?q=finance&fmt=PDF,DOCX')
+    expect(await screen.findByText('Policies › Finance', {}, { timeout: 5000 })).toBeInTheDocument()
+    const sent = searches.at(-1)
+    expect(sent?.getAll('format').sort()).toEqual(['docx', 'pdf'])
+  })
+
+  it('names the chosen formats when no file of them mentions the words', async () => {
+    mount('/library?q=orchid%20nothing&fmt=PDF,DOCX')
+    expect(
+      await screen.findByText(
+        'No PDF or DOCX file you can open mentions “orchid nothing” inside.',
+        {},
+        { timeout: 5000 },
+      ),
+    ).toBeInTheDocument()
   })
 
   it('keeps files that matched only by name out of the inside-files results', async () => {

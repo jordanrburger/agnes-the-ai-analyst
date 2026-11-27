@@ -3891,7 +3891,9 @@ def register_foundation_tools(
         return result
 
     @tool(read_only=True)
-    async def collections_search(query: str, k: int = 10, collection_id: str = "", path_prefix: str = "") -> dict:
+    async def collections_search(
+        query: str, k: int = 10, collection_id: str = "", path_prefix: str = "", formats: list[str] | None = None
+    ) -> dict:
         """Hybrid search across your accessible file Collections (RBAC-filtered). Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
         Search with 2 to 4 distinctive keywords, not a whole sentence. Every extra
@@ -3991,12 +3993,16 @@ def register_foundation_tools(
             collection_id: Optional ``col_...`` id to restrict the search.
             path_prefix: Optional folder path prefix to restrict the search
                 (e.g. ``"00_Customers/Acme/"``). Empty string means no filter.
+            formats: Optional file formats (extensions without the dot, e.g.
+                ``["pdf", "docx"]``) to restrict the search to. Empty means no filter.
         """
         params: dict = {"q": query, "k": k}
         if collection_id:
             params["corpus_id"] = collection_id
         if path_prefix:
             params["path_prefix"] = path_prefix
+        if formats:
+            params["format"] = list(formats)
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/collections/search",

@@ -803,6 +803,7 @@ def _search_with_meta(
     *,
     k: int = 10,
     path_prefix: str | None = None,
+    formats: list[str] | None = None,
     body_only: bool = False,
 ) -> dict[str, Any]:
     """``search()``'s full contract, including the candidate-set metadata
@@ -816,7 +817,10 @@ def _search_with_meta(
     ``path_prefix`` narrows candidate selection to files under one folder —
     BOTH the body and the filename path, since a scoped search that let a
     name from outside the scope answer would not be scoped at all. See the
-    module docstring's "Scoping".
+    module docstring's "Scoping". ``formats`` (file extensions without the
+    dot, case-insensitive) narrows candidate selection the same way, on
+    every candidate path, so a format filter never hides matches that sit
+    below the top-k.
 
     Bounded (P0 OOM fix, 2026-09): candidate SELECTION happens in SQL, not
     Python. This used to call ``list_for_corpora``, which loaded EVERY chunk
@@ -882,7 +886,7 @@ def _search_with_meta(
     # smaller of the two. With the defaults the second never binds.
     cap = min(_max_candidate_chunks(), _search_max_chunks())
     try:
-        body_chunks = chunks_repo.search_candidates(scope, query, limit=cap, path_prefix=path_prefix)
+        body_chunks = chunks_repo.search_candidates(scope, query, limit=cap, path_prefix=path_prefix, formats=formats)
     except sa.exc.OperationalError as exc:
         if not exceeded_statement_bound(exc):
             raise
@@ -900,7 +904,7 @@ def _search_with_meta(
     # doesn't pay for the extra bounded query.
     terms = list(_content_terms(query))[:_MAX_FILENAME_TERMS]
     name_chunks = (
-        chunks_repo.search_by_filename(scope, terms, limit=cap, path_prefix=path_prefix)
+        chunks_repo.search_by_filename(scope, terms, limit=cap, path_prefix=path_prefix, formats=formats)
         if terms and not body_only
         else []
     )
@@ -1062,11 +1066,12 @@ def search_with_meta(
     *,
     k: int = 10,
     path_prefix: str | None = None,
+    formats: list[str] | None = None,
     body_only: bool = False,
 ) -> dict[str, Any]:
     reset = _TOKEN_MEMO.set({})
     try:
-        return _search_with_meta(scope, query, k=k, path_prefix=path_prefix, body_only=body_only)
+        return _search_with_meta(scope, query, k=k, path_prefix=path_prefix, formats=formats, body_only=body_only)
     finally:
         _TOKEN_MEMO.reset(reset)
 
@@ -1077,6 +1082,7 @@ def search(
     *,
     k: int = 10,
     path_prefix: str | None = None,
+    formats: list[str] | None = None,
 ) -> SearchResults:
     """Return up to ``k`` ranked chunks the scope can read, with citations.
 
@@ -1092,5 +1098,5 @@ def search(
     calls :func:`search_with_meta` directly. Propagates
     :class:`SearchQueryTooBroad` exactly like ``search_with_meta``.
     """
-    meta = search_with_meta(scope, query, k=k, path_prefix=path_prefix)
+    meta = search_with_meta(scope, query, k=k, path_prefix=path_prefix, formats=formats)
     return SearchResults(meta["results"], capped=bool(meta["truncated"]))

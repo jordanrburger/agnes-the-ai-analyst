@@ -194,6 +194,11 @@ def search_collections(
         "--path-prefix",
         help="Restrict to files under this folder path (e.g. '00_Customers/Acme/')",
     ),
+    formats: list[str] | None = typer.Option(
+        None,
+        "--format",
+        help="Only files of this format (extension without the dot, e.g. pdf); repeat for several",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Hybrid search across your accessible collections (RBAC-filtered).
@@ -211,6 +216,9 @@ def search_collections(
     prefix_clean = (path_prefix or "").strip()
     if prefix_clean:
         params["path_prefix"] = prefix_clean
+    format_clean = [f.strip() for f in (formats or []) if f and f.strip()]
+    if format_clean:
+        params["format"] = format_clean
     try:
         body = api_get_json("/api/collections/search", **params)
     except V2ClientError as exc:

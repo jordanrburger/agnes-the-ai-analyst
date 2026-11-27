@@ -1,7 +1,7 @@
 import type { JsonValue } from '../../api/chatFrames'
 import { pluralize } from '../../patterns/pluralize'
 import type { AnswerExtra } from './answerTables'
-import { documentsOf, folderLabel, type FoundDocument } from './foundDocuments'
+import { documentsOf, folderLabel, strength, type FoundDocument } from './foundDocuments'
 import type { ToolPart } from './model'
 import { isDocumentSearch, searchOutcomeOf, type SearchOutcome } from './searchOutcome'
 import { unwrapped } from './toolText'
@@ -72,11 +72,11 @@ export const documentSearchOf = (
   for (const part of searches) {
     for (const document of documentsOf(part)) {
       const previous = documents.get(document.key)
-      if (!previous || (previous.nameOnly && !document.nameOnly))
+      if (!previous || strength(document) < strength(previous))
         documents.set(document.key, document)
     }
   }
-  const found = [...documents.values()].sort((a, b) => Number(a.nameOnly) - Number(b.nameOnly))
+  const found = [...documents.values()].sort((a, b) => strength(a) - strength(b))
   const outcome = settled && found.length === 0 ? searchOutcomeOf(parts) : null
   if (found.length === 0 && !outcome) return null
   const searchedIn = mergeSearchedIn(
