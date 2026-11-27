@@ -139,3 +139,40 @@ def page_at(starts: PageStarts, offset: int) -> int | None:
         return None
     index = bisect.bisect_right(starts, (offset, float("inf"))) - 1
     return starts[index][1] if index >= 0 else None
+
+
+def _breaks_through(text: str, end: int) -> int:
+    """Full ``PAGE_BREAK`` separators in ``text`` that start at or before ``end``."""
+    count = 0
+    pos = 0
+    while True:
+        found = text.find(PAGE_BREAK, pos)
+        if found == -1 or found > end:
+            return count
+        count += 1
+        pos = found + len(PAGE_BREAK)
+
+
+def passage_page(chunk_text: str, chunk_page: int | None, kind: str | None, offset: int) -> int | None:
+    """The page a passage at ``offset`` inside a stored chunk is on.
+
+    ``corpus_chunks.page`` is where the chunk STARTS, and a chunk (~3,200
+    characters) often runs onto the next page, or across several short
+    slides. A result that quotes a passage from the middle of a chunk should
+    cite the passage's own page. The chunk text still holds the converter's
+    markers, so counting them gives it exactly. ``kind`` is
+    :func:`source_kind` of the file. A chunk with no markers in its text (a
+    pypdf upload) answers with its own page.
+    """
+    if chunk_page is None:
+        return None
+    offset = max(0, min(offset, len(chunk_text)))
+    if kind == "slides":
+        before = [m for m in _SLIDE_MARKER_RE.finditer(chunk_text) if m.start() <= offset]
+        return int(before[-1].group(1)) if before else chunk_page
+    if kind == "pdf":
+        # chunk_page is the page of the chunk's first non-blank character, so
+        # count only the separators between that character and the passage.
+        first = len(chunk_text) - len(chunk_text.lstrip())
+        return chunk_page + _breaks_through(chunk_text, offset) - _breaks_through(chunk_text, first)
+    return chunk_page

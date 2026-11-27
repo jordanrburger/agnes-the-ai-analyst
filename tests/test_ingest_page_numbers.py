@@ -392,3 +392,35 @@ def test_a_rule_inside_a_page_does_not_add_a_page():
     assert page_at(starts, markdown.index("third")) == 3
     # A setext heading underline is not a lone rule and stays as written.
     assert neutralize_page_breaks("Title\n---") == "Title\n---"
+
+
+# ------------------------------------------------------- page of a quoted passage
+
+
+def test_passage_page_matches_the_document_page_for_every_passage():
+    from src.ingest.pages import passage_page
+
+    markdown = PAGE_BREAK.join("\n".join(_page_lines(n)) for n in range(1, 7))
+    chunks = chunk_text(extract_text_content(markdown, "md", "r.pdf.md"))
+    checked = 0
+    for chunk in chunks:
+        for m in _PAGE_TOKEN.finditer(chunk.text):
+            if m.start() and chunk.text[m.start() - 1] not in "\n":
+                continue  # only whole tokens at a line start
+            assert passage_page(chunk.text, chunk.page, "pdf", m.start()) == int(m.group(1)), m.group(0)
+            checked += 1
+    assert checked > 200
+    # Most chunks run onto a second page: the reason passages need their own page.
+    assert sum(1 for c in chunks if PAGE_BREAK in c.text) >= len(chunks) // 2
+
+
+def test_passage_page_on_slides_and_without_markers():
+    from src.ingest.pages import passage_page
+
+    text = "end of slide 3\n\n<!-- Slide number: 4 -->\nfour\n\n<!-- Slide number: 5 -->\nfive"
+    assert passage_page(text, 3, "slides", 0) == 3
+    assert passage_page(text, 3, "slides", text.index("four")) == 4
+    assert passage_page(text, 3, "slides", text.index("five")) == 5
+    assert passage_page("plain text", 7, "pdf", 3) == 7
+    assert passage_page("plain text", None, "pdf", 3) is None
+    assert passage_page("plain text", 2, None, 3) == 2
