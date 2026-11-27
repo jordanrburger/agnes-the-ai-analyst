@@ -30,6 +30,14 @@ from app.chat.copilot_instructions import (
 )
 from app.chat.copilot_plugin_hooks import PluginHookRunner, load_plugin_hooks
 from app.chat.copilot_view_image import capabilities, harness_text
+from app.chat.tool_search import (
+    CORE_MCP_SERVER,
+    CORE_SURFACE,
+    DEFERRED_SURFACE,
+    FOUNDATION_MCP_SERVER,
+    SURFACE_HEADER,
+    always_loaded_base_names,
+)
 from src.llm_context_windows import context_window
 from src.llm_pricing import resolve_price
 
@@ -51,7 +59,7 @@ _PAIRING_WAIT_SECONDS = 2.0
 _DEFAULT_BACKGROUND_FRACTION = 0.8
 _MAX_QUESTIONS = 4
 _MAX_QUESTION_OPTIONS = 4
-_AGNES_SERVERS = ("agnes-foundation", "agnes")
+_AGNES_SERVERS = (FOUNDATION_MCP_SERVER, CORE_MCP_SERVER, "agnes")
 _PASSTHROUGH_SERVER = "agnes"
 _ROUTING_TOOL = "request_model_tier"
 _ROUTING_TIERS = {"light": 0, "standard": 1, "heavy": 2}
@@ -163,13 +171,24 @@ _RUN_REFUSAL_MESSAGES = {
 }
 
 
+def _split_foundation(servers: dict) -> dict:
+    foundation = servers.get(FOUNDATION_MCP_SERVER)
+    if not isinstance(foundation, dict) or foundation.get("type") != "http":
+        return servers
+    return {
+        **servers,
+        FOUNDATION_MCP_SERVER: {**foundation, "headers": {SURFACE_HEADER: DEFERRED_SURFACE}},
+        CORE_MCP_SERVER: {**foundation, "headers": {SURFACE_HEADER: CORE_SURFACE}, "deferTools": "never"},
+    }
+
+
 def canonical_tool(
     name: str, server: str | None = None, tool: str | None = None, *, servers: Iterable[str] = ()
 ) -> str | None:
     known = frozenset(servers)
     if server is not None:
         if server in known and tool and re.fullmatch(r"[A-Za-z0-9_-]+", tool):
-            return f"mcp__{server}__{tool}"
+            return f"mcp__{FOUNDATION_MCP_SERVER if server == CORE_MCP_SERVER else server}__{tool}"
         return None
     if name in _NATIVE_TOOLS:
         return _NATIVE_TOOLS[name]
@@ -539,7 +558,7 @@ class CopilotBridge:
     def configured_servers(self) -> dict:
         from app.chat import runner
 
-        return {**self.plugin_servers, **self.project_servers, **runner._agnes_mcp_servers()}
+        return {**self.plugin_servers, **self.project_servers, **_split_foundation(runner._agnes_mcp_servers())}
 
     def known_servers(self) -> frozenset[str]:
         return self.mcp_servers | self.native_servers
@@ -1658,7 +1677,7 @@ class CopilotBridge:
         data = data if isinstance(data, dict) else {}
         server_name = data.get("serverName")
         server = (
-            {"agnes": "agnes", "agnes-foundation": "foundation"}.get(server_name)
+            {"agnes": "agnes", FOUNDATION_MCP_SERVER: "foundation", CORE_MCP_SERVER: "core"}.get(server_name)
             if isinstance(server_name, str)
             else None
         )
@@ -2391,6 +2410,8 @@ def _subagent_tool(name: str, servers: frozenset[str]) -> str | None:
         return _SUBAGENT_TOOLS[name]
     server, _, tool = name.removeprefix("mcp__").partition("__")
     if name.startswith("mcp__") and server in servers and re.fullmatch(r"[A-Za-z0-9_-]+", tool):
+        if server == FOUNDATION_MCP_SERVER and CORE_MCP_SERVER in servers and tool in always_loaded_base_names():
+            server = CORE_MCP_SERVER
         return f"{server}-{tool}"
     offered = f"{server}-{tool.replace('.', '-')}"
     if name.startswith("mcp__") and passthrough_tool(offered, server, tool, servers=servers) is not None:

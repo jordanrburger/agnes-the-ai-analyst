@@ -1095,6 +1095,17 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
     mcp.middleware.append(_mark_always_loaded_tools)
 
 
+def _requested_surface(ctx: Any) -> str | None:
+    from app.chat import tool_search
+
+    try:
+        headers = ctx.request.headers
+    except Exception:
+        return None
+    value = headers.get(tool_search.SURFACE_HEADER) if headers is not None else None
+    return value.strip().lower() if isinstance(value, str) else None
+
+
 async def _mark_always_loaded_tools(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
     result = await call_next(ctx)
     if getattr(ctx, "method", None) != "tools/list" or _transport_label() != "native":
@@ -1103,7 +1114,8 @@ async def _mark_always_loaded_tools(ctx: Any, call_next: Callable[[Any], Any]) -
 
     try:
         names = await asyncio.to_thread(tool_search.always_loaded_tool_names, _current_chat_session_id())
-        return tool_search.mark_always_loaded(result, names)
+        marked = tool_search.mark_always_loaded(result, names)
+        return tool_search.narrow_to_surface(marked, names, _requested_surface(ctx))
     except Exception:
         logger.exception("Streamable MCP: always-loaded tool marking failed; listing tools unmarked")
         return result

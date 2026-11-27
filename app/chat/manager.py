@@ -7713,10 +7713,6 @@ class ChatManager:
                 env["AGNES_GIT_BROKER"] = "1"
             if await asyncio.to_thread(knowledge_repository_sandbox.offered, session):
                 env["AGNES_KNOWLEDGE_REPOSITORY"] = "1"
-        from app.chat.tool_search import tool_search_enabled
-
-        if tool_search_enabled():
-            env["AGNES_TOOL_SEARCH"] = "1"
         from app.chat.workflow_designer import is_designer_session
 
         if is_designer_session(session):

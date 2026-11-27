@@ -635,6 +635,7 @@ def _reserved_mcp_server_names() -> frozenset[str]:
     names = {
         _AGNES_MCP_SERVER_NAME,
         _FOUNDATION_MCP_SERVER_NAME,
+        "agnes-core",
         "agnes-delegation",
         _WALLET_MCP_SERVER_NAME,
     }
@@ -4805,9 +4806,8 @@ async def _real_agent_loop(
         "BASH_DEFAULT_TIMEOUT_MS": timeout_ms,
         "BASH_MAX_TIMEOUT_MS": timeout_ms,
         "MCP_TOOL_TIMEOUT": timeout_ms,
+        "ENABLE_TOOL_SEARCH": "true",
     }
-    if os.environ.get("AGNES_TOOL_SEARCH", "").strip() == "1":
-        timeout_env["ENABLE_TOOL_SEARCH"] = "true"
     timeout_stop_failure = asyncio.get_running_loop().create_future()
     options_kwargs: dict = {
         "permission_mode": "bypassPermissions",

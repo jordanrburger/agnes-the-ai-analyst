@@ -296,7 +296,6 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "grok_bot_skills": SweptFlag(("features", "grok_bot_skills")),
     "telemetry_opt_in": SweptFlag(("features", "telemetry_opt_in")),
-    "chat_tool_search": SweptFlag(("features", "chat_tool_search")),
     "activity_skills": SweptFlag(("features", "activity_skills")),
     "everyone_plugins_automatic": SweptFlag(("features", "everyone_plugins_automatic")),
     "mcp_display_names": SweptFlag(("features", "mcp_display_names")),

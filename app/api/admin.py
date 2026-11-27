@@ -6482,7 +6482,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": None,
             "hint": (
                 "Extra foundation MCP tool names (for example `artifact_create`) that stay loaded for "
-                "the chat sandbox agent when tool search is on, on top of the built-in everyday set. "
+                "the chat agent, on top of the built-in always-loaded set; every other tool is found with tool search. "
                 "Read on every tool listing."
             ),
         },
@@ -12505,16 +12505,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "stdio server only. Codex is unaffected by this switch. The CLI "
                 "learns the value from the X-Agnes-Accepts header on its next "
                 "agnes update."
-            ),
-        },
-        "chat_tool_search": {
-            "kind": "bool",
-            "default": _flag_default("features", "chat_tool_search", False),
-            "hint": (
-                "Chat sandbox agents load most MCP tool definitions on demand through tool search, "
-                "so each model call carries fewer input tokens; the data tools and everyday tools "
-                "stay loaded. OFF by default: every tool definition is sent on every call. New "
-                "sessions pick it up; running ones keep their mode."
             ),
         },
         "facts_exclude_paths": {

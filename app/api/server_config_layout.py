@@ -7547,16 +7547,6 @@ FIELDS: dict[str, _Field] = {
         "unit": "days",
         "help": "Older records are deleted every hour.",
     },
-    "features.chat_tool_search": {
-        "label": "Load chat tools on demand",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Chat sends the AI only the names of most tools and loads a tool's full description when "
-        "it needs it, so each answer starts with less to read. The data tools stay loaded. New chats "
-        "pick it up.",
-        "control": "toggle",
-    },
     "features.computers_enabled": {
         "label": "Computers",
         "area": "computers",
@@ -7788,7 +7778,7 @@ FIELDS: dict[str, _Field] = {
         "area": "chat",
         "group": "Chat",
         "tier": "advanced",
-        "help": "Extra tool names chat keeps loaded when tools load on demand, on top of the built-in everyday set.",
+        "help": "Extra tool names chat always keeps loaded, on top of the built-in always-loaded set; every other tool is found with tool search.",
     },
     "chat.marketplace_delivery.max_file_bytes": {
         "label": "Largest plugin file in a chat",
@@ -8880,7 +8870,6 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         {"key": "features.chat_durable_turns", "values": [True]},
     ),
     (("ai.fallbacks", "ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
-    (("chat.tool_search_always_load",), {"key": "features.chat_tool_search", "values": [True]}),
     (
         ("agents.agent_run_cancel_lock_timeout_ms", "agents.agent_run_cancel_teardown_deadline_seconds"),
         {"key": "features.agent_run_cancel", "values": [True]},

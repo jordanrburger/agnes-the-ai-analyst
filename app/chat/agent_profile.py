@@ -833,7 +833,10 @@ def graph_enabled_for(agent_row: dict | None) -> bool:
 def with_workspace_rails(rendered: str) -> str:
     from app.chat.views_rails import views_rails, without_views_rails
 
-    return without_views_rails(ensure_provenance_rails(rendered) + _colleague_rails()) + views_rails()
+    return (
+        without_views_rails(ensure_provenance_rails(rendered) + _colleague_rails() + _tool_lookup_rails())
+        + views_rails()
+    )
 
 
 def workspace_prompt_override(
@@ -1096,6 +1099,16 @@ def _colleague_rails() -> str:
     return rails
 
 
+def _tool_lookup_rails() -> str:
+    try:
+        from app.chat.tool_search import tool_lookup_rails
+
+        return tool_lookup_rails()
+    except Exception:
+        logger.warning("tool lookup rails unavailable", exc_info=True)
+        return ""
+
+
 def _chief_of_staff_owner_section(agent_row: dict) -> str:
     from src.chief_of_staff.provisioning import owner_section
 
@@ -1176,6 +1189,7 @@ def build_profile(
     claude_md += ARTIFACT_OR_APP_RAILS
     claude_md += PROVENANCE_RAILS
     claude_md += _colleague_rails()
+    claude_md += _tool_lookup_rails()
     claude_md += _semantic_layer_section(user_email)
     claude_md += _toolset_section(agent_row, user_email, toolset, surface)
     claude_md += _chief_of_staff_setup_section(agent_row)
