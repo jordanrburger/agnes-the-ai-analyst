@@ -371,6 +371,10 @@ date, Agnes reports that the dated count is incomplete. The answer can group fil
 link to each original, and show how many files contain the word. Identical
 prepared contents share a SHA-256 even when the source files have different IDs.
 
+Match the filename shown in the Collection without its final prepared extension.
+For example, use `Travel Policy.docx` for `Travel Policy.docx.md` and
+`Travel Policy` for `Travel Policy.md`.
+
 The calculation uses your current visible inventory and the full prepared text
 of each matching file. It works on already indexed files. If Agnes cannot
 verify coverage, it reports an incomplete result. The same operation is available

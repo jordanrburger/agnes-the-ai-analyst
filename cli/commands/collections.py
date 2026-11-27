@@ -220,6 +220,7 @@ def document_counts(
         return
     if result["status"] != "complete":
         typer.echo(f"Incomplete ({result['reason']}).")
+        typer.echo("source: server")
         return
     typer.echo(
         f"Matched {result['matched_files']} of {result['inventory_files']} visible files. "

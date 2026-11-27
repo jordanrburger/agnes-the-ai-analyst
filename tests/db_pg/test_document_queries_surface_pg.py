@@ -393,6 +393,8 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
     withdrawn_counts = client.post(count_route, headers=headers, json=selectors)
     assert withdrawn_counts.status_code == 200 and withdrawn_counts.json()["status"] == "incomplete"
     assert withdrawn_counts.json()["matched_files"] is None and not withdrawn_counts.json()["files"]
+    withheld_cli = cli_client_both["invoke"](["collections", "document-counts", collection_id, "sample"])
+    assert withheld_cli.exit_code == 0 and withheld_cli.stdout.endswith("source: server\n")
 
 
 def test_approved_calculation_requires_its_full_approved_scope_and_private_reader(seeded_app_both, monkeypatch):

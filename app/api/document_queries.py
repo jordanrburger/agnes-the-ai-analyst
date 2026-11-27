@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.read_scope import require_collection_read
@@ -88,8 +89,8 @@ def document_counts(
     response.headers["Cache-Control"] = "private, no-store"
     gate_data_tool(
         user,
-        "collections_search",
-        {"collection_id": collection_id},
+        "collections_document_counts",
+        {"collection_id": collection_id, **jsonable_encoder(body)},
         description="Count files and whole-word occurrences in the visible Collection inventory.",
     )
     try:

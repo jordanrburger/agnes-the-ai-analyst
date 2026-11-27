@@ -3831,8 +3831,7 @@ def register_foundation_tools(
                 timeout=60,
             )
             _raise_for_status_with_detail(response)
-            result = response.json()
-        return document_counts_for_tool(result)
+        return await asyncio.to_thread(lambda: document_counts_for_tool(response.json()))
 
     @tool(read_only=True)
     async def collections_exhaustive_query(

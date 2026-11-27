@@ -3,7 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import closing, nullcontext
 from dataclasses import astuple, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -50,19 +51,23 @@ class DocumentEntry:
     proof_required: bool
     reviewed_manifest_sha256: str | None
 
+    @property
+    def indexed_revision(self) -> bool:
+        return self.status == "indexed" and _SHA.fullmatch(self.sha256) is not None
+
 
 class SnapshotUnavailable(Exception):
     pass
 
 
-def authorized_inventory(
-    principal: Any, ids: tuple[str, ...], managed_only: bool, *, limit: int = MAX_DOCUMENTS
-) -> tuple[DocumentEntry, ...]:
+def iter_authorized_inventory(
+    principal: Any, ids: tuple[str, ...], managed_only: bool, *, limit: int | None = None
+) -> Generator[DocumentEntry, None, None]:
     from app.auth.access import can_access_session, can_user_access_collection
     from app.auth.session_principal import PRINCIPAL_TYPES, Principal
     from app.resource_types import ResourceType
     from src.audience_classes import text_withheld_collection_ids
-    from src.ingest.document_source_config import reviewed_manifest_digest
+    from src.ingest.document_source_config import reviewed_manifest_approvals
     from src.repositories import document_reader_access_repo
     from src.sharepoint_access.scope import read_scope_for_request
 
@@ -80,41 +85,44 @@ def authorized_inventory(
             raise SnapshotUnavailable
     if text_withheld_collection_ids(principal, ids):
         raise SnapshotUnavailable
-    records = access.evidence_manifest(scope, ids, limit + len(ids) + 1)
-    if set(ids) != {r[0] for r in records}:
-        raise SnapshotUnavailable
-    reviewed_digests = {
-        connection: reviewed_manifest_digest(connection) for connection in {r[16] for r in records if r[16]}
-    }
-    entries = tuple(
-        DocumentEntry(
-            r[0],
-            r[1],
-            r[2],
-            r[3],
-            r[4] or "",
-            r[5] if r[5] is not None else -1,
-            r[6] or "",
-            safe_source_url(r[7]),
-            r[8],
-            r[9],
-            r[10],
-            tuple(r[11:16]),
-            r[0] in managed,
-            reviewed_digests.get(r[16]),
-        )
-        for r in records
-        if r[1] is not None
+    reviewed_digests = reviewed_manifest_approvals() if managed else {}
+    stream = (
+        closing(access.iter_evidence_manifest(scope, ids))
+        if limit is None
+        else nullcontext(access.evidence_manifest(scope, ids, limit))
     )
-    if len(entries) > limit or any(entry.status != "indexed" or not _SHA.fullmatch(entry.sha256) for entry in entries):
+    seen = set()
+    with stream as records:
+        for r in records:
+            seen.add(r[0])
+            if r[1] is None:
+                continue
+            yield DocumentEntry(
+                r[0],
+                r[1],
+                r[2],
+                r[3],
+                r[4] or "",
+                r[5] if r[5] is not None else -1,
+                r[6] or "",
+                safe_source_url(r[7]),
+                r[8],
+                r[9],
+                r[10],
+                tuple(r[11:16]),
+                r[0] in managed,
+                reviewed_digests.get(r[16]),
+            )
+    if seen != set(ids):
         raise SnapshotUnavailable
-    return entries
 
 
 def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple[DocumentEntry, ...]:
-    entries = authorized_inventory(principal, ids, managed_only)
+    entries = tuple(iter_authorized_inventory(principal, ids, managed_only, limit=MAX_DOCUMENTS + len(ids) + 1))
     if (
-        any(
+        len(entries) > MAX_DOCUMENTS
+        or any(not entry.indexed_revision for entry in entries)
+        or any(
             entry.file_type.lower() not in PREPARED_TEXT_TYPES or not 0 < entry.size <= MAX_DOCUMENT_CHARS * 4
             for entry in entries
         )

@@ -4,6 +4,7 @@ import re
 import unicodedata
 from collections import Counter
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import date
 from pathlib import PurePath
@@ -12,21 +13,21 @@ from typing import Annotated, Any, Literal
 import sqlalchemy as sa
 from pydantic import ConfigDict, Field
 
-from src.db_pg import bounded_statements
+from src.db_pg import bounded_statements, statement_budget_ms
 from src.ingest.exhaustive import MAX_DOCUMENT_CHARS, MAX_DOCUMENTS, MAX_SNAPSHOT_CHARS
 from src.ingest.exhaustive_snapshot import (
     PREPARED_TEXT_TYPES,
     QUERY_BUDGET_MS,
     DocumentEntry,
     SnapshotUnavailable,
-    authorized_inventory,
+    iter_authorized_inventory,
     prepared_bytes,
 )
 
 _DATE = re.compile(r"(?<!\d)(?:\d{4}[-_. /]\d{1,2}[-_. /]\d{1,2}|\d{1,2}[-_. /]\d{1,2}[-_. /]\d{4}|\d{8})(?!\d)")
 _YEAR_FIRST = re.compile(r"(\d{4})([-_. ]?)(\d{2})\2(\d{2})")
 _DAY_FIRST = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})")
-_MAX_INVENTORY_FILES = 4096
+_WORD_COUNT_TYPES = PREPARED_TEXT_TYPES | {"log", "text"}
 
 
 @dataclass(frozen=True)
@@ -98,43 +99,70 @@ def _occurrences(term: re.Pattern[str], text: str) -> int:
     )
 
 
-def _count(
-    entries: tuple[DocumentEntry, ...], query: DocumentCountsQuery, term: re.Pattern[str] | None
-) -> DocumentCountsResult:
+@dataclass(frozen=True)
+class _Inventory:
+    revisions: tuple[tuple[str, str], ...]
+    managed: bool
+    selected: tuple[tuple[DocumentEntry, date | None], ...]
+
+
+class _IncompleteSelection(Exception):
+    pass
+
+
+def _select_inventory(principal: Any, collection_id: str, query: DocumentCountsQuery) -> _Inventory:
     name = _fold(query.name)
+    selected: list[tuple[DocumentEntry, date | None]] = []
+    revisions = []
+    managed = False
+    dated = query.date_from is not None or query.date_to is not None
+    with closing(iter_authorized_inventory(principal, (collection_id,), False)) as entries:
+        for entry in entries:
+            if statement_budget_ms() == 0:
+                raise _IncompleteSelection("budget_exceeded")
+            revisions.append((entry.file_id, entry.sha256))
+            managed = entry.proof_required
+            if not entry.filename:
+                raise SnapshotUnavailable
+            suffix = PurePath(entry.filename).suffix
+            title = entry.filename if suffix[1:].isdecimal() else entry.filename.removesuffix(suffix)
+            candidate = _fold(title)
+            if not (candidate == name if query.match == "exact" else candidate.startswith(name)):
+                continue
+            day = _filename_date(title)
+            if dated:
+                if day is None:
+                    raise _IncompleteSelection("unresolved_filename_date")
+                if (query.date_from and day < query.date_from) or (query.date_to and day > query.date_to):
+                    continue
+            if not entry.indexed_revision:
+                raise SnapshotUnavailable
+            if len(selected) >= MAX_DOCUMENTS:
+                raise _IncompleteSelection("budget_exceeded")
+            selected.append((entry, day))
+    return _Inventory(tuple(revisions), managed, tuple(selected))
+
+
+def _count(inventory: _Inventory, term: re.Pattern[str] | None) -> DocumentCountsResult:
     rows: list[DocumentCountFile] = []
     chars = 0
-    dated = query.date_from is not None or query.date_to is not None
-    for entry in entries:
-        if not entry.filename:
-            raise SnapshotUnavailable
-        suffix = PurePath(entry.filename).suffix
-        title = entry.filename if suffix[1:].isdecimal() else entry.filename.removesuffix(suffix)
-        candidate = _fold(title)
-        if not (candidate == name if query.match == "exact" else candidate.startswith(name)):
-            continue
-        day = _filename_date(title)
-        if dated:
-            if day is None:
-                return DocumentCountsResult("incomplete", "unresolved_filename_date")
-            if (query.date_from and day < query.date_from) or (query.date_to and day > query.date_to):
-                continue
-        if len(rows) >= MAX_DOCUMENTS:
-            return DocumentCountsResult("incomplete", "budget_exceeded")
+    for entry, day in inventory.selected:
         occurrences = None
         if term is not None:
-            if entry.file_type.lower() not in PREPARED_TEXT_TYPES:
+            if entry.file_type.lower() not in _WORD_COUNT_TYPES:
                 return DocumentCountsResult("incomplete", "unsupported_document")
             text = prepared_bytes(entry).decode("utf-8-sig")
             chars += len(text)
             if chars > MAX_SNAPSHOT_CHARS or len(text) > MAX_DOCUMENT_CHARS:
                 return DocumentCountsResult("incomplete", "budget_exceeded")
             occurrences = _occurrences(term, text)
-        rows.append(DocumentCountFile(entry.file_id, entry.filename, day, entry.source_url, entry.sha256, occurrences))
+        rows.append(
+            DocumentCountFile(entry.file_id, entry.filename or "", day, entry.source_url, entry.sha256, occurrences)
+        )
     rows.sort(key=lambda row: (row.filename_date or date.min, row.filename, row.file_id))
     return DocumentCountsResult(
         status="complete",
-        inventory_files=len(entries),
+        inventory_files=len(inventory.revisions),
         matched_files=len(rows),
         distinct_contents=len({row.sha256 for row in rows}),
         files_with_word=sum(bool(row.occurrences) for row in rows) if term is not None else None,
@@ -169,20 +197,19 @@ def run_document_counts(
         term = re.compile(re.escape(word))
     with bounded_statements(QUERY_BUDGET_MS):
         try:
-            ids = (collection_id,)
-            entries = authorized_inventory(principal, ids, False, limit=_MAX_INVENTORY_FILES)
-            result = _count(entries, query, term)
+            inventory = _select_inventory(principal, collection_id, query)
+            result = _count(inventory, term)
             if term is not None and result.status == "complete":
-                matched_ids = {row.file_id for row in result.files}
-                for entry in entries:
-                    if entry.file_id in matched_ids:
-                        prepared_bytes(entry)
-            if authorized_inventory(principal, ids, False, limit=_MAX_INVENTORY_FILES) != entries:
+                for entry, _ in inventory.selected:
+                    prepared_bytes(entry)
+            if _select_inventory(principal, collection_id, query) != inventory:
                 raise SnapshotUnavailable
+        except _IncompleteSelection as exc:
+            return DocumentCountsResult("incomplete", str(exc))
         except (SnapshotUnavailable, OSError, UnicodeError, sa.exc.SQLAlchemyError):
             return DocumentCountsResult("incomplete", "scope_unavailable")
-    if result.status == "complete" and entries:
-        note = note_managed_file_revisions if entries[0].proof_required else note_file_revisions
+    if result.status == "complete" and inventory.revisions:
+        note = note_managed_file_revisions if inventory.managed else note_file_revisions
         if note is not None:
-            note(tuple((entry.file_id, entry.sha256) for entry in entries))
+            note(inventory.revisions)
     return result

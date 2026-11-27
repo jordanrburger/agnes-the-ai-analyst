@@ -67,15 +67,18 @@ def protect_document_counts(result: dict) -> dict:
 
 
 def document_counts_for_tool(result: dict) -> dict:
-    from src.mcp_tooling import compact_listing
+    from src.mcp_tooling import compact_nested_lists
 
-    return compact_listing(
+    return compact_nested_lists(
         protect_document_counts(result),
         "collections_document_counts",
-        list_field="files",
-        item_noun="file",
-        dropped_note="{dropped} of {total} matching files omitted from this display. Totals cover all matches.",
-        next_step="narrow the filename or dates for individual citations",
+        trim=("files",),
+        next_step=(
+            "Totals cover all matches. For source links call collection_get for the same Collection "
+            "with q set to the title or prefix. Advance offset by the number of files returned until "
+            "files_total is reached. Apply the original filename and date filters. Use the unfiltered "
+            "inventory if a spelling variant is missing."
+        ),
     )
 
 

@@ -216,3 +216,53 @@ def test_document_counts_with_an_unresolved_filename_date_withhold_partial_resul
     result = run_document_counts(READER, corpus, DocumentCountsQuery("Meeting ", "prefix", date(2024, 1, 1)))
     assert result.reason == "unresolved_filename_date" and result.status == "incomplete"
     assert result.matched_files is None and result.total_occurrences is None and not result.files
+
+
+def test_narrow_log_count_in_a_large_inventory_preserves_coverage_and_rechecks_membership(
+    factory, pg_engine_at_head, monkeypatch
+):
+    from src.file_storage import store_corpus_bytes
+    from src.ingest import document_counts as counts
+
+    corpus = _collection(factory, "large")
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO corpus_files (id, corpus_id, filename, sha256, processing_status) "
+                "SELECT 'photo-' || n, :corpus, 'photo-' || n || '.tiff', '', 'rejected' FROM generate_series(1, 5000) n"
+            ),
+            {"corpus": corpus},
+        )
+    for ext in ("log", "text"):
+        filename = "Build." + ext
+        blob = store_corpus_bytes(corpus, filename, b"Error, ERROR. not_an_error")
+        files = factory.corpus_files_repo()
+        fid = files.add(
+            corpus_id=corpus,
+            filename=filename,
+            sha256=blob.sha256,
+            size_bytes=blob.size_bytes,
+            storage_path=blob.storage_path,
+            file_type=ext,
+        )
+        files.set_status(fid, status="indexed")
+    revisions = []
+    query = counts.DocumentCountsQuery("Build", word="error")
+    result = counts.run_document_counts(READER, corpus, query, note_file_revisions=revisions.extend)
+    assert result.status == "complete" and result.inventory_files == 5002
+    assert len(revisions) == 5002 and ("photo-1", "") in revisions
+    assert result.matched_files == 2 and result.total_occurrences == 4
+    assert {row.filename for row in result.files} == {"Build.log", "Build.text"}
+
+    count = counts._count
+
+    def interleave(*args):
+        result = count(*args)
+        with pg_engine_at_head.begin() as conn:
+            conn.execute(sa.text("UPDATE corpus_files SET filename='Build.tiff' WHERE id='photo-1'"))
+        return result
+
+    monkeypatch.setattr(counts, "_count", interleave)
+    revisions.clear()
+    changed = counts.run_document_counts(READER, corpus, query, note_file_revisions=revisions.extend)
+    assert changed.status == "incomplete" and not changed.files and not revisions
