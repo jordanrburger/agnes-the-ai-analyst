@@ -241,3 +241,19 @@ body:has(.viewer-page[data-page-scroll]) {
     display: none;
   }
 }
+
+@media (max-width: 1024px) {
+  .viewer-page > .record-bar {
+    transition: margin-top 0.2s ease;
+  }
+
+  [data-chrome-hidden] .viewer-page > .record-bar:not(:focus-within) {
+    margin-top: calc(-1 * var(--record-bar-height) - 1px);
+  }
+}
+
+@media (max-width: 1024px) and (prefers-reduced-motion: reduce) {
+  .viewer-page > .record-bar {
+    transition: none;
+  }
+}

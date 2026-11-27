@@ -4280,6 +4280,18 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
         position: sticky;
         top: 0;
     }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) {
+        transition: transform 0.2s ease, margin-bottom 0.2s ease;
+    }
+    html[data-ui-layout="rail"][data-chrome-hidden] .rail:not(.is-nav-open):not(:focus-within) {
+        transform: translateY(-100%);
+    }
+    html[data-ui-layout="rail"][data-chrome-hidden] body:has(.rail) {
+        --app-header-height: 0px;
+    }
+    html[data-ui-layout="rail"][data-chrome-hidden] body:has(.container--app-screen) .rail:not(.is-nav-open):not(:focus-within) {
+        margin-bottom: calc(-1 * var(--rail-bar-h, 0px));
+    }
     html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread {
         position: relative;
     }
@@ -4354,6 +4366,9 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
 @media (max-width: 1024px) and (prefers-reduced-motion: reduce) {
     html[data-ui-layout="rail"] .rail.is-nav-open {
         animation: none;
+    }
+    html[data-ui-layout="rail"] .rail:not(.is-nav-open) {
+        transition: none;
     }
 }
 
