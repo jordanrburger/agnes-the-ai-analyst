@@ -102,6 +102,8 @@ const MARKDOWN_LINES = 16
 
 type MarkdownView = 'preview' | 'exact'
 
+const LINK_OR_IMAGE = /\]\(|\]\[|<https?:|^\s*\[[^\]]+\]:/m
+
 function MarkdownValue({ name, text }: { name: string; text: string }) {
   const [view, setView] = useState<MarkdownView>('preview')
   const label = humanize(name)
@@ -122,9 +124,16 @@ function MarkdownValue({ name, text }: { name: string; text: string }) {
           <Segmented.Item value="exact">Exact text</Segmented.Item>
         </Segmented>
         {view === 'preview' ? (
-          <ReadMore lines={MARKDOWN_LINES}>
-            <ProseInline source={text} />
-          </ReadMore>
+          <>
+            <ReadMore lines={MARKDOWN_LINES}>
+              <ProseInline source={text} />
+            </ReadMore>
+            {LINK_OR_IMAGE.test(text) && (
+              <span className="tw:text-sm tw:text-muted-foreground">
+                Links and images show their text only. Exact text shows where each one points.
+              </span>
+            )}
+          </>
         ) : (
           <Text text={text} label={label} />
         )}

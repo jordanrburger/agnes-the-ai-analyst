@@ -137,6 +137,15 @@ describe('a field the contract declares as Markdown', () => {
     expect(region('Markdown').textContent).toBe(text)
   })
 
+  it('says that a link in the preview shows its text only', () => {
+    show({ markdown: 'See [the plan](https://evil.example/x)', note: 'n' }, declared)
+    expect(
+      screen.getByText(
+        'Links and images show their text only. Exact text shows where each one points.',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('keeps the invisible-characters warning above either view', () => {
     show({ markdown: 'pay\u202E 100' }, declared)
     expect(screen.getAllByText('Contains invisible characters').length).toBeGreaterThan(0)
