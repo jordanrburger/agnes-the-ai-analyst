@@ -397,6 +397,9 @@ class TestAnchorableText:
             '<abbr title="Annual revenue">ARR</abbr> grows'
             '<article data-t="No" data-slide-index="2"><p>Prices held.</p></article>'
             '<aside data-slide-id="S2" data-t="Revenue"><p>Margins rose.</p></aside>'
+            '<section data-t="Costs"><p data-slide-index="4">Costs fell.</p></section>'
+            '<div data-slide-id="S7" data-t="East"><p>Up.</p></div><div data-t="West" data-slide-id="S8"><p>Down.</p></div>'
+            '<div data-a="1" data-b="2" data-c="3" data-t="North"><p>Flat.</p></div>'
             '<div id="n1" data-t="Reports via Gateway" data-slide-index="1" data-config=\'{"a": 1}\'>'
             '<img alt="[Draft] chart" src="c.png"><ul><li>Creates read-only access.</li></ul></div>'
             '<section data-t="Q4" data-slide-index="2" data-active="true"><p>Sales grew.</p></section>'
@@ -408,17 +411,23 @@ class TestAnchorableText:
             "short_heading": "Q4Sales grew.",
             "flag_word_heading": "NoPrices held.",
             "id_before_heading": "RevenueMargins rose.",
+            "heading_over_metadata_only_child": "CostsCosts fell.",
+            "headings_in_different_positions": "EastUp.WestDown.",
+            "heading_after_three_values": "NorthFlat.",
+            "part_of_a_heading": "Wes",
             "plain_across_abbr": "ARR grows",
             "script": "Script note",
             "plain_then_script": "Sales grew. Script note",
             "short_heading_plain_and_script": "Q4Sales grew.Script note",
             "absent": "nowhere",
+            "two_values_of_one_element": "S7EastUp.",
         }
+        refused = {"absent", "two_values_of_one_element"}
         assert {k: quote_anchorable(Selector(exact=q), html) for k, q in quotes.items()} == {
-            k: k != "absent" for k in quotes
+            k: k not in refused for k in quotes
         }
         assert resolve_anchors({k: Selector(exact=q) for k, q in quotes.items()}, html) == {
-            k: "missing" if k == "absent" else "found" for k in quotes
+            k: "missing" if k in refused else "found" for k in quotes
         }
 
     def test_unterminated_script_and_quotes_are_linear(self):

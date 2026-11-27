@@ -536,59 +536,129 @@ def visible_text_of_html(html: str) -> str:
     return _normalize("".join(part for part in parser.parts if isinstance(part, str)))
 
 
-MAX_ATTRIBUTE_VARIANTS = 3
 _CACHED_HTML_CHARS = 2_000_000
 
 
-def _attribute_texts(html: str) -> tuple[str, list[str]]:
+@dataclass(frozen=True)
+class _AnchorIndex:
+    texts: tuple[str, ...]
+    base: str
+    slots: tuple[tuple[int, tuple[str, ...]], ...]
+    slots_by_value: dict[str, tuple[int, ...]]
+
+
+def _build_anchor_index(html: str) -> _AnchorIndex:
     parser = _VisibleText(with_attributes=True)
     parser.feed(html)
     parser.close()
-    parts = parser.parts
-    visible = _normalize("".join(part for part in parts if isinstance(part, str)))
-    widest = max((len(part) for part in parts if isinstance(part, tuple)), default=0)
-    variants = [
-        _normalize("".join(part if isinstance(part, str) else f" {part[min(index, len(part) - 1)]} " for part in parts))
-        for index in range(min(widest, MAX_ATTRIBUTE_VARIANTS))
-    ]
-    return visible, variants
-
-
-def _build_anchor_haystacks(html: str) -> tuple[str, ...]:
-    visible, variants = _attribute_texts(html)
+    pieces: list[str] = []
+    slots: list[tuple[int, tuple[str, ...]]] = []
+    offset = 0
+    for part in parser.parts:
+        if isinstance(part, str):
+            piece = _squash(part)
+            pieces.append(piece)
+            offset += len(piece)
+            continue
+        values = tuple(dict.fromkeys(value for value in (_squash(text) for text in part) if value))
+        if values:
+            slots.append((offset, values))
+    visible = "".join(pieces)
     scripts = _squash(script_literal_text(html))
-    attributed = tuple(dict.fromkeys(_squash(text) for text in variants))
-    with_scripts = tuple(text + scripts for text in attributed) if scripts else ()
-    return (_squash(visible), _squash(text_of_html(html)) + scripts, *attributed, *with_scripts)
+    slots_by_value: dict[str, list[int]] = {}
+    for index, (_, values) in enumerate(slots):
+        for value in values:
+            slots_by_value.setdefault(value, []).append(index)
+    return _AnchorIndex(
+        texts=(visible, _squash(text_of_html(html)) + scripts),
+        base=visible + scripts,
+        slots=tuple(slots),
+        slots_by_value={value: tuple(indexes) for value, indexes in slots_by_value.items()},
+    )
 
 
-_cached_anchor_haystacks = functools.lru_cache(maxsize=8)(_build_anchor_haystacks)
+_cached_anchor_index = functools.lru_cache(maxsize=8)(_build_anchor_index)
 
 
-def anchor_haystacks(html: str) -> tuple[str, ...]:
+def _anchor_index(html: str) -> _AnchorIndex:
     html = html or ""
     if len(html) > _CACHED_HTML_CHARS:
-        return _build_anchor_haystacks(html)
-    return _cached_anchor_haystacks(html)
+        return _build_anchor_index(html)
+    return _cached_anchor_index(html)
+
+
+def _continues_through_slots(index: _AnchorIndex, needle: str, start: tuple[int, int, int], seen: set) -> bool:
+    base, slots = index.base, index.slots
+    stack = [start]
+    while stack:
+        at, cursor, slot = stack.pop()
+        while (at, slot) not in seen:
+            seen.add((at, slot))
+            if at == len(needle):
+                return True
+            stop = slots[slot][0] if slot < len(slots) else len(base)
+            if len(needle) - at <= stop - cursor:
+                if base.startswith(needle[at:], cursor):
+                    return True
+                break
+            if not base.startswith(needle[at : at + stop - cursor], cursor):
+                break
+            at += stop - cursor
+            cursor = stop
+            for value in slots[slot][1]:
+                if needle.startswith(value, at):
+                    stack.append((at + len(value), cursor, slot + 1))
+                elif value.startswith(needle[at:]):
+                    return True
+            slot += 1
+    return False
+
+
+def _matches_with_attributes(index: _AnchorIndex, needle: str) -> bool:
+    seen: set = set()
+    for value, slot_indexes in index.slots_by_value.items():
+        if value not in needle:
+            if needle in value:
+                return True
+            continue
+        at = needle.find(value)
+        while at != -1:
+            head = needle[:at]
+            for slot in slot_indexes:
+                offset = index.slots[slot][0]
+                if (
+                    offset >= at
+                    and index.base.startswith(head, offset - at)
+                    and _continues_through_slots(index, needle, (at + len(value), offset, slot + 1), seen)
+                ):
+                    return True
+            at = needle.find(value, at + 1)
+    return False
 
 
 def quote_anchorable(selector: Selector, html: str) -> bool:
     needle = _squash(selector.exact)
-    return bool(needle) and any(needle in haystack for haystack in anchor_haystacks(html))
+    if not needle:
+        return False
+    index = _anchor_index(html)
+    return any(needle in text for text in index.texts) or _matches_with_attributes(index, needle)
 
 
 def resolve_anchors(selectors: dict[str, Selector], html: str) -> dict[str, str]:
+    index = _anchor_index(html)
     states = dict.fromkeys(selectors, "missing")
     pending = dict(selectors)
-    for haystack in anchor_haystacks(html):
+    for text in index.texts:
         for key, selector in list(pending.items()):
-            state = locate(selector, haystack, squashed=True)
+            state = locate(selector, text, squashed=True)
             if state == "found":
                 del pending[key]
             if state != "missing" and states[key] == "missing" or state == "found":
                 states[key] = state
-        if not pending:
-            break
+    for key, selector in pending.items():
+        needle = _squash(selector.exact)
+        if needle and _matches_with_attributes(index, needle):
+            states[key] = "found"
     return states
 
 
