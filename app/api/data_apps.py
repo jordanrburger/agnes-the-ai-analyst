@@ -5293,12 +5293,20 @@ def _left_pause_mode(row: dict) -> bool:
     return row.get("sleep_mode") != "pause"
 
 
+def _asleep_since(row: dict) -> datetime | None:
+    stamps = [_aware_utc(row["updated_at"])] if row.get("updated_at") is not None else []
+    idle_since = _idle_since(row)
+    if idle_since is not None and row.get("idle_timeout_s") is not None:
+        stamps.append(idle_since + timedelta(seconds=int(row["idle_timeout_s"])))
+    return min(stamps, default=None)
+
+
 def _pause_expired(row: dict, cfg: dict, now: datetime) -> bool:
     if row.get("sleep_mode") != "pause" or row.get("state_detail") == PAUSE_RELEASED_DETAIL:
         return False
     hold = _stop_paused_after_s(row, cfg)
-    asleep_since = row.get("updated_at")
-    return hold > 0 and asleep_since is not None and (now - _aware_utc(asleep_since)).total_seconds() > hold
+    asleep_since = _asleep_since(row)
+    return hold > 0 and asleep_since is not None and (now - asleep_since).total_seconds() > hold
 
 
 def _free_paused_container_held(repo: Any, row: dict, eligible: Callable[[dict], bool]) -> bool:

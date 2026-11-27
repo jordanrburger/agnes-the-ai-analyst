@@ -137,3 +137,19 @@ def test_switching_a_sleeping_paused_app_to_recreate_frees_its_memory(env, extra
     assert r.status_code == 200, r.text
     assert env["runner"].stop_calls == [("survey", "recreate")]
     assert data_apps_repo().get_by_slug("survey")["state"] == "sleeping"
+
+
+def test_editing_a_sleeping_app_does_not_restart_its_pause_time(env):
+    from src.repositories import data_apps_repo
+
+    repo = data_apps_repo()
+    repo.set_stop_paused_after_s("survey", 3600)
+    repo.set_state(repo.get_by_slug("survey")["id"], "sleeping")
+    with repo._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE data_apps SET last_request_at = now() - make_interval(hours => 6) WHERE slug = 'survey'")
+        )
+    repo.set_description_override("survey", "edited while asleep")
+
+    r = env["client"].post("/api/data-apps/reap-idle", headers=_auth(env["admin_token"]))
+    assert r.json()["released"] == ["survey"]
