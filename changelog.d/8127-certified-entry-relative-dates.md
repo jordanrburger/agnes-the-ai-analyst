@@ -5,6 +5,7 @@
   looks forward), so a dashboard on certified queries shows today's pipeline or
   the last 12 closed months without being published again. The form is stored
   as written and resolved in UTC at every run; the run evidence shows both. A
-  result of an earlier day is hidden until the entry is refreshed. `sql` entries
-  accept the same new forms. Certification and the certified-query run endpoint
+  result computed for other dates is hidden and refreshed on open. `sql` entries
+  accept the same new forms, and `agnes artifact query --param` takes them as
+  `name=months_ago:12`. Certification and the certified-query run endpoint
   still take literal dates only.

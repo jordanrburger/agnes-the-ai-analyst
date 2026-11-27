@@ -719,6 +719,7 @@ def test_a_certified_entry_stores_relative_dates_as_written_and_moves_with_the_u
     assert live.certified_denial(pub, query, VIEWER, proof) is not None
     moved = live.snapshot(pub, "big")
     assert moved["rows"] == [] and moved["verification"]["reason"] == "dates_moved"
+    assert live.auto_refresh_candidates(pub) == ["big"]
 
     assert live.next_allowed_at(pub) is None
     second = _dated_sql("2025-12-01", "2026-12-01", "2026-12-02")
@@ -758,3 +759,21 @@ def test_certification_and_the_run_endpoint_keep_literal_dates_only():
         binder.coerce_value("date", "today", "as_of")
     with pytest.raises(binder.CertifiedQueryError):
         binder.coerce_value("date", {"months_ago": 0}, "as_of")
+
+
+def test_a_viewer_result_of_moved_dates_is_a_miss(svc, repos, certified, live, runner, monkeypatch):
+    certified["recertify"](DATED_SQL, DATED_PARAMETERS)
+    _on(monkeypatch, "2026-11-24")
+    params = {"date_from": {"months_ago": 1}, "date_to": {"months_ago": 0}, "as_of": "today"}
+    pub = _artifact(svc, repos, mode="viewer", queries=[{"name": "big", "certified_query": SLUG, "params": params}])
+    live.refresh_viewer(pub, viewer=VIEWER)
+    assert live.snapshot(pub, "big", viewer=VIEWER) is not None
+    _on(monkeypatch, "2026-11-25")
+    assert live.snapshot(pub, "big", viewer=VIEWER) is None
+
+
+def test_the_cli_sends_a_relative_date_param_as_an_object():
+    from cli.commands.artifact import _filters_body
+
+    body = _filters_body(None, None, None, ["from=months_ago:12", "to=year_start:-1", "as_of=today"])
+    assert body["params"] == {"from": {"months_ago": 12}, "to": {"year_start": -1}, "as_of": "today"}

@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import re
 import shlex
 import time
 from pathlib import Path
@@ -2060,6 +2061,9 @@ def _filter_value(raw: str) -> Any:
     return rest.lower() == "true"
 
 
+_RELATIVE_PARAM = re.compile(r"(days_ago|months_ago|month_end_ago|year_start):(-?\d+)")
+
+
 def _filters_body(
     filters: list[str] | None, date_from: str | None, date_to: str | None, params: list[str] | None = None
 ) -> dict:
@@ -2072,6 +2076,10 @@ def _filters_body(
                 raise typer.BadParameter(f"--param takes NAME=VALUE, got {item!r}")
             if key in values:
                 raise typer.BadParameter(f"--param {key} is given twice")
+            relative = _RELATIVE_PARAM.fullmatch(raw)
+            if relative:
+                values[key] = {relative.group(1): int(relative.group(2))}
+                continue
             value = _filter_value(raw)
             values[key] = value["date"] if isinstance(value, dict) else value
         body["params"] = values
@@ -2130,7 +2138,8 @@ def query(
         None,
         "--param",
         help="NAME=VALUE for a sql entry that declares parameters (e.g. from=2026-01-01 --param to=2026-03-31). "
-        "Values are text unless prefixed int: float: or bool:; a date is YYYY-MM-DD or today",
+        "Values are text unless prefixed int: float: or bool:; a date is YYYY-MM-DD, today, days_ago:N, "
+        "months_ago:N, month_end_ago:N or year_start:N",
     ),
 ):
     """Show one published query's current result as you would see it.

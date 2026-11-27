@@ -272,8 +272,8 @@ newest certified version of their query. A `date` param takes the same relative
 forms, stored as written and resolved at every run, so a dashboard that should
 move with the day never needs a fixed date: `"as_of": "today"`, or
 `"date_from": {"months_ago": 12}, "date_to": {"months_ago": 0}` for the last 12
-closed months. After midnight UTC the day before's numbers are hidden until
-the entry is refreshed. Only when the person asks to keep the
+closed months. When a new UTC day changes the resolved dates, the old numbers
+are hidden and the entry is refreshed on open. Only when the person asks to keep the
 version certified now, lock it: `artifact_data_settings(id,
 certified_locks={"name": true})` (CLI `--lock name`), or `"lock": true` on the
 entry when publishing. Once a newer version exists the numbers stay but are

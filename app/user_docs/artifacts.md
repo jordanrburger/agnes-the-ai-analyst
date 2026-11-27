@@ -1723,7 +1723,8 @@ report that uses each reader's own access, so what they may see still
 applies. Numbers from your own SQL stay marked *Not verified*. A period
 someone already picked is answered from a short-lived cache, and each new one
 counts against the report's hourly limit. From the command line use `agnes
-artifact query <id> <name> --param from=2026-01-01 --param to=2026-03-31`. A
+artifact query <id> <name> --param from=2026-01-01 --param to=2026-03-31`; a
+relative date is written `--param from=months_ago:12`. A
 read-only report with a period control is an artifact; an app is for readers
 who need to type free-form input or change data.
 
@@ -1743,8 +1744,9 @@ years ago). A negative N looks forward: `{"months_ago": -1}` is the first day of
 next month. Dates are counted in UTC and worked out again at every refresh, so a
 "current pipeline" with `"as_of": "today"` or "the last 12 closed months" with
 `"date_from": {"months_ago": 12}, "date_to": {"months_ago": 0}` stays current
-without publishing again. After midnight UTC the numbers of the day before are
-hidden until the entry is refreshed. While an admin has metric governance turned
+without publishing again. When a new UTC day changes the resolved dates, the
+numbers of the earlier dates are hidden and the entry is refreshed when the
+report is opened. While an admin has metric governance turned
 off, the report does not take over a new certification. You get one Inbox
 notification when a query your reports use is certified again: who certified it,
 what changed and which of your reports use it. You do not have to do anything.

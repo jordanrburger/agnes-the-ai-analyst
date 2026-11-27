@@ -1561,8 +1561,13 @@ An entry may also carry `"reader_filters": ["country"]` and
   carries the resolved `params_echo` and the stored `params_stored`. A
   malformed or out-of-bounds form, or one on a parameter that is not a `date`,
   answers `422` naming the parameter. A stored result whose `params_echo`
-  differs from today's resolution is withheld as `dates_moved` and refreshed
-  on open, so a result of an earlier UTC day is never served for a later one.
+  differs from today's resolution is withheld as `dates_moved` (a cache miss
+  for a `viewer` reader) and refreshed on open without waiting for the
+  refresh interval, so a result is never served for dates other than the ones
+  it was computed for; a window whose resolved dates did not change (a month
+  window inside one month) keeps its result. The CLI writes a relative date
+  as `--param name=months_ago:12` (also `days_ago:`, `month_end_ago:`,
+  `year_start:`).
   Certification references, `certify`, the daily check and the certified-query
   run endpoint keep literal dates only. Example dashboard: "current pipeline"
   `{"as_of": "today"}`; "last 12 closed months" `{"date_from": {"months_ago":

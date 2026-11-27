@@ -575,7 +575,10 @@ class LiveDataService:
             query = manifest.get(name)
             if not over_inputs and query is not None:
                 held = self._certified_hold(artifact, query, stored, "viewer")
-                superseded = held is not None and held.reason == certified_entries.CERTIFICATION_SUPERSEDED
+                superseded = held is not None and held.reason in (
+                    certified_entries.CERTIFICATION_SUPERSEDED,
+                    certified_entries.DATES_MOVED,
+                )
                 if superseded and not certified_entries.current(query).frozen:
                     return None
             if self._failed_run_due(artifact, stored, now, over_inputs):
@@ -803,7 +806,12 @@ class LiveDataService:
             registry_rows = self.catalog.list_all() if certified_queries else []
             for query in certified_queries:
                 row = rows.get(query.name)
-                if self._older_than(row, now, floor) and self._refreshable_on_open(query, now, row, registry_rows):
+                moved = row is not None and certified_entries.dates_moved(
+                    row.get("evidence"), certified_entries.current(query)
+                )
+                if (moved or self._older_than(row, now, floor)) and self._refreshable_on_open(
+                    query, now, row, registry_rows
+                ):
                     due.add(query.name)
         except RequiresPostgresBackend:
             return set()
