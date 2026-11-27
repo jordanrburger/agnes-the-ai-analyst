@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.api.session_sensitivity_models import CategoryScore, rating_out
@@ -45,6 +45,8 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.cursor import MAX_OFFSET
 from app.services import usage_stats
 from app.switches import switch_value
+from src.access_policy import PolicyError, PolicyIdentityUnresolvable
+from src.audit_helpers import log_safe
 from src.repositories import (
     audit_repo,
     users_repo,
@@ -519,6 +521,73 @@ def get_activity_summary(
         "leaderboard": leaderboard,
         "skills": skills,
     }
+
+
+class EnterpriseScope(BaseModel):
+    people: int
+    only_you: bool
+    first_day: str | None = None
+    last_day: str | None = None
+    fetched_at: str | None = None
+
+
+class EnterpriseProduct(BaseModel):
+    product: str | None = None
+    tokens: int
+    requests: int
+    counted_by_otel: bool
+
+
+class EnterpriseUsage(EnterpriseScope):
+    tokens_outside_claude_code: int
+    products: list[EnterpriseProduct]
+
+
+class EnterpriseCount(BaseModel):
+    metric: str
+    value: int
+
+
+class EnterpriseEngagement(EnterpriseScope):
+    counts: list[EnterpriseCount]
+
+
+class ClaudeEnterpriseActivityResponse(BaseModel):
+    days: int
+    usage: EnterpriseUsage | None = None
+    engagement: EnterpriseEngagement | None = None
+
+
+@router.get("/claude-enterprise", response_model=ClaudeEnterpriseActivityResponse)
+def get_claude_enterprise_activity(
+    days: str | None = Query(None, description="Period in days; one of 7, 30 or 90, anything else falls back to 30"),
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> dict:
+    """Claude Enterprise seat usage and engagement for the Activity center:
+    totals by product over the rows the caller's package grant and row policy
+    allow. ``usage`` and ``engagement`` are ``null`` when the caller cannot
+    read that table or it has not synced yet. A read that returns either is
+    audited as ``usage.claude_enterprise_view``."""
+    from app.services.activity_summary import resolve_period_days
+    from app.services.claude_enterprise_activity import read_claude_enterprise_activity
+
+    period_days = resolve_period_days(days)
+    try:
+        found = read_claude_enterprise_activity(user, period_days, conn)
+    except PolicyIdentityUnresolvable as exc:
+        raise HTTPException(status_code=403, detail=exc.detail())
+    except PolicyError as exc:
+        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+    if found["table_ids"]:
+        log_safe(
+            user_id=str(user["id"]),
+            action="usage.claude_enterprise_view",
+            resource="claude_enterprise_usage",
+            params={"days": period_days, "tables": found["table_ids"]},
+            result="success",
+        )
+    return {"days": period_days, "usage": found["usage"], "engagement": found["engagement"]}
 
 
 # ---------------------------------------------------------------------------

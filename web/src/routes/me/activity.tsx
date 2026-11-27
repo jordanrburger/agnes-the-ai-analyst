@@ -53,6 +53,12 @@ function MeActivityRoute() {
     placeholderData: keepPreviousData,
   })
 
+  const enterprise = useQuery({
+    queryKey: ['me-activity', 'claude-enterprise', days],
+    queryFn: () => meActivityApi(api).claudeEnterprise(days),
+    placeholderData: keepPreviousData,
+  })
+
   useEffect(() => {
     document.title = `Activity center — ${bootstrap.instance.name}`
   }, [bootstrap.instance.name])
@@ -69,6 +75,11 @@ function MeActivityRoute() {
     onDaysChange: (next: number) => setSearch({ days: next }),
     onRhythmChange: (next: RhythmMetric) => setSearch({ rhythm: next }),
     onViewChange: (next: RecordView) => setSearch({ view: next }),
+    enterprise: {
+      data: enterprise.data,
+      failed: enterprise.isError,
+      retry: () => void enterprise.refetch(),
+    },
   }
 
   return (
