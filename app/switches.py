@@ -1842,27 +1842,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="review_status_column",
-        purpose="rollout",
-        issue=5706,
-        introduced="2026-10-27",
-        default_on_since="2026-11-04",
-        config_keys=("features", "review_status_column"),
-        env_var="",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Review list worked out for the viewer: each waiting proposal shows one Status, the next step "
-            "for the person looking with the check result as a second line, and Waiting lists what that "
-            "person can decide now first. Applied and Rejected show who decided, when and the note, newest "
-            "decision first. Semantic-layer proposals are titled by metric and field and show the edit as "
-            "a before and after. Off: separate Check and Next step columns, newest first, as before."
-        ),
-    ),
-    Switch(
         name="session_analysis_skill_proposals",
         purpose="config",
         config_keys=("session_analysis", "skill_proposals", "enabled"),

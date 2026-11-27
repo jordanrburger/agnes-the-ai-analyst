@@ -3916,15 +3916,6 @@ FIELDS: dict[str, _Field] = {
         "people pin an app or a page of an app to the left menu. Needs a Postgres-backed instance. Off by default.",
         "control": "toggle",
     },
-    "features.review_status_column": {
-        "label": "Review list worked out for each reviewer",
-        "area": "knowledge",
-        "group": "Company memory",
-        "tier": "advanced",
-        "help": "The Review list shows one Status per proposal, the next step for the person viewing, and lists "
-        "what they can decide now first. On by default. Off: separate Check and Next step columns, newest first.",
-        "control": "toggle",
-    },
     "features.brain_pages": {
         "label": "Brain pages",
         "area": "knowledge",

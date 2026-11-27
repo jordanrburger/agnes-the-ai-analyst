@@ -12958,15 +12958,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Findings on. OFF by default. Takes effect on the next daily run and page load."
             ),
         },
-        "review_status_column": {
-            "kind": "bool",
-            "default": _flag_default("features", "review_status_column", False),
-            "hint": (
-                "The Review list shows one Status per proposal, worked out for the person viewing, and lists "
-                "what they can decide now first. ON by default. Off: separate Check and Next step columns, newest "
-                "first. Takes effect on the next page load."
-            ),
-        },
         "mcp_skill_read": {
             "kind": "bool",
             "default": _flag_default("features", "mcp_skill_read", False),

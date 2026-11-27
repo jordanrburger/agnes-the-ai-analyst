@@ -249,7 +249,6 @@ export const BootstrapSchema = z.object({
       decision_owner: z.boolean().optional(),
       topic_findings: z.boolean().optional(),
       curated_domain_ids: z.array(z.string()).optional(),
-      review_status: z.boolean().optional(),
       team_hint: z.boolean().optional(),
       data_requests: z.boolean().optional(),
       curator_routing: z.boolean().optional(),

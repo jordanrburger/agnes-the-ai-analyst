@@ -43865,7 +43865,6 @@ export interface components {
             metric_owner: boolean;
             question_decide?: boolean | null;
             questions?: boolean | null;
-            review_status?: boolean | null;
             skill_proposals?: boolean | null;
             team_hint?: boolean | null;
             topic_findings?: boolean | null;

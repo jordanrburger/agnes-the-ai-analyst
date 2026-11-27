@@ -51,7 +51,6 @@ export interface ProposalHandlers {
   curatedDomainIds?: readonly string[]
   cosign?: (domainId: string) => void
   passToOwners?: () => void
-  readable?: boolean
   approveLabel?: string
   holdApprove?: boolean
   approve: () => void
@@ -161,7 +160,7 @@ export function proposalHeader(
     menu.push({ label: 'Ask the Decision Owners…', onSelect: handlers.passToOwners })
   return {
     eyebrow: gap ? 'Source gap' : 'Improvement proposal',
-    title: proposalTitle(proposal, handlers.readable),
+    title: proposalTitle(proposal),
     subtitle: proposalChange(proposal, true),
     back: proposalBack(proposal, handlers.isAdmin, reviewHref),
     status: movedToMemory(proposal)
@@ -339,33 +338,13 @@ function statementSection(proposal: Proposal, current: Item | null): DetailSecti
   }
 }
 
-function semanticSection(proposal: Proposal, readable: boolean): DetailSection | null {
+function semanticSection(proposal: Proposal): DetailSection | null {
   const edit = proposal.semantic
   if (!edit) return null
-  if (readable)
-    return {
-      id: 'semantic',
-      title: 'Semantic layer edit',
-      body: <SemanticEditChange action={proposal.action} edit={edit} />,
-    }
   return {
     id: 'semantic',
     title: 'Semantic layer edit',
-    body: (
-      <FactList
-        facts={[
-          { label: 'Address', value: edit.address },
-          { label: 'Operation', value: edit.op },
-          { label: 'Source text', value: edit.base_text || '–' },
-          { label: 'Readers see now', value: edit.current_text || '–' },
-          { label: 'Proposed text', value: edit.new_text },
-          {
-            label: 'Data probe',
-            value: [edit.probe_verdict, edit.probe_reason].filter(Boolean).join(': '),
-          },
-        ]}
-      />
-    ),
+    body: <SemanticEditChange action={proposal.action} edit={edit} />,
   }
 }
 
@@ -404,7 +383,6 @@ export function proposalSections(
     client: ImprovementApi
     current: Item | null
     isAdmin: boolean
-    readable?: boolean
     skillApply?: boolean
   },
 ): DetailSection[] {
@@ -415,7 +393,7 @@ export function proposalSections(
     ].filter((s): s is DetailSection => s !== null)
   const sections: (DetailSection | null)[] = [
     statementSection(proposal, ctx.current),
-    semanticSection(proposal, ctx.readable ?? false),
+    semanticSection(proposal),
     teachingSection(proposal),
     evidenceSection(proposal, ctx.isAdmin),
     checksSection(proposal, ctx.client),

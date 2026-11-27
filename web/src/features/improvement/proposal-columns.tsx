@@ -3,10 +3,7 @@ import { InfoTip, TitleCell, Timestamp, type Column, type Facet } from '../../pa
 import { AudienceHintNote } from './AudienceHintNote'
 import { autopilotOn } from './autopilot'
 import { DomainCell } from './DomainCell'
-import { skillChecked } from './check-state'
-import { CheckMark } from './CheckMark'
 import { proposalChange, whyText } from './format'
-import { NextStepCell } from './NextStepCell'
 import { ReachCell } from './ReachCell'
 import { STATUS_GROUP_LABELS, statusGroup } from './review-status'
 import { semanticTitle } from './semantic-title'
@@ -21,13 +18,10 @@ export const PROPOSAL_VIEWS: readonly { id: ProposalView; label: string }[] = [
   { id: 'rejected', label: 'Rejected' },
 ]
 
-export function proposalTitle(
-  row: Pick<ProposalSummary, 'semantic' | 'title'>,
-  readable = false,
-): string {
+export function proposalTitle(row: Pick<ProposalSummary, 'semantic' | 'title'>): string {
   const address = row.semantic?.address
   if (!address) return row.title
-  return (readable ? semanticTitle(address) : null) ?? address
+  return semanticTitle(address) ?? address
 }
 
 export function proposalStatement(row: ProposalSummary): string {
@@ -40,7 +34,7 @@ export const STATUS_FACET: Facet<ProposalSummary> = {
   values: (row) => [STATUS_GROUP_LABELS[statusGroup(row)]],
 }
 
-export type StateFacet = 'check' | 'status' | 'none'
+export type StateFacet = 'status' | 'none'
 
 const TOPIC_COLUMN: Column<ProposalSummary> = {
   id: 'topic',
@@ -48,75 +42,6 @@ const TOPIC_COLUMN: Column<ProposalSummary> = {
   headTitle: 'The Conversation Topic most of the evidence conversations sit in',
   compact: 'hide',
   cell: (row) => row.topic?.topic_name ?? row.skill?.topic_name ?? '–',
-}
-
-export function proposalColumns(
-  showTarget: boolean,
-  domains: Domain[],
-  linkFor: (row: ProposalSummary) => string,
-  showTopic = false,
-  showHint = false,
-): Column<ProposalSummary>[] {
-  const columns: Column<ProposalSummary>[] = [
-    {
-      id: 'title',
-      header: 'Proposal',
-      cell: (row) => (
-        <TitleCell
-          href={linkFor(row)}
-          title={proposalTitle(row)}
-          badge={
-            <Badge variant="pill" color="blue-inverse">
-              {proposalChange(row, showTarget)}
-            </Badge>
-          }
-          description={proposalStatement(row)}
-        />
-      ),
-    },
-    { id: 'why', header: 'Why', cell: (row) => whyText(row) },
-    {
-      id: 'reaches',
-      header: 'Reaches',
-      cell: (row) =>
-        row.skill ? (
-          'Not applied yet'
-        ) : (
-          <span className="tw:inline-flex tw:flex-col tw:gap-1">
-            <ReachCell shared={row.shared_with} domains={domains} showReason={false} />
-            {showHint && <AudienceHintNote proposal={row} />}
-          </span>
-        ),
-    },
-    {
-      id: 'domain',
-      header: 'Domain',
-      compact: 'hide',
-      cell: (row) => (
-        <DomainCell
-          domainIds={row.domain_ids}
-          unsharedIds={row.shared_with.unshared_domains}
-          domains={domains}
-        />
-      ),
-    },
-    {
-      id: 'check',
-      header: 'Check',
-      cell: (row) =>
-        row.skill && !skillChecked(row) ? '–' : <CheckMark proposal={row} withReason />,
-    },
-    {
-      id: 'next',
-      header: 'Next step',
-      cell: (row) => <NextStepCell proposal={row} domains={domains} />,
-    },
-    { id: 'created', header: 'Created', cell: (row) => <Timestamp value={row.created_at} /> },
-  ]
-  if (showTopic) columns.splice(2, 0, TOPIC_COLUMN)
-  return autopilotOn()
-    ? columns.filter((column) => column.id !== 'domain' && column.id !== 'check')
-    : columns
 }
 
 const titleColumn = (
@@ -128,7 +53,7 @@ const titleColumn = (
   cell: (row) => (
     <TitleCell
       href={linkFor(row)}
-      title={proposalTitle(row, true)}
+      title={proposalTitle(row)}
       badge={
         <Badge variant="pill" color="blue-inverse">
           {proposalChange(row, showTarget)}
