@@ -325,7 +325,7 @@ async def test_copilot_subagent_disallowed_tools_remove_only_the_named_tools(tmp
     assert {"agnes", "agnes-foundation"} <= bridge.known_servers()
     assert [agent.get("tools") for agent in options["custom_agents"]] == [
         None,
-        ["agnes-foundation-catalog"],
+        ["agnes-core-catalog"],
         ["agnes-catalog"],
         None,
     ]
