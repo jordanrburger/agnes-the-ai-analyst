@@ -277,6 +277,8 @@ body {
 
 body:has(.container--app-screen) { overflow: hidden; }
 .container.container--app-screen { max-width: none; padding: 0; }
+body:has(.container--app-screen) { min-height: 0; }
+.container.container--app-screen { min-height: 0; }
 .container.container--app-screen > footer { display: none; }
 .container.container--app-screen > main { margin: 0; padding: 0; }
 
