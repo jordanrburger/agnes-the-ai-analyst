@@ -173,18 +173,12 @@ function DataAppViewRoute() {
   const appHref = `/apps/view/${encodeURIComponent(slug)}${appQuery ? `?${appQuery}` : ''}`
   const setOps = (tab: AppOpsTab) =>
     void navigate({
-      search: (prev) => {
-        const { settings: _closed, ...rest } = prev
-        return { ...rest, ops: tab }
-      },
+      search: (prev) => ({ ...prev, settings: undefined, ops: tab }),
       replace: search.ops !== undefined,
     })
   const setSheet = (section: AppSheetSection | null) =>
     void navigate({
-      search: (prev) => {
-        const { settings: _closed, ...rest } = prev
-        return section ? { ...rest, settings: section } : rest
-      },
+      search: (prev) => ({ ...prev, settings: section ?? undefined }),
       replace: search.settings !== undefined,
     })
   const pinItems = usePinMenu({
