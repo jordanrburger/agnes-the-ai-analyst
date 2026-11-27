@@ -44,7 +44,11 @@ export const clipExcerpt = (text: string) => {
   return chars.length <= EXCERPT_MAX ? text : `${chars.slice(0, EXCERPT_MAX - 1).join('')}…`
 }
 
-export const bubbleTarget = (turnId: string | undefined, text: string): BubbleTarget | null => {
+export const bubbleTarget = (
+  turnId: string | undefined,
+  text: string,
+  identity: string = text,
+): BubbleTarget | null => {
   if (!turnId || !plainBubbleText(text)) return null
-  return { turnId, anchor: bubbleAnchor(text), text: text.trim() }
+  return { turnId, anchor: bubbleAnchor(identity), text: text.trim() }
 }

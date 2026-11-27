@@ -489,7 +489,9 @@ export const AssistantMessage = ({
               <ReactableBubble
                 key={at}
                 target={
-                  settled && raw?.kind === 'prose' ? bubbleTarget(message.turnId, raw.text) : null
+                  settled && raw?.kind === 'prose'
+                    ? bubbleTarget(message.turnId, piece.text, raw.text)
+                    : null
                 }
               >
                 <TextBubble>{body}</TextBubble>

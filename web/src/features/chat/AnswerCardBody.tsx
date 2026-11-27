@@ -69,7 +69,9 @@ export const AnswerCardBody = ({
   return (
     <div className="tw:flex tw:flex-col tw:gap-3" data-answer-text>
       {split && (
-        <ReactableBubble target={rawSplit ? bubbleTarget(turnId, rawSplit.headline) : null}>
+        <ReactableBubble
+          target={bubbleTarget(turnId, split.headline, rawSplit?.headline ?? split.headline)}
+        >
           <TextBubble>
             <AnswerMarkdown text={split.headline} streaming={false} components={components} />
           </TextBubble>
@@ -87,7 +89,11 @@ export const AnswerCardBody = ({
           ) : (
             <ReactableBubble
               key={at}
-              target={raw?.kind === 'prose' ? bubbleTarget(turnId, raw.text) : null}
+              target={bubbleTarget(
+                turnId,
+                piece.text,
+                raw?.kind === 'prose' ? raw.text : piece.text,
+              )}
             >
               <TextBubble>{markdown}</TextBubble>
             </ReactableBubble>
