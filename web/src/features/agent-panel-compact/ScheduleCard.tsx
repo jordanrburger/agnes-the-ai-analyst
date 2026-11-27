@@ -1,12 +1,11 @@
-import { Button } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import {
   AppLink,
   matchesAllTerms,
+  NothingFound,
   PanelFilter,
   QUICK_FILTER_THRESHOLD,
-  StateView,
 } from '../../patterns'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import { cadenceWords } from '../agent-schedules/cadence'
@@ -62,20 +61,11 @@ export function ScheduleCard({
           : `${sorted.length} schedules${paused > 0 ? ` · ${paused} paused` : ''}`
       }
     >
-      {sorted.length > QUICK_FILTER_THRESHOLD ? (
+      {sorted.length > QUICK_FILTER_THRESHOLD || query ? (
         <PanelFilter search={{ label: 'Find a schedule', value: query, onChange: setQuery }} />
       ) : null}
       {shown.length === 0 ? (
-        <StateView
-          state="nothing_found"
-          size="inline"
-          message="No schedule matches that search."
-          action={
-            <Button size="small" variant="secondary" onClick={() => setQuery('')}>
-              Clear search
-            </Button>
-          }
-        />
+        <NothingFound term={query} filtered={false} onClear={() => setQuery('')} />
       ) : (
         <SchedulesList
           schedules={shown}
