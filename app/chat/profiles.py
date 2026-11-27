@@ -1045,6 +1045,9 @@ _WORKFLOW_DESIGNER = ChatProfile(
         "nothing else: the person then gets Approve and Reject buttons with an optional note, and later steps read "
         "`$<step>.output.approved` (a `switch` on it, or a check). Never ask for a decision as a text field such as "
         "`decision: string`: the person would have to type the word.\n"
+        "- The `note` of `artifact.update` is the new version's note in the artifact's history: a short fixed text "
+        "such as `note: Weekly brief`. Never put a step's output in it; the output goes in `markdown`. A note over "
+        "200 characters is cut short.\n"
         "- When an agent step needs Agnes data, name its sources on the step (`data: {tables: [<table id>], collections: [$bindings.<collection>]}`) and let the agent query, search "
         "and read them itself, narrowed by the run's own values such as the customer id from the form. "
         "Choose `tables` or `collections` by what the files are, never by the person's words (files, documents, "
@@ -1170,7 +1173,9 @@ _WORKFLOW_DESIGNER = ChatProfile(
         "approve the same thing before or after the write, and never add one that approves something not yet "
         "produced and then set `approval: none` on the writes after it. A person step stays only when its answer is "
         "not the approval of a write. A person step that asks for a yes or no gets `output_schema: {approved: bool, "
-        '"note?": string}`, which shows the person Approve and Reject; never a text field for the decision.'
+        '"note?": string}`, which shows the person Approve and Reject; never a text field for the decision. '
+        "The `note` of `artifact.update` is a short fixed text, the version's note; a step's output goes in "
+        "`markdown`, never in `note`."
         "\n\n"
         "Data for agent steps: choose `tables` or `collections` by the files' kind, never by the wording. Read the "
         "Library folder with `collection_get`: a file whose `processing_detail.kind` is `tabular` (CSV, XLSX, Parquet) "
