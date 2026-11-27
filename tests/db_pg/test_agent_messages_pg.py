@@ -137,10 +137,17 @@ def test_a_colleagues_agent_is_found_by_its_id_and_the_consult_rules_follow_the_
     assert service.opened_by_other_person(sender) is False
 
 
-def test_the_roster_marks_shared_agents(world, monkeypatch):
+def test_the_roster_lists_a_shared_agent_marked_and_not_the_agent_itself(world):
     from app.chat.agent_profile import agent_message_rails
-    from src import agent_runnable
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
 
-    monkeypatch.setattr(agent_runnable, "granted_agent_ids", lambda uid: {"a-tomas"} if uid == "jana" else set())
+    group = user_groups_repo().create("Shared", created_by="tomas")
+    user_group_members_repo().add_member("jana", group["id"], "admin")
+    resource_grants_repo().create(group["id"], "agent", "a-tomas")
+
     rails = agent_message_rails("jana@test.com", "a-watch", world["sender"])
-    assert "- Tomas Assistant (shared with your person)" in rails
+    lines = [line for line in rails.splitlines() if line.startswith("- ")]
+    shared = [line for line in lines if "Tomas Assistant" in line]
+    assert len(shared) == 1 and "shared" in shared[0]
+    assert any("Calendar Helper" in line and "shared" not in line for line in lines)
+    assert not any("Pipeline Watch" in line for line in lines)
