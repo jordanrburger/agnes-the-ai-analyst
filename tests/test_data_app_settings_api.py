@@ -59,6 +59,7 @@ class TestOwnerSleepLimits:
             "max_idle_timeout_s": 7200,
             "owner_pause_allowed": False,
             "stop_paused_after_s": 14400,
+            "stop_paused_after_per_app": False,
         }
 
     def test_an_app_already_above_the_limits_keeps_its_setting(self, owned, patch, limited):

@@ -1505,9 +1505,6 @@ data_apps:
   allow_same_origin: false
   default_idle_timeout_s: 1800
   default_sleep_mode: recreate  # recreate | pause
-  # Seconds a paused app keeps its memory before the idle sweep removes its
-  # container (0 keeps paused apps paused). An owner may set a shorter time on
-  # an app, an admin any time. Read on every sweep.
   stop_paused_after_s: 14400
   default_mem_limit: 1g
   default_cpus: 1.0

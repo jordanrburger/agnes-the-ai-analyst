@@ -746,6 +746,7 @@ function SettingsSection({
       : Math.max(Math.floor(ownerMaxSeconds / 60), Math.round(currentIdleSeconds / 60))
   const pauseLocked = !!limits && !limits.owner_pause_allowed && app.sleep_mode !== 'pause'
   const instanceStopPaused = app.sleep_limits?.stop_paused_after_s ?? STOP_PAUSED_DEFAULT
+  const stopPausedPerApp = app.sleep_limits?.stop_paused_after_per_app ?? false
   const currentStopPaused = app.stop_paused_after_s ?? null
 
   return (
@@ -792,15 +793,23 @@ function SettingsSection({
               options: sleepModeOptions(pauseLocked),
               help: SLEEP_MODE_HELP,
             },
-            {
-              kind: 'select',
-              name: 'stop_paused_after',
-              label: 'Free its memory after',
-              required: true,
-              options: stopPausedOptions(instanceStopPaused, !!limits, currentStopPaused),
-              help: 'How long the app keeps its memory while paused. Then it is removed, and its next visit starts it again, as in Recreate. Never keeps it paused with its memory.',
-              visibleWhen: (values) => values.sleep_mode === 'pause',
-            },
+            stopPausedPerApp
+              ? {
+                  kind: 'select',
+                  name: 'stop_paused_after',
+                  label: 'Free its memory after',
+                  required: true,
+                  options: stopPausedOptions(instanceStopPaused, !!limits, currentStopPaused),
+                  help: 'How long the app keeps its memory while paused. Then it is removed, and its next visit starts it again, as in Recreate. Never keeps it paused with its memory.',
+                  visibleWhen: (values) => values.sleep_mode === 'pause',
+                }
+              : {
+                  kind: 'readonly',
+                  name: 'stop_paused_after',
+                  label: 'Free its memory after',
+                  value: `Instance setting (${stopPausedLabel(instanceStopPaused).toLowerCase()})`,
+                  visibleWhen: (values) => values.sleep_mode === 'pause',
+                },
             {
               kind: 'select',
               name: 'criticality',
@@ -836,7 +845,7 @@ function SettingsSection({
             await client.patch(app.slug, {
               idle_timeout_s: idleSecondsToSave(values, currentIdleSeconds),
               sleep_mode: values.sleep_mode === 'pause' ? 'pause' : 'recreate',
-              ...stopPausedToSave(values, currentStopPaused),
+              ...(stopPausedPerApp ? stopPausedToSave(values, currentStopPaused) : {}),
               ...(Number(values.criticality) !== (app.criticality ?? 3)
                 ? { criticality: Number(values.criticality) }
                 : {}),

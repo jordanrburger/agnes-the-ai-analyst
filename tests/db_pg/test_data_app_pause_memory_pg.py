@@ -104,12 +104,36 @@ def test_reap_idle_frees_a_paused_app_after_its_own_time(env):
     assert data_apps_repo().get_by_slug("survey")["state"] == "sleeping"
 
 
-def test_switching_a_sleeping_paused_app_to_recreate_frees_its_memory(env):
+def test_reap_idle_rechecks_the_limit_under_the_lease(env):
+    from datetime import UTC, datetime
+
+    from app.api.data_apps import _release_long_paused
+    from src.repositories import data_apps_repo
+
+    repo = data_apps_repo()
+    repo.set_stop_paused_after_s("survey", 3600)
+    _asleep_for("survey", 2)
+    stale = repo.list(state="sleeping", limit=100000)
+    repo.set_stop_paused_after_s("survey", 0)
+
+    class _ListsStaleRows:
+        def list(self, **_):
+            return stale
+
+        def __getattr__(self, name):
+            return getattr(repo, name)
+
+    assert _release_long_paused(_ListsStaleRows(), datetime.now(UTC)) == []
+    assert env["runner"].stop_calls == []
+
+
+@pytest.mark.parametrize("extra", [{}, {"env": {"REGION": "eu"}}])
+def test_switching_a_sleeping_paused_app_to_recreate_frees_its_memory(env, extra):
     from src.repositories import data_apps_repo
 
     _asleep_for("survey", 0)
 
-    r = _patch(env, env["owner_token"], {"sleep_mode": "recreate"})
+    r = _patch(env, env["owner_token"], {"sleep_mode": "recreate", **extra})
     assert r.status_code == 200, r.text
     assert env["runner"].stop_calls == [("survey", "recreate")]
     assert data_apps_repo().get_by_slug("survey")["state"] == "sleeping"

@@ -57,7 +57,7 @@ import subprocess
 import time
 import unicodedata
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -1414,6 +1414,7 @@ def _sleep_limits(cfg: dict) -> dict:
         "max_idle_timeout_s": _owner_idle_timeout_limit(cfg),
         "owner_pause_allowed": _owner_pause_allowed(),
         "stop_paused_after_s": _instance_stop_paused_after_s(cfg),
+        "stop_paused_after_per_app": use_pg(),
     }
 
 
@@ -2576,6 +2577,10 @@ class DataAppSleepLimits(BaseModel):
         description="The instance's time a paused app keeps its memory, which an owner may shorten; 0 keeps "
         "paused apps paused."
     )
+    stop_paused_after_per_app: bool = Field(
+        description="Whether an app can carry its own `stop_paused_after_s`; false on DuckDB app-state, where "
+        "every app uses the instance's time."
+    )
 
 
 class DataAppSerialized(BaseModel):
@@ -3419,7 +3424,8 @@ async def patch_data_app(
                 repo.update(row["id"], **runtime_updates)
             left_pause_mode = runtime_changes.get("sleep_mode", {}).get("from") == "pause"
             if left_pause_mode and row.get("state") == "sleeping":
-                await run_in_threadpool(_free_paused_container, repo, row, only_in_pause_mode=False)
+                free = _free_paused_container_held if op_lease_holder is not None else _free_paused_container
+                await run_in_threadpool(free, repo, row, _left_pause_mode)
             log_safe(
                 user_id=user["id"],
                 action="data_app.settings_update",
@@ -5283,43 +5289,52 @@ def _idle_since(row: dict) -> datetime | None:
     return max(stamps, default=None)
 
 
-def _free_paused_container(repo: Any, row: dict, *, only_in_pause_mode: bool) -> bool:
+def _left_pause_mode(row: dict) -> bool:
+    return row.get("sleep_mode") != "pause"
+
+
+def _pause_expired(row: dict, cfg: dict, now: datetime) -> bool:
+    if row.get("sleep_mode") != "pause" or row.get("state_detail") == PAUSE_RELEASED_DETAIL:
+        return False
+    hold = _stop_paused_after_s(row, cfg)
+    asleep_since = row.get("updated_at")
+    return hold > 0 and asleep_since is not None and (now - _aware_utc(asleep_since)).total_seconds() > hold
+
+
+def _free_paused_container_held(repo: Any, row: dict, eligible: Callable[[dict], bool]) -> bool:
+    fresh = repo.get(row["id"])
+    if fresh is None or fresh["state"] != "sleeping" or not eligible(fresh):
+        return False
+    try:
+        if _runner().status(row["slug"]).get("container") != "paused":
+            return False
+        _runner().stop(row["slug"], "recreate")
+    except (RunnerUnavailable, RunnerError) as exc:
+        logger.warning("could not free paused %s: %s", row["slug"], exc)
+        return False
+    repo.set_state(row["id"], "sleeping", PAUSE_RELEASED_DETAIL)
+    return True
+
+
+def _free_paused_container(repo: Any, row: dict, eligible: Callable[[dict], bool]) -> bool:
     acquired, holder = try_acquire_op_lease(row["slug"])
     if not acquired:
         logger.info("leaving paused %s for the next sweep; another operation is in flight", row["slug"])
         return False
     try:
-        fresh = repo.get(row["id"])
-        if fresh is None or fresh["state"] != "sleeping":
-            return False
-        if only_in_pause_mode and fresh.get("sleep_mode") != "pause":
-            return False
-        try:
-            if _runner().status(row["slug"]).get("container") != "paused":
-                return False
-            _runner().stop(row["slug"], "recreate")
-        except (RunnerUnavailable, RunnerError) as exc:
-            logger.warning("could not free paused %s: %s", row["slug"], exc)
-            return False
-        repo.set_state(row["id"], "sleeping", PAUSE_RELEASED_DETAIL)
-        return True
+        return _free_paused_container_held(repo, row, eligible)
     finally:
         release_op_lease(row["slug"], holder)
 
 
 def _release_long_paused(repo: Any, now: datetime) -> list[str]:
-    cfg = _effective_config()
     released: list[str] = []
     for row in repo.list(state="sleeping", limit=100000):
-        if row.get("sleep_mode") != "pause" or row.get("state_detail") == PAUSE_RELEASED_DETAIL:
+        if not _pause_expired(row, _effective_config(), now):
             continue
-        hold = _stop_paused_after_s(row, cfg)
-        asleep_since = row.get("updated_at")
-        if hold <= 0 or asleep_since is None or (now - _aware_utc(asleep_since)).total_seconds() <= hold:
-            continue
-        if _free_paused_container(repo, row, only_in_pause_mode=True):
+        if _free_paused_container(repo, row, lambda fresh: _pause_expired(fresh, _effective_config(), now)):
             released.append(row["slug"])
-            logger.info("reap-idle: %s was paused past %ds; container removed", row["slug"], hold)
+            logger.info("reap-idle: %s was paused past its limit; container removed", row["slug"])
     return released
 
 

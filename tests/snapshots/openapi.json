@@ -57678,6 +57678,11 @@
             "title": "Owner Pause Allowed",
             "type": "boolean"
           },
+          "stop_paused_after_per_app": {
+            "description": "Whether an app can carry its own `stop_paused_after_s`; false on DuckDB app-state, where every app uses the instance's time.",
+            "title": "Stop Paused After Per App",
+            "type": "boolean"
+          },
           "stop_paused_after_s": {
             "description": "The instance's time a paused app keeps its memory, which an owner may shorten; 0 keeps paused apps paused.",
             "title": "Stop Paused After S",
@@ -57687,7 +57692,8 @@
         "required": [
           "max_idle_timeout_s",
           "owner_pause_allowed",
-          "stop_paused_after_s"
+          "stop_paused_after_s",
+          "stop_paused_after_per_app"
         ],
         "title": "DataAppSleepLimits",
         "type": "object"

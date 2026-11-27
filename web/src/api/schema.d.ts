@@ -36943,6 +36943,7 @@ export interface components {
         DataAppSleepLimits: {
             max_idle_timeout_s: number;
             owner_pause_allowed: boolean;
+            stop_paused_after_per_app: boolean;
             stop_paused_after_s: number;
         };
         DataAppStopOut: {
