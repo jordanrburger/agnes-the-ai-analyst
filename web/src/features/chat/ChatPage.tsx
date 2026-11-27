@@ -58,7 +58,14 @@ import { replyHeadline } from './runCards'
 import { RunCard } from '../agent-conversation/RunCard'
 import { useAgentConversation } from './useAgentConversation'
 import { useAppPreview } from './useAppPreview'
-import { useFirstAskSend, useWorkflowBridge } from './useWorkflowBridge'
+import {
+  talkedSinceClear,
+  useDesignerAsks,
+  useReportStartOver,
+  useStartOverSend,
+  useWorkflowBridge,
+} from './useWorkflowBridge'
+import { CLEAR_COMMAND, type StartOverState } from './workflowPropose'
 import { cannotContinue } from './useWorkflowSession'
 import { CallButton } from './CallButton'
 import { useCollabMenu } from './collab/useCollabMenu'
@@ -128,7 +135,8 @@ import {
 import { PublishFileDialog } from './PublishFileDialog'
 import { addSubject, runAddCommand } from './addCommand'
 import { Composer } from './Composer'
-import { EMPTY_TAKEN } from './attachments'
+import { queueDesignerPrompt, type DesignerQueue } from './designerQueue'
+import { EMPTY_TAKEN, isEmptyTaken, type TakenAttachments } from './attachments'
 import type { MediaUpload } from './mediaAccept'
 import { createJourneys } from './journeys'
 import type { UploadAction } from './PlusMenu'
@@ -220,7 +228,6 @@ export interface ChatPageProps {
   link: DiscussSearch
   workflow?: string
   proposeEdits?: boolean
-  readOnlyReason?: string
   sessionTitle?: string
   onCannotContinue?: () => void
   readerOrigin: string
@@ -331,6 +338,7 @@ export const usePaneMainConversation = ({
 }
 
 const BUSY_PHASES: ReadonlySet<string> = new Set(['connecting', 'reconnecting', 'quiescing'])
+const DESIGNER_QUEUED = 'Sends when the designer finishes'
 const NO_ARTIFACTS: readonly ConversationArtifact[] = []
 const NO_SCHEDULES: readonly ScheduleRow[] = []
 const MENU_WAITS = 'Available once the conversation has loaded'
@@ -350,7 +358,6 @@ export const ChatPage = ({
   link,
   workflow,
   proposeEdits = false,
-  readOnlyReason,
   sessionTitle,
   onCannotContinue,
   readerOrigin,
@@ -530,7 +537,6 @@ export const ChatPage = ({
     conversationPrewarm: prepareConversation,
     backgroundRuns,
     adminChanges,
-    historyOnly: readOnlyReason !== undefined,
     journeys,
     onCreated: (id) => {
       createdHere.current = id
@@ -854,8 +860,8 @@ export const ChatPage = ({
       {pageLine}
     </>
   ) : null
-  const readOnly = session.state.readOnly || topicClosed || earlier || readOnlyReason !== undefined
-  const stuck = chatId !== null && readOnlyReason === undefined && cannotContinue(session.state)
+  const readOnly = session.state.readOnly || topicClosed || earlier
+  const stuck = chatId !== null && cannotContinue(session.state)
   const setReply = composerContext.setReply
   const replyTo = useCallback(
     (target: BubbleTarget) => {
@@ -870,6 +876,17 @@ export const ChatPage = ({
     author: agent.label,
     enabled: !readOnly,
     onReply: replyTo,
+  })
+  const startOverState: StartOverState =
+    chatId === null || readOnly || !talkedSinceClear(session.state.items)
+      ? 'empty'
+      : busy || session.state.turnInFlight
+        ? 'busy'
+        : 'ready'
+  useReportStartOver(workflow, proposeEdits, startOverState)
+  useStartOverSend({
+    asks: workflowBridge.startOvers,
+    send: () => session.send(CLEAR_COMMAND),
   })
   useEffect(() => {
     if (stuck) onCannotContinue?.()
@@ -1344,7 +1361,12 @@ export const ChatPage = ({
     })
   }
 
-  const submit = (text: string, gapChecked = false, reuse?: string) => {
+  const submit = (
+    text: string,
+    gapChecked = false,
+    reuse?: string,
+    takenOverride?: TakenAttachments,
+  ) => {
     flushDeletes(false)
     dismissTourIfShowing()
     const deliverToAgent = () => {
@@ -1358,7 +1380,7 @@ export const ChatPage = ({
       if (view || splitViewContext(text)) markViewContextSent(chatId)
       session.send(
         withViewContext(asked ? withAskContext(text, asked) : text, view),
-        attachments.take(),
+        takenOverride ?? attachments.take(),
         composerContext.take(text.trim() !== '', text),
         reuse,
       )
@@ -1367,12 +1389,13 @@ export const ChatPage = ({
       }
     }
     const sendToAgent = () => afterAppSaved(deliverToAgent)
+    const carriesFiles = takenOverride ? !isEmptyTaken(takenOverride) : attachments.count > 0
     if (bypassesOnboarding(workflow)) {
       sendToAgent()
       return
     }
     const offerGap = () => {
-      if (gapChecked || attachments.count > 0 || !landing.needsStack) {
+      if (gapChecked || carriesFiles || !landing.needsStack) {
         sendToAgent()
         return
       }
@@ -1386,7 +1409,7 @@ export const ChatPage = ({
         setGap({ chatKey: chatId, asked, question: text, candidates })
       }, sendToAgent)
     }
-    if (attachments.count > 0 || !addSubject(text)) {
+    if (carriesFiles || !addSubject(text)) {
       offerGap()
       return
     }
@@ -1450,12 +1473,45 @@ export const ChatPage = ({
       if (!sending) setHandoff(null)
     },
   })
-  useFirstAskSend({
-    text: proposeEdits ? workflowBridge.firstAsk : null,
+  const [designerQueue, setDesignerQueue] = useState<DesignerQueue | null>(null)
+  const designerWorking = session.state.turnInFlight || contentLoading
+  const sendToDesigner = (text: string, fromComposer = false) => {
+    if (!designerWorking) {
+      submit(text, false, undefined, fromComposer ? undefined : EMPTY_TAKEN)
+      return
+    }
+    const taken = fromComposer ? attachments.take() : EMPTY_TAKEN
+    setDesignerQueue((prev) => queueDesignerPrompt(prev, text, taken))
+  }
+  const submitLatest = useRef(submit)
+  useEffect(() => {
+    submitLatest.current = submit
+  })
+  useEffect(() => {
+    if (!proposeEdits || designerWorking || designerQueue === null) return
+    setDesignerQueue(null)
+    submitLatest.current(designerQueue.text, false, undefined, designerQueue.taken)
+  }, [proposeEdits, designerWorking, designerQueue])
+  const unqueue = () => {
+    if (designerQueue === null) return
+    setDesignerQueue(null)
+    attachments.restore(designerQueue.taken)
+    setDraft(draft.value.trim() ? `${designerQueue.text}\n\n${draft.value}` : designerQueue.text)
+    requestAnimationFrame(() => textareaRef.current?.focus())
+  }
+  useDesignerAsks({
+    asks: workflowBridge.asks,
     ready: !session.loading,
-    hasTurns,
-    send: (text) => submit(text),
-    clear: workflowBridge.clearFirstAsk,
+    take: workflowBridge.takeAsk,
+    prefill: (text) => {
+      setDraft(text)
+      requestAnimationFrame(() => {
+        const box = textareaRef.current
+        box?.focus()
+        box?.setSelectionRange(text.length, text.length)
+      })
+    },
+    send: (text) => sendToDesigner(text),
   })
   useAgentLink({
     agentRef: linkedAgent,
@@ -1584,7 +1640,7 @@ export const ChatPage = ({
     <Composer
       value={draft.value}
       onValueChange={setDraft}
-      onSend={submit}
+      onSend={proposeEdits ? (text) => sendToDesigner(text, true) : submit}
       onStop={session.stop}
       onSteer={session.canSteer ? session.steer : undefined}
       steeringPending={session.steeringPending}
@@ -1595,10 +1651,20 @@ export const ChatPage = ({
       textareaRef={textareaRef}
       streaming={session.state.turnInFlight}
       busy={busy}
-      sendWhileAnswering={sendWhileAnswering}
+      sendWhileAnswering={sendWhileAnswering || proposeEdits}
       readOnly={readOnly}
       paused={paused}
-      sendHeld={contentLoading}
+      sendHeld={contentLoading && !proposeEdits}
+      queued={
+        proposeEdits && designerQueue !== null
+          ? {
+              text: designerQueue.text,
+              label: DESIGNER_QUEUED,
+              artifacts: designerQueue.taken.artifacts.length,
+              onCancel: unqueue,
+            }
+          : null
+      }
       waitingOn={waitingOn(session.state)}
       history={history}
       api={api}
@@ -1854,7 +1920,7 @@ export const ChatPage = ({
         }
       >
         {collab.dialogs}
-        {(chatId || embeddedIdentity || newThread) && (
+        {!proposeEdits && (chatId || embeddedIdentity || newThread) && (
           <div className="chat-gutter tw:px-4 tw:pt-4">
             <ThreadHeader
               title={
@@ -2071,7 +2137,6 @@ export const ChatPage = ({
                 This topic is done
               </ChatNotice>
             )}
-            {readOnlyReason && <ChatNotice tone="info">{readOnlyReason}</ChatNotice>}
           </div>
         )}
         {contentLoading && !handingOff ? (

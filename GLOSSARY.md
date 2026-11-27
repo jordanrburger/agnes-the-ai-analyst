@@ -2804,7 +2804,7 @@ One of three named steps, light, standard and heavy, that an admin points at a m
 _Avoid_: model policy, model mapping, tier policy
 
 **Model Route**:
-The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once (its cascade), and fallbacks: models, tried in order, that a call moves to when the route's own model is unreachable, rate-limited, out of quota or failing at the provider. An automatically routed agent task can request a different Model Tier for its next call while continuing the same turn; the server decides the permitted model and an explicit agent model takes precedence. A fixed lightweight conversation keeps the same model while answering and does not accept tier changes inside that answer.
+The choice of model for one kind of server-side AI call, named by its workload and optionally its purpose, and given as a Model Tier or a model id. It may carry a second, stronger model that a failed structured answer is rerun on once (its cascade), and fallbacks: models, tried in order, that a call moves to when the route's own model is unreachable, rate-limited, out of quota or failing at the provider. An automatically routed agent task can request a different Model Tier for its next call while continuing the same turn; the server decides the permitted model and an explicit agent model takes precedence.
 _Avoid_: model policy, model mapping, tier policy
 
 **Model Choice**:

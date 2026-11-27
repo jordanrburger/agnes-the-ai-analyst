@@ -111,7 +111,6 @@ export interface ChatSessionOptions {
   conversationPrewarm?: boolean
   backgroundRuns?: boolean
   adminChanges?: boolean
-  historyOnly?: boolean
   journeys: Journeys
   onCreated: (chatId: string) => void
   onLeave: () => void
@@ -256,8 +255,10 @@ const outcomeLine = (
 ): StatusLine | null => {
   const text = TURN_OUTCOME_COPY[outcome]
   if (!text || (outcome === 'interrupted' && shown)) return null
-  return outcome === 'not_answered' && question.trim()
-    ? { text, tone: 'info', action: { label: 'Send again', run: () => sendAgain(question) } }
+  const label =
+    outcome === 'not_answered' ? 'Send again' : outcome === 'interrupted' ? 'Ask again' : null
+  return label && question.trim()
+    ? { text, tone: 'info', action: { label, run: () => sendAgain(question) } }
     : { text, tone: 'info' }
 }
 
@@ -316,7 +317,6 @@ export const useChatSession = ({
   conversationPrewarm = false,
   backgroundRuns = false,
   adminChanges = false,
-  historyOnly = false,
   journeys,
   onCreated,
   onLeave,
@@ -392,7 +392,6 @@ export const useChatSession = ({
     conversationPrewarm,
     backgroundRuns,
     adminChanges,
-    historyOnly,
     journeys,
     onCreated,
     onLeave,
@@ -462,7 +461,6 @@ export const useChatSession = ({
       conversationPrewarm,
       backgroundRuns,
       adminChanges,
-      historyOnly,
       journeys,
       onCreated,
       onLeave,
@@ -1182,7 +1180,7 @@ export const useChatSession = ({
         })
         defer(id, () => retryHistory(id, true), HISTORY_RETRY_MS)
         recheck.current = true
-        if (!live.current.historyOnly) void stream.open(id)
+        void stream.open(id)
         return
       }
       const agent = live.current.embeddedAgent
@@ -1277,7 +1275,7 @@ export const useChatSession = ({
         live.current.journeys.end('chat_open')
         recheck.current = true
         void restorePending(chatId)
-        if (!live.current.historyOnly) void stream.open(chatId)
+        void stream.open(chatId)
       },
       (error: unknown) => {
         if (cancelled) return
@@ -1743,7 +1741,7 @@ export const useChatSession = ({
 
   const prewarm = useCallback(() => {
     const id = live.current.chatId
-    if (live.current.state.readOnly || live.current.historyOnly) return
+    if (live.current.state.readOnly) return
     if (!id) {
       if (!live.current.conversationPrewarm || live.current.embeddedAgent || creating.current)
         return

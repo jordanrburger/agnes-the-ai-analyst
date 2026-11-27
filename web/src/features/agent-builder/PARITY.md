@@ -1024,7 +1024,7 @@ deletes the template.
 
 #### Cadence editor
 
-- [x] Kind select (aria "How often"): Every day, Weekdays, Selected days, Monthly, Every few hours, Custom (cron) (decided: design-system `Select`) — `cadenceHtml`
+- [x] Kind select (aria "How often"): Every day, Weekdays, Selected days, Monthly, Every few hours, Custom (decided: design-system `Select`; the shared `CadenceEditor` pattern) — `cadenceHtml`
 - [x] Every few hours: "every [1–23] hour(s)" (decided: design-system `NumberInput`) — `cadenceHtml`
 - [x] Monthly: "on day [1–28]" (decided: design-system `NumberInput`) — `cadenceHtml`
 - [x] Time input "at [HH:MM] ({zone})", aria "Time of day, your time" (decided: design-system `TimeInput`) — `cadenceHtml`

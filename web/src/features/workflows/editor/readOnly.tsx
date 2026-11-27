@@ -67,6 +67,18 @@ function readOnlyControl(control: Control, source: Obj, definition: Definition):
   const values = control.read(source)
   const [first] = control.fields
   if (!first) return { key: control.key, read, fields: [] }
+  if (control.label !== undefined) {
+    const chosen = control.fields
+      .filter((field) => field.kind === 'toggle' && values[field.name] === true)
+      .map((field) => field.label)
+    return {
+      key: control.key,
+      read,
+      fields: [
+        shownRow(control.key, control.label, chosen.length > 0 ? chosen.join(', ') : 'None'),
+      ],
+    }
+  }
   const group = toggleGroup(control.fields)
   if (group !== null) {
     const chosen = control.fields

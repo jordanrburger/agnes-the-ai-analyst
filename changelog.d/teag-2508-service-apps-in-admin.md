@@ -9,3 +9,7 @@
   with `agnes admin apps usage --service` or `admin_data_apps_usage` with `service`
   (`GET /api/admin/data-apps/usage?service=true`, whose rows now carry `service_account`). See
   [Admin guide](/documentation/admin-guide).
+- **An admin opens an app from Admin and stays in Admin.** Admin › Apps, Admin › App usage and a service account's
+  **Apps running as this account** open an app's page at `/admin/apps/<slug>`: the same page, with Apps lit in the
+  admin menu and **Back** to Admin › Apps. An admin who opens a service app that is not shared with them at its
+  usual address is taken there; `GET /api/data-apps/{slug}` says so with `opens_in_admin`.

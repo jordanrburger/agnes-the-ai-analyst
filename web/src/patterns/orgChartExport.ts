@@ -381,10 +381,6 @@ export function layoutToSvg(source: ExportSource): string {
     parts.push(
       `<rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="10" fill="${fill}" stroke="${stroke}"/>`,
     )
-    if (card.unit)
-      parts.push(
-        `<rect x="${box.x}" y="${box.y + 8}" width="4" height="${box.h - 16}" rx="2" fill="${card.unit}"/>`,
-      )
     const face = compact ? 28 : 36
     const faceX = box.x + 14 + face / 2
     const faceY = box.y + (compact ? box.h / 2 : 14 + face / 2)
@@ -398,6 +394,10 @@ export function layoutToSvg(source: ExportSource): string {
       parts.push(
         `<circle cx="${faceX}" cy="${faceY}" r="${face / 2}" fill="${palette.border}"/>`,
         `<text x="${faceX}" y="${faceY + 4}" font-size="${compact ? 11 : 12}" font-weight="600" text-anchor="middle" fill="${palette.text}">${escapeXml(card.initials)}</text>`,
+      )
+    if (card.unit)
+      parts.push(
+        `<circle cx="${faceX}" cy="${faceY}" r="${face / 2 + 3}" fill="none" stroke="${card.unit}" stroke-width="2"/>`,
       )
     const left = box.x + 14 + face + 10
     const room = box.x + box.w - 10 - left

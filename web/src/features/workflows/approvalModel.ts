@@ -89,3 +89,13 @@ export function originPath(source: {
   const where = source.kind === 'step' ? `step ${source.step ?? ''}` : source.kind
   return `${where}: ${path.join(' › ')}`
 }
+
+export function unavailableSentence(name: string | null | undefined): string {
+  const who = name?.trim() ? `The approving agent ${name.trim()}` : 'The approving agent'
+  return `${who} could not answer because of an error.`
+}
+
+export const UNAVAILABLE_HEADING = 'The approving agent could not answer'
+
+export const UNAVAILABLE_NEXT =
+  'Nothing was sent. Try again, or hand the approval to a person: the next approval stage when it is a person’s, otherwise the workflow’s owner.'

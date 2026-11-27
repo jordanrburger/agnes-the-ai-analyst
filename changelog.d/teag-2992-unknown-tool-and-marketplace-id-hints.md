@@ -1,8 +1,9 @@
 ### Fixed
-- **A tool name that does not exist is no longer refused as "not authorized"
-  in a Copilot web chat.** The refusal now says no tool by that name exists in
-  the session and points the assistant to `agnes_tools_search`, so it looks the
-  right tool up instead of telling the person it lacks permission.
+- **A tool name that matches no tool or tool server of the conversation is no
+  longer refused as "not authorized" in a Copilot web chat.** The refusal now
+  says no tool by that name exists in the session and tells the assistant to use
+  a tool from the session's list, so it picks the right tool instead of telling
+  the person it lacks permission.
 - **A wrong marketplace id now says which ids are accepted.** When
   `agnes marketplace detail`, `add` or `remove` (and the `marketplace_detail`,
   `marketplace_add` and `marketplace_remove` tools) get a 404, the error says

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { formatBytes, formatMoney, formatNumber, formatPercent, formatUsd } from './numberFormat'
+import {
+  formatBytes,
+  formatMoney,
+  formatNumber,
+  formatPercent,
+  formatUsd,
+  parseAmountInput,
+} from './numberFormat'
 
 const grouped = (n: number) => new Intl.NumberFormat().format(n)
 
@@ -27,5 +34,20 @@ describe('numberFormat', () => {
     expect(formatMoney(4_820_000, 'eur', { digits: 2, compact: true })).toContain('€')
     expect(formatMoney(100, 'JPY')).not.toMatch(/\.00/)
     expect(formatMoney(1, 'USD', { minDigits: 0 })).not.toMatch(/\.00/)
+  })
+
+  it('parses typed amounts by the locale separators and rejects ambiguous input', () => {
+    expect(parseAmountInput('$1,000', 'en-US')).toBe(1000)
+    expect(parseAmountInput('1,234,567.5', 'en-US')).toBe(1234567.5)
+    expect(parseAmountInput('2.5', 'en-US')).toBe(2.5)
+    expect(parseAmountInput('1,00', 'en-US')).toBe(1)
+    expect(parseAmountInput('0,8', 'en-US')).toBe(0.8)
+    expect(parseAmountInput('1,000,0', 'en-US')).toBeNull()
+    expect(parseAmountInput('0,5', 'de-DE')).toBe(0.5)
+    expect(parseAmountInput('1.000,50', 'de-DE')).toBe(1000.5)
+    expect(parseAmountInput('1.000', 'de-DE')).toBe(1000)
+    expect(parseAmountInput('1.00', 'de-DE')).toBe(1)
+    expect(parseAmountInput('1\u00a0000,5', 'cs-CZ')).toBe(1000.5)
+    expect(parseAmountInput('abc', 'en-US')).toBeNull()
   })
 })

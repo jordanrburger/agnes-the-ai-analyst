@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { clockWords } from '../../patterns/cadence'
 import { activationConsequences, otherChangesText, stepChangeText } from './activationCopy'
 import {
   canResume,
@@ -103,6 +104,24 @@ describe('step explanations', () => {
     expect(ask.details[1]!.text).toContain('petr@keboola.com')
     expect(ask.details[2]!.text).toContain('Needs you')
     expect(ask.details[3]!.text).toBe('verdict: yes or no; note (optional)')
+  })
+
+  it('says a step for whoever started the run falls back to the owner or the named person', () => {
+    const asked = (body: Record<string, unknown>) =>
+      summarizeSteps({
+        workflow: 'w',
+        goal: 'g',
+        bindings: { desk: { person: 'desk@example.com' } },
+        do: [{ pick: { human: '$run.starter', task: 'Fox or Jetta?', ...body } }],
+      } as never)[0]!
+    const plain = asked({})
+    expect(plain.text).toBe('Asks whoever started the run a question and waits for the answer')
+    expect(plain.details[1]!.text).toBe(
+      'Whoever started the run, as an Agnes user; a run nobody started goes to the owner',
+    )
+    expect(asked({ fallback: '$bindings.desk' }).details[1]!.text).toContain(
+      'goes to desk@example.com',
+    )
   })
 
   it('shows the SQL of a data query and the search of a collection search', () => {
@@ -386,18 +405,25 @@ describe.each([
   ['cron 0 7 30 * *', 'on the schedule 0 7 30 * * (UTC)'],
   ['cron */60 * * * *', 'every hour'],
   ['cron */1 * * * *', 'every minute'],
-  ['cron 0 7 * * *', 'every day at 07:00 UTC'],
-  ['cron 30 9 * * 1', 'every Monday at 09:30 UTC'],
-  ['cron 0 0 * * 0', 'every Sunday at 00:00 UTC'],
-  ['cron 0 8 * * 1-5', 'every weekday (Mon-Fri) at 08:00 UTC'],
-  ['cron 0 6 15 * *', 'on day 15 of every month at 06:00 UTC'],
+  ['cron 0 7 * * *', `every day at ${clockWords('07:00')}, UTC`],
+  ['cron 30 9 * * 1', `Mondays at ${clockWords('09:30')}, UTC`],
+  ['cron 0 0 * * 0', `Sundays at ${clockWords('00:00')}, UTC`],
+  ['cron 0 8 * * 1-5', `weekdays at ${clockWords('08:00')}, UTC`],
+  ['cron 0 6 15 * *', `monthly on the 15th at ${clockWords('06:00')}, UTC`],
+  ['cron 00 7 * * *', 'every day at 07:00 UTC'],
   ['cron */15 * * * *', 'every 15 minutes'],
+  ['cron 0,15,30,45 * * * *', 'every 15 minutes'],
+  ['cron 5,35 * * * *', 'every 30 minutes from minute 5'],
+  ['cron 0,20,45 * * * *', 'on the schedule 0,20,45 * * * * (UTC)'],
+  ['cron 0 */2 * * *', 'every 2 hours'],
+  ['cron 30 */6 * * *', 'every 6 hours at minute 30'],
   ['cron 20 * * * *', 'every hour at minute 20'],
   ['cron */40 * * * *', 'on the schedule */40 * * * * (UTC)'],
   ['cron */0 * * * *', 'on the schedule */0 * * * * (UTC)'],
   ['cron 0 7 * * 7', 'on the schedule 0 7 * * 7 (UTC)'],
   ['cron 0 7 * * MON', 'on the schedule 0 7 * * MON (UTC)'],
-  ['cron 0 7 * * 1,3', 'on the schedule 0 7 * * 1,3 (UTC)'],
+  ['cron 0 7 * * 1,3', `Mondays and Wednesdays at ${clockWords('07:00')}, UTC`],
+  ['cron 0 7 * * 3,1', 'on the schedule 0 7 * * 3,1 (UTC)'],
   ['cron 60 7 * * *', 'on the schedule 60 7 * * * (UTC)'],
   ['cron 0 24 * * *', 'on the schedule 0 24 * * * (UTC)'],
   ['cron 0 7 29 * *', 'on the schedule 0 7 29 * * (UTC)'],
@@ -416,8 +442,13 @@ describe.each([
 describe('triggerText for schedules', () => {
   it('starts the line with Runs', () => {
     expect(triggerText({ trigger: { schedule: 'cron 0 7 * * 1' } } as never)).toBe(
-      'Runs every Monday at 07:00 UTC',
+      `Runs Mondays at ${clockWords('07:00')}, UTC`,
     )
+    expect(
+      triggerText({
+        trigger: { schedule: 'cron 0 7 * * 1-5', timezone: 'America/New_York' },
+      } as never),
+    ).toBe(`Runs weekdays at ${clockWords('07:00')}, America/New York time`)
     expect(triggerText({ trigger: { schedule: 'every 15m' } } as never)).toBe(
       'Runs every 15 minutes (counted from activation)',
     )
@@ -425,7 +456,9 @@ describe('triggerText for schedules', () => {
 
   it('names the target version schedule in the activation consequence', () => {
     const lines = activationConsequences(null, { trigger: { schedule: 'cron 0 7 * * 1' } }, null)
-    expect(lines).toContain('Scheduled runs (every Monday at 07:00 UTC) will use this version.')
+    expect(lines).toContain(
+      `Scheduled runs (Mondays at ${clockWords('07:00')}, UTC) will use this version.`,
+    )
   })
 })
 

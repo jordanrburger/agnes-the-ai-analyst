@@ -283,6 +283,79 @@ def test_a_service_app_is_shared_only_by_an_admin_who_confirms(env):
     }
 
 
+def _listed(env, headers: dict, **params) -> set[str]:
+    answered = env["client"].get("/api/data-apps", params=params, headers=headers)
+    assert answered.status_code == 200, answered.text
+    return {app["slug"] for app in answered.json()}
+
+
+def test_a_service_app_is_listed_only_to_people_it_is_shared_with(env):
+    from src.repositories import user_groups_repo
+
+    client, owner, admin, analyst = env["client"], env["owner"], env["admin"], env["analyst"]
+    _bind(env)
+
+    for view in ("all", "mine", "shared"):
+        assert "sync" not in _listed(env, owner, view=view)
+        assert "sync" not in _listed(env, analyst, view=view)
+        assert "sync" not in _listed(env, admin, view=view)
+    assert _listed(env, owner) == {"erp"}
+    assert "sync" in _listed(env, admin, view="instance")
+    assert client.get("/api/data-apps/sync", headers=owner).status_code == 200
+    assert client.get("/api/data-apps/sync", headers=analyst).status_code == 200
+
+    authors = user_groups_repo().get_by_name("App authors")["id"]
+    shared = client.put(
+        "/api/sharing/data_app/sync", json={"group_ids": [authors], "confirm_broad_share": True}, headers=admin
+    )
+    assert shared.status_code == 200, shared.text
+    assert _listed(env, owner) == {"erp", "sync"}
+    assert "sync" in _listed(env, owner, view="mine")
+    assert "sync" not in _listed(env, analyst)
+    assert "sync" not in _listed(env, admin)
+
+    everyone = client.put(
+        "/api/sharing/data_app/sync", json={"group_ids": ["everyone"], "confirm_broad_share": True}, headers=admin
+    )
+    assert everyone.status_code == 200, everyone.text
+    assert "sync" in _listed(env, analyst)
+    assert "sync" in _listed(env, admin)
+
+
+def test_an_admin_lists_every_service_app_with_its_account(env):
+    client, admin = env["client"], env["admin"]
+    _bind(env)
+
+    every = client.get("/api/admin/data-apps/usage", headers=admin).json()["apps"]
+    assert {a["slug"]: (a["service_account"] or {}).get("name") for a in every} == {"sync": "Sync HR", "erp": None}
+    only = client.get("/api/admin/data-apps/usage", params={"service": "true"}, headers=admin).json()
+    assert ([a["slug"] for a in only["apps"]], only["total"]) == (["sync"], 1)
+    assert only["apps"][0]["service_account"]["id"] == env["account"]["id"]
+    assert client.get("/api/admin/data-apps/usage", params={"service": "true"}, headers=env["owner"]).status_code == 403
+
+
+def test_an_admin_opens_an_unshared_service_app_under_admin(env):
+    client, admin, owner = env["client"], env["admin"], env["owner"]
+    _bind(env)
+
+    assert client.get("/api/data-apps/sync", headers=admin).json()["opens_in_admin"] is True
+    assert "opens_in_admin" not in client.get("/api/data-apps/sync", headers=owner).json()
+    assert "opens_in_admin" not in client.get("/api/data-apps/erp", headers=admin).json()
+    moved = client.get("/apps/detail/sync?file=app.py", headers=admin, follow_redirects=False)
+    assert (moved.status_code, moved.headers["location"]) == (302, "/admin/apps/sync?file=app.py")
+    assert client.get("/apps/detail/sync", headers=owner, follow_redirects=False).status_code == 200
+    assert client.get("/apps/detail/erp", headers=admin, follow_redirects=False).status_code == 200
+    assert client.get("/admin/apps/sync", headers=admin, follow_redirects=False).status_code == 200
+    assert client.get("/admin/apps/sync", headers=owner, follow_redirects=False).status_code == 403
+
+    shared = client.put(
+        "/api/sharing/data_app/sync", json={"group_ids": ["everyone"], "confirm_broad_share": True}, headers=admin
+    )
+    assert shared.status_code == 200, shared.text
+    assert "opens_in_admin" not in client.get("/api/data-apps/sync", headers=admin).json()
+    assert client.get("/apps/detail/sync", headers=admin, follow_redirects=False).status_code == 200
+
+
 def test_a_share_and_a_bind_of_one_app_take_turns(env):
     from app.api.data_apps import audience_lease
 

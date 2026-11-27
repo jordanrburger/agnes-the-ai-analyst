@@ -1,9 +1,10 @@
 import { Button, ClipboardButton } from '@keboola/design'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
 import {
+  AppLink,
   CodeBlock,
   DialogShell,
   FactList,
@@ -37,9 +38,28 @@ function outcomeLine(run: DataAppJobRun): string {
   return ENDING[run.status] || run.summary
 }
 
-function startedBy(run: DataAppJobRun): string {
+function startedBy(run: DataAppJobRun): ReactNode {
+  const workflow = run.started_by_workflow
+  if (workflow)
+    return (
+      <span>
+        Workflow <AppLink href={workflow.url}>{workflow.title}</AppLink>
+      </span>
+    )
+  if (run.started_by) return run.started_by
   if (run.triggered_by === 'schedule') return 'The schedule'
   return run.triggered_by_email || run.triggered_by
+}
+
+export function jobRunLink(): { job: string; run: string } | null {
+  const params = new URLSearchParams(window.location.search)
+  const job = params.get('job')
+  const run = params.get('job_run')
+  return job && run ? { job, run } : null
+}
+
+function nextRunWords(nextRunAt: string, now: Date): string {
+  return `Next ${dayAndClock(nextRunAt, now)}, your time`
 }
 
 function timeoutWords(seconds: number): string {
@@ -168,15 +188,17 @@ function RunsDialog({
   api,
   app,
   job,
+  initialRun,
   onClose,
 }: {
   api: ApiClient
   app: DataAppDetail
   job: DataAppJob
+  initialRun?: string | null
   onClose: () => void
 }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
-  const [openRun, setOpenRun] = useState<string | null>(null)
+  const [openRun, setOpenRun] = useState<string | null>(initialRun ?? null)
   const runs = useQuery({
     queryKey: JOB_RUNS_QUERY_KEY(app.slug, job.name),
     queryFn: () => client.jobRuns(app.slug, job.name),
@@ -244,6 +266,8 @@ function RunsDialog({
 export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
+  const [linked] = useState(jobRunLink)
+  const [linkTaken, setLinkTaken] = useState(false)
   const [runsOf, setRunsOf] = useState<DataAppJob | null>(null)
   const [asking, setAsking] = useState<DataAppJob | null>(null)
   const list = useQuery({
@@ -288,7 +312,7 @@ export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
           <span className="tw:text-sm">{job.schedule_words}</span>
           <span className="tw:text-xs tw:text-muted-foreground">
             {job.next_run_at
-              ? `Next ${dayAndClock(job.next_run_at, now)}`
+              ? nextRunWords(job.next_run_at, now)
               : `Time limit ${timeoutWords(job.timeout_s)}`}
           </span>
         </div>
@@ -297,6 +321,7 @@ export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
     { id: 'last', header: 'Last run', cell: (job) => <LastRun run={job.last_run} now={now} /> },
   ]
   const runnable = Boolean(app.deployed_sha) && RUNNABLE_STATES.has(app.state)
+  const linkedJob = linked ? (list.data?.data.find((job) => job.name === linked.job) ?? null) : null
   return (
     <div id="dda-jobs-panel" className="tw:flex tw:flex-col tw:gap-4">
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
@@ -342,6 +367,15 @@ export function JobsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
         }}
       />
       {runsOf && <RunsDialog api={api} app={app} job={runsOf} onClose={() => setRunsOf(null)} />}
+      {!runsOf && !linkTaken && linkedJob && (
+        <RunsDialog
+          api={api}
+          app={app}
+          job={linkedJob}
+          initialRun={linked?.run}
+          onClose={() => setLinkTaken(true)}
+        />
+      )}
       {asking && (
         <JobRunDialog
           job={asking}

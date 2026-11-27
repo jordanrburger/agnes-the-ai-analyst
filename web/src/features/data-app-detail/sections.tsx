@@ -32,6 +32,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { Link } from '@tanstack/react-router'
+import { useAppDetailPlace } from './paths'
 import {
   AppLink,
   CodeBlock,
@@ -54,7 +55,7 @@ import { humanError } from '../../api/errorMessages'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import { CompactDropZone } from './CompactDropZone'
 import { DeploymentsSection } from './deployments'
-import { JobsSection } from './jobs'
+import { JobsSection, jobRunLink } from './jobs'
 import { PushAccessSection } from './pushAccess'
 import { CodeSection } from '../data-app-code/CodeSection'
 import {
@@ -1293,6 +1294,7 @@ const ROLE_LABELS = {
 } as const
 
 function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
+  const place = useAppDetailPlace()
   const hosted = app.kind === 'hosted'
   const check = checkOf(app)
   const role =
@@ -1361,7 +1363,7 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
                   Change who the data is read as
                 </ButtonInline>
               ) : (
-                <Link to="/apps/detail/$slug" params={{ slug: app.slug }} hash="identity">
+                <Link to={place.route} params={{ slug: app.slug }} hash="identity">
                   Change who the data is read as
                 </Link>
               )}
@@ -1398,7 +1400,7 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
               People &amp; access
             </ButtonInline>
           ) : (
-            <Link to="/apps/detail/$slug" params={{ slug: app.slug }} hash="access">
+            <Link to={place.route} params={{ slug: app.slug }} hash="access">
               People &amp; access
             </Link>
           )}
@@ -1561,7 +1563,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
         icon: <Timer aria-hidden size={16} />,
         title: 'Jobs',
         meta: 'Commands the app runs on a schedule',
-        collapsible: 'closed',
+        collapsible: jobRunLink() || window.location.hash === '#jobs' ? 'open' : 'closed',
         body: <JobsSection api={ctx.api} app={app} />,
       })
     }
