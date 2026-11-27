@@ -905,14 +905,16 @@ search_model_calls_total = Counter(
 
 artifact_live_phase_seconds = Histogram(
     "agnes_artifact_live_phase_seconds",
-    "Time one step of answering an artifact's live-data state took, by step. manifest covers "
-    "viewer_cache, entitlement and fetch_gate.",
+    "Time one step of answering an artifact's live-data state took, by step, recorded only when the step "
+    "ran. manifest covers viewer_cache, entitlement and fetch_gate.",
     ["phase", "role"],
     registry=REGISTRY,
 )
 
 _ARTIFACT_LIVE_PHASES = (
+    "version",
     "audience",
+    "hold",
     "manifest",
     "viewer_cache",
     "entitlement",

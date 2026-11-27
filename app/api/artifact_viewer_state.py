@@ -142,8 +142,9 @@ def get_data_status(
 
     user, pub, level = ctx
     _under_limit(STATUS_RATE_LIMIT, "artifact-viewer-data-status", human_id(user), str(pub["id"]))
-    _live_version(pub, version)
-    caller = _caller(request, user, level)
+    with artifact_live_phase("version"):
+        _live_version(pub, version)
+        caller = _caller(request, user, level)
     try:
         out = reader_data_status.status_for(live, pub, version, caller, reader=browser_reader(request, user))
     except ArtifactError as exc:

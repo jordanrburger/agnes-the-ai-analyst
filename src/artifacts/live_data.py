@@ -431,13 +431,15 @@ class LiveDataService:
         rows = self._current_rows(artifact, manifest) if mode == "shared" else {}
         withheld = mode == "shared" and bool(rows) and self._shared_bigquery_refused(artifact)
         stale = self._stale_shared_rows(manifest, rows) if mode == "shared" and rows and not withheld else set()
-        with artifact_live_phase("viewer_cache"):
-            cached = self._viewer_cached(artifact, viewer) if mode == "viewer" and viewer else None
+        cached = None
+        if mode == "viewer" and viewer:
+            with artifact_live_phase("viewer_cache"):
+                cached = self._viewer_cached(artifact, viewer)
         stored_results = (cached or {}).get("results") or {}
-        with artifact_live_phase("entitlement"):
-            entitled = (
-                self._entitled(artifact, manifest, viewer, stored_results) if cached is not None and viewer else {}
-            )
+        entitled: dict[str, Any] = {}
+        if cached is not None and viewer:
+            with artifact_live_phase("entitlement"):
+                entitled = self._entitled(artifact, manifest, viewer, stored_results)
         groups = (
             self._viewer_groups(artifact, manifest, viewer, cached, entitled) if mode == "viewer" and viewer else None
         )

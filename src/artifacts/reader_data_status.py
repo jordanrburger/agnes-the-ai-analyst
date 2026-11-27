@@ -170,7 +170,8 @@ def status_for(live: Any, artifact: dict, version: int, caller: Caller, *, reade
 
     with artifact_live_phase("audience"):
         require_audience(reader_pub, reader=reader)
-    hold = _hold(reader_pub, version)
+    with artifact_live_phase("hold"):
+        hold = _hold(reader_pub, version)
     own = caller.kind == READER_SELF and caller.person is not None
     if mode == "viewer":
         viewer = caller.person if own and hold is None else None
