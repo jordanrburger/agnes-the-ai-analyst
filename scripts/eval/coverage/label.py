@@ -6,7 +6,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -477,7 +477,7 @@ def value_forms(text: str) -> list[str]:
     cleaned = re.sub(r"(\d)(st|nd|rd|th)\b", r"\1", text.strip())
     for pattern in DATE_FORMATS:
         try:
-            day = datetime.strptime(cleaned, pattern)
+            day = datetime.strptime(cleaned, pattern).replace(tzinfo=UTC)
         except ValueError:
             continue
         written = [day.strftime("%Y-%m-%d"), f"{day.day} {day:%B %Y}", f"{day:%B} {day.day}, {day.year}"]
