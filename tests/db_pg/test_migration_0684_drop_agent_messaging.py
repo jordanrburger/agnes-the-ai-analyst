@@ -42,6 +42,28 @@ def test_tasks_waiting_on_a_retired_handoff_or_exchange_are_settled(pg_engine):
         _task(conn, "t_target", "handoff:h1", "running")
         _task(conn, "t_exchange", "agent-thread:x1", "queued")
         _task(conn, "t_other", "something-else")
+        _task(conn, "t_parked", "scheduled-report", "queued")
+        _task(conn, "t_same_topic", "scheduled-other", "queued")
+        conn.execute(sa.text("SET LOCAL session_replication_role = replica"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_thread_watches (id, thread_id, agent_id, owner_user_id, task_id, after_seq, "
+                "expires_at) VALUES ('w1', 'th1', 'ag1', 'u1', 't_parked', 1, now() + interval '1 day')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_questions (id, task_id, agent_id, asked_by_run_id, addressee_user_id, "
+                "question_text, tried_text, remind_at, expires_at) VALUES ('q1', 't_wait', 'ag1', 'run1', 'u1', "
+                "'?', '-', now(), now() + interval '1 day')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO notifications (id, user_id, kind, target_type, target_id, title, event_key) "
+                "VALUES ('n1', 'u1', 'agent_question', 'agent_question', 'q1', 'Question', 'ek1')"
+            )
+        )
         conn.execute(
             sa.text(
                 "INSERT INTO agent_handoffs (id, owner_user_id, from_agent_id, to_agent_id, origin, goal, from_task_id) "
@@ -58,4 +80,9 @@ def test_tasks_waiting_on_a_retired_handoff_or_exchange_are_settled(pg_engine):
     assert rows["t_target"] == ("cancelled", "messaging_retired")
     assert rows["t_exchange"] == ("cancelled", "messaging_retired")
     assert rows["t_other"] == ("cancelled", "messaging_retired")
+    assert rows["t_parked"] == ("cancelled", "messaging_retired")
+    assert rows["t_same_topic"][0] == "queued"
+    with pg_engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT state FROM agent_questions WHERE id = 'q1'")).scalar() == "cancelled"
+        assert conn.execute(sa.text("SELECT resolved_at FROM notifications WHERE id = 'n1'")).scalar() is not None
     command.downgrade(cfg, _PREV)

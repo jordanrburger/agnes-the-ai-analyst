@@ -39,19 +39,21 @@ WHERE state IN {_OPEN_TASK_STATES} AND (
         SELECT answer_task_id FROM agent_exchanges
         WHERE answer_task_id IS NOT NULL AND state IN ('asked', 'proposed', 'sent')
     )
-    OR (
-        state = 'waiting_for_answer'
-        AND topic_session_id IN (
-            SELECT asker_session_id FROM agent_exchanges
-            WHERE asker_session_id IS NOT NULL AND state IN ('asked', 'proposed', 'sent')
-        )
+    OR id IN (
+        SELECT task_id FROM agent_thread_watches WHERE task_id IS NOT NULL AND fired_at IS NULL
     )
 )
 """
 
 _WITHDRAW_QUESTIONS = """
-UPDATE agent_questions SET state = 'cancelled'
-WHERE state = 'open' AND task_id IN (SELECT id FROM agent_tasks WHERE end_code = 'messaging_retired')
+WITH withdrawn AS (
+    UPDATE agent_questions SET state = 'cancelled'
+    WHERE state = 'open' AND task_id IN (SELECT id FROM agent_tasks WHERE end_code = 'messaging_retired')
+    RETURNING id
+)
+UPDATE notifications SET resolved_at = now(), resolution = 'Withdrawn'
+WHERE kind = 'agent_question' AND target_type = 'agent_question' AND resolved_at IS NULL
+    AND target_id IN (SELECT id FROM withdrawn)
 """
 
 
