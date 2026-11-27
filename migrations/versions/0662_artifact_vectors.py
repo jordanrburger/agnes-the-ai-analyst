@@ -1,7 +1,7 @@
 """artifact_search_sections keyed by model fingerprint
 
 Revision ID: 0662_artifact_vectors
-Revises: 0661_agent_task_outside_origin
+Revises: 0661_ontology_draft_questions
 Create Date: 2026-11-25
 """
 

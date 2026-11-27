@@ -1,7 +1,7 @@
 """session_facet_embeddings: one vector per facet and model
 
 Revision ID: 0667_facet_embeddings_per_model
-Revises: 0666_settings_change_withdrawn
+Revises: 0662_artifact_vectors
 Create Date: 2026-11-25
 """
 
