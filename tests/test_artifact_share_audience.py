@@ -29,8 +29,12 @@ class _ArtifactsRepo:
 def _install(monkeypatch, row, group_ids=()):
     repo = _ArtifactsRepo(row, group_ids)
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
-    grants = _Grants([*({"group_id": g, "resource_type": "artifact", "resource_id": "A1"} for g in group_ids),
-                      {"group_id": "elsewhere", "resource_type": "artifact", "resource_id": "A2"}])
+    grants = _Grants(
+        [
+            *({"group_id": g, "resource_type": "artifact", "resource_id": "A1"} for g in group_ids),
+            {"group_id": "elsewhere", "resource_type": "artifact", "resource_id": "A2"},
+        ]
+    )
     monkeypatch.setattr("src.repositories.resource_grants_repo", lambda: grants)
     monkeypatch.setattr("src.repositories.user_groups_repo", lambda: _NoGroups())
     return repo
@@ -41,8 +45,11 @@ class _Grants:
         self.rows = rows
 
     def list_all(self, resource_type=None, resource_id=None):
-        return [r for r in self.rows if r["resource_type"] == resource_type
-                and (resource_id is None or r["resource_id"] == resource_id)]
+        return [
+            r
+            for r in self.rows
+            if r["resource_type"] == resource_type and (resource_id is None or r["resource_id"] == resource_id)
+        ]
 
 
 class _NoGroups:
