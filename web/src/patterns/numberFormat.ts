@@ -87,15 +87,18 @@ export function parseAmountInput(text: string, locale?: string): number | null {
   const negative = stripped.startsWith('-')
   const body = negative ? stripped.slice(1) : stripped
   if (body === '' || body.includes('-')) return null
-  const halves = body.split(decimal)
+  const escapedGroup = group.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const grouped = new RegExp(`^\\d{1,3}(?:${escapedGroup}\\d{3})+$`)
+  const lone =
+    !spaced && !body.includes(decimal) && body.split(group).length === 2 && !grouped.test(body)
+  const halves = (lone ? body.replace(group, decimal) : body).split(decimal)
   if (halves.length > 2) return null
   const whole = halves[0] ?? ''
   const fraction = halves[1] ?? ''
   if (!/^\d*$/.test(fraction)) return null
   let digits = whole
   if (!spaced && whole.includes(group)) {
-    const escaped = group.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    if (!new RegExp(`^\\d{1,3}(?:${escaped}\\d{3})+$`).test(whole)) return null
+    if (!grouped.test(whole)) return null
     digits = whole.split(group).join('')
   }
   if (!/^\d*$/.test(digits) || (digits === '' && fraction === '')) return null
