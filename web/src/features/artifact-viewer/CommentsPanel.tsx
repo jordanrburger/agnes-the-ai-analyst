@@ -32,6 +32,7 @@ import { VIEWER_KEYS } from './api'
 import { reviewHref } from './arrival'
 import { languageName } from './bridge'
 import { humanError, placeErrors } from '../../api/errorMessages'
+import { unwrap } from '../../api/errors'
 import { guestDiscussionNote, originallyLabel } from '../artifact-detail/comments'
 import { AddImageButton, useCommentImages } from '../artifact-detail/CommentImageDrop'
 import { CommentText } from '../artifact-detail/CommentText'
@@ -124,17 +125,17 @@ export function commentsApi(api: ApiClient, id: string) {
   const path = { artifact_id: id }
   return {
     list: async (status: Filter, allPages = false) => {
-      const { data, error, response } = await api.GET('/api/artifacts/{artifact_id}/comments', {
-        params: {
-          path,
-          query: {
-            ...(status === 'all' ? {} : { status }),
-            ...(allPages ? { all_pages: true } : {}),
+      return unwrap<Comments>(
+        api.GET('/api/artifacts/{artifact_id}/comments', {
+          params: {
+            path,
+            query: {
+              ...(status === 'all' ? {} : { status }),
+              ...(allPages ? { all_pages: true } : {}),
+            },
           },
-        },
-      } as never)
-      if (error || !response.ok) throw new Error('Comments couldn’t be loaded.')
-      return data as unknown as Comments
+        } as never),
+      )
     },
     setStatus: async (threadId: string, body: Record<string, unknown>) => {
       const { error, response } = await api.PATCH(
