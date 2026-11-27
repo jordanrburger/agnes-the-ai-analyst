@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 from src.ingest.embeddings import BUILTIN_MODELS, builtin_dimension, vector_model_key
+from src.knowledge_repository import search_mirror
 from src.knowledge_repository.privacy import scope_text
 from src.knowledge_repository.reader import SHARED, RepositoryReader
 from src.search.words import words
@@ -136,6 +137,14 @@ class KnowledgeRepositoryIndexPgRepository:
                     ),
                     {"u": user_id, "f": path, "t": target, "x": text},
                 )
+            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_paths(conn, user_id, [path]))
+
+    def sync_search_index(self, user_id: str) -> bool:
+        return search_mirror.sync_owner(self._engine, user_id)
+
+    def owners_out_of_sync_with_search_index(self, *, reader: RepositoryReader, limit: int) -> list[str]:
+        reader.require_relabel_sweep()
+        return search_mirror.owners_out_of_sync(self._engine, limit)
 
     def move_file(self, user_id: str, old_path: str, new_path: str, commit_sha: str) -> None:
         with self._engine.begin() as conn:
@@ -159,6 +168,7 @@ class KnowledgeRepositoryIndexPgRepository:
                 ),
                 params,
             )
+            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_paths(conn, user_id, [old_path, new_path]))
 
     def delete_files(self, user_id: str, paths: list[str]) -> None:
         if not paths:
@@ -173,6 +183,7 @@ class KnowledgeRepositoryIndexPgRepository:
             return
         for table in ("knowledge_repository_chunks", "knowledge_repository_links", "knowledge_repository_files"):
             conn.execute(sa.text(f"DELETE FROM {table} WHERE user_id = :u"), {"u": user_id})
+        search_mirror.mirror_safely(conn, lambda: search_mirror.delete_owner(conn, user_id))
 
     @staticmethod
     def _delete_paths(conn: Any, user_id: str, paths: list[str]) -> None:
@@ -182,6 +193,7 @@ class KnowledgeRepositoryIndexPgRepository:
             sa.text("DELETE FROM knowledge_repository_links WHERE user_id = :u AND from_path = ANY(:p)"), params
         )
         conn.execute(sa.text("DELETE FROM knowledge_repository_files WHERE user_id = :u AND path = ANY(:p)"), params)
+        search_mirror.mirror_safely(conn, lambda: search_mirror.sync_paths(conn, user_id, list(paths)))
 
     def search_candidates(
         self,
@@ -466,6 +478,7 @@ class KnowledgeRepositoryIndexPgRepository:
                     {"id": chunk_id, "u": user_id, "model": model, "embedding": list(embedding)},
                 )
                 stored += result.rowcount or 0
+            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_chunk_vectors(conn, user_id, list(vectors)))
         return stored
 
     def has_stale_labels(self, *, reader: RepositoryReader, classifier_version: int) -> bool:
@@ -539,3 +552,4 @@ class KnowledgeRepositoryIndexPgRepository:
                         "c": commit_sha,
                     },
                 )
+            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_paths(conn, user_id, list(labels)))
