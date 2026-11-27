@@ -128,7 +128,6 @@ labels:
       - "src/wallet/**"
       - "formal/agent_job/**"
       - "formal/chat_turn/**"
-      - "formal/chat_pdf/**"
       - "formal/wallet/**"
       - "src/llm_pricing.py"
       - "src/keboola_chat_tools.py"

@@ -5080,7 +5080,7 @@ class ChatManager:
         validate_action_session(session)
         return self._workdir_mgr.existing_action_session_dir(session.id) is None
 
-    def _prepare_action_session_dir(self, session: ChatSession, *, reuse: bool = False) -> Path:
+    def _prepare_action_session_dir(self, session: ChatSession) -> Path:
         require_enforcing_provider(self._runtime_for_session(session).provider)
         validate_action_session(session)
         existing = self._workdir_mgr.existing_action_session_dir(session.id)
@@ -6909,7 +6909,7 @@ class ChatManager:
                 self._repo.clear_sandbox_ref(session.id)
             return None
         if is_action_mode_session(session):
-            session_dir = self._prepare_action_session_dir(session, reuse=True)
+            session_dir = self._prepare_action_session_dir(session)
         live = LiveSession(
             chat_id=session.id,
             user_email=session.user_email,

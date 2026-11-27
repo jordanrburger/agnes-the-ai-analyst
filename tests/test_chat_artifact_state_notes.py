@@ -85,7 +85,6 @@ def test_the_next_message_tells_the_agent_once(tmp_path: Path, rows):
     repo = ChatRepository(conn)
     provider = MagicMock()
     provider.spawn = AsyncMock()
-    provider.provides_own_credentials = False
     manager = ChatManager(
         provider=provider,
         workdir_mgr=_make_workdir_mgr(tmp_path, repo),
@@ -120,7 +119,6 @@ def test_a_note_that_never_reached_the_agent_is_sent_with_the_next_message(tmp_p
     repo = ChatRepository(conn)
     provider = MagicMock()
     provider.spawn = AsyncMock()
-    provider.provides_own_credentials = False
     manager = ChatManager(
         provider=provider,
         workdir_mgr=_make_workdir_mgr(tmp_path, repo),
@@ -163,7 +161,6 @@ def test_two_overlapping_messages_carry_the_note_once(tmp_path: Path, rows):
     repo = ChatRepository(conn)
     provider = MagicMock()
     provider.spawn = AsyncMock()
-    provider.provides_own_credentials = False
     manager = ChatManager(
         provider=provider,
         workdir_mgr=_make_workdir_mgr(tmp_path, repo),
@@ -219,7 +216,6 @@ def _manager(tmp_path: Path) -> tuple[ChatManager, ChatRepository]:
     repo = ChatRepository(conn)
     provider = MagicMock()
     provider.spawn = AsyncMock()
-    provider.provides_own_credentials = False
     manager = ChatManager(
         provider=provider,
         workdir_mgr=_make_workdir_mgr(tmp_path, repo),

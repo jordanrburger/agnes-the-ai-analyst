@@ -52,8 +52,6 @@ DEFAULT_MAX_RUN_MINUTES_CEILING = 30
 
 RUN_BUDGET_USD_MIN = 0.0001
 
-#: An egress list is a short allowlist, not a crawl target. Bounded so a JWT
-#: claim (every engine call carries it) stays small.
 MAX_EGRESS_HOSTS = 50
 
 ENGINE_MAX_HOST_LENGTH = 253

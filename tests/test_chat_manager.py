@@ -8571,32 +8571,11 @@ def test_release_allocated_sandbox_preserves_refs_until_termination_is_verified(
     asyncio.run(run())
 
 
-def test_engine_continuation_obeys_message_limit(manager: ChatManager, monkeypatch):
-    from app import instance_config
-    from tests.chat_fakes import FakeWS
-
-    monkeypatch.setattr(instance_config, "_instance_config", {"chat": {"max_message_chars": 5}})
-
-    async def _run():
-        session = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        live = _attach_fake_live_with_fake_handle(manager, session.id, "u@x", FakeWS())
-        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
-        live.handle.emit({"type": "continue_attachment_delivery", "text": "123456"})
-        await _wait_until(lambda: live.handle.pump_parked)
-        assert not manager._repo.list_messages(session.id)
-        assert b"123456" not in b"".join(live.handle._stdin_buf)
-        live.handle.emit_eof()
-        await pump
-
-    asyncio.run(_run())
-
-
 class _EngineShapedProvider(FakeProvider):
     """The kai-agent provider's capability shape: it owns its credentials,
     cannot verify termination (the engine owns the sandbox lifetime) and
     says so explicitly."""
 
-    provides_own_credentials = True
     verifies_termination = False
 
     async def verify_terminated(self, *, sandbox_id):

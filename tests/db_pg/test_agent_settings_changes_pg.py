@@ -929,7 +929,7 @@ def test_a_resumed_approval_carries_no_outcome_note_and_the_next_prompt_does(set
     reset_coordination_for_tests()
     repo = ChatRepository(None)
     manager = ChatManager(
-        provider=SimpleNamespace(provides_own_credentials=False),
+        provider=SimpleNamespace(),
         workdir_mgr=_make_workdir_mgr(tmp_path, repo),
         repo=repo,
         config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),

@@ -1766,16 +1766,6 @@ Things the managed path provides that you now own:
   has no push. Without all of that the feature is off: no push notification is queued, the
   device registration answers `503 push_not_enabled`, and nothing is sent to
   Apple (Appendix A). Postgres app-state only.
-- **Converting Office files to PDF in chat.** The converter runs LibreOffice
-  without network access, using `unshare -rn` inside the container. Where the
-  container may not create a network namespace (the default Docker seccomp
-  profile blocks it), `.doc`, `.ppt`, `.odt`, `.odp` and `.rtf` uploads are
-  marked unavailable with the reason `network_isolation_unavailable`, because
-  they cannot be checked for links to outside resources, and are tried again
-  after ten minutes; `.docx`, `.pptx` and `.potx` still convert after that
-  check. The decision is made by the worker that runs LibreOffice, so in a
-  role-split deployment only the worker container needs the namespace
-  permission. Allow it there to convert the other formats.
 - **Infrastructure as code.** The compose path is a documented sequence, not a
   reproducible artifact. The upstream Terraform module targets one specific
   cloud; porting it is mostly mechanical — the secret fetch, the registry
