@@ -741,7 +741,7 @@ The manager writes it, while `copilot_conversations` is on, as one
 `unpaired`, `subagent_disallowed`, `subagent_refused`, `plugin_hook`,
 `approval_denied`, `approval_gate_unavailable`, `tool_call_budget`,
 `plan_mode`, `root_session_required`, `bound_conversation_required`,
-`tool_discovery_unavailable`, `routing_unavailable`); a tool name or reason
+`tool_discovery_unavailable`, `routing_unavailable`, `unknown_tool`); a tool name or reason
 outside that shape is stored as `other`. Arguments and refusal text are never
 stored. The turn's Copilot diagnostics in `agent_runs.end_detail` count
 `tool_denials` and `unpaired_tool_calls`. Count refusals per day with the
@@ -3765,8 +3765,13 @@ The Copilot gate (`CopilotBridge.pre_tool` in `app/chat/copilot_runtime.py`)
 recognises the MCP servers the session was configured with
 (`CopilotBridge.known_servers()`: the servers handed to the SDK session, plus
 `agnes-foundation` while its tools are reached lazily), not a fixed list. A
-tool of any other server is denied with "Tool is not authorized for this
-session". A recognised tool takes the same `ApprovalGate.check` decision as on
+tool name that matches no native tool and no such server is denied as
+`unknown_tool` with "No tool by this name exists in this session.", followed,
+while tools are reached lazily, by "Find the tool you need with
+agnes_tools_search.", so the model searches instead of reading the refusal as
+a permission problem. "Tool is not authorized for this session" stays for a
+known tool refused because the turn stopped or action mode confines it. A
+recognised tool takes the same `ApprovalGate.check` decision as on
 the Claude Agent SDK harness, so the `browser` server's read tools run without
 a card and its other tools ask for approval. The SDK reports a tool as
 `<server>-<tool>`; the longest configured server name wins, and the call must

@@ -390,6 +390,10 @@ def _text(value: Any) -> str:
 
 _ERROR_BODY_LIMIT = TOOL_ERROR_LIMIT
 _CUT_LINK_HINT = "A link copied from a chat or an editor may have lost a trailing _ or -."
+_MARKETPLACE_ID_HINT = (
+    "No marketplace item you can see has this id. Accepted ids: flea-<uuid> or <uuid> for a Flea Market item, "
+    "<marketplace_id>/<plugin> for a Curated plugin; marketplace_search returns them."
+)
 
 
 def _message_error(detail: dict, message: str) -> str:
@@ -445,7 +449,7 @@ def _with_share_markdown(row: Any) -> Any:
     return with_share_markdown(row)
 
 
-def _raise_for_status_with_detail(r: httpx.Response, *, cut_link_hint: bool = True) -> None:
+def _raise_for_status_with_detail(r: httpx.Response, *, cut_link_hint: bool = True, not_found_hint: str = "") -> None:
     """``raise_for_status()`` that keeps the response body in the message.
 
     A bare ``raise_for_status()`` surfaces only ``Client error '400 Bad
@@ -485,6 +489,8 @@ def _raise_for_status_with_detail(r: httpx.Response, *, cut_link_hint: bool = Tr
         and detail.get("error") == "artifact_not_found"
     ):
         body = f"{body.rstrip('.')}. {_CUT_LINK_HINT}"
+    if not_found_hint and r.status_code == 404:
+        body = f"{body.rstrip('.')}. {not_found_hint}"
     suffix = f" — {body[:_ERROR_BODY_LIMIT]}" if body.strip() else ""
     raise httpx.HTTPStatusError(
         f"{r.status_code} {r.reason_phrase}{suffix}",
@@ -9707,7 +9713,7 @@ def register_foundation_tools(
             path = f"/api/marketplace/flea/{_path_segment(part1)}/detail"
         async with _self_call_client() as c:
             r = await c.get(f"{base_url}{path}", headers=headers_fn(), timeout=30)
-            _raise_for_status_with_detail(r)
+            _raise_for_status_with_detail(r, not_found_hint=_MARKETPLACE_ID_HINT)
             return r.json()
 
     @tool(read_only=False, idempotent=True)
@@ -9735,7 +9741,7 @@ def register_foundation_tools(
             path = f"/api/store/entities/{_path_segment(part1)}/install"
         async with _self_call_client() as c:
             r = await c.post(f"{base_url}{path}", json={}, headers=headers_fn(), timeout=30)
-            _raise_for_status_with_detail(r)
+            _raise_for_status_with_detail(r, not_found_hint=_MARKETPLACE_ID_HINT)
         return {
             "installed": True,
             "next_step": "Run /update-agnes-plugins in Claude Code (or `agnes update`) to activate it.",
@@ -9760,7 +9766,7 @@ def register_foundation_tools(
             path = f"/api/store/entities/{_path_segment(part1)}/install"
         async with _self_call_client() as c:
             r = await c.delete(f"{base_url}{path}", headers=headers_fn(), timeout=30)
-            _raise_for_status_with_detail(r)
+            _raise_for_status_with_detail(r, not_found_hint=_MARKETPLACE_ID_HINT)
         return {
             "removed": True,
             "next_step": "Run /update-agnes-plugins in Claude Code (or `agnes update`) to apply it.",

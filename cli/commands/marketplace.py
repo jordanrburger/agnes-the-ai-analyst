@@ -26,6 +26,18 @@ marketplace_app = typer.Typer(
 )
 
 
+_ID_FORMS_HINT = (
+    "No marketplace item you can see has this id. Accepted ids: flea-<uuid> or <uuid> for a Flea Market item, "
+    "<marketplace_id>/<plugin> for a Curated plugin; `agnes marketplace search` prints them."
+)
+
+
+def _echo_marketplace_error(e: V2ClientError) -> None:
+    typer.echo(str(e), err=True)
+    if e.status_code == 404:
+        typer.echo(_ID_FORMS_HINT, err=True)
+
+
 def _parse_id(item_id: str) -> tuple[str, str, str]:
     """Return (source, part1, part2).
 
@@ -107,7 +119,7 @@ def detail(
         else:
             body = api_get_json(f"/api/marketplace/flea/{part1}/detail")
     except V2ClientError as e:
-        typer.echo(str(e), err=True)
+        _echo_marketplace_error(e)
         raise typer.Exit(1)
 
     if json_out:
@@ -252,7 +264,7 @@ def _handle_install_error(e: V2ClientError) -> None:
     elif e.status_code == 403:
         typer.echo("You do not have permission to access this plugin.", err=True)
     else:
-        typer.echo(str(e), err=True)
+        _echo_marketplace_error(e)
 
 
 # --------------------------------------------------------------------------- #

@@ -863,6 +863,12 @@ class CopilotBridge:
             )
             if not root and not direct_child:
                 return _deny("root_session_required", "The root session is required")
+        if name is None and not self.halted():
+            return _deny(
+                "unknown_tool",
+                "No tool by this name exists in this session."
+                + (" Find the tool you need with agnes_tools_search." if self.lazy_tools is not None else ""),
+            )
         confined = self.action_mode() and not runner._action_mode_tool_allowed(name)
         if self.halted() or name is None or confined:
             return _deny("not_authorized", "Tool is not authorized for this session")

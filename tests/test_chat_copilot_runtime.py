@@ -1309,6 +1309,14 @@ async def test_copilot_mcp_gate_normalizes_and_refuses_unknown(tmp_path):
     bridge.begin("t", "claude-opus-5-5", "high")
     unknown = await bridge.pre_tool({"toolName": "remote-catalog", "toolArgs": {}}, {})
     assert unknown["permissionDecision"] == "deny"
+    assert "No tool by this name exists" in unknown["permissionDecisionReason"]
+    assert frames[-1] == {"type": "tool_denied", "turn_id": "t", "tool": "remote-catalog", "reason": "unknown_tool"}
+    bridge.lazy_tools = SimpleNamespace()
+    bridge.mcp_servers = frozenset({"browser"})
+    lazy_unknown = await bridge.pre_tool({"toolName": "agnes-marketplace-search", "toolArgs": {}}, {})
+    assert "agnes_tools_search" in lazy_unknown["permissionDecisionReason"]
+    bridge.lazy_tools = None
+    bridge.mcp_servers = frozenset({"agnes", "agnes-foundation", "browser"})
     known = bridge.known_servers()
     assert canonical_tool("agnes-foundation-catalog", servers=known) == "mcp__agnes-foundation__catalog"
     assert canonical_tool("browser-browser_click", servers=known) == "mcp__browser__browser_click"
