@@ -39,6 +39,15 @@ def _write(repo, artifact_id, fingerprint, texts, *, keep=None, dims=4):
     )
 
 
+def _in_database_order(pg_engine, ids):
+    with pg_engine.connect() as conn:
+        return list(
+            conn.execute(
+                sa.text("SELECT id FROM unnest(CAST(:ids AS text[])) AS id ORDER BY id"), {"ids": list(ids)}
+            ).scalars()
+        )
+
+
 def _docs(pg_engine, artifact_id):
     with pg_engine.connect() as conn:
         rows = conn.execute(
@@ -491,7 +500,7 @@ def test_an_idle_drift_check_looks_at_one_window_of_artifacts_and_resumes_where_
     monkeypatch.setattr(search_mirror, "_repair_after", "")
     repo = artifact_search_sections_repo()
     small, _ = _fingerprints()
-    made = sorted(_make(seeded_app_both) for _ in range(5))
+    made = _in_database_order(pg_engine, [_make(seeded_app_both) for _ in range(5)])
     for one in made:
         assert _write(repo, one, small, ["alpha"])
     with pg_engine.begin() as conn:
@@ -587,3 +596,56 @@ def test_dropping_the_old_model_deletes_no_more_rows_than_its_budget(state_backe
     assert repo.drop_other_fingerprints(large, 2) == 1
     assert [m for _, m in _vectors(pg_engine, made)] == [large] * 3
     assert repo.artifacts_out_of_sync_with_search_index(10) == []
+
+
+def test_a_sweep_repairs_the_window_after_the_cursor_it_was_handed_and_not_the_one_before(
+    state_backend, seeded_app_both, pg_engine, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import links, search_mirror
+    from src.repositories import artifact_search_sections_repo
+
+    monkeypatch.setattr(search_mirror, "WINDOW", 2)
+    monkeypatch.setattr(search_mirror, "_repair_after", "")
+    repo = artifact_search_sections_repo()
+    small, _ = _fingerprints()
+    made = _in_database_order(pg_engine, [_make(seeded_app_both) for _ in range(5)])
+    for one in made:
+        assert _write(repo, one, small, ["alpha"])
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM search_documents WHERE owner_ref = ANY(:ids)"), {"ids": [made[0], made[4]]})
+
+    assert links.sync_search_index(None, made[2]) == 1
+
+    assert _docs(pg_engine, made[4])
+    assert not _docs(pg_engine, made[0])
+
+
+def test_a_sweep_that_fills_its_retirement_budget_queues_the_next_one(
+    state_backend, seeded_app_both, pg_engine, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import links
+    from src.repositories import artifact_search_sections_repo
+
+    serving = _real_indexing(monkeypatch)
+    large_config = builtin_config_for("bge-m3")
+    serving["config"] = large_config
+    monkeypatch.setattr(emb, "transition_enabled", lambda: True)
+    monkeypatch.setattr(emb, "serving_model_key", lambda: "bge-m3")
+    monkeypatch.setattr(emb, "target_model_key", lambda: "bge-m3")
+    repo = artifact_search_sections_repo()
+    made = _make(seeded_app_both)
+    small, large = _fingerprints()
+    texts = [f"section {i}" for i in range(links.SWEEP_BATCH * 50 + 1)]
+    assert _write(repo, made, small, texts)
+    assert _write(repo, made, large, texts, keep=small, dims=6)
+
+    assert links.run_index_job({})["continued"] is True
+    assert len(_queued_continuations()) == 1
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM jobs"))
+
+    assert "continued" not in links.run_index_job({})
+    assert _queued_continuations() == []
+    assert {m for _, m in _vectors(pg_engine, made)} == {large}

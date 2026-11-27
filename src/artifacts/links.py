@@ -659,18 +659,20 @@ def _sweep_target(svc: Any, config: EmbeddingsConfig) -> tuple[int, int]:
     return done, errors
 
 
-def _drop_old_vectors() -> None:
+def _drop_old_vectors() -> bool:
     from src.ingest.embeddings import serving_model_key, target_model_key, transition_enabled
 
     if semantic_indexing() is None or not transition_enabled():
-        return
+        return False
     serving = serving_model_key()
     if serving != target_model_key():
-        return
+        return False
+    budget = SWEEP_BATCH * 50
     try:
-        _sections_repo().drop_other_fingerprints(builtin_config_for(serving).fingerprint, SWEEP_BATCH * 50)
+        return _sections_repo().drop_other_fingerprints(builtin_config_for(serving).fingerprint, budget) >= budget
     except Exception:
         log.exception("artifacts: removing the vectors of the previous model failed")
+        return False
 
 
 def _sweep_sections(svc: Any, config: EmbeddingsConfig) -> tuple[int, int]:
@@ -766,8 +768,8 @@ def run_index_job(payload: dict) -> dict:
             targeted, target_errors = _sweep_target(svc, target)
             errors += target_errors
             indexed += targeted
-        _drop_old_vectors()
-        more = more or bool(sectioned or targeted)
+        retiring = _drop_old_vectors()
+        more = more or bool(sectioned or targeted) or retiring
         if not more:
             _detect_templates(config)
     if not more:
