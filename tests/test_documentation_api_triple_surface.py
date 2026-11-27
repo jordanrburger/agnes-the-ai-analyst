@@ -4540,6 +4540,10 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/adoption/users/{user_id}/series": _ADOPTION_REASON,
     "/api/admin/adoption/users/{user_id}/top-skills": _ADOPTION_REASON,
     "/api/admin/adoption/users/{user_id}/top-tools": _ADOPTION_REASON,
+    "/api/admin/adoption/usage": (
+        "admin-only usage report over every person, CLI surface `agnes admin telemetry adoption-usage`. "
+        "No MCP tool: an agent has no business reading every user's spend."
+    ),
     "/api/marketplaces/{marketplace_id}/plugins/{plugin_name}/disable": _BUILTIN_DISABLE_REASON,
     "/api/marketplaces/{marketplace_id}/plugins/{plugin_name}/enable": _BUILTIN_DISABLE_REASON,
     "/api/admin/datasource-secrets": (

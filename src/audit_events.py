@@ -6265,6 +6265,12 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read one person's adoption detail (daily trend, skills or tools they used).",
     ),
+    "adoption.usage_report": AuditEvent(
+        "adoption.usage_report",
+        "read",
+        "An admin read every person's tokens, prompts, sessions and cost for a date range "
+        "(params name the range and grouping).",
+    ),
     "identity.protected": AuditEvent(
         "identity.protected",
         "mutation",
