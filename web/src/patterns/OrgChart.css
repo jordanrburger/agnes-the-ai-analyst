@@ -612,3 +612,77 @@
 .org-chart__reserve {
   min-height: calc(var(--org-chart-view-height) + 6rem);
 }
+
+.org-chart__role,
+.org-chart__detail {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.org-chart__detail {
+  display: none;
+}
+
+.org-chart[data-zoom='near'] .org-chart__detail {
+  display: block;
+}
+
+.org-chart[data-zoom='near'] .org-chart__node:not([data-slim]) .list-row__main {
+  padding-block: 3px;
+}
+
+.org-chart[data-zoom='near'] .org-chart__node .list-row__title {
+  font-size: 10px;
+  line-height: 12px;
+}
+
+.org-chart[data-zoom='near'] .org-chart__node .list-row__sub,
+.org-chart[data-zoom='near'] .org-chart__node .list-row__note {
+  display: block;
+  font-size: 8px;
+  line-height: 10px;
+}
+
+.org-chart[data-zoom='near'] .org-chart__count {
+  height: 14px;
+  min-width: 18px;
+  padding: 0 5px;
+  font-size: 8px;
+}
+
+.org-chart[data-zoom='far'] .org-chart__node:not([data-more]) .list-row__mark,
+.org-chart[data-zoom='far'] .org-chart__node .list-row__sub,
+.org-chart[data-zoom='far'] .org-chart__node .list-row__note,
+.org-chart[data-zoom='far'] .org-chart__title > :not(.org-chart__name) {
+  display: none;
+}
+
+.org-chart[data-zoom='far'] .org-chart__node .list-row__title {
+  font-size: 22px;
+  font-weight: var(--fw-500, 500);
+  line-height: 25px;
+}
+
+.org-chart[data-zoom='far'] .org-chart__name {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.org-chart[data-zoom='far'] .org-chart__node[data-slim] .org-chart__name {
+  -webkit-line-clamp: 1;
+}
+
+.org-chart[data-zoom='far'] .org-chart__node[data-more] .list-row {
+  font-size: 20px;
+}
+
+.org-chart[data-zoom='far'] .org-chart__count {
+  height: 30px;
+  min-width: 36px;
+  padding: 0 10px;
+  font-size: 18px;
+}

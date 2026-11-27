@@ -85,7 +85,9 @@ coloured edge and says **(you)**. The numbers on the bottom edge of a card say
 how many people report to that person and, beside the agent mark, how many
 agents they are accountable for; click them to open or close what is under the
 card. Filled numbers mean the card is closed. A person's agents hang under
-their card as a short list of names. If
+their card as a short list of names. What a card says follows the zoom: zoomed
+far out it is the name alone in large type, and zoomed in close it adds the
+unit, the email, the counts in words and an absence. If
 you are not in the directory yet, it opens from the top and says so.
 
 With a Highlight on, the chart opens the way down to each card it picks and

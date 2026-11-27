@@ -137,6 +137,15 @@ export function viewFromScroll(plan: { left: number; top: number }): ChartView {
   return { k: 1, x: -plan.left, y: -plan.top }
 }
 
+export type ChartDetail = 'far' | 'mid' | 'near'
+
+export const DETAIL_FAR_BELOW = 0.5
+export const DETAIL_NEAR_FROM = 1.3
+
+export function detailLevel(k: number): ChartDetail {
+  return k < DETAIL_FAR_BELOW ? 'far' : k >= DETAIL_NEAR_FROM ? 'near' : 'mid'
+}
+
 export function percent(view: ChartView): number {
   return Math.round(view.k * 100)
 }

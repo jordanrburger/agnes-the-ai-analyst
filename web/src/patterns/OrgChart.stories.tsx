@@ -29,6 +29,14 @@ function card(
     loadingLabel: `Loading ${title}`,
     moreLabel: 'Show more',
     href: '#',
+    details:
+      extra.kind === 'accent'
+        ? undefined
+        : [
+            'Prague office',
+            `${id}@example.test`,
+            childCount > 0 ? `${childCount} reports` : 'Away until Fri 28 Nov',
+          ],
     avatar:
       extra.kind === 'accent' ? (
         <AgentAvatar seed={id} size={extra.slim ? 20 : 28} />

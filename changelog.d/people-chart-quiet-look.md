@@ -7,4 +7,6 @@
   short list, folded colleagues read "N more", the lines are thinner with
   rounded corners, and the canvas lies on the page without the dotted tray.
   Expand all, Collapse all and Export… share one bar; zoom and Fit moved into
-  the canvas's corner. The exported PNG and SVG follow the same look.
+  the canvas's corner. A card says more the closer you zoom: the name alone
+  when zoomed far out, name and role in between, and the unit, email, counts
+  and an absence when zoomed in. The exported PNG and SVG follow the same look.

@@ -63,6 +63,7 @@ import {
 import {
   anchoredView,
   clampView,
+  detailLevel,
   fitReadable,
   fitView,
   flyView,
@@ -238,7 +239,18 @@ function Card({ node, plain }: { node: OrgChartNode; plain: boolean }) {
         {node.countsLabel && <span className="tw:sr-only">{`, ${node.countsLabel}`}</span>}
       </span>
     ),
-    sub: slim ? undefined : node.subtitle,
+    sub: slim ? undefined : node.details?.length ? (
+      <>
+        <span className="org-chart__role">{node.subtitle}</span>
+        {node.details.map((line) => (
+          <span key={line} className="org-chart__detail">
+            {line}
+          </span>
+        ))}
+      </>
+    ) : (
+      node.subtitle
+    ),
     note: slim ? undefined : node.note,
     noteTone: node.noteTone,
     tooltip: node.tooltip,
@@ -737,6 +749,8 @@ export function OrgChart(props: OrgChartProps) {
         animate && !reducedMotion() ? 'transform 340ms cubic-bezier(0.2, 0.7, 0.2, 1)' : 'none'
       el.style.transform = `translate(${inside.x}px, ${inside.y}px) scale(${inside.k})`
       if (zoomLabel.current) zoomLabel.current.textContent = `${percent(inside)}%`
+      const level = detailLevel(inside.k)
+      if (root.current && root.current.dataset.zoom !== level) root.current.dataset.zoom = level
       paintMini(inside)
     },
     [bounds, paintMini],
@@ -1011,7 +1025,13 @@ export function OrgChart(props: OrgChartProps) {
   const mine = props.mine
   const metrics = METRICS[density]
   return (
-    <div className="org-chart" data-density={density} data-colour={colour || undefined} ref={root}>
+    <div
+      className="org-chart"
+      data-density={density}
+      data-colour={colour || undefined}
+      data-zoom="mid"
+      ref={root}
+    >
       {props.summary && <div className="org-chart__summary">{props.summary}</div>}
       <div className="org-chart__bar">
         <span className="org-chart__bar-group">{props.controls}</span>

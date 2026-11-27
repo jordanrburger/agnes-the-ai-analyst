@@ -41,6 +41,7 @@ export interface OrgChartNode {
   reports?: number
   agents?: number
   countsLabel?: string
+  details?: readonly string[]
   group?: OrgChartGroup
   childCount: number
   missing: number
