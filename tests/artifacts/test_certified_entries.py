@@ -702,7 +702,13 @@ def test_a_certified_entry_stores_relative_dates_as_written_and_moves_with_the_u
     assert evidence["params_stored"] == written
     assert evidence["params_echo"] == {"date_from": "2025-11-01", "date_to": "2026-11-01", "as_of": "2026-11-24"}
 
+    query = live.manifest(pub).get("big")
+    found = {"result_id": repos["data"].get(pub["id"], "big")["result_id"]}
+    proof = live.certified_binding(pub, "big", found, VIEWER)
+    assert live.certified_denial(pub, query, VIEWER, proof) is None
+
     _on(monkeypatch, "2026-12-02")
+    assert live.certified_denial(pub, query, VIEWER, proof) is not None
     moved = live.snapshot(pub, "big")
     assert moved["rows"] == [] and moved["verification"]["reason"] == "dates_moved"
 

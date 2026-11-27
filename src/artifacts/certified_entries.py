@@ -457,16 +457,16 @@ def matches(evidence: Any, state: Current) -> bool:
     return state.same_as({"id": evidence.get("certification_id"), "definition_hash": evidence.get("definition_hash")})
 
 
-def _echo(values: Any) -> Any:
+def echo(values: Any) -> Any:
     return json.loads(json.dumps(values, sort_keys=True, default=str))
 
 
 def dates_moved(evidence: Any, state: Current) -> bool:
-    if state.stored is None or state.lapse is not None or not _is_certified(evidence):
+    if state.stored is None or (state.lapse is not None and not state.frozen) or not _is_certified(evidence):
         return False
     if evidence.get("lapsed") or evidence.get("failed"):
         return False
-    return _echo(evidence.get("params_echo")) != _echo(state.values)
+    return echo(evidence.get("params_echo")) != echo(state.values)
 
 
 def servable(evidence: Any, state: Current, conn: Any = None) -> bool:

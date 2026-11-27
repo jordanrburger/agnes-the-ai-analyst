@@ -2615,12 +2615,15 @@ class LiveDataService:
         state = certified_entries.fresh(query)
         if not same or not isinstance(entry, dict) or not certified_entries.servable(evidence, state):
             raise ValueError("the result carries no record of the certification it was computed under")
+        if certified_entries.dates_moved(evidence, state):
+            raise ValueError(certified_entries.DATES_MOVED_TEXT)
         if state.has_inputs and not entry.get("access_binding"):
             raise ValueError("the result carries no record of the sign-in it was computed with")
         return {
             "certification_id": evidence["certification_id"],
             "definition_hash": evidence["definition_hash"],
             "access_binding": entry.get("access_binding"),
+            "params_echo": certified_entries.echo(evidence.get("params_echo")),
         }
 
     def certified_denial(self, artifact: dict, query: Any, viewer: dict, recorded: Any) -> str | None:
@@ -2633,6 +2636,7 @@ class LiveDataService:
             "kind": certified_entries.KIND,
             "certification_id": recorded.get("certification_id"),
             "definition_hash": recorded.get("definition_hash"),
+            "params_echo": recorded.get("params_echo"),
         }
         held = certified_entries.hold_of(state, evidence, mode=artifact.get("data_mode"), stored=True)
         if held is not None:
