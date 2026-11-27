@@ -361,6 +361,19 @@ agnes admin grant create <group> collection <collection id> --level edit  # admi
 ```
 
 
+### Counts over filenames and document text
+
+Ask Agnes how many files in a Collection match a title, how many have identical
+prepared content, or how often a whole word occurs in a series. You can specify
+a date range using dates in the filenames. The answer can group files by month,
+link to each original, and show how many files contain the word. Identical
+prepared contents share a SHA-256 even when the source files have different IDs.
+
+The calculation uses your current visible inventory and the full prepared text
+of each matching file. It works on already indexed files. If Agnes cannot
+verify coverage, it reports an incomplete result. The same operation is available
+with `agnes collections document-counts` and the MCP tool `collections_document_counts`.
+
 ### Cited lists and totals from complete pilot tables
 
 For pilot Collections with a verified source inventory, use

@@ -28,13 +28,13 @@ from src.source_links import safe_source_url
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
 
-_QUERY_BUDGET_MS = 12_000
+QUERY_BUDGET_MS = 12_000
 _SHA = re.compile(r"[0-9a-f]{64}")
-_TEXT_TYPES = {"md", "markdown", "txt", "text/plain", "text/markdown"}
+PREPARED_TEXT_TYPES = {"md", "markdown", "txt", "text/plain", "text/markdown"}
 
 
 @dataclass(frozen=True)
-class _Entry:
+class DocumentEntry:
     collection_id: str
     file_id: str
     sha256: str
@@ -51,11 +51,13 @@ class _Entry:
     reviewed_manifest_sha256: str | None
 
 
-class _Unavailable(Exception):
+class SnapshotUnavailable(Exception):
     pass
 
 
-def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple[_Entry, ...]:
+def authorized_inventory(
+    principal: Any, ids: tuple[str, ...], managed_only: bool, *, limit: int = MAX_DOCUMENTS
+) -> tuple[DocumentEntry, ...]:
     from app.auth.access import can_access_session, can_user_access_collection
     from app.auth.session_principal import PRINCIPAL_TYPES, Principal
     from app.resource_types import ResourceType
@@ -73,19 +75,19 @@ def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple
         else:
             allowed = can_user_access_collection(principal, collection_id)
         if not allowed or not scope.can_read_corpus(collection_id):
-            raise _Unavailable
+            raise SnapshotUnavailable
         if collection_id in managed and not scope.managed_snapshot_complete(collection_id):
-            raise _Unavailable
+            raise SnapshotUnavailable
     if text_withheld_collection_ids(principal, ids):
-        raise _Unavailable
-    records = access.evidence_manifest(scope, ids, MAX_DOCUMENTS + len(ids) + 1)
+        raise SnapshotUnavailable
+    records = access.evidence_manifest(scope, ids, limit + len(ids) + 1)
     if set(ids) != {r[0] for r in records}:
-        raise _Unavailable
+        raise SnapshotUnavailable
     reviewed_digests = {
         connection: reviewed_manifest_digest(connection) for connection in {r[16] for r in records if r[16]}
     }
     entries = tuple(
-        _Entry(
+        DocumentEntry(
             r[0],
             r[1],
             r[2],
@@ -104,38 +106,46 @@ def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple
         for r in records
         if r[1] is not None
     )
+    if len(entries) > limit or any(entry.status != "indexed" or not _SHA.fullmatch(entry.sha256) for entry in entries):
+        raise SnapshotUnavailable
+    return entries
+
+
+def _manifest(principal: Any, ids: tuple[str, ...], managed_only: bool) -> tuple[DocumentEntry, ...]:
+    entries = authorized_inventory(principal, ids, managed_only)
     if (
-        len(entries) > MAX_DOCUMENTS
-        or any(
-            entry.status != "indexed"
-            or not _SHA.fullmatch(entry.sha256)
-            or entry.file_type.lower() not in _TEXT_TYPES
-            or not 0 < entry.size <= MAX_DOCUMENT_CHARS * 4
+        any(
+            entry.file_type.lower() not in PREPARED_TEXT_TYPES or not 0 < entry.size <= MAX_DOCUMENT_CHARS * 4
             for entry in entries
         )
         or sum(entry.size for entry in entries) > MAX_SNAPSHOT_CHARS * 4
         or sum(entry.evidence_bytes for entry in entries) > MAX_SNAPSHOT_CHARS
     ):
-        raise _Unavailable
+        raise SnapshotUnavailable
     return entries
 
 
-def _read(entry: _Entry, scope: ReadScope | None) -> EvidenceDocument:
+def prepared_bytes(entry: DocumentEntry) -> bytes:
     from src.db import _get_data_dir
 
     root = (_get_data_dir() / "file_corpora").resolve()
     path = Path(entry.storage_path).resolve(strict=True)
     if not path.is_relative_to(root) or not path.is_file() or path.stem != entry.sha256:
-        raise _Unavailable
-    if path.stat().st_size != entry.size:
-        raise _Unavailable
+        raise SnapshotUnavailable
+    if not 0 <= entry.size <= MAX_DOCUMENT_CHARS * 4 or path.stat().st_size != entry.size:
+        raise SnapshotUnavailable
     with path.open("rb") as stream:
         data = stream.read(entry.size + 1)
     if len(data) != entry.size or hashlib.sha256(data).hexdigest() != entry.sha256:
-        raise _Unavailable
+        raise SnapshotUnavailable
+    return data
+
+
+def _read(entry: DocumentEntry, scope: ReadScope | None) -> EvidenceDocument:
+    data = prepared_bytes(entry)
     text = data.decode("utf-8-sig")
     if len(text) > MAX_DOCUMENT_CHARS:
-        raise _Unavailable
+        raise SnapshotUnavailable
     if not entry.evidence_sha256:
         return EvidenceDocument(
             entry.file_id,
@@ -150,20 +160,20 @@ def _read(entry: _Entry, scope: ReadScope | None) -> EvidenceDocument:
     from src.repositories import document_reader_access_repo
 
     if scope is None:
-        raise _Unavailable
+        raise SnapshotUnavailable
     payload = document_reader_access_repo().workbook_evidence(scope, entry.file_id, entry.sha256, entry.evidence_sha256)
     if payload is None:
-        raise _Unavailable
+        raise SnapshotUnavailable
     encoded = payload.encode("utf-8")
     if len(encoded) != entry.evidence_bytes or hashlib.sha256(encoded).hexdigest() != entry.evidence_sha256:
-        raise _Unavailable
+        raise SnapshotUnavailable
     evidence = TABLE_EVIDENCE_JSON.validate_json(payload)
     if isinstance(evidence, ReviewedTextEvidence):
         if evidence.manifest_sha256 != entry.reviewed_manifest_sha256 or evidence.prepared_sha256 != entry.sha256:
-            raise _Unavailable
+            raise SnapshotUnavailable
         text = data.decode("utf-8")
         if len(text) > MAX_DOCUMENT_CHARS:
-            raise _Unavailable
+            raise SnapshotUnavailable
     return EvidenceDocument(
         entry.file_id,
         entry.sha256,
@@ -186,12 +196,12 @@ def _load(principal: Any, ids: tuple[str, ...], managed_only: bool) -> EvidenceS
         doc = _read(entry, evidence_scope)
         chars += len(doc.text)
         if chars > MAX_SNAPSHOT_CHARS:
-            raise _Unavailable
+            raise SnapshotUnavailable
         documents.append(doc)
     return EvidenceSnapshot(_token(ids, entries), tuple(documents), True)
 
 
-def _token(ids: tuple[str, ...], entries: tuple[_Entry, ...]) -> str:
+def _token(ids: tuple[str, ...], entries: tuple[DocumentEntry, ...]) -> str:
     return hashlib.sha256(json.dumps([ids, [astuple(e) for e in entries]], separators=(",", ":")).encode()).hexdigest()
 
 
@@ -213,10 +223,10 @@ def run_exhaustive_for_collections(
             and _token(ids, _manifest(principal, ids, managed_only)) == original.token
         )
 
-    with bounded_statements(_QUERY_BUDGET_MS):
+    with bounded_statements(QUERY_BUDGET_MS):
         try:
             snapshot = _load(principal, ids, managed_only)
-        except (_Unavailable, OSError, UnicodeError, ValidationError, sa.exc.SQLAlchemyError):
+        except (SnapshotUnavailable, OSError, UnicodeError, ValidationError, sa.exc.SQLAlchemyError):
             return ExhaustiveResult("incomplete", "scope_unavailable")
         if verify_evidence is not None and not all(verify_evidence(document) for document in snapshot.documents):
             return ExhaustiveResult("incomplete", "incompatible_evidence")

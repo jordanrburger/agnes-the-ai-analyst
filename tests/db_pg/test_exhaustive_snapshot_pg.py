@@ -118,3 +118,52 @@ def test_unreadable_sharepoint_file_in_same_collection_contributes_neither_text_
     assert pending.status == "complete" and [item.values for item in pending.items] == [("visible",)]
     repo.set_status(hidden_id, status="indexed")
     assert run_exhaustive_for_collections(READER, [corpus], QUERY) == pending
+
+
+def test_document_counts_compute_over_complete_dated_files_and_recheck_their_revision(factory, monkeypatch):
+    from datetime import date
+
+    from src.file_storage import store_corpus_bytes
+    from src.ingest import document_counts as counts
+
+    corpus = _collection(factory, "notes")
+    entries = []
+    for name, data in [
+        ("Notes 2024 01 31.md", b"term"),
+        ("Notes 2024 02 01.md", b"term midterm. TERMish\n" + b"." * 5_000 + b"Term, x_term"),
+        ("Notes 2024 02 01.md", b"term midterm. TERMish\n" + b"." * 5_000 + b"Term, x_term"),
+        ("Notes 2024-02-29.md", b"termish"),
+        ("Notes 2024 03 01.md", b"term"),
+    ]:
+        blob = store_corpus_bytes(corpus, name, data)
+        repo = factory.corpus_files_repo()
+        file_id = repo.add(
+            corpus_id=corpus,
+            filename=name,
+            sha256=blob.sha256,
+            file_type="md",
+            size_bytes=blob.size_bytes,
+            storage_path=blob.storage_path,
+        )
+        repo.set_status(file_id, status="indexed")
+        entries.append((file_id, blob))
+    query = counts.DocumentCountsQuery("notes", "prefix", date(2024, 2, 1), date(2024, 2, 29), "term")
+    noted = []
+    result = counts.run_document_counts(READER, corpus, query, note_file_revisions=noted.extend)
+    assert result.status == "complete" and result.inventory_files == 5
+    assert result.by_month == {"2024-02": 3} and result.matched_files == 3 and result.distinct_contents == 2
+    assert result.files_with_word == 2 and result.total_occurrences == 4
+    assert [f.occurrences for f in result.files] == [2, 2, 0]
+    assert set(noted) == {(file_id, blob.sha256) for file_id, blob in entries}
+    exact = counts.run_document_counts(READER, corpus, counts.DocumentCountsQuery("Notes 2024 02 01"))
+    assert exact.matched_files == 2 and exact.distinct_contents == 1 and exact.total_occurrences is None
+    count = counts._count
+
+    def interleave(*args):
+        counted = count(*args)
+        Path(entries[1][1].storage_path).write_bytes(b"." * entries[1][1].size_bytes)
+        return counted
+
+    monkeypatch.setattr(counts, "_count", interleave)
+    failed = counts.run_document_counts(READER, corpus, query)
+    assert failed.status == "incomplete" and failed.total_occurrences is None and not failed.files

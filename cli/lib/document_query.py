@@ -47,6 +47,38 @@ def document_query_payload(
     }
 
 
+def document_counts_payload(
+    name: str, match: str, date_from: str | None, date_to: str | None, word: str | None
+) -> dict:
+    return {"name": name, "match": match, "date_from": date_from, "date_to": date_to, "word": word}
+
+
+def protect_document_counts(result: dict) -> dict:
+    from src.artifacts.agent_access import fence_untrusted
+    from src.mcp_tooling import mark_knowledge_json
+
+    return mark_knowledge_json(
+        {
+            **result,
+            "origin": "server",
+            "files": [{**file, "filename": fence_untrusted(file["filename"])} for file in result["files"]],
+        }
+    )
+
+
+def document_counts_for_tool(result: dict) -> dict:
+    from src.mcp_tooling import compact_listing
+
+    return compact_listing(
+        protect_document_counts(result),
+        "collections_document_counts",
+        list_field="files",
+        item_noun="file",
+        dropped_note="{dropped} of {total} matching files omitted from this display. Totals cover all matches.",
+        next_step="narrow the filename or dates for individual citations",
+    )
+
+
 def private_document_query_card(collection_id: str, payload: dict) -> dict:
     from src.ingest.exhaustive import ExhaustiveQuery, validate_exhaustive_collections, validate_exhaustive_query
 

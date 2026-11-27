@@ -9828,6 +9828,7 @@ of the latest clean reindex of the folder or a folder above it.
 - /api/collections/{collection_id}/files/{file_id}/raw
 - /api/collections/{collection_id}/files/{file_id}/reingest
 - /api/admin/document-reader-schedules/run-due
+- /api/collections/{collection_id}/document-counts
 - /api/collections/{collection_id}/exhaustive-query
 - /api/collections/{collection_id}/folder-reindex
 - /api/collections/{collection_id}/folder-reindex/{job_id}
@@ -9855,6 +9856,14 @@ the same `/exhaustive-query` endpoint accepts `calculation_id`, `calculation_rev
 `where_values` in place of `query` and `additional_collection_ids`. This request requires the
 owner's interactive session and `X-Agnes-Private-Chat`. The server verifies the current approval
 and every Collection in the approved scope before returning a result.
+
+`POST /api/collections/{collection_id}/document-counts` accepts `name`, an optional
+`match` (`exact` or `prefix`), inclusive ISO `date_from` and `date_to` bounds on dates in
+filenames, and an optional `word`. The response counts matching files, distinct prepared
+contents by SHA-256, whole-word occurrences, and files with occurrences. The `files` list
+includes individual counts and original links. The read uses the calling identity's
+current inventory and returns `incomplete` when coverage cannot be verified.
+CLI `agnes collections document-counts`, MCP `collections_document_counts`.
 
 For `POST /api/collections/{collection_id}/exhaustive-query`, set `query.where_field` and
 `query.where_values` together to select exact values from the left table after

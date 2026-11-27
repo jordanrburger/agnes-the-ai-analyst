@@ -64,9 +64,20 @@ For **remote tables**, you MUST either:
    table is refused too, so ask an admin to register it as materialized with a
    date window, or peek with a plain `LIMIT` of at most 100,000.
 
+### Exact document counts
+
+For an exact count or list of files by title, distinct file contents, or
+occurrences of a word in those files, resolve the collection and call
+`collections_document_counts`. Discover the tool by name if needed. Use
+`match="prefix"` for a series and `match="exact"` for a complete title.
+Pass inclusive date bounds for dates in filenames and `word` for a
+case-insensitive whole-word count. Use the returned counts, month groups
+and source files for the answer. Report the stated limit on completeness
+when the calculation is incomplete.
+
 ### Exact answers from connected document tables
 
-For an exact answer from connected documents, start with `collections_list`
+For an exact answer from records in connected document tables, start with `collections_list`
 and set `document_calculations_operation` to `sum` for a total, `list` for a
 complete list, or `join` for a relationship. Choose `sum` when asked how much
 values add up to, including when each subject is named. Use the requested

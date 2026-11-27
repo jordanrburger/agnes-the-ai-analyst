@@ -25,6 +25,7 @@ _DOCUMENT_READ = re.compile(r"collection|knowledge|graph")
 
 FENCED_TOOLS: dict[str, dict[str, Any]] = {
     "collections_search": {"query": "q"},
+    "collections_document_counts": {"collection_id": "col_1", "name": "sample"},
     "collections_exhaustive_query": {
         "collection_id": "col_1",
         "operation": "list",
@@ -68,6 +69,7 @@ FENCED_AGAINST_POSTGRES: dict[str, str] = {
 
 CLI_READS = [
     ["collections", "search", "q"],
+    ["collections", "document-counts", "col_1", "sample"],
     ["collections", "exhaustive-query", "col_1", "list", "--table", "t", "--key", "k", "--field", "f"],
     ["collections", "cat", "col_1", "cf_1"],
     ["search", "q"],
@@ -154,6 +156,18 @@ _GRAPH = {
 
 def _respond(request: httpx.Request) -> httpx.Response:
     path = request.url.path
+    if path.endswith("/document-counts"):
+        return httpx.Response(
+            200,
+            json={
+                "status": "complete",
+                "matched_files": 1,
+                "inventory_files": 1,
+                "distinct_contents": 1,
+                "files": [{"file_id": "f", "filename": PLANTED, "source_url": None}],
+            },
+            request=request,
+        )
     if path.endswith("/exhaustive-query"):
         return httpx.Response(
             200,

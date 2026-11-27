@@ -286,6 +286,7 @@ STDIO_TOOL_NAMES = frozenset(
         "knowledge_search",
         "collections_list",
         "collections_search",
+        "collections_document_counts",
         "collections_exhaustive_query",
         "collections_prepare_calculation",
         "collections_reingest",

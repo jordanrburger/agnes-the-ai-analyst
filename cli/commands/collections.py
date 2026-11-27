@@ -190,6 +190,49 @@ def list_collections(
 # ---------------------------------------------------------------------------
 
 
+@collections_app.command("document-counts", rich_help_panel="Find and read")
+def document_counts(
+    collection_id: str = typer.Argument(..., help="Collection ID."),
+    name: str = typer.Argument(..., help="Filename or title prefix, ignoring the prepared extension."),
+    match: str = typer.Option("exact", help="Filename match: exact or prefix."),
+    date_from: str | None = typer.Option(None, help="Earliest date in the filename, YYYY-MM-DD (inclusive)."),
+    date_to: str | None = typer.Option(None, help="Latest date in the filename, YYYY-MM-DD (inclusive)."),
+    word: str | None = typer.Option(None, help="Count whole-word occurrences, case-insensitive."),
+    as_json: bool = typer.Option(False, "--json", help="Print counts and per-file evidence as JSON."),
+):
+    """Count matching files, distinct contents and whole-word occurrences.
+
+    Server-only: the server holds the current Collection inventory and prepared text.
+    """
+    from cli.lib.document_query import document_counts_payload, protect_document_counts
+
+    try:
+        result = api_post_json(
+            f"/api/collections/{encode_segment(collection_id)}/document-counts",
+            document_counts_payload(name, match, date_from, date_to, word),
+        )
+    except V2ClientError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1)
+    output = protect_document_counts(result)
+    if as_json:
+        typer.echo(json_lib.dumps(output, ensure_ascii=False, indent=2))
+        return
+    if result["status"] != "complete":
+        typer.echo(f"Incomplete ({result['reason']}).")
+        return
+    typer.echo(
+        f"Matched {result['matched_files']} of {result['inventory_files']} visible files. "
+        f"Distinct contents: {result['distinct_contents']}."
+    )
+    if word is not None:
+        typer.echo(f"Occurrences: {result['total_occurrences']} in {result['files_with_word']} files.")
+    for file in output["files"]:
+        count = f"  {file['occurrences']}" if word is not None else ""
+        typer.echo(f"{file['filename']}  {file['file_id']}{count}  {file['source_url'] or ''}")
+    typer.echo("source: server")
+
+
 @collections_app.command("exhaustive-query", rich_help_panel="Find and read")
 def exhaustive_query(
     collection_id: str = typer.Argument(..., help="Primary pilot Collection ID."),

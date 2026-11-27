@@ -1094,6 +1094,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "collections_list",
     "collection_get",
     "collections_search",
+    "collections_document_counts",
     "collections_exhaustive_query",
     "collections_prepare_calculation",
     "collection_file_read",
@@ -3800,6 +3801,38 @@ def register_foundation_tools(
                 _raise_for_status_with_detail(r)
                 detail = r.json()
         return private_approved_calculation_card(collection_id, selection, detail)
+
+    @tool(read_only=True)
+    async def collections_document_counts(
+        collection_id: str,
+        name: str,
+        match: Literal["exact", "prefix"] = "exact",
+        date_from: str | None = None,
+        date_to: str | None = None,
+        word: str | None = None,
+    ) -> dict:
+        """Count matching files, distinct prepared contents and optional whole-word occurrences in a Collection.
+
+        Use this for exact file or word totals, lists by date, and duplicate-content questions. Get the
+        Collection ID from collections_list. Pass name without its final extension, match="prefix"
+        for a title series or "exact" for a whole title. date_from and date_to are inclusive ISO
+        dates in filenames. word counts case-insensitive whole words in the complete prepared text.
+        On status="complete" report the returned totals, by_month and source links. On "incomplete"
+        report the reason and withhold totals.
+        """
+        from cli.lib.document_query import document_counts_for_tool, document_counts_payload
+
+        payload = document_counts_payload(name, match, date_from, date_to, word)
+        async with _self_call_client() as client:
+            response = await client.post(
+                f"{base_url}/api/collections/{_path_segment(collection_id)}/document-counts",
+                headers=headers_fn(),
+                json=payload,
+                timeout=60,
+            )
+            _raise_for_status_with_detail(response)
+            result = response.json()
+        return document_counts_for_tool(result)
 
     @tool(read_only=True)
     async def collections_exhaustive_query(

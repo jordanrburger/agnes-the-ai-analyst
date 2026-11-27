@@ -393,6 +393,34 @@ def collections_prepare_calculation(
 
 
 @tool(read_only=True)
+def collections_document_counts(
+    collection_id: str,
+    name: str,
+    match: Literal["exact", "prefix"] = "exact",
+    date_from: str | None = None,
+    date_to: str | None = None,
+    word: str | None = None,
+) -> dict:
+    """Count matching files, distinct prepared contents and optional whole-word occurrences in a Collection.
+
+    Use this for exact file or word totals, lists by date, and duplicate-content questions. Get the
+    Collection ID from collections_list. Pass name without its final extension, match="prefix"
+    for a title series or "exact" for a whole title. date_from and date_to are inclusive ISO
+    dates in filenames. word counts case-insensitive whole words in the complete prepared text.
+    On status="complete" report the returned totals, by_month and source links. On "incomplete"
+    report the reason and withhold totals.
+    """
+    from cli.lib.document_query import document_counts_for_tool, document_counts_payload
+
+    payload = document_counts_payload(name, match, date_from, date_to, word)
+    try:
+        result = api_post_json(f"/api/collections/{encode_segment(collection_id)}/document-counts", payload)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error("collections_document_counts", exc)) from exc
+    return document_counts_for_tool(result)
+
+
+@tool(read_only=True)
 def collections_exhaustive_query(
     collection_id: str,
     operation: Literal["list", "sum", "join"],
