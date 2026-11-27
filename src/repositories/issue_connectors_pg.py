@@ -457,7 +457,7 @@ class IssueConnectorsPgRepository:
                     "r.external_resolved_by, r.external_key, "
                     "CASE WHEN r.status = 'resolved' THEN (SELECT NULLIF(x.name, '') FROM users x "
                     "WHERE x.id = r.resolved_by OR x.email = r.resolved_by LIMIT 1) END AS resolver_name, "
-                    "r.status = 'resolved' AND COALESCE(r.resolved_by IN (r.created_by, u.email), FALSE) "
+                    "r.status = 'resolved' AND COALESCE(r.resolved_by = r.created_by OR lower(r.resolved_by) = lower(u.email), FALSE) "
                     "AS resolver_is_reporter, "
                     "CASE WHEN h.state = 'resolved' AND r.resolved_at <= h.ended_at THEN h.outcome END "
                     "AS hold_resolved_outcome, rc.author_kind AS reply_kind, rc.name AS reply_name "

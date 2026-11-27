@@ -457,15 +457,15 @@ def _same_answer(
     )
 
 
-def _answer_routed_to(conn: Connection, issue_id: str, verdict: str) -> tuple[str, str] | None:
+def _answer_routed_to(conn: Connection, issue_id: str, verdict: str, answered_at: Any) -> tuple[str, str] | None:
     if verdict == VERDICT_SOLVED:
         return None
     row = conn.execute(
         sa.text(
             "SELECT to_responder_id, to_responder_kind FROM issue_responder_moves "
-            "WHERE issue_id = :id AND move = :move ORDER BY created_at DESC, id DESC LIMIT 1"
+            "WHERE issue_id = :id AND move = :move AND created_at >= :at ORDER BY created_at, id LIMIT 1"
         ),
-        {"id": issue_id, "move": MOVE_ANSWER_ROUTED},
+        {"id": issue_id, "move": MOVE_ANSWER_ROUTED, "at": answered_at},
     ).first()
     return None if row is None else (row[0], row[1])
 
@@ -1902,7 +1902,7 @@ class IssueReportsPgRepository:
                         "comment_id": hold["answer_comment_id"],
                         "verdict": hold["verdict"],
                         "replayed": True,
-                        "routed_to": _answer_routed_to(conn, issue_id, hold["verdict"]),
+                        "routed_to": _answer_routed_to(conn, issue_id, hold["verdict"], hold["answered_at"]),
                     }
                 raise AnswerRefused("already_answered")
             if hold["state"] != "answering" or current is None or current["responder_id"] is None:
@@ -1967,7 +1967,7 @@ class IssueReportsPgRepository:
                     states=("answering",),
                     actor_name=connector_name,
                 )
-            routed_to = _answer_routed_to(conn, issue_id, verdict)
+            routed_to = _answer_routed_to(conn, issue_id, verdict, answered_at)
         return {"comment_id": comment_id, "verdict": verdict, "replayed": False, "routed_to": routed_to}
 
     def record_followup(
