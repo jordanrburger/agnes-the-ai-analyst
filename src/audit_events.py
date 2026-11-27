@@ -3897,12 +3897,6 @@ CATALOG: dict[str, AuditEvent] = {
         "The daily cleanup deleted apps that stayed in trash past data_apps.trash_retention_days; params carry "
         "the retention, the slugs deleted and those that failed. The data the apps collected is never deleted.",
     ),
-    "data_app.snapshot_refresh": AuditEvent(
-        "data_app.snapshot_refresh",
-        "mutation",
-        "The scheduled job refreshed saved copies of app answers that agents query; params carry how many were "
-        "refreshed, how many apps were woken, how many failed and the slugs that could not be reached.",
-    ),
     "data_app.gc_run": AuditEvent(
         "data_app.gc_run",
         "mutation",

@@ -1016,6 +1016,15 @@ class TestAgentAccessRoutes:
         due_n, refreshed, woken, failed = _refresh_due_snapshots()
         assert (due_n, refreshed, woken, failed) == (1, 1, [], [])
 
+    def test_the_refresh_job_does_nothing_while_the_switch_is_off(self, api, monkeypatch):
+        _switch(monkeypatch, False)
+        import asyncio
+
+        from app.api.data_apps import refresh_data_app_snapshots
+
+        out = asyncio.run(refresh_data_app_snapshots({"id": "u1"}))
+        assert (out.due, out.refreshed, out.woken, out.failed) == (0, 0, [], [])
+
     def test_a_name_with_an_accent_is_percent_encoded_in_the_headers(self, api, monkeypatch):
         _switch(monkeypatch, True)
         from src.repositories import data_apps_repo, users_repo

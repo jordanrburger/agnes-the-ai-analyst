@@ -430,8 +430,6 @@ The Code tab limits are `data_apps` keys read on every call, editable in `/admin
 
 `data_apps.max_idle_timeout_s` (default 172800, 60–172800) is the longest idle timeout an app owner may choose, and the `data_app_owner_pause` switch (`features.data_app_owner_pause`, default `true`) is whether an owner may choose pause as the sleep mode; a paused app keeps its memory while asleep. An admin sets either on any app, and an app already above a lowered limit or already in pause mode keeps its setting. Both are read on every change and changed in the admin server settings, no restart needed.
 
-`data_apps.agent_snapshot_ttl_hours` (default 8, 1-168) is how long a saved copy of an app answer that agents query counts as fresh, and `data_apps.agent_snapshot_keep_days` (default 7, 1-90) is how long it is kept and still served, marked stale with its age, while the app cannot be reached; a scheduled job refreshes copies in use and wakes a sleeping app. Both are read on every call and changed in the admin server settings.
-
 `data_apps.trash_retention_days` (default 30, `0` = never, read on every run) is how long an app stays in trash before the daily cleanup deletes it permanently and frees its slug; the cleanup never deletes the data the app collected and only runs on a Postgres-backed instance. Change it in the admin server settings, no restart needed. See [`feature-flags.md`](feature-flags.md).
 
 ### Connection ownership (`source_connections` vs `instance.yaml`)

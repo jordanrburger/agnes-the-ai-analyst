@@ -864,7 +864,6 @@ POSTURE: dict[str, str] = {
     "POST /api/data-apps/{slug}/trash": "data_app.trash",
     "POST /api/data-apps/{slug}/restore": "data_app.restore",
     "POST /api/data-apps/purge-trash": "data_app.trash_cleanup",
-    "POST /api/data-apps/refresh-snapshots": "data_app.snapshot_refresh",
     "POST /api/data-apps/{slug}/alerts/slack-channels": "data_app.alert_slack_channel_add",
     "DELETE /api/data-apps/{slug}/alerts/slack-channels/{channel_id}": "data_app.alert_slack_channel_remove",
     "POST /api/data-apps/{slug}/alerts/webhooks": "data_app.alert_webhook_add",
