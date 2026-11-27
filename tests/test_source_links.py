@@ -1,5 +1,3 @@
-"""Who last changed a source file follows the revision it belongs to."""
-
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -22,12 +20,10 @@ class _Sources:
     def set_source_url(self, _file_id: str, url: str | None) -> None:
         self.row["source_url"] = url
 
-    def set_source_modified_at(self, _file_id: str, at: datetime | None) -> None:
-        self.row["source_modified_at"] = at
-
-    def set_source_modified_by(self, _file_id: str, by: str | None, *, revision: datetime) -> None:
+    def set_source_revision(self, _file_id: str, at: datetime, by: str | None) -> None:
         stored = self.row["source_modified_at"]
-        if stored is None or stored <= revision:
+        if stored is None or stored <= at:
+            self.row["source_modified_at"] = at
             self.row["source_modified_by"] = by
 
 

@@ -308,7 +308,6 @@ class _Readable:
 
 
 def test_source_details_carry_link_change_time_and_author(pg_engine_at_head, monkeypatch):
-
     repo, cf_repo = _make_repo(pg_engine_at_head, monkeypatch)
     linked = _add_file(cf_repo, sha256="s1")
     dated_only = _add_file(cf_repo, sha256="s2")
@@ -317,8 +316,7 @@ def test_source_details_carry_link_change_time_and_author(pg_engine_at_head, mon
     repo.upsert(corpus_file_id=dated_only, corpus_id=CORPUS_ID, source_stable_id="graph:2")
     repo.upsert(corpus_file_id=bare, corpus_id=CORPUS_ID, source_stable_id="graph:3")
     changed = datetime(2026, 10, 6, 14, 30, tzinfo=UTC)
-    repo.set_source_modified_at(linked, changed)
-    repo.set_source_modified_by(linked, "Anna Fields", revision=changed)
+    repo.set_source_revision(linked, changed, "Anna Fields")
     repo.set_source_modified_at(dated_only, changed)
 
     details = repo.source_details_for_ids(_Readable(), [linked, dated_only, bare, "missing"])
@@ -332,9 +330,12 @@ def test_source_details_carry_link_change_time_and_author(pg_engine_at_head, mon
     assert details[dated_only]["source_modified_by"] is None
     assert bare not in details and "missing" not in details
 
-    repo.set_source_modified_by(linked, "Petr Novák", revision=changed - timedelta(days=1))
+    repo.set_source_revision(linked, changed - timedelta(days=1), "Petr Novák")
+    assert repo.get(linked)["source_modified_at"] == changed
     assert repo.get(linked)["source_modified_by"] == "Anna Fields"
-    repo.set_source_modified_by(linked, None, revision=changed)
+    later = changed + timedelta(days=1)
+    repo.set_source_revision(linked, later, None)
+    assert repo.get(linked)["source_modified_at"] == later
     assert repo.get(linked)["source_modified_by"] is None
 
 
@@ -344,6 +345,6 @@ def test_source_details_only_read_files_the_scope_can_read(pg_engine_at_head, mo
     hidden = _add_file(cf_repo, sha256="s2")
     for n, file_id in enumerate((shown, hidden)):
         repo.upsert(corpus_file_id=file_id, corpus_id=CORPUS_ID, source_stable_id=f"graph:{n}")
-        repo.set_source_modified_by(file_id, "Anna Fields", revision=datetime(2026, 10, 6, tzinfo=UTC))
+        repo.set_source_revision(file_id, datetime(2026, 10, 6, tzinfo=UTC), "Anna Fields")
 
     assert set(repo.source_details_for_ids(_Readable(hidden=hidden), [shown, hidden])) == {shown}

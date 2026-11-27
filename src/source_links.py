@@ -32,12 +32,6 @@ def safe_source_person(value: object) -> str | None:
 
 
 def source_details_for_files(scope: RetrievalScope, file_ids: Iterable[str | None]) -> dict[str, dict[str, Any]]:
-    """Per file: the source link, when the source last changed it, and who.
-
-    Every value is ``None`` when unknown. A file without a source row (an
-    upload) is simply absent, and so is every file on a backend without the
-    PG-only source table, the same way :func:`source_urls_for_files` degrades.
-    """
     ids = [file_id for file_id in dict.fromkeys(file_ids) if file_id]
     if not ids:
         return {}
@@ -106,16 +100,9 @@ def sync_source_url(
     stored_modified_at = row.get("source_modified_at")
     if (
         modified_at is not None
-        and stored_modified_at != modified_at
         and not is_older_revision(modified_at, stored_modified_at)
+        and (stored_modified_at != modified_at or (row.get("source_modified_by") or None) != modified_by)
     ):
-        sources_repo.set_source_modified_at(corpus_file_id, modified_at)
-        changed = True
-    if (
-        modified_at is not None
-        and not is_older_revision(modified_at, stored_modified_at)
-        and (row.get("source_modified_by") or None) != modified_by
-    ):
-        sources_repo.set_source_modified_by(corpus_file_id, modified_by, revision=modified_at)
+        sources_repo.set_source_revision(corpus_file_id, modified_at, modified_by)
         changed = True
     return changed

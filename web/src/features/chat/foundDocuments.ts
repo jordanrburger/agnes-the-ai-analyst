@@ -54,12 +54,13 @@ export const folderLabel = (path: string) =>
 
 const withoutMarkdown = (name: string) => name.replace(/\.md$/i, '')
 const stemOf = (name: string) => name.replace(/\.[a-z0-9]{2,5}$/i, '')
+const CONVERTED_COPY = /\.(?:pdf|docx?|pptx?|xlsx?|odt|odp|ods|rtf|html?|eml|msg|csv|txt)\.md$/i
 
 const titleOf = (path: JsonValue | undefined, name: string) => {
   const leaf = text(path).split('/').filter(Boolean).at(-1) ?? ''
   const stored = withoutMarkdown(name)
-  if (leaf && leaf !== name && stemOf(withoutMarkdown(leaf)) === stemOf(stored)) return leaf
-  return /\.[a-z0-9]{2,5}\.md$/i.test(name) ? stored : name
+  if (leaf && leaf !== name && stemOf(leaf) === stored) return leaf
+  return CONVERTED_COPY.test(name) ? stored : name
 }
 
 const folderOf = (value: JsonValue | undefined, name: string, title: string) => {
@@ -202,7 +203,7 @@ const focusOf = (body: string, terms: readonly string[]) => {
     }
   })
   const first = pieces[best]
-  if (!first) return { from: body, passage: body }
+  if (!first) return { from: body, length: body.length }
   let end = first.end
   for (
     let next = best + 1;
@@ -210,7 +211,7 @@ const focusOf = (body: string, terms: readonly string[]) => {
     next += 1
   )
     end = pieces[next]?.end ?? end
-  return { from: body.slice(first.start), passage: body.slice(first.start, end).trim() }
+  return { from: body.slice(first.start), length: end - first.start }
 }
 
 const clipped = (raw: string) => {
@@ -241,13 +242,16 @@ const startsSentence = (before: string, from: string) =>
     /^\s+\p{Lu}|^\p{Lu}/u.test(from) &&
     /\s$|^\s/.test(before.slice(-1) + from.slice(0, 1)))
 
-const quoteOf = (body: string, from: string, terms: readonly string[]) => {
+const quoteStartOf = (from: string, terms: readonly string[]) => {
   const lower = from.toLowerCase()
   const first = Math.min(...terms.map((term) => lower.indexOf(term)).filter((index) => index >= 0))
-  if (Number.isFinite(first) && first > QUOTE_LEAD) {
-    const cut = from.lastIndexOf(' ', first - QUOTE_BACK)
-    return `…${snippetOf(from.slice(cut > 0 ? cut + 1 : first))}`
-  }
+  if (!Number.isFinite(first) || first <= QUOTE_LEAD) return 0
+  const cut = from.lastIndexOf(' ', first - QUOTE_BACK)
+  return cut > 0 ? cut + 1 : first
+}
+
+const quoteOf = (body: string, from: string, start: number) => {
+  if (start > 0) return `…${snippetOf(from.slice(start))}`
   const before = body.slice(0, body.length - from.length)
   return `${startsSentence(before, from) ? '' : '…'}${snippetOf(from)}`
 }
@@ -285,6 +289,7 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
     const focus = focusOf(body, terms)
     const title = titleOf(hit.path, name)
     const quoteStart = body.length - focus.from.length
+    const shift = quoteStartOf(focus.from, terms)
     const page = nameOnly || PAGE_BREAK.test(body.slice(0, quoteStart)) ? null : pageOf(hit.page)
     seen.set(key, {
       key,
@@ -293,8 +298,10 @@ export const documentsOf = (part: ToolPart): FoundDocument[] => {
       name,
       title,
       url: httpUrl(hit.source_url),
-      snippet: quoteOf(body, focus.from, terms),
-      passage: nameOnly ? '' : clipped(focus.passage),
+      snippet: quoteOf(body, focus.from, shift),
+      passage: nameOnly
+        ? ''
+        : clipped(focus.from.slice(shift < focus.length ? shift : 0, focus.length)),
       folder: folderOf(hit.path, name, title),
       collectionSlug: text(hit.collection_slug),
       collection: text(hit.collection_name),

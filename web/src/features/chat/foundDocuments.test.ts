@@ -195,11 +195,13 @@ describe('found documents', () => {
   })
 
   it('names a converted copy by its source file and keeps the folder clean', () => {
-    const [synced, older, upload] = documentsOf(
+    const [synced, older, upload, versioned, versionedUpload] = documentsOf(
       search([
         { file_id: 'a', filename: 'Offer.md', path: 'Sales/Acme/Offer.pdf', text: 'sow' },
         { file_id: 'b', filename: 'Deck.pptx.md', path: 'Sales/Deck.pptx.md', text: 'sow' },
         { file_id: 'c', filename: 'notes.md', path: 'Team/notes.md', text: 'sow' },
+        { file_id: 'd', filename: 'Offer.v2.md', path: 'Sales/Offer.v2.pdf', text: 'sow' },
+        { file_id: 'e', filename: 'Notes.v2.md', path: 'Team/Notes.v2.md', text: 'sow' },
       ]),
     )
     expect([synced?.title, synced?.name, synced?.folder]).toEqual([
@@ -209,6 +211,8 @@ describe('found documents', () => {
     ])
     expect([older?.title, older?.folder]).toEqual(['Deck.pptx', 'Sales'])
     expect([upload?.title, upload?.folder]).toEqual(['notes.md', 'Team'])
+    expect([versioned?.title, versioned?.folder]).toEqual(['Offer.v2.pdf', 'Sales'])
+    expect([versionedUpload?.title, versionedUpload?.folder]).toEqual(['Notes.v2.md', 'Team'])
   })
 
   it('drops the page when a page break sits between the chunk start and the quote', () => {
@@ -282,7 +286,7 @@ describe('found documents', () => {
   })
 
   it('opens the quote with … unless it starts a real sentence, and moves to a late match', () => {
-    const [mid, real, late] = documentsOf({
+    const [mid, real, late, far] = documentsOf({
       ...search([
         { file_id: 'a', filename: 'A.md', text: 'Revenue grew 3.5 million after the renewal.' },
         { file_id: 'b', filename: 'B.md', text: 'Intro line. The renewal is due.' },
@@ -291,9 +295,15 @@ describe('found documents', () => {
           filename: 'C.md',
           text: `${'Long preamble words '.repeat(6)}and then the renewal clause applies.`,
         },
+        {
+          file_id: 'd',
+          filename: 'D.md',
+          text: `${'Long preamble words '.repeat(20)}and then the renewal clause applies.`,
+        },
       ]),
       args: { query: 'renewal' },
     })
+    expect(far?.passage).toContain('renewal clause applies.')
     expect(mid?.snippet.startsWith('…')).toBe(true)
     expect(real?.snippet).toBe('The renewal is due.')
     expect(late?.snippet.startsWith('…')).toBe(true)

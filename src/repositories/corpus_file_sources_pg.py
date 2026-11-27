@@ -81,9 +81,6 @@ class CorpusFileSourcesPgRepository:
         return {row[0]: row[1] for row in rows}
 
     def source_details_for_ids(self, scope: RetrievalScope, corpus_file_ids: list[str]) -> dict[str, dict[str, Any]]:
-        """``corpus_file_id -> {source_url, source_modified_at, source_modified_by}``
-        for the readable files among ``corpus_file_ids`` that know any of them.
-        Same read scope as :meth:`source_urls_for_ids`."""
         if not corpus_file_ids:
             return {}
         readable = scope.readable_file_sources("cfs")
@@ -154,15 +151,14 @@ class CorpusFileSourcesPgRepository:
                 {"at": modified_at, "id": corpus_file_id},
             )
 
-    def set_source_modified_by(self, corpus_file_id: str, modified_by: str | None, *, revision: datetime) -> None:
-        """Store who made ``revision``, unless the row already holds a newer one."""
+    def set_source_revision(self, corpus_file_id: str, modified_at: datetime, modified_by: str | None) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE corpus_file_sources SET source_modified_by = :by WHERE corpus_file_id = :id "
-                    "AND (source_modified_at IS NULL OR source_modified_at <= :at)"
+                    "UPDATE corpus_file_sources SET source_modified_at = :at, source_modified_by = :by "
+                    "WHERE corpus_file_id = :id AND (source_modified_at IS NULL OR source_modified_at <= :at)"
                 ),
-                {"by": modified_by, "id": corpus_file_id, "at": revision},
+                {"at": modified_at, "by": modified_by, "id": corpus_file_id},
             )
 
     def set_source_url(self, corpus_file_id: str, source_url: str | None) -> None:

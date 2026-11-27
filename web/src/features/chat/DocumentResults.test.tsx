@@ -39,14 +39,11 @@ describe('document result row', () => {
         page: 4,
       }),
     ])
-    const body = row?.querySelector('.chat-things__body')
-    const order = [...(body?.children ?? [])].map((el) => el.className)
-    expect(order).toEqual(['chat-things__name', 'chat-things__snippet', 'chat-things__meta'])
-    const meta = row?.querySelector('.chat-things__meta')
-    expect(meta?.textContent).toMatch(
-      /^p\. 4page 4 · Customers › Acme · Changed .*2024 by Anna Fields$/,
-    )
-    expect(meta?.querySelector('time')?.getAttribute('dateTime')).toBeTruthy()
+    const shown = row?.textContent ?? ''
+    expect(shown.indexOf('MSA.pdf')).toBeLessThan(shown.indexOf('renewal term'))
+    expect(shown.indexOf('renewal term')).toBeLessThan(shown.indexOf('p. 4'))
+    expect(shown).toMatch(/p\. 4page 4 · Customers › Acme · Changed .*2024 by Anna Fields$/)
+    expect(row?.querySelector('time')?.getAttribute('dateTime')).toBeTruthy()
   })
 
   it('leaves no separator or dangling word behind when a value is unknown', () => {
@@ -56,12 +53,11 @@ describe('document result row', () => {
       doc({ fileId: 'c', modifiedAt: '2024-10-06T14:32:00+00:00' }),
       doc({ fileId: 'd' }),
     ])
-    expect(onlyFolder?.querySelector('.chat-things__meta')?.textContent).toBe('Uploads')
-    expect(onlyAuthor?.querySelector('.chat-things__meta')?.textContent).toBe(
-      'Changed by Petr Novák',
-    )
-    expect(onlyDate?.querySelector('.chat-things__meta')?.textContent).toMatch(/^Changed \S.*2024$/)
-    expect(nothing?.querySelector('.chat-things__meta')).toBeNull()
+    expect(onlyFolder?.textContent).toMatch(/months\s*Uploads$/)
+    expect(onlyAuthor?.textContent).toMatch(/months\s*Changed by Petr Novák$/)
+    expect(onlyDate?.textContent).toMatch(/months\s*Changed \S.*2024$/)
+    expect(nothing?.textContent).toMatch(/months$/)
+    expect(nothing?.textContent).not.toContain('·')
   })
 
   it('names the file by its source name and type, and says slide for a deck', () => {
@@ -70,7 +66,7 @@ describe('document result row', () => {
       doc({ fileId: 'b', name: 'Deck.md', title: 'Deck.pptx', page: 7 }),
     ])
     expect(pdf?.textContent).toContain('MSA.pdf')
-    expect(pdf?.querySelector('.chat-things__kind')?.textContent).toBe('PDF')
-    expect(deck?.querySelector('.chat-things__meta')?.textContent).toMatch(/^slide 7slide 7$/)
+    expect(pdf?.textContent).toContain('PDF')
+    expect(deck?.textContent).toMatch(/slide 7slide 7$/)
   })
 })

@@ -453,8 +453,10 @@ describe('Library page', () => {
     await waitFor(() => expect(preview).toHaveFocus())
     const row = within(found).getByText(
       (_, element) =>
-        element?.classList.contains('chat-things__snippet') === true &&
-        element.textContent === 'The finance policy covers travel and expenses.',
+        element?.textContent === 'The finance policy covers travel and expenses.' &&
+        ![...element.children].some(
+          (child) => child.textContent === 'The finance policy covers travel and expenses.',
+        ),
     )
     await userEvent.click(row)
     await screen.findByRole('dialog', { name: /Finance_policy_v2/ })

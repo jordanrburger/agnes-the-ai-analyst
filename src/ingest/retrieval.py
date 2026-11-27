@@ -1062,7 +1062,6 @@ def _search_with_meta(
 
 
 def _page_of(value: Any) -> int | None:
-    """The chunk's 1-based page, or None when the index does not know it."""
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         return None
     return value
