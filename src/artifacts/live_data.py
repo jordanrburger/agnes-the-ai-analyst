@@ -424,15 +424,22 @@ class LiveDataService:
     def manifest_for(self, artifact: dict, *, viewer: dict | None = None) -> dict:
         """What ``GET /p/{s}/data`` answers: queries, mode and freshness."""
         from app.instance_config import get_metric_governance_enabled
+        from app.observability.metrics import artifact_live_phase
 
         mode = artifact.get("data_mode") or "none"
         manifest = self.manifest(artifact) if mode != "none" else parse_manifest(None)
         rows = self._current_rows(artifact, manifest) if mode == "shared" else {}
         withheld = mode == "shared" and bool(rows) and self._shared_bigquery_refused(artifact)
         stale = self._stale_shared_rows(manifest, rows) if mode == "shared" and rows and not withheld else set()
-        cached = self._viewer_cached(artifact, viewer) if mode == "viewer" and viewer else None
+        cached = None
+        if mode == "viewer" and viewer:
+            with artifact_live_phase("viewer_cache"):
+                cached = self._viewer_cached(artifact, viewer)
         stored_results = (cached or {}).get("results") or {}
-        entitled = self._entitled(artifact, manifest, viewer, stored_results) if cached is not None and viewer else {}
+        entitled: dict[str, Any] = {}
+        if cached is not None and viewer:
+            with artifact_live_phase("entitlement"):
+                entitled = self._entitled(artifact, manifest, viewer, stored_results)
         groups = (
             self._viewer_groups(artifact, manifest, viewer, cached, entitled) if mode == "viewer" and viewer else None
         )
@@ -448,7 +455,8 @@ class LiveDataService:
         if mode == "viewer" and viewer and missing:
             from src.artifacts import fetch_live
 
-            refused = fetch_live.refused_entry(manifest, viewer, artifact)
+            with artifact_live_phase("fetch_gate"):
+                refused = fetch_live.refused_entry(manifest, viewer, artifact)
             if refused is not None:
                 cached = cached or {"refreshed_at": None}
                 cached = {**cached, "results": {**(cached.get("results") or {}), **{n: refused for n in missing}}}
@@ -575,7 +583,10 @@ class LiveDataService:
             query = manifest.get(name)
             if not over_inputs and query is not None:
                 held = self._certified_hold(artifact, query, stored, "viewer")
-                superseded = held is not None and held.reason == certified_entries.CERTIFICATION_SUPERSEDED
+                superseded = held is not None and held.reason in (
+                    certified_entries.CERTIFICATION_SUPERSEDED,
+                    certified_entries.DATES_MOVED,
+                )
                 if superseded and not certified_entries.current(query).frozen:
                     return None
             if self._failed_run_due(artifact, stored, now, over_inputs):
@@ -803,7 +814,12 @@ class LiveDataService:
             registry_rows = self.catalog.list_all() if certified_queries else []
             for query in certified_queries:
                 row = rows.get(query.name)
-                if self._older_than(row, now, floor) and self._refreshable_on_open(query, now, row, registry_rows):
+                moved = row is not None and certified_entries.dates_moved(
+                    row.get("evidence"), certified_entries.current(query)
+                )
+                if (moved or self._older_than(row, now, floor)) and self._refreshable_on_open(
+                    query, now, row, registry_rows
+                ):
                     due.add(query.name)
         except RequiresPostgresBackend:
             return set()
@@ -1961,9 +1977,10 @@ class LiveDataService:
         if query.certified is None:
             return False
         state = certified_entries.current(query)
-        return (
-            state.lapse is None and not state.has_inputs and not certified_entries.servable(row.get("evidence"), state)
-        )
+        if state.lapse is not None or state.has_inputs:
+            return False
+        evidence = row.get("evidence")
+        return not certified_entries.servable(evidence, state) or certified_entries.dates_moved(evidence, state)
 
     @staticmethod
     def _resolve_entry(query: Any, clock: datetime) -> Any:
@@ -2614,12 +2631,15 @@ class LiveDataService:
         state = certified_entries.fresh(query)
         if not same or not isinstance(entry, dict) or not certified_entries.servable(evidence, state):
             raise ValueError("the result carries no record of the certification it was computed under")
+        if certified_entries.dates_moved(evidence, state):
+            raise ValueError(certified_entries.DATES_MOVED_TEXT)
         if state.has_inputs and not entry.get("access_binding"):
             raise ValueError("the result carries no record of the sign-in it was computed with")
         return {
             "certification_id": evidence["certification_id"],
             "definition_hash": evidence["definition_hash"],
             "access_binding": entry.get("access_binding"),
+            "params_echo": certified_entries.echo(evidence.get("params_echo")),
         }
 
     def certified_denial(self, artifact: dict, query: Any, viewer: dict, recorded: Any) -> str | None:
@@ -2632,6 +2652,7 @@ class LiveDataService:
             "kind": certified_entries.KIND,
             "certification_id": recorded.get("certification_id"),
             "definition_hash": recorded.get("definition_hash"),
+            "params_echo": recorded.get("params_echo"),
         }
         held = certified_entries.hold_of(state, evidence, mode=artifact.get("data_mode"), stored=True)
         if held is not None:

@@ -19222,7 +19222,8 @@ def register_foundation_tools(
         ``parameters`` in ``artifact_data``) with your own values, for example
         ``{"from": "2026-01-01", "to": "2026-03-31"}``: typed as declared,
         within each parameter's min and max, ``from`` not after ``to``; a date
-        may also be ``"today"`` or ``{"days_ago": N}`` (UTC). Parameters you
+        may also be ``"today"``, ``{"days_ago": N}``, ``{"months_ago": N}``,
+        ``{"month_end_ago": N}`` or ``{"year_start": N}`` (UTC). Parameters you
         leave out take their defaults. The result is the author's own SQL,
         so it stays unverified.
 

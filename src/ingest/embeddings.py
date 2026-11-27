@@ -32,6 +32,8 @@ LEGACY_BUILTIN = "bge-small"
 CPU_PERCENT_DEFAULT = 25
 TRANSITION_READY = True
 SERVING_TTL_S = 30.0
+RETIRE_BATCH = 2000
+RETIRE_SECONDS = 20.0
 MAX_SEQ_LENGTH = 1024
 INDEX_TIMEOUT_S = 30.0
 _MAX_ENCODE_THREADS = 4
@@ -145,6 +147,48 @@ def promote_if_complete() -> bool:
     reset_serving_cache()
     logger.info("embeddings: every source has %s vectors, queries now use it", target)
     return True
+
+
+def _retiring_sources() -> list:
+    from src.knowledge_repository.indexer import VectorSource
+    from src.knowledge_repository.settings import feature_enabled as knowledge_repository_enabled
+    from src.repositories import corpus_chunks_repo
+
+    sources = [corpus_chunks_repo()]
+    if knowledge_repository_enabled():
+        sources.append(VectorSource())
+    return sources
+
+
+def forget_retired() -> None:
+    from src.repositories import embedding_serving_repo
+
+    embedding_serving_repo().clear_retired()
+
+
+def retire_old_vectors(seconds: float = RETIRE_SECONDS, clock=time.monotonic) -> bool:
+    if not transition_enabled():
+        return False
+    from src.repositories import embedding_serving_repo
+
+    state = embedding_serving_repo()
+    target = target_model_key()
+    if state.get() != target:
+        state.clear_retired()
+        return False
+    if state.retired() == target:
+        return False
+    if state.serving_age_seconds() < 2 * SERVING_TTL_S:
+        return True
+    deadline = clock() + seconds
+    for source in _retiring_sources():
+        while clock() < deadline and state.get() == target:
+            if source.drop_retired_vectors(target, RETIRE_BATCH) < RETIRE_BATCH:
+                break
+        else:
+            return True
+    state.mark_retired(target)
+    return False
 
 
 def builtin_model_key() -> str:
