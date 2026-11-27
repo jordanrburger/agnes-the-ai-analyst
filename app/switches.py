@@ -775,9 +775,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="mcp_edge_identity",
-        purpose="rollout",
-        issue=6723,
-        introduced="2026-11-06",
+        purpose="config",
         config_keys=("features", "mcp_edge_identity"),
         env_var="",
         kind="bool",
@@ -792,6 +790,7 @@ SWITCHES: tuple[Switch, ...] = (
             "edge client, which gets every tool the account may use, narrowed only by "
             "mcp_edge_identity.tool_allowlist; every call is audited. Off: the "
             "assertion header is ignored and the endpoint accepts only its own OAuth tokens and PATs."
+            " Config: it needs an identity-aware edge proxy in front of the instance."
         ),
     ),
     Switch(
@@ -3604,9 +3603,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="directory",
-        purpose="rollout",
-        issue=4789,
-        introduced="2026-10-22",
+        purpose="config",
         config_keys=("features", "directory"),
         env_var="",
         kind="bool",
@@ -3623,13 +3620,13 @@ SWITCHES: tuple[Switch, ...] = (
             "MCP tools are hidden, and the Activity center leaderboard takes its teams from groups even "
             "when `instance.activity_leaderboard_teams` is `directory`; rows already imported stay "
             "stored. These routes are also available while the `people` switch is on. Postgres only. Read on every request."
+            " Config: it holds the organization's structure from its HR system or identity provider, "
+            "which not every instance has; importing needs it or `people` on."
         ),
     ),
     Switch(
         name="people",
-        purpose="rollout",
-        issue=6806,
-        introduced="2026-11-07",
+        purpose="config",
         config_keys=("features", "people"),
         env_var="",
         kind="bool",
@@ -3652,13 +3649,13 @@ SWITCHES: tuple[Switch, ...] = (
             "stored stay stored. An agent proposes its own Responsibilities and Capabilities only while agent "
             "conversations and agent chat setup are on, because the owner confirms them as a setting change; "
             "without them the owner writes those lines. Postgres only. Read on every request."
+            " Config: showing the organization's structure is the instance's choice; "
+            "importing or syncing that structure needs it on."
         ),
     ),
     Switch(
         name="unit_groups",
-        purpose="rollout",
-        issue=7910,
-        introduced="2026-11-20",
+        purpose="config",
         config_keys=("features", "unit_groups"),
         env_var="",
         kind="bool",
@@ -3674,6 +3671,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Off: the unit-group routes answer `409 unit_groups_disabled`, so nobody creates or re-points one; "
             "a unit group created while it was on keeps following the directory, and the import guard still "
             "protects it, until an admin deletes the group. Postgres only. Read on every request."
+            " Config: driving access groups from the directory is the admin's choice."
         ),
     ),
     Switch(
@@ -3720,8 +3718,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="claude_http_mcp",
-        purpose="rollout",
-        introduced="2026-10-02",
+        purpose="config",
         config_keys=("features", "claude_http_mcp"),
         env_var="AGNES_CLAUDE_HTTP_MCP",
         kind="bool",
@@ -3733,6 +3730,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Register the hosted HTTP MCP server (`agnes_server`) in Claude Code next to the "
             "local stdio server when the CLI converges the user-scope layer. Off: Claude Code "
             "keeps the local stdio server only, as before. Codex is unaffected by this switch."
+            " Config: an instance turns it on once its hosted MCP endpoint is reachable from people's machines."
         ),
     ),
     Switch(
@@ -4019,9 +4017,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="channel_shared_context",
-        purpose="rollout",
-        issue=5151,
-        introduced="2026-10-27",
+        purpose="config",
         config_keys=("features", "channel_shared_context_enabled"),
         env_var="",
         kind="bool",
@@ -4042,6 +4038,7 @@ SWITCHES: tuple[Switch, ...] = (
             "`404 channel_shared_context_disabled` or `404 collaborative_sessions_disabled`, contributed channels "
             "and sessions refuse new turns, the session MCP tools are hidden and nothing is deleted; Team channels "
             "are unaffected. Postgres only."
+            " Config: letting members lend their tools to colleagues is the organization's sharing choice."
         ),
     ),
     Switch(
@@ -4141,9 +4138,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="computers",
-        purpose="rollout",
-        issue=6630,
-        introduced="2026-11-05",
+        purpose="config",
         config_keys=("features", "computers_enabled"),
         env_var="",
         kind="bool",
@@ -4157,13 +4152,12 @@ SWITCHES: tuple[Switch, ...] = (
             "REST routes and the CLI, including snapshots. Off by default. Off: the routes answer "
             "`404 computers_disabled`, "
             "the page and tab are not shown and no machine is started. Read on every request."
+            " Config: it needs a host that runs the machines."
         ),
     ),
     Switch(
         name="computer_browser",
-        purpose="rollout",
-        issue=6846,
-        introduced="2026-11-07",
+        purpose="config",
         config_keys=("features", "computer_browser_enabled"),
         env_var="",
         kind="bool",
@@ -4178,6 +4172,7 @@ SWITCHES: tuple[Switch, ...] = (
             "site. Needs `computers`. Off by default. Off: computer conversations get no browser tools and the "
             "sites, logins, teach and login-store routes answer `404 computer_browser_disabled`. Read when a "
             "conversation starts."
+            " Config: giving agents a browser that keeps sign-ins is the organization's choice."
         ),
     ),
     Switch(
@@ -5019,9 +5014,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="usage_visible_to_everyone",
-        purpose="rollout",
-        issue=5376,
-        introduced="2026-10-23",
+        purpose="config",
         config_keys=("features", "usage_visible_to_everyone"),
         env_var="",
         kind="bool",
@@ -5038,13 +5031,12 @@ SWITCHES: tuple[Switch, ...] = (
             "ingest runs and every transcript stay each person's own, and chat agents, channels and service "
             "accounts do not get the table. Who sees it at all is still the agnes-usage package grant. "
             "Off: the table is hidden and a query on it is refused."
+            " Config: whether everyone reads everyone's sessions is the organization's privacy choice."
         ),
     ),
     Switch(
         name="super_admin",
-        purpose="rollout",
-        issue=5252,
-        introduced="2026-10-22",
+        purpose="config",
         config_keys=("access", "super_admin_enabled"),
         env_var="",
         kind="bool",
@@ -5064,6 +5056,7 @@ SWITCHES: tuple[Switch, ...] = (
             "an admin without those rights no longer reads other people's transcripts or the audit trail of "
             "everyone. Applies only while at least one email is listed and the instance runs on Postgres; "
             "otherwise it behaves as off and `/api/health` reports why. Off: every check is today's admin check."
+            " Config: the operator picks this security posture per instance."
         ),
     ),
     Switch(
