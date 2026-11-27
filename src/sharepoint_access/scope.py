@@ -277,7 +277,7 @@ class ManagedReads:
     original_access: str = "FALSE"
 
 
-_PINNED_MANAGED_READS: ContextVar[tuple[ReadScope, ManagedReads] | None] = ContextVar(
+_PINNED_MANAGED_READS: ContextVar[tuple[Any, Any, ManagedReads] | None] = ContextVar(
     "pinned_managed_reads", default=None
 )
 
@@ -793,8 +793,8 @@ class ReadScope:
 
     def _managed_reads(self) -> ManagedReads:
         pinned = _PINNED_MANAGED_READS.get()
-        if pinned is not None and pinned[0] is self:
-            return pinned[1]
+        if pinned is not None and pinned[0] is self.principal and pinned[1] is self.conn:
+            return pinned[2]
         return self._resolve_managed_reads()
 
     def _resolve_managed_reads(self) -> ManagedReads:
@@ -819,11 +819,10 @@ class ReadScope:
 
     @contextmanager
     def pinned_managed_reads(self) -> Iterator[None]:
-        pinned = _PINNED_MANAGED_READS.get()
-        if not self.managed_documents or (pinned is not None and pinned[0] is self):
+        if not self.managed_documents or self._exclude_managed_files:
             yield
             return
-        token = _PINNED_MANAGED_READS.set((self, self._resolve_managed_reads()))
+        token = _PINNED_MANAGED_READS.set((self.principal, self.conn, self._managed_reads()))
         try:
             yield
         finally:
@@ -877,10 +876,12 @@ class ReadScope:
     def _managed_file_rule(self, corpus_col: str, file_col: str) -> Sql:
         if not self.managed_documents:
             return _TRUE
-        managed = self._managed_reads()
         ordinary = f"NOT EXISTS (SELECT 1 FROM document_source_collections dsc WHERE dsc.collection_id = {corpus_col})"
+        if self._exclude_managed_files:
+            return Sql(ordinary)
+        managed = self._managed_reads()
         readers = managed.readers
-        if self._exclude_managed_files or not readers:
+        if not readers:
             return Sql(ordinary)
         authority = self._managed_authority_rule(managed, "dra", "dconn")
         return Sql(

@@ -1804,7 +1804,7 @@ def test_cached_library_facts_do_not_outlive_or_cross_a_managed_readers_access(r
     assert facts_seen_by(reader) == 0
 
 
-def test_a_collection_reserved_during_a_read_stays_hidden_from_it(repos, indexed):
+def test_a_collection_reserved_during_a_read_stays_hidden_from_it(repos, indexed, pg_engine_at_head):
     from src.sharepoint_access.scope import read_scope_for_request
 
     repos.users_repo().create("u", "owner@example.org", "Owner")
@@ -1816,7 +1816,7 @@ def test_a_collection_reserved_during_a_read_stays_hidden_from_it(repos, indexed
         assert repos.document_reader_access_repo().reserve_collection("managed", CORPUS_ID)
         CollectionSink(managed_connection_id="managed").ingest(CORPUS_ID, _doc("record", "Protected record"))
         files = scope.readable_files("rf")
-        with repos.corpus_files_repo()._engine.connect() as conn:
+        with pg_engine_at_head.connect() as conn:
             assert conn.execute(sa.text(f"SELECT rf.id FROM {files.text}"), files.params).all() == []
 
 
