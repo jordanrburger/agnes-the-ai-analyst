@@ -248,24 +248,31 @@ def test_an_admin_sees_in_the_browser_what_their_chat_can_use_and_lets_themselve
         assert response.status_code == 200, response.text
         return response.json()
 
-    shared_with_nobody = in_browser()
-    in_chat = _card(world, session, source_id=SIGNED_IN)
-    assert (in_chat["kind"], in_chat["admin"]) == (shared_with_nobody["kind"], False) == ("request_access", False)
-    assert (shared_with_nobody["admin"], shared_with_nobody["href"]) == (True, f"/admin/mcp-sources/{SIGNED_IN}")
+    from app.auth.elevation import ELEVATION_COOKIE, PAUSED
+
+    def in_paused_browser() -> dict:
+        return world.client.get(
+            "/api/v1/chat-connections/card",
+            params={"source_id": SIGNED_IN, "session": session.id},
+            headers={**admin, "Cookie": f"{ELEVATION_COOKIE}={PAUSED}"},
+        ).json()
+
+    not_set_up = in_browser()
+    setup = f"/admin/mcp-sources/{SIGNED_IN}"
+    assert (not_set_up["kind"], not_set_up["admin"], not_set_up["href"]) == ("setup_needed", True, setup)
+    assert _card(world, session, source_id=SIGNED_IN) == not_set_up
+    paused = in_paused_browser()
+    assert (paused["kind"], paused["admin"], paused["href"]) == ("setup_needed", False, "/settings/access#admin-mode")
     listed = world.client.get("/api/v1/chat-connections", params={"session": session.id}, headers=admin).json()
     assert listed["can_register"] is True
     assert {c["source_id"]: c["state"] for c in listed["connections"]}[SIGNED_IN] == "no_access"
 
     crm_team = user_groups_repo().get_by_name(f"team-{SIGNED_IN}")["id"]
     set_member_access(SIGNED_IN, group_ids=[crm_team], allow_writes=False, actor_id="admin1")
-    assert (in_browser()["admin"], in_browser()["href"]) == (True, None)
-    from app.auth.elevation import ELEVATION_COOKIE, PAUSED
-
-    paused = world.client.get(
-        "/api/v1/chat-connections/card",
-        params={"source_id": SIGNED_IN, "session": session.id},
-        headers={**admin, "Cookie": f"{ELEVATION_COOKIE}={PAUSED}"},
-    ).json()
+    assert (in_browser()["kind"], in_browser()["admin"], in_browser()["href"]) == ("request_access", True, None)
+    in_chat = _card(world, session, source_id=SIGNED_IN)
+    assert (in_chat["kind"], in_chat["admin"]) == ("request_access", False)
+    paused = in_paused_browser()
     assert (paused["kind"], paused["admin"]) == ("request_access", False)
     filed = world.client.post(
         "/api/v1/connection-access-requests", json={"source_id": SIGNED_IN, "session_id": session.id}, headers=admin

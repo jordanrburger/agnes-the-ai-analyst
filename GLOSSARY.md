@@ -2126,7 +2126,7 @@ An MCP Source whose tools run with each person's own credential instead of one s
 _Avoid_: personal source, user-scoped connection
 
 **Connection access request**:
-A person's request to the admins to use an MCP Source an admin limited to other groups, filed with one click from a card in a chat. Every admin gets it in the Inbox; approving adds the person to the group `Connection: <name> (<source id>)`, which the approval adds to the source's member access, and the person gets a notice that links back to the chat to connect it. A chat works without the person's admin rights, so an admin needs one too and can approve their own from the same card.
+A person's request to the admins to use an MCP Source an admin limited to other groups, filed with one click from a card in a chat. Every admin gets it in the Inbox; approving adds the person to the group `Connection: <name> (<source id>)`, which the approval adds to the source's member access, and the person gets a notice that links back to the chat to connect it. A chat works without the person's admin rights, so an admin needs one too and can approve their own from the same card. A source whose member access or tools are not set up cannot be requested by an admin: their card says it is not shared with them and leads to its setup.
 _Avoid_: Access request (that one is for an Artifact), grant request, permission request
 
 **MCP Source instructions**:

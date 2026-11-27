@@ -10,6 +10,7 @@ const KINDS: ReadonlySet<string> = new Set([
   'not_in_agent',
   'request_access',
   'requested',
+  'setup_needed',
   'not_registered',
 ])
 
