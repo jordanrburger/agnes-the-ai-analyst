@@ -1934,7 +1934,7 @@ def _parse_stop_paused_after(raw: str) -> int | None:
         value = int(raw)
     except ValueError:
         typer.echo("--stop-paused-after takes seconds (0 keeps the app paused) or 'default'.", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from None
     return value
 
 
