@@ -1,4 +1,5 @@
 const PREFIX = 'artifact-viewer:scroll:'
+const RESTORE_HOLD_MS = 3000
 
 export interface ScrollPlace {
   artifactId: string
@@ -26,3 +27,16 @@ export const writeScroll = (place: ScrollPlace, y: number) => {
     return
   }
 }
+
+export interface RestoreHold {
+  y: number
+  until: number
+}
+
+export const holdRestore = (y: number, now: number): RestoreHold => ({
+  y,
+  until: now + RESTORE_HOLD_MS,
+})
+
+export const keepsRestore = (hold: RestoreHold | null, y: number, now: number) =>
+  hold !== null && now < hold.until && Math.abs(y - hold.y) >= 2

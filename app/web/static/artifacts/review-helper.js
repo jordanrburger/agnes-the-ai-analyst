@@ -1372,7 +1372,7 @@
     try {
       y = window.pageYOffset || (document.documentElement || {}).scrollTop || 0;
     } catch (err) { y = 0; }
-    post({ type: "pub-scroll", y: Number(y) || 0 });
+    post(onPage({ type: "pub-scroll", y: Number(y) || 0 }));
   }
   window.addEventListener("scroll", function () {
     if (scrollTimer !== null) { return; }
