@@ -1,9 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import { StateView } from '../../patterns/StateView'
+import { DocumentPreviewPanel } from '../chat/DocumentPreviewPanel'
 import { DocumentResults } from '../chat/DocumentResults'
+import { FilePreviewDialog } from '../chat/FilePreviewDialog'
+import { previewId } from '../chat/documentPreview'
+import type { PreviewTarget } from '../chat/sessionFiles'
+import type { DocumentPane } from '../chat/useDocumentPane'
 import { documentSearchFromResponse, type DocumentSearchResponse } from '../chat/documentSearch'
 import { askAboutFilesInChat, type FoundDocument } from '../chat/foundDocuments'
 
@@ -37,6 +42,16 @@ const useSettled = (value: string) => {
     return () => window.clearTimeout(timer)
   }, [value])
   return settled
+}
+
+const useSheetPane = (): DocumentPane => {
+  const [shown, setShown] = useState<{ document: FoundDocument; id: string } | null>(null)
+  const open = useCallback((document: FoundDocument, anchor: string) => {
+    const id = previewId(anchor, document)
+    setShown((current) => (current?.id === id ? null : { document, id }))
+  }, [])
+  const close = useCallback(() => setShown(null), [])
+  return { document: shown?.document ?? null, id: shown?.id ?? null, open, close }
 }
 
 export const searchDocuments = async (
@@ -89,6 +104,9 @@ export const DocumentHits = ({
   minTerm?: number
 }) => {
   const term = useSettled(q.trim())
+  const anchor = useId()
+  const pane = useSheetPane()
+  const [whole, setWhole] = useState<PreviewTarget | null>(null)
   const tooLong = Array.from(term).length > QUERY_MAX
   const query = useQuery({
     queryKey: ['documents-search', collectionId ?? 'all', term],
@@ -132,11 +150,21 @@ export const DocumentHits = ({
             onAskAbout={(chosen) => void askAboutFilesInChat(chosen)}
             detailsHref={detailsHref ?? fileDetails}
             showCollection={showCollection}
+            onPreview={pane.open}
+            previewing={pane.id}
+            anchor={anchor}
           />
         ) : (
           <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{emptyText}</p>
         )}
       </div>
+      <DocumentPreviewPanel
+        pane={pane}
+        docked={false}
+        onAsk={(document) => void askAboutFilesInChat([document])}
+        onOpenPreview={setWhole}
+      />
+      {whole && <FilePreviewDialog target={whole} onClose={() => setWhole(null)} />}
     </section>
   )
 }

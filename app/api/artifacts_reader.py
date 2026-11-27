@@ -4631,9 +4631,25 @@ def _require_version_visibility(ctx: ReaderContext, number: int) -> dict:
     from src.repositories import artifacts_repo
 
     version = artifacts_repo().get_version(ctx.artifact_id, number)
-    if version is None or version["state"] != "live":
+    if version is None or version["state"] != "live" or not _brain_version_readable(ctx, number):
         raise NotFound(f"no such version: v{number}")
     return version
+
+
+def _brain_version_readable(ctx: ReaderContext, number: int) -> bool:
+    from src.brain_pages.access import version_shown
+
+    return version_shown(ctx.user, ctx.artifact, number)
+
+
+def _brain_readable_rows(ctx: ReaderContext, rows: list[dict]) -> list[dict]:
+    from app.auth.system_users import is_brain_artifact
+    from src.brain_pages.access import readable_versions
+
+    if not is_brain_artifact(ctx.artifact):
+        return rows
+    kept = readable_versions(ctx.user, ctx.artifact_id, [int(r["number"]) for r in rows])
+    return [r for r in rows if int(r["number"]) in kept]
 
 
 @router.get("/p/{share_id}/review/frame", dependencies=[Depends(_require_host_scope)])
@@ -4806,7 +4822,7 @@ def versions(request: Request, format: str = "json", ctx: ReaderContext = _READ)
     from app.artifacts.access import at_least
     from src.repositories import artifacts_repo
 
-    rows = artifacts_repo().list_versions(ctx.artifact_id)
+    rows = _brain_readable_rows(ctx, artifacts_repo().list_versions(ctx.artifact_id))
     head = ctx.current_version if ctx.current_version is not None else ctx.artifact.get("head_version")
     names = _author_names(ctx.artifact_id, rows, signed_in=ctx.actor is not None)
     by_number = {r["number"]: r for r in rows}

@@ -1921,6 +1921,12 @@ def _finish_create_grant(
     # halves of the trail disagreed about the same grant.
     rows = grants.list_all()
     fresh = next((r for r in rows if r["id"] == grant_id), None)
+    if rt == ResourceType.MEMORY_DOMAIN:
+        from src.brain_pages.access import close_tokens
+        from src.brain_pages.sync import request_sync
+
+        close_tokens(payload.resource_id)
+        request_sync()
     if rt == ResourceType.MCP_SOURCE and fresh:
         from app.services.mcp_member_access import grant_new_group
 
@@ -2259,6 +2265,12 @@ def _finish_delete_grant(grant_id: str, existing: dict, user: dict, conn: duckdb
     # grant so state stays consistent — see
     # src/repositories/user_curated_subscriptions.py.
     optouts_dropped = 0
+    if existing["resource_type"] == ResourceType.MEMORY_DOMAIN.value:
+        from src.brain_pages.access import close_tokens
+        from src.brain_pages.sync import request_sync
+
+        close_tokens(str(existing["resource_id"]))
+        request_sync()
     if existing["resource_type"] == "mcp_source":
         from app.services.mcp_member_access import revoke_group
 

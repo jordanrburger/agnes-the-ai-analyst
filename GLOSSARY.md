@@ -935,6 +935,10 @@ _Avoid_: Branch (except in git commands), dev copy, staging app, Draft Artifact,
 The code a running App was deployed from, named by when it was deployed and its short commit, never by a number. Not an App draft, which is code that has not been published.
 _Avoid_: Version 4, release, production copy
 
+**Redeploy** (an App):
+Deploying an App that already has a Live version again. Agnes first asks, naming what ships: the live commit again when `main` has nothing new, or the newest commit on `main` and the commits since the live one. The deploy ships exactly the commit it named and restarts the App. An App that clones an external Git repository deploys whatever is on its branch. Not Start, which brings back the last version that ran without deploying newer code.
+_Avoid_: Rebuild, restart, reinstall
+
 **Publish (an app draft)**:
 Making an App draft's code the App's live code: Agnes deploys it and removes the draft; a deploy still starting keeps the draft. It waits until the draft has been updated from live. Not publishing an Artifact version or a Working copy, and not the Publish surface.
 _Avoid_: Merge, promote, ship, release
@@ -1051,6 +1055,34 @@ _Avoid_: Fact use rate, memory hit rate, Brain accuracy
 The Brain list of what waits on the viewer: items that disagree, Company Decisions recorded in their name, open questions they can answer, definitions they own that need a look, and Memory Items to approve.
 _Avoid_: Inbox (a different place), to-do
 
+**Reach**:
+The people a Memory Item reaches in a conversation: everyone, or certain groups. It follows from the item's Memory Scope and from who its Memory Domain is shared with. Admin pages show it as **Reaches**.
+_Avoid_: Audience (in text people read), visibility
+
+**Brain** (the place a Brain Page lives):
+Company, for everything that reaches everyone, or a Memory Domain that is shared with groups and not with everyone. Who may read a Brain's pages follows the Brain live: Company any signed-in person, a domain Brain the people who receive that Memory Domain. A Memory Item in two domains appears on a page in both Brains.
+_Avoid_: reach, audience (in text people read), group Space
+
+**Brain Space**:
+The Space where one Brain reads company memory as Brain Pages: **Brain · Company** for what reaches everyone, **Brain · Finance** for the Finance Memory Domain. A person sees the Brain Space of every Brain they may read, and its index groups the Brain Pages by Memory Domain or function. Agnes Brain publishes and arranges it; Memory Items stay the truth behind it. There are no combined group Spaces.
+_Avoid_: Brain (the rail destination), knowledge base, wiki, Area
+
+**Brain Page**:
+One page about one subject, such as MRR, written by Agnes for people in plain prose as a Markdown page from at least three Memory Items (fewer when one is a whole procedure), with a short "In short" at the top. Brain Pages have origin `brain`, live apart from ordinary artifacts and are listed under the Brain menu. Where two people disagree, it says so and who said what. Agnes publishes and rewrites it when its memory changes; people never edit it, they comment.
+_Avoid_: Topic Page, Area, wiki page, article, Topic (a business concept in Brain)
+
+**Source Note**:
+The small marker in the margin of a Brain Page next to a sentence. Clicking it opens a card with who said it and when; the words themselves show only to Domain Owners of the item's domain and admins, and the link to the conversation only to people who may open it.
+_Avoid_: Footnote, citation, Sources table
+
+**Suggested Change**:
+How an open Improvement Proposal on a sentence of a Brain Page is shown: beside the page, with the current and the suggested text and its checks, only to the people who may decide it (the item's Domain Owners and admins), who accept or reject it there. It is not page content for other readers, and it is the same proposal that waits on the Review page, not a second object. A person's comment on a sentence, or text they put forward with Suggest text, becomes one after the improvement agent and the checks have looked at it.
+_Avoid_: Suggestion (the word names no decision), pending edit, draft statement
+
+**Suggest text**:
+The action on a selected sentence of a Brain Page that opens a comment starting with "Suggested text:" followed by the replacement wording. It never edits the page; the comment goes through the same checks and approval as any correction.
+_Avoid_: Edit statement, propose edit
+
 ## Memory
 
 What Agnes keeps between conversations, in one store. Every memory item has a Memory Scope: the organization's reviewed knowledge reaches everyone or a group; a person's notes reach only them; an agent's notes reach its runs. Nothing crosses scopes on its own: a Memory Note never becomes organizational knowledge without going through Company Memory's review. Where they disagree on a definition, metric or business rule, the organization's knowledge wins; a note only shapes how answers are presented and what a person focuses on.
@@ -1090,7 +1122,7 @@ _Avoid_: Audience (alone), audience tier, scope
 
 **Improvement Proposal**:
 A proposed change to what shapes agent behavior, with its evidence and how many distinct users support it, waiting for a reviewer or an explicit policy. For memory it creates, updates or retires an item, or resolves a conflict between items. Nothing changes an item except an applied proposal or a reviewer retiring it. One piece of knowledge waits in one proposal: knowledge about the same task as an open proposal of the same domains and Memory Scope, such as a caveat to a recipe, is combined into it with the evidence of both, and a reviewer can merge one such proposal into another. The one merged away is a **merged proposal**: it is closed, names the proposal that now holds its knowledge, and never changes an item.
-_Avoid_: Suggestion, candidate, pending item, duplicate proposal (for a merged proposal)
+_Avoid_: Suggestion, candidate, pending item, duplicate proposal (for a merged proposal). On a Brain Page an open proposal is shown as a Suggested Change.
 
 **Review Status**:
 The one line a waiting Improvement Proposal shows on the Review list: the next step for the person looking at it, worked out from whether they may decide it (**Ready to approve**, **Wait for the checks**, **Needs a Finance curator**), with its check result as a second line. It groups the Waiting list: Ready to approve, Needs your input, Needs a fix, Waiting for checks, Someone else decides. It is not the proposal's decision state (Waiting, Applied, Rejected) and not its check state alone.

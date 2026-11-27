@@ -2476,6 +2476,24 @@ def _run_corporate_memory_improve(payload: dict) -> dict | Deferred:
     return run_corporate_memory_improve(payload)
 
 
+def _run_brain_pages_sync(payload: dict) -> dict:
+    from src.brain_pages.sync import run_sync_job
+
+    return run_sync_job(payload)
+
+
+def _run_brain_pages_settle(payload: dict) -> dict:
+    from src.brain_pages.settle import run_settle_job
+
+    return run_settle_job(payload)
+
+
+def _run_brain_pages_audit(payload: dict) -> dict:
+    from src.brain_pages.audit import run_audit_job
+
+    return run_audit_job(payload)
+
+
 def _run_corporate_memory_checks(payload: dict) -> dict | Deferred:
     from app.worker.kinds_memory_checks import run_corporate_memory_checks
 
@@ -4242,6 +4260,33 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="brain-pages-sync",
+            handler=_run_brain_pages_sync,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="brain-pages-settle",
+            handler=_run_brain_pages_settle,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="brain-pages-audit",
+            handler=_run_brain_pages_audit,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(

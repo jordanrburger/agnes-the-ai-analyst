@@ -11471,6 +11471,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/brain-pages/pages/{artifact_id}/sentences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["page_sentences_api_brain_pages_pages__artifact_id__sentences_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/brain-pages/pages/{artifact_id}/sentences/{sentence_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["source_card_api_brain_pages_pages__artifact_id__sentences__sentence_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/brain-pages/pages/{artifact_id}/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["page_suggestions_api_brain_pages_pages__artifact_id__suggestions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/broker/agnes-api": {
         parameters: {
             query?: never;
@@ -32476,6 +32524,7 @@ export interface components {
             design_system?: components["schemas"]["ArtifactHeadSystem"] | null;
             edit?: components["schemas"]["ArtifactEditEntry"] | null;
             is_admin: boolean;
+            is_brain: boolean;
             last_read?: components["schemas"]["ArtifactLastRead"] | null;
             level: string;
             may_start_chat: boolean;
@@ -33104,6 +33153,36 @@ export interface components {
             summary: {
                 [key: string]: number;
             };
+        };
+        BrainPageSuggestionOut: {
+            action: string;
+            check_state: string;
+            current_statement: string | null;
+            evaluation?: components["schemas"]["MemoryEvaluationSummaryOut"] | null;
+            item_id: string | null;
+            needs_person?: ("budget_too_small" | "checks_never_ran" | "revise_statement" | "recheck_failed" | "checks_out_of_tries" | "group_unavailable") | null;
+            proposal_id: string;
+            proposed_statement: string | null;
+        };
+        BrainPageSuggestionsOut: {
+            suggestions: components["schemas"]["BrainPageSuggestionOut"][];
+        };
+        BrainSentenceOut: {
+            id: string;
+            text: string;
+        };
+        BrainSentencesOut: {
+            sentences: components["schemas"]["BrainSentenceOut"][];
+        };
+        BrainSourceCardOut: {
+            review_url?: string | null;
+            sources: components["schemas"]["BrainSourceOut"][];
+        };
+        BrainSourceOut: {
+            conversation_url?: string | null;
+            their_words?: string | null;
+            when: string | null;
+            who: string | null;
         };
         BrainUseKindRow: {
             kind: "metric" | "glossary" | "memory";
@@ -95662,6 +95741,140 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LoginOptions"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    page_sentences_api_brain_pages_pages__artifact_id__sentences_get: {
+        parameters: {
+            query?: {
+                revision?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainSentencesOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    source_card_api_brain_pages_pages__artifact_id__sentences__sentence_id__get: {
+        parameters: {
+            query?: {
+                revision?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                sentence_id: string;
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainSourceCardOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    page_suggestions_api_brain_pages_pages__artifact_id__suggestions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrainPageSuggestionsOut"];
                 };
             };
             401: {

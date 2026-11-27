@@ -102,6 +102,7 @@
         data-can-artifacts="{{ '1' if can_artifacts else '0' }}"
         data-can-agents="{{ '1' if can_agent_profiles else '0' }}"
         data-knowledge="{{ '1' if knowledge_enabled|default(false) else '0' }}"
+        data-brain-pages="{{ '1' if brain_pages|default(false) else '0' }}"
         data-library-sections="{{ '0' if named_browse_destinations else '1' }}"
         data-ask-label="Ask {{ instance_brand_short or 'Agnes' }}">
     {% if _search_unified %}

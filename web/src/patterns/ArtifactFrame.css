@@ -77,6 +77,13 @@
   color: var(--ds-text-secondary);
 }
 
+.artifact-frame__overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 .artifact-frame__note {
   position: absolute;
   left: 12px;

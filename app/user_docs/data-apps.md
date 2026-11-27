@@ -303,6 +303,14 @@ trash**) are in its menu. An app that is not running has **Deploy** in the
 header instead, and a stopped app has **Start**, which brings back the last
 version that ran without deploying newer code (if no version has run yet, it
 asks you to deploy). Starting or deploying needs the Build apps permission.
+Redeploying an app that already has a live version asks first. The dialog
+names what ships: the live commit again, or the newest commit on `main` with
+the commits since the live one. It warns that the app restarts, and the deploy
+ships exactly the commit it named. An app that clones an external Git
+repository says it deploys whatever is on its branch at that moment. When
+{{ brand }} cannot check what ships, the dialog says so and **Deploy anyway**
+ships whatever is newest on `main`. A first
+deploy, a draft deploy and **Start** need no confirmation.
 Deleting permanently asks you to type the app's slug first. A section that needs the Postgres backend, or a file store
 your admin has not set up, says so instead of showing an error. Someone the app
 is only shared with sees the app's details but none of these sections, and a

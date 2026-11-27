@@ -2187,6 +2187,237 @@ JOB_ID`, `GET /api/memory/use-report/judge/{job_id}`): loaded and judged, applie
 judged and confirmed misses; unanswered. A run happens only when someone with authority for that
 instance agrees to the exact command and cap.
 
+## Brain pages
+
+Behind the `brain_pages` rollout switch (off by default; Postgres-only; also needs
+`corporate_memory_v2`, `artifact_knowledge_spaces`, `artifact_space_reader` and
+`artifact_viewer`; with any of them off, Brain pages act as off), company memory is
+written up for people in Artifacts by the system identity `brain@system.local`
+("Agnes Brain"). Memory Items stay the truth; the pages are a human surface.
+Design: `docs/superpowers/specs/2026-11-25-brain-pages-written-for-people-design.md`.
+Code: `src/brain_pages/`, `app/api/brain_pages.py`.
+
+Terms: a **Brain** is where a Brain Page lives and who may read it: **Company** (what
+reaches everyone) or a **domain Brain** (a memory domain that has group grants and no
+everyone grant; a domain shared with everyone feeds Company). The **Brain key** is
+`everyone` or `domain:<memory domain id>`. A **Brain Space** is the Space of one Brain; a
+**Brain Page** is one artifact about one subject; a **source note** is the margin marker
+beside a sentence that opens a card with the memory behind it.
+
+### Spaces and pages
+
+- One Brain Space per Brain, titled `Brain · Company` or `Brain · <domain name>`; there are
+  no combined group Spaces. Its home is the automatic index of `artifact_space_reader`:
+  Agnes Brain writes the complete ordered member list and the groups through the same
+  service as `PUT /api/artifacts/{id}/space-curation`. The groups are memory domains where
+  one fits, otherwise a business function (Finance, Sales, Marketing, Operations, Customer
+  care, Product, Data and reporting, People), and `General` only for what fits none of them
+  (`brain_areas` rows are only that list).
+- An item is placed with `brains_of`: an item that reaches everyone goes to Company;
+  otherwise it goes to each of its domains that is a Brain, when its scope is `all` or its
+  group scope equals that domain's grant groups. An item in two domains appears on a page
+  in both Brains: the memory item stays the one truth, and a correction on either page
+  fixes the item and both pages. An item with no domain and a group scope, an admins-only
+  item or a narrowed one stays out and remains on Review and Learned.
+- One Brain Page per subject, a Markdown artifact, from at least 3 active items of that
+  Brain; a topic with fewer items keeps its own page when one item is a procedure (at least
+  3 numbered or bulleted steps, or at least 600 characters). The assignment aims for
+  subjects of about 5 to 20 items, titled in plain business words a colleague would search
+  for (never table or schema names), and splits a broader one. A subject with fewer folds
+  into the nearest broader one, and a group with fewer than 3 items in all folds into
+  `general`. A domain Brain's page title ends with ` · <domain name>`; Company pages have
+  no suffix. There are no links between pages of different Brains.
+- A page never shows more than a session would receive: items gated per person (SharePoint
+  readability) stay off shared pages and are counted as `off_pages` in the `brain-pages-sync`
+  result. When a page's Brain no longer holds its items, or it has no items left, the page
+  is trashed in the same sync, before any rewrite can fail.
+- Brain pages have origin `brain`, set by the server only. They are left out of the
+  ordinary artifact list and search; `GET /api/artifacts?origin=brain` lists those the
+  caller may read (empty while `brain_pages` is off). While `brain_pages` is on, the Brain
+  rail item opens `/artifacts?origin=brain` (`can.brain_pages`); off, it opens
+  `/knowledge`. Global search shows a "Brain" group. Brain pages get no preview pictures.
+- Access is live from the Brain, with no copied shares: Company is readable by any
+  signed-in person (not service accounts or system identities, as for everyone-shared
+  artifacts); a domain Brain by the people who receive that memory domain (admins read
+  only). Agents read with the caller's rights within the agent's memory-domain scope
+  (Company: an agent whose people behind it are all persons); only Agnes Brain publishes.
+  Any change to a domain's grants or sharing closes that Brain's pages and Space, and the
+  Company pages whose current version shows a fact of that domain, and bumps their share
+  generation in the same request; the sync it queues reopens them with content for the new
+  reach (a sync already running leaves pages closed after it started for the next run,
+  and every close restamps the time, so a second change closes them again). A review
+  decision that changes an item's reach closes the pages whose current version shows that
+  item the same way. Earlier versions are readable by a reader only while every fact on
+  them is still active and still in that Brain (or replaced by an active successor that
+  is); a version with no recorded facts, like every other case, is for Domain Owners of the
+  domain and admins only. The rule holds on every route
+  that serves a version: versions, content and page reads, source notes, embed codes and
+  the reader host. Code: `src/brain_pages/access.py`.
+- Excerpts from sessions marked sensitive or private never reach a page.
+
+### How a page is written
+
+- `write.py` gives the model the subject, the items (with disputed flags and their
+  conflicting item) and the links Agnes found (catalog tables, data sources, skills,
+  artifacts; only resolved names may be linked). It returns structured sentences, each
+  naming at least one item id; a sentence naming none or an unknown id is dropped. The page is
+  written in the language most of its items use; dates that are part of a fact stay, but never
+  when or by whom an item was taught. The model never writes markup: the renderer
+  writes Markdown only (`# Title`, `**In short:** …`, `## heading`, paragraphs), with no
+  custom CSS, and publishes `{"markdown": md}`. Where people disagree, the page says who
+  said what. Bare URLs in page text are not links; only resolved entities are.
+- Links: tables, data sources and skills link to their app page; an artifact links only when
+  everyone who reads the page may read it (shared with everyone, or with every group of the
+  reach), so a private artifact is never linked. Every link opens the app URL.
+- `check.py` checks every sentence, the title and "In short" against the items behind them,
+  and reports facts left out and disagreements blended. A sentence the items do not back is
+  replaced by its first item's statement (a rejected title is replaced in the heading and the
+  artifact title alike). When the first draft leaves an item uncited, or the check reports a
+  fact left out or a blended disagreement, the writer gets one repair round: the same items
+  plus the exact problems (the missing items with their statements, the blended sentence and
+  the disputed items), then the check runs again. The repair is part of the same page's
+  rewrite (it does not count again toward the 25 a run) and is counted as `repaired` in the
+  sync result. A page that still fails is published as the fallback, never
+  half-checked: one section with a paragraph per item, a disputed item attributed ("Some say …;
+  X says …"). When the check itself errors on a page whose published version is prose, that
+  version stays and the page is retried on the next run (`check_errors` in the sync result).
+- Models: purposes `brain_pages_write` and `brain_pages_check` (workload `corporate_memory`)
+  run on the live setting `corporate_memory_v2.brain_pages_model`, read on every call; blank
+  uses the instance's `standard` tier model. The audit uses the `heavy` tier (Opus) and the
+  comment classifier the background memory model.
+- A page is rewritten only when the fingerprint of its items, links or open audit
+  findings changes, or when `PAGE_FORMAT` changes (a format change rewrites every page, at
+  most 25 a run, the rest on the next runs). Spend is logged per purpose.
+
+### Source notes and the card route
+
+Each sentence has an opaque id (`bs_` plus 16 hex characters). The Brain, not the artifact
+properties, stores the provenance: `brain_page_state.sentences` keeps, per published
+revision and per sentence, its `text`, its `item_ids` and its `section` (index of the
+section; `-1` for In short), with `items` mapping to the item revision, so a comment on an
+older revision still maps to its items. In the viewer (`brain_page: true` on the artifact
+detail) the page fetches `GET /api/brain-pages/pages/{artifact_id}/sentences?revision=n`
+(`{sentences: [{id, text}]}` in page order, same access as the page), sends them to the
+reading frame, which finds each sentence's text in the rendered Markdown, and the viewer
+draws a margin dot per sentence, in a margin the frame keeps on the page's content column
+(`main`, `article` or the body) so no dot covers text. The card comes from
+`GET /api/brain-pages/pages/{artifact_id}/sentences/{sentence_id}` (optional `?revision=`):
+`{sources: [{who, when, their_words, conversation_url}], review_url}`. It is checked at click
+time: only sources from items the caller receives; `their_words` is `null` unless the caller
+curates the item's domain or is an admin (other readers see who and when), and always `null`
+for a source without words (a fact added from a Memory Note), which still shows who and when,
+once per item and person; `conversation_url`
+only for the session owner or an admin who may read transcripts; `review_url` only for
+Domain Owners of the item's domains and admins; `404` when the caller may not read the page. The
+page itself holds no item id, name or date. Opening a card is audited as
+`memory.evidence_opened`.
+
+### Comments
+
+A comment on a Brain Space or Brain Page calls `on_comment` (`comments.py`) from the artifact
+comment hook. Only people's comments count; the Brain's own replies never do. People never
+pick a type: the `brain-pages-settle` job runs every new comment through one classifier
+(`classify.py`, purpose `brain_pages_comment`) with the comment, the quoted sentence (mapped
+by the thread's own selector and version to the sentence ids of that revision, then to items)
+and the page's items. Agnes decides:
+
+- `correction`: an `item_report` signal for each named item (`user_corrected`, confirmed by the
+  user, `capture_id="artcomment:<thread_id>:<item_id>"`), and direct improvement is queued so
+  it skips the hourly wait. One comment can correct several items, with one link row each.
+- `new_knowledge`: an `explicit_capture` signal.
+- `structure`: a request passed to the next arrangement of that reach; no memory signal.
+- `none`: no signal and no reply.
+
+Limit: the same per-day cap as item reports (`REPORTS_PER_DAY`), counted for page comments
+apart from chat; over the cap Agnes replies in the thread that it did not record the comment.
+Trust: page comments never get owner or auto trust, and `artifact_comment` is in
+`NON_SHAREPOINT_SOURCES`.
+
+**Suggest text** on a selected sentence opens a comment starting with `Suggested text: `; it
+is an ordinary comment and goes through the same classifier.
+
+### Settle replies
+
+`settle.py` (job `brain-pages-settle`) first classifies pending comments, then watches each
+linked comment's signal and proposal. When the proposal is decided and the page has been
+republished, Agnes replies once in the thread (what changed and what did not) and sets the
+thread to `addressed` with `addressed_in_version`, or `dismissed` with a note. It waits for a
+sync that ran after the decision, queues one if none did, and gives up after 24 hours with a
+plain reply. A change that is not on a page (reach too narrow) gets a reply saying so; on a
+Brain Space the reply is the plain "a reviewer applied this change". A reply that covers
+several items names an item only when every reader of the page receives it; any other item
+gets a line without its title. A structure request gets its thank-you only after a sync
+arranged it. A comment whose classification keeps failing is retried in turn with the others
+and closed with the plain reply after 24 hours, so it never blocks newer comments.
+
+### Domain Owner panel
+
+With `approval_policy: review`, a pending proposal is not page content. A person who may
+decide it (a Domain Owner of every domain it names, or an admin) sees a **Suggested
+changes** panel in the side panel of the Brain Page, keyed by the page artifact: current
+text, suggested text, its checks and the confirmed decisions, with Accept and Reject, which
+call the existing `review.decide()`. Read endpoint:
+`GET /api/brain-pages/pages/{artifact_id}/suggestions` (`404` while off; empty for a Brain
+Space). It lists the open proposals for the page's items and, found through the comment's
+signal, a new statement suggested by a comment on the page when its reach is the page's.
+Proposals that do not fit one item stay on the Review page. The viewer payload carries
+`viewer.is_brain`. A Brain Space shows no count. Under `auto`, the change applies after the
+checks, as today.
+
+### Audit on demand
+
+`brain-pages-audit` is not scheduled; an admin runs it with
+`agnes admin jobs enqueue brain-pages-audit` (payload `{"limit": n}`, default 20). It re-reads
+a sample of published pages, least recently audited first and never fallback pages, against
+the items at the revisions each page was written from, with the instance's Opus model
+(purpose `brain_pages_audit`). It stores findings (unsupported sentences, dropped facts,
+blended disagreements, repeated facts) and per run the counts and the error rate. A page with
+findings is rewritten by the next sync with the findings given to the writer as problems to fix.
+
+### Jobs
+
+| Job | Schedule | Payload |
+|---|---|---|
+| `brain-pages-sync` | every 5 minutes | none; `{"full": true}` rewrites every page; `{"reset": true}` trashes every artifact Agnes Brain owns and forgets all Brain state except the audit run history; `{"revert_restructure": "<id>"}` reverts one restructure |
+| `brain-pages-settle` | every 2 minutes | none |
+| `brain-pages-audit` | on demand only (not scheduled) | none; `{"limit": n}` |
+
+Reset (`agnes admin jobs enqueue brain-pages-sync --payload '{"reset": true}'`) trashes, not
+purges, so earlier pages stay in the trash; if any artifact cannot be trashed, Brain state is
+kept and the next reset retries. The audit run history (`brain_audit_runs`) survives a reset;
+page-level audit rows go with their pages. Run a normal `brain-pages-sync` and then
+`brain-pages-settle` after it.
+
+**Upgrading from the earlier Brain pages build.** An instance that ran the earlier build (one
+Brain Space per area with sub-pages) must run the reset payload once after upgrading: the new
+build does not clean up the old area artifacts by itself.
+
+The sync and settle jobs are enqueued by the scheduler only while `brain_pages` is on, Postgres is in
+use and memory is configured. The sync holds an advisory lock, so two never run at once. A
+sync is also queued (best effort, one queued run at a time) when a memory domain's sharing
+changes (`set_shares`, `POST`/`DELETE /api/admin/grants`) and when an applied proposal
+changes an item's scope or domains, so pages follow access changes without waiting for the
+schedule.
+
+### Who writes and reads Brain artifacts
+
+Only the Agnes Brain identity changes the content of an artifact it owns: every other actor,
+Admins included, gets `403 brain_page_read_only` from the shared edit gate
+(`ArtifactContentAccess.require_edit`), which covers new versions, page creation, page
+publishes, moves and trash. Agents and other restricted principals never reach Brain
+artifacts, but an agent may read one with the caller's rights: Company for any agent with a
+person behind it, a domain Brain when the domain is inside the agent's memory-domain scope
+(`brain_read` in `src/brain_pages/access.py`). Agents never edit them.
+
+### The switch
+
+`brain_pages` (features.brain_pages, live). Off: nothing is published, synced or shown, and
+every artifact with origin `brain` is unreadable (`404`) on the app and the reader host
+for everyone, Admins included (`brain_page_off` in `app/artifacts/access.py`), so pages never
+stay readable with access changes that no longer reach them. Turning the switch on again shows
+them, and the next sync brings them up to date. `knowledge_search` hits for organization items
+carry `page_url` when a page shows the item.
+
 ## Enabling corporate memory on an instance
 
 Enabling an instance is an admin action on that instance: settings in `/admin/server-config` (or `agnes admin config`), plus the operator steps named below. No Terraform, Secret Manager entry or fleet `tfvars` change is involved. Run it on the development instance first, then on the pilot.

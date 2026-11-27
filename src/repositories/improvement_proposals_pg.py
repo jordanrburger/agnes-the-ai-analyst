@@ -32,6 +32,8 @@ EVIDENCE_KIND_RECHECK = "recheck"
 EVIDENCE_KIND_REVIEWER = "reviewer"
 EVIDENCE_KIND_PROMOTION = "promotion"
 PROMOTION_WITHDRAWN = "promotion_withdrawn"
+SIGNAL_WITHDRAWN = "signal_withdrawn"
+DIRECT_SIGNAL_KEY = "direct_signal_id"
 EVIDENCE_KINDS = (
     "signal",
     "legacy_item",
@@ -231,6 +233,17 @@ def _lock_live_promotions(conn: Connection, evidence: Sequence[dict]) -> None:
     for key in sorted(promoted):
         if not _promotion_live(conn, promoted[key]):
             raise ValueError(PROMOTION_WITHDRAWN)
+    direct = sorted({str(item[DIRECT_SIGNAL_KEY]) for item in evidence if item.get(DIRECT_SIGNAL_KEY)})
+    if direct:
+        signals = MemorySignal.__table__
+        live = conn.execute(
+            sa.select(signals.c.id)
+            .where(signals.c.id.in_(direct), signals.c.withdrawn_at.is_(None))
+            .order_by(signals.c.id)
+            .with_for_update()
+        ).all()
+        if len(live) != len(direct):
+            raise ValueError(SIGNAL_WITHDRAWN)
 
 
 def statement_fingerprint(text: Any) -> str:
@@ -359,6 +372,9 @@ class ImprovementProposalsPgRepository:
             self._insert_evidence(c, proposal_id, evidence)
             self._refresh_support(c, proposal_id)
             return self._get(c, proposal_id)
+
+    def lock_live_evidence(self, evidence: Sequence[dict], *, conn: Connection) -> None:
+        _lock_live_promotions(conn, evidence)
 
     def add_evidence(self, proposal_id: str, evidence: Sequence[dict], *, conn: Connection | None = None) -> int:
         with self._conn(conn) as c:
@@ -1872,6 +1888,42 @@ class ImprovementProposalsPgRepository:
                     proposals.c.target_id == item_id,
                     proposals.c.payload["conflict_item_ids"].contains([item_id]),
                 ),
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def open_for_targets(self, target_ids: Sequence[str], *, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
+        wanted = list(dict.fromkeys(target_ids))
+        if not wanted:
+            return []
+        proposals = self._proposals
+        stmt = (
+            sa.select(proposals)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.status.in_(OPEN_STATUSES),
+                proposals.c.target_id.in_(wanted),
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def by_ids(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> list[dict]:
+        wanted = [pid for pid in dict.fromkeys(proposal_ids) if pid]
+        if not wanted:
+            return []
+        proposals = self._proposals
+        stmt = (
+            sa.select(proposals)
+            .where(
+                proposals.c.id.in_(wanted),
+                proposals.c.target_kind != TARGET_KIND_DATA_REQUEST,
                 reader.proposal_clause(proposals),
             )
             .order_by(proposals.c.created_at, proposals.c.id)

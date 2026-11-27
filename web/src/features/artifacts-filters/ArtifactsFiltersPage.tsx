@@ -515,7 +515,7 @@ export function ArtifactsFiltersPage({
   const spacesOn = instanceSettings?.space_reader_enabled === true && !isLibrary
   const effective = {
     ...search,
-    origin: originOn ? search.origin : undefined,
+    origin: originOn || search.origin === 'brain' ? search.origin : undefined,
     space: spacesOn ? search.space : undefined,
   }
   const spacesFirst = !search.sort && !search.q && display.group === 'none'

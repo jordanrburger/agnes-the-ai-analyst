@@ -12,6 +12,7 @@ from datetime import date
 import pytest
 
 from app.api.mcp_policy import CallerAuthority
+from app.coordination.base import CoordinationUnavailable
 from app.services.passthrough_call import (
     FORBIDDEN,
     NEEDS_CONNECTION,
@@ -23,6 +24,7 @@ from app.services.passthrough_call import (
 )
 from src.artifacts.errors import ArtifactError
 from src.artifacts.fetch_live import binding as real_binding
+from src.artifacts.live_data import VIEWER_RUN_LEASE_PREFIX
 from src.artifacts.mcp_fetch_admission import admit_all as real_admit_all
 from src.source_access import session_origin
 from tests._wait import wait_until
@@ -401,6 +403,34 @@ def test_two_concurrent_refreshes_share_one_fetch(live, pub, upstream, cache, mo
     assert out["a"]["rows"] == out["b"]["rows"] == [[2, 1800003]]
 
 
+def test_a_refresh_after_a_reconnect_runs_its_own_fetch_instead_of_joining(live, pub, upstream):
+    upstream.hold = threading.Event()
+    out: dict[str, dict] = {}
+    first_running: list[bool] = []
+    upstream.on_call = lambda: first_running.append("old" not in out)
+
+    def refresh(tag: str) -> None:
+        out[tag] = _refresh(live, pub)["open_issues"]
+
+    first = threading.Thread(target=refresh, args=("old",), daemon=True)
+    second = threading.Thread(target=refresh, args=("new",), daemon=True)
+    try:
+        first.start()
+        assert upstream.entered.wait(10)
+        upstream.binding = "b2"
+        second.start()
+        wait_until(lambda: len(first_running) == 2, timeout=30)
+    finally:
+        upstream.hold.set()
+        first.join(30)
+        if second.ident is not None:
+            second.join(30)
+    assert not first.is_alive() and not second.is_alive()
+    assert first_running == [True, True]
+    assert out["new"]["rows"] == [[2, 1800003]]
+    assert live.snapshot(pub, "open_issues", viewer=VIEWER)["rows"] == [[2, 1800003]]
+
+
 def test_nothing_is_kept_after_the_deadline(live, pub, upstream, cache, monkeypatch):
     from src.artifacts import fetch_live
 
@@ -603,6 +633,8 @@ def test_a_refresh_that_acquires_the_lease_after_a_finished_run_does_not_fetch_a
     lost = {"once": False}
 
     def contended(name, holder, *, ttl_s):
+        if name.startswith(VIEWER_RUN_LEASE_PREFIX):
+            raise CoordinationUnavailable("only the fetch lease is contended here")
         if threading.current_thread().name == "second" and not lost["once"]:
             lost["once"] = True
             at_acquire.set()

@@ -19,6 +19,7 @@ import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
+from app.coordination.memory import MemoryCoordinationBackend
 from tests.artifacts.fakes import FakeObjectStore
 
 HOST = "hub.agnes.example.com"
@@ -53,8 +54,9 @@ class FakeRunner:
         return FakeResult()
 
 
-class FakeCache:
+class FakeCache(MemoryCoordinationBackend):
     def __init__(self) -> None:
+        super().__init__()
         self.values: dict[str, str] = {}
 
     def kv_set(self, key: str, value: str, ttl_s: int | None = None) -> None:

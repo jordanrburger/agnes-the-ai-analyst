@@ -660,6 +660,28 @@ def _corporate_memory_improve_schedule() -> "str | None":
     return _seconds_to_schedule(3600)
 
 
+def _brain_pages_schedule(row: str, schedule: str) -> "str | None":
+    try:
+        from app.instance_config import get_memory_config
+        from app.switches import switch_value
+        from src.repositories import use_pg
+
+        if not use_pg() or get_memory_config() is None or not switch_value("brain_pages"):
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read the brain pages settings; no %s row", row)
+        return None
+    return schedule
+
+
+def _brain_pages_sync_schedule() -> "str | None":
+    return _brain_pages_schedule("brain-pages-sync", _seconds_to_schedule(300))
+
+
+def _brain_pages_settle_schedule() -> "str | None":
+    return _brain_pages_schedule("brain-pages-settle", _seconds_to_schedule(120))
+
+
 def _session_sensitivity_schedule() -> "str | None":
     try:
         from app.instance_config import get_session_sensitivity_config
@@ -1435,6 +1457,14 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "corporate-memory-improve",
         "idempotency_key": "corporate-memory-improve",
     },
+    "brain-pages-sync": {
+        "kind": "brain-pages-sync",
+        "idempotency_key": "brain-pages-sync",
+    },
+    "brain-pages-settle": {
+        "kind": "brain-pages-settle",
+        "idempotency_key": "brain-pages-settle",
+    },
     "corporate-memory-check": {
         "kind": "corporate-memory-check",
         "idempotency_key": "corporate-memory-check",
@@ -2120,6 +2150,32 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["corporate-memory-improve"],
+            )
+        )
+
+    brain_sched = _brain_pages_sync_schedule()
+    if brain_sched is not None:
+        jobs.append(
+            (
+                "brain-pages-sync",
+                brain_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["brain-pages-sync"],
+            )
+        )
+
+    settle_sched = _brain_pages_settle_schedule()
+    if settle_sched is not None:
+        jobs.append(
+            (
+                "brain-pages-settle",
+                settle_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["brain-pages-settle"],
             )
         )
 

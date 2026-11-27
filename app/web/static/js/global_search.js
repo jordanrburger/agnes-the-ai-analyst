@@ -278,6 +278,18 @@
         query
       );
       if (artifactRows.length) groups.push({ label: "Artifacts", rows: artifactRows, tagless: true });
+      const brainRows = titleFirst(
+        (server.brain || []).map((a) => ({
+          key: "brain:" + a.id,
+          icon: "artifact",
+          title: a.title || "Untitled page",
+          sub: plainText(a.search_snippet) || "",
+          where: "Brain page",
+          href: "/artifacts/" + encodeURIComponent(a.id),
+        })),
+        query
+      );
+      if (brainRows.length) groups.push({ label: "Brain", rows: brainRows, tagless: true });
       const libraryRows = titleFirst(
         (server.library || []).map((item) => ({
           key: "library:" + item.row.key,
@@ -327,6 +339,7 @@
   let askContext = null;
   const canArtifacts = dialog.dataset.canArtifacts === "1";
   const canAgents = dialog.dataset.canAgents === "1";
+  const canBrain = canArtifacts && dialog.dataset.brainPages === "1";
   const wantsTopics = dialog.dataset.knowledge === "1";
   const wantsLibrarySections = dialog.dataset.librarySections === "1";
   const pages = readJSON("agnes-search-pages");
@@ -452,7 +465,7 @@
     server = emptyServer();
     server.query = query;
     server.pending = true;
-    const got = { knowledge: [], library: null, artifacts: [] };
+    const got = { knowledge: [], library: null, artifacts: [], brain: [] };
     const knowledgeTooLong = Array.from(query).length > KNOWLEDGE_MAX_CHARS;
     const tasks = [
       getJSON("/api/library?query=" + q + "&limit=30", signal).then((data) => {
@@ -473,6 +486,13 @@
         })
       );
     }
+    if (canBrain) {
+      tasks.push(
+        getJSON("/api/artifacts?origin=brain&q=" + q + "&limit=5&include_trashed=false", signal).then((data) => {
+          got.brain = ((data && data.data) || []).filter((a) => a && a.id);
+        })
+      );
+    }
     Promise.allSettled(tasks).then((results) => {
       if (mine !== generation) return;
       server = {
@@ -483,6 +503,7 @@
         knowledge: got.knowledge.filter((hit) => KNOWLEDGE_LABELS[hit.type] && knowledgeHref(hit)),
         library: libraryMatches(got.library, got.knowledge, query),
         artifacts: got.artifacts,
+        brain: got.brain,
       };
       render();
     });
