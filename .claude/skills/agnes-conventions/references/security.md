@@ -285,8 +285,9 @@ review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodi
   ([architecture → Hosted Data Apps](../../../../docs/architecture.md#hosted-data-apps), *Session cookie on app subdomains*).
 - A fence or marker added to tool output is handled by every consumer of that
   field: kept wherever an agent reads it as the boundary between data and
-  instructions, removed only where the consumer's contract asks for raw text
-  (a `--raw` flag); the PR lists the readers it checked.
+  instructions, and removed by every consumer that shows the field to a person
+  (a source chip, a title, a filename, `--raw` output); the PR lists the readers
+  it checked.
 
 Check: review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodies-and-untrusted-sinks)).
 
