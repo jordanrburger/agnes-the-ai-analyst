@@ -67,6 +67,12 @@ async def capture_start_baseline() -> int | None:
         return None
 
 
+def _ready_to_return() -> bool:
+    from app.api.health_probes import readiness, readiness_state
+
+    return readiness_state()[0] and readiness.last_canary_ok()
+
+
 def mark_serving() -> None:
     _serving.set()
 
@@ -126,7 +132,7 @@ async def restart_watch_loop(
 ) -> None:
     """Poll for restart requests addressed to this process; see module
     docstring. Returns after triggering a restart."""
-    from app.api.health_probes import readiness, readiness_state, to_thread_drain_on_cancel
+    from app.api.health_probes import to_thread_drain_on_cancel
     from src.repositories import use_pg
 
     if not use_pg():
@@ -135,6 +141,7 @@ async def restart_watch_loop(
     baseline: int | None = None
     returned_reported = False
     ready_since: float | None = None
+    probe: asyncio.Future[bool] | None = None
     waiting_on: int | None = None
     while True:
         try:
@@ -148,15 +155,22 @@ async def restart_watch_loop(
                     else await to_thread_drain_on_cancel(lambda: _repo().latest_id())
                 )
             if not returned_reported and _serving.is_set():
-                if not await to_thread_drain_on_cancel(lambda: readiness_state()[0] and readiness.last_canary_ok()):
-                    ready_since = None
-                elif ready_since is None:
-                    ready_since = time.monotonic()
-                if ready_since is not None and time.monotonic() - ready_since >= RETURN_SETTLE_SECONDS:
-                    handed_back = await to_thread_drain_on_cancel(lambda pid=process_id: _repo().report_returned(pid))
-                    returned_reported = True
-                    if handed_back:
-                        logger.info("process restart: %s serves again after request(s) %s", process_id, handed_back)
+                if probe is not None and probe.done():
+                    ready = not probe.cancelled() and probe.exception() is None and probe.result()
+                    probe = None
+                    if not ready:
+                        ready_since = None
+                    elif ready_since is None:
+                        ready_since = time.monotonic()
+                    elif time.monotonic() - ready_since >= RETURN_SETTLE_SECONDS:
+                        handed_back = await to_thread_drain_on_cancel(
+                            lambda pid=process_id: _repo().report_returned(pid)
+                        )
+                        returned_reported = True
+                        if handed_back:
+                            logger.info("process restart: %s serves again after request(s) %s", process_id, handed_back)
+                if not returned_reported and probe is None:
+                    probe = asyncio.ensure_future(asyncio.to_thread(_ready_to_return))
             rows = await to_thread_drain_on_cancel(lambda after=baseline: _repo().list_after(after))
             for row in rows:
                 if not request_matches(row["target"], row["lane"], roles=roles, lanes=lanes):

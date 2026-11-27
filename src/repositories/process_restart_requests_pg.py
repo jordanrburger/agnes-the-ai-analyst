@@ -29,6 +29,7 @@ from src.process_restart import (
 # serialised across processes, so two concurrent clicks cannot both pass.
 _ADVISORY_LOCK_KEY = "agnes.process_restart_requests"
 _TURN_LOCK_KEY = "agnes.process_restart_turn"
+_LOCK_TIMEOUT = sa.text("SET LOCAL lock_timeout = '2s'")
 
 _COLUMNS = "id, target, lane, requested_by, requested_at, acks"
 
@@ -164,11 +165,13 @@ class ProcessRestartRequestsPgRepository:
                 sa.text("SELECT pg_try_advisory_xact_lock(hashtext(:k))"), {"k": _TURN_LOCK_KEY}
             ).scalar():
                 return False
+            conn.execute(_LOCK_TIMEOUT)
             claimable = conn.execute(
                 sa.text(
                     """
                     SELECT 1 FROM process_restart_requests
                     WHERE id = :id AND requested_at > clock_timestamp() - make_interval(secs => :max_age)
+                    FOR UPDATE
                     """
                 ),
                 {"id": request_id, "max_age": TURN_LOOKBACK_SECONDS - 2 * turn_timeout_seconds},
@@ -197,6 +200,7 @@ class ProcessRestartRequestsPgRepository:
         """Answer ``returned`` on every recent request where ``process_id``
         took its turn and has not answered since; returns their ids."""
         with self._engine.begin() as conn:
+            conn.execute(_LOCK_TIMEOUT)
             rows = conn.execute(
                 sa.text(
                     """

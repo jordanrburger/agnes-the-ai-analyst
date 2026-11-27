@@ -253,16 +253,35 @@ def _acked_restart(section: str, saved_at: datetime) -> bool:
     except Exception:  # noqa: BLE001 - best effort
         return False
     covered: set[str] = set()
+    app_busy = _app_restart_busy(requests)
     for req in requests:
         requested_at = _aware(req.get("requested_at"))
         if requested_at is None or requested_at <= saved_at or req.get("lane"):
             continue
-        if _restart_settled(str(req.get("target")), [a for a in req.get("acks") or [] if isinstance(a, dict)]):
-            covered.add(str(req.get("target")))
+        target = str(req.get("target"))
+        if (target == "scheduler" or not app_busy) and _restart_settled(
+            target, [a for a in req.get("acks") or [] if isinstance(a, dict)]
+        ):
+            covered.add(target)
     return all(t in covered for t in targets)
 
 
 _ROLLING_QUIET = timedelta(seconds=60)
+
+
+def _app_restart_busy(requests: list[dict[str, Any]]) -> bool:
+    from src.process_restart import TARGET_SCHEDULER, TURN_TIMEOUT_SECONDS, turn_held_by_other
+
+    now = datetime.now(UTC)
+    for req in requests:
+        if req.get("target") == TARGET_SCHEDULER:
+            continue
+        acks = [a for a in req.get("acks") or [] if isinstance(a, dict)]
+        if turn_held_by_other(acks, "", now=now, timeout_s=TURN_TIMEOUT_SECONDS):
+            return True
+        if any((t := _aware(a.get("acknowledged_at"))) is not None and now - t < _ROLLING_QUIET for a in acks):
+            return True
+    return False
 
 
 def _restart_settled(target: str, acks: list[dict[str, Any]]) -> bool:
