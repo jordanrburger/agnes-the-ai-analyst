@@ -46924,6 +46924,19 @@
           "report": {
             "$ref": "#/components/schemas/ConnectorReportRef"
           },
+          "responder": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The responder an `escalate` answer routed the report to, as on the feed; null with `solved` or when it cannot be read.",
+            "title": "Responder"
+          },
           "verdict": {
             "title": "Verdict",
             "type": "string"
