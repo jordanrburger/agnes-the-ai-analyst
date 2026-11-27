@@ -2,15 +2,16 @@ import { Badge, Button } from '@keboola/design'
 import {
   FactList,
   IndexBody,
-  Note,
+  ResourceName,
   StateView,
   Timestamp,
   type Column,
   type DetailSection,
 } from '../../patterns'
-import { calendarDay, dayDate } from '../../patterns/moment'
+import { calendarDay, dayRange } from '../../patterns/moment'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
+import { sentenceWord } from '../../patterns/statusWords'
 import type { ClaudeEnterpriseActivity } from './api'
 
 export interface EnterpriseState {
@@ -52,13 +53,15 @@ const METRIC_LABELS: Record<string, string> = {
 }
 
 export function productLabel(product: string | null | undefined): string {
-  return product ? (PRODUCT_LABELS[product] ?? product) : 'Not attributed to a product'
+  return product
+    ? (PRODUCT_LABELS[product] ?? sentenceWord(product))
+    : 'Not attributed to a product'
 }
 
 export function scopeText(scope: { people: number; only_you: boolean }, days: number): string {
   const whose = scope.only_you
     ? 'Your own seat'
-    : `${pluralize(scope.people, 'person', 'people')} whose rows you can see`
+    : `${pluralize(scope.people, 'person', 'people')} you can see`
   return scope.people === 0 ? `Last ${days} days` : `${whose} · last ${days} days`
 }
 
@@ -67,10 +70,10 @@ const productColumns: Column<Product>[] = [
     id: 'product',
     header: 'Product',
     cell: (row) => (
-      <div className="tw:flex tw:items-center tw:gap-2">
-        <strong>{productLabel(row.product)}</strong>
-        {row.counted_by_otel ? <Badge color="gray-inverse">Reference</Badge> : null}
-      </div>
+      <ResourceName
+        title={productLabel(row.product)}
+        badge={row.counted_by_otel ? <Badge color="gray-inverse">Reference</Badge> : undefined}
+      />
     ),
   },
   { id: 'tokens', header: 'Tokens', cell: (row) => formatNumber(row.tokens) },
@@ -82,7 +85,7 @@ function Freshness({ scope }: { scope: Usage | Engagement }) {
   const last = calendarDay(scope.last_day)
   return (
     <>
-      {first && last ? `Data from ${dayDate(first)} to ${dayDate(last)}. ` : null}
+      {first && last ? `Data covers ${dayRange(first, last)}. ` : null}
       {scope.fetched_at ? (
         <>
           Last refreshed <Timestamp value={scope.fetched_at} />.
@@ -92,12 +95,14 @@ function Freshness({ scope }: { scope: Usage | Engagement }) {
   )
 }
 
-function Nothing({ days }: { days: number }) {
+function Nothing({ what, days }: { what: string; days: number }) {
+  const next =
+    days < 90 ? 'Choose a longer range above.' : 'New figures arrive with the daily sync.'
   return (
-    <Note tone="neutral" heading={`Nothing in the last ${days} days`}>
-      No rows you can see fall in this period. Choose a longer range, or ask an admin when the table
-      last synced.
-    </Note>
+    <StateView
+      state="empty"
+      message={`No ${what} in the last ${days} days for the people you can see. ${next}`}
+    />
   )
 }
 
@@ -108,7 +113,7 @@ function usageSection(usage: Usage, days: number): DetailSection {
     meta: `${scopeText(usage, days)}. Counted apart from your other numbers on this page.`,
     body:
       usage.products.length === 0 ? (
-        <Nothing days={days} />
+        <Nothing what="seat usage" days={days} />
       ) : (
         <>
           <FactList
@@ -132,8 +137,10 @@ function usageSection(usage: Usage, days: number): DetailSection {
       ),
     footer: (
       <>
-        Claude Code is shown for reference and left out of the total, because session telemetry
-        counts it separately. Anthropic can revise figures until about 7 days after a month ends.{' '}
+        {usage.products.some((row) => row.counted_by_otel)
+          ? 'Claude Code is marked Reference and is not part of Tokens outside Claude Code, because session telemetry counts it separately. '
+          : null}
+        Anthropic can revise figures until about 7 days after a month ends.{' '}
         <Freshness scope={usage} />
       </>
     ),
@@ -147,7 +154,7 @@ function engagementSection(engagement: Engagement, days: number): DetailSection 
     meta: `${scopeText(engagement, days)}.`,
     body:
       engagement.counts.length === 0 ? (
-        <Nothing days={days} />
+        <Nothing what="seat activity" days={days} />
       ) : (
         <FactList
           layout="grid"
@@ -157,7 +164,14 @@ function engagementSection(engagement: Engagement, days: number): DetailSection 
           }))}
         />
       ),
-    footer: <Freshness scope={engagement} />,
+    footer: (
+      <>
+        {engagement.counts.some((count) => count.metric.startsWith('claude_code'))
+          ? 'Figures marked (reference) are Claude Code, which session telemetry also counts. '
+          : null}
+        <Freshness scope={engagement} />
+      </>
+    ),
   }
 }
 
