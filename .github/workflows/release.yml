@@ -796,6 +796,16 @@ jobs:
             sleep $((attempt * 5))
           done
 
+      - name: Pull the built image (with retry)
+        run: |
+          IMAGE="ghcr.io/${{ github.repository }}:${{ needs.build-and-push.outputs.image_tag }}"
+          for attempt in 1 2 3 4; do
+            docker pull "$IMAGE" && exit 0
+            [ "$attempt" = 4 ] && { echo "::error::docker pull $IMAGE failed after 4 attempts"; exit 1; }
+            echo "docker pull $IMAGE failed (attempt $attempt); retrying in $((attempt * 10))s"
+            sleep $((attempt * 10))
+          done
+
       - name: The image carries the macOS app
         if: needs.build-and-push.outputs.macos_app_in_image == 'true'
         run: |
