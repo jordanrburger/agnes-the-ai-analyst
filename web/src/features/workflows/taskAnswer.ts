@@ -194,7 +194,7 @@ function splitsLink(line: string, next: string): boolean {
 
 const BLOCK_START = /^(\s*([-*+]\s|\d+[.)]\s|[|>#]|```|~~~|\[[^\]]+\]:)| {4}|\t)/
 
-const FENCE = /^\s*(`{3,}|~{3,})/m
+const FENCE = /^[ \t]*(?:`{3}|~{3})/m
 
 export function withLineBreaks(source: string): string {
   if (FENCE.test(source)) return source
