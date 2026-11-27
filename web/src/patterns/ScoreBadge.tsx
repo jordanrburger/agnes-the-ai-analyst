@@ -162,6 +162,9 @@ export function ScoreBadge({
           onBlur={() => {
             if (suppress.current === 'restored') suppress.current = null
           }}
+          onPointerEnter={() => {
+            if (suppress.current === 'restored') suppress.current = null
+          }}
           onPointerLeave={() => {
             if (suppress.current === 'restored') suppress.current = null
           }}
