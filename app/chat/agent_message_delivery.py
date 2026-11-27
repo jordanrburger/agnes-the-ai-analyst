@@ -157,10 +157,11 @@ async def send(manager: Any, *, session_id: str, caller_user_id: str, caller_ema
     sender_person = await asyncio.to_thread(service.sender_person_label, caller_email)
     rules = str((target.policy or {}).get("rules") or "") if target.kind == service.KIND_COLLEAGUE else None
     framed = service.framed_text(sender_agent, sender_person, target.owner_email, caller_email, text, rules)
-    if len(framed) > chat_message_max_chars():
+    max_chars = await asyncio.to_thread(chat_message_max_chars)
+    if len(framed) > max_chars:
         raise MessageRefused(
             "message_too_long",
-            f"With its framing the message may be at most {chat_message_max_chars()} characters. Shorten it.",
+            f"With its framing the message may be at most {max_chars} characters. Shorten it.",
             status=422,
         )
     if receiving is None:

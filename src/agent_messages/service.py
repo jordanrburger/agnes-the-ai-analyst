@@ -208,7 +208,7 @@ def resolve(session: Any, caller_user_id: str, caller_email: str, ref: str) -> T
     matches = [exact] if exact is not None and any(str(a["id"]) == str(exact["id"]) for a in pool) else []
     matches = [dict(a) for a in matches] or matching_agents(value, pool)
     if reply is not None:
-        named = [a for a in matches if str(a["id"]) != str(reply.agent["id"])]
+        named = [a for a in matches if str(a["id"]) != str(reply.agent["id"]) and _exact_ref(a, value)]
         if not named:
             return reply
         matches = named

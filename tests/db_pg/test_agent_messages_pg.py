@@ -100,6 +100,13 @@ def test_a_reply_needs_an_exact_name(world):
     assert service.resolve(receiving, "jana", "jana@test.com", "pipeline-watch").kind == "reply"
     assert service.resolve(receiving, "jana", "jana@test.com", "Watch").kind == "own"
 
+    from src.repositories import agents_repo
+
+    agents_repo().create(
+        id="a-dog", owner_user_id="jana", name="Pipeline Watchdog", slug="pipeline-watchdog", status="ready"
+    )
+    assert service.resolve(receiving, "jana", "jana@test.com", "Pipeline Watch").kind == "reply"
+
 
 def test_a_colleagues_agent_is_found_by_its_id_and_the_consult_rules_follow_the_whole_chain(world):
     from src.repositories import agents_repo
