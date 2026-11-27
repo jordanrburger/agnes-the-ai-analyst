@@ -299,6 +299,21 @@ def test_an_index_scan_that_comes_back_short_is_completed_by_the_exact_scan_with
     assert len({r["id"] for r in rows}) == 3
 
 
+def test_a_short_index_scan_never_replaces_the_exact_scores_with_its_half_precision_ones(pgvector, monkeypatch):
+    repo = search_index_repo()
+    ids = repo.upsert_documents("note_chunk", [_doc("d0", "text 0", "owner-a"), _doc("d1", "text 1", "owner-a")])
+    repo.set_vectors("bge-m3", [(ids["d0"], [1.0, 1.0004]), (ids["d1"], [1.0, 1.0002])])
+    assert repo.ensure_vector_index("bge-m3") is True
+    scope = OwnerRefScope({"note_chunk": frozenset({"owner-a"})})
+    rounded = [{"id": ids["d0"], "score": 0.99999}, {"id": ids["d1"], "score": 0.99999}]
+    monkeypatch.setattr(repo, "_indexed_candidates", lambda *args, **kwargs: rounded)
+
+    rows = repo.vector_candidates("bge-m3", [1.0, 0.0], scope, 3)
+
+    assert [r["source_id"] for r in rows] == ["d1", "d0"]
+    assert rows[0]["score"] < 0.99999
+
+
 def test_a_retired_model_takes_its_index_and_an_odd_model_name_never_reaches_sql(pgvector):
     repo = search_index_repo()
     ids = repo.upsert_documents("note_chunk", [_doc("a", "alpha")])

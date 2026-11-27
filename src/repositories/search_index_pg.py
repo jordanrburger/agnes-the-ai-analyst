@@ -317,21 +317,28 @@ class SearchIndexPgRepository:
             params["kinds"] = list(kinds)
         with self._engine.connect() as conn:
             rows = [dict(row) for row in conn.execute(stmt, params).mappings()]
+            seen = {row["id"] for row in rows}
+            extra = [row["id"] for row in found if row["id"] not in seen]
+            if extra:
+                rows += [
+                    dict(row)
+                    for row in conn.execute(
+                        sa.text(
+                            f"SELECT {_DOC_COLUMNS}, v.embedding FROM {readable.text} "
+                            f"JOIN search_vectors v ON v.doc_id = d.id AND v.model = :model{kind_filter or ' WHERE TRUE'}"
+                            " AND d.id = ANY(:extra)"
+                        ),
+                        {**params, "extra": extra},
+                    ).mappings()
+                ]
         if not rows:
-            return found
+            return []
         matrix = np.asarray([row.pop("embedding") for row in rows], dtype=np.float32)
         query = np.asarray(query_vector, dtype=np.float32)
         norms = np.linalg.norm(matrix, axis=1) * (np.linalg.norm(query) or 1.0)
         scores = (matrix @ query) / np.where(norms == 0, 1.0, norms)
         order = np.argsort(-scores, kind="stable")[: int(limit)]
-        ranked = [{**rows[i], "score": float(scores[i])} for i in order]
-        if not found:
-            return ranked
-        best = {row["id"]: row for row in ranked}
-        for row in found:
-            if row["id"] not in best or best[row["id"]]["score"] < row["score"]:
-                best[row["id"]] = row
-        return sorted(best.values(), key=lambda row: (-row["score"], row["id"]))[: int(limit)]
+        return [{**rows[i], "score": float(scores[i])} for i in order]
 
     @staticmethod
     def _indexed_statement(
