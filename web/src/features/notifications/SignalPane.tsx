@@ -26,7 +26,10 @@ export function signalPaneContent(href: string, routes: PaneRoute[], origin?: st
   )
 }
 
-export function signalWhy(day: SignalDay): string {
+export const CLEARED_TEXT = 'This check is clear now.'
+
+export function signalWhy(day: SignalDay, cleared = false): string {
+  if (cleared) return CLEARED_TEXT
   if (day.signal.failed) return 'Agnes couldn’t run this check. Open it in Admin to see why.'
   return day.signal.blurb
 }
@@ -50,6 +53,7 @@ export interface SignalPaneProps {
   day: SignalDay | undefined
   loading: boolean
   failed?: boolean
+  cleared?: boolean
   onRetry?: () => void
   routes: PaneRoute[]
   fullScreen: boolean
@@ -61,6 +65,7 @@ export function SignalPane({
   day,
   loading,
   failed = false,
+  cleared = false,
   onRetry,
   routes,
   fullScreen,
@@ -169,9 +174,9 @@ export function SignalPane({
             <div className={fullScreen ? 'tw:p-4' : 'tw:px-6 tw:py-5'}>
               <div className="tw:mb-4 tw:flex tw:flex-col tw:items-start tw:gap-3">
                 <p className="tw:m-0 tw:text-sm tw:text-muted-foreground" data-signal-why>
-                  {signalWhy(day)}
+                  {signalWhy(day, cleared)}
                 </p>
-                {day.signal.failed && (
+                {day.signal.failed && !cleared && (
                   <Button asChild variant="secondary" size="small">
                     <AppLink href={fullHref ?? day.action.href}>Open in Admin</AppLink>
                   </Button>
@@ -201,7 +206,7 @@ export function SignalPane({
                 />
               }
               title={day.title}
-              description={signalWhy(day)}
+              description={signalWhy(day, cleared)}
               actions={
                 <Button asChild variant="primary" size="small">
                   <AppLink href={day.action.href}>Open in Admin</AppLink>

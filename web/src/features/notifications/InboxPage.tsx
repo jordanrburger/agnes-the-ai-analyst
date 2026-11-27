@@ -560,6 +560,10 @@ export function InboxPage({
         (item): item is SignalDay => item.kind === 'signal' && `lead:${item.id}` === openId,
       )
     : undefined
+  const [heldSignal, setHeldSignal] = useState(selectedSignal)
+  if (selectedSignal && selectedSignal.id !== heldSignal?.id) setHeldSignal(selectedSignal)
+  const shownSignal =
+    selectedSignal ?? (heldSignal && `lead:${heldSignal.id}` === openId ? heldSignal : undefined)
 
   useEffect(() => {
     if (selected) markReadNow(selected)
@@ -913,11 +917,7 @@ export function InboxPage({
         {listBody}
       </div>
       <p className="tw:sr-only" aria-live="polite">
-        {selected
-          ? `Opened: ${selected.title}`
-          : selectedSignal
-            ? `Opened: ${selectedSignal.title}`
-            : ''}
+        {selected ? `Opened: ${selected.title}` : shownSignal ? `Opened: ${shownSignal.title}` : ''}
       </p>
     </div>
   )
@@ -925,7 +925,8 @@ export function InboxPage({
   const pane = signalOpen ? (
     <SignalPane
       key={openId}
-      day={selectedSignal}
+      day={shownSignal}
+      cleared={!selectedSignal && !!shownSignal}
       loading={
         needs.group.state === 'loading' ||
         needsYou.isPending ||
