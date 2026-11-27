@@ -36,6 +36,10 @@ def _page(page_id):
                     "<ac:rich-text-body><p>Pressure 20</p></ac:rich-text-body></ac:structured-macro>"
                     '<ac:structured-macro ac:name="include"><ac:parameter>hidden config</ac:parameter>'
                     "</ac:structured-macro>"
+                    '<ac:structured-macro ac:name="code"><ac:plain-text-body>'
+                    "<![CDATA[Full Load: Period from < 30 days]]></ac:plain-text-body></ac:structured-macro>"
+                    '<ac:structured-macro ac:name="status"><ac:parameter ac:name="title">Released</ac:parameter>'
+                    "</ac:structured-macro>"
                 )
             }
         },
@@ -121,6 +125,8 @@ def test_confluence_sync_reconciles_attachment_versions_and_revoked_pages():
         assert "Pressure 20" in sink.documents[page].markdown
         assert "Confluence macro unavailable: include" in sink.documents[page].markdown
         assert "hidden config" not in sink.documents[page].markdown
+        assert "Full Load: Period from < 30 days" in sink.documents[page].markdown
+        assert "Released" in sink.documents[page].markdown
         assert sink.documents[attached].markdown == "Temperature 10"
         assert sink.documents[attached].source_sha256 == hashlib.sha256(b"Temperature 10").hexdigest()
         assert sink.documents[attached].path.endswith("Operating handbook 123 [123]/Attachments/limits.txt [att99]")
