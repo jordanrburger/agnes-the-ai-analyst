@@ -33,6 +33,14 @@ class EmbeddingServingPgRepository:
                 {"k": KEY, "m": model},
             )
 
+    def serving_age_seconds(self) -> float:
+        with self._engine.connect() as conn:
+            age = conn.execute(
+                sa.text("SELECT extract(epoch FROM now() - updated_at) FROM embedding_serving WHERE key = :k"),
+                {"k": KEY},
+            ).scalar()
+        return float(age) if age is not None else 0.0
+
     def retired(self) -> str | None:
         with self._engine.connect() as conn:
             return conn.execute(

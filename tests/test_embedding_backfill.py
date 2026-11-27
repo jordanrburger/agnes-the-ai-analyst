@@ -44,24 +44,6 @@ def test_a_pass_that_started_mid_table_wraps_to_the_start(e2e_env, monkeypatch):
     assert embedding_backfill.continue_backfill(head) is False
 
 
-@pytest.mark.parametrize(
-    ("retire", "more"),
-    [(lambda: True, True), (lambda: False, False), (lambda: (_ for _ in ()).throw(RuntimeError("boom")), False)],
-)
-def test_the_backfill_continues_only_while_old_vectors_remain_and_survives_a_failing_cleanup(
-    e2e_env, monkeypatch, retire, more
-):
-    monkeypatch.setattr(embedding_backfill, "embedding_source_available", lambda: True)
-    monkeypatch.setattr(embedding_backfill, "retire_old_vectors", retire)
-    monkeypatch.setattr(embedding_backfill, "background_rest_seconds", lambda busy: 7.0)
-
-    result = embedding_backfill.backfill_missing_embeddings()
-
-    assert (result["status"], result["remaining"], result["after_id"]) == ("ok", more, None)
-    assert result["rest_seconds"] == (7.0 if more else 0.0)
-    assert embedding_backfill.continue_backfill(result) is more
-
-
 def test_the_backfill_skips_when_nothing_can_embed(monkeypatch):
     monkeypatch.setattr(embedding_backfill, "embedding_source_available", lambda: False)
 

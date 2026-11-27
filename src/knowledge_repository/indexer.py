@@ -346,6 +346,8 @@ def fill_target_vectors(user_id: str) -> float | None:
     if not embeddings.transition_enabled():
         return None
     target = embeddings.target_model_key()
+    if embeddings.serving_model_key() != target:
+        embeddings.forget_retired()
     _, index = _repos()
     reader = RepositoryReader.indexer(user_id)
     started = time.monotonic()

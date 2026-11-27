@@ -12,8 +12,11 @@ from src.ingest.embeddings import (
     embed_texts,
     embeds_on_cpu,
     embedding_source_available,
+    forget_retired,
     promote_if_complete,
     retire_old_vectors,
+    serving_model_key,
+    SERVING_TTL_S,
     target_model_key,
     transition_enabled,
 )
@@ -49,6 +52,8 @@ def backfill_missing_embeddings(
         }
     repo = corpus_chunks_repo()
     target = target_model_key() if transition_enabled() else None
+    if target is not None and serving_model_key() != target:
+        forget_retired()
     for_model = {} if target is None else {"model": target}
     embed = embed_texts if target is None else partial(embed_texts, model_key=target)
     on_cpu = embeds_on_cpu()
@@ -69,7 +74,7 @@ def backfill_missing_embeddings(
                 "embedded": embedded,
                 "remaining": started_mid_table or retiring,
                 "after_id": None,
-                "rest_seconds": background_rest_seconds(clock() - started) if retiring else 0.0,
+                "rest_seconds": max(SERVING_TTL_S, background_rest_seconds(clock() - started)) if retiring else 0.0,
             }
         vectors = embed([row["text"] for row in rows])
         if vectors is None or len(vectors) != len(rows):

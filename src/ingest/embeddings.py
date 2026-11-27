@@ -160,6 +160,12 @@ def _retiring_sources() -> list:
     return sources
 
 
+def forget_retired() -> None:
+    from src.repositories import embedding_serving_repo
+
+    embedding_serving_repo().clear_retired()
+
+
 def retire_old_vectors(seconds: float = RETIRE_SECONDS, clock=time.monotonic) -> bool:
     if not transition_enabled():
         return False
@@ -172,6 +178,8 @@ def retire_old_vectors(seconds: float = RETIRE_SECONDS, clock=time.monotonic) ->
         return False
     if state.retired() == target:
         return False
+    if state.serving_age_seconds() < 2 * SERVING_TTL_S:
+        return True
     deadline = clock() + seconds
     for source in _retiring_sources():
         while clock() < deadline and state.get() == target:
