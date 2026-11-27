@@ -603,10 +603,7 @@ class ArtifactSearchSectionsPgRepository:
 
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text(
-                    "SELECT DISTINCT model_fingerprint FROM artifact_search_sections "
-                    "WHERE embedding IS NOT NULL"
-                )
+                sa.text("SELECT DISTINCT model_fingerprint FROM artifact_search_sections WHERE embedding IS NOT NULL")
             ).all()
         return {key for key in (builtin_key_of_fingerprint(r[0]) for r in rows) if key}
 
