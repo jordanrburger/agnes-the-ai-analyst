@@ -107,7 +107,7 @@ import duckdb
 #: heartbeat, complete, fail) across ALL JobsRepository instances (see
 #: module docstring for why this must be module-level, not per-instance).
 _JOBS_LOCK = threading.Lock()
-WOKEN_WHILE_RUNNING = datetime(1970, 1, 1)
+WOKEN_WHILE_RUNNING = datetime(1970, 1, 1, tzinfo=timezone.utc).replace(tzinfo=None)
 
 #: Matches a named ``:param`` placeholder in a ``require_sql`` fragment
 #: (see ``enqueue``) so it can be rewritten to DuckDB's positional ``?``
