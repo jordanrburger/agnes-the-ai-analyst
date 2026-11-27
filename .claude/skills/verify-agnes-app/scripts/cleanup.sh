@@ -53,10 +53,13 @@ fi
 
 if [[ -d "$RUN_DIR" ]]; then
   source "$(dirname "$0")/run-lock.sh"
-  if ! lock_run_dir; then
+  LOCKED=0
+  lock_run_dir || LOCKED=$?
+  if [[ "$LOCKED" == 75 ]]; then
     echo "cleanup: a launch still holds $RUN_DIR (pid $(cat "$RUN_DIR/launch.pid" 2>/dev/null || echo unknown)); stop it first; nothing removed" >&2
     exit 1
   fi
+  [[ "$LOCKED" == 0 ]] || { echo "cleanup: could not lock $RUN_DIR/launch.lock (exit $LOCKED); python3 with fcntl is needed; nothing removed" >&2; exit 1; }
 fi
 if [[ -f "$RUN_DIR/state/pg/PG_VERSION" ]]; then
   source "$(dirname "$0")/pg-env.sh"

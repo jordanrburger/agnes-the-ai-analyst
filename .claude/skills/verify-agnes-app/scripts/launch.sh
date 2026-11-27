@@ -41,12 +41,14 @@ mkdir -p "$STATE"
 owned_dir "$STATE"
 mkdir -p "$STATE/data" "$STATE/config" "$STATE/artifacts" "$RUN_DIR/evidence"
 source "$ROOT/.claude/skills/verify-agnes-app/scripts/run-lock.sh"
-if ! lock_run_dir; then
-  echo "launch: $RUN_DIR is in use by another launch (pid $(cat "$RUN_DIR/launch.pid" 2>/dev/null || echo unknown), checkout $(cat "$RUN_DIR/owner" 2>/dev/null || echo unknown)); wait for it, or set AGNES_VERIFY_PORT=auto for this checkout's own port and run dir. Do not run cleanup.sh: the run is not yours" >&2
+LOCKED=0
+lock_run_dir || LOCKED=$?
+if [[ "$LOCKED" == 75 ]]; then
+  echo "launch: $RUN_DIR is in use by another launch (pid $(cat "$RUN_DIR/launch.pid" 2>/dev/null || echo unknown)); wait for it, or set AGNES_VERIFY_PORT=auto for this checkout's own port and run dir. Do not run cleanup.sh: the run is not yours" >&2
   exit 1
 fi
+[[ "$LOCKED" == 0 ]] || { echo "launch: could not lock $RUN_DIR/launch.lock (exit $LOCKED); python3 with fcntl is needed" >&2; exit 1; }
 echo $$ >"$RUN_DIR/launch.pid"
-echo "$ROOT" >"$RUN_DIR/owner"
 chmod 700 "$STATE"
 if [[ ! -s "$STATE/auth.mode" ]]; then
   if [[ -f "$STATE/pg/PG_VERSION" ]]; then echo dev; else echo "$AUTH"; fi >"$STATE/auth.mode"
@@ -129,5 +131,6 @@ if [[ "$AUTH" == real ]]; then
     >"$STATE/bootstrap.log" 2>&1 </dev/null 9>&- &
   echo $! >"$RUN_DIR/bootstrap.pid"
 fi
+echo "$ROOT" >"$RUN_DIR/owner"
 echo "launch: run dir $RUN_DIR, app http://127.0.0.1:$PORT, Postgres 127.0.0.1:$PG_PORT, auth $AUTH"
 exec .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port "$PORT"
