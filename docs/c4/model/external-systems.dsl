@@ -202,10 +202,6 @@ x402Network = softwareSystem "x402 merchants and discovery" "Merchants selling a
     tags "Vendor"
 }
 
-e2b = softwareSystem "E2B" "Remote microVM sandboxes the kai-agent engine can run turns in." {
-    tags "Vendor"
-}
-
 clientApp = softwareSystem "Client application" "Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer." {
     tags "Vendor"
 }

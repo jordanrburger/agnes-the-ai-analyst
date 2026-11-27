@@ -58,37 +58,6 @@ class TestFrameToAgui:
         assert "tool_use_id" not in frame_to_agui({"type": "approval_resolved", "request_id": "a1", "decision": "deny"})
 
 
-class TestCardScopedErrors:
-    """Devin review round 7: an error ABOUT one card carries that card's id and
-    `card_state`, so a client can mark it undelivered instead of guessing which
-    card a bare stream error belonged to."""
-
-    def test_an_approval_delivery_failure_names_its_card(self):
-        assert frame_to_agui(
-            {
-                "type": "error",
-                "kind": "engine_approval_failed",
-                "message": "The approval decision could not be delivered to the engine.",
-                "request_id": "call-a",
-                "card_state": "delivery_failed",
-            }
-        ) == {
-            "type": "RUN_ERROR",
-            "message": "The approval decision could not be delivered to the engine.",
-            "code": "engine_approval_failed",
-            "request_id": "call-a",
-            "card_state": "delivery_failed",
-        }
-
-    def test_a_half_specified_card_error_carries_neither(self):
-        """Both halves or neither — a `request_id` with no state says nothing a
-        client can act on."""
-        assert frame_to_agui({"type": "error", "message": "boom", "request_id": "call-a"}) == {
-            "type": "RUN_ERROR",
-            "message": "boom",
-        }
-
-
 class TestNoArtifactEventExists:
     """Devin review, "Artifact streaming claim is stale": the mapper's summary
     must not promise an artifact event the vocabulary does not have. Spec

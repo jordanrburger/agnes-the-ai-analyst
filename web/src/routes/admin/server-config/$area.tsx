@@ -85,9 +85,7 @@ function ServerConfigAreaRoute() {
               !(providerList && (PROVIDER_LIST_SETTINGS.includes(i.key) || isChatSetting(i.key))),
           ),
           'AI provider',
-          providerList
-            ? chatModelItems(items, overview.data?.ai_chat, overview.data?.chat_model)
-            : [],
+          providerList ? chatModelItems(items, overview.data?.ai_chat) : [],
         ).map((i) => ({
           ...i,
           warning: i.warning ?? warningFor(overview.data, i.key),

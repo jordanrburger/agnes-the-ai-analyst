@@ -6,10 +6,6 @@
     "/api/admin/cache-warmup/stream": "server-sent events stream that does not end"
   },
   "expect": {
-    "/api/kai/workspace": {
-      "status": 503,
-      "reason": "answers a deliberate 503 kai_integration_not_configured while KAI_HOST_JWT_SECRET is unset, as on every CI stack"
-    },
     "/api/v1/wallet/services": {
       "status": 503,
       "reason": "answers a deliberate 503 discovery_unavailable until the x402 discovery catalog has been synced, as on every fresh CI stack"

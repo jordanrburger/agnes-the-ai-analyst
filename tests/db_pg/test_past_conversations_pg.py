@@ -56,10 +56,10 @@ def _chat(world, words, *, user_email="analyst@test.com", sender="analyst@test.c
     return session, turn
 
 
-def _from(session_id, *, engine="kai"):
-    from app.api import broker, kai
+def _from(session_id, *, engine="broker"):
+    from app.api import broker
 
-    token = kai._mint_mcp_access_token(session_id) if engine == "kai" else broker._mint_identity_jwt(session_id)
+    token = broker._mint_identity_jwt(session_id)
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -150,7 +150,7 @@ def test_private_conversation_reaches_only_another_private_conversation_of_the_p
 
     assert _found(world, "quokka")["results"] == []
     assert _found(world, "quokka", _from(plain.id))["results"] == []
-    for engine in ("kai", "broker"):
+    for engine in ("broker",):
         found = _found(world, "quokka", _from(other_private.id, engine=engine))
         assert [r["message_id"] for r in found["results"]] == [secret.id], engine
 

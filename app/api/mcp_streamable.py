@@ -145,12 +145,10 @@ def _headers() -> dict[str, str]:
 
 
 def _transport_label() -> str:
-    from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID
+    from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
 
     access = get_access_token()
     client_id = getattr(access, "client_id", None)
-    if client_id == KAI_BROKER_CLIENT_ID:
-        return "kai"
     if client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID:
         return "native"
     if is_edge_client(client_id):
@@ -307,8 +305,7 @@ def _current_caller_agent_id() -> str | None:
     vault — ``None`` for every ordinary MCP client.
 
     Only a token minted server-side for a chat session carries a
-    ``chat_session_id`` claim: the kai engine bridge (``/api/kai/mcp``) mints
-    one for a passthrough agent's owner. Resolution goes through the one
+    ``chat_session_id`` claim: the broker mints one for a passthrough agent's owner. Resolution goes through the one
     shared helper (``app.api.mcp_policy.credential_agent_id``) the REST
     passthrough uses, which also requires the token's subject to own the
     session's agent.

@@ -379,8 +379,6 @@ def test_an_admin_owner_on_the_default_agent_has_the_admin_gate_closed_like_the_
     assert {r["tool_id"] for r in rows} == {granted}
     out = _assert_matches_registry(agent, owner, rows, monkeypatch)
     assert ungranted not in {t.tool_id for t in out.tools}
-    kai = resolve_agent_toolset(agent, evaluated_user_id=owner, surface="interactive", viewer="admin", engine="kai")
-    assert {granted, ungranted} <= {t.tool_id for t in kai.tools}
 
 
 def test_a_narrowed_non_default_agent_is_restricted_like_the_real_replay(seeded_app, monkeypatch):

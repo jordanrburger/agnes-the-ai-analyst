@@ -37,7 +37,6 @@ GATEWAY_PATHS: tuple[str, ...] = (
     "/api/me/artifact-live-cursors",
     "/api/broker/anthropic",
     "/api/broker/anthropic/*",
-    "/api/kai/*",
     "/api/admin/semantic-auto-draft-sweep",
     "/admin/chat",
     "/admin/chat/*",

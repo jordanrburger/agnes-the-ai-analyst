@@ -80,7 +80,6 @@ def _notes_members(session) -> dict[str, bytes]:
 def memory_world(migrated, monkeypatch, tmp_path):
     from types import SimpleNamespace
 
-    import app.api.kai as kai_mod
     import app.chat.user_memory as um
     from app.chat.types import Surface
     from src.repositories import agents_repo, chat_session_repo, users_repo
@@ -88,7 +87,6 @@ def memory_world(migrated, monkeypatch, tmp_path):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
     monkeypatch.setattr(um, "chat_user_memory_available", lambda: True)
-    monkeypatch.setattr(kai_mod, "_chat_user_memory_available", lambda: True)
 
     users_repo().create(id="u1", email="analyst@example.com", name="Analyst")
     _grant_chat("u1")
@@ -107,14 +105,14 @@ def memory_world(migrated, monkeypatch, tmp_path):
         token = mint_mcp_oauth_token("u1", "analyst@example.com", chat_session_id=session.id)
         return f"Bearer {token}"
 
-    return SimpleNamespace(kai=kai_mod, um=um, owner=owner, agent=agent, conversation=conversation, bearer=bearer)
+    return SimpleNamespace(um=um, owner=owner, agent=agent, conversation=conversation, bearer=bearer)
 
 
 def test_propose_approve_replace_and_the_next_conversations_workspace(memory_world):
     from src.repositories import memory_notes_repo
     from tests._notebook import note, reader_of
 
-    _kai_mod, um, agent = memory_world.kai, memory_world.um, memory_world.agent
+    um, agent = memory_world.um, memory_world.agent
     conversation, bearer = memory_world.conversation, memory_world.bearer
 
     first = conversation()
@@ -206,7 +204,7 @@ def test_an_auto_mode_replacement_retires_the_replaced_note(memory_world):
     from src.repositories import agents_repo
     from tests._notebook import add_note, note
 
-    _kai_mod, um = memory_world.kai, memory_world.um
+    um = memory_world.um
     agents_repo().update(memory_world.agent["id"], memory_write_mode="auto")
     set_personal_mode("u1", "auto")
     agent = agents_repo().get_or_create_default("u1")

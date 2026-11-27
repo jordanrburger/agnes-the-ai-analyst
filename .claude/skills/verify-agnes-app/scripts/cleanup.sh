@@ -32,7 +32,6 @@ stop_recorded() {
   fi
   rm -f "$file"
 }
-stop_recorded stub "services.kai_engine_stub"
 stop_recorded web-watch "vite build --watch"
 
 if [[ -f "$RUN_DIR/uvicorn.pid" ]]; then
@@ -50,7 +49,7 @@ if [[ -f "$RUN_DIR/state/pg/PG_VERSION" ]]; then
   source "$(dirname "$0")/pg-env.sh"
   LC_ALL=C ${AS_PG[@]+"${AS_PG[@]}"} pg_ctl -D "$RUN_DIR/state/pg" -m fast stop >/dev/null 2>&1 || true
 fi
-rm -rf "$RUN_DIR/state" "$RUN_DIR/env" "$RUN_DIR/web-build.log" "$RUN_DIR/stub.log" "$RUN_DIR/web-watch.log"
+rm -rf "$RUN_DIR/state" "$RUN_DIR/env" "$RUN_DIR/web-build.log" "$RUN_DIR/web-watch.log"
 
 echo "cleanup: instance and state removed; evidence kept in $RUN_DIR/evidence"
 ls -R "$RUN_DIR/evidence" 2>/dev/null | head -40
