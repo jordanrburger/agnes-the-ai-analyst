@@ -1,5 +1,8 @@
+import type { JsonValue } from '../../api/chatFrames'
 import { SERVERS, bareName } from '../chat/artifactResult'
+import { isBashRowRead } from '../chat/dataLookup'
 import type { ToolPart } from '../chat/model'
+import { plainToolName } from '../chat/stepLabels'
 import { unwrapped } from '../chat/toolText'
 import type { PackageAccessCard } from './api'
 
@@ -54,13 +57,45 @@ export interface QueryAccessOffer {
   tables: string[]
 }
 
+const RESTRICTED_LINE = /^\[restricted\] (\[.*\])\s*$/
+
+const parsedRestricted = (line: string): Record<string, unknown>[] => {
+  const json = RESTRICTED_LINE.exec(line)?.[1]
+  if (!json) return []
+  try {
+    const parsed: unknown = JSON.parse(json)
+    return Array.isArray(parsed)
+      ? parsed
+          .filter(isRecord)
+          .map((entry) => ({ ...entry, request_access_packages: entry.packages }))
+      : []
+  } catch {
+    return []
+  }
+}
+
+const bashRestrictedEntries = (part: ToolPart, result: JsonValue): Record<string, unknown>[] => {
+  if (!isBashRowRead(part)) return []
+  const out = unwrapped(result)
+  const printed =
+    typeof out === 'string'
+      ? out
+      : isRecord(out)
+        ? [out.stdout, out.stderr].filter((s): s is string => typeof s === 'string').join('\n')
+        : ''
+  return printed.split(/\r?\n/).flatMap(parsedRestricted)
+}
+
 const restrictedEntries = (part: ToolPart): Record<string, unknown>[] => {
   if (part.state !== 'output-available' || part.result === undefined) return []
+  if (plainToolName(part.tool) === 'Bash') return bashRestrictedEntries(part, part.result)
   if (!SERVERS.some((prefix) => part.tool.startsWith(prefix))) return []
-  if (bareName(part.tool) !== 'query') return []
+  const tool = bareName(part.tool)
+  if (tool !== 'query' && tool !== 'describe') return []
   const out = unwrapped(part.result)
-  if (!isRecord(out) || !isRecord(out.row_scope)) return []
-  const restricted = out.row_scope.restricted_tables
+  const scope = tool === 'describe' && isRecord(out) ? out.sample : out
+  if (!isRecord(scope) || !isRecord(scope.row_scope)) return []
+  const restricted = scope.row_scope.restricted_tables
   return Array.isArray(restricted) ? restricted.filter(isRecord) : []
 }
 
