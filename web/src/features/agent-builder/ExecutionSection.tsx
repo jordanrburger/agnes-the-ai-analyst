@@ -138,7 +138,8 @@ export function ExecutionSection({
             ? 'Runtime, answer review, sandbox'
             : 'Runtime, sandbox'
           : 'Sandbox'}{' '}
-        image, extra network egress for workflow steps and per-run limits — always inside the bounds your admin sets.
+        image, extra network egress for workflow steps and per-run limits — always inside the bounds
+        your admin sets.
       </p>
       {failure ? (
         <SectionLoadFailure kind={failure} what="Execution settings" />
