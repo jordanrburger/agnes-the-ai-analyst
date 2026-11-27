@@ -370,6 +370,8 @@ a date range using dates in the filenames, for example `2025-03-14`,
 date, Agnes reports that the dated count is incomplete. The answer can group files by month,
 link to each original, and show how many files contain the word. Identical
 prepared contents share a SHA-256 even when the source files have different IDs.
+For same-title search hits, Agnes can use this calculation to check whether the
+full prepared contents match and link to each original.
 
 Match the filename shown in the Collection without its final prepared extension.
 For example, use `Travel Policy.docx` for `Travel Policy.docx.md` and
