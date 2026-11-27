@@ -21,11 +21,13 @@ class _ReadStore(dict[Hashable, Any]):
     def __init__(self) -> None:
         super().__init__()
         self.open = True
+        self.generation = 0
         self.nested: list[dict[Hashable, Any]] = []
         self.closed_tables: set[str] = set()
         self.entry_tables: dict[Hashable, frozenset[str]] = {}
 
     def clear(self) -> None:
+        self.generation += 1
         super().clear()
         self.entry_tables.clear()
 
@@ -46,8 +48,9 @@ class _ReadStore(dict[Hashable, Any]):
         if key in self:
             found: T = self[key]
             return found
+        generation = self.generation
         value = compute()
-        if self.caches(tables):
+        if self.caches(tables) and self.generation == generation:
             self[key] = value
             if tables:
                 self.entry_tables[key] = tables
@@ -60,6 +63,7 @@ class _ReadStore(dict[Hashable, Any]):
         written = {table.lower() for table in tables}
         if not written:
             return
+        self.generation += 1
         self.closed_tables |= written
         for key in list(self):
             prefixes = self.entry_tables.get(key)
@@ -164,10 +168,15 @@ def memoized(
     key = keyed
     if isinstance(store, _ReadStore):
         return store.lookup(key, compute, _tables(tables))
-    if key not in store:
-        store[key] = compute()
-    found: T = store[key]
-    return found
+    if key in store:
+        found: T = store[key]
+        return found
+    reads = _request_reads.get()
+    generation = reads.generation if reads is not None else 0
+    value = compute()
+    if reads is None or reads.generation == generation:
+        store[key] = value
+    return value
 
 
 def memoized_read(
@@ -248,8 +257,9 @@ def memoized_repo_read(
             if key in store:
                 found: T = copy.deepcopy(store[key])
                 return found
+            generation = store.generation
             value = read(self, *args, **kwargs)
-            if store.caches(prefixes):
+            if store.caches(prefixes) and store.generation == generation:
                 store[key] = copy.deepcopy(value)
                 store.entry_tables[key] = prefixes
             return value
@@ -270,6 +280,7 @@ def _request_read_store() -> _ReadStore | None:
 def _clear_nested_store(reads: _ReadStore | None) -> None:
     if reads is None:
         return
+    reads.generation += 1
     for store in reads.nested:
         store.clear()
     current = _memo.get()

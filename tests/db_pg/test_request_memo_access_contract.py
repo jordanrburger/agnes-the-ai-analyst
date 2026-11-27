@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -424,3 +425,41 @@ def test_a_row_cached_while_a_write_is_in_flight_is_dropped_at_commit(counted_us
         asyncio.run(run())
     finally:
         _rename(original)
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["request_memo", "nested_operation_memo"])
+def test_a_read_in_flight_during_a_write_does_not_store_its_old_result(nested):
+    import contextvars
+    import threading
+
+    from src.request_memo import memoized, note_cursor_execute, operation_memo, without_request_memo
+
+    started = threading.Event()
+    resume = threading.Event()
+    seen = {}
+
+    def slow_read():
+        started.set()
+        resume.wait(timeout=5)
+        return "before the write"
+
+    def reader():
+        seen["value"] = memoized(("in_flight",), slow_read)
+
+    async def run():
+        async with _scope():
+            hidden = without_request_memo() if nested else contextlib.nullcontext()
+            inner = operation_memo() if nested else contextlib.nullcontext()
+            with hidden, inner:
+                worker = threading.Thread(target=contextvars.copy_context().run, args=(reader,))
+                worker.start()
+                assert started.wait(timeout=5)
+                note_cursor_execute(
+                    SimpleNamespace(info={}), None, "UPDATE users SET name = 'after' WHERE id = 'u1'", {}, None, False
+                )
+                resume.set()
+                worker.join(timeout=5)
+                assert seen["value"] == "before the write"
+                assert memoized(("in_flight",), lambda: "after the write") == "after the write"
+
+    asyncio.run(run())
