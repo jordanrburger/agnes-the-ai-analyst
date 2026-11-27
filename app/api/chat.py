@@ -2626,6 +2626,7 @@ def list_reactions(
 ):
     from app.chat.reactions import ALLOWED, MORE, QUICK
 
+    _reject_restricted_principal(user, "read reactions")
     _owned_session(request, chat_id, user)
     rows = reactions_repo.list_for_session(chat_id, user["id"])
     return {
