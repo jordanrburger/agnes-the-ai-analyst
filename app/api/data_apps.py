@@ -2829,7 +2829,7 @@ async def list_data_apps(
     needs_grants = caller_is_admin or (
         service_apps_need_a_share and any(service_account_of(r) is not None for r in rows)
     )
-    granted_slugs = _granted_data_app_slugs(user["id"]) if needs_grants else set()
+    granted_slugs = await run_in_threadpool(_granted_data_app_slugs, user["id"]) if needs_grants else set()
     visible: list[tuple[dict, str]] = []
     for r in rows:
         if r.get("state") == "linked_hidden":
