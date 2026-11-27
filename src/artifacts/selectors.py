@@ -18,6 +18,7 @@ when a reader's client-side highlight needs a server-trusted fallback.
 
 from __future__ import annotations
 
+import functools
 import html as html_lib
 import json
 import re
@@ -373,7 +374,9 @@ def text_of_html(html: str) -> str:
     return _normalize(unescaped)
 
 
-_JS_STRING_LITERAL_RE = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`", re.DOTALL)
+_JS_STRING_LITERAL_RE = re.compile(
+    r"\"[^\"\\\n]*+(?:\\.[^\"\\\n]*+)*+\"|'[^'\\\n]*+(?:\\.[^'\\\n]*+)*+'|`[^`\\]*+(?:\\.[^`\\]*+)*+`", re.DOTALL
+)
 _JS_ESCAPE_RE = re.compile(r"\\(u\{[0-9a-fA-F]{1,6}\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|\r\n|[\s\S])")
 _SCRIPT_OPEN_TAG_REST_RE = re.compile(r"(?:[^>\"']|\"[^\"]*\"|'[^']*')*>")
 _JS_SIMPLE_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0", "\n": "", "\r\n": ""}
@@ -430,7 +433,7 @@ def script_literal_text(html: str) -> str:
 
 
 def anchorable_text_of_html(html: str) -> str:
-    return _normalize(text_of_html(html) + " " + attributed_text_of_html(html) + " " + script_literal_text(html))
+    return _normalize(text_of_html(html) + " " + script_literal_text(html))
 
 
 _VISIBLE_SKIPPED = frozenset({"script", "style", "noscript", "template", "title"})
@@ -441,9 +444,20 @@ _PROSE_ATTRIBUTES = frozenset({"title", "alt", "aria-label", "aria-description",
 def _prose_attribute(name: str, value: str | None) -> str:
     if not value or not (name in _PROSE_ATTRIBUTES or name.startswith("data-")):
         return ""
-    if value.lstrip().lower().startswith(("data:", "javascript:")):
+    text = _normalize(_replace_tags_with_space(value))
+    if text.lower().startswith(("data:", "javascript:")):
         return ""
-    return _normalize(_replace_tags_with_space(value))
+    if name in _PROSE_ATTRIBUTES or _reads_as_prose(text):
+        return text
+    return ""
+
+
+def _reads_as_prose(text: str) -> bool:
+    if not text or text[0] in "{[" or "://" in text:
+        return False
+    if " " in text:
+        return any(char.isalpha() for char in text)
+    return text.isalpha()
 
 
 class _VisibleText(HTMLParser):
@@ -504,10 +518,29 @@ def attributed_text_of_html(html: str) -> str:
     return _normalize("".join(parser.parts))
 
 
+def anchor_haystacks(html: str) -> tuple[str, ...]:
+    return _anchor_haystacks(html or "")
+
+
+@functools.lru_cache(maxsize=8)
+def _anchor_haystacks(html: str) -> tuple[str, ...]:
+    scripts = script_literal_text(html)
+    return (
+        _squash(visible_text_of_html(html)),
+        _squash(text_of_html(html) + " " + scripts),
+        _squash(attributed_text_of_html(html) + " " + scripts),
+    )
+
+
+def quote_anchorable(selector: Selector, html: str) -> bool:
+    needle = _squash(selector.exact)
+    return bool(needle) and any(needle in haystack for haystack in anchor_haystacks(html))
+
+
 def resolve_anchors(selectors: dict[str, Selector], html: str) -> dict[str, str]:
     pending = dict(selectors)
     states: dict[str, str] = {}
-    for haystack in _anchor_haystacks(html):
+    for haystack in anchor_haystacks(html):
         for key, selector in list(pending.items()):
             state = locate(selector, haystack, squashed=True)
             if state != "missing":
@@ -517,12 +550,6 @@ def resolve_anchors(selectors: dict[str, Selector], html: str) -> dict[str, str]
             break
     states.update(dict.fromkeys(pending, "missing"))
     return states
-
-
-def _anchor_haystacks(html: str):
-    yield _squash(visible_text_of_html(html))
-    yield _squash(attributed_text_of_html(html))
-    yield _squash(script_literal_text(html))
 
 
 def _squash(value: str) -> str:

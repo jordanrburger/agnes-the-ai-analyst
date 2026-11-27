@@ -141,9 +141,8 @@ from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
     MAX_THREAD_BYTES,
     Selector,
-    anchor_present,
-    anchorable_text_of_html,
     parse_selector,
+    quote_anchorable,
     resolve_anchors,
     validate_body,
 )
@@ -3823,9 +3822,7 @@ class ArtifactsService:
             assert version_number is not None  # the dry run refused it otherwise
             version = self._comment_revision(artifact, page, int(version_number))
             anchor = self._parse_selector_or_refuse(selector)
-            if not anchor_present(
-                anchor, anchorable_text_of_html(self._comment_revision_text(artifact_id, page, version))
-            ):
+            if not quote_anchorable(anchor, self._comment_revision_text(artifact_id, page, version)):
                 raise AnchorNotFound(
                     "that quote does not occur in this version's text",
                     hint="re-select the passage on the version you are reading",

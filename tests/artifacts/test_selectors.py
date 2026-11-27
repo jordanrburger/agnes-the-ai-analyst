@@ -391,26 +391,27 @@ class TestAnchorableText:
         assert anchor_present(Selector(exact="člověka plán"), text)
 
     def test_script_shown_attribute_text_anchors_and_resolves(self):
-        from src.artifacts.selectors import resolve_anchors
+        from src.artifacts.selectors import quote_anchorable, resolve_anchors
 
         html = (
+            "<p>Summary</p><span title=\"Report status\"></span>"
             '<abbr title="Annual revenue">ARR</abbr> grows'
-            '<div id="n1" data-t="Reports via Gateway"><ul><li>Creates read-only access.</li></ul></div>'
+            '<div id="n1" data-t="Reports via Gateway" data-slide-index="1" data-config=\'{"a": 1}\'>'
+            "<ul><li>Creates read-only access.</li></ul></div>"
             '<script>x("Script note")</script>'
         )
         quotes = {
             "heading_and_bullet": "Reports via GatewayCreates read-only access.",
             "plain_across_abbr": "ARR grows",
             "script": "Script note",
+            "plain_then_script": "Creates read-only access. Script note",
             "absent": "nowhere",
         }
-        text = anchorable_text_of_html(html)
-        assert [anchor_present(Selector(exact=q), text) for q in quotes.values()] == [True, True, True, False]
+        assert {k: quote_anchorable(Selector(exact=q), html) for k, q in quotes.items()} == {
+            k: k != "absent" for k in quotes
+        }
         assert resolve_anchors({k: Selector(exact=q) for k, q in quotes.items()}, html) == {
-            "heading_and_bullet": "found",
-            "plain_across_abbr": "found",
-            "script": "found",
-            "absent": "missing",
+            k: "missing" if k == "absent" else "found" for k in quotes
         }
 
     def test_unterminated_script_and_quotes_are_linear(self):
