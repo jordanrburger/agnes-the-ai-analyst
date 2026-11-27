@@ -1286,7 +1286,7 @@ deletes the template.
 
 - [x] "Approved ({n})" block listing every approved key (tool, whole source "All tools of {source}", Agnes tool) with source meta and "✓ Without asking" toggle (aria-label "Stop running {label} without asking") — `apprApprovedBlock`
 - [x] "Agnes tools" group with search "Search Agnes tools by name…" and live "{shown} of {total}" count; caret/focus kept while typing — `apprAgnesToolsHtml`, `refreshApprovalsSearch`
-- [x] Tools bucketed into collapsible areas Agents · Semantic layer & metrics · Issues · Library, store & skills · Stack · Other, meta "{n} tool(s) · {k} approved" (decided: design `Collapsible` per area) — `APPR_AREAS`, `apprAreaBlock`, `toggleApprArea`
+- [x] Tools bucketed into collapsible areas Agents · Semantic layer & metrics · Issues · Library, store & skills · Stack · Data apps · Other, meta "{n} tool(s) · {k} approved" (decided: design `Collapsible` per area) — `APPR_AREAS`, `apprAreaBlock`, `toggleApprArea`
 - [x] Area pages 10 at a time, "Show more ({n} left)"; focus lands on first revealed row — `showMoreApprArea`
 - [x] Search opens all matching areas; no match "Nothing matches “{query}”." — `apprAgnesToolsHtml`
 
