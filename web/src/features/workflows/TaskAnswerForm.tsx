@@ -163,10 +163,16 @@ function DecisionForm({
   )
 }
 
+const SHORT_VALUE_CHARS = 80
+
+function isShort(value: string): boolean {
+  return !value.includes('\n') && value.length <= SHORT_VALUE_CHARS
+}
+
 function PartValue({ value }: { value: string }) {
-  const long = value.includes('\n') || value.length > 160
   const body = <ProseInline source={withLineBreaks(value)} />
-  return long ? <ReadMore lines={value.includes('\n') ? 4 : 2}>{body}</ReadMore> : body
+  if (isShort(value)) return body
+  return <ReadMore lines={value.includes('\n') ? 5 : 3}>{body}</ReadMore>
 }
 
 function TaskText({ source }: { source: string }) {
@@ -177,7 +183,9 @@ function TaskText({ source }: { source: string }) {
   )
 }
 
-type PartGroup = { kind: 'text'; text: string } | { kind: 'values'; facts: Fact[] }
+type PartGroup =
+  | { kind: 'text'; text: string }
+  | { kind: 'values'; parts: { label: string; value: string; key: string }[] }
 
 function groupParts(parts: TaskPart[]): PartGroup[] {
   const groups: PartGroup[] = []
@@ -186,14 +194,10 @@ function groupParts(parts: TaskPart[]): PartGroup[] {
       groups.push({ kind: 'text', text: part.text })
       return
     }
-    const fact: Fact = {
-      key: `${index}`,
-      label: part.label,
-      value: <PartValue value={part.value} />,
-    }
+    const item = { label: part.label, value: part.value, key: `${index}` }
     const last = groups.at(-1)
-    if (last?.kind === 'values') last.facts.push(fact)
-    else groups.push({ kind: 'values', facts: [fact] })
+    if (last?.kind === 'values') last.parts.push(item)
+    else groups.push({ kind: 'values', parts: [item] })
   })
   return groups
 }
@@ -209,8 +213,12 @@ function TaskQuestion({ task }: { task: WorkflowTask }) {
         ) : (
           <FactList
             key={index}
-            facts={group.facts}
-            layout="properties"
+            facts={group.parts.map((part): Fact => ({
+              key: part.key,
+              label: part.label,
+              value: <PartValue value={part.value} />,
+            }))}
+            layout={group.parts.every((part) => isShort(part.value)) ? 'properties' : 'stacked'}
             label="What this question is about"
           />
         ),
