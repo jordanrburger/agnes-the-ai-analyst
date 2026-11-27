@@ -520,7 +520,7 @@ Object.assign(scenarios, {
     routes = {
       'GET /': [[200, {mode: 'viewer', queries: [{name: 'a'}], refresh_min_interval_s: 60}]],
       'GET /a': [[200, {columns: [], rows: [], row_count: null, truncated: false,
-        last_error: 'this certified query changed after it was certified, so no rows are shown',
+        last_error: 'synthetic withheld reason 4711',
         verification: {status: 'lapsed', reason: 'definition_changed'}}]],
     };
     const defined = loadComponents();
@@ -783,4 +783,4 @@ def test_bind_marks_an_element_with_its_query_and_row_key():
 def test_a_withheld_kpi_shows_why_instead_of_a_missing_column():
     """A tile whose rows the server withholds shows the server's reason, not a missing column."""
     text = _run("withheld_kpi_names_its_reason")["text"]
-    assert "This certified query changed after it was certified, so no rows are shown" in text
+    assert "synthetic withheld reason 4711" in text.lower()
