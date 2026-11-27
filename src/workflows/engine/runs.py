@@ -194,9 +194,12 @@ def _start_version_test(
             f"{'problem' if count == 1 else 'problems'} to fix first",
         )
     stamp = datetime.now(UTC).isoformat()
+    grouped = {item["acknowledgement_id"]: item["text"] for item in report.disclosure.get("acknowledgements") or []}
     disclosure = [
         {
             "pair_id": pair["pair_id"],
+            "acknowledgement_id": pair.get("acknowledgement_id"),
+            "acknowledgement_text": grouped.get(pair.get("acknowledgement_id") or ""),
             "source": pair["source"],
             "destination": pair["destination"],
             "text": pair["text"],
@@ -242,7 +245,7 @@ def _refuse_ungranted_job(workflow: dict[str, Any], activation: dict[str, Any], 
         return
     refusal = job_grants.start_refusal(str(activation["artifact_id"]), _active_definition(activation))
     if refusal is not None:
-        raise RunRefused(refusal, f"The job cannot start: {job_grants.refusal_message(refusal)}.")
+        raise RunRefused(*refusal)
 
 
 def start_run(
@@ -546,6 +549,7 @@ def _summary(run: dict[str, Any]) -> dict[str, Any]:
         "replay_context",
         "rerun_of_run_id",
         "error",
+        "error_code",
         "cancel_requested_at",
         "created_at",
         "started_at",
@@ -612,7 +616,13 @@ def _settle_view(user: Any, caller_user_id: str, run: dict[str, Any]) -> dict[st
     return {
         "reduced": True,
         "run": _summary(root)
-        | {"error": None, "initiator_user_id": None, "replayed_from_run_id": None, "replay_context": None},
+        | {
+            "error": None,
+            "error_code": None,
+            "initiator_user_id": None,
+            "replayed_from_run_id": None,
+            "replay_context": None,
+        },
         "runs": [],
         "steps": [],
         "invocations": [
@@ -650,8 +660,13 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
     steps = [s for s in snapshot["steps"] if s["run_id"] in seen]
     artifacts = {r["id"]: r["artifact_id"] for r in tree}
     is_person = not isinstance(user, PRINCIPAL_TYPES)
+    asked = _approvals_by_invocation(root_id)
     invocations = [
-        i | {"can_reconcile": is_person and can_reconcile(caller_user_id, artifacts[i["run_id"]], i, user)}
+        i
+        | {
+            "can_reconcile": is_person and can_reconcile(caller_user_id, artifacts[i["run_id"]], i, user),
+            "approvals": asked.get(i["id"], []),
+        }
         for i in snapshot["invocations"]
         if i["run_id"] in seen
     ]
@@ -680,6 +695,31 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
     if not at_least(_level(user, tree[0]["artifact_id"]), "read"):
         result["console"]["definition"] = None
     return result
+
+
+APPROVAL_KEYS = (
+    "id",
+    "stage",
+    "policy",
+    "state",
+    "owner_routed",
+    "approver_agent_id",
+    "decided_via",
+    "decided_at",
+    "decision_reason",
+    "decision_code",
+    "escalated_from",
+    "expires_at",
+)
+
+
+def _approvals_by_invocation(root_run_id: str) -> dict[str, list[dict[str, Any]]]:
+    from src.repositories import workflow_approvals_repo
+
+    out: dict[str, list[dict[str, Any]]] = {}
+    for row in workflow_approvals_repo().for_root(root_run_id):
+        out.setdefault(row["invocation_id"], []).append({key: row.get(key) for key in APPROVAL_KEYS})
+    return out
 
 
 def internal_step(step_path: str) -> bool:

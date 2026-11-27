@@ -96,6 +96,7 @@ class FallbackExtractor:
         timeout_s: float | None = None,
         max_attempts: int | None = None,
         before_attempt: Callable[[], None] | None = None,
+        disable_thinking: bool = False,
     ) -> dict:
         state = self._call
         state.usage, state.usage_by_model, state.answered = None, {}, self._chain
@@ -111,6 +112,7 @@ class FallbackExtractor:
                 timeout_s=remaining,
                 max_attempts=max_attempts,
                 before_attempt=before_attempt,
+                **({"disable_thinking": True} if disable_thinking else {}),
             )
 
         failure: Exception

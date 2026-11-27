@@ -16,7 +16,7 @@ import os
 import time
 from pathlib import Path
 from typing import Dict, List, Optional, Any
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pyarrow as pa
 import requests
@@ -228,7 +228,7 @@ class KeboolaClient:
         if use_cache and table_id in self.metadata_cache:
             cached = self.metadata_cache[table_id]
             cached_time = datetime.fromisoformat(cached.get("_cached_at", "2000-01-01"))
-            cache_age = datetime.now() - cached_time
+            cache_age = datetime.now() - cached_time  # noqa: DTZ005
 
             if cache_age < timedelta(hours=cache_ttl_hours) and cached.get("native_definition") == native_definition:
                 logger.debug(f"Using metadata cache for {table_id}")
@@ -264,7 +264,7 @@ class KeboolaClient:
                 "last_import_date": table_detail.get("lastImportDate"),
                 "last_change_date": table_detail.get("lastChangeDate"),
                 "is_alias": table_detail.get("isAlias", False),
-                "_cached_at": datetime.now().isoformat(),
+                "_cached_at": datetime.now().isoformat(),  # noqa: DTZ005
             }
 
             # Save to cache
@@ -604,7 +604,7 @@ class KeboolaClient:
                 "table_id": table_id,
                 "exported_rows": row_count,
                 "file_size_bytes": file_size,
-                "export_time": datetime.now().isoformat(),
+                "export_time": datetime.now(UTC).isoformat(),
                 "changed_since": changed_since,
                 "changed_until": changed_until,
                 "output_path": str(output_path),
@@ -862,7 +862,7 @@ class KeboolaClient:
                 "table_id": table_id,
                 "exported_rows": row_count,
                 "file_size_bytes": file_size,
-                "export_time": datetime.now().isoformat(),
+                "export_time": datetime.now(UTC).isoformat(),
                 "where_filters": [
                     {"column": wf.column, "operator": wf.operator, "values": wf.values} for wf in where_filters
                 ],

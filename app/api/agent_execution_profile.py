@@ -123,11 +123,42 @@ class ExecutionPolicyOut(BaseModel):
     max_run_minutes_ceiling: int
 
 
+class BudgetStopsOut(BaseModel):
+    days: int
+    count: int
+
+
 class ExecutionProfileResponse(BaseModel):
     agent_id: str
     profile: StoredExecutionProfile | None
     effective: EffectiveExecutionProfile | None
     policy: ExecutionPolicyOut
+    answer_max_usd: float | None = Field(
+        default=None, description="The most one answer of the agent's model can cost, in USD."
+    )
+    budget_stops: BudgetStopsOut | None = Field(
+        default=None, description="How many of the agent's runs stopped at a budget in the last `days` days."
+    )
+
+
+BUDGET_STOPS_DAYS = 7
+
+
+def _answer_max_usd(agent_id: str) -> float:
+    from src.llm_pricing import answer_model, largest_answer_usd
+    from src.repositories import agents_repo
+
+    agent = agents_repo().get_by_id(agent_id, include_managed=True) or {}
+    return largest_answer_usd(answer_model(agent.get("model")))
+
+
+def _budget_stops(agent_id: str) -> dict[str, int]:
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import agent_runs_repo
+
+    since = datetime.now(UTC) - timedelta(days=BUDGET_STOPS_DAYS)
+    return {"days": BUDGET_STOPS_DAYS, "count": agent_runs_repo().count_budget_stops_since(agent_id, since)}
 
 
 def _stored(row: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -147,6 +178,8 @@ def _response(agent_id: str, row: dict[str, Any] | None) -> dict[str, Any]:
         "effective": effective_profile(row, policy),
         # The bounds, so a UI/CLI can show them next to each field.
         "policy": policy.to_dict(),
+        "answer_max_usd": _answer_max_usd(agent_id),
+        "budget_stops": _budget_stops(agent_id),
     }
 
 

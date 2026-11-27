@@ -551,13 +551,13 @@ def test_substitute_default_materialises_timestamp_forms(default_expr):
 )
 def test_substitute_default_materialises_date_forms(default_expr):
     """D.1 — CURRENT_DATE defaults must materialise to a date object."""
-    from datetime import date
+    from datetime import UTC, date, datetime
 
     from scripts.migrate_duckdb_to_pg.tasks import _substitute_default
 
     result = _substitute_default(None, default_expr, column_name="d")
     assert isinstance(result, date), result
-    assert result == date.today()
+    assert result == datetime.now(UTC).date()
 
 
 def test_substitute_default_preserves_operator_supplied_value():

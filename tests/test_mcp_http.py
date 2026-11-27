@@ -374,6 +374,22 @@ class TestMarketplaceLifecycleTools:
         assert "/api/marketplace/curated/eng/reviewer/install" in post_urls[0]
         assert "/api/store/entities/ent_9/install" in post_urls[1]
 
+    def test_detail_with_a_wrong_id_names_the_accepted_forms(self):
+        import httpx
+
+        mod = _import_mod()
+        request = httpx.Request("GET", "http://agnes/api/marketplace/flea/skill:abc/detail")
+        missing = httpx.Response(404, json={"detail": "entity_not_found"}, request=request)
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=missing)
+            with pytest.raises(httpx.HTTPStatusError) as raised:
+                _run(mod.marketplace_detail("skill:abc"))
+
+        assert "entity_not_found" in str(raised.value)
+        assert "flea-<uuid>" in str(raised.value) and "<marketplace_id>/<plugin>" in str(raised.value)
+
 
 # ── server_info tool ────────────────────────────────────────────────────────────
 

@@ -47,12 +47,14 @@ stop it, read its logs and change who can see it. If Artifacts is turned off
 on your instance, apps have their own [Apps](/apps) page instead.
 
 An app that runs as a service account (see *Running an app as a service
-account* below) is still a hosted app, and it carries a second mark, **Service
-app**, with the name of the account it runs as. It is listed with your other
-apps. On the [Apps](/apps) page **Filter → Type → Service app** lists only
-those apps, and **Filter → Type → Not a service app** hides them. Where apps are listed in Artifacts, the row shows the same mark and
-**Filter → Type** works the same way. `agnes app list` shows such an app as
-`hosted (service app)`.
+account* below) is a service app. It does a job for the instance, so admins
+manage it in Admin, and it is listed with your apps only when it has been
+shared with you, with a group you are in or with everyone, for example a
+dashboard you use. Owning it, collaborating on it or being an admin does not
+list it. Where it is listed it is still a hosted app and carries a second
+mark, **Service app**, with the name of the account it runs as; `agnes app
+list` shows it as `hosted (service app)`. Its page opens at its usual address
+for everyone who may open it.
 
 ## Who can build one
 
@@ -174,6 +176,9 @@ an admin shares one with a group or with everyone, and {{ brand }} asks the
 admin to confirm first and records the confirmation in the audit log. Its
 owner and collaborators can still make it private or remove a group. An admin
 who binds an app that is already shared is asked to confirm in the same way.
+Admins find every service app in Admin › Apps (**Filter → Type → Service
+app**), on the service account's page and with `agnes admin apps usage
+--service`.
 
 If an admin adds a row-level access rule to a table after an owner-mode app has been shared, the admin is warned and the change is audited, but the app keeps running unchanged until you switch it. A linked app, which {{ brand }} does not run, is flagged too, and what its viewers see depends on the identity the app itself uses to query {{ brand }}.
 

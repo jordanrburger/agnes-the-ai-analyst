@@ -452,6 +452,14 @@ def _op_set_binding(definition: dict[str, Any], op: dict[str, Any]) -> None:
         raise _Skip("a binding is an object such as {person: name@example.com}")
     if too_deep(value):
         raise _Skip("the value nests too deeply")
+    if "role" in value:
+        from src.people import roles
+
+        problem = roles.syntax_problem(value["role"])
+        if problem:
+            raise _Skip(
+                f"{problem}. If no such role exists, bind a person ({{person: name@example.com}}) or ask who it is"
+            )
     bindings = definition.get("bindings")
     if bindings is None:
         bindings = definition["bindings"] = {}
@@ -596,7 +604,10 @@ OPERATION_GUIDE: tuple[dict[str, Any], ...] = (
     {
         "op": "set_binding",
         "fields": ["name", "value"],
-        "description": 'Add or replace a binding; value is an object such as {"agent": "default"}.',
+        "description": 'Add or replace a binding; value is an object such as {"agent": "default"}, {"person": '
+        '"name@example.com"} or a role address {"role": "lead:Finance"}, {"role": "manager:name@example.com"} or '
+        '{"role": "responsible:<topic>"}. A role is only one of those three forms, never a job title such as CFO: '
+        "when no such role exists, bind a person or ask who it is.",
     },
     {"op": "remove_binding", "fields": ["name"], "description": "Remove a binding."},
     {

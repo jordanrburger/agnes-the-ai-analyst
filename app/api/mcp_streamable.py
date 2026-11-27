@@ -279,23 +279,23 @@ def _current_chat_session_id() -> str | None:
     access = get_access_token()
     if access is None or not access.token:
         return None
-    from app.auth.jwt import verify_token
+    try:
+        from app.auth.jwt import verify_token
 
-    session_id = (verify_token(access.token) or {}).get("chat_session_id")
+        session_id = (verify_token(access.token) or {}).get("chat_session_id")
+    except Exception:
+        logger.debug("Streamable MCP: chat session resolution failed", exc_info=True)
+        return None
     return session_id if isinstance(session_id, str) and session_id else None
 
 
 def _current_chat_turn_id() -> str | None:
-    access = get_access_token()
-    if access is None or not access.token:
+    session_id = _current_chat_session_id()
+    if session_id is None:
         return None
     try:
-        from app.auth.jwt import verify_token
         from app.chat.session_status import read_executing_turn
 
-        session_id = (verify_token(access.token) or {}).get("chat_session_id")
-        if not isinstance(session_id, str) or not session_id:
-            return None
         return read_executing_turn(session_id)
     except Exception:
         logger.debug("Streamable MCP: chat turn resolution failed", exc_info=True)
@@ -1105,9 +1105,7 @@ async def _mark_always_loaded_tools(ctx: Any, call_next: Callable[[Any], Any]) -
     from app.chat import tool_search
 
     try:
-        if not await asyncio.to_thread(tool_search.tool_search_enabled):
-            return result
-        names = await asyncio.to_thread(tool_search.always_loaded_tool_names)
+        names = await asyncio.to_thread(tool_search.always_loaded_tool_names, _current_chat_session_id())
         return tool_search.mark_always_loaded(result, names)
     except Exception:
         logger.exception("Streamable MCP: always-loaded tool marking failed; listing tools unmarked")

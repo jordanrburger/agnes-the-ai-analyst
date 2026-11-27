@@ -17,6 +17,7 @@ from src.workflows.approvals import (
     person_user_id,
     replayed_decision,
 )
+from src.workflows.dsl import RUN_STARTER
 from src.workflows.engine.evaluate import output_problems, reject_unstorable
 from src.workflows.engine.executors import (
     AuthorityVerdict,
@@ -75,13 +76,28 @@ def answer_schema_of(body: Mapping[str, Any]) -> dict[str, Any] | None:
 def assignee_for(ctx: StepContext) -> tuple[str | None, str | None]:
     if ctx.mode == "test":
         return (ctx.initiator_user_id or ctx.owner_user_id), None
-    match = _HUMAN_REF.match(str(ctx.body.get("human") or ""))
+    human = str(ctx.body.get("human") or "")
+    if human == RUN_STARTER:
+        if _started_by_person(ctx.initiator_user_id):
+            return ctx.initiator_user_id, None
+        fallback = ctx.body.get("fallback")
+        if fallback is None:
+            return ctx.owner_user_id, None
+        human = str(fallback)
+    match = _HUMAN_REF.match(human)
     if match is None:
         return None, "the human step does not name a person binding"
     user_id = person_user_id(ctx, match.group(1))
     if user_id is None:
         return None, f"the person binding {person_binding_label(ctx, match.group(1))} names nobody Agnes knows"
     return user_id, None
+
+
+def _started_by_person(user_id: str | None) -> bool:
+    from src.repositories import users_repo
+    from src.service_accounts import is_person
+
+    return user_id is not None and is_person(users_repo().get_by_id(user_id))
 
 
 def _person_is_active(user_id: str) -> bool:
@@ -156,7 +172,11 @@ class HumanStepExecutor:
             state = "expired"
         if state == "open":
             notify_assignee(ctx, task)
-            return StepWaiting("human", detail={"task_id": task["id"], "expires_at": task["expires_at"].isoformat()})
+            return StepWaiting(
+                "human",
+                resume_at=task["expires_at"],
+                detail={"task_id": task["id"], "expires_at": task["expires_at"].isoformat()},
+            )
         return StepFailed(error=f"the task was {state} before anyone answered it")
 
     def confirm_stopped(self, ctx: StepContext) -> bool:

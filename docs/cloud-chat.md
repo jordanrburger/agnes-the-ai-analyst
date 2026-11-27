@@ -339,6 +339,14 @@ runaway-conversation guard — ten context windows of re-sent input; the
 per-sender daily spend cap is the cost control. When it trips, the user is
 told the conversation has reached its token budget and to start a new one;
 the reason string surfaces to operators as `max_session_tokens_exhausted`.
+Two kinds of conversation count from a fresh start instead of from their
+first message: an agent's main conversation and topics count from their
+current segment, and a workflow designer conversation (profile
+`workflow-designer`) counts from its last clear. A designer conversation that
+has reached the budget is cleared by the server before the socket admits the
+next message, with a divider whose stored part carries
+`reason: "length_limit"`, so the person keeps working in the same
+conversation instead of being refused; a clear by hand resets the count too.
 
 **Session lifecycle.** What a session holds depends on the provider:
 under `docker` it is a per-session container; under `kai-agent` it is a
@@ -741,7 +749,7 @@ The manager writes it, while `copilot_conversations` is on, as one
 `unpaired`, `subagent_disallowed`, `subagent_refused`, `plugin_hook`,
 `approval_denied`, `approval_gate_unavailable`, `tool_call_budget`,
 `plan_mode`, `root_session_required`, `bound_conversation_required`,
-`tool_discovery_unavailable`, `routing_unavailable`); a tool name or reason
+`tool_discovery_unavailable`, `routing_unavailable`, `unknown_tool`); a tool name or reason
 outside that shape is stored as `other`. Arguments and refusal text are never
 stored. The turn's Copilot diagnostics in `agent_runs.end_detail` count
 `tool_denials` and `unpaired_tool_calls`. Count refusals per day with the
@@ -2329,6 +2337,13 @@ Dropped on purpose:
 | `tool_input` | the model is writing a tool call's arguments; `tool` names the tool | the tool card's generic headline, such as "Running a command…"; "Thinking…" for a call that never becomes a card (`AskUserQuestion`, the data-app preview tools) | "Running *tool*…" |
 | `compacting` | the engine is compacting the conversation's context | "Compacting the conversation…" | "Compacting the conversation…" |
 
+The native runner (the `docker` provider) sends one kind of its own:
+`tool_input`, with the tool's full name, when the model starts writing a
+top-level tool call (a `content_block_start` of type `tool_use` on its
+token stream). The workflow designer's dock then reads **Drafting the
+change…** while the model writes a `workflow_edit_preview`, instead of
+showing only the last finished step.
+
 On `/chat` the label sits beside the waiting dots and fades in only when the
 wait outlasts about a second. A `tool_input` frame also seals a streaming text
 bubble, so the dots and the label show under the finished text.
@@ -3765,8 +3780,16 @@ The Copilot gate (`CopilotBridge.pre_tool` in `app/chat/copilot_runtime.py`)
 recognises the MCP servers the session was configured with
 (`CopilotBridge.known_servers()`: the servers handed to the SDK session, plus
 `agnes-foundation` while its tools are reached lazily), not a fixed list. A
-tool of any other server is denied with "Tool is not authorized for this
-session". A recognised tool takes the same `ApprovalGate.check` decision as on
+tool name that matches no native tool and no such server, or an
+`agnes-foundation-` tool not registered yet while tools are reached lazily
+(unless the name also fits another configured server, which goes to pairing), is
+denied as `unknown_tool` with "No tool by this name exists in this session.",
+followed for the root session of a lazy session by "Find the tool you need with
+agnes_tools_search." and otherwise by "Use a tool from the list this session was
+given.", so the model looks the tool up instead of reading the refusal as a
+permission problem. "Tool is not authorized for this session" stays for a
+known tool refused because the turn stopped or action mode confines it. A
+recognised tool takes the same `ApprovalGate.check` decision as on
 the Claude Agent SDK harness, so the `browser` server's read tools run without
 a card and its other tools ask for approval. The SDK reports a tool as
 `<server>-<tool>`; the longest configured server name wins, and the call must

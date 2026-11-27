@@ -5446,9 +5446,11 @@ SWITCHES: tuple[Switch, ...] = (
             "tools (`catalog`, `schema`, `describe`, `query`, `get_semantic_context`, `metric_get`), `whoami`, "
             "the posting and task tools, and any tool named in `chat.tool_search_always_load` stay loaded on "
             "the `agnes-foundation` server, and the sandbox workspace prompt tells the agent to prefer those "
-            "data tools over the `agnes` CLI. Off: every tool definition is sent on every call, as before. "
-            "Read by the chat manager at each session spawn and by the foundation MCP server on every tool "
-            "listing; a running session keeps the mode it started with."
+            "data tools over the `agnes` CLI. Off: Agnes does not turn tool search on, but the sandbox's Claude "
+            "Code still defers MCP tools on its own once there are many of them, and the tools above are not "
+            "marked, so they wait for a search too; a workflow designer session keeps its workflow tools loaded "
+            "either way. Read by the chat manager at each session spawn and by the foundation MCP server on every "
+            "tool listing; a running session keeps the mode it started with."
         ),
     ),
     Switch(
@@ -6485,10 +6487,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=7804,
         introduced="2026-11-19",
+        default_on_since="2026-11-27",
         config_keys=("features", "okta_groups_upfront"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -6558,7 +6561,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Data package pages and the Library show the quality report an operator's own tool sent for the "
-            "package: a score badge with a summary on hover, the full report in a popover on click, and a "
+            "package: a score badge with a summary on hover, the full report in a side panel on click, and a "
             "score beside each table. A package without a report shows Not scored yet. Reports can be sent "
             "while the switch is off, so they are in place before it is turned on. Off: no report is shown "
             "or returned to readers. Read on every request."

@@ -488,13 +488,15 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   registered automatically, you land on the source page to enter it by hand.
   Google's own MCP servers (Gmail, Google Calendar, Google Chat, Google
   Drive, Google Docs and Google Sheets) cannot register a client
-  automatically, so when Google sign-in is configured
-  Agnes signs people in with the instance's Google sign-in app instead and
-  requests the scopes the server publishes. Before anyone connects, add the
-  redirect URL shown on **Sign-in ready** to that app's authorized redirect
-  URIs in Google Cloud, and enable the service's MCP API in the same project.
-  Without Google sign-in you enter a client from your own Google Cloud
-  project by hand, with the scopes filled in.
+  automatically and accept only a Google OAuth client marked **Use this
+  client for an AI-powered agent**, so you enter one by hand, with the
+  endpoints and the scopes the server publishes filled in. In Google Cloud,
+  create a Web application client with that option on, separate from the
+  client people sign in to Agnes with, add the redirect URL shown in the form
+  to it, and enable the service's MCP API in the same project. One such
+  client can serve all of your Google MCP sources. A source that still uses
+  the instance's Google sign-in app says so on its page; enter a separate
+  client there with **Enter manually instead**, and people connect again.
   **Connect an MCP server** also opens a catalog of known servers. Pick one
   and press **Connect**: Agnes adds the source (asking first for any value
   its address needs, such as an account name, and for a token if it uses one),

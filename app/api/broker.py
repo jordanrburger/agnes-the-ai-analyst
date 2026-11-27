@@ -28,6 +28,7 @@ import random
 import re
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timezone
 from time import monotonic_ns
 from typing import Any, Dict, Optional
@@ -41,6 +42,7 @@ from starlette.requests import ClientDisconnect
 
 from app.api import broker_count_tokens_cache
 from app.api.broker_agent_policy import (
+    BUDGET_STOP_CAPPED,
     cached_month_total,
     check_budget,
     check_model,
@@ -49,9 +51,11 @@ from app.api.broker_agent_policy import (
     mark_budget_refused,
     parse_usage,
     parse_usage_from_edges,
+    record_budget_stop,
     run_budget_state,
     usage_accumulator,
 )
+from app.api.broker_answer_cap import MESSAGES_WIRE, AnswerUnaffordable, CappedBody, cap_body, count_payload
 from app.api.broker_vertex import (
     COUNT_TOKENS_MODEL,
     count_tokens_to_vertex,
@@ -629,7 +633,8 @@ def _require_scope(row: Dict[str, Any], *scopes: str) -> None:
 
 
 _ACTION_MODE_PATH = re.compile(
-    r"^/api/mcp/passthrough/(?:tools|tools/[^/]+/call|sources/[^/]+|instructions)$",
+    r"^/api/mcp/passthrough/(?:tools|tools/[^/]+/call|sources/[^/]+|instructions)$"
+    r"|^/api/workflow-steps/data/(?:query|search|read)$",
 )
 
 
@@ -1863,7 +1868,7 @@ async def _agent_policy_gate(
     session: Any,
     chat_cfg: Any,
     model_error: Optional[str],
-) -> Dict[str, str]:
+) -> tuple[Dict[str, str], Optional[tuple[float, float]]]:
     budget_ttl_s = getattr(chat_cfg, "agent_api_budget_cache_ttl_s", 60)
     budget = agent_row.get("token_budget_monthly")
     month_total: Optional[int] = None
@@ -1901,7 +1906,120 @@ async def _agent_policy_gate(
                 "x-agnes-run-spent-usd": f"{spent:.4f}",
             },
         )
-    return budget_headers
+    return budget_headers, run_state
+
+
+_COUNT_TIMEOUT_S = 5.0
+_COUNT_DROPPED_HEADERS = frozenset(
+    {"accept", "accept-encoding", "connection", "content-length", "content-type", "host", "transfer-encoding"}
+)
+
+
+def _count_request(
+    body: bytes, model: Optional[str], *, upstream_base: str, vertex_mode: bool, chat_cfg: Any
+) -> Optional[tuple[str, bytes]]:
+    try:
+        payload = json.loads(body)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    counted = count_payload(payload, model)
+    if not counted.get("model"):
+        return None
+    raw = json.dumps(counted, ensure_ascii=False).encode()
+    if not vertex_mode:
+        return f"{upstream_base}/v1/messages/count_tokens", raw
+    try:
+        path, vertex_body = count_tokens_to_vertex(
+            raw, getattr(chat_cfg, "vertex_project_id", ""), getattr(chat_cfg, "vertex_region", "")
+        )
+    except ValueError:
+        return None
+    return f"{upstream_base}{path}", vertex_body
+
+
+async def _count_input_tokens(
+    client: httpx.AsyncClient, target: Optional[tuple[str, bytes]], headers: Dict[str, str]
+) -> Optional[int]:
+    if target is None:
+        return None
+    url, body = target
+    sent = {k: v for k, v in headers.items() if k.lower() not in _COUNT_DROPPED_HEADERS}
+    sent["content-type"] = "application/json"
+    try:
+        resp = await client.request("POST", url, content=body, headers=sent, timeout=_COUNT_TIMEOUT_S)
+        tokens = resp.json().get("input_tokens") if resp.status_code == 200 else None
+    except Exception:
+        logger.warning("broker: counting the input of a budgeted call failed; capping by its size", exc_info=True)
+        return None
+    if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0:
+        return tokens
+    logger.warning("broker: no token count for a budgeted call (HTTP %s); capping by its size", resp.status_code)
+    return None
+
+
+def _budget_refusal(row: Dict[str, Any], run_state: tuple[float, float]) -> HTTPException:
+    budget_limit, spent = run_state
+    mark_budget_refused(row.get("session_id"), AnswerUnaffordable.code)
+    return HTTPException(
+        status_code=429,
+        detail={"code": AnswerUnaffordable.code},
+        headers={
+            "x-should-retry": "false",
+            "x-agnes-budget-refusal": AnswerUnaffordable.code,
+            "x-agnes-run-budget-usd": f"{budget_limit:.4f}",
+            "x-agnes-run-spent-usd": f"{spent:.4f}",
+        },
+    )
+
+
+async def _capped_to_run_budget(
+    row: Dict[str, Any],
+    body: bytes,
+    run_state: Optional[tuple[float, float]],
+    model: Optional[str],
+    wire: str = MESSAGES_WIRE,
+    *,
+    external_rates: bool = False,
+    count: Optional[Callable[[], Awaitable[Optional[int]]]] = None,
+) -> CappedBody:
+    if run_state is None:
+        return CappedBody(body, None)
+
+    def capped(tokens: Optional[int]) -> CappedBody:
+        return cap_body(body, run_state, model, wire, external_rates=external_rates, input_tokens=tokens)
+
+    try:
+        by_size = await asyncio.to_thread(capped, None)
+        if by_size.max_tokens is None or count is None:
+            return by_size
+    except AnswerUnaffordable:
+        if count is None:
+            raise await asyncio.to_thread(_budget_refusal, row, run_state) from None
+        by_size = None
+    exact = await count()
+    if exact is None and by_size is not None:
+        return by_size
+    try:
+        return await asyncio.to_thread(capped, exact)
+    except AnswerUnaffordable:
+        raise await asyncio.to_thread(_budget_refusal, row, run_state) from None
+
+
+async def _note_capped_stop(
+    context: Optional[LlmCallContext],
+    capped: Optional[int],
+    stop_reason: Optional[str],
+    *,
+    run_state: Optional[tuple[float, float]] = None,
+    model: Optional[str] = None,
+    usage: Optional[Dict[str, Any]] = None,
+) -> None:
+    if context is None:
+        return
+    if capped is not None and stop_reason == "max_tokens":
+        await asyncio.to_thread(record_budget_stop, context.session_id, BUDGET_STOP_CAPPED)
 
 
 @router.post("/anthropic", name="anthropic_proxy_bare")
@@ -2192,6 +2310,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
     agent_row: dict[str, Any] | None = None
     caller_user_id: str | None = None
     budget_headers: dict[str, str] = {}
+    run_state: Optional[tuple[float, float]] = None
     if is_completion:
         # Off the event loop, and reusing `llm_scope_session` when the `llm`-scope
         # check above already read that row (issue #2246): this is 1-3
@@ -2210,7 +2329,7 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
             model_err = check_model_value(vertex_target.model, agent_row, utility_models)
         else:
             model_err = check_model(raw_body, agent_row, utility_models)
-        budget_headers = await _agent_policy_gate(
+        budget_headers, run_state = await _agent_policy_gate(
             row, agent_row, llm_scope_session or row.get("_session"), chat_cfg, model_err
         )
     if (
@@ -2572,6 +2691,19 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
                 except BaseException:
                     await release_attempt(routed_attempt)
                     raise
+
+        async def count_input(
+            body: bytes = outbound_body, model: Optional[str] = requested_model, sent: Dict[str, str] = headers
+        ) -> Optional[int]:
+            if use_dispatcher:
+                return None
+            target = await asyncio.to_thread(
+                _count_request, body, model, upstream_base=upstream_base, vertex_mode=vertex_mode, chat_cfg=chat_cfg
+            )
+            return await _count_input_tokens(client, target, sent)
+
+        budget_cap = await _capped_to_run_budget(row, outbound_body, run_state, requested_model, count=count_input)
+        outbound_body = budget_cap.body
         attempt_started = time.monotonic()
         record_started = attempt_started if routing_started else forward_started
         redial = False
@@ -3053,6 +3185,14 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
                         stream_ended_by="upstream" if state["exhausted"] or state["upstream_failed"] else "client",
                         bytes_forwarded=state["bytes_forwarded"],
                     )
+                    await _note_capped_stop(
+                        completion_context,
+                        budget_cap.max_tokens,
+                        summary.stop_reason,
+                        run_state=run_state,
+                        model=requested_model,
+                        usage=usage,
+                    )
                 if turn_session_id and resp.status_code == 200 and state["exhausted"]:
                     # Independent of the usage parse above (an over-long
                     # stream still took its time), but NOT of the stream
@@ -3191,6 +3331,14 @@ async def _anthropic_forward(request: Request, row: dict[str, Any], *, upstream_
             summary=summary,
             upstream_error_type=refusal,
             upstream_error_reason=refusal_reason,
+        )
+        await _note_capped_stop(
+            completion_context,
+            budget_cap.max_tokens,
+            summary.stop_reason,
+            run_state=run_state,
+            model=requested_model,
+            usage=usage,
         )
     if otel_span is not None:
         _otel.end_completion_span(

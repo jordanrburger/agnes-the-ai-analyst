@@ -18,9 +18,10 @@ consequences:
   that loads its definitions once can be made to look expensive on paper.
 
 ``cache_write_multiplier`` is the 5-minute-TTL rate; a 1h-TTL write is
-2x input, not 1.25x. Agnes never sets ``ttl``, so 1.25x is the correct
-multiplier for every call it makes today — revisit this if an explicit
-``cache_control.ttl`` ever appears in the codebase.
+2x input (``CACHE_WRITE_1H_MULTIPLIER``). The workflow designer's chat runs
+with the 1-hour TTL, so a caller that knows how many of a call's cache writes
+were 1-hour ones (``usage.cache_creation.ephemeral_1h_input_tokens``) adds
+``cache_write_1h_extra_usd`` for them on top of the four-kind price.
 
 Rates are per million tokens, Anthropic first-party API (which also covers
 Microsoft Foundry). Bedrock and Vertex are partner-operated with their own
@@ -39,6 +40,7 @@ from dataclasses import dataclass
 from typing import Any
 
 CACHE_WRITE_MULTIPLIER = 1.25
+CACHE_WRITE_1H_MULTIPLIER = 2.0
 CACHE_READ_MULTIPLIER = 0.1
 
 #: The Anthropic Batches API prices every token term (input, output, cache
@@ -318,6 +320,45 @@ def long_prompt_rates(model: str | None, *, long_prompt: bool, external_rates: b
     return (price.long_prompt_price or price) if long_prompt else price
 
 
+ANSWER_TOKENS_MAX = 128_000
+
+_MODEL_FAMILY = re.compile(r"^claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d+))?$")
+
+
+def model_label(model: str | None) -> str | None:
+    name = (model or "").strip()
+    if not name:
+        return None
+    found = _MODEL_FAMILY.match(_SNAPSHOT_SUFFIX.sub("", name.removeprefix("anthropic/")))
+    if not found:
+        return name
+    family, major, minor = found.groups()
+    return f"Claude {family.title()} {major}.{minor}" if minor else f"Claude {family.title()} {major}"
+
+
+def answer_model(pinned: str | None) -> str | None:
+    if isinstance(pinned, str) and pinned.strip():
+        return pinned.strip()
+    from app.instance_config import get_value
+    from connectors.llm.factory import MODEL_TIERS
+
+    llm = get_value("chat", "llm", default={})
+    configured = llm.get("model") if isinstance(llm, dict) else None
+    if not isinstance(configured, str) or not configured.strip():
+        return None
+    return MODEL_TIERS.get(configured.strip(), configured.strip())
+
+
+def output_usd_per_token(model: str | None, *, long_prompt: bool = False, external_rates: bool = False) -> float:
+    return long_prompt_rates(model, long_prompt=long_prompt, external_rates=external_rates).output_per_mtok / _MTOK
+
+
+def largest_answer_usd(model: str | None, *, external_rates: bool = False) -> float:
+    price = resolve_price(model, external_rates=external_rates)
+    rate = max(price.output_per_mtok, (price.long_prompt_price or price).output_per_mtok)
+    return round(ANSWER_TOKENS_MAX * rate / _MTOK, 2)
+
+
 def _cost_at(
     p: ModelPrice, input_tokens: int, output_tokens: int, cache_read_tokens: int, cache_creation_tokens: int
 ) -> float:
@@ -327,6 +368,21 @@ def _cost_at(
         + cache_read_tokens * p.cache_read_per_mtok
         + cache_creation_tokens * p.cache_write_per_mtok
     ) / _MTOK
+
+
+def cache_write_1h_extra_usd(
+    model: str | None,
+    tokens: int,
+    *,
+    long_prompt: bool = False,
+    batch: bool = False,
+    external_rates: bool = False,
+) -> float:
+    price = long_prompt_rates(model, long_prompt=long_prompt, external_rates=external_rates)
+    if tokens <= 0 or not price.prompt_cache:
+        return 0.0
+    extra = tokens * price.input_per_mtok * max(CACHE_WRITE_1H_MULTIPLIER - price.cache_write_multiplier, 0.0) / _MTOK
+    return extra * BATCH_PRICE_MULTIPLIER if batch else extra
 
 
 def call_cost_usd(

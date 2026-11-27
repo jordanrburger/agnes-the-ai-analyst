@@ -107,6 +107,7 @@ import duckdb
 #: heartbeat, complete, fail) across ALL JobsRepository instances (see
 #: module docstring for why this must be module-level, not per-instance).
 _JOBS_LOCK = threading.Lock()
+WOKEN_WHILE_RUNNING = datetime(1970, 1, 1, tzinfo=timezone.utc).replace(tzinfo=None)
 
 #: Matches a named ``:param`` placeholder in a ``require_sql`` fragment
 #: (see ``enqueue``) so it can be rewritten to DuckDB's positional ``?``
@@ -460,7 +461,7 @@ class JobsRepository:
                         (status = 'queued' AND (run_after IS NULL OR run_after <= ?))
                         OR (status = 'running' AND lease_expires_at < ? AND attempts < max_attempts)
                       )
-                    ORDER BY priority DESC, created_at ASC
+                    ORDER BY priority DESC, COALESCE(run_after, created_at) ASC
                     LIMIT 1""",
                 [*kinds, now, now],
             ).fetchone()
@@ -659,12 +660,19 @@ class JobsRepository:
         with _JOBS_LOCK:
             mutated = self.conn.execute(
                 """UPDATE jobs
-                   SET status = 'queued', run_after = ?, attempts = GREATEST(attempts - 1, 0),
+                   SET status = 'queued', run_after = CASE WHEN run_after = ? THEN NULL ELSE ? END,
+                       attempts = GREATEST(attempts - 1, 0),
                        lease_expires_at = NULL, leased_by = NULL, lease_token = NULL,
                        payload_json = COALESCE(?, payload_json)
                    WHERE id = ? AND lease_token = ? AND status = 'running'
                    RETURNING id""",
-                [run_after, None if payload is None else json.dumps(payload), job_id, lease_token],
+                [
+                    WOKEN_WHILE_RUNNING,
+                    run_after,
+                    None if payload is None else json.dumps(payload),
+                    job_id,
+                    lease_token,
+                ],
             ).fetchall()
             return bool(mutated)
 

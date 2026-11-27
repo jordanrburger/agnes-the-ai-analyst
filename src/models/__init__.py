@@ -143,6 +143,7 @@ from src.models.knowledge_repositories import (
     KnowledgeRepositoryFile,
     KnowledgeRepositoryLink,
 )
+from src.models.search_index import SearchDocument, SearchVector
 from src.models.knowledge_repository_leases import KnowledgeRepositoryLease
 from src.models.knowledge_repository_share_stops import KnowledgeRepositoryShareStop
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
@@ -626,6 +627,8 @@ __all__ = [
     "KnowledgeRepositoryFile",
     "KnowledgeRepositoryLink",
     "KnowledgeRepositoryLease",
+    "SearchDocument",
+    "SearchVector",
     "KnowledgeRepositoryShareStop",
     "DataAppDeployment",
     "DataAppFile",

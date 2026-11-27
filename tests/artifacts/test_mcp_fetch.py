@@ -693,7 +693,7 @@ def test_values_come_back_typed_for_insertion():
     ]
     row = {"n": "42", "f": 1, "b": True, "d": "2026-03-01", "t": "2026-03-01T10:00:00Z", "j": {"a": [1]}, "s": None}
     result = _run([_fetch(columns=columns)], Upstream(_ok({"items": [row]}))).fetches["issues"]
-    assert result.rows == ((42, 1.0, True, date(2026, 3, 1), datetime(2026, 3, 1, 10, 0), '{"a":[1]}', None),)
+    assert result.rows == ((42, 1.0, True, date(2026, 3, 1), datetime(2026, 3, 1, 10, 0), '{"a":[1]}', None),)  # noqa: DTZ001
 
 
 def test_dedupe_keeps_the_first_row_per_key():

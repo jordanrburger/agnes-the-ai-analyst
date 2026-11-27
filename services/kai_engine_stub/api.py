@@ -251,12 +251,16 @@ _CONNECTION_OFFER_TOOL_NAME = "mcp__host__connection_offer"
 def _connection_card_scenario(message: str) -> list[dict] | None:
     if "connectcard" not in (message or "").lower():
         return None
-    card = {
-        "kind": "request_access",
+    kind = _remember_token(message, "kind", "request_access")
+    source_id = _remember_token(message, "source", "stub-source")
+    card: dict[str, Any] = {
+        "kind": kind,
         "name": _remember_token(message, "name", "CRM"),
-        "source_id": _remember_token(message, "source", "stub-source"),
+        "source_id": source_id,
         "session_id": _remember_token(message, "session", "stub-session"),
     }
+    if kind == "setup_needed":
+        card.update({"admin": True, "href": f"/admin/mcp-sources/{source_id}"})
     return _assign_part_ids(
         [
             _text("I'll check that connection. "),
@@ -2494,7 +2498,7 @@ def _diagram_editor_scenario(message: str) -> list[dict] | None:
     args = {
         "artifact_id": copy.get("artifact_id"),
         "base_version": copy.get("base_version"),
-        "yaml": copy["yaml"],
+        "working_copy": True,
         "ops": ops,
     }
     result = {

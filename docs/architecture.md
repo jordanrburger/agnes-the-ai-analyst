@@ -2380,7 +2380,9 @@ unset defaulting to heavy+light+agent+ingest (the extraction lane is opt-in; see
 below). The `ingest` lane (8 slots) runs no jobs: it drains the telemetry inbox
 (`otlp_inbox`) with its own capacity, so session telemetry processing never
 queues behind the light lane (`app/worker/otlp_inbox_drain.py`). A process that lists lanes explicitly and omits `agent` never runs
-`agent_response` jobs. Mirrors `AGNES_ROLE`'s
+`agent_response` jobs. A process that runs `light` also spawns the implicit `workflow` lane, which runs only
+`workflow-run` jobs with `workflows.run_slots` slots (default 2, read on every poll); it is not an
+`AGNES_WORKER_LANES` token, the same way `interactive` comes with `extraction`. Mirrors `AGNES_ROLE`'s
 env-var convention, including failing loudly on an unknown token.
 
 **Kinds registry** (`app/worker/kinds.py::register_all_kinds()`,

@@ -143,7 +143,7 @@ class RepositoryReader:
     def require_vector_state(self) -> None:
         if self.kind != VECTOR_STATE:
             raise ValueError(
-                "this index read reports which embedding models the stored vectors use, for the model switch only"
+                "this index read reports which embedding models the stored vectors use and removes the old ones, for the model switch only"
             )
 
     def require_lease_keeper(self) -> None:

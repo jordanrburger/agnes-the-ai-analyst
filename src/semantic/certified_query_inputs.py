@@ -435,7 +435,7 @@ def fetch(
                 admit=_run_admission({spec.name: spec for spec in declared}, specs, owner),
                 limits=limits,
                 context_factory=reader_context,
-                honour_retry_after=run_kind != RUN_ARTIFACT,
+                honour_retry_after=True,
             )
         )
     fetched_at = min([datetime.now(UTC), *reused])

@@ -26879,6 +26879,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflow-steps/data/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["query_step_tables_api_workflow_steps_data_query_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflow-steps/data/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["read_step_collection_file_api_workflow_steps_data_read_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflow-steps/data/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["search_step_collection_api_workflow_steps_data_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflow-tasks": {
         parameters: {
             query?: never;
@@ -26953,6 +27001,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["import_bpmn_api_workflows_bpmn_drafts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workflows/connection-tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_connection_tools_api_workflows_connection_tools_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -29415,6 +29479,7 @@ export interface components {
             opens_total?: number | null;
             opens_unique?: number | null;
             owner_email: string;
+            service_account?: components["schemas"]["DataAppServiceAccountRef"] | null;
             slug: string;
             state: string;
             tables: number;
@@ -30616,6 +30681,7 @@ export interface components {
             decision?: string | null;
         };
         ApprovalDetail: {
+            approver_unavailable?: components["schemas"]["ApproverUnavailableOut"] | null;
             artifact_id?: string | null;
             content?: {
                 [key: string]: unknown;
@@ -30644,6 +30710,7 @@ export interface components {
             path: string;
         };
         ApprovalItem: {
+            approver_unavailable?: components["schemas"]["ApproverUnavailableOut"] | null;
             artifact_id?: string | null;
             content?: {
                 [key: string]: unknown;
@@ -30690,6 +30757,10 @@ export interface components {
         };
         ApproveInstructionsRequest: {
             received_sha: string;
+        };
+        ApproverUnavailableOut: {
+            agent_name?: string | null;
+            reason?: string | null;
         };
         ArchiveSessionBody: {
             archived: boolean;
@@ -32372,6 +32443,9 @@ export interface components {
             params_echo?: {
                 [key: string]: unknown;
             } | null;
+            params_stored?: {
+                [key: string]: unknown;
+            } | null;
             resolved?: {
                 [key: string]: unknown;
             } | null;
@@ -33270,6 +33344,10 @@ export interface components {
             label: string;
             url?: string | null;
         };
+        BudgetStopsOut: {
+            count: number;
+            days: number;
+        };
         BuilderAttachment: {
             name: string;
             text: string;
@@ -33582,12 +33660,14 @@ export interface components {
         };
         CatalogTableItem: {
             description?: string | null;
+            display_name?: string | null;
             downloaded_at?: string | null;
             id: string;
             last_sync?: string | null;
             last_sync_status?: string | null;
             name: string;
             query_mode: string;
+            query_name?: string | null;
             refresh_mode?: string | null;
             replaces: string[];
             retired?: components["schemas"]["CatalogRetirement"] | null;
@@ -34868,8 +34948,13 @@ export interface components {
             reingest_will_not_help: boolean;
             size_label?: string | null;
             source_url?: string | null;
+            tables?: components["schemas"]["CollectionFileTable"][];
             via_collection: boolean;
             visibility: string;
+        };
+        CollectionFileTable: {
+            id: string;
+            query_name: string;
         };
         CollectionFolderReindex: {
             active_job_id?: string | null;
@@ -35252,7 +35337,7 @@ export interface components {
             agent_name?: string | null;
             attach: boolean;
             href?: string | null;
-            kind: "connect" | "attach" | "ready" | "not_in_agent" | "request_access" | "requested" | "not_registered";
+            kind: "connect" | "attach" | "ready" | "not_in_agent" | "request_access" | "requested" | "setup_needed" | "not_registered";
             logo?: string | null;
             name: string;
             owner: boolean;
@@ -35280,6 +35365,12 @@ export interface components {
             can_register: boolean;
             connections: components["schemas"]["ConnectionOffer"][];
             register_href: string;
+        };
+        ConnectionSourceOut: {
+            connected: boolean;
+            id: string;
+            name: string;
+            personal_login: boolean;
         };
         ConnectionTable: {
             id: string;
@@ -35311,6 +35402,20 @@ export interface components {
             results: {
                 [key: string]: components["schemas"]["ConnectionTestResult"];
             };
+        };
+        ConnectionToolOut: {
+            description: string;
+            input_schema: {
+                [key: string]: unknown;
+            };
+            may_call: boolean;
+            mutating: boolean;
+            name: string;
+            read_only: boolean;
+        };
+        ConnectionToolsOut: {
+            source: components["schemas"]["ConnectionSourceOut"];
+            tools: components["schemas"]["ConnectionToolOut"][];
         };
         ConnectorAck: {
             comment_id?: string | null;
@@ -36555,6 +36660,7 @@ export interface components {
             my_labels?: string[] | null;
             my_role: "owner" | "admin" | "collaborator" | "viewer";
             name: string;
+            opens_in_admin?: boolean | null;
             opens_total?: number | null;
             opens_unique?: number | null;
             owner_email: string;
@@ -36658,6 +36764,8 @@ export interface components {
                 [key: string]: unknown;
             };
             started_at: string;
+            started_by: string;
+            started_by_workflow?: components["schemas"]["DataAppJobRunWorkflowOut"] | null;
             status: "running" | "succeeded" | "failed" | "timed_out" | "lost";
             summary: string;
             timeout_s: number;
@@ -36679,11 +36787,19 @@ export interface components {
                 [key: string]: unknown;
             };
             started_at: string;
+            started_by: string;
+            started_by_workflow?: components["schemas"]["DataAppJobRunWorkflowOut"] | null;
             status: "running" | "succeeded" | "failed" | "timed_out" | "lost";
             summary: string;
             timeout_s: number;
             triggered_by: string;
             triggered_by_email?: string | null;
+        };
+        DataAppJobRunWorkflowOut: {
+            artifact_id: string;
+            run_id: string;
+            title: string;
+            url: string;
         };
         DataAppJobRunsOut: {
             data: components["schemas"]["DataAppJobRunOut"][];
@@ -37309,7 +37425,7 @@ export interface components {
             total_owners: number;
         };
         DecisionBody: {
-            decision: "approve" | "reject";
+            decision: "approve" | "reject" | "retry" | "hand_to_person";
             payload_hash: string;
             reason?: string | null;
         };
@@ -38845,6 +38961,8 @@ export interface components {
         };
         ExecutionProfileResponse: {
             agent_id: string;
+            answer_max_usd?: number | null;
+            budget_stops?: components["schemas"]["BudgetStopsOut"] | null;
             effective: components["schemas"]["EffectiveExecutionProfile"] | null;
             policy: components["schemas"]["ExecutionPolicyOut"];
             profile: components["schemas"]["StoredExecutionProfile"] | null;
@@ -41680,6 +41798,16 @@ export interface components {
             started_at?: string | null;
             status: string;
         };
+        JobRunRefOut: {
+            app_name: string;
+            app_slug: string;
+            exit_code?: number | null;
+            href: string;
+            job_name: string;
+            job_run_id: string;
+            status?: string | null;
+            summary?: string | null;
+        };
         JourneyState: {
             agent_created: boolean;
             catalog_discovered: boolean;
@@ -44101,6 +44229,7 @@ export interface components {
         MessageContextClearedPart: {
             created_at?: string | null;
             message_id?: string | null;
+            reason?: "length_limit" | null;
             sender_email?: string | null;
             type: "context_cleared";
         } & {
@@ -48199,6 +48328,7 @@ export interface components {
             created?: boolean | null;
             created_at: string;
             error?: string | null;
+            error_code?: string | null;
             finished_at?: string | null;
             id: string;
             initiator_user_id?: string | null;
@@ -48671,6 +48801,9 @@ export interface components {
                 [key: string]: components["schemas"]["FieldOriginOut"][];
             };
             initiator_name?: string | null;
+            job_runs?: {
+                [key: string]: components["schemas"]["JobRunRefOut"];
+            };
             progress: components["schemas"]["ProgressOut"];
             rerun?: components["schemas"]["RerunStateOut"] | null;
             version_test: boolean;
@@ -48684,6 +48817,8 @@ export interface components {
             created_at: string;
             definition_version?: number | null;
             error?: string | null;
+            error_code?: string | null;
+            failure_reason?: string | null;
             finished_at?: string | null;
             id: string;
             initiator_name?: string | null;
@@ -48722,6 +48857,7 @@ export interface components {
             invocations: {
                 [key: string]: unknown;
             }[];
+            job?: components["schemas"]["RunJobOut"] | null;
             paths: {
                 [key: string]: unknown;
             };
@@ -48750,6 +48886,14 @@ export interface components {
             kind: "section" | "retry" | "admin" | "conversation" | "agent";
             label: string;
         };
+        RunJobOut: {
+            attempts: number;
+            due_at?: string | null;
+            last_error?: string | null;
+            max_attempts: number;
+            queued_at: string;
+            status: "queued" | "running";
+        };
         RunListConsoleOut: {
             data: components["schemas"]["RunConsoleOut"][];
             next_schedule?: components["schemas"]["RunNextScheduleOut"] | null;
@@ -48769,6 +48913,7 @@ export interface components {
             created?: boolean | null;
             created_at: string;
             error?: string | null;
+            error_code?: string | null;
             finished_at?: string | null;
             id: string;
             initiator_user_id?: string | null;
@@ -52309,6 +52454,53 @@ export interface components {
             status: "requested" | "delivered" | "rejected" | "unconfirmed";
             turn_id: string;
         };
+        StepDataLimitsOut: {
+            queries: number;
+            queries_used: number;
+            rows: number;
+            rows_used: number;
+        };
+        StepQueryIn: {
+            sql: string;
+        };
+        StepQueryOut: {
+            columns: string[];
+            limits: components["schemas"]["StepDataLimitsOut"];
+            row_count: number;
+            rows: unknown[][];
+            sources: string[];
+            truncated: boolean;
+        };
+        StepReadIn: {
+            collection: string;
+            file_id: string;
+            offset: number;
+        };
+        StepReadOut: {
+            file_id?: string | null;
+            filename?: string | null;
+            kind?: string | null;
+            limits: components["schemas"]["StepDataLimitsOut"];
+            next_offset?: number | null;
+            offset?: number | null;
+            reason?: string | null;
+            sources: string[];
+            text?: string | null;
+            total_chars?: number | null;
+            truncated?: boolean | null;
+        };
+        StepSearchIn: {
+            collection: string;
+            query: string;
+            top_k: number;
+        };
+        StepSearchOut: {
+            limits: components["schemas"]["StepDataLimitsOut"];
+            results: {
+                [key: string]: unknown;
+            }[];
+            sources: string[];
+        };
         StepsBody: {
             steps?: {
                 [key: string]: unknown;
@@ -55256,8 +55448,13 @@ export interface components {
         WorkflowActivateBody: {
             acknowledged?: string[];
             expected_active_activation_id?: string | null;
+            job_grant?: components["schemas"]["WorkflowActivationJobGrant"] | null;
             note?: string | null;
             version?: number | null;
+        };
+        WorkflowActivationJobGrant: {
+            app: string;
+            job: string;
         };
         WorkflowActivationOut: {
             acknowledgements: {
@@ -55449,6 +55646,7 @@ export interface components {
             made_on?: components["schemas"]["WorkflowEditMadeOn"] | null;
             ops?: (components["schemas"]["WorkflowEditSet"] | components["schemas"]["WorkflowEditSetBinding"] | components["schemas"]["WorkflowEditRemoveBinding"] | components["schemas"]["WorkflowEditInsert"] | components["schemas"]["WorkflowEditMove"] | components["schemas"]["WorkflowEditDelete"] | components["schemas"]["WorkflowEditAddCase"] | components["schemas"]["WorkflowEditRemoveCase"] | components["schemas"]["WorkflowEditAddBranch"] | components["schemas"]["WorkflowEditRemoveBranch"])[];
             scope_for?: string[];
+            working_copy?: boolean | null;
             yaml?: string | null;
         };
         WorkflowEditPreviewOut: {
@@ -55459,6 +55657,7 @@ export interface components {
             };
             errors: components["schemas"]["IssueOut"][];
             head_version: number;
+            next_runs?: string[];
             ops: components["schemas"]["WorkflowEditOpResult"][];
             scope: {
                 [key: string]: components["schemas"]["WorkflowEditScope"] | null;
@@ -55545,7 +55744,8 @@ export interface components {
         };
         WorkflowEditorField: {
             binding_kinds?: string[] | null;
-            control: "text" | "multiline" | "number" | "select" | "toggle" | "binding" | "text_with_refs" | "condition" | "output_fields" | "approval" | "code" | "trigger" | "inputs" | "service_app" | "service_job" | "job_params";
+            control: "text" | "multiline" | "number" | "select" | "toggle" | "binding" | "text_with_refs" | "condition" | "output_fields" | "approval" | "code" | "trigger" | "inputs" | "service_app" | "service_job" | "job_params" | "data_sources";
+            default?: number | null;
             help: string;
             key: string;
             label: string;
@@ -55642,22 +55842,50 @@ export interface components {
             service_account_id: string;
             service_account_name?: string | null;
         };
+        WorkflowLastRun: {
+            finished_at?: string | null;
+            id: string;
+            started_at?: string | null;
+            status: string;
+        };
         WorkflowListItem: {
             active_version?: number | null;
             artifact_id: string;
             instance: boolean;
+            last_run?: components["schemas"]["WorkflowLastRun"] | null;
+            latest_run_activity_at?: string | null;
             latest_version?: number | null;
+            needs_reactivation: boolean;
+            next_run_at?: string | null;
+            open_live_run?: components["schemas"]["WorkflowOpenRun"] | null;
             owner_email?: string | null;
             owner_name?: string | null;
             owner_user_id?: string | null;
             paused_reason?: string | null;
+            preview?: {
+                [key: string]: unknown;
+            } | null;
+            schedule?: string | null;
+            spaces?: components["schemas"]["WorkflowSpaceRef"][];
+            step_count: number;
+            steps?: components["schemas"]["WorkflowStepOutline"][];
+            timezone?: string | null;
             title?: string | null;
+            trigger_kind?: ("manual" | "schedule" | "webhook" | "event" | "form") | null;
             updated_at: string;
+            viewer_is_deputy: boolean;
         };
         WorkflowListResponse: {
             data: components["schemas"]["WorkflowListItem"][];
             note?: string | null;
+            spaces_enabled: boolean;
             truncated: boolean;
+        };
+        WorkflowOpenRun: {
+            created_at: string;
+            id: string;
+            started_at?: string | null;
+            state: string;
         };
         WorkflowPauseOut: {
             by: string;
@@ -55681,6 +55909,7 @@ export interface components {
             probed_connections: number;
             readiness_state: "needs_attention" | "active_ok" | "ready_to_activate";
             ready: boolean;
+            reusable_acknowledgements?: string[];
             to_confirm_count: number;
             version_number?: number | null;
         };
@@ -55747,9 +55976,19 @@ export interface components {
             versions_next_before?: number | null;
             viewer_is_deputy: boolean;
         };
+        WorkflowSpaceRef: {
+            id: string;
+            title: string;
+        };
         WorkflowStepChangeOut: {
             change: "added" | "removed" | "changed";
             name: string;
+        };
+        WorkflowStepOutline: {
+            call?: string | null;
+            kind: "agent" | "call" | "human" | "workflow" | "dedupe" | "switch" | "fork" | "loop" | "rework" | "group";
+            name: string;
+            title?: string | null;
         };
         WorkflowStepRefOut: {
             id: string;
@@ -61327,6 +61566,7 @@ export interface operations {
         parameters: {
             query?: {
                 days?: number | null;
+                service?: boolean;
             };
             header?: {
                 authorization?: string | null;
@@ -146433,6 +146673,141 @@ export interface operations {
             };
         };
     };
+    query_step_tables_api_workflow_steps_data_query_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepQueryIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepQueryOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_step_collection_file_api_workflow_steps_data_read_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepReadIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepReadOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_step_collection_api_workflow_steps_data_search_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepSearchIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepSearchOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_my_tasks_api_workflow_tasks_get: {
         parameters: {
             query?: {
@@ -146681,6 +147056,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BpmnImportOut"];
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_connection_tools_api_workflows_connection_tools_get: {
+        parameters: {
+            query: {
+                connection: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionToolsOut"];
                 };
             };
             401: {
@@ -147400,6 +147818,12 @@ export interface operations {
                 content?: never;
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

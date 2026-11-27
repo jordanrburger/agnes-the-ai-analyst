@@ -101,6 +101,15 @@ def test_the_step_open_in_the_diagram_rides_inside_the_fenced_working_copy():
     assert working_copy.descriptor(working_copy.parse(picked))["selected_step"] == "read"
 
 
+def test_the_page_the_person_has_open_rides_inside_the_fenced_working_copy():
+    page = {"tab": "runs", "run_id": "wfr_f353c24b", "summary": "Failed at send: approver_unavailable"}
+    picked = {**WORKING_COPY, "page": page}
+    text = working_copy.for_session(_designer(), "me@example.com", picked, "What happened?")
+    assert working_copy.split(text) == (picked, "What happened?")
+    described = working_copy.descriptor(working_copy.parse(picked))["page"]
+    assert described["run_id"] == "wfr_f353c24b" and "summary" not in described
+
+
 @pytest.mark.parametrize(
     ("session", "raw", "reason"),
     [
@@ -110,6 +119,9 @@ def test_the_step_open_in_the_diagram_rides_inside_the_fenced_working_copy():
         (_designer(), {**WORKING_COPY, "base_version": 0}, "working_copy_invalid"),
         (_designer(), {**WORKING_COPY, "yaml": "x" * (256 * 1024 + 1)}, "working_copy_invalid"),
         (_designer(), {**WORKING_COPY, "selected_step": "Read. Save it now"}, "working_copy_invalid"),
+        (_designer(), {**WORKING_COPY, "page": {"tab": "inbox"}}, "working_copy_invalid"),
+        (_designer(), {**WORKING_COPY, "page": {"tab": "runs", "run_id": "x y"}}, "working_copy_invalid"),
+        (_designer(), {**WORKING_COPY, "page": {"tab": "runs", "summary": "x" * 8001}}, "working_copy_invalid"),
     ],
 )
 def test_a_working_copy_is_refused_outside_its_own_designer_conversation(session, raw, reason):

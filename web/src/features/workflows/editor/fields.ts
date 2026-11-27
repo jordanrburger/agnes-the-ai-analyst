@@ -1084,6 +1084,8 @@ export function fieldControls(field: EditorField, source: Obj, ctx: ControlConte
       return [jobParamsControl(field.key, field, source, ctx)]
     case 'trigger':
       return [triggerControl(field, ctx)]
+    case 'data_sources':
+      return []
     case 'inputs':
       return inputControls(source, ctx)
     case 'code':

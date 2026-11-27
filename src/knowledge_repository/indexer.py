@@ -330,6 +330,11 @@ class VectorSource:
     def has_missing_embeddings(self, model: str) -> bool:
         return _repos()[1].has_missing_embeddings(reader=RepositoryReader.vector_state(), model=model)
 
+    def drop_retired_vectors(self, keep_model: str, limit: int) -> int:
+        return _repos()[1].drop_retired_vectors(
+            reader=RepositoryReader.vector_state(), keep_model=keep_model, limit=limit
+        )
+
 
 def _transitioning() -> bool:
     return embeddings.transition_enabled() and embeddings.vector_model_key() != embeddings.target_model_key()
@@ -341,6 +346,8 @@ def fill_target_vectors(user_id: str) -> float | None:
     if not embeddings.transition_enabled():
         return None
     target = embeddings.target_model_key()
+    if embeddings.serving_model_key() != target:
+        embeddings.forget_retired()
     _, index = _repos()
     reader = RepositoryReader.indexer(user_id)
     started = time.monotonic()

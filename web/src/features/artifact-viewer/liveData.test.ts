@@ -66,6 +66,20 @@ describe('live-data status reads', () => {
     expect(readStatus.mock.calls.length).toBeGreaterThan(0)
   })
 
+  it('lets a frame that loads during the first read reuse it instead of reading again', async () => {
+    let answer: (s: DataStatus) => void = () => undefined
+    const { live, readStatus } = setup(
+      () => new Promise<DataStatus>((resolve) => (answer = resolve)),
+    )
+    void live.read()
+    live.frameLoaded()
+    answer(status())
+    await advance(0)
+    expect(readStatus).toHaveBeenCalledTimes(1)
+    live.frameLoaded()
+    expect(readStatus).toHaveBeenCalledTimes(2)
+  })
+
   it('keeps one read in flight and backs off after 429', async () => {
     let answer: (s: DataStatus) => void = () => undefined
     const { live, readStatus } = setup(

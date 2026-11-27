@@ -20,10 +20,17 @@ from urllib.parse import urlencode
 import typer
 
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_post_json
+from src.marketplace_ids import marketplace_id_hint
 
 marketplace_app = typer.Typer(
     help="Browse and manage your Agnes marketplace stack — see also `agnes library` for the unified view"
 )
+
+
+def _echo_marketplace_error(e: V2ClientError) -> None:
+    typer.echo(str(e), err=True)
+    if e.status_code == 404:
+        typer.echo(marketplace_id_hint("`agnes marketplace search`"), err=True)
 
 
 def _parse_id(item_id: str) -> tuple[str, str, str]:
@@ -107,7 +114,7 @@ def detail(
         else:
             body = api_get_json(f"/api/marketplace/flea/{part1}/detail")
     except V2ClientError as e:
-        typer.echo(str(e), err=True)
+        _echo_marketplace_error(e)
         raise typer.Exit(1)
 
     if json_out:
@@ -252,7 +259,7 @@ def _handle_install_error(e: V2ClientError) -> None:
     elif e.status_code == 403:
         typer.echo("You do not have permission to access this plugin.", err=True)
     else:
-        typer.echo(str(e), err=True)
+        _echo_marketplace_error(e)
 
 
 # --------------------------------------------------------------------------- #
