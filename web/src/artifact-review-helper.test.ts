@@ -136,6 +136,75 @@ describe('artifact review helper passage selection', () => {
   })
 })
 
+describe('artifact review helper suggest text', () => {
+  function selectInViewer(config: Record<string, unknown>) {
+    document.body.innerHTML = '<p id="a">Revenue is booked monthly.</p>'
+    const range = document.createRange()
+    range.selectNodeContents(document.querySelector('#a')!)
+    vi.spyOn(range, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 120, 16))
+    const sent: Record<string, unknown>[] = []
+    vi.spyOn(window, 'postMessage').mockImplementation((message: unknown) => {
+      sent.push(message as Record<string, unknown>)
+    })
+    vi.spyOn(window, 'getSelection').mockReturnValue({
+      isCollapsed: false,
+      rangeCount: 1,
+      getRangeAt: () => range,
+      toString: () => 'Revenue is booked monthly.',
+    } as unknown as Selection)
+    vi.spyOn(window, 'setTimeout').mockImplementation(((fn: () => void) => {
+      fn()
+      return 0
+    }) as unknown as typeof window.setTimeout)
+    const script = document.createElement('script')
+    script.setAttribute('data-origin', 'https://reader.example')
+    script.setAttribute('data-mode', 'viewer')
+    vi.spyOn(document, 'currentScript', 'get').mockReturnValue(script)
+    track(document)
+    track(window)
+    new Function(HELPER)()
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { type: 'pub-config', link: false, ...config },
+        origin: 'https://reader.example',
+        source: window.parent,
+      }),
+    )
+    document.dispatchEvent(new Event('mouseup'))
+    return sent
+  }
+
+  const chipButton = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('[data-pub-chip] button')].find(
+      (b) => b.textContent === label,
+    )
+
+  it('offers Suggest text beside Comment when the viewer asks for it, and opens a suggestion', () => {
+    const sent = selectInViewer({ comment: true, suggest: true })
+    expect(chipButton('Comment')).toBeDefined()
+    chipButton('Suggest text')!.click()
+    expect(sent.filter((m) => m.type === 'pub-comment')).toEqual([
+      expect.objectContaining({
+        type: 'pub-comment',
+        exact: 'Revenue is booked monthly.',
+        suggest: true,
+      }),
+    ])
+  })
+
+  it('offers no Suggest text when the viewer does not ask for it', () => {
+    selectInViewer({ comment: true })
+    expect(chipButton('Comment')).toBeDefined()
+    expect(chipButton('Suggest text')).toBeUndefined()
+  })
+
+  it('offers no Suggest text to someone who cannot comment', () => {
+    selectInViewer({ comment: false, suggest: true, ask: 'Ask Agnes about this' })
+    expect(chipButton('Ask Agnes about this')).toBeDefined()
+    expect(chipButton('Suggest text')).toBeUndefined()
+  })
+})
+
 function loadWithAnchors(html: string, anchors: { tid: string; exact: string }[]) {
   document.body.innerHTML = html
   vi.spyOn(window, 'postMessage').mockImplementation(() => {})
@@ -674,5 +743,209 @@ describe('artifact review helper bilingual documents', () => {
     const send = loadWithAnchors(BILINGUAL, [{ tid: 't1', exact: 'Acme says yes' }])
     send([])
     expect(document.body.innerHTML).toBe(BILINGUAL)
+  })
+})
+
+describe('artifact review helper sentence marks', () => {
+  const A = 'bs_0123456789abcdef'
+  const B = 'bs_fedcba9876543210'
+
+  function load(html: string, mode: 'viewer' | null, top: (el: Element) => number = () => 0) {
+    document.body.innerHTML = html
+    document.body.removeAttribute('data-pub-bp-column')
+    for (const el of Array.from(document.querySelectorAll('[data-bp], p'))) {
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+        top: top(el),
+        bottom: top(el) + 20,
+        left: 100,
+        right: el.tagName === 'P' ? 820 : 400,
+        width: 300,
+        height: 20,
+        x: 100,
+        y: top(el),
+        toJSON: () => ({}),
+      } as DOMRect)
+    }
+    const sent: { type: string; marks?: { sid: string; top: number }[]; edge?: number }[] = []
+    vi.spyOn(window, 'postMessage').mockImplementation((message: unknown) => {
+      sent.push(message as (typeof sent)[number])
+    })
+    vi.useFakeTimers()
+    const script = document.createElement('script')
+    script.setAttribute('data-origin', 'https://reader.example')
+    if (mode) script.setAttribute('data-mode', mode)
+    vi.spyOn(document, 'currentScript', 'get').mockReturnValue(script)
+    track(document)
+    track(window)
+    new Function(HELPER)()
+    return () => sent.filter((m) => m.type === 'pub-bp-marks')
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('reports where each sentence of a Brain page starts, in page pixels', () => {
+    vi.spyOn(window, 'pageYOffset', 'get').mockReturnValue(100)
+    const marks = load(
+      `<p><span data-bp="${A}">Revenue is booked monthly.</span> <span data-bp="${B}">It is in EUR.</span></p>` +
+        '<p><span data-bp="mem_1">Not a sentence id.</span></p>',
+      'viewer',
+      (el) => (el.getAttribute('data-bp') === B ? 40 : 20),
+    )
+    expect(marks()).toEqual([
+      {
+        type: 'pub-bp-marks',
+        marks: [
+          { sid: A, top: 120 },
+          { sid: B, top: 140 },
+        ],
+        edge: 820,
+      },
+    ])
+  })
+
+  it('reports again after the window is resized, at most every 200 ms', () => {
+    const marks = load(`<p><span data-bp="${A}">Revenue is booked monthly.</span></p>`, 'viewer')
+    window.dispatchEvent(new Event('resize'))
+    window.dispatchEvent(new Event('resize'))
+    expect(marks()).toHaveLength(1)
+    vi.advanceTimersByTime(200)
+    expect(marks()).toHaveLength(2)
+  })
+
+  it('reports again when the viewer asks, and only when the viewer asks', () => {
+    const marks = load(`<p><span data-bp="${A}">Revenue is booked monthly.</span></p>`, 'viewer')
+    const ask = (origin: string, source: MessageEventSource | null) =>
+      window.dispatchEvent(
+        new MessageEvent('message', { data: { type: 'pub-bp-report' }, origin, source }),
+      )
+    ask('https://elsewhere.example', window.parent)
+    expect(marks()).toHaveLength(1)
+    ask('https://reader.example', window.parent)
+    expect(marks()).toHaveLength(2)
+  })
+
+  it('keeps a margin for the dots of the busiest line only once the viewer asks for them', () => {
+    load(
+      `<p><span data-bp="${A}">Revenue is booked monthly.</span> <span data-bp="${B}">It is in EUR.</span></p>`,
+      'viewer',
+      () => 20,
+    )
+    const gutter = () =>
+      Array.from(document.querySelectorAll('style'))
+        .map((s) => s.textContent)
+        .find((t) => t?.includes('padding-right'))
+    expect(gutter()).toBeUndefined()
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { type: 'pub-bp-report' },
+        origin: 'https://reader.example',
+        source: window.parent,
+      }),
+    )
+    expect(gutter()).toBe('html [data-pub-bp-column]{padding-right:50px!important}')
+    expect(document.body.hasAttribute('data-pub-bp-column')).toBe(true)
+  })
+
+  it('keeps the margin on the content column of a Markdown page and puts the dots past its text', () => {
+    const marks = load(
+      `<main><p><span data-bp="${A}">Revenue is booked monthly.</span></p>` +
+        `<p><span data-bp="${B}">It is in EUR.</span></p></main>`,
+      'viewer',
+      (el) => (el.getAttribute('data-bp') === B ? 40 : 20),
+    )
+    const main = document.querySelector('main') as HTMLElement
+    vi.spyOn(main, 'getBoundingClientRect').mockReturnValue({
+      top: 0,
+      bottom: 400,
+      left: 20,
+      right: 840,
+      width: 820,
+      height: 400,
+      x: 20,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect)
+    const real = window.getComputedStyle.bind(window)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element) =>
+      el === main && main.hasAttribute('data-pub-bp-column')
+        ? ({ paddingRight: '32px' } as CSSStyleDeclaration)
+        : real(el),
+    )
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { type: 'pub-bp-report' },
+        origin: 'https://reader.example',
+        source: window.parent,
+      }),
+    )
+    const rule = Array.from(document.querySelectorAll('style'))
+      .map((s) => s.textContent)
+      .find((t) => t?.includes('padding-right'))
+    expect(rule).toBe('html [data-pub-bp-column]{padding-right:32px!important}')
+    expect(main.hasAttribute('data-pub-bp-column')).toBe(true)
+    expect(document.body.hasAttribute('data-pub-bp-column')).toBe(false)
+    expect(marks().at(-1)?.edge).toBe(808)
+  })
+
+  it('says nothing on a document without sentence spans', () => {
+    const marks = load('<p>Plain prose.</p>', 'viewer')
+    window.dispatchEvent(new Event('resize'))
+    vi.advanceTimersByTime(200)
+    expect(marks()).toEqual([])
+  })
+
+  it('says nothing outside the viewer', () => {
+    const marks = load(`<p><span data-bp="${A}">Revenue is booked monthly.</span></p>`, null)
+    expect(marks()).toEqual([])
+    expect(document.head.innerHTML).not.toContain('padding-right')
+  })
+
+  it('finds each listed sentence by its text, in page order, once per occurrence', () => {
+    const C = 'bs_00000000000000cc'
+    const D = 'bs_00000000000000dd'
+    const tops = new Map<string, number>([
+      ['first', 20],
+      ['second', 40],
+    ])
+    const found: string[] = []
+    const proto = Range.prototype as unknown as { getClientRects?: () => DOMRect[] }
+    proto.getClientRects = function (this: Range) {
+      found.push(this.toString())
+      const block = (this.startContainer as Text).parentElement?.closest('p')
+      return [{ top: tops.get(block?.id ?? '') ?? 0 } as DOMRect]
+    }
+    try {
+      const marks = load(
+        '<h1>Same.</h1><p id="first"><strong>In short:</strong> Same.</p>\n' +
+          '<p id="second">Data   lands in <a href="https://x.test">Snowflake</a> daily. Same.</p>',
+        'viewer',
+      )
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: {
+            type: 'pub-bp-report',
+            sentences: [
+              { sid: A, text: 'Same.' },
+              { sid: D, text: 'Not on this page.' },
+              { sid: B, text: 'Data lands in Snowflake daily.' },
+              { sid: C, text: 'Same.' },
+              { sid: 'mem_1', text: 'Same.' },
+            ],
+          },
+          origin: 'https://reader.example',
+          source: window.parent,
+        }),
+      )
+      expect(marks().at(-1)?.marks).toEqual([
+        { sid: A, top: 20 },
+        { sid: B, top: 40 },
+        { sid: C, top: 40 },
+      ])
+      expect(found.slice(-3)).toEqual(['Same.', 'Data   lands in Snowflake daily.', 'Same.'])
+    } finally {
+      delete proto.getClientRects
+    }
   })
 })

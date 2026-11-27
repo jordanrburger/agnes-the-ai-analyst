@@ -756,8 +756,25 @@ html.agnes-presenting .pubmenu-notice { display: none; }
       " — the author limits how often this data is refreshed.";
   }
 
+  var REFRESH_LABEL = "Refresh data";
+  var REFRESHING_LABEL = "Refreshing data\u2026";
+
+  function setRefreshBusy(busy) {
+    if (busy) {
+      refreshBtn.disabled = true;
+      refreshBtn.setAttribute("aria-busy", "true");
+      refreshBtn.textContent = REFRESHING_LABEL;
+      return;
+    }
+    if (refreshBtn.getAttribute("aria-busy") !== "true") { return; }
+    refreshBtn.removeAttribute("aria-busy");
+    refreshBtn.disabled = false;
+    refreshBtn.textContent = REFRESH_LABEL;
+  }
+
   function renderFreshness() {
     var info = state();
+    setRefreshBusy(!!(info && info.refreshing));
     if (info && info.disconnected) {
       /* The data token could not be renewed: nothing more will load. The
          status bar (always present, unlike this menu) carries the "reload"
@@ -828,20 +845,14 @@ html.agnes-presenting .pubmenu-notice { display: none; }
   }
 
   refreshBtn.addEventListener("click", function () {
-    if (refreshBtn.getAttribute("aria-disabled") === "true") { return; }
+    if (refreshBtn.disabled || refreshBtn.getAttribute("aria-disabled") === "true") { return; }
     if (!window.Agnes || typeof window.Agnes.refresh !== "function") { return; }
-    refreshBtn.disabled = true;
-    refreshBtn.textContent = "Refreshing...";
-    window.Agnes.refresh().then(function () {
-      refreshBtn.textContent = "Refresh data";
-      refreshBtn.disabled = false;
-      renderFreshness();
-    }, function () {
+    window.Agnes.refresh().then(renderFreshness, function () {
       /* Say so rather than reporting a refresh that did not happen. */
-      refreshBtn.textContent = "Refresh failed";
-      refreshBtn.disabled = false;
       renderFreshness();
+      refreshBtn.textContent = "Refresh failed";
     });
+    renderFreshness();
   });
 
   /* The helper's tag is appended AFTER this one, so `window.Agnes` does not
@@ -854,6 +865,7 @@ html.agnes-presenting .pubmenu-notice { display: none; }
     window.Agnes.onData(function () { renderFreshness(); });
   });
   document.addEventListener("agnes:data-disconnected", renderFreshness);
+  document.addEventListener("agnes:data-refreshing", renderFreshness);
 
   /* --- primary actions: Copy link, Comment -------------------------------
      Two real buttons/links side by side, the loudest affordances in the

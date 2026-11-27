@@ -440,3 +440,51 @@ export function languageName(code: string): string {
     return code
   }
 }
+
+export interface BpMark {
+  sid: string
+  top: number
+}
+
+const BP_SID = /^bs_[0-9a-f]{16}$/
+const BP_MAX = 2000
+const BP_EDGE_MAX = 100_000
+
+export function parseBpMarks(msg: FrameMessage): BpMark[] | null {
+  if (msg.type !== 'pub-bp-marks' || !Array.isArray(msg.marks)) return null
+  if (msg.marks.length > BP_MAX) return null
+  const marks: BpMark[] = []
+  for (const raw of msg.marks as unknown[]) {
+    if (!raw || typeof raw !== 'object') return null
+    const { sid, top } = raw as { sid?: unknown; top?: unknown }
+    if (typeof sid !== 'string' || !BP_SID.test(sid)) return null
+    if (typeof top !== 'number' || !Number.isFinite(top) || top < 0) return null
+    marks.push({ sid, top })
+  }
+  return marks
+}
+
+export interface BpSentence {
+  id: string
+  text: string
+}
+
+const BP_TEXT_MAX = 2000
+
+export function bpReport(sentences: readonly BpSentence[] | null | undefined): FrameMessage {
+  if (!sentences) return { type: 'pub-bp-report' }
+  const out: { sid: string; text: string }[] = []
+  for (const { id, text } of sentences) {
+    if (out.length >= BP_MAX) break
+    if (!BP_SID.test(id) || !text) continue
+    out.push({ sid: id, text: text.slice(0, BP_TEXT_MAX) })
+  }
+  return { type: 'pub-bp-report', sentences: out }
+}
+
+export function parseBpEdge(msg: FrameMessage): number | null {
+  const edge = msg.edge
+  return typeof edge === 'number' && Number.isFinite(edge) && edge >= 0 && edge <= BP_EDGE_MAX
+    ? edge
+    : null
+}

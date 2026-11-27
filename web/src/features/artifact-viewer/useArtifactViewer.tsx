@@ -122,6 +122,9 @@ import {
   navigateRequest,
   openHref,
   openRequest,
+  bpReport,
+  parseBpEdge,
+  parseBpMarks,
   samePageLink,
   postToFrame as sendToFrame,
   requestId,
@@ -130,6 +133,8 @@ import {
   spaceTrailFor,
   translatedOf,
   userActivation,
+  type BpMark,
+  type BpSentence,
   type NavigateRequest,
 } from './bridge'
 import type { DataProgress, DataStatus } from './liveData'
@@ -152,6 +157,21 @@ import {
 } from '../agnes-panel/panel'
 import type { AskAnswer } from '../ask-dock/useAskThread'
 import { ChangePill, LeaveComment, cantChange, commentFromQuestion } from './agnesExtras'
+import {
+  BRAIN_SUGGESTIONS_PANEL,
+  BrainSuggestionsPanel,
+  SUGGESTED_TEXT,
+  suggestionsNotice,
+  useBrainSuggestions,
+} from './BrainSuggestionsPanel'
+import {
+  SOURCE_PANEL,
+  ScrollFeed,
+  SourceCardPanel,
+  SourceNoteLayer,
+  useBrainSentences,
+  useSourceCard,
+} from './SourceNotes'
 import {
   AnswerEdits,
   changeWords,
@@ -310,6 +330,9 @@ export function useArtifactViewer(
   const data = artifact.data
   const viewer = data?.viewer ?? null
   const trashed = data?.status === 'trashed'
+  const brain = viewer?.is_brain === true && !trashed
+  const brainRef = useRef(brain)
+  brainRef.current = brain
   const manage = at(viewer?.level, 'manage')
   const [openedFullPage, setOpenedFullPage] = useState<boolean | null>(null)
   const fullPage = openedFullPage ?? (data ? data.open_as === 'full_page' : null)
@@ -1080,6 +1103,7 @@ export function useArtifactViewer(
       picked === null &&
       (!!wc.copy || showing === head),
     quick: quickOn ? Object.keys(QUICK_PROMPTS) : [],
+    suggest: brain,
   }
   const typed = useTypedEdits({
     api,
@@ -1209,6 +1233,35 @@ export function useArtifactViewer(
       null)
     : null
   const shownPage = onPage && viewedPage ? viewedPage.id : null
+  const brainArtifact = brain && !onPage ? id : null
+  const suggestions = useBrainSuggestions(api, brainArtifact)
+  const suggestionCount =
+    brainArtifact && !suggestions.isError ? (suggestions.data?.length ?? 0) : 0
+  const suggestionsGone = suggestions.isError || (suggestions.isSuccess && suggestionCount === 0)
+  useEffect(() => {
+    if (panel === BRAIN_SUGGESTIONS_PANEL && (brainArtifact === null || suggestionsGone))
+      setPanel(null)
+  }, [panel, brainArtifact, suggestionsGone])
+  const [sourceSid, setSourceSid] = useState<string | null>(null)
+  const [bpMarks, setBpMarks] = useState<{ marks: BpMark[]; edge: number | null } | null>(null)
+  const scrollFeed = useMemo(() => new ScrollFeed(), [])
+  const sourceCard = useSourceCard(api, id, brainArtifact ? sourceSid : null, showing, head)
+  const brainSentences = useBrainSentences(api, brainArtifact, showing, head)
+  const bpSentencesRef = useRef<BpSentence[] | null>(null)
+  bpSentencesRef.current = brainSentences.data ?? null
+  useEffect(() => {
+    if (panel === null) setSourceSid(null)
+    else if (panel === SOURCE_PANEL && (brainArtifact === null || sourceSid === null))
+      setPanel(null)
+  }, [panel, brainArtifact, sourceSid])
+  const openSource = (sid: string) => {
+    if (panel === SOURCE_PANEL && sourceSid === sid) {
+      setPanel(null)
+      return
+    }
+    setSourceSid(sid)
+    setPanel(SOURCE_PANEL)
+  }
   const pageMissing = onPage && pageList.isSuccess && !viewedPage
   const pageVersion =
     viewedPage && search.page_version && search.page_version <= (viewedPage.latest_version ?? 0)
@@ -1346,7 +1399,7 @@ export function useArtifactViewer(
   }, [anchors])
   const commentsCtxRef = useRef(commentsCtx)
   commentsCtxRef.current = commentsCtx
-  const { setPassage, setOffer, focus, showAll, setPlaces } = comments
+  const { setPassage, setOffer, setDraft, focus, showAll, setPlaces } = comments
   useEffect(() => setPlaces(null), [askedPage, setPlaces])
   const selectPassage = useRef(comments.select)
   selectPassage.current = comments.select
@@ -1381,6 +1434,9 @@ export function useArtifactViewer(
   const onFrameReady = useRef(() => {})
   onFrameReady.current = () => {
     setFrameSelecting(false)
+    setBpMarks(null)
+    scrollFeed.set(0)
+    if (brainRef.current) postToFrame(bpReport(bpSentencesRef.current))
     postToFrame({ type: 'pub-anchors', anchors: anchorsRef.current })
     postToFrame({
       type: 'pub-config',
@@ -1419,6 +1475,8 @@ export function useArtifactViewer(
         const quote = framePassage(msg)
         if (!quote || mayComment.current !== true || msg.changed === true) return
         setPassage(quote)
+        if (msg.suggest === true && brainRef.current)
+          setDraft((now) => (now.trim() ? now : SUGGESTED_TEXT))
         setPanel('comments')
       } else if (msg.type === 'pub-ask') {
         const asked = framePassage(msg)
@@ -1468,7 +1526,13 @@ export function useArtifactViewer(
       } else if (msg.type === 'pub-edit-tip-shown') {
         setTipShown(true)
       } else if (msg.type === 'pub-scroll') {
-        scrolled.current = Number(msg.y) || 0
+        const y = Number(msg.y)
+        scrolled.current = Number.isFinite(y) && y > 0 ? y : 0
+        scrollFeed.set(scrolled.current)
+      } else if (msg.type === 'pub-bp-marks') {
+        if (msg.page != null) return
+        const marks = parseBpMarks(msg)
+        if (marks) setBpMarks({ marks, edge: parseBpEdge(msg) })
       } else if (msg.type === 'pub-open' && typeof msg.tid === 'string') {
         focus(msg.tid)
         setPanel('comments')
@@ -1476,7 +1540,7 @@ export function useArtifactViewer(
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [setPassage, focus, setPlaces])
+  }, [setPassage, setDraft, focus, setPlaces, scrollFeed])
   const shownPageRef = useRef<string | null>(null)
   shownPageRef.current = shownPage
   const securityContext = `${bootstrap.user.id ?? ''}`
@@ -2008,6 +2072,19 @@ export function useArtifactViewer(
         />
       ),
     },
+    ...(brainArtifact && suggestionCount > 0
+      ? [
+          {
+            value: BRAIN_SUGGESTIONS_PANEL,
+            label: 'Suggested changes',
+            count: suggestionCount,
+            body: <BrainSuggestionsPanel api={api} artifactId={brainArtifact} />,
+          },
+        ]
+      : []),
+    ...(brainArtifact && sourceSid
+      ? [{ value: SOURCE_PANEL, label: 'Source', body: <SourceCardPanel query={sourceCard} /> }]
+      : []),
     ...(agnes.panel
       ? [
           classicOpen && embedTarget && handle?.classicBody
@@ -2041,6 +2118,12 @@ export function useArtifactViewer(
           lang,
         )
   const preparedKey = early ? readingFrameKey(early.version, null, 0, early.lang) : null
+  useEffect(() => {
+    setSourceSid(null)
+  }, [showing])
+  useEffect(() => {
+    if (brainArtifact) sendToFrame(frameRef.current, bpReport(brainSentences.data))
+  }, [brainArtifact, brainSentences.data])
   const frameless =
     artifact.isError ||
     (!!data &&
@@ -2438,6 +2521,9 @@ export function useArtifactViewer(
           <NoticeSlot
             items={[
               ...offerItems(a.ownership_transfer, at(a.viewer?.level, 'owner'), offerDecision),
+              ...(panel === BRAIN_SUGGESTIONS_PANEL
+                ? []
+                : suggestionsNotice(suggestionCount, () => setPanel(BRAIN_SUGGESTIONS_PANEL))),
               ...bannerItems({
                 draftBar:
                   !at(a.viewer?.level, 'manage') &&
@@ -2648,6 +2734,17 @@ export function useArtifactViewer(
             accessHref={accessRequestHref(a.url)}
             loadKey={readingKey}
             prepared={readingKey === preparedKey ? prepared : null}
+            overlay={
+              brainArtifact && bpMarks ? (
+                <SourceNoteLayer
+                  feed={scrollFeed}
+                  marks={bpMarks.marks}
+                  edge={bpMarks.edge}
+                  active={panel === SOURCE_PANEL ? sourceSid : null}
+                  onOpen={openSource}
+                />
+              ) : undefined
+            }
             onState={(next) => {
               if (next === 'blocked' || next === 'failed') settleFrame()
             }}

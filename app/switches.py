@@ -107,9 +107,9 @@ class Switch:
     runtime_view: str | None = None
 
 
-def _chat_admin_policy_switches() -> tuple["Switch", ...]:
-    from src.chat_admin_policy import CATEGORY_DESCRIPTIONS, POLICIES
+def _chat_admin_policy_switches() -> tuple[Switch, ...]:
     from src.chat_admin_policy import CATEGORIES as CHAT_ADMIN_CATEGORIES
+    from src.chat_admin_policy import CATEGORY_DESCRIPTIONS, POLICIES
 
     return tuple(
         Switch(
@@ -775,9 +775,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="mcp_edge_identity",
-        purpose="rollout",
-        issue=6723,
-        introduced="2026-11-06",
+        purpose="config",
         config_keys=("features", "mcp_edge_identity"),
         env_var="",
         kind="bool",
@@ -792,6 +790,7 @@ SWITCHES: tuple[Switch, ...] = (
             "edge client, which gets every tool the account may use, narrowed only by "
             "mcp_edge_identity.tool_allowlist; every call is audited. Off: the "
             "assertion header is ignored and the endpoint accepts only its own OAuth tokens and PATs."
+            " Config: it needs an identity-aware edge proxy in front of the instance."
         ),
     ),
     Switch(
@@ -981,10 +980,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5288,
         introduced="2026-10-26",
+        default_on_since="2026-11-26",
         config_keys=("access_policies", "native_preview_enabled"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -1639,10 +1639,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=7803,
         introduced="2026-11-19",
+        default_on_since="2026-11-26",
         config_keys=("features", "chat_admin_reads"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -2003,6 +2004,34 @@ SWITCHES: tuple[Switch, ...] = (
             "`fast_path_decisions` and reported in memory loop health. Needs `session_analysis` and "
             "`corporate_memory_v2` on and a Postgres-backed instance. Off: nothing is scored or queued. Read on "
             "every turn."
+        ),
+    ),
+    Switch(
+        name="brain_autopilot",
+        purpose="rollout",
+        issue=8420,
+        introduced="2026-11-26",
+        config_keys=("features", "brain_autopilot"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Brain autopilot: company memory runs on its own, with no person asked before a fact is stored. "
+            "Capture keeps every correction and taught fact (a quote is matched loosely against all user turns or "
+            "falls back to the person's own turn; an empty statement gets one stricter retry). A conversation with "
+            "company signals is proposed at once, without memory domains; no memory checks or rechecks run; one "
+            "model call approves or rejects each create, update or retire proposal, shown as Approved or Rejected "
+            "by Agnes with its reason. A conflict with stored memory goes to the people behind each version and "
+            "the owner of a metric it names, as decision cards and an Agnes comment on the Brain page; an agreed "
+            "metric or glossary term, or widening an item, also stays with people. Conversations get company "
+            "memory as Brain pages (an index, the best-matching page, the brain_page tool) in one company Brain "
+            "Space, and company facts reach everyone whatever their memory domain; group, person and agent scopes "
+            "and the restricted-source guard still apply. Domains stay stored, so turning it off restores the old "
+            "reach. Needs `corporate_memory_v2` on. Off: capture, proposals, checks, review, conflicts and "
+            "delivery work as before. Read on every call."
         ),
     ),
     Switch(
@@ -2384,10 +2413,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5762,
         introduced="2026-10-27",
+        default_on_since="2026-11-26",
         config_keys=("features", "semantic_source_vault_token_enabled"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3482,10 +3512,11 @@ SWITCHES: tuple[Switch, ...] = (
         name="telemetry_session_download",
         purpose="rollout",
         introduced="2026-10-08",
+        default_on_since="2026-11-26",
         config_keys=("features", "telemetry_session_download"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3503,10 +3534,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5398,
         introduced="2026-10-26",
+        default_on_since="2026-11-26",
         config_keys=("features", "open_counts"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3571,9 +3603,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="directory",
-        purpose="rollout",
-        issue=4789,
-        introduced="2026-10-22",
+        purpose="config",
         config_keys=("features", "directory"),
         env_var="",
         kind="bool",
@@ -3590,13 +3620,13 @@ SWITCHES: tuple[Switch, ...] = (
             "MCP tools are hidden, and the Activity center leaderboard takes its teams from groups even "
             "when `instance.activity_leaderboard_teams` is `directory`; rows already imported stay "
             "stored. These routes are also available while the `people` switch is on. Postgres only. Read on every request."
+            " Config: it holds the organization's structure from its HR system or identity provider, "
+            "which not every instance has; importing needs it or `people` on."
         ),
     ),
     Switch(
         name="people",
-        purpose="rollout",
-        issue=6806,
-        introduced="2026-11-07",
+        purpose="config",
         config_keys=("features", "people"),
         env_var="",
         kind="bool",
@@ -3619,13 +3649,13 @@ SWITCHES: tuple[Switch, ...] = (
             "stored stay stored. An agent proposes its own Responsibilities and Capabilities only while agent "
             "conversations and agent chat setup are on, because the owner confirms them as a setting change; "
             "without them the owner writes those lines. Postgres only. Read on every request."
+            " Config: showing the organization's structure is the instance's choice; "
+            "importing or syncing that structure needs it on."
         ),
     ),
     Switch(
         name="unit_groups",
-        purpose="rollout",
-        issue=7910,
-        introduced="2026-11-20",
+        purpose="config",
         config_keys=("features", "unit_groups"),
         env_var="",
         kind="bool",
@@ -3641,6 +3671,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Off: the unit-group routes answer `409 unit_groups_disabled`, so nobody creates or re-points one; "
             "a unit group created while it was on keeps following the directory, and the import guard still "
             "protects it, until an admin deletes the group. Postgres only. Read on every request."
+            " Config: driving access groups from the directory is the admin's choice."
         ),
     ),
     Switch(
@@ -3648,10 +3679,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=4795,
         introduced="2026-10-22",
+        default_on_since="2026-11-26",
         config_keys=("features", "activity_skills"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -3686,8 +3718,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="claude_http_mcp",
-        purpose="rollout",
-        introduced="2026-10-02",
+        purpose="config",
         config_keys=("features", "claude_http_mcp"),
         env_var="AGNES_CLAUDE_HTTP_MCP",
         kind="bool",
@@ -3699,6 +3730,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Register the hosted HTTP MCP server (`agnes_server`) in Claude Code next to the "
             "local stdio server when the CLI converges the user-scope layer. Off: Claude Code "
             "keeps the local stdio server only, as before. Codex is unaffected by this switch."
+            " Config: an instance turns it on once its hosted MCP endpoint is reachable from people's machines."
         ),
     ),
     Switch(
@@ -3985,9 +4017,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="channel_shared_context",
-        purpose="rollout",
-        issue=5151,
-        introduced="2026-10-27",
+        purpose="config",
         config_keys=("features", "channel_shared_context_enabled"),
         env_var="",
         kind="bool",
@@ -4008,6 +4038,7 @@ SWITCHES: tuple[Switch, ...] = (
             "`404 channel_shared_context_disabled` or `404 collaborative_sessions_disabled`, contributed channels "
             "and sessions refuse new turns, the session MCP tools are hidden and nothing is deleted; Team channels "
             "are unaffected. Postgres only."
+            " Config: letting members lend their tools to colleagues is the organization's sharing choice."
         ),
     ),
     Switch(
@@ -4107,9 +4138,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="computers",
-        purpose="rollout",
-        issue=6630,
-        introduced="2026-11-05",
+        purpose="config",
         config_keys=("features", "computers_enabled"),
         env_var="",
         kind="bool",
@@ -4123,13 +4152,12 @@ SWITCHES: tuple[Switch, ...] = (
             "REST routes and the CLI, including snapshots. Off by default. Off: the routes answer "
             "`404 computers_disabled`, "
             "the page and tab are not shown and no machine is started. Read on every request."
+            " Config: it needs a host that runs the machines."
         ),
     ),
     Switch(
         name="computer_browser",
-        purpose="rollout",
-        issue=6846,
-        introduced="2026-11-07",
+        purpose="config",
         config_keys=("features", "computer_browser_enabled"),
         env_var="",
         kind="bool",
@@ -4144,6 +4172,7 @@ SWITCHES: tuple[Switch, ...] = (
             "site. Needs `computers`. Off by default. Off: computer conversations get no browser tools and the "
             "sites, logins, teach and login-store routes answer `404 computer_browser_disabled`. Read when a "
             "conversation starts."
+            " Config: giving agents a browser that keeps sign-ins is the organization's choice."
         ),
     ),
     Switch(
@@ -4985,9 +5014,7 @@ SWITCHES: tuple[Switch, ...] = (
     ),
     Switch(
         name="usage_visible_to_everyone",
-        purpose="rollout",
-        issue=5376,
-        introduced="2026-10-23",
+        purpose="config",
         config_keys=("features", "usage_visible_to_everyone"),
         env_var="",
         kind="bool",
@@ -5004,13 +5031,12 @@ SWITCHES: tuple[Switch, ...] = (
             "ingest runs and every transcript stay each person's own, and chat agents, channels and service "
             "accounts do not get the table. Who sees it at all is still the agnes-usage package grant. "
             "Off: the table is hidden and a query on it is refused."
+            " Config: whether everyone reads everyone's sessions is the organization's privacy choice."
         ),
     ),
     Switch(
         name="super_admin",
-        purpose="rollout",
-        issue=5252,
-        introduced="2026-10-22",
+        purpose="config",
         config_keys=("access", "super_admin_enabled"),
         env_var="",
         kind="bool",
@@ -5030,6 +5056,7 @@ SWITCHES: tuple[Switch, ...] = (
             "an admin without those rights no longer reads other people's transcripts or the audit trail of "
             "everyone. Applies only while at least one email is listed and the instance runs on Postgres; "
             "otherwise it behaves as off and `/api/health` reports why. Off: every check is today's admin check."
+            " Config: the operator picks this security posture per instance."
         ),
     ),
     Switch(
@@ -5037,10 +5064,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5281,
         introduced="2026-10-22",
+        default_on_since="2026-11-26",
         config_keys=("features", "quiet_telemetry"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -5103,10 +5131,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5705,
         introduced="2026-10-27",
+        default_on_since="2026-11-26",
         config_keys=("features", "telemetry_health"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -5169,10 +5198,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5625,
         introduced="2026-10-26",
+        default_on_since="2026-11-26",
         config_keys=("features", "agnes_private_everywhere"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -5233,10 +5263,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5778,
         introduced="2026-10-27",
+        default_on_since="2026-11-26",
         config_keys=("features", "admin_server_resources"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -5486,7 +5517,8 @@ SWITCHES: tuple[Switch, ...] = (
             "`admin_telemetry_ingest_status`) shows the inbox depth, the oldest waiting batch and failed "
             "batches by reason. Off: each request does the session work itself, as before; the worker keeps "
             "emptying whatever is still in the inbox, so turning it off strands nothing. Needs the `ingest` "
-            "worker lane, which is on by default. Postgres only. Read on every request."
+            "worker lane; deployments that select worker lanes explicitly must include `ingest` before enabling this. "
+            "Postgres only. Read on every request."
         ),
     ),
     Switch(
@@ -5494,10 +5526,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=5705,
         introduced="2026-11-05",
+        default_on_since="2026-11-26",
         config_keys=("features", "otlp_grouped_drain"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -6204,7 +6237,10 @@ SWITCHES: tuple[Switch, ...] = (
             "cookie that `POST /api/data-apps/{slug}/preview-grant` sets, with an Ask bar whose answers appear in a "
             "panel on the same page (the `data-app-ask` chat profile) for a person who can chat, and pinning an app, "
             "or one tab of an app, to the left menu, per person, at most 12 (`GET/POST /api/nav-pins` and `DELETE "
-            "/api/nav-pins/{id}`; a pin whose app the person can no longer open is hidden). Off: all of them answer "
+            "/api/nav-pins/{id}`; a pin whose app the person can no longer open is hidden). It also covers app signals: an app "
+            "lists kinds of signal in `agnes-config/views.json` and publishes the ones that need a person (`PUT "
+            "/api/data-apps/{slug}/signals`), which show in the Inbox and under Needs you on Home for its owner and for "
+            "people who follow the kind (`PUT /api/data-apps/{slug}/signals/follow`). Off: all of them answer "
             "`404 agent_data_app_access_disabled` and the page and menu items are not shown. Postgres only. Read on "
             "every request."
         ),
@@ -6470,10 +6506,11 @@ SWITCHES: tuple[Switch, ...] = (
         purpose="rollout",
         issue=7801,
         introduced="2026-11-19",
+        default_on_since="2026-11-26",
         config_keys=("features", "diagram_full_screen"),
         env_var="",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
@@ -6528,6 +6565,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     *_chat_admin_policy_switches(),
+    Switch(
+        name="brain_pages",
+        purpose="rollout",
+        issue=8165,
+        introduced="2026-11-24",
+        config_keys=("features", "brain_pages"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Company memory is written up as Brain Pages in Artifacts: one Brain Space for each Brain (Company, "
+            "or a memory domain shared with groups), and in it one Brain Page for each subject that at least 3 "
+            "memory items cover, written in plain prose by the Agnes Brain identity, with a source note beside each sentence that "
+            "opens the memory behind it. Jobs: brain-pages-sync (every 5 minutes), brain-pages-settle (every 2 "
+            "minutes); brain-pages-audit runs only on demand. A comment on a Brain Space or Brain Page is classified by "
+            "Agnes and feeds the memory. Needs Postgres, corporate memory and the artifact_knowledge_spaces, "
+            "artifact_space_reader and artifact_viewer switches; without any of them it acts as off. While on, "
+            "the Brain menu opens the Brain list in Artifacts (origin brain). Off: no Brain Page is published, synced or shown, "
+            "pages already published cannot be opened until it is on again, and the Brain menu opens Brain as "
+            "before. Read by the jobs and on every page load."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

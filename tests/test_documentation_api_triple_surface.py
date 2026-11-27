@@ -28,6 +28,7 @@ from pathlib import Path
 # (the policy is a ratchet, not a sweep). Tuple of (cli_cmd, mcp_tool).
 _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/monitoring/sets": ("monitoring sets list", "monitoring_sets"),
+    "/api/brain-pages/read": ("memory page", "brain_page"),
     "/api/v1/monitoring/sets/{set_id}": ("monitoring sets show", "monitoring_set_get"),
     "/api/v1/monitoring/sets/{set_id}/indicators": ("monitoring indicators add", "monitoring_indicator_save"),
     "/api/v1/monitoring/sets/{set_id}/indicators/{indicator_id}": (
@@ -548,6 +549,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/query-cost": ("app query-cost", "data_app_query_cost"),
     "/api/data-apps/{slug}/views": ("app views list", "data_app_views_list"),
     "/api/data-apps/{slug}/views/{view}/read": ("app views read", "data_app_view_read"),
+    "/api/data-apps/{slug}/signals": ("app signals list", "data_app_signals"),
+    "/api/data-apps/{slug}/signals/follow": ("app signals follow", "data_app_signals_follow"),
+    "/api/data-apps/{slug}/signals/snapshots": ("app signals refresh", "data_app_signals_refresh"),
     "/api/data-apps/{slug}/actions/{action}/call": ("app actions call", "data_app_action_call"),
     "/api/data-apps/{slug}/ui-commands": ("app ui run", "data_app_ui_command"),
     "/api/data-apps/{slug}/agent-access": ("app agent-info", "data_app_agent_info"),
@@ -4995,6 +4999,19 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/items/{item_id}": "same item store as /api/memory/items; CLI only, never MCP",
     "/api/memory/items/{item_id}/retire": "a reviewer retires an item; CLI only, never MCP",
     "/api/memory/items/{item_id}/usage": "a reviewer reads which conversations used an item; CLI only, never MCP",
+    "/api/brain-pages/pages/{artifact_id}/sentences": (
+        "the viewer's list of a Brain Page's sentences, used only to place its margin dots; the page's "
+        "text itself is the artifact's Markdown source, already readable through the CLI and MCP artifact reads"
+    ),
+    "/api/brain-pages/pages/{artifact_id}/sentences/{sentence_id}": (
+        "the source card a Brain Page's margin dot opens in the viewer; the same items and evidence are in the "
+        "CLI (agnes admin memory items) and deliberately never MCP"
+    ),
+    "/api/brain-pages/pages/{artifact_id}/suggestions": (
+        "the curator panel on a Brain page lists the open memory proposals on that page the caller may decide; "
+        "the same proposals are in the CLI (agnes admin memory proposals) and deliberately never MCP: "
+        "an agent never decides what goes into its own memory"
+    ),
     "/api/memory/reach": (
         "the Approve dialog's reach preview before a decision; REST only, since the CLI and MCP never "
         "approve with a picked scope and proposals already carry shared_with"
@@ -5127,6 +5144,10 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/proposals/{proposal_id}/merge": (
         "a reviewer merges two waiting memory proposals of one domain into one; CLI only "
         "(agnes admin memory proposals merge), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/autopilot/runs": (
+        "an admin lets Agnes judge the open memory proposals now; CLI only (agnes admin memory autopilot run), "
+        "never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/proposals/{proposal_id}/retargeting": (
         "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "

@@ -1601,6 +1601,34 @@ class TestMemorySignalsSmoke:
         assert c.get("/api/memory/signals", headers=h).status_code == 403
 
 
+class TestBrainPagesSmoke:
+    def test_hidden_while_switched_off(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/brain-pages/pages/art_x/sentences/bs_0000000000000000", headers=h).status_code == 404
+        assert c.get("/api/brain-pages/pages/art_x/sentences", headers=h).status_code == 404
+        assert c.get("/api/brain-pages/pages/art_x/suggestions", headers=h).status_code == 404
+        assert c.get("/api/brain-pages/read", headers=h).status_code == 404
+
+    def test_read_lists_pages_under_autopilot(self, seeded_app_both, monkeypatch):
+        if seeded_app_both["backend"] == "duckdb":
+            return
+        monkeypatch.setattr("src.brain_pages.sync.enabled", lambda: True)
+        monkeypatch.setattr("src.corporate_memory.delivery.autopilot_on", lambda: True)
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        r = c.get("/api/brain-pages/read", params={"ref": "No such page"}, headers=h)
+        assert r.status_code == 200, r.text
+        assert r.json() == {"page": None, "pages": []}
+
+    def test_unknown_ids(self, seeded_app_both, monkeypatch):
+        if seeded_app_both["backend"] == "duckdb":
+            return
+        monkeypatch.setattr("src.brain_pages.sync.enabled", lambda: True)
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/brain-pages/pages/art_x/sentences/bs_0000000000000000", headers=h).status_code == 404
+        assert c.get("/api/brain-pages/pages/art_x/sentences", headers=h).status_code == 404
+        assert c.get("/api/brain-pages/pages/art_x/suggestions", headers=h).status_code == 404
+
+
 @pytest.mark.usefixtures("corporate_memory_on")
 class TestMemoryReviewSmoke:
     def test_refused_while_corporate_memory_is_off(self, seeded_app_both, monkeypatch):
@@ -1637,6 +1665,26 @@ class TestMemoryReviewSmoke:
             assert {r.json()["error"] for r in responses} == {"requires_postgres_backend"}
         else:
             assert [r.status_code for r in responses] == [404] * 4, [r.text for r in responses]
+
+    def test_autopilot_run_is_admin_only_and_404_while_its_switch_is_off(self, seeded_app_both, monkeypatch):
+        from app import switches
+
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        analyst = c.post("/api/memory/autopilot/runs", json={}, headers=_analyst_headers(seeded_app_both))
+        assert analyst.status_code == 403, analyst.text
+        off = c.post("/api/memory/autopilot/runs", json={}, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert off.status_code == 501, off.text
+            return
+        assert off.status_code == 404 and off.json()["detail"]["error"] == "not_found", off.text
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: name == "brain_autopilot" or real(name))
+        monkeypatch.setattr("app.instance_config.get_memory_config", lambda: {"approval_policy": "review"})
+        on = c.post("/api/memory/autopilot/runs", json={"limit": 5}, headers=h)
+        assert on.status_code == 200, on.text
+        assert on.json()["open"] == 0 and on.json()["results"] == []
+        again = c.post("/api/memory/autopilot/runs", json={"limit": 5, "rejected": True}, headers=h)
+        assert again.status_code == 200 and again.json()["open"] == 0, again.text
 
     def test_merge_answers_404_when_switched_off(self, seeded_app_both, monkeypatch):
         from app import switches
@@ -4969,11 +5017,14 @@ class TestAdminDashboardSmoke:
 
         client = seeded_app_both["client"]
         headers = _admin_headers(seeded_app_both)
+        real = switches.switch_value
+        monkeypatch.setattr(
+            switches, "switch_value", lambda name: False if name == "admin_server_resources" else real(name)
+        )
         assert client.get("/api/admin/dashboard/resources", headers=headers).status_code == 404
         assert client.get("/api/admin/dashboard/overview", headers=headers).json()["server_resources"] is False
 
-        real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "admin_server_resources" or real(name))
+        monkeypatch.setattr(switches, "switch_value", real)
         invalidate_cache()
         r = client.get("/api/admin/dashboard/resources", headers=headers)
         assert r.status_code == 200, r.text
@@ -7199,9 +7250,10 @@ class TestTelemetryIngestAdminSmoke:
 
         s = seeded_app_both
         c = s["client"]
-        assert c.get("/api/admin/telemetry/health", headers=_admin_headers(s)).status_code == 404
         real = switches.switch_value
-        monkeypatch.setattr(switches, "switch_value", lambda name: name == "telemetry_health" or real(name))
+        monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "telemetry_health" else real(name))
+        assert c.get("/api/admin/telemetry/health", headers=_admin_headers(s)).status_code == 404
+        monkeypatch.setattr(switches, "switch_value", real)
         admin = c.get("/api/admin/telemetry/health?window=1h", headers=_admin_headers(s))
         if s["backend"] == "duckdb":
             assert admin.status_code == 501 and admin.json()["error"] == "requires_postgres_backend", admin.text

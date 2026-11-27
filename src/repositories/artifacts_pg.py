@@ -155,6 +155,7 @@ _PUB_COLS_P = ", ".join(f"p.{c.strip()}" for c in _PUB_COLS_BASE.split(",")) + f
 #: the VISIBLE count, so an artifact whose readership the caller may not see
 #: sorts last rather than leaking its rank.
 _LIST_SORT_KEYS = ("updated", "created", "title", "opens", "relevance", "spaces_first")
+_BRAIN_ORIGIN = "brain"
 _IS_SPACE = "EXISTS (SELECT 1 FROM artifact_spaces sp WHERE sp.artifact_id = p.id)"
 
 
@@ -1389,14 +1390,34 @@ class ArtifactsPgRepository:
         )
         return rows
 
-    def reachable_ids_for_user(self, user_id: str, group_ids: list[str], include_everyone: bool) -> list[str]:
+    def reachable_ids_for_user(
+        self, user_id: str, group_ids: list[str], include_everyone: bool, brain_ids: Collection[str] = ()
+    ) -> list[str]:
         sql = (
             "SELECT p.id FROM artifacts p WHERE p.status <> 'trashed' AND p.import_state IS NULL AND (p.owner_user_id = :uid OR "
             f"{self._reachable_sql(include_everyone)})"
         )
+        params = {"uid": user_id, "groups": list(group_ids), "brain_ids": list(brain_ids)}
         with self._engine.connect() as conn:
-            rows = conn.execute(sa.text(sql), {"uid": user_id, "groups": list(group_ids)}).all()
+            rows = conn.execute(sa.text(sql), params).all()
         return [r[0] for r in rows]
+
+    def ids_with_origin(self, origin: str) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id FROM artifacts WHERE origin = :origin AND import_state IS NULL"), {"origin": origin}
+            ).all()
+        return [str(r[0]) for r in rows]
+
+    def ids_except(self, hidden: Collection[str]) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id FROM artifacts WHERE import_state IS NULL AND NOT (id = ANY(CAST(:hidden AS text[])))"
+                ),
+                {"hidden": sorted(set(hidden))},
+            ).all()
+        return [str(r[0]) for r in rows]
 
     def owned_by(self, owner_user_ids: list[str]) -> list[dict[str, Any]]:
         ids = sorted({o for o in owner_user_ids if o})
@@ -1458,6 +1479,8 @@ class ArtifactsPgRepository:
         is_space: bool | None = None,
         artifact_ids: Collection[str] | None = None,
         origin: str | None = None,
+        brain_ids: Collection[str] = (),
+        with_brain: bool = False,
     ) -> tuple[list[dict[str, Any]], int]:
         """One page of the artifacts list, fully decorated, in ONE query.
 
@@ -1526,6 +1549,8 @@ class ArtifactsPgRepository:
             is_space=is_space,
             artifact_ids=artifact_ids,
             origin=origin,
+            brain_ids=brain_ids,
+            with_brain=with_brain,
         )
         params["limit"] = max(1, min(int(limit), 1000))
         params["offset"] = max(0, int(offset))
@@ -1782,6 +1807,7 @@ class ArtifactsPgRepository:
                 "include_everyone": bool(scope.get("include_everyone", False)),
                 "principal_ids": scope.get("principal_ids"),
                 "principal_agent_id": scope.get("principal_agent_id"),
+                "brain_ids": list(scope.get("brain_ids") or []),
             }
         )
         args.update(view="all", is_admin=False, include_trashed=False)
@@ -2025,6 +2051,7 @@ class ArtifactsPgRepository:
         is_space: bool | None = None,
         origin: str | None = None,
         count_spaces: bool = True,
+        brain_ids: Collection[str] = (),
     ) -> dict[str, Any]:
         """Counts for the list's sidebar, over exactly the rows :meth:`list_view` would page.
 
@@ -2053,6 +2080,7 @@ class ArtifactsPgRepository:
             "principal_ids": principal_ids,
             "principal_agent_id": principal_agent_id,
             "is_space": is_space,
+            "brain_ids": brain_ids,
         }
         where, params, personal = self._list_view_where(
             user_id, status=status, include_trashed=include_trashed, origin=origin, space=space, **common
@@ -2182,6 +2210,7 @@ class ArtifactsPgRepository:
         principal_agent_id: str | None = None,
         limit: int = 500,
         origin: str | None = None,
+        brain_ids: Collection[str] = (),
     ) -> tuple[list[dict[str, Any]], bool]:
         """The distinct owners of the rows :meth:`list_view` would show.
 
@@ -2211,6 +2240,7 @@ class ArtifactsPgRepository:
             principal_ids=principal_ids,
             principal_agent_id=principal_agent_id,
             origin=origin,
+            brain_ids=brain_ids,
         )
         cap = max(1, min(int(limit), 1000))
         params["limit"] = cap + 1
@@ -2241,13 +2271,14 @@ class ArtifactsPgRepository:
             else ""
         )
         return (
+            f"(CASE WHEN p.origin = '{_BRAIN_ORIGIN}' THEN p.id = ANY(CAST(:brain_ids AS text[])) ELSE "
             "(EXISTS (SELECT 1 FROM resource_grants g WHERE g.resource_type = 'artifact' "
             f"AND g.resource_id = p.id AND {grant}) "
             "OR EXISTS (SELECT 1 FROM artifact_grants pg WHERE pg.artifact_id = p.id "
             f"AND pg.group_id = ANY(:groups) AND {_ends.group_live('pg.artifact_id', 'pg.group_id')}) "
             f"{instance}"
             "OR EXISTS (SELECT 1 FROM artifact_user_grants ug WHERE ug.artifact_id = p.id "
-            f"AND ug.user_id = :uid AND {_ends.user_live('ug.artifact_id', 'ug.user_id')}))"
+            f"AND ug.user_id = :uid AND {_ends.user_live('ug.artifact_id', 'ug.user_id')})) END)"
         )
 
     @staticmethod
@@ -2276,6 +2307,8 @@ class ArtifactsPgRepository:
         is_space: bool | None = None,
         artifact_ids: Collection[str] | None = None,
         origin: str | None = None,
+        brain_ids: Collection[str] = (),
+        with_brain: bool = False,
     ) -> tuple[str, dict[str, Any], bool]:
         """The list's visibility predicate plus its structured filters.
 
@@ -2295,6 +2328,7 @@ class ArtifactsPgRepository:
             "uid": user_id,
             "groups": list(group_ids),
             "is_admin": bool(is_admin),
+            "brain_ids": list(brain_ids),
         }
         own = "p.owner_user_id = :uid"
         reachable = ArtifactsPgRepository._reachable_sql(include_everyone)
@@ -2302,13 +2336,16 @@ class ArtifactsPgRepository:
             "mine": own,
             "shared": f"(NOT ({own}) AND {reachable})",
             "all": f"({own} OR {reachable})",
-            "instance": "TRUE",
+            "instance": f"(p.origin <> '{_BRAIN_ORIGIN}' OR {own} OR p.id = ANY(CAST(:brain_ids AS text[])))",
         }[view]
         where += " AND p.import_state IS NULL"
         if principal_ids is not None:
             # A restricted principal: never wider than its live intersection,
             # plus the artifacts that very agent published for this user.
-            where += " AND (p.id = ANY(:principal_ids)"
+            where += (
+                f" AND ((p.origin <> '{_BRAIN_ORIGIN}' AND p.id = ANY(:principal_ids))"
+                f" OR (p.origin = '{_BRAIN_ORIGIN}' AND p.id = ANY(CAST(:brain_ids AS text[])))"
+            )
             params["principal_ids"] = list(principal_ids)
             if principal_agent_id:
                 where += " OR (p.owner_user_id = :uid AND p.created_by_agent_id = :principal_agent_id)"
@@ -2377,6 +2414,8 @@ class ArtifactsPgRepository:
         if origin:
             where += " AND p.origin = :origin"
             params["origin"] = origin
+        elif not with_brain:
+            where += f" AND p.origin <> '{_BRAIN_ORIGIN}'"
         if made_by_agents:
             where += " AND p.owner_user_id = :uid AND p.created_by_agent_id IS NOT NULL"
         if report:
@@ -2411,6 +2450,8 @@ class ArtifactsPgRepository:
         is_admin: bool,
         principal_ids: Collection[str] | None = None,
         principal_agent_id: str | None = None,
+        brain_ids: Collection[str] = (),
+        brain_only: bool = False,
     ) -> tuple[str, dict[str, Any], str]:
         where, params, _personal = self._list_view_where(
             user_id,
@@ -2426,6 +2467,8 @@ class ArtifactsPgRepository:
             watching=False,
             principal_ids=principal_ids,
             principal_agent_id=principal_agent_id,
+            brain_ids=brain_ids,
+            origin=_BRAIN_ORIGIN if brain_only else None,
         )
         if principal_ids is None:
             manages = _EDITS
@@ -2454,6 +2497,7 @@ class ArtifactsPgRepository:
         sort: str = "oldest",
         limit: int = 50,
         offset: int = 0,
+        brain_ids: Collection[str] = (),
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         if sort not in REVIEW_SORT_KEYS:
             raise ValueError(f"unknown sort: {sort!r}")
@@ -2464,6 +2508,8 @@ class ArtifactsPgRepository:
             is_admin=is_admin,
             principal_ids=principal_ids,
             principal_agent_id=principal_agent_id,
+            brain_ids=brain_ids,
+            brain_only=origin == _BRAIN_ORIGIN,
         )
         params.update(
             opens_for_all=bool(opens_for_all),
@@ -2475,6 +2521,8 @@ class ArtifactsPgRepository:
         if origin is not None:
             base.append("p.origin = :origin")
             params["origin"] = origin
+        else:
+            base.append(f"p.origin <> '{_BRAIN_ORIGIN}'")
         if q is not None:
             base.append("p.title ILIKE :q ESCAPE '\\'")
             params["q"] = f"%{_escape_like(q.strip())}%"
@@ -2665,6 +2713,7 @@ class ArtifactsPgRepository:
         is_admin: bool = False,
         principal_ids: Collection[str] | None = None,
         principal_agent_id: str | None = None,
+        brain_ids: Collection[str] = (),
     ) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {aid: {"items": [], "total": 0} for aid in artifact_ids}
         if not artifact_ids:
@@ -2676,6 +2725,7 @@ class ArtifactsPgRepository:
             is_admin=is_admin,
             principal_ids=principal_ids,
             principal_agent_id=principal_agent_id,
+            brain_ids=brain_ids,
         )
         params.update(targets=list(artifact_ids), cap=REVIEW_LINKED_FROM_CAP)
         sql = f"""
@@ -2904,6 +2954,20 @@ class ArtifactsPgRepository:
                 {**fields, **compared, "__id": artifact_id},
             )
         return self.get(artifact_id)  # type: ignore[return-value]
+
+    def bump_share_generations(self, conn: Connection, artifact_ids: Collection[str]) -> int:
+        ids = sorted(set(artifact_ids))
+        if not ids:
+            return 0
+        return int(
+            conn.execute(
+                sa.text(
+                    "UPDATE artifacts SET share_generation = share_generation + 1, "
+                    "updated_at = current_timestamp WHERE id = ANY(:ids)"
+                ),
+                {"ids": ids},
+            ).rowcount
+        )
 
     def bump_share_generation(self, conn: Connection, artifact_id: str) -> int:
         """Invalidate every data token already minted; returns the new value.

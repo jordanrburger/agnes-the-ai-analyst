@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from src.artifacts import certified_entries, error_text, fetch_live, provenance, result_records
+from src.artifacts import certified_entries, error_text, fetch_live, provenance, result_records, run_dispatch
 from src.artifacts.errors import ArtifactError
 from src.artifacts.fetch_live import (
     BUDGET_EXHAUSTED,
@@ -52,12 +52,13 @@ _KINDS = {
 }
 
 
-def input_queries(manifest: Any) -> list[Any]:
-    return [q for q in getattr(manifest, "queries", ()) if certified_entries.reads_inputs(q)]
+def input_queries(manifest: Any, *, only: str | None = None) -> list[Any]:
+    queries = [q for q in getattr(manifest, "queries", ()) if only is None or q.name == only]
+    return [q for q in queries if certified_entries.reads_inputs(q)]
 
 
-def names(manifest: Any) -> set[str]:
-    return {q.name for q in input_queries(manifest)}
+def names(manifest: Any, *, only: str | None = None) -> set[str]:
+    return {q.name for q in input_queries(manifest, only=only)}
 
 
 def person_id(viewer: Any) -> str | None:
@@ -239,10 +240,10 @@ def _cached_one(live: Any, artifact: dict, manifest: Any, viewer: dict, query: A
     return entry if live._valid_viewer_catalog(artifact, wrapped) is not None else None
 
 
-def cached(live: Any, artifact: dict, manifest: Any, viewer: Any) -> dict[str, dict]:
+def cached(live: Any, artifact: dict, manifest: Any, viewer: Any, *, only: str | None = None) -> dict[str, dict]:
     if person_id(viewer) is None:
         return {}
-    found = {q.name: _cached_one(live, artifact, manifest, viewer, q) for q in input_queries(manifest)}
+    found = {q.name: _cached_one(live, artifact, manifest, viewer, q) for q in input_queries(manifest, only=only)}
     return {name: entry for name, entry in found.items() if entry is not None}
 
 
@@ -346,12 +347,13 @@ def refresh(run: Run) -> dict[str, dict]:
     shown = {q.name: served(live, artifact, q, viewer, have[q.name]) for q in queries if q.name in have}
     due = [q for q in queries if due_at(live, artifact, have.get(q.name), shown.get(q.name), now) <= now]
     workers = min(len(due), live.viewer_query_workers())
-    if workers <= 1:
-        ran = [_refresh_one(run, query) for query in due]
-    else:
-        contexts = [contextvars.copy_context() for _ in due]
-        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="artifact-certified-input") as pool:
-            ran = list(pool.map(lambda ctx, query: ctx.run(_refresh_one, run, query), contexts, due))
+    with run_dispatch.shared_dispatch():
+        if workers <= 1:
+            ran = [_refresh_one(run, query) for query in due]
+        else:
+            contexts = [contextvars.copy_context() for _ in due]
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="artifact-certified-input") as pool:
+                ran = list(pool.map(lambda ctx, query: ctx.run(_refresh_one, run, query), contexts, due))
     return {**have, **{query.name: entry for query, entry in zip(due, ran, strict=True)}}
 
 

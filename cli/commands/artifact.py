@@ -1262,7 +1262,9 @@ def list_artifacts(
     space: str | None = typer.Option(None, "--space", help="Only the documents in this space (its artifact id)"),
     spaces_only: bool = typer.Option(False, "--spaces", help="Only spaces"),
     origin: str | None = typer.Option(
-        None, "--origin", help="Only artifacts of this origin: person | agent | confluence | notion"
+        None,
+        "--origin",
+        help="Only artifacts of this origin: person | agent | confluence | notion | brain (Brain pages are listed only with brain; a search without --origin adds the ones you may read under its own heading)",
     ),
     sort: str | None = typer.Option(
         None, "--sort", help="updated | created | opens | title | relevance (default: relevance with a search term)"
@@ -1331,6 +1333,7 @@ def list_artifacts(
         _fail(resp)
     body = resp.json()
     rows = [with_share_markdown(row) for row in body.get("data", [])]
+    brain = _brain_matches(params)
     if as_json and envelope:
         payload = {
             "data": rows,
@@ -1346,10 +1349,12 @@ def list_artifacts(
             payload["reranked"] = body["reranked"]
         if "partial" in body:
             payload["partial"] = body["partial"]
+        if brain:
+            payload["brain_pages"] = brain
         typer.echo(json.dumps(payload, indent=2, default=str))
         return
     if as_json:
-        typer.echo(json.dumps(rows, indent=2, default=str))
+        typer.echo(json.dumps(rows + brain, indent=2, default=str))
         return
     if not rows:
         if (
@@ -1375,6 +1380,7 @@ def list_artifacts(
             typer.echo("Nothing shared with you yet.")
         else:
             typer.echo("No artifacts yet. Publish one with: agnes artifact create --markdown <file>")
+        _print_brain_matches(brain)
         _search_footer(body)
         return
     typer.echo(f"{'ID':<24} {'STATUS':<9}{'OPENS':<8}{'UPDATED':<12}{'OWNER':<22}TITLE")
@@ -1413,7 +1419,29 @@ def list_artifacts(
     total = body.get("total")
     if isinstance(total, int) and offset + len(rows) < total:
         typer.echo(f"… showing {offset + 1}-{offset + len(rows)} of {total} — use --offset {offset + len(rows)}")
+    _print_brain_matches(brain)
     _search_footer(body)
+
+
+def _brain_matches(params: dict) -> list[dict]:
+    from src.artifacts.brain_search import brain_rows, brain_search_applies, brain_search_params
+
+    if not brain_search_applies(params):
+        return []
+    resp = api_get(_BASE, params=brain_search_params(params))
+    found = brain_rows(resp.status_code, resp.json() if resp.status_code == 200 else None)
+    return [with_share_markdown(row) for row in found]
+
+
+def _print_brain_matches(rows: list[dict]) -> None:
+    if not rows:
+        return
+    typer.echo("")
+    typer.echo("Brain pages (origin: brain; all of them: agnes artifact list --origin brain)")
+    for r in rows:
+        typer.echo(f"{r.get('id', ''):<24} {str(r.get('title') or '')}")
+        if r.get("share_url"):
+            typer.echo(f"{'':<25}{r['share_url']}")
 
 
 def _section_address(best: dict) -> str:

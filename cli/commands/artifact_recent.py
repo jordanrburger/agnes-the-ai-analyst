@@ -12,7 +12,7 @@ recent_app = typer.Typer(
     invoke_without_command=True,
 )
 
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f​-‏ -‮⁦-⁩]")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]")
 
 
 def _fail(resp) -> None:

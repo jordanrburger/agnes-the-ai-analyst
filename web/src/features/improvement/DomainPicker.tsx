@@ -1,4 +1,5 @@
 import { FormGroup, Label, MultiCombobox } from '@keboola/design'
+import { autopilotOn } from './autopilot'
 import type { Domain } from './types'
 
 export function DomainPicker({
@@ -14,6 +15,7 @@ export function DomainPicker({
   onChange: (ids: string[]) => void
   disabled?: boolean
 }) {
+  if (autopilotOn()) return null
   const value = domains.filter((domain) => selected.includes(domain.id))
   return (
     <FormGroup>

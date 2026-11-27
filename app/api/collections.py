@@ -3067,13 +3067,14 @@ def _join_chunks(texts: list[str]) -> str:
     """
     from src.ingest.chunking import _OVERLAP_CHARS
 
-    out: list[str] = []
+    groups: list[list[str]] = []
+    tail = ""
     for raw in texts:
         text = (raw or "").strip()
         if not text:
             continue
-        if out:
-            prev = out[-1]
+        if groups:
+            prev = tail
             head = text[:_CHUNK_OVERLAP_MIN_MATCH]
             shared = 0
             if len(head) == _CHUNK_OVERLAP_MIN_MATCH:
@@ -3086,10 +3087,12 @@ def _join_chunks(texts: list[str]) -> str:
                         break
                     pos = prev.find(head, pos + 1)
             if shared:
-                out[-1] = prev + text[shared:]
+                groups[-1].append(text[shared:])
+                tail = (tail + text[shared:])[-_OVERLAP_CHARS:]
                 continue
-        out.append(text)
-    return "\n\n".join(out)
+        groups.append([text])
+        tail = text[-_OVERLAP_CHARS:]
+    return "\n\n".join("".join(group) for group in groups)
 
 
 def _extracted_text(file_id: str) -> str:
@@ -3262,12 +3265,14 @@ async def preview_file(
             data = fh.read(_PREVIEW_READ_MAX_BYTES + 1)
         clipped = len(data) > _PREVIEW_READ_MAX_BYTES
         text = data[:_PREVIEW_READ_MAX_BYTES].decode("utf-8", errors="replace")
-        return {
-            **base,
-            "kind": "text",
-            **(await run_in_threadpool(_page_around, text, offset, limit, find, continues_beyond=clipped)),
-            "source": "file",
-        }
+        page = await run_in_threadpool(_page_around, text, offset, limit, find, continues_beyond=clipped)
+        if find and "match" not in page:
+            extracted = await run_in_threadpool(_extracted_text, file_id)
+            if extracted:
+                indexed = await run_in_threadpool(_page_around, extracted, offset, limit, find)
+                if "match" in indexed:
+                    return {**base, "kind": "text", **indexed, "source": "extracted"}
+        return {**base, "kind": "text", **page, "source": "file"}
 
     text = _extracted_text(file_id)
     if text:

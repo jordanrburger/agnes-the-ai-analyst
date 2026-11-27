@@ -1123,6 +1123,10 @@ or statement, never a `user_stated_self` reference, and only the kind on a
 `quote_not_in_user_turn`, `personal_audience`). A drop is deterministic for
 that result, so it is logged and recorded, not retried.
 
+With `features.brain_autopilot` on, a `user_corrected` or `user_taught` signal
+is kept rather than dropped for its quote or an empty statement (see
+`docs/corporate-memory-v2.md` → *Capture under Brain autopilot*).
+
 One dispatcher (`src/corporate_memory/signal_routing.py`, `route_signal`)
 decides where each draft goes: organisation, organisation plus the named
 agent's lesson, an open question, the person's notebook, or nowhere. A personal

@@ -3858,7 +3858,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Semantic layer",
         "tier": "advanced",
         "help": "Lets admins paste the access token of a private-repository semantic source on the source "
-        "instead of naming a server environment variable. Off by default.",
+        "instead of naming a server environment variable. On by default.",
         "control": "toggle",
     },
     "features.data_app_autoscaling_enabled": {
@@ -3929,6 +3929,16 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The Review list shows one Status per proposal, the next step for the person viewing, and lists "
         "what they can decide now first. On by default. Off: separate Check and Next step columns, newest first.",
+        "control": "toggle",
+    },
+    "features.brain_pages": {
+        "label": "Brain pages",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Agnes publishes company memory as pages in Artifacts, one set per audience, with each statement's "
+        "sources. Comments on a page become suggestions for the memory. Needs Artifact knowledge for agents, "
+        "Published Spaces and the artifact viewer. Off: the pages cannot be opened and comments are not taken.",
         "control": "toggle",
     },
     "features.learned_check_results": {
@@ -4425,7 +4435,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Session telemetry",
         "tier": "advanced",
         "help": "Processes up to 32 stored telemetry batches at a time instead of one, so the background worker "
-        "keeps up with many more clients. The stored sessions are the same. Off by default.",
+        "keeps up with many more clients. The stored sessions are the same. On by default.",
         "control": "toggle",
     },
     "features.table_retirement": {
@@ -4444,7 +4454,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets the tools and the CLI of an admin's own web chat read with that admin's rights, so the "
         "chat can look up admin-only data and reports itself as admin. Changes that need admin rights stay "
-        "refused from a chat. Needs Admin reads inside chat sandbox on. Off by default.",
+        "refused from a chat. Needs Admin reads inside chat sandbox on. On by default.",
         "control": "toggle",
     },
     "features.data_request_source_hints": {
@@ -5164,6 +5174,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Scores each new message on the server. When a person corrects Agnes or teaches a fact, the "
         "conversation is analysed at once instead of after the quiet period, so the fact can reach others in "
         "minutes. Approval rules do not change. Off by default.",
+        "control": "toggle",
+    },
+    "features.brain_autopilot": {
+        "label": "Brain autopilot",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "Company memory runs on its own: Agnes keeps every correction, approves or rejects each change itself, "
+        "sends conflicts to the people behind them as decision cards, and gives conversations company memory as "
+        "Brain pages. No memory checks run and memory domains no longer limit who receives a fact. Off by default.",
         "control": "toggle",
     },
     "features.memory_team_hint_scope": {
@@ -8516,6 +8536,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "The AI model that turns conversations into memory proposals and drafts their checks. "
         "Blank uses Claude Haiku 5.5, or the analysis model when Haiku 5.5 isn't available.",
+        "control": "model",
+    },
+    "corporate_memory_v2.brain_pages_model": {
+        "label": "Brain Pages model",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The AI model that writes Brain Pages and checks every sentence against the memory behind it. "
+        "Blank uses the instance's Sonnet model.",
         "control": "model",
     },
     "corporate_memory_v2.approval_policy": {

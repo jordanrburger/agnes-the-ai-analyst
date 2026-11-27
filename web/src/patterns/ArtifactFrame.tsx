@@ -36,6 +36,7 @@ export interface ArtifactFrameProps {
   openHref?: string | null
   accessHref?: string | null
   note?: ReactNode
+  overlay?: ReactNode
   className?: string
   bare?: boolean
   onFrame?: (frame: HTMLIFrameElement | null) => void
@@ -56,6 +57,7 @@ export function ArtifactFrame({
   openHref,
   accessHref,
   note,
+  overlay,
   className,
   bare = false,
   onFrame,
@@ -280,6 +282,7 @@ export function ArtifactFrame({
               ))}
         </div>
       )}
+      {overlay && shown && <div className="artifact-frame__overlay">{overlay}</div>}
       {note && shown && <div className="artifact-frame__note">{note}</div>}
     </div>
   )

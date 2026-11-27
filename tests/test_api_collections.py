@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import re
 import threading
 from datetime import UTC
 
@@ -2803,6 +2804,30 @@ class TestFilePreview:
         assert marked.startswith("Renewal fee")
         assert marked.endswith("applies")
         assert body["offset"] + match["start"] == len(lead)
+
+    def test_find_in_html_falls_back_to_the_indexed_text(self, seeded_app):
+        cid = self._collection(seeded_app, "Preview Find Html")
+        page = b"<html><body><p>Intro.</p><p>The <strong>renewal</strong> fee is due Friday.</p></body></html>"
+        fid = self._upload(seeded_app, cid, "terms.html", page, "text/html")
+        from app.api.collections import _extracted_text
+
+        found = re.search(r"The\W+renewal.*?Friday\.", _extracted_text(fid), re.DOTALL)
+        assert found
+        indexed = found.group(0)
+        assert indexed not in page.decode()
+
+        body = (
+            seeded_app["client"]
+            .get(
+                f"/api/collections/{cid}/files/{fid}/preview",
+                params={"find": indexed},
+                headers=_auth(seeded_app["admin_token"]),
+            )
+            .json()
+        )
+        assert body["source"] == "extracted"
+        match = body["match"]
+        assert body["text"][match["start"] : match["end"]] == indexed
 
     def test_find_that_is_not_there_changes_nothing(self, seeded_app):
         cid = self._collection(seeded_app, "Preview Find Miss")

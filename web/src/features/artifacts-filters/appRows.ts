@@ -3,6 +3,7 @@ import type { StatusTone } from '../../patterns/statusWords'
 import { plainDescription } from '../data-apps-index/columns'
 import { HOSTED, LINKED, NOT_SERVICE_APP, SERVICE_APP } from '../data-apps-index/state'
 import type { DataAppRow } from '../data-apps-index/types'
+import { isIsolatedOrigin } from '../data-app-view/model'
 import type { Place, Sort } from './state'
 import type { ArtifactRowData } from './types'
 import type { TagCount } from './TagsField'
@@ -30,8 +31,38 @@ export function kindOf(row: ArtifactRowData): typeof PAGE | typeof SPACE | typeo
   return row.app ? APP : row.is_space ? SPACE : PAGE
 }
 
-export function appDetailsHref(app: DataAppRow): string {
+export function appDetailsHref(app: Pick<DataAppRow, 'slug'>): string {
   return `/apps/detail/${encodeURIComponent(app.slug)}`
+}
+
+export function needsStandaloneOpen(
+  app: Pick<DataAppRow, 'reachable' | 'url' | 'my_role'> & { trashed_at?: string | null },
+): boolean {
+  return canOpenApp(app) && !isIsolatedOrigin(app.url) && app.my_role !== 'owner'
+}
+
+export function appSettingsInAgnesHref(
+  app: Pick<DataAppRow, 'slug' | 'kind' | 'reachable' | 'url' | 'my_role'> & {
+    is_draft?: boolean | null
+    trashed_at?: string | null
+  },
+  inAgnes: boolean,
+  hash?: string,
+): string | null {
+  const open = app.trashed_at ? null : appOpenHref(app, inAgnes)
+  return open && (!hash || hash === 'labels') ? `${open}?settings=about` : null
+}
+
+export function appOpenHref(
+  app: Pick<DataAppRow, 'slug' | 'kind' | 'reachable' | 'url' | 'my_role'> & {
+    is_draft?: boolean | null
+    trashed_at?: string | null
+  },
+  inAgnes: boolean,
+): string | null {
+  return inAgnes && app.kind !== 'linked' && !app.is_draft && !needsStandaloneOpen(app)
+    ? `/apps/view/${encodeURIComponent(app.slug)}`
+    : null
 }
 
 type AppLike = Pick<DataAppRow, 'kind' | 'state'> & { trashed_at?: string | null }

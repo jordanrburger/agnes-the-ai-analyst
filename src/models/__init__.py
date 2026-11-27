@@ -128,6 +128,7 @@ from src.models.company_decisions import CompanyDecision, DecisionOffer
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_collaborators import DataAppCollaborator
+from src.models.data_app_signals import DataAppSignal, DataAppSignalFollow, DataAppSignalReport
 from src.models.data_app_deployments import DataAppDeployment
 from src.models.data_app_files import DataAppFile
 from src.models.access_policy_writers import AccessPolicyWriter
@@ -196,6 +197,7 @@ from src.models.source_access import (
 from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
 from src.models.data_package_quality_reports import DataPackageQualityReport
+from src.models.brain_pages import BrainArea, BrainAssignment, BrainCommentLink, BrainPageState, BrainRestructure, BrainTopic
 from src.models.home_pins import HomePin
 from src.models.nav_pins import NavPin
 from src.models.monitoring import (
@@ -616,6 +618,9 @@ __all__ = [
     "Correction",
     "DataApp",
     "DataAppCollaborator",
+    "DataAppSignal",
+    "DataAppSignalFollow",
+    "DataAppSignalReport",
     "KnowledgeRepository",
     "KnowledgeRepositoryChunk",
     "KnowledgeRepositoryFile",
@@ -680,6 +685,12 @@ __all__ = [
     "IssueCommentAttachment",
     "HomeLayout",
     "DataPackageQualityReport",
+    "BrainArea",
+    "BrainAssignment",
+    "BrainCommentLink",
+    "BrainPageState",
+    "BrainRestructure",
+    "BrainTopic",
     "HomePin",
     "NavPin",
     "MonitoringDeliveryReceipt",

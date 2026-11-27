@@ -1667,7 +1667,13 @@ floor an admin sets for the instance (every 60 seconds by default); a shorter
 interval is refused. Until the next refresh
 is allowed, *Refresh data* in the document menu stays greyed out and says, in
 your local time, when it becomes available again; it turns back on by itself
-at that time.
+at that time. While a refresh is running, *Refresh data* says *Refreshing
+data…* and stays off until it finishes. A reload or a second tab that has no
+numbers yet waits for that refresh instead of starting another one; a tab
+that already has numbers shows those and does not wait. If the refresh runs
+longer than the waiting limit (three minutes unless an admin changed the
+query time limit), the waiting tab stops and shows the numbers it has so far;
+refresh it again once the first refresh is done.
 
 **Verified numbers.** A query can name an approved metric instead of
 carrying SQL of its own. {{ brand }} then writes the SQL from the metric's
@@ -1829,6 +1835,10 @@ or not the report shows its document menu:
   calls to the tool for today (the day is counted in UTC). It keeps showing
   the numbers from its last refresh, with their date, until they expire,
   which is at most two refresh periods after that refresh.
+
+The **Connect** link shows once per tool, however many numbers on the report
+need it. When several numbers hit the daily limit, the artifact viewer dates
+that notice from the oldest of them.
 
 When the last refresh failed for a passing reason, such as the tool being
 slow or busy, the report keeps showing the last numbers it had, with their
@@ -2045,8 +2055,8 @@ owner, agent, label, access or when it was last edited, each group with a count
 that you can fold away, and chooses what each artifact shows: its status,
 tags, my labels, summary, marks (new, live data, open comments, link warnings), who made
 it, who can open it, how often it was opened (on artifacts you manage with
-readership on; off by default — or on every artifact you can see, where your
-administrator has turned on open counts), and when it was created or last edited. An artifact with
+readership on; off by default — or on every artifact you can see, unless your
+administrator has turned off open counts), and when it was created or last edited. An artifact with
 several labels appears under each of them, and labels are ordered as in your
 **My labels** list, most used first. {{ brand }} remembers your display
 choices in this browser, and **Reset to default** brings back the usual view.

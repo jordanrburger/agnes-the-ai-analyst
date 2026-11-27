@@ -821,6 +821,10 @@ _Avoid_: Subscribe, bookmark
 A message to the owner of a hosted app, and only the owner, that a production deploy succeeded or failed or that the app errored. The owner chooses per app which events alert and where they go: the Agnes bell, their own Telegram chat, Slack channels, signed webhooks. The same app error alerts once per cooldown. Not a Watch, which is a reader's subscription to an Artifact's changes.
 _Avoid_: App notification, deploy notification
 
+**App signal**:
+Something a hosted app reports as needing a person, such as an open finding or a rule that fired. The app lists its kinds of signal and publishes the ones open right now; each shows as one item in the Inbox and under Needs you on Home until the app stops reporting it. A person chooses which kinds they see, and the app's owner sees every kind until they choose. Not an App alert (a deploy or error message to the owner) and not a Memory Signal.
+_Avoid_: App notification, finding (alone), Signal (alone)
+
 **Watch channel**:
 A person's saved place where changes to the Artifacts they watch go: their agent, which reads the change and tells them in Agnes, Telegram, Slack or Google Chat, or a URL of theirs that gets a signed POST. It lives on their watches page and is reused across Artifacts. One of them can be their default, which a Watch without a named channel uses; only "Make default" changes it, and their first channel gets it. Not an owner's artifact change webhook, which belongs to one Artifact.
 _Avoid_: Channel (on its own), delivery target
@@ -931,6 +935,10 @@ _Avoid_: Branch (except in git commands), dev copy, staging app, Draft Artifact,
 The code a running App was deployed from, named by when it was deployed and its short commit, never by a number. Not an App draft, which is code that has not been published.
 _Avoid_: Version 4, release, production copy
 
+**Redeploy** (an App):
+Deploying an App that already has a Live version again. Agnes first asks, naming what ships: the live commit again when `main` has nothing new, or the newest commit on `main` and the commits since the live one. The deploy ships exactly the commit it named and restarts the App. An App that clones an external Git repository deploys whatever is on its branch. Not Start, which brings back the last version that ran without deploying newer code.
+_Avoid_: Rebuild, restart, reinstall
+
 **Publish (an app draft)**:
 Making an App draft's code the App's live code: Agnes deploys it and removes the draft; a deploy still starting keeps the draft. It waits until the draft has been updated from live. Not publishing an Artifact version or a Working copy, and not the Publish surface.
 _Avoid_: Merge, promote, ship, release
@@ -962,6 +970,14 @@ _Avoid_: Query (alone), report, endpoint, saved query
 **UI target** (of an App):
 A named step on screen an App declares under `ui` in its deployed `agnes-config/views.json`: go to a page, open a record, fill a field or press a button, with typed parameters. An agent asks for one by name, never by selector, and it runs in the person's open view of the App only; a destructive one waits for the person's Allow. Not a View or an action, which run on the server.
 _Avoid_: Selector, DOM command, UI action, screen script
+
+**Not answering** (an App):
+A hosted app marked running whose address does not send a page back, checked twice a few seconds apart before it is said. Shown as the app's status on its page, with Try again. Not said when Agnes could not reach the service that runs apps.
+_Avoid_: Down, offline, crashed, unresponsive, Running too long
+
+**What agents know** (an App):
+The view on an App's Agents section that shows its App description as agents read it: what the App is for, its tabs, metrics and charts, the Views agents can read and the actions they can call. It shows; it changes nothing.
+_Avoid_: More info, agent details, manifest view
 
 **Agent access** (of an App):
 The App owner's or an Admin's choice, off by default, to let agents read the App through its Views. It is ready only when the App's description is valid and synced; until then agents are refused with a plain reason. Not a grant on the App and not the App's sharing.
@@ -1012,8 +1028,36 @@ How many times an Artifact or an App was opened and by how many different people
 _Avoid_: Views, hits, page views, readership
 
 **Deployment**:
-One attempt to deploy an App: its commit, outcome and error. A succeeded Deployment starts as Not approved; an Approved Deployment is the version the Library lists and a target for rollback, and the owner can revoke the approval again. A Deployment can carry a **Deployment note**: free text of at most 500 characters the owner leaves on that row, for example that it must not be rolled back to.
+One attempt to deploy an App: its commit, outcome and error. A succeeded Deployment starts as Not approved; Approved marks it as safe to go back to and makes it the version the Library lists, and the owner can revoke the approval again. Any earlier Deployment that deployed can be rolled back to; rolling back to one that is not approved approves it in the same step. The Deployment running now is marked Live. A Deployment can carry a **Deployment note**: free text of at most 500 characters the owner leaves on that row, for example that it must not be rolled back to.
 _Avoid_: Release, build, version (for an attempt that failed)
+
+**Start** (an App):
+Bringing a stopped App back by deploying again the newest Deployment that succeeded, never a draft and never a build that failed. Where the instance keeps no Deployment history, it uses the commit the App last recorded. When no version has ever run, Start is refused and the person deploys the latest code instead. It needs Build apps. Not Deploy, which builds the newest code.
+_Avoid_: Restart, resume, redeploy (for this)
+
+**Not published yet** (an App):
+A hosted App before its first Deployment: it has a name, an address and settings but no Live version, so opening it explains how to publish it instead of showing the App. Its owner pushes code and deploys it; everyone else is told the owner hasn't published it yet. Not an App draft, which is unpublished code of an App that already runs.
+_Avoid_: Empty app, created app, not deployed
+
+**Reads as** (an App):
+How an App's header, its Who sees what panel and the Apps list details panel name whose data a hosted App reads, for its owner, Collaborators and Admins: Reads as you, Reads as <owner>, Reads as each person or Reads as <service account>. Everyone else reads You see <owner>'s data, You see your own data or You see shared read-only data instead. When the App's Service account is deactivated, both say the App can't read data. Not a Data identity, which is an Artifact's setting.
+_Avoid_: Runs as, run-as user, data owner, reads with each person's access
+
+**Can see** (an App):
+What People & access and the Share dialog call a person or group that may open an App without changing it, beside Collaborators, who can also change it. It is the App's sharing, not its data: what they see inside the App still depends on how the App reads data (see Reads as). Agents shared the same way are listed as Can use.
+_Avoid_: Can open, viewer access, read access
+
+**App conversation** (an App):
+A conversation a person starts from the Ask bar of an App opened inside Agnes, kept with their account and private to them. It also appears among their chats, marked as asked in that App.
+_Avoid_: Ask chat, app chat history, delete (for archiving)
+
+**App settings panel** (an App):
+The panel that opens beside an App shown inside Agnes, titled Settings for the owner, a Collaborator or an Admin and Details for everyone else. It is grouped by task (About, Access, Data, Agents, Operations, Variables & secrets, Runtime, Alerts) and the address names the open group. Not the App's own page, which stays for drafts, linked Apps and Apps in the trash.
+_Avoid_: Settings page, settings tab, config screen
+
+**Operations** (an App):
+The full-width view of an App's Deployments, logs, Jobs and usage, opened from the App settings panel in place of the running App, with tabs and Back to the App. Only the owner, a Collaborator or an Admin sees it.
+_Avoid_: Admin view, ops page, console
 
 ## Brain
 
@@ -1031,9 +1075,41 @@ _Avoid_: Concept page, entry, Conversation Topic or Agent Topic (different thing
 The share of analyzed conversations with a Brain definition that applied (a metric or glossary term the agent looked up, or an organizational Memory Item it found, was cited or was given) where the answer used one without a problem shown, the task succeeded and the user did not react negatively. Shown on Admin › Session analysis behind the `brain_use_metric` switch.
 _Avoid_: Fact use rate, memory hit rate, Brain accuracy
 
+**Brain autopilot**:
+The rollout switch under which Agnes approves or rejects each company Memory proposal itself with one model call, with no memory checks, no Memory Domains limiting reach and no person asked before storing. A decision shows as **Approved by Agnes** or **Rejected by Agnes** with its reason. Conflicts, agreed definitions and widening an item still go to people.
+_Avoid_: auto-approve (the older `approval_policy: auto` rule), AI review
+
 **Needs Review**:
 The Brain list of what waits on the viewer: items that disagree, Company Decisions recorded in their name, open questions they can answer, definitions they own that need a look, and Memory Items to approve.
 _Avoid_: Inbox (a different place), to-do
+
+**Reach**:
+The people a Memory Item reaches in a conversation: everyone, or certain groups. It follows from the item's Memory Scope and from who its Memory Domain is shared with. Admin pages show it as **Reaches**.
+_Avoid_: Audience (in text people read), visibility
+
+**Brain** (the place a Brain Page lives):
+Company, for everything that reaches everyone, or a Memory Domain that is shared with groups and not with everyone. Who may read a Brain's pages follows the Brain live: Company any signed-in person, a domain Brain the people who receive that Memory Domain. A Memory Item in two domains appears on a page in both Brains.
+_Avoid_: reach, audience (in text people read), group Space
+
+**Brain Space**:
+The Space where one Brain reads company memory as Brain Pages: **Brain · Company** for what reaches everyone, **Brain · Finance** for the Finance Memory Domain. A person sees the Brain Space of every Brain they may read, and its index groups the Brain Pages by Memory Domain or function. Agnes Brain publishes and arranges it; Memory Items stay the truth behind it. There are no combined group Spaces.
+_Avoid_: Brain (the rail destination), knowledge base, wiki, Area
+
+**Brain Page**:
+One page about one subject, such as MRR, written by Agnes for people in plain prose as a Markdown page from at least three Memory Items (fewer when one is a whole procedure), with a short "In short" at the top. Brain Pages have origin `brain`, live apart from ordinary artifacts and are listed under the Brain menu. Where two people disagree, it says so and who said what. Agnes publishes and rewrites it when its memory changes; people never edit it, they comment.
+_Avoid_: Topic Page, Area, wiki page, article, Topic (a business concept in Brain)
+
+**Source Note**:
+The small marker in the margin of a Brain Page next to a sentence. Clicking it opens a card with who said it and when; the words themselves show only to Domain Owners of the item's domain and admins, and the link to the conversation only to people who may open it.
+_Avoid_: Footnote, citation, Sources table
+
+**Suggested Change**:
+How an open Improvement Proposal on a sentence of a Brain Page is shown: beside the page, with the current and the suggested text and its checks, only to the people who may decide it (the item's Domain Owners and admins), who accept or reject it there. It is not page content for other readers, and it is the same proposal that waits on the Review page, not a second object. A person's comment on a sentence, or text they put forward with Suggest text, becomes one after the improvement agent and the checks have looked at it.
+_Avoid_: Suggestion (the word names no decision), pending edit, draft statement
+
+**Suggest text**:
+The action on a selected sentence of a Brain Page that opens a comment starting with "Suggested text:" followed by the replacement wording. It never edits the page; the comment goes through the same checks and approval as any correction.
+_Avoid_: Edit statement, propose edit
 
 ## Memory
 
@@ -1074,7 +1150,7 @@ _Avoid_: Audience (alone), audience tier, scope
 
 **Improvement Proposal**:
 A proposed change to what shapes agent behavior, with its evidence and how many distinct users support it, waiting for a reviewer or an explicit policy. For memory it creates, updates or retires an item, or resolves a conflict between items. Nothing changes an item except an applied proposal or a reviewer retiring it. One piece of knowledge waits in one proposal: knowledge about the same task as an open proposal of the same domains and Memory Scope, such as a caveat to a recipe, is combined into it with the evidence of both, and a reviewer can merge one such proposal into another. The one merged away is a **merged proposal**: it is closed, names the proposal that now holds its knowledge, and never changes an item.
-_Avoid_: Suggestion, candidate, pending item, duplicate proposal (for a merged proposal)
+_Avoid_: Suggestion, candidate, pending item, duplicate proposal (for a merged proposal). On a Brain Page an open proposal is shown as a Suggested Change.
 
 **Review Status**:
 The one line a waiting Improvement Proposal shows on the Review list: the next step for the person looking at it, worked out from whether they may decide it (**Ready to approve**, **Wait for the checks**, **Needs a Finance curator**), with its check result as a second line. It groups the Waiting list: Ready to approve, Needs your input, Needs a fix, Waiting for checks, Someone else decides. It is not the proposal's decision state (Waiting, Applied, Rejected) and not its check state alone.
@@ -1229,11 +1305,11 @@ A question the organization has not decided, routed to the Decision Owners who m
 _Avoid_: Escalation, ticket, approval request, open question (alone; an Open Knowledge Question is where many of them start)
 
 **Open Item**:
-Something the company knowledge has not settled that one person may settle in a conversation: two statements that contradict each other (a Disputed Memory Item and its proposal), a Memory Item that counts a defined term differently from its glossary or metric definition, or a fact that never passed its Memory Check (an unverified or failing Memory Item, or under review approval a waiting Improvement Proposal). An Open Knowledge Question is not one; it has its own offer.
+Something the company knowledge has not settled that one person may settle in a conversation: two statements that contradict each other (a Disputed Memory Item and its proposal), a Memory Item that counts a defined term differently from its glossary or metric definition, or a fact that never passed its Memory Check (an unverified or failing Memory Item, or under review approval a waiting Improvement Proposal). An Open Knowledge Question is not one; it has its own offer. Under Brain autopilot a fact that never passed a Memory Check is not an Open Item, and two contradicting statements are settled by the people behind them rather than by any one person.
 _Avoid_: Conflict (alone), open decision, unresolved fact
 
 **Decision Card**:
-The card under a finished web chat answer, or the note after Claude's answer in a Claude Code Agnes workspace, that asks a person to settle an Open Item the conversation is about: one button per reading, Not sure, Ask someone and Not me. The server writes it, never the model. Under automatic approval the first answer records a Company Decision in the person's name and a different later answer goes to the area's Memory Curators; under review approval the answer approves or rejects the waiting proposal. Ask someone forwards it to a colleague the person picks.
+The card under a finished web chat answer, or the note after Claude's answer in a Claude Code Agnes workspace, that asks a person to settle an Open Item the conversation is about: one button per reading, Not sure, Ask someone and Not me. The server writes it, never the model. Under automatic approval the first answer records a Company Decision in the person's name and a different later answer goes to the area's Memory Curators; under review approval the answer approves or rejects the waiting proposal. Ask someone forwards it to a colleague the person picks. Under Brain autopilot the card goes to the people behind each answer and the Metric Owner of a metric it names, whatever their conversation is about; an admin's or the Metric Owner's answer settles it, any other answer counts toward settling it, and it is settled once the people behind both answers pick the same one.
 _Avoid_: Decision offer (the API's word), conflict prompt, nudge
 
 **Decision Owner**:

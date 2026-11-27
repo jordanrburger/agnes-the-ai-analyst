@@ -1076,7 +1076,14 @@ author's own bytes, so a document must not touch `Agnes` before
 `DOMContentLoaded` — an inline script that calls it at the top level fails
 with `ReferenceError: Agnes is not defined`. In `viewer` mode a reader's
 first `Agnes.data(name)` answers `409 refresh_required` on the wire and the
-helper runs the queries for that reader once before resolving. In `shared` mode
+helper runs the queries for that reader once before resolving. Calls for the
+same name while a read is in flight share it, so a name is read once before and
+once after that refresh. When the viewer page signals that newer data exists
+(`agnes:data-sync`) and the re-read manifest shows no change in any query's
+refresh time, error, generation or completeness, the `<agnes-*>` components keep
+their rows and re-read only a panel whose last read failed; that sync announce is
+the one `onData` handlers receive with a second argument, `"sync"`. Every other
+announce re-reads every panel. In `shared` mode
 `Agnes.refresh()` waits for the worker job (polling `/data/jobs/{id}` with
 backoff, at most 60 s) before `onData` fires, and resolves with the final
 summary (`status`: `done`, `failed`, `pending` or `not_refreshed`); the reader chrome itself
@@ -1307,6 +1314,27 @@ BigQuery or DuckDB scan its working set, in the one server process, so raise
 `viewer_query_concurrency_total` together with the machine's memory and
 cores, and lower it if the server stalls or runs out of memory under many
 readers.
+
+**One per-reader refresh at a time.** A `viewer` refresh holds a lease named
+after the reader's cache key (artifact, reader, share generation, mode and
+query set), whether it runs the reader's own-sign-in fetches and, when it
+does, the fetches' binding (the reader's connections), for as long as it runs,
+renewed every third of its lifetime of `2 × query_timeout_s + 30 s`. A second
+refresh of the same key -- another tab, a reload -- does not run the queries
+again: it waits for the running one to end, at most `3 × query_timeout_s`, and
+answers with the rows that run left (`refreshed: false`). If the running one
+fails instead, or its process dies, and the lease frees up before that limit,
+the waiting refresh runs the queries itself; at the limit it answers with
+whatever rows are cached, also `refreshed: false`, while the running one goes
+on. A refresh that finds the lease free but a run of the same key finished
+after it was asked for answers with that run's rows too. A refresh that skips
+the fetches never joins one that runs them, nor the reverse, and a refresh
+after the reader reconnected a source never joins one planned against the old
+connection. Personal monitoring and the agent API never join: they run their
+own refresh, as before, so a long browser refresh cannot leave them without a
+value. Other readers and other reports are not affected. A lease left by a
+process that died expires on its own, and the next refresh runs. If the
+coordination backend is unavailable the refresh runs unguarded.
 
 How the query timeout binds depends on where the statement runs. A local or
 materialized read is interrupted inside DuckDB. A policied BigQuery `remote`
@@ -1628,7 +1656,18 @@ An entry may also carry `"reader_filters": ["country"]` and
   SQL reads. Admission is that of the certified query run, so
   `artifacts.mcp_fetch_tools` and `artifact_mcp_live_data` do not apply; calls
   count against `max_fetch_calls_per_day` of the certified query, shared by every
-  artifact, reader, monitoring run and direct run of it. View-as sessions
+  artifact, reader, monitoring run and direct run of it. Within one reader's
+  refresh, a call that several entries make to the same source and tool with the
+  same arguments, under the same reader credential, reaches the upstream once and
+  each entry gets its own copy of the answer; every entry still runs its own
+  admission, gate, budget reservation, redaction and audit row. A call that fails,
+  answers with an error or is over the size limit is not shared, nor is any page
+  of a cursor-paged fetch. One refresh keeps at most `max_fetch_run_bytes` of
+  shared answers, each charged seven times its size; an answer that does not
+  fit still reaches the calls already waiting for it but is not kept, and once
+  the store is full new calls go to the upstream unshared. An input built
+  from a shared answer is dated when that answer was fetched. Nothing is shared
+  between readers or refreshes. View-as sessions
   and principals that are not a person are refused, and Ask Agnes reads only
   what the reader's own refresh cached. Publishing with, pinning or switching
   to `shared` answers `409 input_needs_viewer_mode` (a query that gains inputs
@@ -2561,7 +2600,9 @@ pages of 50 (200 when grouped).
 
 Every artifact has an **Origin**, written at creation and never changed:
 `agent` when an agent created it, else `person`; an import of an archive keeps
-the archive's value (`confluence`, `notion`). The column is `artifacts.origin`
+the archive's value (`confluence`, `notion`). `brain` is set by the server only,
+for the Brain pages Agnes Brain writes (ordinary create and archive import refuse
+it with `origin_not_allowed`). The column is `artifacts.origin`
 (`text NOT NULL DEFAULT 'person'`, a lowercase slug, no enum, so a new origin
 needs no migration); the migration backfilled `agent` for rows with a
 creating agent. It is written whatever the `confluence_import` switch says.
@@ -2578,6 +2619,32 @@ part of the query and cache keys) because the list is paged. A ZIP export of a
 non-`person` artifact writes `artifact.origin` and the required capability
 `origin`; an archive with it is refused with `422 unsupported_content` while
 the switch is off, and a `person` archive carries neither.
+
+**Brain pages** (origin `brain`) live apart from ordinary artifacts. Without an
+`origin` filter the list, the facets and search leave them out;
+`GET /api/artifacts?origin=brain` lists the Brain pages the caller may read, needs
+only the `brain_pages` switch (not `confluence_import`) and is empty while
+`brain_pages` is off. The Brain menu opens `/artifacts?origin=brain` and global
+search shows a "Brain" group; the MCP tool `artifact_list` and `agnes artifact list`
+add up to 5 readable Brain pages that match a first-page search with no other filter,
+as `brain_pages` (rows with origin `brain`) and under their own heading. A Brain
+page's `access_label` and viewer `sharing` give the Brain's audience: Company →
+`everyone`, a domain Brain → `groups` with the groups its memory domain is granted
+to (`everyone` when granted to everyone), a closed page → `private`. They get no preview pictures; embeddings are made as
+for any artifact under `better_search`. Access is live from the Brain, with no
+copied shares: Company pages are readable by any signed-in person (not service
+accounts or system identities); a domain Brain's pages by the people who receive
+that memory domain (admins read only); agents read with the caller's rights within
+the agent's memory-domain scope (Company: an agent whose people behind it are all
+persons). Any change to a domain's grants closes its pages and Space, and the
+Company pages whose current version shows a fact of that domain, in the same
+request (the share generation is bumped) until the queued sync reopens them; a review
+decision that changes a memory item's reach closes the pages whose current version shows
+that item the same way. An earlier version of a Brain page is readable by a reader only
+while every fact on it is still active and still in that Brain, or replaced by an active
+successor that is; a version with no recorded facts, and every other case, only Domain
+Owners and admins read, on every route that serves a version
+(`?version=`, `?revision=`, embed codes, the reader host). See `corporate-memory-v2.md#brain-pages`.
 
 `owner` (`GET /api/artifacts?owner=<user_id>`, `agnes artifact list --owner
 <user_id>`, MCP `artifact_list(owner=…)`) is a separate, EXACT
@@ -3743,8 +3810,8 @@ visits. An expired but readable artifact is still measured.
 
 ### Open counts for every artifact
 
-Behind the rollout switch `open_counts` (`features.open_counts`, off by
-default, #5398). With it on, the reader host records every open of every
+Behind the rollout switch `open_counts` (`features.open_counts`, on by
+default since 2026-11-26, #5398). With it on, the reader host records every open of every
 artifact, whatever `readership_enabled` says, with the same 15-minute window
 per reader. Each `artifact_reads` row carries `named`: whether readership was
 on when the open was recorded (rows from before migration 0401 are `true`).

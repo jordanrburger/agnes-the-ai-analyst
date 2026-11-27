@@ -36,7 +36,7 @@ export interface Fact {
 
 export interface FactListProps {
   facts: Fact[]
-  layout?: 'rows' | 'grid' | 'columns' | 'properties'
+  layout?: 'rows' | 'grid' | 'columns' | 'stacked' | 'properties'
   label?: string
   wrapLabels?: boolean
 }

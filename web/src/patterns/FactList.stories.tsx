@@ -27,6 +27,10 @@ export const Grid: Story = {
   args: { layout: 'grid' },
 }
 
+export const Stacked: Story = {
+  args: { layout: 'stacked' },
+}
+
 export const WrapLabels: Story = {
   args: {
     wrapLabels: true,

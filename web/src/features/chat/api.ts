@@ -288,6 +288,22 @@ export const chatApi = (api: ApiClient) => {
           body: { surface: 'web', memory_off: false, action_preview },
         }),
       ),
+    appAskSessions: async (slug: string): Promise<SessionRow[]> => {
+      const body = await call(
+        api.GET('/api/chat/sessions', {
+          params: { query: { profile: 'data-app-ask', subject: slug } },
+        }),
+      )
+      return Array.isArray(body) ? body : body.sessions
+    },
+    appAskSession: async (slug: string, chat: string): Promise<SessionRow | null> => {
+      const body = await call(
+        api.GET('/api/chat/sessions', {
+          params: { query: { profile: 'data-app-ask', subject: slug, chat } },
+        }),
+      )
+      return (Array.isArray(body) ? body : body.sessions)[0] ?? null
+    },
     discussSessions: async (artifact: string): Promise<SessionRow[]> => {
       const body = await call(
         api.GET('/api/chat/sessions', {

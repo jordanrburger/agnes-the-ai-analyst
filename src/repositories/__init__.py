@@ -249,6 +249,7 @@ __all__ = [
     "memory_items_repo",
     "memory_notes_repo",
     "memory_item_links_repo",
+    "brain_pages_repo",
     "user_memory_settings_repo",
     "memory_item_usage_repo",
     "memory_checks_repo",
@@ -459,6 +460,7 @@ __all__ = [
     "data_package_quality_reports_repo",
     "home_pins_repo",
     "nav_pins_repo",
+    "data_app_signals_repo",
     "user_agent_listings_repo",
     "monitoring_repo",
     "agent_voice_extensions_repo",
@@ -1129,6 +1131,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "memory_item_links": {
         PG: ("src.repositories.memory_item_links_pg", "MemoryItemLinksPgRepository"),
     },
+    "brain_pages": {
+        PG: ("src.repositories.brain_pages_pg", "BrainPagesPgRepository"),
+    },
     "user_memory_settings": {
         PG: ("src.repositories.user_memory_settings_pg", "UserMemorySettingsPgRepository"),
     },
@@ -1722,6 +1727,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "nav_pins": {
         PG: ("src.repositories.nav_pins_pg", "NavPinsPgRepository"),
+    },
+    "data_app_signals": {
+        PG: ("src.repositories.data_app_signals_pg", "DataAppSignalsPgRepository"),
     },
     "user_agent_listings": {
         PG: ("src.repositories.user_agent_listings_pg", "UserAgentListingsPgRepository"),
@@ -2378,6 +2386,10 @@ def memory_notes_repo() -> Any:
 
 def memory_item_links_repo() -> Any:
     return _build("memory_item_links")
+
+
+def brain_pages_repo() -> Any:
+    return _build("brain_pages")
 
 
 def user_memory_settings_repo() -> Any:
@@ -3176,6 +3188,10 @@ def home_pins_repo() -> Any:
 
 def nav_pins_repo() -> Any:
     return _build("nav_pins")
+
+
+def data_app_signals_repo() -> Any:
+    return _build("data_app_signals")
 
 
 def user_agent_listings_repo() -> Any:

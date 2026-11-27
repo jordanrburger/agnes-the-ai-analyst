@@ -172,7 +172,7 @@ class ArtifactOut(ArtifactReaderUrls):
     last_edited_at: Stamp | None = Field(
         default=None, description="The last real publish after an import; absent until one happens."
     )
-    origin: str | None = Field(default=None, description="Where it came from: person, agent, confluence or notion.")
+    origin: str | None = Field(default=None, description="Where it came from: person, agent, confluence, notion or brain.")
     effective_created_at: Stamp | None = Field(
         default=None, description="original_created_at when the import switch is on and it is set, else created_at."
     )
@@ -293,6 +293,12 @@ class ArtifactViewerContext(_Out):
     level: str = Field(description="The caller's level: read, contribute, manage, owner or admin.")
     is_admin: bool
     owner_name: str | None = None
+    is_brain: bool = Field(
+        default=False,
+        description="Agnes Brain publishes it (a Brain Space or Brain Page) and the brain_pages switch is on: a "
+        "Brain Page carries Suggested changes for people who may decide them and a source note beside each "
+        "sentence, and readers can suggest text.",
+    )
     ask_url: str | None = Field(default=None, description="Ask Agnes on this artifact, when the caller may start one.")
     agnes_panel: bool = Field(
         default=False,

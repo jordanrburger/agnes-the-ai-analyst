@@ -852,6 +852,15 @@ def _purge_app_nav_pins(slug: str) -> None:
         logger.warning("_purge_app_nav_pins: delete failed for app %s: %s", slug, exc)
 
 
+def _purge_app_signals(app_id: str) -> None:
+    from src.data_apps import signals_service
+
+    try:
+        signals_service.purge_app(app_id)
+    except Exception as exc:
+        logger.warning("_purge_app_signals: cleanup failed for app %s: %s", app_id, exc)
+
+
 def _last_deployment_summary(app_id: str, *, viewer: bool) -> dict | None:
     from src.repositories import RequiresPostgresBackend, data_app_deployments_repo
 
@@ -3582,6 +3591,7 @@ async def get_data_app(slug: str, user: dict = Depends(get_current_user)):
     out["can_edit"] = out["my_role"] != "viewer"
     owner = users_repo().get_by_id(row["owner_user_id"])
     out["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
+    out["owner_name"] = (owner or {}).get("name") or None
     out["visibility"] = visibility_for(ResourceType.DATA_APP.value, slug)
     person_id = _person_id(user)
     if person_id:
@@ -4627,6 +4637,7 @@ async def _delete_data_app_row(
             repo.delete(row["id"])
             await run_in_threadpool(_purge_app_collaborators, row["id"])
             await run_in_threadpool(_purge_app_nav_pins, slug)
+            await run_in_threadpool(_purge_app_signals, row["id"])
             _audit(
                 conn,
                 user["id"],
@@ -4672,6 +4683,7 @@ async def _delete_data_app_row(
         await run_in_threadpool(_purge_app_deployments, row["id"])
         await run_in_threadpool(_purge_app_collaborators, row["id"])
         await run_in_threadpool(_purge_app_nav_pins, slug)
+        await run_in_threadpool(_purge_app_signals, row["id"])
 
         _audit(
             conn,
@@ -4835,7 +4847,7 @@ def _readiness_cors_headers(request: Request, slug: str) -> dict[str, str]:
 
 
 @router.get("/{slug}/readiness")
-async def get_data_app_readiness(slug: str, request: Request, response: Response):
+async def get_data_app_readiness(slug: str, request: Request, response: Response, serving: bool = False):
     """Runner-backed readiness probe. Doubles as the wake-completion flip:
     when a `deploying` app's runner reports `ready`, this call itself
     transitions the row to `running` — the ingress proxy's holding page
@@ -4881,16 +4893,27 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
     # Subdomain-mode poll: let THIS app's own origin read the answer.
     response.headers.update(_readiness_cors_headers(request, slug))
 
-    state, ready = await run_in_threadpool(settle_readiness, row)
-    return {"state": state, "ready": ready}
+    state, ready, checked = await run_in_threadpool(settle_readiness_checked, row, serving)
+    return {"state": state, "ready": ready, "checked": checked}
 
 
 def settle_readiness(row: dict) -> tuple[str, bool]:
+    state, ready, _checked = settle_readiness_checked(row)
+    return state, ready
+
+
+def settle_readiness_checked(row: dict, serving: bool = False) -> tuple[str, bool, bool]:
     state = row["state"]
     ready = False
+    checked = False
     if state in ("running", "deploying"):
         try:
-            ready = bool(_runner().status(row["slug"]).get("ready"))
+            if serving and state == "running":
+                status = _runner().status(row["slug"], serving=True)
+                ready = bool(status.get("ready")) and bool(status.get("serving"))
+            else:
+                ready = bool(_runner().status(row["slug"]).get("ready"))
+            checked = True
         except (RunnerUnavailable, RunnerError):
             ready = False
     if state == "deploying" and ready:
@@ -4898,7 +4921,7 @@ def settle_readiness(row: dict) -> tuple[str, bool]:
         state = "running"
     if ready:
         _finish_pending_deployment(row)
-    return state, ready
+    return state, ready, checked
 
 
 # Actions apps-runner may report through `record_runner_event` below — a

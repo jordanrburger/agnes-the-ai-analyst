@@ -1056,6 +1056,7 @@ from app.api.home_day import router as home_day_router
 from app.api.home_layout import router as home_layout_router
 from app.api.home_pins import router as home_pins_router
 from app.api.nav_pins import router as nav_pins_router
+from app.api.data_apps_signals import router as data_apps_signals_router
 from app.api.monitoring import router as monitoring_router
 from app.api.initial_workspace import router as initial_workspace_router
 from app.api.issues import router as issues_router
@@ -1114,6 +1115,7 @@ from app.api.memory_question_asks import router as memory_question_asks_router
 from app.api.decision_offers import router as decision_offers_router
 from app.api.memory_source_gaps import router as memory_source_gaps_router
 from app.api.memory_received import router as memory_received_router
+from app.api.brain_pages import router as brain_pages_router
 from app.api.memory_review import admin_router as memory_review_admin_router
 from app.api.memory_review import router as memory_review_router
 from app.api.memory_signals import router as memory_signals_router
@@ -4148,6 +4150,7 @@ def create_app() -> FastAPI:
     app.include_router(decision_requests_router)
     app.include_router(memory_review_router)
     app.include_router(memory_review_admin_router)
+    app.include_router(brain_pages_router)
     app.include_router(memory_received_router)
     app.include_router(memory_router)
     app.include_router(upload_router)
@@ -4565,6 +4568,7 @@ def create_app() -> FastAPI:
     app.include_router(computers_view_router)
     app.include_router(home_pins_router)
     app.include_router(nav_pins_router)
+    app.include_router(data_apps_signals_router)
     app.include_router(monitoring_router)
     app.include_router(home_layout_router)
     app.include_router(home_day_router)
@@ -5175,7 +5179,7 @@ def create_app() -> FastAPI:
         request_id_var.set(request_id)
         headers = {"x-request-id": request_id} if request_id else None
 
-        logger.exception("Unhandled exception on %s %s", request.method, redact_secret_path(request.url.path))
+        logger.error("Unhandled exception on %s %s", request.method, redact_secret_path(request.url.path), exc_info=exc)
 
         path_is_api = _is_api_path(request)
         debug_on = _os.environ.get("DEBUG", "").lower() in ("1", "true", "yes")

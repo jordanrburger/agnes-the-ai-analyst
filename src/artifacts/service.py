@@ -1699,8 +1699,10 @@ class ArtifactsService:
         content_kind: str = "document",
         artifact_id: str | None = None,
         section_source_kind: str | None = None,
+        system_origin: str | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
+        origin = self._creation_origin(actor, system_origin)
         _one_of("content_kind", content_kind, ARTIFACT_CONTENT_KINDS)
         self._check_visibility(visibility)
         normalized_cover = covers.normalize_image(cover) if cover else None
@@ -1789,6 +1791,7 @@ class ArtifactsService:
                 data_patch=data_patch,
                 content_kind=content_kind,
                 section_source_kind=section_source_kind,
+                origin=origin,
             )
         except Exception:
             if cover_key is not None:
@@ -1815,6 +1818,17 @@ class ArtifactsService:
             attrs={"data_mode": created.get("data_mode") or "none"},
         )
         return {**self._decorated(created), **built_embed_flags(built[0].html)}
+
+    def _creation_origin(self, actor: Any, system_origin: str | None) -> str:
+        if system_origin is None:
+            return "person"
+        from app.auth.system_users import BRAIN_ORIGIN, brain_user_id
+
+        brain = brain_user_id()
+        user_id = self._user_id(actor, required=False)
+        if system_origin != BRAIN_ORIGIN or brain is None or user_id != brain or self._agent_id(actor):
+            raise ArtifactError("origin_not_allowed", 403, "This origin is reserved for the system.")
+        return system_origin
 
     def _create_uploaded(
         self,
@@ -1845,6 +1859,7 @@ class ArtifactsService:
         data_patch: dict[str, Any] | None = None,
         content_kind: str = "document",
         section_source_kind: str | None = None,
+        origin: str = "person",
     ) -> dict:
         preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
@@ -1858,7 +1873,7 @@ class ArtifactsService:
             reader_menu=bool(reader_menu),
             reader_menu_hidden=hidden,
             created_by_agent_id=self._agent_id(actor),
-            origin="agent" if self._agent_id(actor) else "person",
+            origin="agent" if self._agent_id(actor) else origin,
             created_by_context=actor.get("context") if isinstance(actor, dict) else None,
             design_system_ref=design_system_ref,
             content_system_ref=content_system[0],
@@ -3846,6 +3861,7 @@ class ArtifactsService:
         self._events_committed()
         self._enqueue_mentions(thread.get("mentions") or [])
         self.notify_changed(artifact_id, "comment", comment_author=user_id)
+        self._brain_page_comment(artifact, thread, actor)
         usage_telemetry.emit(
             usage_telemetry.EVENT_COMMENT,
             artifact_id,
@@ -3860,6 +3876,18 @@ class ArtifactsService:
             attrs={"comment_action": "create"},
         )
         return self._with_author_names([thread])[0]
+
+    def _brain_page_comment(self, artifact: dict, thread: dict, actor: Any) -> None:
+        try:
+            from app.switches import switch_value
+
+            if not switch_value("brain_pages"):
+                return
+            from src.brain_pages.comments import on_comment
+
+            on_comment(artifact, thread, actor)
+        except Exception:
+            log.exception("artifacts: the Brain could not take comment %s as a memory signal", thread.get("id"))
 
     def list_comments(
         self,
