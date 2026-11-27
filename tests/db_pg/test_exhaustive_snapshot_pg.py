@@ -128,6 +128,10 @@ def test_document_counts_compute_over_complete_dated_files_and_recheck_their_rev
     from src.ingest import document_counts as counts
 
     corpus = _collection(factory, "notes")
+    if managed:
+        factory.source_connections_repo().create(id="notes-source", name="Source", source_type="test", config={})
+        access = factory.document_reader_access_repo()
+        assert access.reserve_collection("notes-source", corpus)
     entries = []
     for name, data in [
         ("Notes 2024 01 31.md", b"term"),
@@ -150,9 +154,6 @@ def test_document_counts_compute_over_complete_dated_files_and_recheck_their_rev
         entries.append((file_id, blob))
     query = counts.DocumentCountsQuery("notes", "prefix", date(2024, 2, 1), date(2024, 2, 29), "term")
     if managed:
-        factory.source_connections_repo().create(id="notes-source", name="Source", source_type="test", config={})
-        access = factory.document_reader_access_repo()
-        assert access.reserve_collection("notes-source", corpus)
         assert access.bind("notes-source", "reader", corpus, "subject")
         refresh = access.begin_refresh("notes-source", "reader", "subject")
         assert access.publish(
