@@ -517,7 +517,9 @@ def analyze(directory: Path) -> dict[str, Any]:
     if "caddy" in out and out["caddy"]["load_minutes_without_otlp_access"]:
         missing.append("caddy_access_entries")
     if run.meta.get("restart", "none") == "none" and any(
-        c.get("not_running_samples") for n, c in out.get("containers", {}).items() if "-api" in n
+        c.get("not_running_samples") or c.get("observed_restarts") or not c.get("running_samples")
+        for n, c in out.get("containers", {}).items()
+        if "-api" in n
     ):
         missing.append("unplanned_replica_downtime")
     if "containers" in out and not out.get("sampler_covers_load"):

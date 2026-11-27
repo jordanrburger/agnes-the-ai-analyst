@@ -172,7 +172,9 @@ tg "sudo sh -c 'kill -0 \$(cat $T_RUN/sampler.pid)'" || echo sampler_died >> "$R
 stop_monitors
 collect_error() { echo "$1" >> "$R/collection-errors.txt"; log "could not collect $1"; }
 target_sudo ledger_dump.sh "$T0" > "$R/ledger.csv" || collect_error ledger
-target_sudo admin_api.sh "$STRESS_TARGET_HOST" GET "/api/admin/telemetry/health?window=1h" > "$R/health-1h.json" || collect_error health-1h
+target_sudo admin_api.sh "$STRESS_TARGET_HOST" GET "/api/admin/telemetry/health?window=1h" > "$R/health-1h.json" \
+  && python3 -c 'import json,sys; sys.exit(0 if isinstance(json.load(open(sys.argv[1])).get("freshness"), dict) else 1)' "$R/health-1h.json" 2>/dev/null \
+  || collect_error health-1h
 if [ "$RESTART_KIND" = "admin" ]; then
   target_sudo admin_api.sh "$STRESS_TARGET_HOST" GET "/api/admin/processes/restarts?limit=20" > "$R/restarts.json" || collect_error restarts
 fi

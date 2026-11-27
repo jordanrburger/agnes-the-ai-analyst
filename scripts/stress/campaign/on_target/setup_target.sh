@@ -10,6 +10,7 @@ OVERLAY=$HERE/replicas.yml
 [ -s "$OVERLAY" ] || { echo "no $OVERLAY; generate it with replica_overlay.py" >&2; exit 1; }
 B=$STATE/backup
 cd "$APP"
+APP_REAL=$(pwd -P)
 if [ ! -e "$STATE" ]; then
   mkdir -p "$(dirname "$STATE")"
   mkdir -m 700 "$STATE"
@@ -18,7 +19,7 @@ fi
 if [ -e "$B" ] && [ ! -f "$B/complete" ]; then
   echo "$B exists but is not a complete campaign backup; move it away first" >&2; exit 1
 fi
-if [ -f "$B/complete" ] && [ "$(cat "$B/app-dir" 2>/dev/null)" != "$APP" ]; then
+if [ -f "$B/complete" ] && [ "$(cat "$B/app-dir" 2>/dev/null)" != "$APP_REAL" ]; then
   echo "$B belongs to another compose directory; use a separate state directory" >&2; exit 1
 fi
 if [ -e "$B.partial" ]; then
@@ -41,7 +42,7 @@ json.dump({"state": "present" if path.exists() else "absent", "text": path.read_
 ' > "$B.partial/instance-overlay.json"
   python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["state"] in ("present", "absent") and isinstance(d["text"], str)' "$B.partial/instance-overlay.json"
   echo instance-overlay.json >> "$B.partial/files.txt"
-  printf '%s\n' "$APP" > "$B.partial/app-dir"
+  printf '%s\n' "$APP_REAL" > "$B.partial/app-dir"
   touch "$B.partial/complete"
   mv "$B.partial" "$B"
 fi
@@ -66,8 +67,12 @@ grep -q '^COMPOSE_FILE=.*docker-compose.stress-replicas.yml' .env \
   || sed -i 's|^\(COMPOSE_FILE=.*\)$|\1:docker-compose.stress-replicas.yml|' .env
 grep -q '^COMPOSE_FILE=.*docker-compose.stress-replicas.yml' .env \
   || { echo "COMPOSE_FILE missing from .env; add the overlay by hand" >&2; exit 1; }
-docker compose --profile tls config -q \
-  || { echo "the campaign compose configuration does not validate; the app is untouched, put the files back with restore_target.sh" >&2; exit 1; }
+if ! docker compose --profile tls config -q; then
+  rm -f docker-compose*.yml
+  cp -p "$B"/.env "$B"/Caddyfile "$B"/docker-compose*.yml .
+  echo "the campaign compose configuration does not validate; the original files are back and the app was not touched" >&2
+  exit 1
+fi
 docker compose --profile tls pull -q --ignore-buildable
 STANDALONE=$(docker ps -aq --filter "label=com.docker.compose.project.working_dir=$APP" --filter label=com.docker.compose.service=app)
 if [ -n "$STANDALONE" ]; then

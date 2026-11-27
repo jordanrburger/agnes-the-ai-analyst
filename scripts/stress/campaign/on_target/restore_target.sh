@@ -17,7 +17,7 @@ for f in $SAVED_FILES; do
   [ -f "$B/$f" ] || { echo "the saved COMPOSE_FILE names $f, which is not in the backup" >&2; exit 1; }
 done
 (cd "$B" && docker compose --profile tls config -q) || { echo "the saved compose configuration does not validate" >&2; exit 1; }
-[ "$(cat "$B/app-dir" 2>/dev/null)" = "$APP" ] || { echo "$B was not taken from $APP" >&2; exit 1; }
+[ "$(cat "$B/app-dir" 2>/dev/null)" = "$(cd "$APP" && pwd -P)" ] || { echo "$B was not taken from $APP" >&2; exit 1; }
 cd "$APP"
 docker compose --profile tls down --remove-orphans
 rm -f docker-compose*.yml

@@ -546,7 +546,9 @@ minute and every minute from it, without one into the first and last 15 minutes.
   minute medians and maxima) and `heavy_before` with `heavy_after`.
 - **No hidden damage**: `containers.*` shows OOM kills and observed restarts (0 outside
   the planned restart; counters are summed per container lifetime, so a restarted
-  replica's CPU stays valid, but an OOM kill just before a restart can be missed, so
+  replica's CPU is not double-counted (the time between its last sample and the restart
+  is lost, so cores are a sampled estimate), but an OOM kill just before a restart can be
+  missed, so
   `oom_kill_events` is a lower bound: check `containers-after.txt` and `dmesg` when a
   replica restarted unplanned; a run without a planned restart is incomplete when an
   api replica was seen not running), cores and throttled share per replica, memory growth;
