@@ -102,7 +102,7 @@ export function ScoreBadge({
   onOpen,
 }: ScoreBadgeProps) {
   const [hovered, setHovered] = useState(false)
-  const clicked = useRef(false)
+  const suppress = useRef<'opened' | 'restored' | null>(null)
   const tone = grade.tone ?? 'neutral'
   const accessible = [name, scoreWords(score), grade.label, provisional ? provisionalLabel : null]
     .filter(Boolean)
@@ -143,7 +143,7 @@ export function ScoreBadge({
     <HoverCard
       open={hovered && Boolean(summary)}
       onOpenChange={(next) => {
-        if (next && clicked.current) return
+        if (next && suppress.current) return
         setHovered(next)
       }}
       openDelay={200}
@@ -156,12 +156,18 @@ export function ScoreBadge({
           data-size={size}
           aria-label={accessible}
           aria-haspopup="dialog"
+          onFocus={() => {
+            if (suppress.current === 'opened') suppress.current = 'restored'
+          }}
+          onBlur={() => {
+            if (suppress.current === 'restored') suppress.current = null
+          }}
           onPointerLeave={() => {
-            clicked.current = false
+            if (suppress.current === 'restored') suppress.current = null
           }}
           onClick={(event) => {
             event.currentTarget.focus()
-            clicked.current = true
+            suppress.current = 'opened'
             setHovered(false)
             onOpen()
           }}
