@@ -10,12 +10,14 @@ import {
   ConfirmAction,
   FactList,
   Note,
+  ReadMore,
   StateView,
   StatusMark,
   Timestamp,
   type CollapsibleListItem,
   type Fact,
 } from '../../patterns'
+import { ProseInline } from '../../patterns/ProseView'
 import { SectionCard } from '../../patterns/SectionCard'
 import { toast } from '../../patterns/toast'
 import { RaiseBudgetDialog, type BudgetWorkflowStep } from '../budget/RaiseBudgetDialog'
@@ -32,7 +34,7 @@ import { DestinationView, SentView } from './ApprovalContent'
 import { ApprovalConfirm } from './ApprovalDecision'
 import { StepDataReads } from './StepDataReads'
 import { StepWaits, useViewerWaits, waitRef } from './StepWaits'
-import { answerRows, type AnswerRow } from './taskAnswer'
+import { agentTextFields, answerRows, type AnswerRow } from './taskAnswer'
 import { useAnswerTask } from './useAnswerTask'
 import { useApprovalDecision } from './useApprovalDecision'
 import { QueryRows } from './QueryRows'
@@ -255,9 +257,52 @@ function JobRunResult({ jobRun, output }: { jobRun: JobRunRef; output: string | 
   )
 }
 
+const MARKDOWN_LINES = 16
+
+function AnswerValue({ row, title }: { row: AnswerRow; title: string }) {
+  if (row.kind === 'markdown') {
+    return (
+      <ReadMore lines={MARKDOWN_LINES}>
+        <ProseInline source={row.value} />
+      </ReadMore>
+    )
+  }
+  if (row.kind === 'json') return <CodeBlock code={row.value} label={`${row.label} of ${title}`} />
+  return row.value
+}
+
+function answerFacts(rows: AnswerRow[], title: string): Fact[] {
+  return rows.map((row) => ({ label: row.label, value: <AnswerValue row={row} title={title} /> }))
+}
+
 function StepAnswer({ rows, title }: { rows: AnswerRow[]; title: string }) {
-  const facts: Fact[] = rows.map((row) => ({ label: row.label, value: row.value }))
-  return <FactList facts={facts} layout="properties" label={`Output of ${title}`} />
+  const short = rows.filter((row) => row.kind === 'text')
+  const long = rows.filter((row) => row.kind !== 'text')
+  if (long.length === 0) {
+    return (
+      <FactList
+        facts={answerFacts(short, title)}
+        layout="properties"
+        label={`Output of ${title}`}
+      />
+    )
+  }
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      {short.length > 0 && (
+        <FactList
+          facts={answerFacts(short, title)}
+          layout="properties"
+          label={`Output of ${title}`}
+        />
+      )}
+      <FactList
+        facts={answerFacts(long, title)}
+        layout="stacked"
+        label={short.length > 0 ? `More output of ${title}` : `Output of ${title}`}
+      />
+    </div>
+  )
 }
 
 function StepDetail({
@@ -270,6 +315,7 @@ function StepDetail({
   rerun,
   owner,
   dataNames,
+  agentText,
   waits,
   onSettle,
 }: {
@@ -281,6 +327,7 @@ function StepDetail({
   jobRun?: JobRunRef
   owner: string
   dataNames: ReadonlyMap<string, string>
+  agentText?: ReadonlySet<string>
   rerun?: { busy: boolean; start: () => void }
   waits?: ReactNode
   onSettle: (invocation: RunInvocation, outcome: WorkflowReconcileOutcome) => void
@@ -289,7 +336,7 @@ function StepDetail({
   const planned = simulated ? plannedAction(step) : null
   const preview = previewOf(step.output)
   const query = simulated ? null : queryResultOf(step.output)
-  const answer = query ? null : answerRows(step.output)
+  const answer = query ? null : answerRows(step.output, agentText)
   const approval = approvalOf(step)
   const refusal = approval && approval.outcome !== 'approved' ? approval : null
   const raw = typeof step.decision?.error === 'string' ? step.decision.error : null
@@ -765,6 +812,7 @@ export function RunDetail({
   }
   const run = detail.run
   const titles = stepTitles(detail.console?.definition as Definition | null | undefined)
+  const bodies = stepsOf(detail.console?.definition as Definition | null | undefined)
   const dataNames = collectionNames(detail.console?.definition)
   const steps = detail.steps as unknown as RunStep[]
   const invocations = detail.invocations as unknown as RunInvocation[]
@@ -839,6 +887,7 @@ export function RunDetail({
           jobRun={detail.console?.job_runs?.[step.id]}
           owner={ownerName}
           dataNames={dataNames}
+          agentText={agentTextFields(bodies.get(step.step_path))}
           onSettle={onSettle}
           waits={
             wait ? (
