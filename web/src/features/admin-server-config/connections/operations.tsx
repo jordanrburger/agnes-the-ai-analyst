@@ -69,8 +69,17 @@ async function loadProcesses(api: ApiClient): Promise<ProcessData> {
 
 const RESTART_TURN_MS = 5 * 60 * 1000
 
+const RESTART_WATCH_MS = 30 * 60 * 1000
+
+function recentRestart(request: RestartRequest | undefined): boolean {
+  return (
+    request?.requested_at != null &&
+    Date.now() - Date.parse(request.requested_at) < RESTART_WATCH_MS
+  )
+}
+
 function restartInProgress(request: RestartRequest | undefined): boolean {
-  if (!request) return false
+  if (!request || request.target === 'scheduler') return false
   const back = new Set(
     request.acks.filter((a) => a.outcome === 'returned').map((a) => a.process_id),
   )
@@ -93,8 +102,10 @@ function lastRestart(request: RestartRequest | undefined): string {
     return `Restart requested ${when}${lane}, but it could not restart itself because nothing is set up to start it again.`
   const back = request.acks.filter((a) => a.outcome === 'returned').length
   if (restartInProgress(request))
-    return `Restart requested ${when}${lane}. Restarting one at a time: ${back} of ${restarted} restarted so far reported back.`
-  return `Restart requested ${when}${lane}: ${restarted} restarted, ${back} reported back.`
+    return `Restart requested ${when}${lane}. Restarting one at a time: ${back} of ${restarted} that started restarting reported back.`
+  return request.target === 'scheduler'
+    ? `Restart requested ${when}${lane}. The scheduler acknowledged it.`
+    : `Restart requested ${when}${lane}: ${restarted} started restarting, ${back} reported back.`
 }
 
 function confirmText(target: string, lane: string, serving: RestartList['this_process']): string {
@@ -121,7 +132,9 @@ function confirmText(target: string, lane: string, serving: RestartList['this_pr
     (!lane || (target === 'worker' && serving.lanes.includes(lane)))
   if (sameProcess)
     parts.push(
-      'This server runs that in the same process as this page, so the page is unavailable until it is back.',
+      serving.all_in_one
+        ? 'This server runs that in the same process as this page, so the page is unavailable until it is back.'
+        : 'The process behind this page restarts too, in its turn; if the page stops answering, reload it.',
     )
   return parts.join(' ')
 }
@@ -289,7 +302,7 @@ function ProcessesConnection({ api, client }: { api: ApiClient; client: ServerCo
     queryFn: () => loadProcesses(api),
     refetchInterval: (query) => {
       const data = query.state.data
-      return data && !data.unavailable && data.list.requests.some((r) => restartInProgress(r))
+      return data && !data.unavailable && data.list.requests.some((r) => recentRestart(r))
         ? 10_000
         : false
     },

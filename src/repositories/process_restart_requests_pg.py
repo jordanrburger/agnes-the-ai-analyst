@@ -171,7 +171,7 @@ class ProcessRestartRequestsPgRepository:
                     WHERE id = :id AND requested_at > clock_timestamp() - make_interval(secs => :max_age)
                     """
                 ),
-                {"id": request_id, "max_age": TURN_LOOKBACK_SECONDS - turn_timeout_seconds},
+                {"id": request_id, "max_age": TURN_LOOKBACK_SECONDS - 2 * turn_timeout_seconds},
             ).first()
             if claimable is None:
                 return None
