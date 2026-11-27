@@ -10,7 +10,7 @@ MAX_LABEL_CHARS = 40
 _LABEL = rf"[^\s$:\-*+#>|\[][^$:\n]{{0,{MAX_LABEL_CHARS - 1}}}"
 _ROW = re.compile(rf"^\s*(?P<label>{_LABEL}):[ \t]+(?P<value>\S.*?)\s*$")
 _HEAD = re.compile(rf"^\s*(?P<label>{_LABEL}):\s*$")
-_FENCE = re.compile(r"^\s{0,3}(?P<fence>`{3,}|~{3,})")
+_FENCE = re.compile(r"^\s*(?P<fence>`{3,}|~{3,})")
 
 
 def split_task(template: Any) -> list[dict[str, str]] | None:

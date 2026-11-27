@@ -45,3 +45,13 @@ def test_a_longer_fence_holds_a_shorter_one():
     parts = split_task(template)
     assert parts is not None
     assert parts[-1] == {"label": "Customer", "value": "$intake.output.customer"}
+
+
+def test_a_fence_inside_a_list_item_stays_one_block():
+    template = (
+        "10. Review the draft:\n    ```\n    Customer: $intake.output.customer\n    ```\nOrder: $intake.output.order"
+    )
+    assert split_task(template) == [
+        {"text": "10. Review the draft:\n    ```\n    Customer: $intake.output.customer\n    ```"},
+        {"label": "Order", "value": "$intake.output.order"},
+    ]
