@@ -27,7 +27,7 @@ Map changed paths → in-scope reviewers:
 | `agnes-reviewer-adversarial` | only when `--adversarial` was passed |
 | `agnes-reviewer-architecture` | `src/orchestrator.py`, `src/db.py`, `src/parquet_publish.py`, `src/ingest/tabular.py`, `src/data_apps/tables_store.py`, `connectors/*/extractor.py`, `connectors/*/extract_init.py`, `connectors/*/*transform*.py`, `connectors/*/*incremental*.py`, `connectors/*/*parquet*.py`, `connectors/*/*partition*.py`, `connectors/jira/organizations.py`, `connectors/keboola/storage_api.py`, new `connectors/**` |
 | `agnes-reviewer-rbac` | `app/api/`, `app/auth/`, `app/resource_types.py` |
-| `agnes-reviewer-security` | `app/auth/`, `app/api/`, `app/web/`, `app/middleware/`, `app/artifacts/`, `app/chat/`, `app/render/`, `app/services/`, `services/`, `src/data_apps/`, `src/rbac.py`, `cli/commands/`, `cli/lib/`, `cli/mcp/`, `web/src/` |
+| `agnes-reviewer-security` | `app/auth/`, `app/api/`, `app/web/`, `app/middleware/`, `app/artifacts/`, `app/chat/`, `app/render/`, `app/services/`, `services/`, `src/data_apps/`, `src/rbac.py`, `src/artifacts/agent_access.py`, `src/mcp_tooling.py`, `cli/commands/`, `cli/lib/`, `cli/mcp/`, `web/src/` |
 | `agnes-reviewer-parity` | `src/repositories/`, `src/db.py`, `migrations/`, `tests/db_pg/` |
 | `agnes-reviewer-ui` | `web/src/`, `app/web/templates/`, `app/web/static/` |
 

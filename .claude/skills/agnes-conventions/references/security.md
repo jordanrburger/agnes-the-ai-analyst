@@ -195,10 +195,11 @@ Never mutate state on a GET. For a state-changing POST that isn't a JSON+bearer
 API call, require a CSRF token (double-submit cookie: same random value in a
 `SameSite=Strict` cookie and a hidden form field, compared with
 `secrets.compare_digest`). See `app/web/router.py:slack_bind` / `slack_bind_confirm`.
-Signed-out routes count: a browser form POST that creates a session (sign-in,
-password reset, setup, email-link confirmation) needs the same pair
-(`app/web/csrf.py::web_csrf_ok`), and an email link's GET shows a confirm page
-and never signs in. `CsrfOriginMiddleware` (`app/middleware/csrf_origin.py`)
+Signed-out routes count: a browser request that creates a session (sign-in,
+password reset, setup, email-link confirmation; a form or a JSON body) passes
+`app/web/csrf.py::web_csrf_ok`, with the token from the form field or the
+`X-CSRF-Token` header (`link_page_csrf_refusal`), and an email link's GET shows
+a confirm page and never signs in. `CsrfOriginMiddleware` (`app/middleware/csrf_origin.py`)
 acts only on requests that already carry a session cookie, so it does not cover
 them. An OAuth or SSO provider callback is a GET protected by its `state` check,
 and a request authenticated by a bearer credential carries no ambient cookie;
@@ -245,11 +246,13 @@ write-time one is what stops a silently dead config.
 A credential minted from, alongside or on behalf of another one (a bundle PAT, a
 file link, a preview or viewer grant, an OAuth access and refresh pair, a CLI
 session) stores its parent, and its redemption path refuses it once the parent
-is revoked or expired. A general bearer token is decided in
-`resolve_token_to_user` (`app/auth/pat_resolver.py`); a purpose-bound one (a
-file link, a preview grant, an OAuth refresh token) in its own redemption code,
-which keeps its audience, expiry and one-time-use checks and adds the parent
-check. Either way the decision lives in one function, never in one transport,
+is revoked or deleted; whether the parent's natural expiry also ends it is
+decided per credential kind and written down (a telemetry token outlives its
+PAT's expiry). A general bearer token, and a data-app preview token through its
+opt-in scope, is decided in `resolve_token_to_user` (`app/auth/pat_resolver.py`);
+a file link in `app/auth/agent_file_link.py`, a preview grant in
+`app/render/grants.py`, an OAuth refresh token in `app/auth/mcp_oauth.py`, each
+keeping its own audience, expiry and, where it has one, one-time-use check. Either way the decision lives in one function, never in one transport,
 so REST, MCP and the CLI agree; a refresh that races a revocation or sign-out
 ends revoked. Credentials issued by different actors never share a
 storage slot, and a client's logout revokes every credential that client stores.
@@ -300,6 +303,6 @@ named `password`; a caller-supplied path opened without containment; a new
 `ATTACH … TOKEN` without `is_attach_host_allowed`; a state-changing GET route;
 `_resolve_env_refs` applied to admin-written config; an
 `os.environ.get(<a name read from config>)` with no `is_*_env_allowed` check;
-`detail=str(e` in an error body; a browser form POST that calls
-`_set_login_cookie` without `web_csrf_ok`; a new derived-credential mint with no
+`detail=str(e` in an error body; a browser route that sets a session cookie
+without `web_csrf_ok`; a new derived-credential mint with no
 parent.

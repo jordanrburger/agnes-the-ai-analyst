@@ -42,11 +42,13 @@ def detail(plugin_id: str,
 
 ## Request and response models
 
-- A structured JSON request body is a pydantic model with `extra='forbid'`; every
+- An application-owned JSON request body is a pydantic model with `extra='forbid'`; every
   free-text field has `max_length` and refuses the control and bidi characters
   its content does not need (multiline text and SQL keep line breaks and tabs);
   a shared password has a minimum length; an admin-writable config value has a
-  format validator. Uploads stay multipart and streamed.
+  format validator. A provider's protocol envelope (a webhook delivery) keeps
+  its documented shape and its bounded parsing. An upload keeps its declared
+  wire format (multipart or a raw body) and is streamed with a size bound.
 - A field is validated once, server-side, at its domain boundary: the single,
   bulk, import and every other transport path that writes it call the same
   validator with the same limits. An upload's type is decided by its content,

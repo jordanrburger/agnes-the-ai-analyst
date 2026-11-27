@@ -430,9 +430,9 @@ and [`CONTRIBUTING.md` → Bound what one request can cost](CONTRIBUTING.md#boun
 
 **Flag:**
 
-- a derived-credential mint with no stored parent, or a revocation or expiry
-  check in one transport instead of the credential's one redemption function
-  (`resolve_token_to_user` for a general bearer token);
+- a derived-credential mint with no stored parent, or a parent-revocation check
+  in one transport instead of the credential kind's one redemption function
+  (security.md section 14 names them);
 - `detail=str(exc)` or a provider or database error returned to a caller;
 - an invisible resource refused differently from a missing one, unless
   `docs/RBAC.md` names the route as an intended exception;
@@ -440,12 +440,12 @@ and [`CONTRIBUTING.md` → Bound what one request can cost](CONTRIBUTING.md#boun
   example a regex Markdown strip, a raw CLI cell, a new cookie scope shared with
   a user-code host, a tool-output fence dropped before an agent reads it or
   shown to a person);
-- a browser form POST that signs in, resets a password, sets up or confirms an
-  email link without `web_csrf_ok`, or an email-link GET that signs in (OAuth
-  and SSO callbacks are protected by their `state` check);
+- a browser request (form or JSON) that signs in, resets a password, sets up or
+  confirms an email link without `web_csrf_ok`, or an email-link GET that signs
+  in (OAuth and SSO callbacks are protected by their `state` check);
 - an admin bypass on a read path through `is_user_admin` instead of
   `is_unrestricted_admin` / `admin_reach`;
-- a structured JSON body without `extra='forbid'` or a free-text field without
+- an application-owned JSON body without `extra='forbid'` or a free-text field without
   `max_length`, or a bulk, import or alternate path that skips the single
   route's validator;
 - a materialised list or text that grows with data with no byte cap or no
