@@ -1,0 +1,62 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createApiClient } from '../../api/client'
+import { RaiseBudgetDialog, type BudgetWorkflowStep } from './RaiseBudgetDialog'
+
+const STEP: BudgetWorkflowStep = {
+  workflowId: 'wf-1',
+  stepName: 'summarizer',
+  stepTitle: 'Summarizer',
+  stepUsd: 1,
+  stepDefaultUsd: 1,
+  workflowUsd: null,
+  headVersion: 5,
+  activates: false,
+  newerDraft: true,
+  canSave: true,
+  ownerName: 'Olga',
+  activeActivationId: 'act-1',
+}
+
+const reply = (body: unknown) =>
+  new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  })
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('raising a step budget while a newer draft exists', () => {
+  it('saves a new version and never activates it', async () => {
+    const calls: string[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init)
+      const path = new URL(req.url).pathname
+      calls.push(`${req.method} ${path}`)
+      if (path.endsWith('/edits/preview'))
+        return reply({ valid: true, errors: [], yaml: 'name: x', base_version: 5 })
+      if (path.endsWith('/versions'))
+        return reply({ artifact_id: 'wf-1', digest: 'd', version_number: 6, warnings: [] })
+      return reply({})
+    })
+    const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RaiseBudgetDialog
+          api={createApiClient('csrf', 'http://localhost')}
+          open
+          onClose={() => {}}
+          stop={null}
+          agentId={null}
+          step={STEP}
+        />
+      </QueryClientProvider>,
+    )
+    expect(screen.getByText(/leaves the active version as it is/)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('New budget (USD)'), { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save version 6' }))
+    await waitFor(() => expect(calls).toContain('POST /api/workflows/wf-1/versions'))
+    expect(calls.some((c) => c.endsWith('/activation'))).toBe(false)
+  })
+})

@@ -35,6 +35,7 @@ export interface BudgetWorkflowStep {
   workflowUsd: number | null
   headVersion: number
   activates: boolean
+  newerDraft?: boolean
   canSave: boolean
   ownerName: string
   activeActivationId: string | null
@@ -49,6 +50,8 @@ const BORROWED_WORDS =
   'This step uses a copy of an agent lent to the workflow, so its run budget is the one it was lent with. Raise the step’s own budget instead.'
 
 function stepScopeWords(step: BudgetWorkflowStep, nextVersion: number): string {
+  if (step.newerDraft)
+    return `Saves version ${nextVersion} of the workflow with the new budget and leaves the active version as it is, because newer saved changes are not active yet. Activate it from the workflow page, where you review all the changes.`
   return step.activates
     ? `Saves version ${nextVersion} of the workflow with the new budget and activates it.`
     : `Saves version ${nextVersion} of the workflow with the new budget. ${step.ownerName} activates it; until then the active version keeps its budget.`
