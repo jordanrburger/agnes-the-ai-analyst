@@ -20,9 +20,9 @@ from __future__ import annotations
 
 import html as html_lib
 import json
-from html.parser import HTMLParser
 import re
 from dataclasses import dataclass
+from html.parser import HTMLParser
 
 __all__ = [
     "MAX_BODY_CHARS",
@@ -430,19 +430,30 @@ def script_literal_text(html: str) -> str:
 
 
 def anchorable_text_of_html(html: str) -> str:
-    return _normalize(text_of_html(html) + " " + script_literal_text(html))
+    return _normalize(text_of_html(html) + " " + attributed_text_of_html(html) + " " + script_literal_text(html))
 
 
 _VISIBLE_SKIPPED = frozenset({"script", "style", "noscript", "template", "title"})
 _HEAD_TAGS = frozenset({"html", "head", "title", "meta", "link", "style", "script", "noscript", "base", "template"})
+_PROSE_ATTRIBUTES = frozenset({"title", "alt", "aria-label", "aria-description", "placeholder", "label", "value"})
+
+
+def _prose_attribute(name: str, value: str | None) -> str:
+    if not value or not (name in _PROSE_ATTRIBUTES or name.startswith("data-")):
+        return ""
+    if value.lstrip().lower().startswith(("data:", "javascript:")):
+        return ""
+    return _normalize(_replace_tags_with_space(value))
 
 
 class _VisibleText(HTMLParser):
-    def __init__(self) -> None:
+    def __init__(self, *, with_attributes: bool = False) -> None:
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self.depth = dict.fromkeys(_VISIBLE_SKIPPED, 0)
         self.in_head = False
+        self.with_attributes = with_attributes
+        self.attribute_chars = 0
 
     def handle_starttag(self, tag: str, attrs: list) -> None:
         if tag == "head":
@@ -451,6 +462,17 @@ class _VisibleText(HTMLParser):
             self.in_head = False
         if tag in self.depth:
             self.depth[tag] += 1
+        if self.with_attributes and not self.in_head and not any(self.depth.values()):
+            self._add_attributes(attrs)
+
+    def _add_attributes(self, attrs: list) -> None:
+        for name, value in attrs:
+            if self.attribute_chars >= MAX_SCRIPT_TEXT_CHARS:
+                return
+            text = _prose_attribute(name, value)
+            if text:
+                self.parts.append(f" {text} ")
+                self.attribute_chars += len(text) + 2
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "head":
@@ -473,6 +495,34 @@ def visible_text_of_html(html: str) -> str:
     parser.feed(html)
     parser.close()
     return _normalize("".join(parser.parts))
+
+
+def attributed_text_of_html(html: str) -> str:
+    parser = _VisibleText(with_attributes=True)
+    parser.feed(html or "")
+    parser.close()
+    return _normalize("".join(parser.parts))
+
+
+def resolve_anchors(selectors: dict[str, Selector], html: str) -> dict[str, str]:
+    pending = dict(selectors)
+    states: dict[str, str] = {}
+    for haystack in _anchor_haystacks(html):
+        for key, selector in list(pending.items()):
+            state = locate(selector, haystack, squashed=True)
+            if state != "missing":
+                states[key] = state
+                del pending[key]
+        if not pending:
+            break
+    states.update(dict.fromkeys(pending, "missing"))
+    return states
+
+
+def _anchor_haystacks(html: str):
+    yield _squash(visible_text_of_html(html))
+    yield _squash(attributed_text_of_html(html))
+    yield _squash(script_literal_text(html))
 
 
 def _squash(value: str) -> str:
@@ -533,7 +583,3 @@ def locate(selector: Selector, text: str, *, squashed: bool = False) -> str:
     ]
     best = max(scores)
     return "found" if best > 0 and scores.count(best) == 1 else "ambiguous"
-
-
-def squash_text(text: str) -> str:
-    return _squash(text)
