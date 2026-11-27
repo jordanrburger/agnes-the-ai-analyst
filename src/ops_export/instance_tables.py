@@ -196,6 +196,12 @@ def _graph_coverage_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]
     return _columns(row), [row]
 
 
+def _graph_onboarding_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from src.repositories import ops_export_repo
+
+    return _listed(ops_export_repo().graph_onboarding(actions=tuple(change_events.CHANGE_KINDS)))
+
+
 def _search_index_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     from src.ingest.embeddings import embedding_dimension, embedding_model_name
     from src.repositories import ops_export_repo
@@ -265,6 +271,8 @@ def read_instance_table(
         return _graph_size_table()
     if table == "graph_coverage":
         return _graph_coverage_table()
+    if table == "graph_onboarding":
+        return _graph_onboarding_table()
     if table == "graph_reads_daily":
         return _graph_reads_table()
     if table == "fast_path_daily":

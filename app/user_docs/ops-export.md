@@ -63,6 +63,15 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   that needed the second pass. Counts only, and a document read again counts once. These are counts, not a measure
   of coverage: the share of documents with claims is not a coverage rate, because the total includes documents that
   carry nothing to extract. The measured coverage rates will be added when they exist.
+- **How long a source takes to onboard**, one row per kind of source connection (for example `sharepoint` or
+  `bigquery`): when the first connection of that kind was created, when its first successful extraction run
+  started and finished, when the first claim appeared in the collections its connections route into (only
+  SharePoint connections name collections, so other kinds leave it empty), when anyone first used the graph at or
+  after the connection was created, and how many configuration changes people made between the connection and that
+  first use (or until now when there has been none yet). The configuration changes are the ones of the change
+  events table, made by people and not by service accounts. Timestamps and one count; no connection, collection or
+  person name. A step that has not happened is empty. The time that the customer, a field engineer and a developer
+  spend is not in any system and is not exported.
 - **Graph search outcome**, one row per day for the last 90 days: how many searches ran,
   how many found nothing, the median and the 95th percentile of the number of results,
   and the number of people who searched, as a count. It covers searches made through the
