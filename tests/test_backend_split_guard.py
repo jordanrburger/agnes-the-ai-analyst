@@ -36,6 +36,7 @@ from __future__ import annotations
 import ast
 import re
 import subprocess
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
@@ -79,6 +80,10 @@ def backend_aware_repo_classes() -> frozenset[str]:
     return frozenset(classes)
 
 
+def _identifier_text(source: str) -> str:
+    return source if source.isascii() else unicodedata.normalize("NFKC", source)
+
+
 def scan_direct_instantiations(files, classes) -> dict[str, set[str]]:
     """``{relpath: {RepoClassName, ...}}`` for direct ``XRepository(...)`` calls."""
     found: dict[str, set[str]] = {}
@@ -87,7 +92,7 @@ def scan_direct_instantiations(files, classes) -> dict[str, set[str]]:
         p = Path(p)
         try:
             source = p.read_text()
-            if not named.search(source):
+            if not named.search(_identifier_text(source)):
                 continue
             tree = ast.parse(source)
         except (SyntaxError, OSError):
@@ -345,7 +350,8 @@ def scan_depends_get_db_raw_sql(files) -> dict[str, set[str]]:
         p = Path(p)
         try:
             source = p.read_text(encoding="utf-8")
-            if "Depends" not in source or "_get_db" not in source:
+            text = _identifier_text(source)
+            if "Depends" not in text or "_get_db" not in text:
                 continue
             tree = ast.parse(source)
         except (SyntaxError, OSError, UnicodeDecodeError):
@@ -434,7 +440,7 @@ def scan_raw_state_sql(files) -> dict[str, set[str]]:
             continue
         try:
             source = p.read_text(encoding="utf-8")
-            if "execute" not in source:
+            if "execute" not in _identifier_text(source):
                 continue
             tree = ast.parse(source)
         except (SyntaxError, OSError, UnicodeDecodeError):
