@@ -361,6 +361,9 @@ def _dry_run_remote(sql: str, fmt: str):
     scope_note = row_scope_note(data.get("row_scope"))
     if scope_note:
         typer.echo(scope_note, err=True)
+    restricted = restricted_line(data.get("row_scope"))
+    if restricted:
+        typer.echo(restricted, err=True)
 
 
 def _print_dry_run(report: dict, fmt: str):

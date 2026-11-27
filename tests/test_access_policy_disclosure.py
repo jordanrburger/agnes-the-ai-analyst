@@ -568,6 +568,13 @@ class TestV2SampleNoAccess:
         scope = blocked.json()["row_scope"]
         entry = scope["restricted_tables"][0]
         assert entry == {"table": "orders", "restricted_by": "policy", "state": "no_access"}
+        dry = c.post(
+            "/api/query",
+            json={"sql": "SELECT COUNT(*) AS n FROM orders", "dry_run": True},
+            headers=_auth(policied_orders["team_a_token"]),
+        )
+        assert dry.status_code == 200, dry.text
+        assert dry.json()["row_scope"]["restricted_tables"] == [entry]
         self._set_policy("SELECT * FROM orders WHERE list_contains($user_groups, 'TeamA')")
         filtered = c.post(
             "/api/query",

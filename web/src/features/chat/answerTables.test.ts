@@ -210,8 +210,16 @@ describe('spreadsheet exports', () => {
     expect(queryAccessOffersOf(zero)).toEqual([])
     const labelled = lookup({ columns: ['region', 'n'], rows: [['EU', 0]], row_scope })
     expect(answerTableOf(labelled)).toBeNull()
-    const names = lookup({ columns: ['region'], rows: [['EU']], row_scope })
-    expect(answerTableOf(names)).not.toBeNull()
+    const partial = {
+      policied_tables: ['orders'],
+      restricted_tables: [{ table: 'orders', restricted_by: 'policy', state: 'partial' }],
+    }
+    const readable = lookup({
+      columns: ['status', 'code'],
+      rows: [['Pending', 0]],
+      row_scope: partial,
+    })
+    expect(answerTableOf(readable)).not.toBeNull()
   })
 
   it('reads the [restricted] lines of a Bash agnes query: no figure, and the package offered', () => {
