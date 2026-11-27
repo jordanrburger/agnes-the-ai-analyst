@@ -1484,6 +1484,15 @@ def _delete_unreferenced_corpus_blob(collection_id: str, storage_path: str) -> N
         delete_corpus_file(storage_path)
 
 
+def _sections_out_of_date(row: dict) -> bool:
+    from src.ingest.markdown_sections import SECTION_VERSION
+
+    if (row.get("file_type") or "").lower() not in ("md", "markdown"):
+        return False
+    detail = row.get("processing_detail")
+    return isinstance(detail, dict) and detail.get("kind") == "document" and detail.get("sections") != SECTION_VERSION
+
+
 def _ingest_incomplete(row: dict) -> bool:
     """True when a matched row's ingest never finished, so an unchanged-content
     re-upload should still (re-)schedule it.
@@ -1499,10 +1508,13 @@ def _ingest_incomplete(row: dict) -> bool:
     A row genuinely mid-ingest (``processing``, not stale) is the one
     exception: leave it alone rather than race the in-flight run — the same
     rule ``reingest_file`` applies with its 409.
+
+    A markdown document indexed before the current section version counts as
+    incomplete too, so an unchanged resync cuts it into heading sections once.
     """
     status = row.get("processing_status") or "pending"
     if status == "indexed":
-        return False
+        return _sections_out_of_date(row)
     if status == "processing" and not _is_stale_processing(row):
         return False
     return True
