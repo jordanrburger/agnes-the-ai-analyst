@@ -434,7 +434,7 @@ function place(
   }
 }
 
-export const NEAR_EXTRA_H = 40
+export const NEAR_EXTRA_H = 56
 
 export function metricsFor(input: Pick<OrgChartInput, 'density' | 'detail'>): ChartMetrics {
   const base = METRICS[input.density ?? 'detailed']
@@ -485,6 +485,82 @@ export function layoutOrgChart(input: OrgChartInput): OrgChartLayout {
     boxes,
     frames,
     links,
+    byId: new Map(boxes.map((box) => [box.id, box])),
+  }
+}
+
+export type LayoutTrio = readonly [OrgChartLayout, OrgChartLayout, OrgChartLayout]
+
+export function layoutTrio(input: Omit<OrgChartInput, 'detail'>): LayoutTrio {
+  return [
+    layoutOrgChart({ ...input, detail: 'far' }),
+    layoutOrgChart({ ...input, detail: 'mid' }),
+    layoutOrgChart({ ...input, detail: 'near' }),
+  ]
+}
+
+function sameShape(trio: LayoutTrio): boolean {
+  const [far, mid, near] = trio
+  return [far, near].every(
+    (other) =>
+      other.boxes.length === mid.boxes.length &&
+      other.links.length === mid.links.length &&
+      other.frames.length === mid.frames.length &&
+      other.boxes.every((box, index) => box.id === mid.boxes[index]?.id),
+  )
+}
+
+export function mixLayouts(
+  trio: LayoutTrio,
+  weights: readonly [number, number, number],
+): OrgChartLayout {
+  const [far, mid, near] = trio
+  if (!sameShape(trio)) return mid
+  const [wf, wm, wn] = weights
+  if (wm === 1) return mid
+  const mix = (a: number, b: number, c: number) => a * wf + b * wm + c * wn
+  const boxes = mid.boxes.map((box, index) => {
+    const a = far.boxes[index] as ChartBox
+    const c = near.boxes[index] as ChartBox
+    return {
+      ...box,
+      x: mix(a.x, box.x, c.x),
+      y: mix(a.y, box.y, c.y),
+      w: mix(a.w, box.w, c.w),
+      h: mix(a.h, box.h, c.h),
+    }
+  })
+  return {
+    width: mix(far.width, mid.width, near.width),
+    height: mix(far.height, mid.height, near.height),
+    boxes,
+    frames: mid.frames.map((frame, index) => {
+      const a = far.frames[index] as ChartFrame
+      const c = near.frames[index] as ChartFrame
+      return {
+        ...frame,
+        x: mix(a.x, frame.x, c.x),
+        y: mix(a.y, frame.y, c.y),
+        w: mix(a.w, frame.w, c.w),
+        h: mix(a.h, frame.h, c.h),
+        head: mix(a.head, frame.head, c.head),
+      }
+    }),
+    links: mid.links.map((link, index) => {
+      const a = far.links[index] as ChartLink
+      const c = near.links[index] as ChartLink
+      return {
+        ...link,
+        x1: mix(a.x1, link.x1, c.x1),
+        y1: mix(a.y1, link.y1, c.y1),
+        x2: mix(a.x2, link.x2, c.x2),
+        y2: mix(a.y2, link.y2, c.y2),
+        bend: mix(a.bend, link.bend, c.bend),
+        ...(link.spine !== undefined && {
+          spine: mix(a.spine ?? link.spine, link.spine, c.spine ?? link.spine),
+        }),
+      }
+    }),
     byId: new Map(boxes.map((box) => [box.id, box])),
   }
 }

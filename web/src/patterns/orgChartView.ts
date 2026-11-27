@@ -137,19 +137,19 @@ export function viewFromScroll(plan: { left: number; top: number }): ChartView {
   return { k: 1, x: -plan.left, y: -plan.top }
 }
 
-export type ChartDetail = 'far' | 'mid' | 'near'
+export type DetailWeights = readonly [number, number, number]
 
-export const DETAIL_FAR_BELOW = 0.5
-export const DETAIL_NEAR_FROM = 1.3
+export const FAR_RAMP = [0.4, 0.65] as const
+export const NEAR_RAMP = [1.15, 1.5] as const
 
-export function detailLevel(k: number): ChartDetail {
-  return k < DETAIL_FAR_BELOW ? 'far' : k >= DETAIL_NEAR_FROM ? 'near' : 'mid'
+function ramp(k: number, [from, to]: readonly [number, number]): number {
+  return Math.min(1, Math.max(0, (k - from) / (to - from)))
 }
 
-export function zoomWithin(level: ChartDetail, k: number): number {
-  if (level === 'far') return Math.min(k, DETAIL_FAR_BELOW - 0.01)
-  if (level === 'near') return Math.max(k, DETAIL_NEAR_FROM)
-  return Math.min(Math.max(k, DETAIL_FAR_BELOW), DETAIL_NEAR_FROM - 0.01)
+export function detailWeights(k: number): DetailWeights {
+  const up = ramp(k, FAR_RAMP)
+  const near = ramp(k, NEAR_RAMP)
+  return [1 - up, up - near, near]
 }
 
 export function percent(view: ChartView): number {
