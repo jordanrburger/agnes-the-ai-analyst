@@ -36,8 +36,6 @@ _APPEND_ACK = sa.text(
     """
 )
 
-#: How many of the newest requests a starting process looks through for a
-#: turn it still has to hand back.
 _RETURN_LOOKBACK = 20
 
 

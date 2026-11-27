@@ -53,8 +53,6 @@ OUTCOME_SKIPPED_UNSUPERVISED = "skipped_unsupervised"
 OUTCOME_RETURNED = "returned"
 OUTCOMES: tuple[str, ...] = (OUTCOME_RESTARTING, OUTCOME_SKIPPED_UNSUPERVISED, OUTCOME_RETURNED)
 
-#: How long a process that took its turn to restart may keep the others of the
-#: same request waiting before they go on without its ``returned`` answer.
 TURN_TIMEOUT_SECONDS = 300
 
 
