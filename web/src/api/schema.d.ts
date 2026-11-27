@@ -35096,6 +35096,9 @@ export interface components {
             comment_id?: string | null;
             replayed: boolean;
             report: components["schemas"]["ConnectorReportRef"];
+            responder?: {
+                [key: string]: unknown;
+            } | null;
             verdict: string;
         };
         ConnectorCommentAdded: {

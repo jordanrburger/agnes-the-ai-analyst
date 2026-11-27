@@ -1069,6 +1069,10 @@ class ConnectorAnswered(BaseModel):
     comment_id: str | None = None
     verdict: str
     replayed: bool = False
+    responder: dict[str, Any] | None = Field(
+        default=None,
+        description="The responder an `escalate` answer routed the report to, as on the feed; null with `solved`.",
+    )
 
 
 def _unknown_answer_thread() -> HTTPException:
@@ -1147,6 +1151,9 @@ async def answer_connector_report(
             raise _message_id_taken() from None
         raise
     done = await run_in_threadpool(repo.get, issue_id)
+    routed_id, routed_kind = answered.pop("routed_to") or (None, None)
+    responders = Responders(people=bool(connector["shares_people"]))
+    responder = await run_in_threadpool(responders.view, routed_id, routed_kind, done)
     if not answered["replayed"]:
         log_safe(
             user_id=connector["service_account_id"],
@@ -1155,7 +1162,7 @@ async def answer_connector_report(
             params={"connector_id": connector["id"], "verdict": payload.verdict, "has_body": body is not None},
         )
         _notify_answer(background, done, answered)
-    return ConnectorAnswered(report=_report_ref(done, base_url), **answered)
+    return ConnectorAnswered(report=_report_ref(done, base_url), responder=responder, **answered)
 
 
 def _notify_answer(background: BackgroundTasks, report: dict[str, Any], answered: dict[str, Any]) -> None:
