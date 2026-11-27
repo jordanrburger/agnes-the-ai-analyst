@@ -63,10 +63,11 @@
     }
   }
 
-  var soonTimer = null;
+  var REVEAL_MS = [SETTLE_MS, 750];
+  var soonTimers = [];
   function soon() {
-    if (soonTimer !== null) { window.clearTimeout(soonTimer); }
-    soonTimer = window.setTimeout(function () { soonTimer = null; nudge(); }, SETTLE_MS);
+    soonTimers.forEach(function (timer) { window.clearTimeout(timer); });
+    soonTimers = REVEAL_MS.map(function (delay) { return window.setTimeout(nudge, delay); });
   }
   window.addEventListener("resize", soon);
   window.addEventListener("message", function (event) {
