@@ -216,6 +216,7 @@ describe('useWorkflowEditor', () => {
     )
     expect(hook.result.current.ops).toHaveLength(2)
     expect([...hook.result.current.ownInserts]).toEqual(['post_a_message'])
+    expect(hook.result.current.laterOps).toEqual([])
     act(() => hook.result.current.undo())
     expect(hook.result.current.ops).toEqual([])
     expect(hook.result.current.canUndo).toBe(false)

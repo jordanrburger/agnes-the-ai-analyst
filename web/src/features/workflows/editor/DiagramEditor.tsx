@@ -382,8 +382,8 @@ export function useDiagramEditor({
     if (!unsaved) setSaveTried(false)
   }, [unsaved])
   const held = useMemo(
-    () => notYetTouched(found, saveTried ? new Set<string>() : editor.ownInserts, editor.ops),
-    [found, saveTried, editor.ownInserts, editor.ops],
+    () => notYetTouched(found, saveTried ? new Set<string>() : editor.ownInserts, editor.laterOps),
+    [found, saveTried, editor.ownInserts, editor.laterOps],
   )
   const placed = useMemo(
     () => (held.size === 0 ? found : found.filter((entry) => !held.has(entry.id))),
@@ -722,7 +722,7 @@ export function useDiagramEditor({
         if (held.size > 0) {
           setSaveTried(true)
           toast.warning(
-            `Nothing was saved: ${pluralize(held.size, 'field')} of the steps you added still ${pluralWord(held.size, 'needs', 'need')} a value. They are marked now.`,
+            `Nothing was saved: the steps you added still have ${pluralize(held.size, 'problem')}. ${pluralWord(held.size, 'It is', 'They are')} marked now.`,
           )
           return
         }

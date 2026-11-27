@@ -47,6 +47,7 @@ export interface WorkflowEditor {
   lastGroup: object | null
   restored: boolean
   ownInserts: ReadonlySet<string>
+  laterOps: readonly EditOp[]
   groupFor: (turn: string) => object | null
   apply: (op: EditOp, group?: object) => void
   applyTogether: (run: () => void, group?: object) => void
@@ -169,16 +170,23 @@ function storedOf(c: Core): StoredCopy {
   }
 }
 
-function insertedByHand(ops: readonly EditOp[], units: readonly Unit[]): ReadonlySet<string> {
-  const out = new Set<string>()
+function byHand(
+  ops: readonly EditOp[],
+  units: readonly Unit[],
+): { inserted: ReadonlySet<string>; later: readonly EditOp[] } {
+  const inserted = new Set<string>()
+  const later: EditOp[] = []
   let at = 0
   for (const unit of units) {
-    if (turnOf(unit.key) === null)
-      for (const op of ops.slice(at, at + unit.size))
-        if (op.op === 'insert' && op.name) out.add(op.name)
+    const own = ops.slice(at, at + unit.size)
     at += unit.size
+    if (turnOf(unit.key) !== null || !own.some((op) => op.op === 'insert')) {
+      later.push(...own)
+      continue
+    }
+    for (const op of own) if (op.op === 'insert' && op.name) inserted.add(op.name)
   }
-  return out
+  return { inserted, later }
 }
 
 function named(ops: EditOp[], preview: EditPreview): EditOp[] {
@@ -461,7 +469,7 @@ export function useWorkflowEditor({
     })
   }, [answer])
 
-  const ownInserts = useMemo(() => insertedByHand(core.ops, core.units), [core.ops, core.units])
+  const hand = useMemo(() => byHand(core.ops, core.units), [core.ops, core.units])
   const current = answer !== null && answer.edits === core.edits
   const failed = failure !== null && failure.edits === core.edits
   return {
@@ -482,7 +490,8 @@ export function useWorkflowEditor({
     titles: titlesRef.current,
     lastGroup: core.units[core.units.length - 1]?.key ?? null,
     restored: initial !== null,
-    ownInserts,
+    ownInserts: hand.inserted,
+    laterOps: hand.later,
     groupFor,
     apply,
     applyTogether,

@@ -6,8 +6,8 @@
   the field.
 - **A step you have just added is not marked with problems before you touch
   it.** Its missing fields are marked once you change them or choose **Save
-  as a new version**, which then saves nothing and says how many fields still
-  need a value. A missing value reads "Pick or fill this in: the step cannot
+  as a new version**, which then saves nothing and says how many problems the
+  new steps still have. A missing value reads "Pick or fill this in: the step cannot
   run without it." once per field, and a field with nothing to pick says what
   to do ("This workflow has no connection yet. Choose Add a binding… to add
   one.").
