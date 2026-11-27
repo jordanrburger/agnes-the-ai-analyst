@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -380,11 +381,9 @@ def framed_text(
     text: str,
     rules: str | None = None,
 ) -> str:
-    name = agent_label(sender_agent)
+    name = json.dumps(agent_label(sender_agent), ensure_ascii=False)
     working_for = f" (working for {sender_person})" if sender_person and not _same(receiver_email, caller_email) else ""
-    framed = (
-        f'Message from agent "{name}"{working_for}. Reply with message_agent(to="{name}") when an answer is expected.'
-    )
+    framed = f"Message from agent {name}{working_for}. Reply with message_agent(to={name}) when an answer is expected."
     if rules and rules.strip():
         framed += (
             "\n\nThe person you work for wrote these Sharing Rules about what may be shared with other people's "
