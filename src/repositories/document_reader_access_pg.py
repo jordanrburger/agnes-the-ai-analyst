@@ -608,6 +608,11 @@ class DocumentReaderAccessPgRepository:
                 raise ValueError("The prepared workbook revision is no longer available")
 
     def evidence_manifest(self, scope: ReadScope, collection_ids: tuple[str, ...], limit: int) -> list[sa.Row[Any]]:
+        return list(self.iter_evidence_manifest(scope, collection_ids, limit))
+
+    def iter_evidence_manifest(
+        self, scope: ReadScope, collection_ids: tuple[str, ...], limit: int | None = None
+    ) -> Iterator[sa.Row[Any]]:
         from src.sharepoint_access.scope import merge_params
 
         readable = scope.readable_files("f")
@@ -624,11 +629,10 @@ class DocumentReaderAccessPgRepository:
             "WHERE c.id = ANY(:ex_ids) AND c.deleted_at IS NULL ORDER BY c.id, f.id LIMIT :ex_limit"
         )
         with self._engine.connect() as conn:
-            return list(
-                conn.execute(
-                    statement, {**merge_params(readable, sources), "ex_ids": list(collection_ids), "ex_limit": limit}
-                )
-            )
+            with conn.execution_options(yield_per=256).execute(
+                statement, {**merge_params(readable, sources), "ex_ids": list(collection_ids), "ex_limit": limit}
+            ) as rows:
+                yield from rows
 
     def workbook_evidence(
         self, scope: ReadScope, file_id: str, prepared_sha256: str, evidence_sha256: str

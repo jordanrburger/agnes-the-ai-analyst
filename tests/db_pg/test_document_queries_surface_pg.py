@@ -18,6 +18,7 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
     from app.api.mcp import foundation_tools
     from cli.mcp.server import (
         collection_get,
+        collections_document_counts,
         collections_exhaustive_query,
         collections_list,
         collections_prepare_calculation,
@@ -100,6 +101,33 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
     )
     foundation = server._tool_manager.get_tool("collections_exhaustive_query").fn
     remote = asyncio.run(foundation(collection_id, **params))
+    count_route = f"/api/collections/{collection_id}/document-counts"
+    selectors = {"name": "sample", "word": "Sample"}
+    canonical_counts = client.post(count_route, headers=headers, json=selectors)
+    assert canonical_counts.status_code == 200, canonical_counts.text
+    count_result = canonical_counts.json()
+    assert count_result["inventory_files"] == count_result["matched_files"] == count_result["distinct_contents"] == 1
+    assert count_result["files_with_word"] == 1 and count_result["total_occurrences"] == 2
+    assert count_result["files"][0]["source_url"] == source_url
+    counts_command = cli_client_both["invoke"](
+        ["collections", "document-counts", collection_id, "sample", "--word", "Sample", "--json"]
+    )
+    assert counts_command.exit_code == 0, counts_command.output
+    counts_tool = server._tool_manager.get_tool("collections_document_counts").fn
+    for result in (
+        json.loads(counts_command.stdout),
+        collections_document_counts(collection_id, **selectors),
+        asyncio.run(counts_tool(collection_id, **selectors)),
+    ):
+        assert result["total_occurrences"] == 2 and result["files"][0]["sha256"] == blob.sha256
+        assert result["untrusted"] and result["files"][0]["filename"].splitlines()[1:-1] == ["sample.md"]
+    for invalid in (
+        {"date_from": "2026-02-02", "date_to": "2026-02-01"},
+        {"name": " "},
+        {"word": "two words"},
+        {"date_until": "2026-02-01"},
+    ):
+        assert client.post(count_route, headers=headers, json={**selectors, **invalid}).status_code == 422
     for payload in (json.loads(invoked.stdout), stdio, remote):
         assert payload["untrusted"] is True
         assert payload["status"] == expected["status"]
@@ -264,7 +292,7 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
         assert all("document_calculations" not in item for item in plain_listing["items"])
     from src.mcp_tooling import MCPOutputTooLarge, wire_size
 
-    repos.file_corpora_repo().create(
+    plain_id = repos.file_corpora_repo().create(
         name="A plain Collection", slug="plain-collection", description="x" * 1_800, created_by=user
     )
     with monkeypatch.context() as patch:
@@ -287,6 +315,14 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
     blocked = client.post(path, headers={"Authorization": f"Bearer {chat_token}"}, json={"query": params})
     assert blocked.status_code == 200, blocked.text
     assert blocked.json()["status"] == "incomplete" and blocked.json()["items"] == []
+    chat_headers = {"Authorization": f"Bearer {chat_token}"}
+    managed_counts = client.post(count_route, headers=chat_headers, json=selectors)
+    assert managed_counts.status_code == 200
+    assert managed_counts.json()["status"] == "incomplete" and managed_counts.json()["files"] == []
+    plain_file, _ = _add(repos, plain_id, "sample")
+    plain_counts = client.post(f"/api/collections/{plain_id}/document-counts", headers=chat_headers, json=selectors)
+    assert plain_counts.status_code == 200, plain_counts.text
+    assert plain_counts.json()["total_occurrences"] == 2 and plain_counts.json()["files"][0]["file_id"] == plain_file
     local_card = collections_exhaustive_query(collection_id, **params, private_card=True)
     assert local_card == asyncio.run(foundation("missing", **params, private_card=True))
     assert local_card["render"] == "private_document_query" and "sample" not in json.dumps(local_card)
@@ -354,6 +390,11 @@ def test_pilot_query_cli_and_mcp_reach_the_reader_scoped_http_route(
     withheld = client.post(path, headers=headers, json={"query": params})
     assert withheld.status_code == 200, withheld.text
     assert withheld.json()["status"] == "incomplete" and withheld.json()["items"] == []
+    withdrawn_counts = client.post(count_route, headers=headers, json=selectors)
+    assert withdrawn_counts.status_code == 200 and withdrawn_counts.json()["status"] == "incomplete"
+    assert withdrawn_counts.json()["matched_files"] is None and not withdrawn_counts.json()["files"]
+    withheld_cli = cli_client_both["invoke"](["collections", "document-counts", collection_id, "sample"])
+    assert withheld_cli.exit_code == 0 and withheld_cli.stdout.endswith("source: server\n")
 
 
 def test_approved_calculation_requires_its_full_approved_scope_and_private_reader(seeded_app_both, monkeypatch):

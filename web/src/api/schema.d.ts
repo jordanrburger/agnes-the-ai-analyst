@@ -12751,6 +12751,22 @@ export interface paths {
         patch: operations["update_collection_api_collections__collection_id__patch"];
         trace?: never;
     };
+    "/api/collections/{collection_id}/document-counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["document_counts_api_collections__collection_id__document_counts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/collections/{collection_id}/exhaustive-query": {
         parameters: {
             query?: never;
@@ -37825,6 +37841,34 @@ export interface components {
             revision: string;
             selection: string | null;
             title: string;
+        };
+        DocumentCountFile: {
+            file_id: string;
+            filename: string;
+            filename_date: string | null;
+            occurrences: number | null;
+            sha256: string;
+            source_url: string | null;
+        };
+        DocumentCountsQuery: {
+            date_from?: string | null;
+            date_to?: string | null;
+            match: "prefix" | "exact";
+            name: string;
+            word?: string | null;
+        };
+        DocumentCountsResult: {
+            by_month?: {
+                [key: string]: number;
+            } | null;
+            distinct_contents?: number | null;
+            files: components["schemas"]["DocumentCountFile"][];
+            files_with_word?: number | null;
+            inventory_files?: number | null;
+            matched_files?: number | null;
+            reason?: string | null;
+            status: "complete" | "incomplete";
+            total_occurrences?: number | null;
         };
         DocumentQueryRequest: {
             additional_collection_ids?: string[];
@@ -99445,6 +99489,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    document_counts_api_collections__collection_id__document_counts_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                collection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentCountsQuery"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentCountsResult"];
                 };
             };
             401: {

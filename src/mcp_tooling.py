@@ -1242,6 +1242,7 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "collections_document_counts": "Get Exact Document And Word Counts",
     "collections_prepare_calculation": "Show A Private Document Calculation Card",
     "artifact_render": "Create A Browser Render Of A Page",
     "monitoring_sets": "List Indicator Sets",

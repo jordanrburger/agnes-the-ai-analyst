@@ -47,6 +47,48 @@ def document_query_payload(
     }
 
 
+def document_counts_payload(
+    name: str, match: str, date_from: str | None, date_to: str | None, word: str | None
+) -> dict:
+    return {"name": name, "match": match, "date_from": date_from, "date_to": date_to, "word": word}
+
+
+def protect_document_counts(result: dict) -> dict:
+    from src.artifacts.agent_access import fence_untrusted
+    from src.mcp_tooling import mark_knowledge_json
+
+    return mark_knowledge_json(
+        {
+            **result,
+            "origin": "server",
+            "files": [{**file, "filename": fence_untrusted(file["filename"])} for file in result["files"]],
+        }
+    )
+
+
+def document_counts_for_tool(result: dict) -> dict:
+    from src.mcp_tooling import MCPOutputTooLarge, compact_nested_lists, search_max_chars, wire_size
+
+    payload = protect_document_counts(result)
+    budget = search_max_chars()
+    try:
+        return compact_nested_lists(
+            payload,
+            "collections_document_counts",
+            trim=("files",),
+            budget=budget,
+            next_step="Page collection_get for the omitted file links.",
+        )
+    except MCPOutputTooLarge:
+        totals = {**payload, "files": [], "truncated": True}
+        if wire_size(totals) <= budget:
+            return totals
+        raise MCPOutputTooLarge(
+            f"Exact totals and month buckets exceed the {budget:,}-character tool output budget. "
+            "Narrow the filename or date range."
+        ) from None
+
+
 def private_document_query_card(collection_id: str, payload: dict) -> dict:
     from src.ingest.exhaustive import ExhaustiveQuery, validate_exhaustive_collections, validate_exhaustive_query
 

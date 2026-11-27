@@ -3,11 +3,13 @@ from __future__ import annotations
 from dataclasses import replace
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.read_scope import require_collection_read
 from src.chat_channels.guard_rail_gate import gate_data_tool
 from src.ingest.document_calculations import ApprovedCalculationSelection
+from src.ingest.document_counts import DocumentCountsQuery, DocumentCountsResult, run_document_counts
 from src.ingest.exhaustive import MAX_COLLECTIONS, EvidenceDocument, ExhaustiveQuery, ExhaustiveResult
 from src.ingest.exhaustive_snapshot import run_exhaustive_for_collections
 from src.ingest.reviewed_text_evidence import (
@@ -75,6 +77,32 @@ def _claim_private_web_chat(request: Request, user: dict, chat_id: str) -> None:
         claim_private(chat_id, PassthroughHuman(user["id"], user["email"]))
     except SourceAccessRefusal:
         raise HTTPException(status_code=404, detail="private_conversation_unavailable") from None
+
+
+@router.post("/{collection_id}/document-counts", response_model=DocumentCountsResult)
+def document_counts(
+    collection_id: str,
+    body: DocumentCountsQuery,
+    response: Response,
+    user=Depends(require_collection_read("{collection_id}")),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    gate_data_tool(
+        user,
+        "collections_document_counts",
+        {"collection_id": collection_id, **jsonable_encoder(body)},
+        description="Count files and whole-word occurrences in the visible Collection inventory.",
+    )
+    try:
+        return run_document_counts(
+            user,
+            collection_id,
+            body,
+            note_file_revisions=turn_marks.note_file_revisions,
+            note_managed_file_revisions=turn_marks.note_managed_file_revisions,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/{collection_id}/exhaustive-query", response_model=ExhaustiveResult)

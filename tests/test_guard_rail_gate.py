@@ -281,3 +281,81 @@ def test_a_read_of_one_table_or_collection_is_decided_for_the_harness_that_lent_
     ):
         assert gate.lenders_for_item(ctx, tool, arguments, "u-petr") == [lent], tool
     assert gate.lenders_for_item(ctx, "collection_get", {"collection_id": "col-other"}, "u-petr") == []
+
+
+def test_document_counts_in_a_lent_collection_require_the_exact_approved_selection(monkeypatch):
+    from dataclasses import replace
+    from datetime import date
+
+    import pytest
+    from fastapi import HTTPException, Response
+
+    import src.repositories as repos
+    from app.api import document_queries
+    from app.auth.session_principal import ChannelPrincipal
+    from src.chat_channels.guard_rail_classifier import ClassifierUnavailable
+    from src.ingest.document_counts import DocumentCountsQuery
+
+    user = ChannelPrincipal("session", "channel", "thread", "agent", ("asker", "lender"), "turn", 1, "asker", {})
+    lent = SimpleNamespace(
+        id="lent",
+        kind=gate.cc.KIND_HARNESS,
+        collections={"books"},
+        contribution={"contributed_by_user_id": "lender"},
+        contributor_name="Lender",
+        guard_rails=[{"document": True, "text": "Read approved titles only."}],
+    )
+    channel = {"id": "channel", "kind": "collaborative_session", "context_mode": "contributed"}
+    monkeypatch.setattr(repos, "chat_channel_repo", lambda: SimpleNamespace(get_channel=lambda _: channel))
+    monkeypatch.setattr(gate.cc, "cached_context", lambda _: SimpleNamespace(usable=lambda: [lent]))
+    monkeypatch.setattr(gate.cc, "record_call", lambda *args, **kwargs: None)
+    monkeypatch.setattr(gate, "_trigger", lambda _: None)
+    monkeypatch.setattr(gate, "_asking", lambda _: ("Asker", "Count occurrences"))
+    args = {"collection_id": "books"}
+    approval = {
+        "decision": "allow",
+        "asker_user_id": "asker",
+        "rails_hash": gate.rails_hash(lent.guard_rails[0]["text"]),
+    }
+    prior = [dict(approval, key="collections_search", arguments_hash=gate.arguments_hash(args), request="Search")]
+    monkeypatch.setattr(gate, "_precedents", lambda *_: prior)
+    monkeypatch.setattr(gate, "_stored_allows", lambda *_: [])
+    fresh = []
+
+    def classify(request):
+        fresh.append((request.tool, request.arguments))
+        raise ClassifierUnavailable("offline", engine="llm")
+
+    monkeypatch.setattr(gate, "classify", classify)
+    monkeypatch.setattr(document_queries, "run_document_counts", lambda user, collection_id, body, **kwargs: body)
+    query = DocumentCountsQuery("Minutes", "prefix", date(2025, 5, 1), date(2025, 8, 31), "term")
+
+    def count(body):
+        return document_queries.document_counts("books", body, Response(), user)
+
+    with pytest.raises(HTTPException) as refused:
+        count(query)
+    assert refused.value.status_code == 403
+    exact = {
+        **args,
+        "name": "Minutes",
+        "match": "prefix",
+        "date_from": "2025-05-01",
+        "date_to": "2025-08-31",
+        "word": "term",
+    }
+    assert fresh == [("collections_document_counts", exact)]
+    prior.append(
+        dict(approval, key="collections_document_counts", arguments_hash=gate.arguments_hash(exact), request="Count")
+    )
+    assert count(query) == query and len(fresh) == 1
+    for changed in (
+        replace(query, name="Other"),
+        replace(query, match="exact"),
+        replace(query, date_from=None),
+        replace(query, date_to=None),
+        replace(query, word=None),
+    ):
+        with pytest.raises(HTTPException) as refused:
+            count(changed)
+        assert refused.value.status_code == 403

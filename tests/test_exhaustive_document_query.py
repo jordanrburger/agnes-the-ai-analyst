@@ -591,6 +591,41 @@ def test_mcp_calculation_discovery_resumes_complete_collections_after_budget_spl
     assert directory["truncated"] is True and wire_size(directory) <= budget
 
 
+def test_document_counts_keep_every_month_when_only_totals_fit(monkeypatch):
+    from cli.lib.document_query import document_counts_for_tool
+    from src.mcp_tooling import MCPOutputTooLarge, wire_size
+
+    months = {f"{2024 + i // 12}-{i % 12 + 1:02}": 1 for i in range(32)}
+    totals = {
+        "status": "complete",
+        "reason": None,
+        "inventory_files": 47,
+        "matched_files": 32,
+        "distinct_contents": 32,
+        "files_with_word": 32,
+        "total_occurrences": 64,
+        "by_month": months,
+    }
+    files = [
+        {
+            "file_id": f"cf_{i:016x}",
+            "filename": f"Report {month}-01.md",
+            "filename_date": f"{month}-01",
+            "source_url": f"https://example.org/reports/{i}",
+            "sha256": f"{i:064x}",
+            "occurrences": 2,
+        }
+        for i, month in enumerate(months)
+    ]
+    monkeypatch.setenv("AGNES_MCP_SEARCH_MAX_CHARS", "1500")
+    result = document_counts_for_tool({**totals, "files": files})
+    assert {key: result[key] for key in totals} == totals
+    assert result["truncated"] and not result["files"] and wire_size(result) <= 1500
+    monkeypatch.setenv("AGNES_MCP_SEARCH_MAX_CHARS", str(wire_size(result) - 1))
+    with pytest.raises(MCPOutputTooLarge):
+        document_counts_for_tool({**totals, "files": files})
+
+
 def test_reviewed_calculation_checks_only_the_participating_member_contract(tmp_path):
     source = '1.0 North Prague 17 CZK\nC1 ["red","blue"]\nblue red Label'
     revision = hashlib.sha256(source.encode()).hexdigest()

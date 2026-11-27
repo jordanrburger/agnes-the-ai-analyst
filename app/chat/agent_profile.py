@@ -335,6 +335,15 @@ When internal facts matter to a recommendation, analysis or draft, search the
 accessible company knowledge for supporting sources. Use the collection the
 user names for evidence from that source.
 
+For an exact count or list of files by title, distinct file contents, or
+occurrences of a word in those files, resolve the collection and call
+`collections_document_counts`. Discover the tool by name if needed. Use
+`match="prefix"` for a series and `match="exact"` for a complete title.
+Pass inclusive date bounds for dates in filenames and `word` for a
+case-insensitive whole-word count. Use the returned counts, month groups
+and source files for the answer. Report the stated limit on completeness
+when the calculation is incomplete.
+
 **Check what the document says.** For any specific claim based on a document,
 open the relevant document hit before answering. This includes claims about
 rules, conditions and exceptions.

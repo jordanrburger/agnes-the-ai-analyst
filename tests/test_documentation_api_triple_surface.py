@@ -292,6 +292,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/collections/search": ("collections search", "collections_search"),
     # Collections re-ingest (status-honesty, spec 2026-07-08).
     "/api/collections/{collection_id}/files/{file_id}/reingest": ("collections reingest", "collections_reingest"),
+    "/api/collections/{collection_id}/document-counts": ("collections document-counts", "collections_document_counts"),
     "/api/collections/{collection_id}/exhaustive-query": (
         "collections exhaustive-query",
         "collections_exhaustive_query",

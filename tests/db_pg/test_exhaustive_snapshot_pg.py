@@ -118,3 +118,151 @@ def test_unreadable_sharepoint_file_in_same_collection_contributes_neither_text_
     assert pending.status == "complete" and [item.values for item in pending.items] == [("visible",)]
     repo.set_status(hidden_id, status="indexed")
     assert run_exhaustive_for_collections(READER, [corpus], QUERY) == pending
+
+
+@pytest.mark.parametrize("managed", [False, True])
+def test_document_counts_compute_over_complete_dated_files_and_recheck_their_revision(factory, monkeypatch, managed):
+    from datetime import UTC, date, datetime, timedelta
+
+    from src.file_storage import store_corpus_bytes
+    from src.ingest import document_counts as counts
+
+    corpus = _collection(factory, "notes")
+    if managed:
+        factory.source_connections_repo().create(id="notes-source", name="Source", source_type="test", config={})
+        access = factory.document_reader_access_repo()
+        assert access.reserve_collection("notes-source", corpus)
+    entries = []
+    for name, data in [
+        ("Notes 20240131.md", b"term"),
+        ("Notes 2024 02 01.md", b"term midterm. TERMish\n" + b"." * 5_000 + b"Term, x_term"),
+        ("Notes 2024 02 01.md", b"term midterm. TERMish\n" + b"." * 5_000 + b"Term, x_term"),
+        ("Notes 29.02.2024.md", "termish क कि İ".encode()),
+        ("Notes 20240301.md", b"term"),
+    ]:
+        blob = store_corpus_bytes(corpus, name, data)
+        repo = factory.corpus_files_repo()
+        file_id = repo.add(
+            corpus_id=corpus,
+            filename=name,
+            sha256=blob.sha256,
+            file_type="md",
+            size_bytes=blob.size_bytes,
+            storage_path=blob.storage_path,
+        )
+        repo.set_status(file_id, status="indexed")
+        entries.append((file_id, blob))
+    query = counts.DocumentCountsQuery("notes", "prefix", date(2024, 2, 1), date(2024, 2, 29), "term")
+    if managed:
+        assert access.bind("notes-source", "reader", corpus, "subject")
+        refresh = access.begin_refresh("notes-source", "reader", "subject")
+        assert access.publish(
+            refresh,
+            {fid: blob.sha256 for fid, blob in entries},
+            "cursor",
+            verified_at=datetime.now(UTC),
+            lifetime=timedelta(minutes=5),
+        )
+    noted = []
+    protected = []
+    result = counts.run_document_counts(
+        READER, corpus, query, note_file_revisions=noted.extend, note_managed_file_revisions=protected.extend
+    )
+    assert result.status == "complete" and result.inventory_files == 5
+    assert result.by_month == {"2024-02": 3} and result.matched_files == 3 and result.distinct_contents == 2
+    assert result.files_with_word == 2 and result.total_occurrences == 4
+    assert [f.occurrences for f in result.files] == [2, 2, 0]
+    assert set(protected if managed else noted) == {(file_id, blob.sha256) for file_id, blob in entries}
+    assert not (noted if managed else protected)
+    exact = counts.run_document_counts(READER, corpus, counts.DocumentCountsQuery("Notes 2024 02 01"))
+    assert exact.matched_files == 2 and exact.distinct_contents == 1 and exact.total_occurrences is None
+    for word in ("क", "कि", "İ"):
+        unicode_count = counts.run_document_counts(
+            READER, corpus, counts.DocumentCountsQuery("Notes 29.02.2024", word=word)
+        )
+        assert unicode_count.total_occurrences == 1
+    compact = counts.run_document_counts(
+        READER,
+        corpus,
+        counts.DocumentCountsQuery("Notes 20240131", date_from=date(2024, 1, 31), date_to=date(2024, 1, 31)),
+    )
+    assert compact.matched_files == 1 and compact.by_month == {"2024-01": 1}
+    count = counts._count
+
+    def interleave(*args):
+        counted = count(*args)
+        Path(entries[1][1].storage_path).write_bytes(b"." * entries[1][1].size_bytes)
+        return counted
+
+    monkeypatch.setattr(counts, "_count", interleave)
+    noted.clear()
+    protected.clear()
+    failed = counts.run_document_counts(
+        READER, corpus, query, note_file_revisions=noted.extend, note_managed_file_revisions=protected.extend
+    )
+    assert failed.status == "incomplete" and failed.total_occurrences is None and not failed.files
+    assert not noted and not protected
+
+
+@pytest.mark.parametrize("name", ["Undated", "Report 02/03/2024", "Bad 20240231", "Two 01.01.2024 2024-03-01"])
+def test_document_counts_with_an_unresolved_filename_date_withhold_partial_results(factory, name):
+    from datetime import date
+
+    from src.ingest.document_counts import DocumentCountsQuery, run_document_counts
+
+    corpus = _collection(factory, "mixed-dates")
+    _add(factory, corpus, "Meeting 2024-01-01")
+    _add(factory, corpus, "Meeting " + name)
+    result = run_document_counts(READER, corpus, DocumentCountsQuery("Meeting ", "prefix", date(2024, 1, 1)))
+    assert result.reason == "unresolved_filename_date" and result.status == "incomplete"
+    assert result.matched_files is None and result.total_occurrences is None and not result.files
+
+
+def test_narrow_log_count_in_a_large_inventory_preserves_coverage_and_rechecks_membership(
+    factory, pg_engine_at_head, monkeypatch
+):
+    from src.file_storage import store_corpus_bytes
+    from src.ingest import document_counts as counts
+
+    corpus = _collection(factory, "large")
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO corpus_files (id, corpus_id, filename, sha256, processing_status) "
+                "SELECT 'photo-' || n, :corpus, 'photo-' || n || '.tiff', '', 'rejected' FROM generate_series(1, 5000) n"
+            ),
+            {"corpus": corpus},
+        )
+    for ext in ("log", "text"):
+        filename = "Build." + ext
+        blob = store_corpus_bytes(corpus, filename, b"Error, ERROR. not_an_error")
+        files = factory.corpus_files_repo()
+        fid = files.add(
+            corpus_id=corpus,
+            filename=filename,
+            sha256=blob.sha256,
+            size_bytes=blob.size_bytes,
+            storage_path=blob.storage_path,
+            file_type=ext,
+        )
+        files.set_status(fid, status="indexed")
+    revisions = []
+    query = counts.DocumentCountsQuery("Build", word="error")
+    result = counts.run_document_counts(READER, corpus, query, note_file_revisions=revisions.extend)
+    assert result.status == "complete" and result.inventory_files == 5002
+    assert len(revisions) == 5002 and ("photo-1", "") in revisions
+    assert result.matched_files == 2 and result.total_occurrences == 4
+    assert {row.filename for row in result.files} == {"Build.log", "Build.text"}
+
+    count = counts._count
+
+    def interleave(*args):
+        result = count(*args)
+        with pg_engine_at_head.begin() as conn:
+            conn.execute(sa.text("UPDATE corpus_files SET filename='Build.tiff' WHERE id='photo-1'"))
+        return result
+
+    monkeypatch.setattr(counts, "_count", interleave)
+    revisions.clear()
+    changed = counts.run_document_counts(READER, corpus, query, note_file_revisions=revisions.extend)
+    assert changed.status == "incomplete" and not changed.files and not revisions
