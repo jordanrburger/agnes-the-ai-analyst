@@ -188,8 +188,11 @@ a custom From/To range (most Tableau dashboards) stays an artifact:
 
 - Parameters use the certified query format: `name` (lowercase snake),
   `type` (`date`, `string`, `int`, `float`, `bool`), `default`, and `min`/`max`
-  or `allowed`. A date's `default`, `min` and `max` may be `"today"` or
-  `{"days_ago": N}`, resolved in UTC on every run.
+  or `allowed`. A date's `default`, `min` and `max` may be `"today"`,
+  `{"days_ago": N}`, `{"months_ago": N}` (first day of the month N months
+  back, `0` this month), `{"month_end_ago": N}` (last day of that month) or
+  `{"year_start": N}` (1 January N years back), resolved in UTC on every run;
+  a negative N looks forward (`{"months_ago": -1}` is next month's first day).
 - Every parameter needs a `default`: the published snapshot binds the
   defaults, so `Agnes.data(name)` keeps working without a reader. Every date
   parameter needs a `min`, which bounds how far back a reader can go.
@@ -265,7 +268,12 @@ Editor can also read each query's `name`, `sql`, `description` and
 `max_rows` back from `artifact_data(id)`.
 
 **Certified query entries** (`{"name", "certified_query", "params"}`) follow the
-newest certified version of their query. Only when the person asks to keep the
+newest certified version of their query. A `date` param takes the same relative
+forms, stored as written and resolved at every run, so a dashboard that should
+move with the day never needs a fixed date: `"as_of": "today"`, or
+`"date_from": {"months_ago": 12}, "date_to": {"months_ago": 0}` for the last 12
+closed months. After midnight UTC the day before's numbers are hidden until
+the entry is refreshed. Only when the person asks to keep the
 version certified now, lock it: `artifact_data_settings(id,
 certified_locks={"name": true})` (CLI `--lock name`), or `"lock": true` on the
 entry when publishing. Once a newer version exists the numbers stay but are

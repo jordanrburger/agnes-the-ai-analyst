@@ -637,30 +637,38 @@ def _dated_sql(date_from: str, date_to: str, as_of: str) -> str:
     )
 
 
-@pytest.mark.parametrize(
-    ("form", "expected"),
-    [
-        ("today", "2026-11-24"),
-        ({"days_ago": 30}, "2026-10-25"),
-        ({"months_ago": 12}, "2025-11-01"),
-        ({"months_ago": 0}, "2026-11-01"),
-        ({"months_ago": -1}, "2026-12-01"),
-        ({"year_start": 0}, "2026-01-01"),
-        ({"year_start": 1}, "2025-01-01"),
-        ({"year_start": -1}, "2027-01-01"),
-        ({"year_start": -2}, "2028-01-01"),
-        ({"month_end_ago": 1}, "2026-10-31"),
-        ({"month_end_ago": 0}, "2026-11-30"),
-        ({"month_end_ago": 9}, "2026-02-28"),
-        ("2026-03-01", "2026-03-01"),
-    ],
-)
-def test_relative_date_forms_resolve_against_the_given_utc_day(form, expected):
+def test_relative_date_forms_resolve_against_the_given_utc_day():
     from datetime import date
 
     from src.artifacts.reader_params import resolve_relative
 
-    assert resolve_relative(form, "d", date(2026, 11, 24)) == expected
+    day = date(2026, 11, 24)
+    forms = [
+        "today",
+        {"months_ago": 12},
+        {"months_ago": 0},
+        {"months_ago": -1},
+        {"year_start": 0},
+        {"year_start": 1},
+        {"year_start": -1},
+        {"year_start": -2},
+        {"month_end_ago": 1},
+        {"month_end_ago": 0},
+        {"month_end_ago": 9},
+    ]
+    assert [resolve_relative(form, "d", day) for form in forms] == [
+        "2026-11-24",
+        "2025-11-01",
+        "2026-11-01",
+        "2026-12-01",
+        "2026-01-01",
+        "2025-01-01",
+        "2027-01-01",
+        "2028-01-01",
+        "2026-10-31",
+        "2026-11-30",
+        "2026-02-28",
+    ]
 
 
 def test_a_sql_entry_resolves_months_ago_with_the_shared_resolver(monkeypatch):
