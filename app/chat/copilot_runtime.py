@@ -863,14 +863,25 @@ class CopilotBridge:
             )
             if not root and not direct_child:
                 return _deny("root_session_required", "The root session is required")
-        if name is None and not self.halted():
+        if self.halted():
+            return _deny("not_authorized", "Tool is not authorized for this session")
+        raw_name = str(data.get("toolName", ""))
+        unregistered = (
+            self.lazy_tools is not None
+            and raw_name.startswith("agnes-foundation-")
+            and raw_name.removeprefix("agnes-foundation-") not in self.lazy_tools.registered
+        )
+        if name is None or unregistered:
             return _deny(
                 "unknown_tool",
-                "No tool by this name exists in this session."
-                + (" Find the tool you need with agnes_tools_search." if self.lazy_tools is not None else ""),
+                "No tool by this name exists in this session. "
+                + (
+                    "Find the tool you need with agnes_tools_search."
+                    if self.lazy_tools is not None and not child
+                    else "Use a tool from the list this session was given."
+                ),
             )
-        confined = self.action_mode() and not runner._action_mode_tool_allowed(name)
-        if self.halted() or name is None or confined:
+        if self.action_mode() and not runner._action_mode_tool_allowed(name):
             return _deny("not_authorized", "Tool is not authorized for this session")
         self.tool_count += 1
         if self.tool_count > self.budget:

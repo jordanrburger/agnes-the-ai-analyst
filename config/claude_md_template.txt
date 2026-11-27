@@ -1095,7 +1095,8 @@ agnes marketplace detail --json <id>            # raw payload
 
 ID format:
 - Curated → `marketplace_id/plugin_name` (contains `/`)
-- Flea Market → UUID (no `/`); the `flea-<uuid>` id `marketplace search` prints is accepted as is
+- Flea Market → UUID (no `/`)
+- The ids `marketplace search` prints (`curated-<marketplace_id>/<plugin>`, `flea-<uuid>`) are accepted as is
 
 ### Managing your stack
 

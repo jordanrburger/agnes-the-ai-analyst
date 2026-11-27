@@ -1311,11 +1311,19 @@ async def test_copilot_mcp_gate_normalizes_and_refuses_unknown(tmp_path):
     assert unknown["permissionDecision"] == "deny"
     assert "No tool by this name exists" in unknown["permissionDecisionReason"]
     assert frames[-1] == {"type": "tool_denied", "turn_id": "t", "tool": "remote-catalog", "reason": "unknown_tool"}
-    bridge.lazy_tools = SimpleNamespace()
+    bridge.lazy_tools = SimpleNamespace(registered={"catalog": {}})
     bridge.mcp_servers = frozenset({"browser"})
-    lazy_unknown = await bridge.pre_tool({"toolName": "agnes-marketplace-search", "toolArgs": {}}, {})
-    assert "agnes_tools_search" in lazy_unknown["permissionDecisionReason"]
+    bridge.native_session_id = "native"
+    for tool_name in ("agnes-marketplace-search", "agnes-foundation-marketplace_lookup"):
+        lazy_unknown = await bridge.pre_tool({"toolName": tool_name, "toolArgs": {}, "sessionId": "native"}, {})
+        assert "agnes_tools_search" in lazy_unknown["permissionDecisionReason"]
+        assert frames[-1]["reason"] == "unknown_tool"
+    child_unknown = await bridge.pre_tool(
+        {"toolName": "agnes-marketplace-search", "toolArgs": {}, "agentId": "sub", "parentAgentId": "native"}, {}
+    )
+    assert "agnes_tools_search" not in child_unknown["permissionDecisionReason"]
     bridge.lazy_tools = None
+    bridge.native_session_id = None
     bridge.mcp_servers = frozenset({"agnes", "agnes-foundation", "browser"})
     known = bridge.known_servers()
     assert canonical_tool("agnes-foundation-catalog", servers=known) == "mcp__agnes-foundation__catalog"

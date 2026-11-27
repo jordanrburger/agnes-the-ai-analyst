@@ -20,22 +20,17 @@ from urllib.parse import urlencode
 import typer
 
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_post_json
+from src.marketplace_ids import marketplace_id_hint
 
 marketplace_app = typer.Typer(
     help="Browse and manage your Agnes marketplace stack — see also `agnes library` for the unified view"
 )
 
 
-_ID_FORMS_HINT = (
-    "No marketplace item you can see has this id. Accepted ids: flea-<uuid> or <uuid> for a Flea Market item, "
-    "<marketplace_id>/<plugin> for a Curated plugin; `agnes marketplace search` prints them."
-)
-
-
 def _echo_marketplace_error(e: V2ClientError) -> None:
     typer.echo(str(e), err=True)
     if e.status_code == 404:
-        typer.echo(_ID_FORMS_HINT, err=True)
+        typer.echo(marketplace_id_hint("`agnes marketplace search`"), err=True)
 
 
 def _parse_id(item_id: str) -> tuple[str, str, str]:

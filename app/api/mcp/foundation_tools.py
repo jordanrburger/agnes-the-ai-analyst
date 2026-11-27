@@ -47,6 +47,7 @@ from src.artifacts.recent_opens import PRIVATE_HISTORY_TOOL_NAMES
 from src.data_apps import tables as data_app_tables
 from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
 from src.data_apps.sha_confirm import require_matching_sha
+from src.marketplace_ids import marketplace_id_hint
 from src.mcp_tooling import (
     TOOL_ERROR_LIMIT,
     compact_aggregate_result,
@@ -390,10 +391,7 @@ def _text(value: Any) -> str:
 
 _ERROR_BODY_LIMIT = TOOL_ERROR_LIMIT
 _CUT_LINK_HINT = "A link copied from a chat or an editor may have lost a trailing _ or -."
-_MARKETPLACE_ID_HINT = (
-    "No marketplace item you can see has this id. Accepted ids: flea-<uuid> or <uuid> for a Flea Market item, "
-    "<marketplace_id>/<plugin> for a Curated plugin; marketplace_search returns them."
-)
+_MARKETPLACE_ID_HINT = marketplace_id_hint("marketplace_search")
 
 
 def _message_error(detail: dict, message: str) -> str:
@@ -489,9 +487,9 @@ def _raise_for_status_with_detail(r: httpx.Response, *, cut_link_hint: bool = Tr
         and detail.get("error") == "artifact_not_found"
     ):
         body = f"{body.rstrip('.')}. {_CUT_LINK_HINT}"
-    if not_found_hint and r.status_code == 404:
-        body = f"{body.rstrip('.')}. {not_found_hint}"
     suffix = f" — {body[:_ERROR_BODY_LIMIT]}" if body.strip() else ""
+    if not_found_hint and r.status_code == 404:
+        suffix = f"{suffix.rstrip('.')}. {not_found_hint}" if suffix else f" — {not_found_hint}"
     raise httpx.HTTPStatusError(
         f"{r.status_code} {r.reason_phrase}{suffix}",
         request=r.request,
