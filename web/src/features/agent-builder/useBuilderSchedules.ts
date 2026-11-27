@@ -25,7 +25,7 @@ import {
   type AgentSchedules,
   type ScheduleDraft,
 } from './schedules'
-import type { Cadence } from './cadence'
+import type { Cadence } from '../../patterns/cadence'
 
 export interface ScheduleDeepLink {
   schedule?: string

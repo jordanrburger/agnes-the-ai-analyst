@@ -250,9 +250,7 @@ function appsSelectionNote(rows: readonly ArtifactRowData[], appsChecked: number
 
 function withoutAppFacets(selection: FacetSelection): FacetSelection {
   const kinds = (selection.kind ?? []).filter((kind) => kind !== APP)
-  const rest = Object.entries(selection).filter(
-    ([key]) => key !== 'kind' && key !== 'hosting' && key !== 'type',
-  )
+  const rest = Object.entries(selection).filter(([key]) => key !== 'kind' && key !== 'hosting')
   return Object.fromEntries(kinds.length > 0 ? [...rest, ['kind', kinds]] : rest)
 }
 

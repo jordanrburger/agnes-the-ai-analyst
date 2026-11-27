@@ -262,7 +262,7 @@ do:
 ```
 
 - A step can list only hosts the agent itself may reach. The agent's owner sets those in the agent's settings
-  (**Run limits**, **Internet access**), and your administrator decides which hosts any agent may ask for. Readiness
+  (**Execution**, **Extra egress hosts**), and your administrator decides which hosts any agent may ask for. Readiness
   tells you when a host is not allowed.
 - A step lists at most 20 websites.
 - A step without `egress_allow` reaches no website at all, also when its agent may reach some.

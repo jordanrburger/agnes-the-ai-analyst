@@ -118,6 +118,15 @@ are the unit of curation and user-facing discovery.
 > `enforcement_shared_with`: the names of the rows that read the same physical table as passthrough,
 > which make this row read as passthrough whatever its own setting.
 
+> **`quality` (read-only, `GET /api/v2/catalog`).** Present on a table only while the
+> `package_quality_report` switch is on, and only when a data package that holds the table, that you
+> can read, has a stored quality report; otherwise the key is absent. It carries `package`
+> (`id`, `slug`, `name`), `table` (the table's `score`, `grade`, `provisional`, or `null` when the
+> report has no mark for it), and the package's `score`, `grade`, `provisional` and `measured_at`. It
+> never carries recommendations, findings or the summary: those are in `GET /api/v2/schema/{table_id}`
+> (`quality`). `agnes catalog` prints the grade in a QUALITY column; `--json` has the whole object.
+> When several readable packages hold the table, the first by name is shown.
+
 > **`refresh_mode` (read-only, `GET /api/admin/registry` / `GET /api/catalog/tables` / `GET /api/v2/catalog`).**
 > The classification of a row's `sync_schedule`: `on_change`, `manual`, `scheduled` (a schedule
 > expression), or `always` (empty — every sweep, legacy default). For a Keboola table, three more
@@ -2807,11 +2816,7 @@ support-bundle snapshot that feeds the server section of `agnes doctor`:
 `build` (version/channel/image tag/commit), `schema` (backend + migration
 verdict), `retrieval` (`hybrid`/`lexical_only`, the latter a loud
 `warning`), `sync` (per-source rollup with the most recent failures),
-`disk`, `process`, `kai_sandboxes` (the local chat sandbox gateway's
-`{status, running, paused, stopped, max_total}` read from its `/e2b/readyz`:
-`ok`, `warning` once running, paused and stopped together reach
-`chat.kai_max_total_sandboxes`,
-`info` when no gateway key is configured or the sidecar cannot be reached),
+`disk`, `process`,
 `support_mirror` (whether issue reports leave this
 instance, and the `AGNES_SUPPORT_*` variables that stop them if not —
 `{status, outbound_gap: [{variable, why}], inbound_configured}`, names and
@@ -4878,11 +4883,7 @@ Two callers reach these routes, both agents. A live agent run calls them
 under that run's own session identity and spends the session's Spending
 Mandate (or the standing one the session's user gave the agent): on the
 native runner through its in-sandbox `paid_fetch` and `wallet_status` tools
-and the chat relay, on the `kai-agent` engine through the MCP foundation tools
-`wallet_paid_fetch` and `wallet_status` served at `/api/kai/mcp`. The
-engine's MCP credential is either the agent's session identity (a
-scope-limited agent) or, for an unrestricted agent run by its owner, the
-owner's MCP token carrying the server-minted `chat_session_id` claim; the
+and the chat relay. The
 spender is that session's agent and the funding user its owner, and a token
 whose session belongs to someone else, or has no agent, is refused. An agent PAT (`agnes
 wallet buy`, `agnes wallet status`) may call exactly `POST /purchases`,
@@ -5188,8 +5189,7 @@ first and, at equal price, most recently updated first, at most `limit` (1-100,
 default 20). `catalog_synced_at` is the last complete refresh (ISO 8601 UTC, or
 `null`). Read-only: nothing is reserved, signed or paid, no outbound request is
 made, and the `wallet` switch does not gate a search of an existing copy. Any signed-in caller may use it:
-a person, an agent run's `wallet_discover` tool (in-sandbox on the native
-runner, the MCP foundation tool on the `kai-agent` engine), or an agent PAT
+a person, an agent run's in-sandbox `wallet_discover` tool, or an agent PAT
 (`agnes wallet discover`). A listing is not an endorsement; quote before
 buying. A malformed `max_price_usd` is `422 invalid_request`; a catalog copy
 that has never been filled is `503 discovery_unavailable` (`detail: "catalog
@@ -7686,8 +7686,6 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/admin/artifacts/usage-telemetry/headers — the collector's auth headers for workspace usage telemetry, a write-only vault secret (`artifacts/usage_telemetry_headers`, `k1=v1,k2=v2` like `OTEL_EXPORTER_OTLP_HEADERS`). `GET` → `{has_value}` (presence only), `PUT {value}` → `204` (`400` empty, `422` a key or value that is not a safe HTTP header, `409 vault_key_not_configured`), `DELETE` → `204`. The value is never returned or audited. CLI `agnes admin artifacts telemetry-headers set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
 - /api/admin/artifacts/store-credentials — the artifact object store's S3 access key and secret key, a write-only vault secret (rows `artifacts/object_store_access_key` and `artifacts/object_store_secret_key`). `GET` → `{access_key_set, secret_key_set, source}` where `source` is the credential source the store uses now: `vault` (both rows set), `legacy_env` (the legacy `access_key_env`/`secret_key_env` indirection), `default_chain` (no key pair) or `invalid` (only one vault row set, or the vault is unreadable; the store refuses to start a client). `PUT {access_key, secret_key}` → `200` with the same status (`400` either value empty, `409 vault_key_not_configured`), `DELETE` → `204`. The vault pair wins over the environment, and the next store call uses it with no restart. Values are never returned or audited. CLI `agnes admin artifacts store-credentials set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
 - /api/admin/observability/otlp-headers — the OTLP trace collector's auth headers, a write-only vault secret (`otlp/headers`, `k1=v1,k2=v2`). The collector itself is `observability.otlp.endpoint` in `/admin/server-config`. `GET` → `{has_value}` (presence only), `PUT {value}` → `204` (`400` empty, `422` no `key=value` pair, or a key or value that is not a safe HTTP header, `409 vault_key_not_configured`), `DELETE` → `204`. Read per export batch, so a change needs no restart. The value is never returned or audited. CLI `agnes admin telemetry otlp-headers set|clear|status`; no MCP tool (vault writes are never MCP-exposed).
-- /api/admin/kai/e2b-key — the Kai agent engine's E2B API key, a write-only vault secret (`kai/e2b_api_key`, `e2b_` followed by letters and digits). `GET` → `{has_value, domain}` (presence only; `domain` is the configured E2B domain, `""` when unset), `PUT {value}` → `204` (`400` empty, `422` not shaped like an E2B key, `409 vault_key_not_configured`, `501 requires_postgres_backend` on the DuckDB app-state backend, since the host helper reads the key from a second process that cannot open the DuckDB system DB the app holds), `DELETE` → `204`. The value is never returned or audited. CLI: `agnes admin kai e2b-key status|set|clear` (`set` reads the key from a hidden prompt or one line of stdin, never argv; `status` prints Set/Not set and the domain). The in-container CLI `python -m scripts.kai_e2b_key get|set` reads and writes the same row for the host helper; no MCP tool (vault writes are never MCP-exposed).
-- /api/admin/kai/e2b-domain — the Kai agent engine's E2B domain (`E2B_DOMAIN`), a non-secret overlay leaf `kai.e2b_domain`. `PUT {domain}` → `204`; the domain must be one of the two E2B endpoints, `e2b.dev` or `e2b-juliett.dev` (`422` otherwise, since the engine sends the key to that host); `""` clears, leaving the deployment's `E2B_DOMAIN` or else E2B's default `e2b.dev`. Audited as `instance_config.update`. `501 requires_postgres_backend` on the DuckDB app-state backend, like the key, since `apply` must read the vault key and cannot there. CLI: `agnes admin kai e2b-domain set <domain>` (`""` or `--clear` clears); no MCP tool. The in-container CLI `python -m scripts.kai_e2b_key domain` prints it for the host helper, which writes `E2B_DOMAIN` into the engine env on boot and `apply`.
 - /api/admin/observability/otlp-test — `POST`: sends one synthetic span (`agnes.otlp.connection_test`, attribute `agnes.test=true`) to `observability.otlp.endpoint` + `/v1/traces` with the `otlp/headers` vault row, once, through the same egress guard as the exporter, and answers `200 {ok, status_code, error, duration_ms, endpoint_host}` whether or not the collector took it. `error` is a status code, an egress-guard reason or an exception class, never a message that could quote a header. Nothing is sent when no collector is configured in the instance or the headers row is unreadable. `20/hour` per client address (`429`). Audited without the headers. CLI `agnes admin telemetry otlp-test` (exit 1 when not `ok`); no MCP tool.
 - /api/admin/observability/otlp-status — `GET` → `{source, endpoint_host, endpoint_refused, endpoint_pinned, headers_set, headers_valid, content_export}`: `source` is `instance` while `observability.otlp.endpoint` names a collector export may send to, else `null`; its host only, whether the endpoint is set but refused or unreadable, whether the deployment pins it with `AGNES_CONFIG_ENDPOINT_LOCKS` (which admits a private network address), whether the headers row exists and parses, and the effective `observability.content_export` policy (`mode`, `requested_mode`, `placement`, `approved_by`, `approved_at`, `basis_recorded`, `workloads`, `warnings` — the basis text itself is never returned). Read-only: the policy changes only in `instance.yaml`. CLI `agnes admin telemetry otlp-status`; no MCP tool.
 - /api/admin/artifacts/store-probe — `POST` (no body): tests the artifact object store now, write access included — lists the bucket, then puts one small object under `_probe/`, reads it back and deletes it — and answers `ArtifactStoreStatus` `{ok, backend, endpoint, bucket, credential_source, error, error_class, latency_ms, checked_at, write_checked}` (`200` whatever the store said; `error` is one of `auth`, `not_found`, `timeout`, `unreachable`, `misconfigured`, `unknown`, never the provider's text). A read-only key passes the cached health check (which never writes) and fails here with `auth`. CLI `agnes admin artifacts store-probe` (exit `1` when the store fails); no MCP tool.
@@ -9416,9 +9414,7 @@ field ever being non-empty.
   another chat is a separate file (its own `id` and bytes), uploading it into
   the same chat replaces that chat's file, and `workspace_path` is always the
   sandbox path `uploads/<filename>`; `GET` lists the caller's own uploads
-  across every one of their own chats, each with a `conversion` status
-  (`pending`, `ready`, `failed`, `refused`, `unavailable`, or `null` when no
-  PDF conversion was ever requested for it). A `POST` with `register_as_table`
+  across every one of their own chats. A `POST` with `register_as_table`
   requires a `.csv`, `.xlsx` or `.parquet` filename (case-insensitive); other
   extensions answer `422` before the file is saved. A supported file
   that lands but cannot be read as a table still answers `200` with
@@ -11018,7 +11014,7 @@ and `POST /{slug}/drafts`:
 - A PAT client (agnes CLI, local agnes MCP server) or browser gets an
   embedded 24-hour push credential (`data-app-git:<slug>`), limited to
   this app's repository. A credential minted by a PAT is revoked with
-  that PAT. Kai-engine and sandbox foundation-MCP bridge tokens carrying
+  that PAT. Sandbox foundation-MCP bridge tokens carrying
   `scope=mcp-oauth` **with** `chat_session_id` also keep this credential URL.
 
 `POST /{slug}/drafts` creates a draft of a prod app on a new git branch —
@@ -11261,45 +11257,20 @@ authenticated user.
 - /api/initial-workspace.zip
 - /api/initial-workspace/applied
 
-### `/api/kai` — Embedded kai-agent turn engine (host wiring)
+### `/api/broker` — Chat sandbox broker
 
-Host-side wiring for an embedded `kai-agent` turn engine (`app/api/kai.py`).
-Enabled only when `KAI_HOST_JWT_SECRET` is set — every route below `503`s with
-`kai_integration_not_configured` otherwise, so an instance that does not embed
-the engine exposes nothing.
+Ticket-authenticated routes the chat sandbox reaches through its in-sandbox relay.
 
-- /api/kai/sessions — `POST`, ordinary user auth, **no request body**. Creates
-  the `chat_sessions` row and returns `{chat_id, token, expires_at}`. `token`
-  is the short-lived HS256 session JWT the engine verifies; every identity
-  claim comes from the resolved caller, never from the request, so a caller can
-  only ever mint a token for themselves. `chat_id` is Agnes's — the caller
-  passes it to the engine as `body.id` so the engine's chat row and this
-  session share one key (no cross-database join). Signed with
-  `KAI_HOST_JWT_SECRET` and stamped with `KAI_HOST_JWT_ISSUER` /
-  `KAI_HOST_JWT_AUDIENCE` / `KAI_TENANT_ID`, which must match the engine's
-  `HOST_JWT_*` config. Lifetime is 12 h, inside the engine's 24 h `exp` ceiling.
-- /api/kai/tickets — `POST`, authenticated by the opaque
-  `downstream_credential` carried in that JWT (**not** user auth, and **not** a
-  broker ticket — presenting a `main`/`mcp` ticket here is `401
-  kai_credential_scope_mismatch`, so a sandbox that captured one turn's ticket
-  cannot refresh itself). Called once per turn by the engine's server, never by
-  the sandbox. Returns `{"llm": "<ticket>", "otlp": "<ticket>"}` (`otlp`
-  carries broker scope `kai_otlp` and is issued whether or not a collector is
-  configured), plus `"mcp"` when
-  `KAI_BROKER_MCP_ENABLED` is set, and `"git"` (broker scope `kai_git`) when
-  the session's agent holds a `git` credential. Minting retires the session's previous
-  *egress* tickets only — one live set per chat, while the session credential
-  in its own scope survives (the engine has no way to be handed a replacement).
 - /api/broker/git/{host}/{owner}/{repo}/{path} — `GET`/`POST`, authenticated by
-  a **`git`-scoped** (native relay) or **`kai_git`-scoped** (engine) broker
-  ticket. The git broker for agents: git smart-HTTP (`info/refs` GET with
+  a **`git`-scoped** broker
+  ticket (native relay). The git broker for agents: git smart-HTTP (`info/refs` GET with
   `service=git-upload-pack|git-receive-pack`, `git-upload-pack` POST,
   `git-receive-pack` POST; `repo` with or without `.git`) relayed to `host`
   (`github.com` only) with the session's agent's own `git` credential attached
   server-side as `Basic x-access-token:<token>`. Streamed both ways, no
   redirects, request body capped at 512 MiB (`413`). `403
   git_credential_missing` / `git_repo_not_allowed` ; audited as `agent.git.fetch` /
-  `agent.git.push`. The engine reaches it at `HOST_BROKER_GIT_URL`. Full
+  `agent.git.push`. Full
   reference: [agent-credentials.md](agent-credentials.md#git-broker).
 - /api/broker/knowledge-repository/{path} — `GET`/`POST`, authenticated by a
   **`main`-scoped** broker ticket (the native relay's `/knowledge-repository`
@@ -11329,37 +11300,15 @@ the engine exposes nothing.
   token. The server renews a lease of a live sandbox every minute and frees one
   whose run has ended.
 
-- /api/kai/mcp — `POST`, authenticated by a **`kai_mcp`-scoped broker ticket**
-  (an `llm` ticket is rejected, and so is the native sandbox's `mcp` — see the
-  scope split below). Note the asymmetry with the response key: `/api/kai/tickets`
-  returns this ticket under `"mcp"`, which is the engine's wire name for it, while
-  the broker scope it carries is `kai_mcp`. Forwards the sandbox's verbatim
-  Streamable-HTTP MCP request to Agnes's own MCP server under the ticket's
-  real identity, and streams the response back chunk by chunk over a real
-  HTTP self-call to `AGNES_MCP_INTERNAL_URL` — an in-process ASGI dispatch
-  buffers the whole reply and applies no timeout, which would trip the
-  engine relay's time-to-headers bound on any slow tool (a Streamable-HTTP
-  server may
-  answer as SSE). The brokered identity is a short-lived `mcp-oauth` access
-  token minted for the ticket's user, so the engine reaches exactly the tools
-  and RBAC a Claude Desktop connector would — the broker adds no authority.
-  A session bound to a scope-limited agent (or an agent whose session user is
-  not its owner) instead gets a registered `agent_session` token: the
-  resolver rebuilds owner-grants ∩ agent-scope live per request
-  (`AgentPrincipal`), the same narrowed identity the native broker replay
-  mints. Point the engine's
-  `HOST_BROKER_MCP_URL` here and set `KAI_BROKER_MCP_ENABLED`.
 - /api/broker/agnes-foundation — `POST`, authenticated by a
   **`foundation_mcp`-scoped broker ticket**, minted per native (`docker`)
   sandbox session next to `main`, `mcp` and `data_apps` and pushed to the
   in-sandbox relay, whose `/agnes-foundation` prefix is the only thing that
-  carries it. The route is the native twin of `/api/kai/mcp`: the same
-  streamed hop to the Streamable-HTTP foundation MCP server, so a docker
-  agent sees the same HTTP foundation tools (`whoami`, …) the `kai-agent`
-  engine does, beside the stdio `agnes mcp` server's local tools. No other
-  broker or kai route accepts the scope (`401 ticket_scope_mismatch`), and
-  `foundation_mcp` is accepted nowhere but here; the `main`, `mcp`, `llm`,
-  `kai_mcp` tickets are refused here the same way. The forwarded request runs
+  carries it. The route is a streamed hop to the Streamable-HTTP foundation MCP server, so a docker
+  agent sees the HTTP foundation tools (`whoami`, …) beside the stdio `agnes mcp` server's local tools. No other
+  broker route accepts the scope (`401 ticket_scope_mismatch`), and
+  `foundation_mcp` is accepted nowhere but here; the `main`, `mcp` and `llm`
+  tickets are refused here the same way. The forwarded request runs
   as the chat's own user on the stack data surface (the same `scope=chat`
   identity the `agnes-api` replay uses, so the per-session scan budget and the
   wallet's session resolution apply unchanged); a scope-limited agent session
@@ -11369,62 +11318,9 @@ the engine exposes nothing.
   refuses admin mutations over `agnes-api` and `agnes-mcp`. Not served by the
   Streamable transport: a `GET` or `DELETE` answers `405`, which MCP clients
   accept. Design: [ADR 0012](adr/0012-native-sandbox-foundation-mcp.md).
-- /api/broker/otlp/v1/{signal} — `POST`, authenticated by a **`kai_otlp`-scoped
-  broker ticket** — the one `/api/kai/tickets` returns under the `otlp` key
-  on every turn. `signal` is exactly `traces`,
-  `metrics` or `logs` (anything else is `404 otlp_signal_not_supported`). The
-  body is the sandbox SDK's OTLP protobuf batch, forwarded under the
-  content-export policy to `observability.otlp.endpoint` + `/v1/<signal>`
-  through the SSRF-safe client (a public https address, or a private network
-  address when the deployment pins the endpoint), with the `otlp/headers` vault row injected
-  server-side; the collector's 2xx response comes back as-is, an
-  error only as its status code plus `Retry-After` (`502
-  otlp_collector_refused` / `otlp_collector_unreachable` when the egress
-  guard refuses it or it cannot be reached). Without a collector (the
-  endpoint unset, unreadable or refused, or the vault row unreadable or not
-  a safe header set) the batch is accepted and dropped: `200` with the
-  signal's empty OTLP success response, nothing sent upstream. Batches above
-  8 MiB are refused with `413`. This is how the embedded engine's own spans (turn →
-  step → tool) reach the same collector as the broker's completion spans —
-  see `docs/observability.md`.
-- /api/kai/workspace — `GET`, authenticated by the session credential (the
-  engine's *server* calls it once per SDK process spawn; the sandbox never
-  sees it). Returns `200` with a gzipped tar of the caller's workspace tree,
-  or `204` for "no workspace" — the engine treats any other status as a
-  failed turn. The tree is the admin-registered Initial Workspace Template
-  when one is synced, else the bundled default: `CLAUDE.md`, the org
-  `PreToolUse` safety hook, and `.claude/skills/*`. Agnes's own sandbox-image
-  build assets (`docker-sandbox/`) are excluded — they
-  describe how to build a sandbox, not how to work in one.
-
-  `CLAUDE.md` is the **rendered** Workspace Prompt, not the template's static
-  copy — the same document `WorkdirManager` writes over that file when it
-  prepares a native chat sandbox, and the same one `agnes init` fetches from
-  `GET /api/welcome`, RBAC-filtered for the caller. Two exceptions, both
-  inherited from `run_init` rather than specific to the engine: in
-  git-template override mode the registered template's `CLAUDE.md` wins
-  verbatim (the git override and the admin Workspace Prompt are mutually
-  exclusive by design — see
-  [initial-workspace-override.md](initial-workspace-override.md)). A session bound to an agent additionally carries the agent
-  overlay — the persona `CLAUDE.md` (which replaces the rendered prompt,
-  native parity with `WorkdirManager._materialize_profile`), the identity
-  skill, and the active memories at `.claude/rules/agent_memory.md`; its flattened
-  marketplace components are intersection-filtered for a scope-limited
-  agent. The payload is therefore per-session, but stays
-  byte-stable for a given session and configuration, which is what the
-  engine's re-fetch on every SDK respawn relies on. Per *session* rather than
-  per caller because the rendered document carries a date (`{{ today }}` in
-  the shipped template), so its clock is pinned to the session's `started_at`
-  — otherwise a conversation straddling midnight would rewrite the whole
-  sandbox tree over a date string.
-
-The LLM upstream needs no new route: the engine's in-sandbox relay speaks plain
-pass-through, which is exactly what `/api/broker/anthropic/{subpath}` already
-is. Point the engine's `HOST_BROKER_LLM_URL` at it and the `llm` ticket
-authenticates there in its own dedicated `llm` broker scope — **not** the
-native sandbox's `main`, which also authenticates `/api/broker/agnes-api` and
-would expose the caller's whole non-admin `/api/*` replay surface to the
-sandbox. The real credential is injected there, model-gated, budgeted and
+The LLM upstream needs no dedicated route: the in-sandbox relay speaks plain
+pass-through to `/api/broker/anthropic/{subpath}`, where the `main` ticket
+authenticates. The real credential is injected there, model-gated, budgeted and
 metered server-side.
 
 - /api/broker/openai/chat/completions — `POST`, authenticated by the `main`
@@ -11785,7 +11681,7 @@ fence marker inside the text is broken up, and the whole block is capped at 1200
 applies only to its tools and cannot override Agnes's instructions or the user. Empty string
 when nothing approved is visible. The stdio MCP server (`agnes mcp`) adds it to its own server
 instructions at startup; the Agnes MCP server (`/api/mcp/http`, `/api/mcp/sse`, and
-`/api/kai/mcp` behind it) adds the same block to its `initialize` and `server/discover` replies for the authenticated
+behind it) adds the same block to its `initialize` and `server/discover` replies for the authenticated
 caller. `404` while the `mcp_source_instructions` switch is off.
 
 `GET /api/mcp/passthrough/sources/{source_id}` — one MCP source as the caller can reach it, the
@@ -13828,7 +13724,12 @@ that does not find them shows no card. With the access-request switch off, the e
 returns no rows for such a table with `state: no_access` and answers with the same
 `row_scope`. The `quality` list of `GET /api/v2/schema/{table_id}` carries per entry
 `report.recommendations` (the first 3 of the report), `report.recommendation_count` and
-`report.finding_count`.
+`report.finding_count`. With the `package_access_requests` switch off, an entry has no
+`request_access_packages` key (and no `card`); the key is present, possibly empty, only when
+packages were looked up. `GET /api/catalog/tables/{table_id}` omits `rows` and `size_bytes` for a
+table whose policy gives the caller no access (`restriction.state` is `no_access`) and returns
+that `restriction` (`state`, `reason`, `hidden_columns`); it is `null` for admins and for readers
+without a restriction.
 
 - /api/query
 - /api/query/hybrid
@@ -14013,10 +13914,8 @@ is materialized into that one session's own `.claude/skills/`, which is forced
 to be a copy so it can never reach the author's shared workspace. Both fields
 are untrusted — the name becomes a directory name and is *replaced* rather
 than sanitized, and the body is length-capped. Nothing is persisted beyond the
-session. Both delivery paths carry it: native providers mount the session
-directory, and the kai-agent provider packs the same bytes into its workspace
-tarball, so the preview cannot work on one provider and silently do nothing on
-the other.
+session. Both delivery paths carry it: the docker provider mounts the session
+directory.
 
 `POST /api/chat/sessions` accepts an optional `attach_upload_ids` (at most 8
 of the caller's own upload ids, as `POST /api/chat/uploads` returns them in
@@ -14562,15 +14461,15 @@ Postgres-only (`agent_tool_approvals`, 0149); on a DuckDB-backed instance both r
 
 ### `/api/v1/agents/{agent_id}/execution-profile` — agent execution profile
 
-An owner narrows how one agent's runs execute, inside the operator's `agents.execution` policy (`instance.yaml`): a sandbox template, extra egress hosts (kai engine only), a turn cap, a per-tool timeout and a per-run USD budget. Postgres-only: on the DuckDB app-state backend both routes answer `501 requires_postgres_backend`. Design: `docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md` §E.
+An owner narrows how one agent's runs execute, inside the operator's `agents.execution` policy (`instance.yaml`): a sandbox template, extra egress hosts (the hosts a workflow agent step may reach), a turn cap, a per-tool timeout and a per-run USD budget. Postgres-only: on the DuckDB app-state backend both routes answer `501 requires_postgres_backend`. Design: `docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md` §E.
 
 `GET /api/v1/agents/{agent_id}/execution-profile` — owner or admin (session token or user PAT, stack surface included); a grantee of a shared agent gets `404`, like any non-owner. → `200 {agent_id, profile, effective, policy}`. `profile` is what the owner saved (`{sandbox_template, egress_allow, max_turns, tool_timeout_s, run_budget_usd, max_run_minutes, updated_by, updated_at}`) or `null`; `effective` is that profile clamped to the CURRENT policy (a ceiling lowered since the save lowers the value, a withdrawn template or host is dropped) or `null`; `policy` is `{allowed_templates, allowed_egress_hosts, egress_warnings, max_turns_ceiling, tool_timeout_s_ceiling, run_budget_usd_ceiling, max_run_minutes_ceiling}`; `egress_warnings` are advisory messages about operator entries that can never match (an IP address, a DNS name embedding one, a scheme/port/path) — the entries stay in `allowed_egress_hosts` and matching is unchanged. `egress_host_not_allowed` names the instance ceiling `agents.execution.allowed_egress_hosts` (operator-set in `instance.yaml`, not editable in server-config today) and says whether it is empty.
 
 `PUT /api/v1/agents/{agent_id}/execution-profile` — owner only, interactive session token (every PAT is refused; an admin gets `403` on a foreign agent). Body `{sandbox_template?, egress_allow?: [host], max_turns?, tool_timeout_s?, run_budget_usd?, max_run_minutes?}` (unknown keys `422`) **replaces** the profile; a body that sets nothing deletes it. → `200`, same shape as `GET`. A value outside the policy is `422 {"detail": {"code", "message"}}` with `code` one of `sandbox_template_not_allowed`, `invalid_sandbox_template`, `egress_host_not_allowed`, `invalid_egress_host` (DNS names of at least two labels only — no IP literal or DNS alias embedding one (`127.0.0.1.nip.io`), bare `*`, single label, scheme, port or path; a leading `*.` needs at least two labels after it and an allowed pattern that admits every such host: `*`, `*.<suffix>` or `*<literal suffix>`), `too_many_egress_hosts` (50), `max_turns_above_ceiling`, `invalid_max_turns`, `tool_timeout_above_ceiling`, `invalid_tool_timeout`, `run_budget_above_ceiling`, `invalid_run_budget`, `max_run_minutes_above_ceiling` (`agents.execution.max_run_minutes_ceiling`, default 30), `invalid_max_run_minutes`. While the `scout_runtime` switch is off a saved `max_run_minutes` is kept but ignored. `max_run_minutes` is how long one agent API, schedule or trigger run of the agent may take on the `agent_response` job path, in place of the instance default of 30 minutes; a durable `agent_run` has no wall-clock limit of its own. Audited as `agent.execution_profile.update` with the new values and the previous ones (`params_before`).
 
-Where each field is enforced: `run_budget_usd` at the LLM broker — once the session's priced `llm_calls` spend reaches it — the larger of the ledger plus this replica's unflushed rows and a shared per-session counter every replica bumps in the coordination backend at pricing time (on a coordination outage the replica's own view is used, with a warning) — the next completion is `429 {"detail": {"code": "run_budget_exhausted"}}` with `x-agnes-run-budget-usd` / `x-agnes-run-spent-usd` headers, `x-should-retry: false` (the header the official Anthropic SDKs honour to skip their own retry) and no `Retry-After`. The refusal is also remembered for the session for five minutes, so when the kai engine reports its own generic failure for the turn the chat names the cause instead: the turn's error frame is `run_budget_exhausted` rather than `engine_error`, the synchronous `POST /api/v1/agents/{slug}/responses` answers `502 {code: "run_budget_exhausted"}`, a background job fails under the same code, and the run is recorded `failed` with `error_code: run_budget_exhausted` and a one-line `attention_reason`. The kai engine also enforces the budget itself, as the claim's `turn_budget_usd`, and usually pauses the turn before the broker refuses a completion; the engine's pause threshold is the lower of that claim and its own per-turn spend fuse ($15), so on an agent whose run budget is at or below $15 that pause is reported the same way, as `run_budget_exhausted` with the run-budget message, instead of the resumable `turn_paused` (which it stays when the run budget is above $15, so the pause was the engine's own fuse, when the agent's profile cannot be read, or when the turn already failed on an engine error, was stopped or ended on a question or approval timeout). How long the engine itself retries before it reports the failure is the engine's own behaviour and is not changed by Agnes; `max_turns` / `tool_timeout_s` as runner env on the native providers (`AGNES_MAX_TURNS`, `AGNES_PER_TOOL_CALL_SECONDS`) — the native runner's SDK cannot time an individual tool call, so there `tool_timeout_s` is a per-TURN wall-clock allowance (`tool_timeout_s` × the per-turn tool-call budget `AGNES_TOOL_CALLS_PER_TURN`), not a per-call limit; only the kai engine times each tool call; `sandbox_template` through `chat.docker_images` on the docker provider and `KAI_SANDBOX_IMAGES` on the kai sandbox gateway; the kai engine receives all of them as the `sandbox_profile` claim `{template, allow_out, max_turns, tool_timeout_ms, turn_budget_usd}` on its session JWT (unset limits omitted; the claim is absent without a profile). `egress_allow` is honoured by the kai engine's E2B backend only — the native docker provider does not support per-agent egress.
+Where each field is enforced: `run_budget_usd` at the LLM broker — once the session's priced `llm_calls` spend reaches it — the larger of the ledger plus this replica's unflushed rows and a shared per-session counter every replica bumps in the coordination backend at pricing time (on a coordination outage the replica's own view is used, with a warning) — the next completion is `429 {"detail": {"code": "run_budget_exhausted"}}` with `x-agnes-run-budget-usd` / `x-agnes-run-spent-usd` headers, `x-should-retry: false` (the header the official Anthropic SDKs honour to skip their own retry) and no `Retry-After`. The refusal is also remembered for the session for five minutes, so the chat names the cause: the turn's error frame is `run_budget_exhausted`, the synchronous `POST /api/v1/agents/{slug}/responses` answers `502 {code: "run_budget_exhausted"}`, a background job fails under the same code, and the run is recorded `failed` with `error_code: run_budget_exhausted` and a one-line `attention_reason`; `max_turns` / `tool_timeout_s` as runner env on the docker provider (`AGNES_MAX_TURNS`, `AGNES_PER_TOOL_CALL_SECONDS`) — the native runner's SDK cannot time an individual tool call, so there `tool_timeout_s` is a per-TURN wall-clock allowance (`tool_timeout_s` × the per-turn tool-call budget `AGNES_TOOL_CALLS_PER_TURN`), not a per-call limit; `sandbox_template` through `chat.docker_images`. `egress_allow` does not reach the agent's chat, whose sandbox follows `chat.docker_egress_mode`; it bounds the hosts a workflow agent step of the agent may declare in its own `profile.egress_allow`.
 
-`max_turns`/`tool_timeout_s` reach an already-open native session too, not just a fresh one: a native runner reads its env once, at spawn, so `ChatManager` re-derives the effective profile at every turn boundary and — since a live sandbox process cannot be handed a new env mid-life the way the kai engine re-mints its session JWT claim — transparently respawns the runner (conversation history preserved via the restored-context transcript) before delivering a turn whose profile has changed since the sandbox booted. A profile read failure at that boundary keeps the sandbox exactly as it is and lets the turn proceed; it is never a reason to refuse a message.
+`max_turns`/`tool_timeout_s` reach an already-open native session too, not just a fresh one: a native runner reads its env once, at spawn, so `ChatManager` re-derives the effective profile at every turn boundary and — since a live sandbox process cannot be handed a new env mid-life — transparently respawns the runner (conversation history preserved via the restored-context transcript) before delivering a turn whose profile has changed since the sandbox booted. A profile read failure at that boundary keeps the sandbox exactly as it is and lets the turn proceed; it is never a reason to refuse a message.
 
 Mirrored by `agnes agent profile show <slug> [--json]` and `agnes agent profile set <slug> [--template T] [--egress-host H ...] [--max-turns N] [--tool-timeout S] [--run-budget-usd X] [--clear] [--json]` (`set` merges its flags onto the current profile). No MCP tool by design: an agent must not be able to raise its own ceilings.
 
@@ -14590,7 +14489,7 @@ Other failures: `422 unknown_binding_kind`, `422 value_required`, `422 value_too
 
 `DELETE /api/v1/agents/{agent_id}/credentials/{kind}/{ref}` — owner, session token. `204`, or `404 credential_not_found`. Audit `agent.credential.delete`. Deleting the agent removes all of its credentials.
 
-**What changes at the forward.** When a passthrough MCP call (`POST /api/mcp/passthrough/tools/{tool_id}/call`, or a tool call over the Streamable MCP transport behind `/api/kai/mcp`) runs for an agent — a scoped agent's session token, or the owner token a passthrough agent's sandbox runs under — and that agent holds an `mcp_source` credential for the tool's source, the upstream receives the **agent's** credential, whatever the source's `scope`; a `per_user` source counts as connected. Without one, the owner's/shared credential is used exactly as before. The `mcp.passthrough_call` audit row carries `credential: "agent"|"user"|"shared"|"env"|"none"` (never the value). A stored value is bound to its own row: ciphertext copied onto another agent's or another source's row reads as no credential.
+**What changes at the forward.** When a passthrough MCP call (`POST /api/mcp/passthrough/tools/{tool_id}/call`, or a tool call over the Streamable MCP transport behind `/api/broker/agnes-foundation`) runs for an agent — a scoped agent's session token, or the owner token a passthrough agent's sandbox runs under — and that agent holds an `mcp_source` credential for the tool's source, the upstream receives the **agent's** credential, whatever the source's `scope`; a `per_user` source counts as connected. Without one, the owner's/shared credential is used exactly as before. The `mcp.passthrough_call` audit row carries `credential: "agent"|"user"|"shared"|"env"|"none"` (never the value). A stored value is bound to its own row: ciphertext copied onto another agent's or another source's row reads as no credential.
 
 **Slack posting.** Calls to the official Slack MCP server's send and schedule tools require a one-time approval by a person in the active Agnes chat. The approval applies to the exact arguments. Both passthrough transports send with that person's own Slack credential. Direct and unattended calls without a matching chat approval are refused.
 
@@ -14794,9 +14693,9 @@ The CLI wraps both: `agnes agent ask <slug> --background` (always sends an `Idem
 
 A one-shot run can write deliverables under `outputs/` in its sandbox; the turn-end harvest (see `/api/v1/sessions/{id}/artifacts` below) already copies them into the `agent_artifacts` registry regardless of which surface created the session. These two routes are the Desktop/MCP-reachable way to list and download them, keyed by `job_id` (the handle a `background: true` or sync-timeout-degraded `/responses` call hands back) rather than by `session_id` — a Desktop/MCP caller working through jobs never has to learn the session id first. Auth is the exact same `_owned_job_or_404` check `GET /api/v1/jobs/{job_id}` uses, including the agent-PAT cross-agent-scope refusal; 404 is never distinguished between "no such job", "not your job" and "no such file".
 
-`GET /api/v1/jobs/{job_id}/files` — `200 {files: [{path, name, size_bytes, modified_at}], truncated, source, supported}` (same `SessionFilesResponse` shape as `GET /api/chat/sessions/{chat_id}/files`, and the SAME engine/host branch — a `kai-agent`-backed run is listed from the live engine sandbox, a `docker`-provider one from the host session dir) — merged with whatever the turn-end harvest already copied out. A job that has not reached a session yet (still queued/running) answers `{files: [], truncated: false}` rather than 404 — the job is real, it just has not written anything. Mirrors the `agent_job_files` MCP tool.
+`GET /api/v1/jobs/{job_id}/files` — `200 {files: [{path, name, size_bytes, modified_at}], truncated, source, supported}` (same `SessionFilesResponse` shape as `GET /api/chat/sessions/{chat_id}/files`, and the same host branch — listed from the host session dir) — merged with whatever the turn-end harvest already copied out. A job that has not reached a session yet (still queued/running) answers `{files: [], truncated: false}` rather than 404 — the job is real, it just has not written anything. Mirrors the `agent_job_files` MCP tool.
 
-`GET /api/v1/jobs/{job_id}/files/download?path=...` — downloads one file (`path` from the listing above), streamed from the live sandbox (engine or host, whichever backs this instance's `chat.provider`) when it still has it, from the harvested copy otherwise — same `Content-Disposition: attachment` + `nosniff` posture as every other file-serving route in this API. Mirrors the `agent_job_file_download` MCP tool, which additionally inlines small files as base64 directly in its JSON response (see that tool's own docs) rather than requiring a second call.
+`GET /api/v1/jobs/{job_id}/files/download?path=...` — downloads one file (`path` from the listing above), streamed from the host session dir when it still has it, from the harvested copy otherwise — same `Content-Disposition: attachment` + `nosniff` posture as every other file-serving route in this API. Mirrors the `agent_job_file_download` MCP tool, which additionally inlines small files as base64 directly in its JSON response (see that tool's own docs) rather than requiring a second call.
 
 - /api/v1/jobs/{job_id}/files
 - /api/v1/jobs/{job_id}/files/download
@@ -14820,7 +14719,7 @@ A synchronous `POST /api/v1/agents/{slug}/responses` `200` (and the `agent_ask` 
 
 ### `/api/v1/agents/{slug}/usage` — Agent-as-API monthly token usage (V1b Task 8)
 
-`GET /api/v1/agents/{slug}/usage?period=YYYY-MM` — per-agent monthly token usage against its budget, plus a per-caller breakdown for a SHARED agent (C2.3) run by multiple users (remediation Track C, C2.4). Auth (`require_agent_usage_principal`) is owner/runnable-grantee/agent-PAT like `/responses`, PLUS an admin inspection fallback the other runtime routes deliberately lack. `period` defaults to the current UTC month; an explicitly passed value that isn't `YYYY-MM` is `400 {"code": "invalid_period"}`. Returns `{period, agent_slug, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_tokens, budget_limit, budget_remaining, by_caller}` — the usage-shaped fields mirror Anthropic's own usage object. `total_tokens` is `input + output + cache_creation`, deliberately EXCLUDING `cache_read_tokens` (informational only) — the same quantity the broker's `check_budget` compares against `token_budget_monthly`, so `budget_remaining` (floored at `0`) lines up with when a call against this agent would actually start 429ing with `budget_exhausted`. On the kai engine a run started once the budget is spent fails before the engine is called: `POST /api/v1/agents/{slug}/responses` answers `429 {code: "budget_exhausted"}`, a background job fails under the same code, and the run is recorded `failed` with `error_code: budget_exhausted`, `end_reason: budget_exhausted` and a one-line `attention_reason`. `budget_limit`/`budget_remaining` are `null` for an agent with no configured budget. `by_caller` is a list of `{caller_user_id, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_tokens}`, one row per distinct caller who ran the agent that month (`caller_user_id` is `null` for an unattributed row — pre-C2.4 usage, or the DuckDB backend, which has no column to distinguish callers) — visible ONLY to the agent's owner or an admin; a plain runnable grantee gets `by_caller: null` (aggregate totals only, never other callers' usage). Mirrors `agnes agent usage` and the `agent_usage` MCP tool.
+`GET /api/v1/agents/{slug}/usage?period=YYYY-MM` — per-agent monthly token usage against its budget, plus a per-caller breakdown for a SHARED agent (C2.3) run by multiple users (remediation Track C, C2.4). Auth (`require_agent_usage_principal`) is owner/runnable-grantee/agent-PAT like `/responses`, PLUS an admin inspection fallback the other runtime routes deliberately lack. `period` defaults to the current UTC month; an explicitly passed value that isn't `YYYY-MM` is `400 {"code": "invalid_period"}`. Returns `{period, agent_slug, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_tokens, budget_limit, budget_remaining, by_caller}` — the usage-shaped fields mirror Anthropic's own usage object. `total_tokens` is `input + output + cache_creation`, deliberately EXCLUDING `cache_read_tokens` (informational only) — the same quantity the broker's `check_budget` compares against `token_budget_monthly`, so `budget_remaining` (floored at `0`) lines up with when a call against this agent would actually start 429ing with `budget_exhausted`. `budget_limit`/`budget_remaining` are `null` for an agent with no configured budget. `by_caller` is a list of `{caller_user_id, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, total_tokens}`, one row per distinct caller who ran the agent that month (`caller_user_id` is `null` for an unattributed row — pre-C2.4 usage, or the DuckDB backend, which has no column to distinguish callers) — visible ONLY to the agent's owner or an admin; a plain runnable grantee gets `by_caller: null` (aggregate totals only, never other callers' usage). Mirrors `agnes agent usage` and the `agent_usage` MCP tool.
 
 - /api/v1/agents/{slug}/usage
 
@@ -15642,7 +15541,7 @@ One `agent_runs` row per agent execution, whatever triggered it (wave 1 of `docs
 
 `GET /api/v1/agents/{slug}/runs/{run_id}/transcript?cursor=&limit=` — what one run said and did. `200 {run_id, status, session_id, turn_id, complete, scope, history, messages, messages_truncated, next_cursor, purchases, purchases_truncated, unattributed_purchases}`. **Who may read it** is decided from what the run record proves, never from who may run the agent: the person who started the run, when its session ran as them; the agent's owner, for a run that ran as the owner (one the owner started, or a schedule or webhook run on the owner's session); or an Admin (with super admin mode on, a holder of Transcript access in place of an Admin). Anyone else is `403 {code: "run_transcript_forbidden"}`, and so is everyone without that basis when the record cannot prove it (the session was deleted, a person-started run has no starter recorded, or the starter is not who the session ran as). The route still requires the right to run the agent or Admin (an Admin with no run grant addresses the agent by id; a bare slug of someone else's agent is `404 agent_not_found`), chat access (`403 chat_access_denied`), and an agent PAT for this agent (`403 agent_pat_wrong_agent`). Under view-as, a private conversation is `403` too. **`scope`** says what the messages and purchases cover: `turn` — the run's own turn (`turn_id`), which every run started since this change records, chat turns included; `unavailable` — an older run with no turn recorded, where nothing can be attributed to this run with certainty (its session may hold later turns no run row covers), so `messages` and `purchases` are empty. `history` is `exact`, `ambiguous` (`unavailable` scope, or the record cannot prove who the run ran as) or `missing` (the session is gone). `complete` is true once the run's status is final; it says nothing about whether the history is whole. **Messages** are `{id, role, created_at, parts, parts_omitted}`; `parts` is the ordered list of `{type: "text", text, truncated?, original_chars?}` and `{type: "tool", tool_use_id, tool, state, is_error?, approval?, args, args_truncated?, args_original_chars?, result?, result_truncated?, original_chars?}`. A message stored before parts existed comes back as its text followed by its tool calls with no result (`state: "input-available"`). Header values under a key ending in `headers` whose name looks like a credential (`authorization`, `cookie`, `token`, `secret`, `api key`, `password`, `signature`, `payment`) are replaced with `••••••••`, including inside a JSON string, and so is the value of a plain-text `Name: value` header line with such a name (a raw HTTP response, say); nothing else in arguments or results is masked. A turn that was interrupted keeps its interruption notice as a final text part. Limits: text 32,000 characters per part, tool arguments and results 8,000 characters each once serialised (cut to a string with the marker), JSON nested deeper than 20 levels replaced by `"[truncated: depth]"`, 200 parts per message (`parts_omitted`), and about 1,000,000 characters of messages per page — a page that reaches it stops early with `messages_truncated: true` and a `next_cursor` at the next message. `limit` is 1–200 messages (default 50; over 200 is `400 invalid_query`); pass `next_cursor` back as `cursor` (a cursor from another run or another turn is `400 invalid_cursor`). **Purchases** come on the first page only: `{id, state, amount_atomic, amount_usd, network, merchant_origin, reserved_at, resolved_at, refusal}` — never the URL, headers or bodies — at most 200 (`purchases_truncated`); in `turn` scope a purchase recorded without a turn is not listed and is counted in `unattributed_purchases`. Postgres app-state only (typed `501` on DuckDB). Audited as `agent_run.transcript_view` (agent, run, session, `basis` `starter`/`owner`/`admin`, `scope`) and a refusal as `agent_run.transcript_denied`. CLI `agnes agent run show <slug> <run_id> --transcript`, MCP `agent_run_transcript`.
 
-**Why a run ended.** Every run row, list and detail, also carries `end_reason`, `compactions` and `end_detail`. `end_reason` is derived on every read, never stored, and is `null` while the run is `queued` or `running`; otherwise one of `not_started` (`start_deadline_passed`), `waiting_for_input`, `cancelled`, `timed_out` (`wait_exhausted`), `budget_exhausted`, `max_turns`, `context_exhausted`, `error`, `output_truncated`, `refused`, `interrupted`, `background_wait` (the turn ended cleanly while background tasks the agent started were still running), `completed` or `unknown`. First match wins and server-side causes and failures outrank engine signals. `completed` needs affirmative terminal evidence from the engine (a result or finish event with a recognised normal stop); a premature end of stream, a missing terminal event or an unrecognised stop reason is `unknown`, and `completed` says the engine's turn terminated normally, not that the task succeeded. One exception comes before the engine signals: a `succeeded` run that yielded on its task (`agent_task_runs`, with the same receipt rule as the yield fence) reads `completed` when it delivered the task's result and `waiting_for_input` when it asked a question. The engine stop that follows a yield is expected, so it is not reported as `error`; an `ask` run keeps `waiting_for_input` after the answer arrives, and a `wait` yield reads `task_waiting` / `task_waited` as before. `compactions` is the number of context compactions the engine reported: `null` only for runs recorded before this existed or on a DuckDB-backed instance, `0` for a run whose final record counted none; the kai-agent engine's count comes from the `compacting` activity transitions of its stream. `end_detail` holds only closed vocabularies and counts: `engine`, `local_cause` (`human_input_timeout|cancel_requested|budget_exhausted|run_budget_exhausted|turn_crashed|turn_spend_fuse|follow_up_merged`; a turn paused by the engine's spend fuse is `budget_exhausted`, and a web chat answer stopped so a message sent meanwhile is answered with it is `follow_up_merged`, which reads as `cancelled`), `result_subtype`, `stop_reason`, `terminal_reason`, `num_turns`, `is_error`, `api_error_status`, `context_exhausted`, `background_tasks_pending` (`null` when the engine does not track them), `compactions_complete` (false when the run ended without a final count, so `compactions` is a lower bound) and `sandbox_restarts` (how many times the native runner's sandbox crashed and was restarted during the run; `0` when it never did, `null` when it was not recorded, as for runs from before it existed). It never carries message text, tool names or engine error strings, and a session purge clears it (`compactions` stays, like the token columns). Recorded for chat turns on the non-API surfaces, `POST /agents/{slug}/responses` and worker runs on Postgres; the multi-turn session API and a DuckDB-backed instance record nothing and leave the fields `null`.
+**Why a run ended.** Every run row, list and detail, also carries `end_reason`, `compactions` and `end_detail`. `end_reason` is derived on every read, never stored, and is `null` while the run is `queued` or `running`; otherwise one of `not_started` (`start_deadline_passed`), `waiting_for_input`, `cancelled`, `timed_out` (`wait_exhausted`), `budget_exhausted`, `max_turns`, `context_exhausted`, `error`, `output_truncated`, `refused`, `interrupted`, `background_wait` (the turn ended cleanly while background tasks the agent started were still running), `completed` or `unknown`. First match wins and server-side causes and failures outrank engine signals. `completed` needs affirmative terminal evidence from the engine (a result or finish event with a recognised normal stop); a premature end of stream, a missing terminal event or an unrecognised stop reason is `unknown`, and `completed` says the engine's turn terminated normally, not that the task succeeded. One exception comes before the engine signals: a `succeeded` run that yielded on its task (`agent_task_runs`, with the same receipt rule as the yield fence) reads `completed` when it delivered the task's result and `waiting_for_input` when it asked a question. The engine stop that follows a yield is expected, so it is not reported as `error`; an `ask` run keeps `waiting_for_input` after the answer arrives, and a `wait` yield reads `task_waiting` / `task_waited` as before. `compactions` is the number of context compactions the engine reported: `null` only for runs recorded before this existed or on a DuckDB-backed instance, `0` for a run whose final record counted none. `end_detail` holds only closed vocabularies and counts: `engine`, `local_cause` (`human_input_timeout|cancel_requested|budget_exhausted|run_budget_exhausted|turn_crashed|turn_spend_fuse|follow_up_merged`; a turn paused by the engine's spend fuse is `budget_exhausted`, and a web chat answer stopped so a message sent meanwhile is answered with it is `follow_up_merged`, which reads as `cancelled`), `result_subtype`, `stop_reason`, `terminal_reason`, `num_turns`, `is_error`, `api_error_status`, `context_exhausted`, `background_tasks_pending` (`null` when the engine does not track them), `compactions_complete` (false when the run ended without a final count, so `compactions` is a lower bound) and `sandbox_restarts` (how many times the native runner's sandbox crashed and was restarted during the run; `0` when it never did, `null` when it was not recorded, as for runs from before it existed). It never carries message text, tool names or engine error strings, and a session purge clears it (`compactions` stays, like the token columns). Recorded for chat turns on the non-API surfaces, `POST /agents/{slug}/responses` and worker runs on Postgres; the multi-turn session API and a DuckDB-backed instance record nothing and leave the fields `null`.
 
 `POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge` — `200` (the updated run). Marks that a human has seen this run's question or failure. Deliberately does NOT change `status`: acknowledging is about the reader, not about rewriting what the run did, so a failed run stays failed and simply stops asking. Idempotent — a second call is not a second event. A run still `queued` or `running` more than an hour after it started is dismissed as stuck instead (`stuck_dismissed_at` on the run): it stops counting in the badge and the attention `count`, and its own outcome is untouched, so a failure that follows still asks. **Owner only** — the owner's session or PAT, or this agent's own agent PAT: a run asks its owner, so nobody else may say it has been seen. A grantee of a shared agent, admin included, gets `403 {"code": "agent_run_acknowledge_owner_only"}` for a run they started themselves and `404 {"code": "run_not_found"}` for anyone else's.
 
@@ -15655,7 +15554,7 @@ One `agent_runs` row per agent execution, whatever triggered it (wave 1 of `docs
 `GET /api/v1/agent-runs/recent?since=&limit=` — `200 {since, data: [...]}`: what the caller's own agents did since a moment, for Home's Done for you. Every run of an agent the caller OWNS that started or finished at or after `since`, newest first, whatever started it except a chat turn. Rows have the same shape as `/api/v1/agents/{slug}/runs`. `since` without a timezone is read as UTC and is clamped to the last fourteen days, so Done for you can show last week whole; the clamped value comes back as `since`. Scoped to `owner_user_id` like `/agent-runs/attention`, and a person only: an agent's or a sandbox's credential gets `403 {"code": "session_required"}`. REST + web UI only.
 
 
-`POST /api/v1/agent-runs/{run_id}/cancel` — request a stop of one agent run, by its run id alone (no agent slug). Enabled by the `agent_run_cancel` switch or the selected Docker Copilot harness (`409 {"code": "feature_disabled"}` when neither applies), and Postgres app-state only (typed `501` on DuckDB). Allowed for the person who started the run, the agent's owner for runs under the owner's own permissions (runs nobody started, or the owner started), and an Admin; anyone else, and any agent credential, gets a uniform `404 {"code": "run_not_found"}`, whether or not the run exists. Responses: `200 {state: "stopped", run, payments}` — the run never reached a runner and is closed `cancelled`; `202 {state: "requested", ...}` — it had been handed to a runner, so a stop was signalled and the run counts as stopped only on evidence (the runner's own end of that turn, or a provider-verified teardown of its sandbox). A dispatched run stays `requested` until then, possibly for good on a provider that cannot verify termination (the Kai engine). From the moment the request is recorded, the run's further purchases are refused (`run_cancelled`). `200 {state: "already_cancelled", ...}` — a repeat once the stop was confirmed; a repeat before that is again `202 requested`. `409 {"code": "run_already_finished", run}` — the run finished on its own verified end of turn before the request; a run recorded finished without that proof (an answer settled from the record alone) accepts the request instead and answers `202` with `run.completion_verified: false`, its status and notifications left as they were. `409 {"code": "run_is_chat_turn"}` — a chat turn; use Stop in the conversation. `run` is `{id, status, session_id, dispatched, confirmed, completion_verified}`. `payments` lists what the run's turn bought: `paid` (settled), `remaining_exposure` (signed but not yet settled), `reserved` (each `{count, amount_usd}`), `refused` (a count), and `amounts_visible` — amounts are shown to the person who funded the purchases and to an Admin; everyone else sees `amount_usd: null`. It is shown whatever the wallet switches say. A synchronous `POST /api/v1/agents/{slug}/responses` waiting on a run that is stopped answers `409 {code: "run_cancelled", message, session_id, usage, partial_answer}`, and a background job ends `failed` with the same `code` in `error`. Notifications are delivered at least once (dedupe on `event_id`). Audited as `agent_run.cancel` with the outcome state, never content. CLI: `agnes agent run cancel <run_id> [--json]`. MCP: `agent_run_cancel`.
+`POST /api/v1/agent-runs/{run_id}/cancel` — request a stop of one agent run, by its run id alone (no agent slug). Enabled by the `agent_run_cancel` switch or the selected Docker Copilot harness (`409 {"code": "feature_disabled"}` when neither applies), and Postgres app-state only (typed `501` on DuckDB). Allowed for the person who started the run, the agent's owner for runs under the owner's own permissions (runs nobody started, or the owner started), and an Admin; anyone else, and any agent credential, gets a uniform `404 {"code": "run_not_found"}`, whether or not the run exists. Responses: `200 {state: "stopped", run, payments}` — the run never reached a runner and is closed `cancelled`; `202 {state: "requested", ...}` — it had been handed to a runner, so a stop was signalled and the run counts as stopped only on evidence (the runner's own end of that turn, or a provider-verified teardown of its sandbox). A dispatched run stays `requested` until then,. From the moment the request is recorded, the run's further purchases are refused (`run_cancelled`). `200 {state: "already_cancelled", ...}` — a repeat once the stop was confirmed; a repeat before that is again `202 requested`. `409 {"code": "run_already_finished", run}` — the run finished on its own verified end of turn before the request; a run recorded finished without that proof (an answer settled from the record alone) accepts the request instead and answers `202` with `run.completion_verified: false`, its status and notifications left as they were. `409 {"code": "run_is_chat_turn"}` — a chat turn; use Stop in the conversation. `run` is `{id, status, session_id, dispatched, confirmed, completion_verified}`. `payments` lists what the run's turn bought: `paid` (settled), `remaining_exposure` (signed but not yet settled), `reserved` (each `{count, amount_usd}`), `refused` (a count), and `amounts_visible` — amounts are shown to the person who funded the purchases and to an Admin; everyone else sees `amount_usd: null`. It is shown whatever the wallet switches say. A synchronous `POST /api/v1/agents/{slug}/responses` waiting on a run that is stopped answers `409 {code: "run_cancelled", message, session_id, usage, partial_answer}`, and a background job ends `failed` with the same `code` in `error`. Notifications are delivered at least once (dedupe on `event_id`). Audited as `agent_run.cancel` with the outcome state, never content. CLI: `agnes agent run cancel <run_id> [--json]`. MCP: `agent_run_cancel`.
 
 `POST /api/v1/agent-runs/attention/acknowledge` — body `{schedule_id?: str}` (optional; omitted = everything) → `200 {acknowledged, count}`. Dismisses, in one request, every run the attention feed above lists — or only one schedule's, which is a row's Dismiss on `/agents/schedules`. It reuses that feed's predicate verbatim, so it can only clear what the badge counts; a `schedule_id` that is not yours clears nothing (`acknowledged: 0`) rather than a 404 that would confirm it exists. Runs keep their status (`cleared_by: person`). `count` is the badge's number afterwards, the same field the GET returns. An interactive session only: every PAT (a personal one included) is refused, and there is deliberately no CLI or MCP surface — dismissing is a reader's "I have seen this", and a tool an agent can call would let it silence the notices that exist to reach its owner, all of them at once (the same reason the per-run acknowledge has none). Typed `501` on the DuckDB backend. Audited as `agent_run.acknowledge_bulk`.
 

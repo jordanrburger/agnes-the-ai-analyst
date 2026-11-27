@@ -174,7 +174,7 @@
       "kind": "undo",
       "reason": "Remove shows an Undo toast that restores the instruction; Unshare is an on/off toggle."
     },
-    "routes/admin/apps.tsx": {
+    "features/admin-apps/useAdminAppsActions.tsx": {
       "kind": "delegated",
       "reason": "Delete opens DeleteAppDialog (features/admin-apps), which is a ConfirmAction naming the app and what is deleted."
     },
@@ -1153,7 +1153,7 @@
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
-    "routes/apps/detail.$slug.tsx": {
+    "features/data-app-detail/useDataAppDetailPage.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
@@ -1344,11 +1344,6 @@
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
     "routes/workflows/$artifact_id_.form.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
-    },
-    "routes/workflows/$artifact_id.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."

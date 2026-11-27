@@ -23,7 +23,7 @@ def _preview(route, category, body, query=""):
 
 
 def test_routes_that_carry_a_secret_are_masked_whatever_their_category():
-    for route in ("PUT /api/admin/kai/e2b-key", "PUT /api/admin/ops-export/token"):
+    for route in ("PUT /api/admin/ops-export/token",):
         shown = json.dumps(_preview(route, "instance_config", {"value": "hunter2-secret"}))
         assert "hunter2-secret" not in shown
 

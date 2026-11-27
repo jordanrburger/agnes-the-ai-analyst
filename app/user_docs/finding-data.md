@@ -56,6 +56,8 @@ If your organization measures how well its packages are kept with its own qualit
 
 To find the package that holds a table you know, search the [Library](/library) for the table's name or id: search matches a data package by the names and ids of its tables as well as its own name and description.
 
+In the catalog, a table of a package with a report carries its score and grade (`agnes catalog` shows the grade in the QUALITY column); the full report, with its recommendations and findings, is on the package page, and the assistant reads it from the table's description. On a table you can read the documentation of but not query, the table page shows no row count or size; it says access is documentation only.
+
 From the {{ brand }} CLI, `agnes library show data_package <id>` lists the same tables by name, each with its sync state and, where it differs from the name, the table's id. When quality reports are turned on and the package has one, it also prints the score, the grade and the most important notice. `agnes library list` gives the package's id.
 
 ### Required and optional packages

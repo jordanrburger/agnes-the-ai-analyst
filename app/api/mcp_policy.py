@@ -278,8 +278,7 @@ def agent_call_authority(caller: Any, agent_id: Optional[str]) -> CallerAuthorit
     With no agent this is plain :func:`caller_authority`. With one, the call
     runs as a restricted principal on the owner's groups with ``is_admin``
     forced false — the same shape an ``AgentPrincipal`` resolves to — even
-    when ``caller`` is the owner's bare id or user dict (the kai
-    ``/api/kai/mcp`` bridge; a passthrough agent's plain owner JWT carrying a
+    when ``caller`` is the owner's bare id or user dict (a passthrough agent's plain owner JWT carrying a
     ``chat_session_id`` claim). Without this an admin-owned agent took the
     admin short-circuit on tool grants, source visibility and the mutating
     gate, i.e. inherited its owner's admin authority. Every passthrough
@@ -317,7 +316,7 @@ class AgentIdentityUnavailable(Exception):
 def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -> Optional[str]:
     """The agent whose OWN credentials (``agent_credentials``) a forward made
     by ``caller`` should use, or ``None`` — the one helper every forward path
-    (REST passthrough, the Streamable MCP transport behind ``/api/kai/mcp``)
+    (REST passthrough, the Streamable MCP transport)
     resolves through, so they cannot disagree about whose credential rides.
 
     Two shapes reach a forward on an agent's behalf:
@@ -325,7 +324,7 @@ def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -
     - an ``AgentPrincipal`` (a scope-limited agent's live session token): its
       ``agent_id``;
     - a plain owner JWT carrying a ``chat_session_id`` claim — what the broker
-      (``app.api.broker._mint_identity_jwt``) and the kai MCP bridge mint for
+      (``app.api.broker._mint_identity_jwt``) mints for
       a PASSTHROUGH agent (all four modes ``'all'``, session user == owner),
       whose authority equals its owner's and so needs no restricted
       principal. The agent is the session's ``chat_sessions.agent_id``, and

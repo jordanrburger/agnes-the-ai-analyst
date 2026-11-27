@@ -6,6 +6,7 @@ import type { ApiClient } from '../../api/client'
 import { readBootstrap } from '../../bootstrap'
 import { AppLink, IconButton, Note, Segmented, StateView, pluralize } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
+import { useAppDetailPlace } from '../data-app-detail/paths'
 import type { DataAppDetail } from '../data-app-detail/types'
 import { CodeWorkspace } from './CodeWorkspace'
 import { FullScreenLink, viewParam } from './FullScreenLink'
@@ -108,15 +109,16 @@ function InternalCode({
   pushAccess?: ReactNode
 }) {
   const navigate = useNavigate()
+  const place = useAppDetailPlace()
   const onDraftCreated = useCallback(
     (draftSlug: string, path: string) => {
       void navigate({
-        to: '/apps/detail/$slug',
+        to: place.route,
         params: { slug: draftSlug },
         search: path ? { file: path } : {},
       })
     },
-    [navigate],
+    [navigate, place.route],
   )
   const query = new URLSearchParams(window.location.search)
   const initialPath = query.get('file') ?? ''
@@ -148,7 +150,7 @@ function InternalCode({
       session={session}
       onPublished={(result) => {
         if (result.draft_removed)
-          void navigate({ to: '/apps/detail/$slug', params: { slug: session.liveSlug } })
+          void navigate({ to: place.route, params: { slug: session.liveSlug } })
       }}
     />
   )
@@ -180,7 +182,7 @@ function InternalCode({
                 tone="neutral"
                 action={{
                   label: 'Open your draft',
-                  href: `/apps/detail/${myDraft.slug}?file=${encodeURIComponent(session.openPath)}`,
+                  href: `${place.page(myDraft.slug)}?file=${encodeURIComponent(session.openPath)}`,
                 }}
               >
                 You have a draft of this app: {myDraft.slug}

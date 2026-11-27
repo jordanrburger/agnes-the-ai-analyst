@@ -32,7 +32,6 @@ from cli.commands.admin_group_source import admin_group_source_app
 from cli.commands.admin_issue import admin_issue_app
 from cli.commands.admin_jira import admin_jira_secret_app
 from cli.commands.admin_jobs import admin_jobs_app
-from cli.commands.admin_kai import admin_kai_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
 from cli.commands.admin_knowledge_repo import admin_knowledge_repo_app
 from cli.commands.admin_marketplace import admin_marketplace_app
@@ -250,12 +249,6 @@ admin_app.add_typer(
     name="jira-secret",
     help="Set the Jira connector's API token and webhook secret.\n\nWrite-only; the values are kept in the server's vault.",
     rich_help_panel=_SECTION_DATA,
-)
-admin_app.add_typer(
-    admin_kai_app,
-    name="kai",
-    help="Configure the Kai agent engine: the E2B key and domain.",
-    rich_help_panel=_SECTION_AI,
 )
 admin_app.add_typer(
     admin_access_requests_app,

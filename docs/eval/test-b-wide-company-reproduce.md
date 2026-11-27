@@ -1,5 +1,9 @@
 # Reproducing Test B on the wide company
 
+The stack this run used (`scripts/bench_memory/stack.sh` and `stub_stack.sh`, answering through the Kai chat engine)
+was removed together with that engine, so the stack commands below record how the run was made and no longer run as
+written. The build, load and scoring steps still apply against an instance whose chat runs on the docker provider.
+
 This page lists every step of the November 2026 Test B run on the generated wide company (`outfitters_wide`), in order, so
 someone else can repeat it or extend it. The ground rules, the scorer and each command's options are in the
 [evaluator runbook](company-brain-evaluator-runbook.md).
@@ -282,5 +286,5 @@ model. Results and method:
 - **A graph arm refuses with "the stack's graph is off".** `stack.sh up` ran since the last load; turn the graph back on.
 - **An answer passes its limit by one model call.** The engine checks the run budget between calls, so a stopped answer
   can cost a little over `--answer-budget-usd`. The stack meter, read at the start of each run, is what the cap counts.
-- **When you stop a stack**, kill its uvicorn, stop its engine and gateway, and delete
-  `.bench-runs/instance/agnes.env` and `.bench-runs/ui-engine/apps/kai-agent/.env.agnes`. Both hold the key.
+- **When you stop a stack**, kill its uvicorn, and delete
+  `.bench-runs/instance/agnes.env`. It holds the key.

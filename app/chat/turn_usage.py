@@ -1,7 +1,7 @@
 """Broker-observed per-turn usage counters.
 
-The engine provider emits assistant frames with no usage on them, yet every
-LLM byte of an engine turn transits the broker, which parses the provider's
+An assistant frame may carry no usage, yet every
+LLM byte of a turn transits the broker, which parses the provider's
 own usage block. This module is the seam between the two: the broker
 accumulates each session-bound completion's usage here
 (``app/api/broker.py``), and ChatManager drains the counters exactly once

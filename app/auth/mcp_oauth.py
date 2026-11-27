@@ -175,9 +175,7 @@ _RBAC_CAPABILITY = "Never do more than your own {brand} permissions allow"
 # revocation handler only revokes when the loaded token's ``client_id`` equals
 # the id of the client that authenticated the revoke request.
 AGNES_PAT_CLIENT_ID = "agnes-pat"
-KAI_BROKER_CLIENT_ID = "kai-agent-broker"
 NATIVE_SANDBOX_BROKER_CLIENT_ID = "native-sandbox-broker"
-_BROKER_CLIENT_IDS = frozenset({KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID})
 AGENT_SESSION_SUBJECT_PREFIX = "agent-session:"
 
 # The coarse scope the streamable transport requires of every credential
@@ -335,7 +333,7 @@ def _session_ended(subject: str | None, issued_at: datetime | None) -> bool:
 
 
 def _subject_may_connect(client_id: str, subject: str | None) -> bool:
-    if client_id in _BROKER_CLIENT_IDS and subject and subject.startswith(AGENT_SESSION_SUBJECT_PREFIX):
+    if client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID and subject and subject.startswith(AGENT_SESSION_SUBJECT_PREFIX):
         return True
     return _active_subject(subject) is not None
 

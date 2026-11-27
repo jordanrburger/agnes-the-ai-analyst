@@ -97,6 +97,7 @@
   position: relative;
   display: inline-flex;
   flex: none;
+  border-radius: 50%;
 }
 
 .org-chart__photo {
@@ -165,12 +166,30 @@
   }
 }
 
-.org-chart__node[data-unit] > :first-child {
-  border-inline-start: 4px solid var(--oc-main);
+.org-chart__node[data-unit] .list-row__mark > :first-child {
+  outline: 2px solid var(--oc-main);
+  outline-offset: 2px;
 }
 
-:root[data-theme='dark'] .org-chart__node[data-unit] > :first-child {
-  border-inline-start-color: var(--oc-main-dark);
+.org-chart__node[data-unit]:not(:has(.list-row__mark > *)) .org-chart__name::before {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 2px;
+  background: var(--oc-main);
+  vertical-align: 1px;
+  content: '';
+}
+
+:root[data-theme='dark'] .org-chart__node[data-unit] .list-row__mark > :first-child {
+  outline-color: var(--oc-main-dark);
+}
+
+:root[data-theme='dark']
+  .org-chart__node[data-unit]:not(:has(.list-row__mark > *))
+  .org-chart__name::before {
+  background: var(--oc-main-dark);
 }
 
 .org-chart[data-density='compact'] .org-chart__node .list-row__note {

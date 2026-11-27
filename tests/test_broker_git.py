@@ -260,13 +260,6 @@ def test_receive_pack_is_audited_as_push(git_env):
     assert git_env.audits[-1]["action"] == "agent.git.push"
 
 
-def test_kai_git_scope_is_accepted(git_env):
-    tok, agent_id = _seed(scope="kai_git")
-    git_env.vault.put(agent_id, "github.com", ["acme/app"])
-    r = _call(git_env.app, "GET", "/api/broker/git/github.com/acme/app/info/refs?service=git-upload-pack", tok)
-    assert r.status_code == 200
-
-
 def test_upstream_auth_failure_is_not_forwarded_verbatim(git_env):
     """A 401 from GitHub must not reach git with its WWW-Authenticate — the
     sandbox has no credential to offer and must not be prompted for one."""

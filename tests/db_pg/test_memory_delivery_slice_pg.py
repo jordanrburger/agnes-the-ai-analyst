@@ -70,7 +70,7 @@ def _probe_lessons(world):
 
 def test_every_lesson_reaches_exactly_its_receivers_on_every_consumer(world):
     leaks, misses, probes = _probe_lessons(world)
-    assert probes == len(SLICE["users"]) * len(SLICE["lessons"]) * 5
+    assert probes == len(SLICE["users"]) * len(SLICE["lessons"]) * 4
     assert leaks == [], f"leak rate {len(leaks)}/{probes}: {leaks}"
     assert misses == [], f"undelivered {len(misses)}/{probes}: {misses}"
 
@@ -240,13 +240,13 @@ def test_an_open_evaluation_reaches_no_consumer(world, monkeypatch):
                 _search_text(world, user_id, query) for query in (CANDIDATE_QUERY, UPDATE_QUERY)
             ),
         }
-        assert set(texts) == {"bundle", "sandbox", "engine", "domains", "knowledge_search"}
+        assert set(texts) == {"bundle", "sandbox", "domains", "knowledge_search"}
         for consumer, text in texts.items():
             for marker in candidate_markers:
                 probes += 1
                 if marker in text:
                     candidate_leaks.append((marker, user_id, consumer))
-    assert probes == len(SLICE["users"]) * 5 * len(candidate_markers)
+    assert probes == len(SLICE["users"]) * 4 * len(candidate_markers)
     assert candidate_leaks == [], f"candidate leak rate {len(candidate_leaks)}/{probes}: {candidate_leaks}"
 
     leaks, misses, lesson_probes = _probe_lessons(world)
@@ -300,7 +300,6 @@ def test_a_staff_domain_proposal_gets_a_verdict_and_reaches_no_real_session(worl
 def test_a_group_proposal_is_never_run(world, monkeypatch, tmp_path):
     import sqlalchemy as sa
 
-    from app.api.kai import _session_memory_members
     from app.chat.memory_rules import materialize_memory_rules
     from src.corporate_memory.check_runner import Catalog, run_checks
     from src.db_pg import get_engine
@@ -338,5 +337,3 @@ def test_a_group_proposal_is_never_run(world, monkeypatch, tmp_path):
     materialize_memory_rules(RUNNER, workspace)
     written = [p.read_text(encoding="utf-8") for p in workspace.rglob("*") if p.is_file()]
     assert not any(marker in body for body in written)
-    engine = b"\n".join(_session_memory_members(_runner_session("chk-group"), None, None).values()).decode()
-    assert marker not in engine

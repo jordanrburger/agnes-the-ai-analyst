@@ -475,26 +475,6 @@ FIELDS: dict[str, _Field] = {
         "help": "How many conversations one person can run at once.",
         "control": "number",
     },
-    "chat.kai_max_total_sandboxes": {
-        "label": "Max chat sandboxes on this server",
-        "area": "server",
-        "group": "Costs & limits",
-        "tier": "advanced",
-        "unit": "sandboxes",
-        "help": "How many chat sandboxes this server keeps at once; past the limit "
-        "the oldest paused one is deleted with its files, and 0 means no "
-        "limit.",
-    },
-    "chat.kai_stop_paused_after_s": {
-        "label": "Stop paused sandboxes after",
-        "area": "server",
-        "group": "Costs & limits",
-        "tier": "advanced",
-        "unit": "seconds",
-        "help": "Seconds a paused chat sandbox keeps its memory before it is "
-        "stopped to free it; files are kept and the next message starts it "
-        "again.",
-    },
     "studio.enabled": {
         "label": "Studio",
         "area": "ai",
@@ -6184,14 +6164,6 @@ FIELDS: dict[str, _Field] = {
         "store set in the instance configuration file.",
         "hidden": "locked",
     },
-    "kai.broker_mcp_enabled": {
-        "label": "Kai broker MCP",
-        "area": "ai",
-        "group": "Agents",
-        "tier": "advanced",
-        "help": "Shows whether the Kai broker MCP is on. It only matters with the built-in Kai agent engine.",
-        "hidden": "locked",
-    },
     "agent_profiles.enabled": {
         "label": "Agent profiles on",
         "area": "ai",
@@ -6783,7 +6755,7 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Artifact search",
         "tier": "advanced",
-        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections; notes, corporate memory and session analysis stay on the built-in model.",
+        "help": "Address of an OpenAI-compatible embeddings endpoint. Its host must be on the deployment's allowlist for AI model hosts. Empty, with the model also empty, uses the model built into the image. Set with the model, it serves artifact search and Collections; notes, corporate memory and session analysis stay on the built-in model. Removing it, or pointing it elsewhere, keeps the stored vectors while the model, its vector length and its revision stay the same.",
     },
     "search.embeddings.model": {
         "label": "Embedding model",
@@ -7804,15 +7776,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Extra tool names chat keeps loaded when tools load on demand, on top of the built-in everyday set.",
     },
-    "features.chat_pdf_conversion": {
-        "label": "Convert unreadable uploads to PDF",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Word, PowerPoint, OpenDocument and RTF files are turned into a PDF next to the "
-        "original, so chat can read them. The original stays as it is.",
-        "control": "toggle",
-    },
     "chat.marketplace_delivery.max_file_bytes": {
         "label": "Largest plugin file in a chat",
         "area": "server",
@@ -7836,63 +7799,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "files",
         "help": "A chat whose plugins hold more files and folders does not start.",
-    },
-    "chat.pdf_conversion.max_input_bytes": {
-        "label": "Largest file to convert",
-        "area": "server",
-        "group": "Chat",
-        "tier": "advanced",
-        "unit": "bytes",
-        "help": "Larger uploads are not converted.",
-    },
-    "chat.pdf_conversion.timeout_s": {
-        "label": "Stop a conversion after",
-        "area": "server",
-        "group": "Chat",
-        "tier": "advanced",
-        "unit": "seconds",
-        "help": "A conversion that takes longer is stopped and reported as failed.",
-    },
-    "chat.pdf_conversion.max_output_bytes": {
-        "label": "Largest PDF to keep",
-        "area": "server",
-        "group": "Chat",
-        "tier": "advanced",
-        "unit": "bytes",
-        "help": "A bigger result is thrown away.",
-    },
-    "chat.pdf_conversion.max_pending_per_user": {
-        "label": "Conversions waiting per person",
-        "area": "server",
-        "group": "Chat",
-        "tier": "advanced",
-        "unit": "files",
-        "help": "How many uploads one person can have waiting for conversion at once.",
-    },
-    "chat.sidecar_max_parts": {
-        "label": "Parts a large document may arrive in",
-        "area": "server",
-        "group": "Chat",
-        "tier": "advanced",
-        "unit": "parts",
-        "help": "A document too large for one message arrives in numbered parts over several automatic turns. "
-        "Text past this many parts is not sent.",
-    },
-    "chat.sidecar_continuation_streak_cap": {
-        "label": "Stop a delivery that gets nowhere after",
-        "area": "server",
-        "group": "Chat",
-        "tier": "advanced",
-        "unit": "turns",
-        "help": "How many automatic turns in a row may deliver nothing new before the delivery stops.",
-    },
-    "chat.sidecar_progress_ttl_hours": {
-        "label": "Forget an unfinished delivery after",
-        "area": "server",
-        "group": "Chat",
-        "tier": "advanced",
-        "unit": "hours",
-        "help": "How long Agnes remembers how far a large document got, so a later message can carry on.",
     },
     "chat.replay_stream_ttl_hours": {
         "label": "Keep a chat's reconnect buffer for",
@@ -8959,7 +8865,6 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         ("chat.durable_turn_lease_seconds", "chat.durable_turn_retention_days"),
         {"key": "features.chat_durable_turns", "values": [True]},
     ),
-    (("chat.pdf_conversion.",), {"key": "features.chat_pdf_conversion", "values": [True]}),
     (("ai.fallbacks", "ai.prices", "ai.providers"), {"key": "features.llm_model_routing_enabled", "values": [True]}),
     (("chat.tool_search_always_load",), {"key": "features.chat_tool_search", "values": [True]}),
     (

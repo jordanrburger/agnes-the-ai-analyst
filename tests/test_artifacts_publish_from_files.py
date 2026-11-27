@@ -20,7 +20,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.chat.workdir import _safe_email_dir
-from tests.test_chat_kai_engine_files import CHAT_ID, TEST_USER, _download_handler, _make_client
 from tests.test_chat_session_files import CHAT_ID as LOCAL_CHAT_ID
 from tests.test_chat_session_files import TEST_USER as LOCAL_USER
 from tests.test_chat_session_files import _make_app
@@ -114,43 +113,6 @@ def test_collection_publish_fails_clean_on_duckdb(seeded_app, monkeypatch):
     assert r.status_code == 501, r.text
     assert r.json()["error"] == "requires_postgres_backend"
 
-
-# ---------------------------------------------------------------------------
-# Chat session file -> artifact (engine-backed files source)
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def minted(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.api import kai
-
-    monkeypatch.setattr(kai, "mint_engine_session_token", lambda email, sid: ("test-engine-jwt", 2_000_000_000))
-
-
-def test_session_html_file_publishes_engine_bytes(tmp_path: Path, monkeypatch, minted, fake_service):
-    client = _make_client(tmp_path, monkeypatch, _download_handler({"outputs/report.html": b"<h1>R</h1>"}))
-
-    r = client.post(
-        f"/api/chat/sessions/{CHAT_ID}/files/publish", json={"path": "outputs/report.html", "title": "Report"}
-    )
-
-    assert r.status_code == 201, r.text
-    [call] = fake_service.calls
-    assert call["content"] == {"html": "<h1>R</h1>"}
-    assert call["title"] == "Report"
-    assert call["actor"] == {"id": TEST_USER["id"]}
-
-
-def test_session_non_document_file_is_415_without_engine_call(tmp_path: Path, monkeypatch, minted, fake_service):
-    def handler(request):
-        raise AssertionError("engine must not be called for an unsupported type")
-
-    client = _make_client(tmp_path, monkeypatch, handler)
-
-    r = client.post(f"/api/chat/sessions/{CHAT_ID}/files/publish", json={"path": "data.csv"})
-
-    assert r.status_code == 415, r.text
-    assert fake_service.calls == []
 
 def test_session_html_file_publishes_local_bytes(tmp_path: Path, monkeypatch, fake_service):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))

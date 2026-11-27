@@ -967,37 +967,6 @@ class TestSemanticModelGetPagination:
         assert len({p["content_hash"] for p in pages}) == 1
 
 
-class TestSkillsToolBudget:
-    def _get(self, mod, resp_data):
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=_mock_resp(resp_data))
-            return _run(mod.skills())
-
-    def test_oversized_skill_bodies_are_shortened_with_disclosure(self):
-        from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size
-
-        mod = _import_mod()
-        resp = {
-            "skills": [
-                {
-                    "marketplace_id": "mkt",
-                    "plugin_name": f"plugin-{i}",
-                    "skill_name": f"skill-{i}",
-                    "name": f"Skill {i}",
-                    "description": "short",
-                    "invocation": None,
-                    "body": ("Do the thing. " * 400),
-                }
-                for i in range(15)
-            ]
-        }
-        out = self._get(mod, resp)
-        assert wire_size(out) <= DEFAULT_SEARCH_MAX_CHARS
-        assert out["truncated"] is True
-        assert "AGNES_MCP_SEARCH_MAX_CHARS" in out["truncated_note"]
-
-
 class TestDocumentationApiPagination:
     def test_real_guide_is_paged_under_budget(self):
         from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size

@@ -87,6 +87,12 @@ class CatalogParentPackage(BaseModel):
     name: str
 
 
+class CatalogTableRestriction(BaseModel):
+    state: str
+    reason: str
+    hidden_columns: list[str] = []
+
+
 class CatalogTableDetail(BaseModel):
     id: str
     name: str
@@ -109,6 +115,7 @@ class CatalogTableDetail(BaseModel):
     partition_col: str | None = None
     history: str | None = None
     gotchas: list[TableGotcha] = []
+    restriction: CatalogTableRestriction | None = None
 
 
 def _access_denied(table_name: str, user: dict, conn) -> HTTPException:
@@ -358,6 +365,13 @@ def get_catalog_table_detail(
         else (last_sync_state.get("file_size_bytes") or last_sync_state.get("uncompressed_size_bytes"))
     )
 
+    from app.services.restricted_tables import NO_ACCESS, table_restriction
+
+    restriction = table_restriction(table_id, user)
+    no_access = restriction is not None and restriction["state"] == NO_ACCESS
+    if no_access:
+        size_bytes = None
+
     return {
         "id": table["id"],
         "name": table["name"],
@@ -367,7 +381,7 @@ def get_catalog_table_detail(
         "icon": table.get("icon"),
         "query_mode": table.get("query_mode") or "local",
         "source_type": table.get("source_type"),
-        "rows": None if is_remote else last_sync_state.get("rows"),
+        "rows": None if is_remote or no_access else last_sync_state.get("rows"),
         "size_bytes": size_bytes,
         "last_sync": last_sync.isoformat() if hasattr(last_sync, "isoformat") else last_sync,
         "columns": columns,
@@ -380,6 +394,7 @@ def get_catalog_table_detail(
         "partition_col": table.get("partition_col"),
         "history": table.get("history"),
         "gotchas": normalize_gotchas(table.get("gotchas")),
+        "restriction": restriction,
     }
 
 

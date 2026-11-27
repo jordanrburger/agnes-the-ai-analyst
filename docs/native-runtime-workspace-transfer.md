@@ -173,8 +173,41 @@ archive stay root-owned and read-only for the application; the captured
 sandbox state in `raw` is readable by root only. Only `state/`, which holds
 the plan and `results.jsonl`, is writable by the application user.
 
-After the provider switch, once the Kai gateway has stopped every
-Kai sandbox:
+### Before upgrading past the Kai sandbox gateway
+
+Releases from the one that removed the `kai-agent` provider on no longer ship
+the Kai sandbox gateway, so nothing pauses or stops a Kai sandbox any more,
+and the native Docker reaper only looks at its own sandboxes (a different
+label). A Kai sandbox left running or paused stays that way, and `export`
+refuses while one does. The workspace of each sandbox lives in its stopped
+container, so the containers must be stopped, never removed, until the import
+is done. On a host with local Kai sandboxes, before or right after the
+upgrade:
+
+1. Drain the writers. Switch `chat.provider` to `docker` and restart, so no
+   new turn reaches a Kai sandbox, and stop the Kai engine container
+   (`docker stop <kai-agent container>`), so nothing resumes one.
+2. Stop every Kai sandbox, unpausing the paused ones first:
+
+   ```bash
+   docker ps -q --filter label=agnes.kai-sandbox=1 --filter status=paused | xargs -r docker unpause
+   docker ps -q --filter label=agnes.kai-sandbox=1 | xargs -r docker stop
+   ```
+
+3. Confirm that none is left running or paused: `docker ps -q --filter
+   label=agnes.kai-sandbox=1` prints nothing, and `docker ps -a --filter
+   label=agnes.kai-sandbox=1 --format '{{.Names}} {{.Status}}'` lists each
+   as `Exited`.
+4. Run the batch migration below (`export`, `plan`, `approve`, `check`,
+   `migrate`).
+5. Only once `migrate` has prepared every conversation and
+   `prepare_chat_runtime.py --background --inventory` lists none as
+   unprepared, remove the containers:
+   `docker ps -aq --filter label=agnes.kai-sandbox=1 | xargs -r docker rm`.
+   Keep the `--root` directory, which holds the archives, as the record of
+   the import.
+
+After the provider switch, once every Kai sandbox is stopped as above:
 
 1. On the host, as root, with the script copied out of the application image:
    `export --root <dir> --app-container <api or gateway container>

@@ -325,7 +325,7 @@ const CLAMP_TWO: CSSProperties = {
   WebkitBoxOrient: 'vertical',
   overflow: 'hidden',
 }
-const SELECTED_BAR = 'inset 2px 0 0 color-mix(in srgb, var(--ds-text-primary) 55%, transparent)'
+const SELECTED_RING = 'inset 0 0 0 1px var(--ds-border-strong)'
 
 export function titleStyle(isNew: boolean): CSSProperties {
   return isNew
@@ -338,7 +338,7 @@ export function detailColor(isNew: boolean): string {
 }
 
 function rowBackground(open: boolean, hover: boolean): string {
-  if (open) return 'var(--ds-surface-sunken)'
+  if (open) return 'var(--ds-state-selected-bg)'
   return hover ? 'var(--ds-surface-dim)' : 'transparent'
 }
 
@@ -435,7 +435,7 @@ function ClassicInboxRow({
           borderRadius: 8,
           color: 'var(--ds-text-primary)',
           background: sliding ? 'var(--ds-surface)' : rowBackground(open, hover),
-          boxShadow: open ? SELECTED_BAR : undefined,
+          boxShadow: open ? SELECTED_RING : undefined,
           transform: sliding ? `translateX(${gestures.offset}px)` : undefined,
           transition: sliding ? 'none' : 'background-color 120ms, transform 120ms',
         }}
@@ -579,7 +579,7 @@ function ClassicBacklogRow({
           borderRadius: 8,
           color: 'var(--ds-text-primary)',
           background: rowBackground(open, hover),
-          boxShadow: open ? SELECTED_BAR : undefined,
+          boxShadow: open ? SELECTED_RING : undefined,
           transition: 'background-color 120ms',
         }}
         onMouseEnter={() => setHover(true)}

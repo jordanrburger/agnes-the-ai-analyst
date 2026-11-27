@@ -104,7 +104,7 @@ def test_the_owner_reads_the_tools_by_slug(seeded_app):
     r = env["client"].get(f"/api/v1/agents/{env['slug']}/tools", headers=env["owner"])
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["check"] == "ok" and body["engine"] == "kai" and body["evaluated_user_id"] is None
+    assert body["check"] == "ok" and body["engine"] == "docker" and body["evaluated_user_id"] is None
     assert [(t["tool_id"], t["status"]) for t in body["tools"]] == [(env["tool_id"], "available")]
 
 

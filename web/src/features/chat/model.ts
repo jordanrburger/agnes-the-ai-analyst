@@ -180,6 +180,7 @@ export interface ChatNotice {
   details?: string
   resumable?: boolean
   retry?: boolean
+  reask?: boolean
   resendId?: string
   askAgainId?: string
   action?: { label: string; run: () => void }
@@ -204,6 +205,7 @@ export interface ContextCleared {
   id: string
   createdAt?: string
   clientMsgId?: string
+  reason?: 'length_limit'
 }
 
 export type ActivityKind = 'starting' | 'thinking' | 'compacting' | 'tool_input'

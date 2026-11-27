@@ -182,9 +182,6 @@ def asks_owner(row: Mapping[str, Any]) -> bool:
 FIX_ACTIONS: dict[str, tuple[str, str, str | None]] = {
     "run_budget_exhausted": ("section", "Raise the run budget", "execution"),
     "budget_exhausted": ("section", "See its monthly token cap", "boundaries"),
-    # The approval DECISION could not be delivered to the engine (a transport
-    # failure, `kai_engine_provider`), not a tool that lacked approval: the
-    # approvals list would not change anything, a second run usually works.
     "engine_approval_failed": ("retry", "Try again — the approval didn't reach the agent", None),
     "daily_budget": ("admin", "Ask an admin: the instance's daily AI budget is used up", None),
     "max_session_tokens": ("retry", "Try again — the conversation hit its length limit", None),

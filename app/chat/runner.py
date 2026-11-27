@@ -1413,11 +1413,9 @@ PLAN_MISSING_MESSAGE = (
 def plan_too_long_message(length: int) -> str:
     """What the model is told when its plan is over :data:`_PLAN_MAX_CHARS`.
 
-    One function because both providers refuse an over-long plan the same
-    way — the native gate from `_check_plan_exit`, the engine provider by
-    answering the engine's approval request with a deny — and the words are
-    the model's only instruction for what to do next. Refused rather than
-    truncated in both: approving the part of a plan that fit on the card
+    The native gate from `_check_plan_exit` refuses an over-long plan with
+    these words, which are the model's only instruction for what to do next. Refused rather than
+    truncated: approving the part of a plan that fit on the card
     would authorise the part that did not.
     """
     return (
@@ -1447,17 +1445,6 @@ def _plan_summary(plan: str) -> str:
     return "(plan)"
 
 
-#: How many consecutive unanswered APPROVALS end the turn outright.
-#:
-#: Two, the kai-agent engine's number (AI-3432), which hit this first: the
-#: first timeout is the honest "the user stepped away" signal, and a denied
-#: approval still leaves the agent somewhere to go (a different approach, a
-#: read-only path), so the deny message alone handles it. A second in a row
-#: is the model re-proposing the same thing into an empty room, and the
-#: engine's note is explicit that a prompt-only "don't retry" nudge did NOT
-#: reliably stop that, which is why the backstop is structural.
-#:
-#: A QUESTION does not get this grace — see ``TurnStopSignal.request_stop``.
 MAX_CONSECUTIVE_HUMAN_TIMEOUTS = 2
 
 
@@ -1744,9 +1731,7 @@ def _resolved_frame(request_id: str, decision: str, tool_use_id: str, *, remembe
     others carry — they were separate literals once and had already drifted.
 
     ``remembered`` marks a resolution that closes a call nobody was asked
-    about, because an earlier "allow for session" already covered it; the
-    engine provider has used the same flag since #2161.
-    """
+    about, because an earlier "allow for session" already covered it."""
     frame = {
         "type": "approval_resolved",
         "request_id": request_id,
@@ -2239,14 +2224,6 @@ class ApprovalGate:
         varies through ``req.copy``.
         """
         if req.session_key and req.session_key in self._session_approved:
-            # Cardless, but NOT silent. No request was raised, so there is
-            # nothing to draw — yet this call still ran on a human's earlier
-            # decision, and without a resolution frame its tool row is the
-            # one row in the turn that looks ungated. `remembered` is how a
-            # reader tells "you approved this one" from "you approved the
-            # one it was cached from"; the engine provider has emitted
-            # exactly this for the same case since #2161 (Devin review on
-            # #2726).
             self._emit(
                 _resolved_frame(
                     f"appr-remembered-{uuid.uuid4().hex[:12]}",
@@ -2483,15 +2460,6 @@ _MAX_QUESTION_ANSWERS = 8
 _MAX_QUESTION_KEY_CHARS = 2000
 _MAX_QUESTION_ANSWER_CHARS = 4000
 
-#: What the model is told when a question round-trip ends WITHOUT answers.
-#:
-#: Defined here, at the gate, but deliberately not private to it: the
-#: kai-agent engine provider runs the same round-trip over the engine's
-#: approval channel and posts these verbatim as the deny reason
-#: (``app/chat/kai_engine_provider.py``). Two runtimes, one set of words —
-#: a question that goes unanswered must read the same to the model whichever
-#: one asked it, or the two paths drift into two different behaviors behind
-#: one UI.
 QUESTION_DISMISSED_MESSAGE = (
     "The user dismissed the questions without answering. Continue with "
     "your best judgment; ask in plain text if you truly need an answer."
@@ -2513,8 +2481,7 @@ def question_timeout_message(seconds: float) -> str:
     any gesture at all — the user walked away from the very question the
     agent said it could not proceed without — and telling the model to
     proceed there is how a five-minute coffee break turned into a session's
-    worth of work built on invented answers (the kai-agent engine does not
-    time interactive tools out at all for this reason; Agnes bounds the wait
+    worth of work built on invented answers (Agnes bounds the wait
     because a parked sandbox is not free, so the bound must end the turn
     rather than launder silence into consent).
     """
@@ -3905,10 +3872,7 @@ def _skill_requirement_files(workdir: Path, enabled_names: list[str]) -> list[Pa
     already on disk there is, by construction, one this caller is enabled
     for.
 
-    A skill keeps its whole directory in that tree — the same
-    "project-scope materialization... skills keep their directory" property
-    ``app.chat.marketplace_payload.materialize_plugin_components`` documents
-    for the flattened (kai-agent) shape — so a ``requirements.txt`` sitting
+    A skill keeps its whole directory in that tree, so a ``requirements.txt`` sitting
     next to a plugin's ``SKILL.md`` (at the plugin root for a single-skill
     plugin, or under ``skills/<name>/`` for a multi-skill one) is exactly
     where a recursive search finds it.
@@ -3969,8 +3933,7 @@ def _warmup_skill_dependencies(workdir: Path, enabled_names: list[str]) -> None:
 
     Docker-provider-only by construction: this only ever runs from inside
     ``amain()``'s real-spawn branch, which is code that exists only because a
-    docker sandbox runs this file as its entrypoint — a kai-agent session
-    never executes ``runner.py`` at all.
+    docker sandbox runs this file as its entrypoint.
 
     Two independent reasons to do nothing, checked cheapest-first:
     ``chat.docker_egress_mode: none`` (forwarded as ``AGNES_DOCKER_EGRESS_MODE``)
@@ -6048,14 +6011,9 @@ def _elapsed_ms(started_ns: int) -> float:
     return round(max(0, time.monotonic_ns() - started_ns) / 1_000_000, 3)
 
 
-def _relay_protocol_version(harness: str, expected: int | None) -> int:
-    from app.chat.copilot_policy import FAST_CONVERSATION_PROTOCOL_VERSION
+def _relay_protocol_version(harness: str) -> int:
     from app.chat.types import COPILOT_ROUTING_PROTOCOL_VERSION, RELAY_PROTOCOL_VERSION
 
-    if expected == FAST_CONVERSATION_PROTOCOL_VERSION:
-        if harness != "copilot":
-            raise ValueError("The fixed conversation contract requires the Copilot engine")
-        return FAST_CONVERSATION_PROTOCOL_VERSION
     return COPILOT_ROUTING_PROTOCOL_VERSION if harness == "copilot" else RELAY_PROTOCOL_VERSION
 
 
@@ -6069,7 +6027,6 @@ async def amain() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--session-id", required=True)
     parser.add_argument("--expected-cli-wheel-sha256")
-    parser.add_argument("--expected-relay-protocol", type=int, choices=(2, 3, 4))
     arguments = parser.parse_args()
 
     workdir = Path(os.environ.get("AGNES_WORKDIR", os.getcwd()))
@@ -6138,7 +6095,7 @@ async def amain() -> None:
 
     loop_fn = _select_harness(os.environ.get("AGNES_HARNESS")) if not fake_agent else None
     resolved_harness = next((name for name, fn in _harness_registry().items() if fn is loop_fn), "fake")
-    version = _relay_protocol_version(resolved_harness, arguments.expected_relay_protocol)
+    version = _relay_protocol_version(resolved_harness)
     if copilot_diagnostics is not None:
         copilot_diagnostics["runner_ready_ms"] = _elapsed_ms(runner_origin_ns)
     _emit(
@@ -6162,15 +6119,6 @@ async def amain() -> None:
         stop_signal=stop_signal,
         timeout_reply=os.environ.get(TIMEOUT_REPLY_ENV, ""),
     )
-    # Its OWN knob, and no longer the approval one. The old shape shared it
-    # on the reasoning that both bound "how long a tool call may wait on a
-    # human" — true, but the two waits want opposite answers. An approval
-    # holds a tool call that is trying to CHANGE something, so five minutes
-    # with nobody watching is long enough and denying is the safe outcome. A
-    # question holds a tool call whose entire purpose is to wait for the
-    # person, and five minutes is how long it takes to get a coffee: the
-    # kai-agent engine does not bound an interactive tool at all, and Agnes
-    # bounds it only because a parked sandbox costs money.
     question_gate = QuestionGate(
         _emit,
         timeout_seconds=float(os.environ.get("AGNES_QUESTION_TIMEOUT_SECONDS", "1800")),
@@ -6195,11 +6143,7 @@ async def amain() -> None:
                 gate=gate,
                 question_gate=question_gate,
                 stop_signal=stop_signal,
-                **(
-                    {"diagnostics": copilot_diagnostics, "fast_conversation": version == 4}
-                    if resolved_harness == "copilot"
-                    else {}
-                ),
+                **({"diagnostics": copilot_diagnostics} if resolved_harness == "copilot" else {}),
             )
         except Exception as exc:
             _emit(

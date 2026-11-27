@@ -81,7 +81,8 @@ The existing authenticated admin command applies the patch through the server's
 validated, audited configuration API. The helper never writes the overlay.
 It sets Docker resources, image, egress and the shared host memory reserve;
 `--provider docker` (the default) also records the desired provider; use
-`--provider kai-agent` for an approved return. The running process retains its
+`--provider kai-agent` only for a legacy engine that is still deployed; the
+application itself no longer boots with that provider. The running process retains its
 startup provider until controlled runtime reconciliation.
 Maintenance verifies persisted settings rather than a provider value still
 pinned in the running container's environment.

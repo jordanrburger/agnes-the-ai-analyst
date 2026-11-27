@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 
 import pytest
 
@@ -63,24 +62,3 @@ def test_the_foundation_route_refuses_a_write_of_an_outside_text_session(client,
         assert response.json()["result"] == {"forwarded": True}
         assert reached
 
-
-@pytest.mark.parametrize(("tool", "refused"), [("remember", True), ("post_to_conversation", False)])
-def test_the_kai_route_refuses_a_write_of_an_outside_text_session(client, monkeypatch, tool, refused):
-    from app.api import kai
-    from src.repositories import ticket_repo
-
-    monkeypatch.setenv("KAI_HOST_JWT_SECRET", "test-kai-host-secret-that-is-at-least-32-chars")
-    monkeypatch.setenv("KAI_BROKER_MCP_ENABLED", "1")
-    reached = _forwarded(monkeypatch, kai)
-    ticket = ticket_repo().mint(_session("artifact_watch"), "kai_mcp", ttl_seconds=60)
-    response = client.post(
-        "/api/kai/mcp", headers={"Authorization": f"Bearer {ticket}"}, content=json.dumps(_call(tool))
-    )
-    assert response.status_code == 200, response.text
-    if refused:
-        assert response.json()["result"]["isError"] is True
-        assert REFUSAL_CODE in response.json()["result"]["content"][0]["text"]
-        assert not reached
-    else:
-        assert response.json()["result"] == {"forwarded": True}
-        assert reached

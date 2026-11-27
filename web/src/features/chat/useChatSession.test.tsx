@@ -31,7 +31,6 @@ const preparationSetup = ({
   deferAllHistory = false,
   initialChatId = null as string | null,
   initialNewestFirst = false as boolean | null,
-  historyOnly = false,
   history = [] as HistoryMessage[],
 } = {}) => {
   const created: { id: string; body: unknown }[] = []
@@ -123,7 +122,6 @@ const preparationSetup = ({
         embeddedAgent: null,
         conversationPrewarm: enabled,
         backgroundRuns,
-        historyOnly,
         journeys: createJourneys(async () => 200, false),
         onCreated,
         onLeave: vi.fn(),
@@ -171,26 +169,6 @@ const preparationSetup = ({
     cleanup,
   }
 }
-
-it('shows a history-only conversation without connecting to it or warming it up', async () => {
-  const t = preparationSetup({
-    initialChatId: 'c1',
-    historyOnly: true,
-    history: [{ id: 'm1', role: 'user', content: 'Add a step' }],
-  })
-  try {
-    await waitFor(() =>
-      expect(t.result.current.state.items.some((item) => item.kind === 'message')).toBe(true),
-    )
-    act(() => t.result.current.prewarm())
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(t.tickets).toEqual([])
-    expect(t.sockets).toEqual([])
-    expect(t.prepared).toEqual([])
-  } finally {
-    t.cleanup()
-  }
-})
 
 it('finishes opening a conversation when run cards reconcile before its first history arrives', async () => {
   const t = preparationSetup({ enabled: false, initialChatId: 'c1', deferAllHistory: true })

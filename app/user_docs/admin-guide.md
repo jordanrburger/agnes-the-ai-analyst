@@ -599,8 +599,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   then asks for an approval again unless something else already allows the
   call, and a workflow can no longer read with the tool: a workflow that was
   activated while the tool was marked stops until you mark the tool again.
-  Chat on the kai engine
-  follows `--mutating` only and does not change. A tool that can
+  A tool that can
   change data cannot be marked read-only. `agnes admin mcp tool list` shows
   the mark in its `READ_ONLY` column. The mark needs the Postgres app-state
   backend; on the legacy DuckDB backend the source's page says so and offers
@@ -665,16 +664,21 @@ instance in the instance's configuration, not in the settings page.
 ### See and tidy every app
 
 [Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
-owns it, with its state (with **Show app states as status marks** on, a running
-app shows no mark and only apps that are deploying, sleeping, stopped or failed
-carry one), when it was last used, how often it was opened (for every
-hosted app when **Count opens of artifacts and apps** is on, otherwise only when
-its owner switched on usage tracking) and whose data it reads. When **Count opens
+owns it, in the same layout as [Apps](/apps): cards or a table, switched from
+**Display**, with the same quick look panel (select a card or press Space on it).
+Each app shows its state (running, deploying, sleeping, stopped, failed, linked
+or in trash), who owns it, how often it was opened (for every hosted app when
+**Count opens of artifacts and apps** is on, otherwise only when its owner
+switched on usage tracking), when it was last used with how many days it has been
+unused, and whose data it reads; the table has **Last used** and **Data identity**
+columns and the panel adds the number of collected tables and when and by whom an
+app was moved to trash. When **Count opens
 of artifacts and apps** is on, **Apps** in the Activity menu shows opens,
 different people and last opened for every app, for the window you pick at the top
-(today since midnight UTC, or the last 7, 30, 90 or 365 days). Search it by name, slug or owner, filter by owner
-or by opened and not opened, and order it from **Display**; it shows counts, not
-the names of the people. A row's menu has
+(today since midnight UTC, or the last 7, 30, 90 or 365 days). Search it by name, slug or owner, filter by state, where it runs, owner or
+type, and order it by days unused, name or owner from **Display**; it shows
+counts, not the names of the people. The menu on a card or row, and the menu in
+the quick look panel, have
 **Transfer ownership…**, which moves the app and its drafts to another person,
 and **Delete…**. Transferring revokes the app's credentials first, so it must be
 redeployed; an app that runs as a service account keeps running and only its
@@ -689,6 +693,23 @@ for a number of days (90 by default) and deletes them only after you confirm,
 with the same choice for their tables. The same is available as
 `agnes admin apps usage|transfer|gc` and as MCP tools. A chat agent or an MCP connector cannot transfer ownership, of an app or anything else. These actions are for
 admins only; the "Can build apps" permission does not include them.
+
+### Service apps
+
+A service app (an app bound to a service account) is infrastructure, so you
+manage it here and not in your own [Apps](/apps): there it is listed only when
+it is shared with you or with everyone, like for anyone else, not because you
+are an admin. In [Apps](/admin/apps) **Filter → Type → Service app** lists
+every one, each row marked **Service app** and naming the account it runs as,
+with a link to the account. The account's page lists the same apps under
+**Apps running as this account**. `agnes admin apps usage --service` and the
+MCP tool `admin_data_apps_usage` with `service` list them too.
+
+From Admin, an app's name or **Open details** opens its page under Admin
+(`/admin/apps/<slug>`): the same page as everywhere else, with **Apps** lit in
+the admin menu and **Back** leading to Admin › Apps. A link to a service app
+that is not shared with you, such as one from a service workflow, opens there
+too.
 
 ## 8. Instance settings
 
@@ -873,19 +894,6 @@ the bot token also pauses mentions until Slack confirms the replacement
 bot's identity; a failed lookup does not reuse the previous bot's identity.
 Saving the same bot token again keeps the confirmed identity.
 
-When the Cloud chat provider is `kai-agent` and its engine secret is set,
-**Chat sandboxes — E2B API key** appears in the same page. Paste the E2B key
-there to store it in the secrets vault; it is never shown again. The key takes
-effect after the operator runs `sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply` on the server
-or at the next server boot. The apply restarts only the Kai engine and
-interrupts any turns running at that moment. The **E2B domain** field in the
-same panel picks which of the two E2B endpoints the key's team lives on,
-`e2b.dev` or `e2b-juliett.dev` (EU); "Not set here" keeps the deployment's
-setting. It takes effect the same way. The same settings are available as
-`agnes admin kai e2b-key status|set|clear` and `agnes admin kai e2b-domain
-set`. Storing the key or the domain requires the Postgres app-state backend; on a
-DuckDB-backed instance the save is refused with a message saying so.
-
 To send the instance's traces (model calls, agent turns) to your own
 OpenTelemetry collector, enter its address under **Trace export (OTLP)**
 and store the collector's credential in the **Trace export — auth
@@ -1014,21 +1022,13 @@ next message. While chat uses the provider, you can't remove it or
 clear its Anthropic address until you send chat's Claude calls elsewhere.
 
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
-using is paused and kept, so the next message resumes it where it left off,
-but a paused sandbox still holds its memory. After **chat →
-kai_stop_paused_after_s** seconds paused (3600 by default, `0` to keep it
-paused), it is stopped instead: that releases its memory and keeps its files,
-and the chat's next message starts it again, which takes a second or so longer
-than resuming a paused one. **chat →
-kai_max_total_sandboxes** limits how many sandboxes one host keeps, running
-and paused together (20 by default, `0` for no limit). When a new chat needs
-one past the limit, the sandbox paused longest is removed first, together
-with the files its agent wrote; the conversation itself stays and continues
-in a fresh sandbox. A running sandbox is never removed, so when every one is
-in use the new chat is refused until one frees up. Lowering the limit takes
-effect within seconds. `agnes doctor` shows how many sandboxes the host is
-keeping against the limit. The limit applies to the `kai-agent` chat
-provider when its sandboxes run on the server itself.
+using is paused and kept, so the next message resumes it where it left off.
+**chat → paused_ttl_seconds** sets how long a paused sandbox is kept before it
+is removed (7 days by default); the conversation itself stays and continues in
+a fresh sandbox. **chat → docker_max_total_sandboxes** limits how many
+sandboxes one host keeps (10 by default). A running sandbox is never removed,
+so when every one is in use the new chat is refused until one frees up.
+The limit applies to the Docker chat provider, whose sandboxes run on the server itself.
 
 Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a
@@ -1667,6 +1667,10 @@ is off nothing is measured. It needs a Postgres-backed instance.
   such entries; the run's `tool_denials` count keeps the full number. Filter
   the action `chat.tool_denied` to count refusals per day, or run
   `agnes admin activity --action chat.tool_denied --since 24h`.
+- [Service workflows](/admin/service-workflows): the workflows that run for
+  the whole instance and the jobs {{ brand }} runs on its own schedule, with
+  each job's last run (point at it to see the last failure). A failing job also lands in your
+  Inbox (see [Admin guide: service workflows](/documentation/admin-instance-workflows#the-service-workflows-page)).
 - [Telemetry](/admin/telemetry): tool, skill and agent use, query activity
   and AI cost. Pick a time window, search the events, or narrow them by
   user, tool, source and event type; each filter shows how many events it
