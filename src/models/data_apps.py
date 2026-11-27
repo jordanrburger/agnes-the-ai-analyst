@@ -92,6 +92,7 @@ class DataApp(Base):
     files_cache_ttl_s: Mapped[int] = mapped_column(Integer, server_default=text("0"), nullable=False)
     criticality: Mapped[int] = mapped_column(Integer, server_default=text("3"), nullable=False)
     stop_paused_after_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    asleep_since: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Neither the DuckDB DDL nor the alembic migration marks these NOT NULL
     # (both rely on the default) — mirror that exactly so autogenerate
     # doesn't see a constraint the applied migration never creates.

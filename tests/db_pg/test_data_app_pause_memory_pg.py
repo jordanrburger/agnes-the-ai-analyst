@@ -66,7 +66,7 @@ def _asleep_for(slug: str, hours: int) -> None:
     repo.set_state(row["id"], "sleeping")
     with repo._engine.begin() as conn:
         conn.execute(
-            sa.text("UPDATE data_apps SET updated_at = now() - make_interval(hours => :h) WHERE slug = :slug"),
+            sa.text("UPDATE data_apps SET asleep_since = now() - make_interval(hours => :h) WHERE slug = :slug"),
             {"h": hours, "slug": slug},
         )
 
@@ -142,14 +142,9 @@ def test_switching_a_sleeping_paused_app_to_recreate_frees_its_memory(env, extra
 def test_editing_a_sleeping_app_does_not_restart_its_pause_time(env):
     from src.repositories import data_apps_repo
 
-    repo = data_apps_repo()
-    repo.set_stop_paused_after_s("survey", 3600)
-    repo.set_state(repo.get_by_slug("survey")["id"], "sleeping")
-    with repo._engine.begin() as conn:
-        conn.execute(
-            sa.text("UPDATE data_apps SET last_request_at = now() - make_interval(hours => 6) WHERE slug = 'survey'")
-        )
-    repo.set_description_override("survey", "edited while asleep")
+    data_apps_repo().set_stop_paused_after_s("survey", 3600)
+    _asleep_for("survey", 6)
+    data_apps_repo().set_description_override("survey", "edited while asleep")
 
     r = env["client"].post("/api/data-apps/reap-idle", headers=_auth(env["admin_token"]))
     assert r.json()["released"] == ["survey"]

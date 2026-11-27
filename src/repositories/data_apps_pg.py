@@ -252,9 +252,11 @@ class DataAppsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE data_apps SET state = :state, state_detail = :detail, updated_at = now() WHERE id = :id"
+                    "UPDATE data_apps SET state = :state, state_detail = :detail, updated_at = now(), "
+                    "asleep_since = CASE WHEN NOT :asleep THEN NULL "
+                    "WHEN state = 'sleeping' THEN asleep_since ELSE now() END WHERE id = :id"
                 ),
-                {"state": state, "detail": detail, "id": app_id},
+                {"state": state, "detail": detail, "id": app_id, "asleep": state == "sleeping"},
             )
 
     def clear_error(self, app_id: str, detail: str) -> bool:

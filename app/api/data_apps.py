@@ -5294,11 +5294,8 @@ def _left_pause_mode(row: dict) -> bool:
 
 
 def _asleep_since(row: dict) -> datetime | None:
-    stamps = [_aware_utc(row["updated_at"])] if row.get("updated_at") is not None else []
-    idle_since = _idle_since(row)
-    if idle_since is not None and row.get("idle_timeout_s") is not None:
-        stamps.append(idle_since + timedelta(seconds=int(row["idle_timeout_s"])))
-    return min(stamps, default=None)
+    stamp = row.get("asleep_since") or row.get("updated_at")
+    return _aware_utc(stamp) if stamp is not None else None
 
 
 def _pause_expired(row: dict, cfg: dict, now: datetime) -> bool:
