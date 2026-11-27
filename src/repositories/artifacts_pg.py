@@ -32,7 +32,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.artifacts import ids, link_words, original_dates
+from src.artifacts import ids, link_words, original_dates, search_mirror
 from src.artifacts.grants import GrantDiff
 from src.artifacts.ids import prefixed
 from src.repositories import artifact_access_ends_pg as _ends
@@ -3072,6 +3072,7 @@ class ArtifactsPgRepository:
             ).scalars()
         )
         conn.execute(sa.text("DELETE FROM artifacts WHERE id = :id"), {"id": artifact_id})
+        search_mirror.delete_artifact(conn, artifact_id)
         self._retire_link_words(conn, artifact_id)
         return keys
 
