@@ -19,7 +19,45 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+_OPEN_TASK_STATES = "('queued', 'running', 'waiting_for_answer')"
+
+_SETTLE_TASKS = f"""
+UPDATE agent_tasks SET state = 'cancelled', end_code = 'messaging_retired', finished_at = now(), updated_at = now()
+WHERE state IN {_OPEN_TASK_STATES} AND (
+    left(subject_id, 8) = 'handoff:'
+    OR left(subject_id, 13) = 'handoff-wait:'
+    OR left(subject_id, 13) = 'agent-thread:'
+    OR id IN (
+        SELECT from_task_id FROM agent_handoffs
+        WHERE from_task_id IS NOT NULL AND state IN ('awaiting_permission', 'working')
+    )
+    OR id IN (
+        SELECT to_task_id FROM agent_handoffs
+        WHERE to_task_id IS NOT NULL AND state IN ('awaiting_permission', 'working')
+    )
+    OR id IN (
+        SELECT answer_task_id FROM agent_exchanges
+        WHERE answer_task_id IS NOT NULL AND state IN ('asked', 'proposed', 'sent')
+    )
+    OR (
+        state = 'waiting_for_answer'
+        AND topic_session_id IN (
+            SELECT asker_session_id FROM agent_exchanges
+            WHERE asker_session_id IS NOT NULL AND state IN ('asked', 'proposed', 'sent')
+        )
+    )
+)
+"""
+
+_WITHDRAW_QUESTIONS = """
+UPDATE agent_questions SET state = 'cancelled'
+WHERE state = 'open' AND task_id IN (SELECT id FROM agent_tasks WHERE end_code = 'messaging_retired')
+"""
+
+
 def upgrade() -> None:
+    op.execute(sa.text(_SETTLE_TASKS))
+    op.execute(sa.text(_WITHDRAW_QUESTIONS))
     op.drop_table("agent_handoff_permissions")
     op.drop_index("ix_agent_handoffs_chain", table_name="agent_handoffs")
     op.drop_index("ix_agent_handoffs_working", table_name="agent_handoffs")
