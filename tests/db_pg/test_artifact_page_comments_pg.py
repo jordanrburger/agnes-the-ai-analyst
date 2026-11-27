@@ -700,6 +700,11 @@ def test_comment_counts_match_the_comment_list_for_every_caller_and_page_scope(
         c.patch(f"/api/artifacts/{aid}/comments/{dismissed}", json={"status": "dismissed"}, headers=owner).status_code
         == 200
     )
+    _sql(
+        "INSERT INTO artifact_guests (id, artifact_id, email_canonical, display_name, level, expires_at) "
+        "VALUES ('g1', :id, 'guest@example.com', 'Guest', 'contribute', now() + interval '1 day')",
+        id=aid,
+    )
     for page in (None, shown):
         moved = _comment(c, owner, aid, **({} if page is None else {"page_id": page})).json()["id"]
         _sql(
