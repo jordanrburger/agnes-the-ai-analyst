@@ -35227,6 +35227,7 @@ export interface components {
             kind: "connect" | "attach" | "ready" | "not_in_agent" | "request_access" | "requested" | "setup_needed" | "not_registered";
             logo?: string | null;
             name: string;
+            oauth_setup_href?: string | null;
             owner: boolean;
             redirect: boolean;
             session_id: string;

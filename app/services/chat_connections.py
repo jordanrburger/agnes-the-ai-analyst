@@ -208,6 +208,36 @@ def connect_href(source_id: str, auth_kind: str, session_id: str) -> str:
     return connection_fix_href(source_id)
 
 
+def _is_oauth(source: dict[str, Any]) -> bool:
+    return (source.get("auth_method") or "").lower() == "oauth"
+
+
+def oauth_setup_href(user: dict[str, Any], source_id: str) -> str | None:
+    if not person_is_admin(user):
+        return None
+    from app.services.connection_popularity import source_catalog_entry
+
+    sources = _registered_sources()
+    source = next((row for row in sources if row["id"] == source_id), None)
+    if source is None or _is_oauth(source):
+        return None
+    entry = source_catalog_entry(source)
+    slug = entry["slug"] if entry else None
+
+    def same_service(row: dict[str, Any]) -> bool:
+        if source.get("url") and row.get("url") == source.get("url"):
+            return True
+        other = source_catalog_entry(row)
+        return slug is not None and other is not None and other["slug"] == slug
+
+    sibling = next((row for row in sources if row["id"] != source_id and _is_oauth(row) and same_service(row)), None)
+    if sibling is not None:
+        return f"{REGISTER_HREF}/{quote(sibling['id'], safe='')}"
+    if entry is not None and entry.get("auth_type") == "oauth":
+        return f"{REGISTER_HREF}/{quote(source_id, safe='')}"
+    return None
+
+
 def agent_display_name(agent: dict[str, Any] | None) -> str | None:
     if agent is None:
         return None
@@ -247,6 +277,9 @@ def card(context: ChatContext, offer: dict[str, Any] | None, service: str) -> di
             "attach": context.owns_agent and not offer["attached"],
             "href": connect_href(offer["source_id"], offer["sign_in"], context.session_id),
             "redirect": offer["sign_in"] == "oauth",
+            "oauth_setup_href": (
+                oauth_setup_href(context.user, offer["source_id"]) if offer["sign_in"] == "secret" else None
+            ),
         }
     if offer["state"] == CONNECTED:
         if offer["attached"]:

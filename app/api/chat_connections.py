@@ -103,6 +103,7 @@ class ConnectionCard(BaseModel):
     href: str | None = None
     attach: bool = False
     redirect: bool = False
+    oauth_setup_href: str | None = None
     admin: bool = False
     owner: bool = False
 
@@ -147,7 +148,10 @@ def chat_connection_card(
 ) -> dict[str, Any]:
     """The card a chat shows for one connection, by `source_id` or by a service name (`service`).
 
-    `kind`: `connect` (sign in; `href` starts it and returns to the chat), `attach` (connected, the agent does not
+    `kind`: `connect` (sign in; `href` starts it and returns to the chat; when the connection takes a token but its
+    service can sign in with OAuth, `oauth_setup_href` is set for an admin and opens the source in MCP sources
+    where that is set up: another source for the same service that already signs in with OAuth, else this one),
+    `attach` (connected, the agent does not
     use it yet), `ready`, `not_in_agent` (connected, but the agent belongs to someone else and does not use it),
     `request_access` (ask an admin; with `admin` true the person is an admin who can approve their own request
     now, which leaves out an admin who paused Admin mode in this browser; `admin` is only ever set for the
