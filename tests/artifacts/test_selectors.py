@@ -395,6 +395,8 @@ class TestAnchorableText:
 
         html = (
             '<abbr title="Annual revenue">ARR</abbr> grows'
+            '<article data-t="No" data-slide-index="2"><p>Prices held.</p></article>'
+            '<aside data-slide-id="S2" data-t="Revenue"><p>Margins rose.</p></aside>'
             '<div id="n1" data-t="Reports via Gateway" data-slide-index="1" data-config=\'{"a": 1}\'>'
             '<img alt="[Draft] chart" src="c.png"><ul><li>Creates read-only access.</li></ul></div>'
             '<section data-t="Q4" data-slide-index="2" data-active="true"><p>Sales grew.</p></section>'
@@ -404,6 +406,8 @@ class TestAnchorableText:
             "heading_and_bullet": "Reports via GatewayCreates read-only access.",
             "heading_alone": "Reports via Gateway",
             "short_heading": "Q4Sales grew.",
+            "flag_word_heading": "NoPrices held.",
+            "id_before_heading": "RevenueMargins rose.",
             "plain_across_abbr": "ARR grows",
             "script": "Script note",
             "plain_then_script": "Sales grew. Script note",

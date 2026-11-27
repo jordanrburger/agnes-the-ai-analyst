@@ -477,38 +477,22 @@ _VISIBLE_SKIPPED = frozenset({"script", "style", "noscript", "template", "title"
 _HEAD_TAGS = frozenset({"html", "head", "title", "meta", "link", "style", "script", "noscript", "base", "template"})
 
 
-def _prose_attribute(name: str, value: str | None, *, words_only: bool) -> str:
+def _data_value(name: str, value: str | None) -> str:
     if not value or not name.startswith("data-"):
         return ""
     text = _normalize(_replace_tags_with_space(value))
     if text.lower().startswith(("data:", "javascript:")) or text.startswith(("{", "[")) or "://" in text:
         return ""
-    if not words_only or _reads_as_prose(text):
-        return text
-    return ""
-
-
-_NOT_PROSE_WORDS = frozenset({"true", "false", "null", "none", "undefined", "yes", "no", "on", "off"})
-
-
-def _reads_as_prose(text: str) -> bool:
-    if " " in text:
-        return any(char.isalpha() for char in text)
-    if text.lower() in _NOT_PROSE_WORDS:
-        return False
-    if text.isalpha():
-        return True
-    return len(text) <= 24 and text.isalnum() and any(char.isupper() for char in text)
+    return text
 
 
 class _VisibleText(HTMLParser):
-    def __init__(self, *, with_attributes: bool = False, words_only: bool = False) -> None:
+    def __init__(self, *, with_attributes: bool = False) -> None:
         super().__init__(convert_charrefs=True)
-        self.parts: list[str] = []
+        self.parts: list[str | tuple[str, ...]] = []
         self.depth = dict.fromkeys(_VISIBLE_SKIPPED, 0)
         self.in_head = False
         self.with_attributes = with_attributes
-        self.words_only = words_only
         self.attribute_chars = 0
 
     def handle_starttag(self, tag: str, attrs: list) -> None:
@@ -522,13 +506,12 @@ class _VisibleText(HTMLParser):
             self._add_attributes(attrs)
 
     def _add_attributes(self, attrs: list) -> None:
-        for name, value in attrs:
-            if self.attribute_chars >= MAX_SCRIPT_TEXT_CHARS:
-                return
-            text = _prose_attribute(name, value, words_only=self.words_only)
-            if text:
-                self.parts.append(f" {text} ")
-                self.attribute_chars += len(text) + 2
+        if self.attribute_chars >= MAX_SCRIPT_TEXT_CHARS:
+            return
+        values = tuple(text for text in (_data_value(name, value) for name, value in attrs) if text)
+        if values:
+            self.parts.append(values)
+            self.attribute_chars += sum(len(text) for text in values)
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "head":
@@ -550,33 +533,43 @@ def visible_text_of_html(html: str) -> str:
     parser = _VisibleText()
     parser.feed(html)
     parser.close()
-    return _normalize("".join(parser.parts))
+    return _normalize("".join(part for part in parser.parts if isinstance(part, str)))
 
 
-def attributed_text_of_html(html: str, *, words_only: bool = False) -> str:
-    parser = _VisibleText(with_attributes=True, words_only=words_only)
-    parser.feed(html or "")
+MAX_ATTRIBUTE_VARIANTS = 3
+_CACHED_HTML_CHARS = 2_000_000
+
+
+def _attribute_texts(html: str) -> tuple[str, list[str]]:
+    parser = _VisibleText(with_attributes=True)
+    parser.feed(html)
     parser.close()
-    return _normalize("".join(parser.parts))
+    parts = parser.parts
+    visible = _normalize("".join(part for part in parts if isinstance(part, str)))
+    widest = max((len(part) for part in parts if isinstance(part, tuple)), default=0)
+    variants = [
+        _normalize("".join(part if isinstance(part, str) else f" {part[min(index, len(part) - 1)]} " for part in parts))
+        for index in range(min(widest, MAX_ATTRIBUTE_VARIANTS))
+    ]
+    return visible, variants
+
+
+def _build_anchor_haystacks(html: str) -> tuple[str, ...]:
+    visible, variants = _attribute_texts(html)
+    scripts = _squash(script_literal_text(html))
+    attributed = tuple(dict.fromkeys(_squash(text) for text in variants))
+    with_scripts = tuple(text + scripts for text in attributed) if scripts else ()
+    return (_squash(visible), _squash(text_of_html(html)) + scripts, *attributed, *with_scripts)
+
+
+_cached_anchor_haystacks = functools.lru_cache(maxsize=8)(_build_anchor_haystacks)
 
 
 def anchor_haystacks(html: str) -> tuple[str, ...]:
-    return _anchor_haystacks(html or "")
-
-
-@functools.lru_cache(maxsize=8)
-def _anchor_haystacks(html: str) -> tuple[str, ...]:
-    scripts = _squash(script_literal_text(html))
-    words = _squash(attributed_text_of_html(html, words_only=True))
-    every = _squash(attributed_text_of_html(html))
-    attributed = (words,) if every == words else (words, every)
-    with_scripts = tuple(text + scripts for text in attributed) if scripts else ()
-    return (
-        _squash(visible_text_of_html(html)),
-        _squash(text_of_html(html)) + scripts,
-        *attributed,
-        *with_scripts,
-    )
+    html = html or ""
+    if len(html) > _CACHED_HTML_CHARS:
+        return _build_anchor_haystacks(html)
+    return _cached_anchor_haystacks(html)
 
 
 def quote_anchorable(selector: Selector, html: str) -> bool:
