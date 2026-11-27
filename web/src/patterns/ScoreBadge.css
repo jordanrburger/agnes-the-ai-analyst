@@ -145,13 +145,6 @@
   padding: 12px 14px;
 }
 
-.score-badge__report {
-  width: min(520px, calc(100vw - 32px));
-  max-height: min(70vh, 640px, var(--radix-popover-content-available-height, 640px));
-  overflow-y: auto;
-  padding: 16px;
-}
-
 .score-bar {
   display: flex;
   flex: 1 1 auto;

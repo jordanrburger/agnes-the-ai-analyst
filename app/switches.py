@@ -6559,7 +6559,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Data package pages and the Library show the quality report an operator's own tool sent for the "
-            "package: a score badge with a summary on hover, the full report in a popover on click, and a "
+            "package: a score badge with a summary on hover, the full report in a side panel on click, and a "
             "score beside each table. A package without a report shows Not scored yet. Reports can be sent "
             "while the switch is off, so they are in place before it is turned on. Off: no report is shown "
             "or returned to readers. Read on every request."
