@@ -52,26 +52,43 @@ describe('notYetTouched', () => {
 })
 
 describe('placeIssues', () => {
-  it('says a missing recipient once, at the field, though the check reports it by two paths', () => {
-    const definition = {
-      workflow: 'mail',
-      do: [{ mail: { call: 'email.send', title: 'Send it', input: { subject: 'Hello' } } }],
-    }
-    const placed = placeIssues(
+  const mail = (input: Record<string, unknown>) => ({
+    workflow: 'mail',
+    do: [{ mail: { call: 'email.send', title: 'Send it', input } }],
+  })
+  const missingDestination = {
+    code: 'destination_missing',
+    path: 'do[0].mail.input.to[]',
+    message: "email.send needs its destination 'to[]'",
+  }
+  const placedFor = (
+    definition: ReturnType<typeof mail>,
+    first: { code: string; path: string; message: string },
+  ) =>
+    placeIssues(
       diagramModel(definition, { edit: true }),
-      [
-        { code: 'input_field_missing', path: 'do[0].mail.input', message: "email.send needs 'to'" },
-        {
-          code: 'destination_missing',
-          path: 'do[0].mail.input.to[]',
-          message: "email.send needs its destination 'to[]'",
-        },
-      ],
+      [first, missingDestination],
       stepsOf(definition),
       undefined,
-    )
-    expect(placed.map((entry) => [entry.step, entry.key, entry.text])).toEqual([
-      ['mail', 'input.to', 'Pick or fill this in: the step cannot run without it.'],
-    ])
+    ).map((entry) => [entry.step, entry.key, entry.code])
+
+  it('places a missing recipient once, though the check reports it by two paths', () => {
+    expect(
+      placedFor(mail({ subject: 'Hello' }), {
+        code: 'input_field_missing',
+        path: 'do[0].mail.input',
+        message: "email.send needs 'to'",
+      }),
+    ).toEqual([['mail', 'input.to', 'input_field_missing']])
+  })
+
+  it('keeps the problem of a recipient that is filled in, not the missing one', () => {
+    expect(
+      placedFor(mail({ to: 'dana@example.com' }), {
+        code: 'input_field_type',
+        path: 'do[0].mail.input.to',
+        message: "email.send takes 'to' as a list",
+      }),
+    ).toEqual([['mail', 'input.to', 'input_field_type']])
   })
 })

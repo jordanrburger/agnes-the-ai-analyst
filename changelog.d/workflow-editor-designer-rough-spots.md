@@ -27,9 +27,9 @@
 - **Start over in the workflow designer shows only that the conversation is
   being cleared**, not the command behind it.
 - **Asking the workflow designer for the name a workflow already has changes
-  nothing**, and for your own workflow that nobody else can change it asks
-  for no confirmation either. After a saved rename the name at the top of
-  the workflow's page follows without a reload.
+  nothing**, and for your own workflow that is shared with nobody it asks for
+  no confirmation either. After a saved rename the name at the top of the
+  workflow's page follows without a reload.
 - **The workflow designer names the Versions tab** where it used to send
   people to a Readiness or Definition tab.
 - **The workflow designer asks for an approval with Approve and Reject.** A

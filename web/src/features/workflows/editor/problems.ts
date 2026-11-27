@@ -4,7 +4,7 @@ import { plainMessage } from '../definitionCheck'
 import { nodeForIssue, type DiagramModel } from '../diagram'
 import { humanize, stepKind, type Obj } from '../present'
 import type { EditOp, EditorCatalogue, EditIssue } from '../types'
-import { catalogueKind, fieldKeys, isStartKey } from './fields'
+import { catalogueKind, fieldKeys, isStartKey, valueAt } from './fields'
 
 export interface PlacedIssue {
   id: string
@@ -36,7 +36,13 @@ function fieldOf(issue: EditIssue, own: string): string {
   return name ? `input.${name}` : own
 }
 
-function oncePerField(entries: PlacedIssue[]): PlacedIssue[] {
+const isEmpty = (value: unknown): boolean =>
+  value === undefined ||
+  value === null ||
+  value === '' ||
+  (Array.isArray(value) && value.length === 0)
+
+function oncePerField(entries: PlacedIssue[], steps: ReadonlyMap<string, Obj>): PlacedIssue[] {
   const at = (entry: PlacedIssue) => `${entry.step}\n${entry.key}`
   const notSet = new Set(
     entries.filter((entry) => entry.step !== null && NOT_SET_CODES.has(entry.code)).map(at),
@@ -45,7 +51,10 @@ function oncePerField(entries: PlacedIssue[]): PlacedIssue[] {
   const said = new Set<string>()
   return entries.filter((entry) => {
     if (entry.step === null || !notSet.has(at(entry))) return true
-    if (!NOT_SET_CODES.has(entry.code) || said.has(at(entry))) return false
+    const filled = !isEmpty(valueAt(steps.get(entry.step), entry.key))
+    if (!NOT_SET_CODES.has(entry.code)) return filled
+    const told = entries.some((other) => at(other) === at(entry) && !NOT_SET_CODES.has(other.code))
+    if ((filled && told) || said.has(at(entry))) return false
     said.add(at(entry))
     return true
   })
@@ -102,7 +111,7 @@ export function placeIssues(
   steps: ReadonlyMap<string, Obj>,
   catalogue: EditorCatalogue | undefined,
 ): PlacedIssue[] {
-  return oncePerField(placeEach(model, issues, steps, catalogue))
+  return oncePerField(placeEach(model, issues, steps, catalogue), steps)
 }
 
 function placeEach(
