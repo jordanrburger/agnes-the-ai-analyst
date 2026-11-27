@@ -97,3 +97,11 @@ def test_a_reader_does_not_get_what_they_dismissed_through_a_page():
     page = _page_from(artifact, {}, record, None, frozenset({"mi_b"}))
     assert page.in_short == ("Kept line.",) and page.refs() == [("mi_a", 1)]
     assert not _page_from(artifact, {}, record, None, frozenset({"mi_a", "mi_b"})).items
+
+
+def test_a_page_left_out_of_the_index_does_not_cover_its_facts():
+    full = build_index(PAGES, None)
+    tight = build_index(PAGES, full.tokens // 2)
+    assert tight is not None and tight.unlisted > 0
+    listed = {p.artifact_id for p in tight.pages}
+    assert set(tight.covered) == {f"mi_{a}" for a in listed}

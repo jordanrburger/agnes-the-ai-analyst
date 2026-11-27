@@ -207,7 +207,7 @@ def build_index(pages: Sequence[Page], budget_tokens: int | None) -> PageIndex |
         tail = f"\n{INDEX_SHORT_NOTE.format(n=unlisted)}\n"
         text = head + "".join(lines) + tail
     covered: dict[str, int] = {}
-    for page in pages:
+    for page in listed:
         for item_id, revision in page.items.items():
             covered[item_id] = max(covered.get(item_id, 0), revision)
     return PageIndex(

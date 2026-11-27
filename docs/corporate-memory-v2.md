@@ -1071,7 +1071,7 @@ delivery is exactly as above.
   item's identity line; `knowledge_search` hits carry it too.
 - **Always pushed.** Binding decisions (`km_decisions.md`), personal and agent
   notes as before; in `km_approved.md` the disputed items and, ranked within the
-  budget, every company item no readable page holds at its current revision yet
+  budget, every company item that no page listed in the index holds at its current revision
   (a new fact before the next page sync, a revised one, or one whose subject has
   fewer than 3 facts); and the Brain
   page index `km_brain_pages.md` (`src/brain_pages/delivery.py`): title, page
