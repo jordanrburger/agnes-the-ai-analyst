@@ -750,11 +750,12 @@ def run_index_job(payload: dict) -> dict:
             except Exception:
                 errors += 1
                 log.exception("artifacts: indexing %s failed", one)
+    mirror_full = False
     if exhausted:
         repair_vector_column()
-        if sync_search_index(svc) >= SWEEP_BATCH:
-            enqueue_index(continuation=True, rest_seconds=_sweep_rest(semantic_indexing(), time.monotonic() - started))
+        mirror_full = sync_search_index(svc) >= SWEEP_BATCH
     config = semantic_indexing() if exhausted else None
+    more = bool(indexed) if not exhausted else mirror_full
     if config is not None:
         sectioned, section_errors = _sweep_sections(svc, config)
         errors += section_errors
@@ -766,14 +767,13 @@ def run_index_job(payload: dict) -> dict:
             errors += target_errors
             indexed += targeted
         _drop_old_vectors()
-        if not sectioned and not targeted:
+        more = more or bool(sectioned or targeted)
+        if not more:
             _detect_templates(config)
-            return {"status": "swept", "artifacts": len(attempted), "errors": errors}
-    elif exhausted:
+    if not more:
         return {"status": "swept", "artifacts": len(attempted), "errors": errors}
-    if indexed:
-        enqueue_index(continuation=True, rest_seconds=_sweep_rest(semantic_indexing(), time.monotonic() - started))
-    return {"status": "swept", "artifacts": len(attempted), "errors": errors, "continued": bool(indexed)}
+    enqueue_index(continuation=True, rest_seconds=_sweep_rest(semantic_indexing(), time.monotonic() - started))
+    return {"status": "swept", "artifacts": len(attempted), "errors": errors, "continued": True}
 
 
 def sync_search_index(svc: Any) -> int:

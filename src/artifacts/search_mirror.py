@@ -1,11 +1,16 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+import threading
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import sqlalchemy as sa
 
 KIND = "artifact_section"
+WINDOW = 250
+
+_RESUME_LOCK = threading.Lock()
+_resume = ""
 
 _SOURCE_ID = "s.artifact_id || '/' || s.page_id || '#' || s.ordinal"
 _HASH = "encode(sha256(convert_to(s.text, 'UTF8')), 'hex')"
@@ -15,25 +20,38 @@ _LATEST = (
     "s.generation = (SELECT max(x.generation) FROM artifact_search_sections x WHERE x.artifact_id = s.artifact_id "
     "AND x.page_id = s.page_id AND x.ordinal = s.ordinal AND x.model_fingerprint <> '')"
 )
-_DOC_OF_TEXT = f"d.kind = :kind AND d.source_id = {_SOURCE_ID} AND d.content_hash = {_HASH}"
-_UNMATCHED = f"{_LATEST} AND NOT EXISTS (SELECT 1 FROM search_documents d WHERE {_DOC_OF_TEXT})"
-_NO_VECTOR = (
-    f"s.embedding IS NOT NULL AND EXISTS (SELECT 1 FROM search_documents d WHERE {_DOC_OF_TEXT}) "
-    "AND NOT EXISTS (SELECT 1 FROM search_documents d JOIN search_vectors v "
-    f"ON v.doc_id = d.id AND v.model = s.model_fingerprint WHERE {_DOC_OF_TEXT})"
-)
-_META_DRIFT = (
-    f"EXISTS (SELECT 1 FROM search_documents d WHERE {_DOC_OF_TEXT} AND {_LATEST} "
-    "AND d.metadata ->> 'template' <> s.template::text)"
-)
-_SURPLUS_VECTOR = (
-    "NOT EXISTS (SELECT 1 FROM artifact_search_sections s WHERE s.artifact_id = d.owner_ref "
-    f"AND s.model_fingerprint = v.model AND s.embedding IS NOT NULL AND {_SOURCE_ID} = d.source_id)"
-)
-_ORPHAN = (
-    "NOT EXISTS (SELECT 1 FROM artifact_search_sections s WHERE s.artifact_id = d.owner_ref "
-    f"AND {_LIVE} AND {_SOURCE_ID} = d.source_id)"
-)
+
+
+def _unbounded(_column: str) -> str:
+    return ""
+
+
+def _span(upper: str | None) -> Callable[[str], str]:
+    def clause(column: str) -> str:
+        return f" AND {column} > :after" + (f" AND {column} <= :upper" if upper is not None else "")
+
+    return clause
+
+
+def _doc_of_text(span: Callable[[str], str]) -> str:
+    return (
+        f"d.kind = :kind AND d.owner_ref = s.artifact_id{span('d.owner_ref')} "
+        f"AND d.source_id = {_SOURCE_ID} AND d.content_hash = {_HASH}"
+    )
+
+
+def _surplus_vector(span: Callable[[str], str] = _unbounded) -> str:
+    return (
+        f"NOT EXISTS (SELECT 1 FROM artifact_search_sections s WHERE s.artifact_id = d.owner_ref{span('s.artifact_id')} "
+        f"AND s.model_fingerprint = v.model AND s.embedding IS NOT NULL AND {_SOURCE_ID} = d.source_id)"
+    )
+
+
+def _orphan(span: Callable[[str], str] = _unbounded) -> str:
+    return (
+        f"NOT EXISTS (SELECT 1 FROM artifact_search_sections s WHERE s.artifact_id = d.owner_ref{span('s.artifact_id')} "
+        f"AND {_LIVE} AND {_SOURCE_ID} = d.source_id)"
+    )
 
 
 def sync_artifacts(conn: Any, artifact_ids: Sequence[str], *, with_vectors: bool = True) -> None:
@@ -68,7 +86,7 @@ def sync_artifacts(conn: Any, artifact_ids: Sequence[str], *, with_vectors: bool
         params,
     )
     conn.execute(
-        sa.text("DELETE FROM search_documents d WHERE d.kind = :kind AND d.owner_ref = ANY(:ids) AND " + _ORPHAN),
+        sa.text("DELETE FROM search_documents d WHERE d.kind = :kind AND d.owner_ref = ANY(:ids) AND " + _orphan()),
         params,
     )
     if not with_vectors:
@@ -76,7 +94,7 @@ def sync_artifacts(conn: Any, artifact_ids: Sequence[str], *, with_vectors: bool
     conn.execute(
         sa.text(
             "DELETE FROM search_vectors v USING search_documents d WHERE v.doc_id = d.id AND d.kind = :kind "
-            "AND d.owner_ref = ANY(:ids) AND " + _SURPLUS_VECTOR
+            "AND d.owner_ref = ANY(:ids) AND " + _surplus_vector()
         ),
         params,
     )
@@ -104,15 +122,58 @@ def delete_artifact(conn: Any, artifact_id: str) -> None:
     )
 
 
-def artifacts_out_of_sync(engine: Any, limit: int) -> list[str]:
+def _window_end(conn: Any, after: str) -> str | None:
+    row = conn.execute(
+        sa.text(
+            "SELECT count(*), max(artifact_id) FROM ("
+            "SELECT artifact_id FROM ("
+            "(SELECT DISTINCT artifact_id FROM artifact_search_sections WHERE artifact_id > :after "
+            "ORDER BY artifact_id LIMIT :window) "
+            "UNION "
+            "(SELECT DISTINCT owner_ref FROM search_documents WHERE kind = :kind AND owner_ref > :after "
+            "ORDER BY owner_ref LIMIT :window)) u ORDER BY artifact_id LIMIT :window) w"
+        ),
+        {"after": after, "kind": KIND, "window": WINDOW},
+    ).one()
+    return row[1] if row[0] >= WINDOW else None
+
+
+def _drifted_in(conn: Any, after: str, upper: str | None, limit: int) -> list[str]:
+    span = _span(upper)
+    doc = _doc_of_text(span)
+    unmatched = f"{_LATEST} AND NOT EXISTS (SELECT 1 FROM search_documents d WHERE {doc})"
+    no_vector = (
+        f"s.embedding IS NOT NULL AND EXISTS (SELECT 1 FROM search_documents d WHERE {doc}) "
+        "AND NOT EXISTS (SELECT 1 FROM search_documents d JOIN search_vectors v "
+        f"ON v.doc_id = d.id AND v.model = s.model_fingerprint WHERE {doc})"
+    )
+    meta_drift = (
+        f"EXISTS (SELECT 1 FROM search_documents d WHERE {doc} AND {_LATEST} "
+        "AND d.metadata ->> 'template' <> s.template::text)"
+    )
     stmt = sa.text(
         "SELECT artifact_id FROM ("
-        "SELECT s.artifact_id FROM artifact_search_sections s "
-        f"WHERE {_LIVE} AND ({_UNMATCHED} OR {_NO_VECTOR} OR {_META_DRIFT}) "
-        "UNION SELECT d.owner_ref FROM search_documents d WHERE d.kind = :kind AND " + _ORPHAN + " "
+        f"SELECT s.artifact_id FROM artifact_search_sections s WHERE {_LIVE}{span('s.artifact_id')} "
+        f"AND ({unmatched} OR {no_vector} OR {meta_drift}) "
+        f"UNION SELECT d.owner_ref FROM search_documents d WHERE d.kind = :kind{span('d.owner_ref')} "
+        f"AND {_orphan(span)} "
         "UNION SELECT d.owner_ref FROM search_vectors v JOIN search_documents d ON d.id = v.doc_id "
-        "WHERE d.kind = :kind AND " + _SURPLUS_VECTOR + ") o "
+        f"WHERE d.kind = :kind{span('d.owner_ref')} AND {_surplus_vector(span)}) o "
         "ORDER BY artifact_id LIMIT :limit"
     )
+    params: dict[str, Any] = {"after": after, "kind": KIND, "limit": limit}
+    if upper is not None:
+        params["upper"] = upper
+    return list(conn.execute(stmt, params).scalars())
+
+
+def artifacts_out_of_sync(engine: Any, limit: int) -> list[str]:
+    global _resume
+    with _RESUME_LOCK:
+        after = _resume
     with engine.connect() as conn:
-        return list(conn.execute(stmt, {"kind": KIND, "limit": int(limit)}).scalars())
+        upper = _window_end(conn, after)
+        found = _drifted_in(conn, after, upper, int(limit))
+    with _RESUME_LOCK:
+        _resume = found[-1] if len(found) >= limit else (upper or "")
+    return found

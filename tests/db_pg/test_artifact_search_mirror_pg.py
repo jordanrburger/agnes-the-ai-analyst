@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import hashlib
+import time
+from datetime import UTC, datetime
 
 import pytest
 import sqlalchemy as sa
 
+from src.artifacts.search_models import builtin_config_for
+from src.ingest import embeddings as emb
 from src.repositories.artifact_search_sections_pg import SectionRow, index_stamp
 from tests.db_pg.test_artifact_vectors_transition import _artifacts_env, _fingerprints  # noqa: F401
 from tests.db_pg.test_artifacts_api_pg import _auth, _skip_unless_pg
@@ -368,44 +372,196 @@ def test_a_template_flag_and_a_surplus_vector_left_behind_are_found_and_repaired
     assert repo.artifacts_out_of_sync_with_search_index(10) == []
 
 
-def test_a_full_batch_of_drift_queues_the_next_sweep_and_a_drifted_mirror_queues_the_first(
+def _real_indexing(monkeypatch, *, embed_seconds=0.0):
+    from src.artifacts import links, semantic_search
+
+    serving = {"config": builtin_config_for("bge-small")}
+
+    def embed(cfg, texts, **_kwargs):
+        time.sleep(embed_seconds)
+        return [[0.1] * cfg.dimensions for _ in texts]
+
+    monkeypatch.setattr(emb, "transition_enabled", lambda: False)
+    monkeypatch.setattr(links, "embeddings_config", lambda: serving["config"])
+    monkeypatch.setattr(semantic_search, "embeddings_config", lambda: serving["config"])
+    monkeypatch.setattr(links, "embed", embed)
+    monkeypatch.setattr(links, "SWEEP_BATCH", 1)
+    return serving
+
+
+def _queued_continuations():
+    from src.artifacts import links
+    from src.repositories import jobs_repo
+
+    return jobs_repo().list_by_idempotency_prefix(links.SWEEP_CONTINUATION_KEY + "_", statuses=["queued"])
+
+
+def _empty_the_mirror(pg_engine):
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM search_documents WHERE kind = 'artifact_section'"))
+
+
+def test_a_full_batch_of_drift_queues_one_continuation_on_the_job_queue(
+    state_backend, seeded_app_both, pg_engine, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import links
+
+    _real_indexing(monkeypatch)
+    for _ in range(2):
+        _make(seeded_app_both)
+    links.run_index_job({})
+    assert _queued_continuations() == []
+    _empty_the_mirror(pg_engine)
+
+    links.run_index_job({})
+
+    (job,) = _queued_continuations()
+    assert job["kind"] == "artifacts-index"
+    assert job["payload_json"] == {}
+    assert job["run_after"] is None or job["run_after"] >= datetime.now(UTC).replace(microsecond=0)
+    assert links.run_index_job({}) == {"status": "resting"}
+
+
+def test_the_continuation_rests_after_the_embedding_work_of_the_same_sweep(
+    state_backend, seeded_app_both, pg_engine, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import links
+
+    serving = _real_indexing(monkeypatch, embed_seconds=0.4)
+    for _ in range(2):
+        _make(seeded_app_both)
+    links.run_index_job({})
+    _empty_the_mirror(pg_engine)
+    serving["config"] = builtin_config_for("bge-m3")
+
+    result = links.run_index_job({})
+    finished = datetime.now(UTC)
+
+    assert result["continued"] is True
+    (job,) = _queued_continuations()
+    assert job["run_after"] is not None and job["run_after"] > finished
+
+
+def test_a_drifted_mirror_queues_the_first_sweep_of_an_otherwise_idle_index(
     state_backend, seeded_app_both, pg_engine, monkeypatch
 ):
     _skip_unless_pg(state_backend)
     from src.artifacts import links, semantic_search
+    from src.artifacts.service import service
+    from src.repositories import jobs_repo
+
+    _real_indexing(monkeypatch)
+    monkeypatch.setattr(links, "SWEEP_BATCH", 100)
+    _make(seeded_app_both)
+    links.run_index_job({})
+    repo = service().repo
+
+    def first_sweeps():
+        return jobs_repo().list_by_idempotency_prefix("artifacts-index:sweep", statuses=["queued"])
+
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM jobs"))
+    monkeypatch.setattr(semantic_search, "_next_mirror_check", 0.0)
+    semantic_search.refresh_stale_index(repo)
+    assert first_sweeps() == []
+
+    _empty_the_mirror(pg_engine)
+    monkeypatch.setattr(semantic_search, "_next_mirror_check", 0.0)
+    semantic_search.refresh_stale_index(repo)
+
+    (job,) = first_sweeps()
+    assert job["kind"] == "artifacts-index"
+    assert job["payload_json"] == {}
+
+
+def test_an_idle_drift_check_looks_at_one_window_of_artifacts_and_resumes_where_it_stopped(
+    state_backend, seeded_app_both, pg_engine, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    from src.artifacts import search_mirror
+    from src.repositories import artifact_search_sections_repo
+
+    monkeypatch.setattr(search_mirror, "WINDOW", 2)
+    monkeypatch.setattr(search_mirror, "_resume", "")
+    repo = artifact_search_sections_repo()
+    small, _ = _fingerprints()
+    made = sorted(_make(seeded_app_both) for _ in range(5))
+    for one in made:
+        assert _write(repo, one, small, ["alpha"])
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM search_documents WHERE owner_ref = :i"), {"i": made[-1]})
+
+    assert repo.artifacts_out_of_sync_with_search_index(10) == []
+    assert repo.artifacts_out_of_sync_with_search_index(10) == []
+    assert repo.artifacts_out_of_sync_with_search_index(10) == [made[-1]]
+    assert repo.artifacts_out_of_sync_with_search_index(10) == []
+
+
+def _held_artifact_lock(pg_engine, artifact_id):
+    conn = pg_engine.connect()
+    tx = conn.begin()
+    conn.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtext('artifact_search_sections:' || :id))"), {"id": artifact_id}
+    )
+    return conn, tx
+
+
+@pytest.mark.parametrize("operation", ["template_flag", "model_retirement"])
+def test_a_bulk_write_and_its_mirror_commit_together_under_the_artifact_lock(
+    state_backend, seeded_app_both, pg_engine, operation
+):
+    import threading
+
+    _skip_unless_pg(state_backend)
     from src.repositories import artifact_search_sections_repo
 
     repo = artifact_search_sections_repo()
-    small, _ = _fingerprints()
-    first, second = _make(seeded_app_both), _make(seeded_app_both)
-    for made in (first, second):
-        assert _write(repo, made, small, ["alpha"])
-    with pg_engine.begin() as conn:
-        conn.execute(sa.text("DELETE FROM search_documents WHERE kind = 'artifact_section'"))
-    queued = []
-    monkeypatch.setattr(links, "enqueue_index", lambda *args, **kwargs: queued.append(kwargs))
-    monkeypatch.setattr(links, "SWEEP_BATCH", 1)
-    monkeypatch.setattr(links, "_resting", lambda: False)
-    monkeypatch.setattr(links, "semantic_indexing", lambda: None)
-    monkeypatch.setattr(links, "repair_vector_column", lambda: None)
+    made = _make(seeded_app_both)
+    small, large = _fingerprints()
+    assert _write(repo, made, small, ["boilerplate"])
+    if operation == "model_retirement":
+        assert _write(repo, made, large, ["boilerplate"], keep=small, dims=6)
+    with pg_engine.connect() as conn:
+        generation = conn.execute(
+            sa.text("SELECT max(generation) FROM artifact_search_sections WHERE artifact_id = :i"), {"i": made}
+        ).scalar()
 
-    class _NoStale:
-        def stale_index_ids(self, *_args, **_kwargs):
-            return []
+    def run():
+        if operation == "template_flag":
+            repo.set_templates([made], [""], [0], [generation], [True])
+        else:
+            repo.drop_other_fingerprints(large, 10)
 
-        def has_stale_index(self):
-            return False
+    def state():
+        with pg_engine.connect() as conn:
+            return conn.execute(
+                sa.text(
+                    "SELECT count(*) FILTER (WHERE template), count(DISTINCT model_fingerprint) "
+                    "FROM artifact_search_sections WHERE artifact_id = :i AND model_fingerprint <> ''"
+                ),
+                {"i": made},
+            ).one()
 
-    semantic_search._next_mirror_check = 0.0
-    semantic_search.refresh_stale_index(_NoStale())
-    assert queued and queued[-1].get("strict") is True
+    before = state()
+    holder, tx = _held_artifact_lock(pg_engine, made)
+    thread = threading.Thread(target=run)
+    try:
+        thread.start()
+        assert _waits_on_an_advisory_lock(pg_engine)
+        assert state() == before
+    finally:
+        tx.rollback()
+        holder.close()
+    thread.join(60.0)
 
-    queued.clear()
-    monkeypatch.setattr(links, "SWEEP_BATCH", 1)
-
-    class _Svc:
-        repo = _NoStale()
-
-    monkeypatch.setattr("src.artifacts.service.service", lambda: _Svc())
-    links.run_index_job({})
-    assert queued and queued[-1].get("continuation") is True
+    assert state() != before
+    with pg_engine.connect() as conn:
+        flag = conn.execute(
+            sa.text("SELECT metadata ->> 'template' FROM search_documents WHERE owner_ref = :i"), {"i": made}
+        ).scalar()
+    if operation == "template_flag":
+        assert flag == "true"
+    else:
+        assert _vectors(pg_engine, made) == [(f"{made}/#0", large)]
