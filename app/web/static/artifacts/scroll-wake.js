@@ -63,6 +63,17 @@
     }
   }
 
+  var soonTimer = null;
+  function soon() {
+    if (soonTimer !== null) { window.clearTimeout(soonTimer); }
+    soonTimer = window.setTimeout(function () { soonTimer = null; nudge(); }, SETTLE_MS);
+  }
+  window.addEventListener("resize", soon);
+  window.addEventListener("message", function (event) {
+    var data = event.data;
+    if (event.source === window.parent && data && typeof data === "object" && data.type === "pub-config") { soon(); }
+  });
+
   if (document.readyState === "complete") { nudge(); }
   else { window.addEventListener("load", nudge, { once: true }); }
   window.addEventListener("pageshow", function (event) { if (event.persisted) { nudge(); } });
