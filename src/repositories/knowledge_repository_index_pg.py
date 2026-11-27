@@ -413,27 +413,35 @@ class KnowledgeRepositoryIndexPgRepository:
         dim = BUILTIN_MODELS[keep_model][1]
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_RETIRE_TIMEOUT_MS}"))
-            removed = conn.execute(
-                sa.text(
-                    "DELETE FROM knowledge_repository_chunk_vectors WHERE ctid IN (SELECT o.ctid FROM "
-                    "knowledge_repository_chunk_vectors o WHERE o.model <> :model AND (EXISTS (SELECT 1 FROM "
-                    "knowledge_repository_chunk_vectors k WHERE k.chunk_id = o.chunk_id AND k.model = :model) "
-                    "OR EXISTS (SELECT 1 FROM knowledge_repository_chunks c WHERE c.id = o.chunk_id "
-                    "AND cardinality(c.embedding) = :dim)) LIMIT :limit)"
-                ),
-                {"model": keep_model, "dim": dim, "limit": int(limit)},
-            ).rowcount
-            if removed < limit:
-                removed += conn.execute(
+            touched = list(
+                conn.execute(
                     sa.text(
-                        "UPDATE knowledge_repository_chunks SET embedding = NULL WHERE ctid IN "
-                        "(SELECT c.ctid FROM knowledge_repository_chunks c WHERE c.embedding IS NOT NULL "
-                        "AND cardinality(c.embedding) <> :dim AND EXISTS (SELECT 1 FROM "
-                        "knowledge_repository_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model) "
-                        "LIMIT :limit)"
+                        "DELETE FROM knowledge_repository_chunk_vectors WHERE ctid IN (SELECT o.ctid FROM "
+                        "knowledge_repository_chunk_vectors o WHERE o.model <> :model AND (EXISTS (SELECT 1 FROM "
+                        "knowledge_repository_chunk_vectors k WHERE k.chunk_id = o.chunk_id AND k.model = :model) "
+                        "OR EXISTS (SELECT 1 FROM knowledge_repository_chunks c WHERE c.id = o.chunk_id "
+                        "AND cardinality(c.embedding) = :dim)) LIMIT :limit) RETURNING chunk_id"
                     ),
-                    {"model": keep_model, "dim": dim, "limit": int(limit) - removed},
-                ).rowcount
+                    {"model": keep_model, "dim": dim, "limit": int(limit)},
+                ).scalars()
+            )
+            removed = len(touched)
+            if removed < limit:
+                cleared = list(
+                    conn.execute(
+                        sa.text(
+                            "UPDATE knowledge_repository_chunks SET embedding = NULL WHERE ctid IN "
+                            "(SELECT c.ctid FROM knowledge_repository_chunks c WHERE c.embedding IS NOT NULL "
+                            "AND cardinality(c.embedding) <> :dim AND EXISTS (SELECT 1 FROM "
+                            "knowledge_repository_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model) "
+                            "LIMIT :limit) RETURNING id"
+                        ),
+                        {"model": keep_model, "dim": dim, "limit": int(limit) - removed},
+                    ).scalars()
+                )
+                removed += len(cleared)
+                touched += cleared
+            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_chunk_vectors(conn, sorted(set(touched))))
         return removed
 
     def owners_missing_embeddings(self, *, reader: RepositoryReader, model: str, limit: int) -> list[str]:
@@ -478,7 +486,7 @@ class KnowledgeRepositoryIndexPgRepository:
                     {"id": chunk_id, "u": user_id, "model": model, "embedding": list(embedding)},
                 )
                 stored += result.rowcount or 0
-            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_chunk_vectors(conn, user_id, list(vectors)))
+            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_chunk_vectors(conn, list(vectors)))
         return stored
 
     def has_stale_labels(self, *, reader: RepositoryReader, classifier_version: int) -> bool:

@@ -384,8 +384,11 @@ def run_relabel_sweep(_payload: dict) -> dict:
     )
     for owner_id in owners:
         enqueue(owner_id)
-    for owner_id in index.owners_out_of_sync_with_search_index(
-        reader=RepositoryReader.relabel_sweep(), limit=RELABEL_SWEEP_LIMIT
+    room = RELABEL_SWEEP_LIMIT - len(owners)
+    for owner_id in (
+        index.owners_out_of_sync_with_search_index(reader=RepositoryReader.relabel_sweep(), limit=room)
+        if room > 0
+        else []
     ):
         if owner_id not in owners:
             enqueue(owner_id)

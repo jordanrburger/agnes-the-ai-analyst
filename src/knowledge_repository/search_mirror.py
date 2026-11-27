@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 KIND = "note_chunk"
 SYNC_FILES = 100
 SYNC_SECONDS = 60.0
+LOCK_TIMEOUT = "5s"
 
 _SOURCE_ID = "c.user_id || '/' || c.path || '#' || c.ordinal"
 _HASH = "encode(sha256(convert_to(c.text, 'UTF8')), 'hex')"
@@ -32,7 +33,7 @@ def _fingerprints() -> list[tuple[str, str, int]]:
     found = []
     for key, (_, dimensions) in BUILTIN_MODELS.items():
         config = builtin_config_for(key)
-        if config is not None:
+        if config is not None and not config.revision:
             found.append((key, config.fingerprint, dimensions))
     return found
 
@@ -78,13 +79,30 @@ def sync_paths(conn: Any, user_id: str, paths: Sequence[str]) -> None:
     _sync_vectors(conn, "c.user_id = :u AND c.path = ANY(:p)", params)
 
 
-def sync_chunk_vectors(conn: Any, user_id: str, chunk_ids: Sequence[int]) -> None:
+def sync_chunk_vectors(conn: Any, chunk_ids: Sequence[int]) -> None:
     if chunk_ids:
-        _sync_vectors(conn, "c.user_id = :u AND c.id = ANY(:ids)", {"u": user_id, "ids": list(chunk_ids), "kind": KIND})
+        _sync_vectors(conn, "c.id = ANY(:ids)", {"ids": list(chunk_ids), "kind": KIND})
 
 
 def _sync_vectors(conn: Any, chunk_filter: str, params: dict[str, Any]) -> None:
-    for key, fingerprint, dimensions in _fingerprints():
+    models = _fingerprints()
+    lost = ["v.model <> ALL(:fingerprints)"]
+    lost_params: dict[str, Any] = {"fingerprints": [fingerprint for _, fingerprint, _ in models]}
+    for i, (key, fingerprint, dimensions) in enumerate(models):
+        lost.append(
+            f"(v.model = :fp{i} AND NOT (COALESCE(cardinality(c.embedding) = :dim{i}, false) OR EXISTS (SELECT 1 FROM "
+            f"knowledge_repository_chunk_vectors cv WHERE cv.chunk_id = c.id AND cv.model = :key{i})))"
+        )
+        lost_params.update({f"fp{i}": fingerprint, f"dim{i}": dimensions, f"key{i}": key})
+    conn.execute(
+        sa.text(
+            "DELETE FROM search_vectors v USING search_documents d, knowledge_repository_chunks c "
+            f"WHERE v.doc_id = d.id AND d.kind = :kind AND d.source_id = {_SOURCE_ID} AND {chunk_filter} "
+            f"AND ({' OR '.join(lost)})"
+        ),
+        {**params, **lost_params},
+    )
+    for key, fingerprint, dimensions in models:
         extra = {**params, "fp": fingerprint, "key": key, "dim": dimensions}
         conn.execute(
             sa.text(
@@ -145,32 +163,39 @@ def sync_owner(engine: Any, user_id: str, seconds: float = SYNC_SECONDS) -> bool
     started = time.monotonic()
     after = ""
     while True:
-        with engine.begin() as conn:
-            paths = list(
-                conn.execute(
-                    sa.text(
-                        f"SELECT DISTINCT c.path {_CHUNKS_OF_FILES} WHERE c.user_id = :u AND c.path > :after "
-                        f"AND {_UNMATCHED} ORDER BY c.path LIMIT :n"
-                    ),
-                    {"u": user_id, "after": after, "n": SYNC_FILES, "kind": KIND},
-                ).scalars()
-            )
-            if not paths:
-                conn.execute(
-                    sa.text(
-                        f"DELETE FROM search_documents d WHERE d.kind = :kind AND d.owner_ref = :u AND {_ORPHAN_DOCS}"
-                    ),
-                    {"kind": KIND, "u": user_id},
+        try:
+            with engine.begin() as conn:
+                conn.execute(sa.text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
+                paths = list(
+                    conn.execute(
+                        sa.text(
+                            f"SELECT DISTINCT c.path {_CHUNKS_OF_FILES} WHERE c.user_id = :u AND c.path > :after "
+                            f"AND {_UNMATCHED} ORDER BY c.path LIMIT :n"
+                        ),
+                        {"u": user_id, "after": after, "n": SYNC_FILES, "kind": KIND},
+                    ).scalars()
                 )
-                return True
-            conn.execute(
-                sa.text(
-                    "SELECT 1 FROM knowledge_repository_files WHERE user_id = :u AND path = ANY(:p) "
-                    "ORDER BY path FOR UPDATE"
-                ),
-                {"u": user_id, "p": paths},
-            )
-            sync_paths(conn, user_id, paths)
+                if not paths:
+                    conn.execute(
+                        sa.text(
+                            f"DELETE FROM search_documents d WHERE d.kind = :kind AND d.owner_ref = :u "
+                            f"AND {_ORPHAN_DOCS}"
+                        ),
+                        {"kind": KIND, "u": user_id},
+                    )
+                    return True
+                conn.execute(
+                    sa.text(
+                        "SELECT 1 FROM knowledge_repository_files WHERE user_id = :u AND path = ANY(:p) "
+                        "ORDER BY path FOR UPDATE"
+                    ),
+                    {"u": user_id, "p": paths},
+                )
+                sync_paths(conn, user_id, paths)
+        except sa.exc.OperationalError as exc:
+            if getattr(exc.orig, "sqlstate", None) == "55P03":
+                return False
+            raise
         after = paths[-1]
         if time.monotonic() - started >= seconds:
             return False

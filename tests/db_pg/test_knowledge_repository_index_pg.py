@@ -682,6 +682,25 @@ def test_a_direct_delete_move_and_clear_reach_the_mirror_without_the_sync(vault)
     assert _mirrored_paths() == {}
 
 
+def _a_backend_waits_on_a_lock() -> bool:
+    import time
+
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    deadline = time.monotonic() + 15.0
+    while time.monotonic() < deadline:
+        with get_engine().connect() as conn:
+            waiting = conn.execute(
+                sa.text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'")
+            ).scalar()
+        if waiting:
+            return True
+        time.sleep(0.1)
+    return False
+
+
 def test_the_repair_waits_for_a_writer_holding_the_source_row(vault):
     import threading
 
@@ -707,7 +726,8 @@ def test_the_repair_waits_for_a_writer_holding_the_source_row(vault):
         )
         thread = threading.Thread(target=repair)
         thread.start()
-        assert not finished.wait(2.0)
+        assert _a_backend_waits_on_a_lock()
+        assert not finished.is_set()
     assert finished.wait(60.0)
     thread.join()
     assert _mirrored_paths() == _chunk_hashes()
@@ -835,3 +855,87 @@ def test_another_owners_mirror_is_untouched_by_a_sync_and_a_clear(vault):
     assert [r.source_id for r in _mirror("SELECT source_id FROM search_documents WHERE owner_ref = 'other'")] == [
         "other/x.md#0"
     ]
+
+
+def test_retiring_a_model_takes_its_vectors_out_of_the_mirror(vault, monkeypatch):
+    from src.artifacts.search_models import builtin_config_for
+    from src.repositories import knowledge_repository_index_repo
+
+    monkeypatch.setattr("src.ingest.embeddings.embedding_extra_installed", lambda: True)
+    small, large = builtin_config_for("bge-small").fingerprint, builtin_config_for("bge-m3").fingerprint
+    index = knowledge_repository_index_repo()
+    _mirror("UPDATE knowledge_repository_chunks SET embedding = array_fill(0.5::real, ARRAY[384])")
+    ids = [r.id for r in _mirror("SELECT id FROM knowledge_repository_chunks ORDER BY id")]
+    index.set_missing_embeddings(
+        {chunk: [0.25] * 1024 for chunk in ids}, reader=RepositoryReader.indexer("analyst1"), model="bge-m3"
+    )
+    assert {r.model for r in _mirror("SELECT DISTINCT model FROM search_vectors")} == {small, large}
+
+    index.drop_retired_vectors(reader=RepositoryReader.vector_state(), keep_model="bge-m3", limit=1000)
+
+    assert {r.model for r in _mirror("SELECT DISTINCT model FROM search_vectors")} == {large}
+
+
+def test_vectors_of_a_model_with_a_revision_are_not_mirrored(vault, monkeypatch):
+    from src.artifacts import search_models
+    from src.knowledge_repository import search_mirror
+    from src.repositories import knowledge_repository_index_repo
+
+    monkeypatch.setattr("src.ingest.embeddings.embedding_extra_installed", lambda: True)
+    original = search_models._text
+    monkeypatch.setattr(
+        search_models, "_text", lambda *keys: "r1" if keys == ("embeddings", "model_revision") else original(*keys)
+    )
+    _mirror("UPDATE knowledge_repository_chunks SET embedding = array_fill(0.5::real, ARRAY[384])")
+    _mirror("DELETE FROM search_documents WHERE kind = 'note_chunk'")
+
+    assert search_mirror._fingerprints() == []
+    knowledge_repository_index_repo().sync_search_index("analyst1")
+
+    assert _mirrored_paths() == _chunk_hashes()
+    assert _mirror("SELECT count(*) AS n FROM search_vectors")[0].n == 0
+
+
+def test_the_copy_gives_up_a_row_lock_it_cannot_get_and_resumes_later(vault, monkeypatch):
+    import threading
+
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.knowledge_repository import search_mirror
+
+    monkeypatch.setattr(search_mirror, "LOCK_TIMEOUT", "300ms")
+    _mirror("DELETE FROM search_documents WHERE kind = 'note_chunk'")
+    with get_engine().begin() as writer:
+        writer.execute(
+            sa.text(
+                "SELECT 1 FROM knowledge_repository_files "
+                "WHERE user_id = 'analyst1' AND path = 'knowledge-base/people/sam.md' FOR UPDATE"
+            )
+        )
+        result: list[bool] = []
+        thread = threading.Thread(target=lambda: result.append(search_mirror.sync_owner(get_engine(), "analyst1")))
+        thread.start()
+        thread.join(30)
+        assert result == [False]
+
+    assert search_mirror.sync_owner(get_engine(), "analyst1") is True
+    assert _mirrored_paths() == _chunk_hashes()
+
+
+def test_the_sweep_queues_at_most_its_limit_of_owners_in_total(vault, monkeypatch):
+    from src.knowledge_repository import indexer
+
+    queued = []
+    monkeypatch.setattr(indexer, "enqueue", lambda *args, **kwargs: queued.append(args[0]))
+    monkeypatch.setattr(indexer, "RELABEL_SWEEP_LIMIT", 1)
+    monkeypatch.setattr("src.knowledge_repository.settings.feature_enabled", lambda: True)
+    monkeypatch.setattr(
+        "src.repositories.knowledge_repository_index_pg.KnowledgeRepositoryIndexPgRepository.owners_with_stale_labels",
+        lambda self, **kwargs: ["stale-owner"],
+    )
+    _mirror("DELETE FROM search_documents WHERE kind = 'note_chunk'")
+
+    indexer.run_relabel_sweep({})
+
+    assert queued == ["stale-owner"]
