@@ -180,7 +180,6 @@ from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.api.admin_sharepoint_models import (
@@ -2926,9 +2925,7 @@ async def consolidate_collections(
     source_ids = prospective_sources
 
     try:
-        summary = await run_in_threadpool(
-            consolidation_repo.consolidate, source_ids=source_ids, target_id=target_id
-        )
+        summary = consolidation_repo.consolidate(source_ids=source_ids, target_id=target_id)
     except ConsolidationConflict as exc:
         raise HTTPException(
             status_code=409,
@@ -3904,10 +3901,8 @@ async def merge_split_connections(
     if prospective_source_collection_ids:
         consolidation_repo = sharepoint_collection_consolidation_repo()
         try:
-            consolidation_summary = await run_in_threadpool(
-                consolidation_repo.consolidate,
-                source_ids=prospective_source_collection_ids,
-                target_id=target_collection_id,
+            consolidation_summary = consolidation_repo.consolidate(
+                source_ids=prospective_source_collection_ids, target_id=target_collection_id
             )
         except ConsolidationConflict as exc:
             raise HTTPException(

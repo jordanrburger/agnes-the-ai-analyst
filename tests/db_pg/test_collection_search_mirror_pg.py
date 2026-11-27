@@ -144,24 +144,40 @@ def test_a_merge_of_collections_through_the_consolidation_moves_the_documents(pg
     assert {d.owner_ref for d in _docs(pg_app).values()} == {"col_b"}
 
 
-def test_vectors_of_an_endpoint_model_carry_its_fingerprint_and_not_a_built_in_one(pg_app, monkeypatch):
-    from src.artifacts.search_models import EmbeddingsConfig
+def _endpoint_settings(tmp_path, monkeypatch, dimensions):
+    from app import instance_config
 
-    config = EmbeddingsConfig(
-        url="https://models.example.com/v1/embeddings", model="vendor/model-x", dimensions=7, timeout_ms=1000, batch=8
+    state = tmp_path / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "instance.yaml").write_text(
+        "search:\n  embeddings:\n    url: https://models.example.com/v1/embeddings\n"
+        f"    model: vendor/model-x\n    dimensions: {dimensions}\n"
     )
-    monkeypatch.setattr("src.artifacts.search_models.embeddings_config", lambda: config)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    getattr(instance_config, "reset_cache", lambda: None)()
+    return f"vendor/model-x|{dimensions}|"
+
+
+def test_vectors_of_an_endpoint_model_carry_its_fingerprint_through_the_write_hook_and_a_retired_one_goes(
+    pg_app, tmp_path, monkeypatch
+):
+    fingerprint = _endpoint_settings(tmp_path, monkeypatch, 7)
+    repo = corpus_chunks_repo()
+
+    repo.add_many([_chunk("cf_1", 0, "endpoint text", embedding=[0.5] * 7)])
+
+    (only,) = _ids(pg_app, "cf_1")
+    assert _vectors(pg_app) == [(only, fingerprint)]
     with pg_app.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO corpus_chunks (id, corpus_id, file_id, ordinal, text, embedding) "
-                "VALUES ('ep_1', 'col_a', 'cf_1', 0, 'endpoint text', :e), ('ep_2', 'col_a', 'cf_1', 1, 'odd text', :o)"
+                "INSERT INTO search_vectors (doc_id, model, embedding) "
+                "SELECT id, 'vendor/old-model|9|', ARRAY[0.5]::real[] FROM search_documents WHERE source_id = :s"
             ),
-            {"e": [0.5] * 7, "o": [0.5] * 9},
+            {"s": only},
         )
-        collection_mirror.sync_chunks(conn, ["ep_1", "ep_2"])
-
-    assert _vectors(pg_app) == [("ep_1", config.fingerprint)]
+        collection_mirror.sync_chunks(conn, [only])
+    assert _vectors(pg_app) == [(only, fingerprint)]
 
 
 def test_vectors_follow_the_chunk_for_the_serving_model_the_target_model_and_a_retirement(pg_app):

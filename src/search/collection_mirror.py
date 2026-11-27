@@ -36,14 +36,6 @@ def sync_chunks(conn: Any, chunk_ids: Sequence[str]) -> None:
     params = {"ids": list(chunk_ids), "kind": KIND}
     conn.execute(
         sa.text(
-            "DELETE FROM search_vectors v USING search_documents d, corpus_chunks c "
-            "WHERE v.doc_id = d.id AND d.kind = :kind AND d.source_id = c.id AND c.id = ANY(:ids) "
-            f"AND d.content_hash <> {_HASH}"
-        ),
-        params,
-    )
-    conn.execute(
-        sa.text(
             "INSERT INTO search_documents (kind, source_id, owner_ref, content, metadata, content_hash, tsv) "
             "SELECT :kind, c.id, c.corpus_id, c.text, "
             "jsonb_build_object('file_id', c.file_id, 'ordinal', c.ordinal, 'section_path', c.section_path, "
@@ -66,24 +58,14 @@ def sync_chunk_vectors(conn: Any, chunk_ids: Sequence[str]) -> None:
     if not chunk_ids:
         return
     params: dict[str, Any] = {"ids": list(chunk_ids), "kind": KIND}
+    conn.execute(
+        sa.text(
+            "DELETE FROM search_vectors v USING search_documents d "
+            "WHERE v.doc_id = d.id AND d.kind = :kind AND d.source_id = ANY(:ids)"
+        ),
+        params,
+    )
     models = _fingerprints()
-    if models:
-        lost = []
-        lost_params: dict[str, Any] = {}
-        for i, (key, fingerprint, dimensions) in enumerate(models):
-            lost.append(
-                f"(v.model = :fp{i} AND NOT (COALESCE(cardinality(c.embedding) = :dim{i}, false) OR EXISTS "
-                f"(SELECT 1 FROM corpus_chunk_vectors cv WHERE cv.chunk_id = c.id AND cv.model = :key{i})))"
-            )
-            lost_params.update({f"fp{i}": fingerprint, f"dim{i}": dimensions, f"key{i}": key})
-        conn.execute(
-            sa.text(
-                "DELETE FROM search_vectors v USING search_documents d, corpus_chunks c "
-                "WHERE v.doc_id = d.id AND d.kind = :kind AND d.source_id = c.id AND c.id = ANY(:ids) "
-                f"AND ({' OR '.join(lost)})"
-            ),
-            {**params, **lost_params},
-        )
     for key, fingerprint, dimensions in models:
         extra = {**params, "fp": fingerprint, "key": key, "dim": dimensions}
         conn.execute(
@@ -92,8 +74,7 @@ def sync_chunk_vectors(conn: Any, chunk_ids: Sequence[str]) -> None:
                 "SELECT d.id, :fp, c.embedding FROM corpus_chunks c "
                 "JOIN search_documents d ON d.kind = :kind AND d.source_id = c.id "
                 "WHERE c.id = ANY(:ids) AND c.embedding IS NOT NULL AND cardinality(c.embedding) = :dim "
-                "ON CONFLICT (doc_id, model) DO UPDATE SET embedding = EXCLUDED.embedding "
-                "WHERE search_vectors.embedding IS DISTINCT FROM EXCLUDED.embedding"
+                "ON CONFLICT (doc_id, model) DO UPDATE SET embedding = EXCLUDED.embedding"
             ),
             extra,
         )
@@ -106,8 +87,7 @@ def sync_chunk_vectors(conn: Any, chunk_ids: Sequence[str]) -> None:
                 "JOIN corpus_chunks c ON c.id = cv.chunk_id "
                 "JOIN search_documents d ON d.kind = :kind AND d.source_id = c.id "
                 "WHERE c.id = ANY(:ids) AND cv.model = :key "
-                "ON CONFLICT (doc_id, model) DO UPDATE SET embedding = EXCLUDED.embedding "
-                "WHERE search_vectors.embedding IS DISTINCT FROM EXCLUDED.embedding"
+                "ON CONFLICT (doc_id, model) DO UPDATE SET embedding = EXCLUDED.embedding"
             ),
             extra,
         )
