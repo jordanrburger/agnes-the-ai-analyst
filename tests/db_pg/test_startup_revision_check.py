@@ -479,13 +479,13 @@ def test_ensure_repairs_a_database_that_applied_a_renumbered_section_revision(pg
 
 
 @pytest.mark.parametrize(
-    ("old_id", "base"),
+    ("old_id", "base", "skipped_tables"),
     [
-        ("0668_search_index", "0667_facet_embeddings_per_model"),
-        ("0677_search_index", "0676_brain_pages_brains"),
+        ("0668_search_index", "0667_facet_embeddings_per_model", ("decision_offers", "brain_conflict_comments")),
+        ("0677_search_index", "0676_brain_pages_brains", ("brain_conflict_comments",)),
     ],
 )
-def test_ensure_boots_a_database_stamped_with_an_earlier_search_index_id(pg_under_app, old_id, base):
+def test_ensure_boots_a_database_stamped_with_an_earlier_search_index_id(pg_under_app, old_id, base, skipped_tables):
     import sqlalchemy as sa
     from alembic import command
     from alembic.operations import Operations
@@ -506,6 +506,7 @@ def test_ensure_boots_a_database_stamped_with_an_earlier_search_index_id(pg_unde
 
     inspector = sa.inspect(pg_under_app)
     assert inspector.has_table("search_documents") and inspector.has_table("search_vectors")
+    assert all(inspector.has_table(table) for table in skipped_tables)
     head, _prev = _head_and_prev()
     with pg_under_app.connect() as conn:
         assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == head
