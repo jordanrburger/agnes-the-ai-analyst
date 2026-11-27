@@ -304,6 +304,19 @@
   list-style: none;
 }
 
+@media (hover: none) {
+  .agent-detail__chips .resource-chip {
+    height: auto;
+    min-height: 24px;
+    padding-block: 3px;
+  }
+
+  .agent-detail__chips .resource-chip__name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 .agent-detail__access--pending {
   margin-top: 8px;
 }
