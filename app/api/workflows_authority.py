@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Any, Literal
 
@@ -18,6 +19,8 @@ from src.workflows import handover as handover_rules
 from src.workflows import job_grants
 from src.workflows import operators
 from src.workflows.operators import Operator
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_surface)])
 _require_manage = require_artifact_level("manage")
@@ -361,6 +364,29 @@ def visible_title(user: Any, artifact: dict[str, Any] | None) -> str | None:
     return " ".join(str(artifact.get("title") or "").split())[:TITLE_CAP] or None
 
 
+def _artifact_destination(repo: Any, artifact_id: str, user: Any) -> tuple[str | None, dict[str, Any] | None]:
+    from app.artifacts.access import at_least
+    from app.instance_config import artifacts_config
+    from app.web.artifact_page_state import artifact_sharing
+
+    artifact = repo.get(artifact_id)
+    level = effective_level(user, artifact) if artifact is not None else None
+    if artifact is None or level is None:
+        return None, None
+    title = visible_title(user, artifact)
+    try:
+        sharing = artifact_sharing(
+            artifact,
+            repo,
+            manage=at_least(level, "manage"),
+            public_links=artifacts_config().get("external_access") != "deny",
+        )
+    except Exception:
+        logger.warning("workflow readiness: sharing of artifact %s could not be read", artifact_id, exc_info=True)
+        sharing = None
+    return title, sharing
+
+
 def _with_artifact_titles(public: dict[str, Any], user: Any) -> dict[str, Any]:
     from copy import deepcopy
 
@@ -377,22 +403,27 @@ def _with_artifact_titles(public: dict[str, Any], user: Any) -> dict[str, Any]:
     if not entries:
         return public
     repo = artifacts_repo()
-    titles: dict[str, str | None] = {}
+    seen: dict[str, tuple[str | None, dict[str, Any] | None]] = {}
     retitled: dict[str, str] = {}
+    shared = False
     for key, entry in entries:
         artifact_id = str(entry["destination"]["value"])
-        if artifact_id not in titles:
-            titles[artifact_id] = visible_title(user, repo.get(artifact_id))
-        title = titles[artifact_id]
+        if artifact_id not in seen:
+            seen[artifact_id] = _artifact_destination(repo, artifact_id, user)
+        title, sharing = seen[artifact_id]
+        if key == "acknowledgements" and sharing is not None:
+            entry["destination_sharing"] = sharing
+            shared = True
         if not title:
             continue
         if key == "acknowledgements":
+            entry["destination_title"] = title
             entry["text"] = describe_acknowledgement(entry, title)
             retitled[entry["acknowledgement_id"]] = entry["text"]
         else:
             entry["text"] = _describe_pair(entry, title)
             retitled[entry["pair_id"]] = entry["text"]
-    if not retitled:
+    if not retitled and not shared:
         return public
     checks = [
         {**check, "message": disclosure_message(check["code"], retitled[check["subject"]])}

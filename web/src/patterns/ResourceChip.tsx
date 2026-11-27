@@ -80,7 +80,7 @@ const TINTED = new Set<KindGlyphName>(
   Object.entries(GLYPH)
     .filter(([kind]) => !UNTINTED.has(kind as ResourceKind))
     .map(([, glyph]) => glyph)
-    .concat('library', 'recipe'),
+    .concat('library', 'recipe', 'page'),
 )
 
 const GLYPH_SIZE = { sm: 14, md: 16 } as const
