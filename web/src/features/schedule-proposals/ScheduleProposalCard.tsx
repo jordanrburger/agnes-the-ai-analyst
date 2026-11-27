@@ -14,12 +14,12 @@ import {
   type WeekStripRow,
 } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
-import { useProposalActions } from './actions'
+import { useAppliedRefresh, useProposalActions } from './actions'
 import {
-  ACTIONS,
   actionOf,
   agentPath,
   agentSchedulesPath,
+  proposalHeading,
   proposalStatusBadge,
   type ScheduleProposal,
   type ScheduleProposalsClient,
@@ -44,6 +44,11 @@ function Footer({ row }: { row: ScheduleProposal }) {
           ? ''
           : ' · runs on its own as you, with your access'}
       </>
+    )
+  }
+  if (row.status === 'undone') {
+    return row.action === 'create' ? null : (
+      <AppLink href={agentSchedulesPath(row)}>Open the schedule</AppLink>
     )
   }
   if (row.status !== 'applied') return null
@@ -97,6 +102,7 @@ export function ScheduleProposalCard({
   const query = useScheduleProposal(client, proposalId)
   const row = query.data
   const actions = useProposalActions(client, row, 'small')
+  useAppliedRefresh(row)
 
   if (!row) {
     return (
@@ -119,7 +125,7 @@ export function ScheduleProposalCard({
     <ChatCard label={`Schedule proposal ${row.name}`}>
       <ChatCardHead
         mark={<AgentAvatar seed={row.agent_id} size={28} />}
-        title={`${row.agent_name ?? 'Your agent'} ${ACTIONS[actionOf(row)].heading}`}
+        title={proposalHeading(row)}
         sub={row.name}
         status={<StatusMark tone={badge.tone} label={badge.label} />}
       />
@@ -132,8 +138,12 @@ export function ScheduleProposalCard({
       <ProposalChanges row={row} drawn={rows !== null} />
       <ProposalStateNote row={row} />
       <ChatCardActions note={<Footer row={row} />}>
-        {actions.secondaryAction}
-        {actions.primaryAction}
+        {actions.undoAction ?? (
+          <>
+            {actions.secondaryAction}
+            {actions.primaryAction}
+          </>
+        )}
       </ChatCardActions>
     </ChatCard>
   )

@@ -91,6 +91,7 @@ class ResourceGrantsRepository:
         self,
         resource_type: Optional[str] = None,
         group_id: Optional[str] = None,
+        resource_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """List grants joined with the group's name for display purposes."""
         where = []
@@ -101,6 +102,9 @@ class ResourceGrantsRepository:
         if group_id:
             where.append("g.group_id = ?")
             params.append(group_id)
+        if resource_id:
+            where.append("g.resource_id = ?")
+            params.append(resource_id)
         where_sql = ("WHERE " + " AND ".join(where)) if where else ""
         rows = self.conn.execute(
             f"""SELECT g.id, g.group_id, ug.name AS group_name,

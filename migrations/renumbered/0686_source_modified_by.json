@@ -1,7 +1,8 @@
 {
   "apply": [
     "0686_drop_agent_messaging",
-    "0687_chat_message_sender"
+    "0687_chat_message_sender",
+    "0688_schedule_proposal_undo"
   ],
-  "stamp": "0688_source_modified_by"
+  "stamp": "0689_source_modified_by"
 }
