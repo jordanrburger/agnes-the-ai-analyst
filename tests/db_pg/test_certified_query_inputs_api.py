@@ -625,6 +625,30 @@ def test_each_failed_or_partial_input_refuses_certification_with_its_code(
         assert certified_queries_repo().newest_active_certifications([query["id"]]) == {}
 
 
+def test_a_grant_revoked_between_two_pages_of_one_input_stops_the_fetch(env, analytics_subs):
+    from unittest.mock import AsyncMock
+
+    from src.repositories import per_user_secrets_repo, tool_registry_repo, user_groups_repo
+
+    client, admin_token, _ = env
+    per_user_secrets_repo().upsert("src_crm", "analyst1", "analyst-token")
+    paged = _keyed_input(paging={"cursor_arg": "after", "next_cursor_path": "next"}, max_pages=3)
+    query = _owned(client, admin_token, owner="analyst@test.com", sql=KEYED_SQL, inputs=[paged])
+    readers = user_groups_repo().get_by_name("crm-readers")["id"]
+
+    async def first_page_then_revoke(*_args, **_kwargs):
+        tool_registry_repo().remove_grant("src_crm.get_mrr", readers)
+        return _result({**KEYED_ANSWER, "next": "page-2"})
+
+    upstream = AsyncMock(side_effect=first_page_then_revoke)
+    with _upstream(call=upstream):
+        refused = _certify(client, admin_token, query, rows=KEYED_ROWS)
+    assert refused.status_code == 422, refused.text
+    detail = refused.json()["detail"]
+    assert (detail["code"], detail["input"], detail["fetch_kind"]) == ("input_forbidden", "crm_mrr", "forbidden")
+    assert upstream.await_count == 1
+
+
 def test_a_check_never_calls_a_tool_for_a_definition_changed_by_a_new_owner(env, analytics_subs, monkeypatch):
     client, admin_token, analyst_token = env
     query = _owned(client, admin_token, sql=KEYED_SQL, inputs=[_keyed_input()])
