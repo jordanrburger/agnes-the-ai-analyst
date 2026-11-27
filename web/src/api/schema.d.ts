@@ -3519,38 +3519,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/kai/e2b-domain": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["set_e2b_domain_api_admin_kai_e2b_domain_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/kai/e2b-key": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get_e2b_key_status_api_admin_kai_e2b_key_get"];
-        put: operations["set_e2b_key_api_admin_kai_e2b_key_put"];
-        post?: never;
-        delete: operations["clear_e2b_key_api_admin_kai_e2b_key_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/admin/keboola/test-connection": {
         parameters: {
             query?: never;
@@ -11727,22 +11695,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/broker/otlp/v1/{signal}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["otlp_proxy_api_broker_otlp_v1__signal__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/cant-answer-reports": {
         parameters: {
             query?: never;
@@ -15847,70 +15799,6 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_job_api_jobs__job_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/kai/mcp": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["kai_mcp_api_kai_mcp_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/kai/sessions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["create_kai_session_api_kai_sessions_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/kai/tickets": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["issue_kai_tickets_api_kai_tickets_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/kai/workspace": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["kai_workspace_api_kai_workspace_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -33675,6 +33563,7 @@ export interface components {
             partition_col?: string | null;
             platforms: string[];
             query_mode: string;
+            restriction?: components["schemas"]["CatalogTableRestriction"] | null;
             rows?: number | null;
             sample_questions: string[];
             size_bytes?: number | null;
@@ -33697,6 +33586,11 @@ export interface components {
             source_type?: string | null;
             sync_strategy?: string | null;
             upstream_changed_at?: string | null;
+        };
+        CatalogTableRestriction: {
+            hidden_columns: string[];
+            reason: string;
+            state: string;
         };
         CatalogTablesResponse: {
             count: number;
@@ -34437,12 +34331,6 @@ export interface components {
             tool_calls?: components["schemas"]["StoredToolCall"][] | null;
             turn_id?: string | null;
         };
-        ChatModel: {
-            current: boolean;
-            model: string;
-            name: string;
-            seen_at: string;
-        };
         ChatModelChoices: {
             cache_seconds: number;
             models: string[];
@@ -34457,7 +34345,7 @@ export interface components {
         };
         ChatModels: {
             automatic_unavailable?: string | null;
-            engine: "kai-agent" | "claude-code" | "copilot";
+            engine: "claude-code" | "copilot";
             options: components["schemas"]["ChatModelOption"][];
             sets_models: boolean;
         };
@@ -34592,7 +34480,6 @@ export interface components {
             turn_id: string;
         };
         ChatUploadListItem: {
-            conversion?: string | null;
             created_at?: string | null;
             filename: string;
             id: string;
@@ -36456,7 +36343,7 @@ export interface components {
             tools_check?: ("ok" | "failed" | "not_supported") | null;
             tools_check_message?: string | null;
             tools_checked_at?: string | null;
-            tools_engine?: ("kai" | "docker" | "unknown") | null;
+            tools_engine?: ("docker" | "unknown") | null;
             tools_hidden_unavailable?: number | null;
             tools_label?: string | null;
             tools_limited?: components["schemas"]["ToolsetLimitedTool"][] | null;
@@ -38484,16 +38371,6 @@ export interface components {
             name: string;
             slug: string;
             status: string;
-        };
-        E2bDomainBody: {
-            domain: string;
-        };
-        E2bKeyBody: {
-            value: string;
-        };
-        E2bKeyStatus: {
-            domain: string;
-            has_value: boolean;
         };
         EditAgentTemplateRequest: {
             category?: string | null;
@@ -41864,11 +41741,6 @@ export interface components {
         KaiOut: {
             active: number;
             withdrawn: number;
-        };
-        KaiSessionResponse: {
-            chat_id: string;
-            expires_at: number;
-            token: string;
         };
         KeboolaImport: {
             stack_url: string;
@@ -50287,7 +50159,6 @@ export interface components {
                 [key: string]: components["schemas"]["AreaStatus"];
             };
             attention: components["schemas"]["AttentionItem"][];
-            chat_model?: components["schemas"]["ChatModel"] | null;
             restart: components["schemas"]["RestartState"];
             setup: components["schemas"]["app__api__server_config_overview__SetupStep"][];
             signin_methods: string[];
@@ -53589,7 +53460,7 @@ export interface components {
             check: "ok" | "failed" | "not_supported";
             checked_at: string;
             code?: string | null;
-            engine: "kai" | "docker" | "unknown";
+            engine: "docker" | "unknown";
             evaluated_user_id?: string | null;
             hidden_unavailable: number;
             message?: string | null;
@@ -67866,172 +67737,6 @@ export interface operations {
             path: {
                 name: string;
             };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_e2b_domain_api_admin_kai_e2b_domain_put: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["E2bDomainBody"];
-            };
-        };
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_e2b_key_status_api_admin_kai_e2b_key_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["E2bKeyStatus"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_e2b_key_api_admin_kai_e2b_key_put: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["E2bKeyBody"];
-            };
-        };
-        responses: {
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    clear_e2b_key_api_admin_kai_e2b_key_delete: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -96899,47 +96604,6 @@ export interface operations {
             };
         };
     };
-    otlp_proxy_api_broker_otlp_v1__signal__post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                signal: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     list_my_cant_answer_reports_api_cant_answer_reports_get: {
         parameters: {
             query?: {
@@ -110406,148 +110070,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
-            };
-        };
-    };
-    kai_mcp_api_kai_mcp_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    create_kai_session_api_kai_sessions_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KaiSessionResponse"];
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    issue_kai_tickets_api_kai_tickets_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
-                };
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    kai_workspace_api_kai_workspace_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/gzip": string;
-                };
-            };
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
         };
     };

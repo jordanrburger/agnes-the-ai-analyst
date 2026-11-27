@@ -70,16 +70,6 @@ def runs_without_plugins(data_dir: Path, chat_id: str) -> bool:
 #: can never drift onto two different directories.
 UPLOADS_DIRNAME = "uploads"
 
-#: Marker ``_sync_visible_uploads`` writes inside its own ``uploads/``, so a
-#: reader (``KaiEngineProvider._uploads_dir``) can tell "the server synced
-#: this directory just now" apart from "the agent's own writable session dir
-#: happens to have something called uploads/" — a plain ``.is_dir()`` alone
-#: would treat an agent's ordinary scratch directory of that name the same
-#: as a server-synced one, exactly the mixup a co-drive session's ephemeral
-#: workdir (agent-writable, no personal-workspace link at all) must never be
-#: mistaken for.
-UPLOADS_SYNC_MARKER = ".agnes-uploads-synced"
-
 UPLOADS_OBJECTS_DIRNAME = ".objects"
 UPLOAD_STORAGE_FLAT = "flat"
 UPLOAD_STORAGE_BY_ID = "by_id"
@@ -322,90 +312,6 @@ def _prune_disabled_feature_skills(ws: Path) -> None:
             logger.info("workdir: pruned skill %s (%s.%s is off)", skill_name, section, key)
         except OSError:
             logger.warning("workdir: could not prune skill %s", skill_name, exc_info=True)
-
-
-#: Names a template uses to keep an empty directory in version control. A
-#: directory holding nothing else is scaffolding — a place to PUT something —
-#: so whatever a session has there came from the turn.
-_PLACEHOLDER_NAMES = frozenset({".gitkeep", ".keep"})
-
-#: Deliverables live in ``outputs/`` by convention — the workspace prompt says
-#: so and the agent-API harvest scans it — so it is never template, whatever a
-#: template puts there.
-_NEVER_TEMPLATE = frozenset({"outputs"})
-
-
-def _is_template_dir(path: Path) -> bool:
-    """Whether a workspace directory carries CONTENT the template provided.
-
-    A directory the template filled (a data reference tree, a docs tree) is
-    template: nothing in a session's copy of it came from the turn. A
-    directory the template only reserved — ``deliverables/`` holding one
-    ``.gitkeep`` — is the opposite: it exists precisely so a turn can write
-    there, and skipping it would hide the deliverable the listing is for.
-
-    Stops at the first real file rather than counting them, so an 800-file
-    reference tree costs one hit. Unreadable counts as template, which keeps
-    the previous behaviour rather than flooding the listing — and that needs
-    ``onerror``: ``os.walk`` swallows a directory it cannot list by default
-    and simply yields nothing for it, which would read here as "no content,
-    so reserved" and put the whole tree back into the drawer.
-    """
-
-    def _raise(exc: OSError) -> None:
-        raise exc
-
-    try:
-        for _root, _dirs, files in os.walk(path, onerror=_raise):
-            for name in files:
-                if name not in _PLACEHOLDER_NAMES:
-                    return True
-    except OSError:
-        return True
-    return False
-
-
-def template_workspace_entries(template_root: Path) -> frozenset[str]:
-    """Top-level names a session that holds the WHOLE template inherits
-    rather than produces.
-
-    The engine session-file listing skips these at the top level so the
-    template does not bury the deliverable the reader came for. The set used
-    to be ``WORKSPACE_LINK_ENTRIES`` alone — an inventory of the template THIS
-    repo ships — which silently assumed no operator adds to it. An
-    ``initial_workspace`` that ships its own trees (a data-package reference
-    tree, a docs tree) fell straight through and filled the drawer with files
-    no turn ever wrote.
-
-    ``template_root`` is the tree the engine actually packs into its sandbox
-    (``app.api.kai._workspace_template_root``: the admin's synced template
-    when one is registered, else the bundled default) — NOT the owner's
-    per-user workspace. The workspace is a copy that can lag the template
-    (``needs_reinit`` keys on the Agnes version, not the template SHA), and it
-    carries per-user files, so reading it would hide a ``docs/answer.md``
-    after an operator drops ``docs/`` from the template, and could mistake a
-    reserved directory for a filled one.
-
-    So the shipped inventory is the floor and the template on disk supplies
-    the rest — minus the directories it only RESERVED (see
-    :func:`_is_template_dir`), which are where a turn puts things.
-
-    Only a listing over a copy of the whole template wants this set. A host
-    session dir gets just ``WORKSPACE_LINK_ENTRIES`` linked in
-    (:meth:`WorkdirManager.prepare_session_dir`), so the host walk keeps
-    skipping exactly that — an operator's ``docs/`` never reaches a host
-    session, and a ``docs/`` that does appear there is the turn's own output.
-
-    Fails toward showing MORE: an unreadable or absent template yields just
-    the shipped set, so the worst case is the old behaviour, never a hidden
-    deliverable.
-    """
-    base = frozenset(WORKSPACE_LINK_ENTRIES)
-    try:
-        found = {p.name for p in template_root.iterdir() if not p.is_dir() or _is_template_dir(p)}
-    except (OSError, ValueError):
-        return base
-    return (base | found) - _NEVER_TEMPLATE
 
 
 def _ensure_workspace_provenance_rails(ws: Path) -> None:
@@ -1282,7 +1188,7 @@ class WorkdirManager:
         uploads_dir.mkdir(parents=True, exist_ok=True)
         visible = visible_upload_paths(user_email, chat_id)
         for existing in uploads_dir.iterdir() if prune else ():
-            if existing.name == UPLOADS_SYNC_MARKER or existing.name in visible:
+            if existing.name in visible:
                 continue
             # Any type, not just a link this method itself planted: this
             # directory is inside the agent-writable session dir, and the
@@ -1304,7 +1210,6 @@ class WorkdirManager:
                 else:
                     link.unlink(missing_ok=True)
             os.link(target, link)
-        (uploads_dir / UPLOADS_SYNC_MARKER).touch(exist_ok=True)
 
     @classmethod
     def _materialize_profile(
@@ -1462,13 +1367,6 @@ class WorkdirManager:
 
         target.mkdir(parents=True, exist_ok=True)
         (target / "SKILL.md").write_text((body or "")[: self.MAX_PREVIEW_BODY_CHARS], encoding="utf-8")
-        # Which of these directories is the draft. The native providers mount
-        # this tree and do not need to know; the kai-agent provider mounts
-        # nothing and packs a tarball instead, so it reads this marker to find
-        # the one skill to carry over (app/api/kai.py::_preview_skill_dir).
-        # A file rather than a naming convention: the author's own skills live
-        # in the same directory and must not be guessable-apart by prefix.
-        (skills_root / ".preview").write_text(safe, encoding="utf-8")
         return safe
 
     def existing_action_session_dir(self, chat_id: str) -> Path | None:

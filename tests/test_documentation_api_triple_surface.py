@@ -3367,7 +3367,9 @@ _EXEMPT: dict[str, str] = {
         "answers a decision card - web only and never MCP or CLI: Claude Code auto-allows agnes commands, so a CLI "
         "answer could be given by the agent instead of the person"
     ),
-    "/api/decision-offers/{offer_id}/not-sure": ("a person's own answer to a decision card - web only, never an agent's"),
+    "/api/decision-offers/{offer_id}/not-sure": (
+        "a person's own answer to a decision card - web only, never an agent's"
+    ),
     "/api/decision-offers/{offer_id}/not-me": ("declines a decision card - web only, a person's own choice"),
     "/api/decision-offers/{offer_id}/people": (
         "suggests colleagues for the Ask someone step of a decision card - web only, part of the card"
@@ -3650,28 +3652,13 @@ _EXEMPT: dict[str, str] = {
         "vault write; CLI-reachable via `agnes admin search-key status|set|clear`, deliberately "
         "never MCP-exposed. GET (presence-only) is the 'operator security-posture diagnostics' "
         "standing exemption in CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning writes' "
-        "one (same reasoning as `/api/admin/kai/e2b-key`)"
+        "one (same reasoning as `/api/admin/observability/otlp-headers`)"
     ),
     "/api/admin/search/check": (
         "an admin setup diagnostic of the saved search models: one call to each configured model host "
         "with a fixed sample text and the stored API key. CLI-reachable via `agnes admin search-models "
         "check`, deliberately never MCP-exposed - an agent-invokable probe would make the instance "
         "send its key to a configured host on demand, and setting models up is an operator task"
-    ),
-    "/api/admin/kai/e2b-key": (
-        "the Kai agent engine's E2B API key presence/set/clear — write-only vault "
-        "write; CLI-reachable via `agnes admin kai e2b-key status|set|clear`, "
-        "deliberately never MCP-exposed. GET (presence-only) is the "
-        "'operator security-posture diagnostics' standing exemption in "
-        "CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning writes' one "
-        "(same reasoning as `/api/admin/observability/otlp-headers`)"
-    ),
-    "/api/admin/kai/e2b-domain": (
-        "the Kai agent engine's E2B domain (`kai.e2b_domain` overlay leaf) set/clear — "
-        "a host-helper setting edited beside the E2B key in the same panel; "
-        "CLI-reachable via `agnes admin kai e2b-domain set`, deliberately never "
-        "MCP-exposed. PUT is the 'admin credential-provisioning "
-        "writes' exemption in CONTRIBUTING.md (same reasoning as `/api/admin/kai/e2b-key`)"
     ),
     "/api/admin/observability/otlp-test": (
         "one synthetic span sent to the configured OTLP trace collector now "
@@ -5472,56 +5459,6 @@ _EXEMPT: dict[str, str] = {
     "/api/broker/agnes-mcp": _BROKER_REASON,
     "/api/broker/agnes-foundation": _BROKER_REASON,
     "/api/broker/copilot-background": _BROKER_REASON,
-    "/api/broker/otlp/v1/{signal}": _BROKER_REASON,
-    # Embedded kai-agent turn engine host wiring (app/api/kai.py). Both routes
-    # are handshake/credential surfaces for the engine, not analyst features:
-    # /sessions mints the engine's own session token for the calling user
-    # (bodyless by design — every claim comes from the resolved identity, so
-    # there is nothing for a CLI flag or an MCP argument to carry), and
-    # /tickets is an internal engine-server→Agnes route gated by an opaque
-    # credential rather than user auth, exactly like the /api/broker/* family.
-    # The two surfaces are declined for DIFFERENT reasons, stated separately
-    # because "bodyless, so no flags to carry" is a weak argument for the CLI
-    # half and was the whole of an earlier version of this note (Devin Review
-    # on #1235 asked for the call to be conscious rather than inherited):
-    #
-    #   * MCP — the standing credential-provisioning exemption applies as
-    #     written: an agent-invokable tool that mints session credentials is a
-    #     privilege-escalation seam, not a convenience.
-    #   * CLI — declined not because a command would be awkward to shape (a
-    #     bodyless command is trivial) but because its OUTPUT has no consumer
-    #     at a terminal. The response is a token only a kai-agent server
-    #     holding the matching `HOST_JWT_*` secret can use, paired with a chat
-    #     id owned by that server's database. Printing it for a human would
-    #     hand out a live 12 h credential with no way to spend it and an
-    #     obvious way to leak it (shell history, CI logs). If a CLI ever needs
-    #     this, the right shape is a command that RUNS a turn, not one that
-    #     prints a credential — and that command would drive the engine's own
-    #     API, not this handshake.
-    "/api/kai/sessions": (
-        "embedded kai-agent turn engine — mints a session token usable only by "
-        "an engine server holding the matching HOST_JWT_* secret; no MCP tool "
-        "(credential-minting is an escalation seam, per CONTRIBUTING.md) and no "
-        "CLI command (its output has no consumer at a terminal — see the note "
-        "above this dict)"
-    ),
-    "/api/kai/tickets": (
-        "embedded kai-agent turn engine — internal engine-server→Agnes route "
-        "minting per-turn scope-split broker tickets, gated by an opaque "
-        "credential (not user auth), like the other /api/broker/* routes"
-    ),
-    "/api/kai/mcp": (
-        "embedded kai-agent turn engine — internal sandbox→Agnes MCP "
-        "pass-through gated by an mcp-scoped broker ticket (not user auth); "
-        "the tools it reaches are already the CLI/MCP surface, so a CLI "
-        "command calling the proxy would be circular"
-    ),
-    "/api/kai/workspace": (
-        "embedded kai-agent turn engine — internal engine-server→Agnes route "
-        "serving the caller's workspace tree as a tarball, gated by an opaque "
-        "credential (not user auth); the analyst-facing equivalent is the "
-        "existing /api/initial-workspace.zip flow"
-    ),
     "/api/admin/run-semantic-sources-refresh": (
         "scheduler-driven refresh over registered semantic_sources rows "
         "(#1707 Block 3) — admin/scheduler maintenance op, mirrors the "
@@ -5800,8 +5737,8 @@ _EXEMPT: dict[str, str] = {
     "/api/broker/git/{host}/{owner}/{repo}/{path}": (
         "git broker for agents (§D of the 2026-09-23 autonomous-coding-agents "
         "design): git smart-HTTP from an agent's sandbox to GitHub with the "
-        "agent's own credential injected server-side; ticket-gated (`git` / "
-        "`kai_git`, not user auth) like the other /api/broker/* routes. Its "
+        "agent's own credential injected server-side; ticket-gated (`git`, "
+        "not user auth) like the other /api/broker/* routes. Its "
         "consumer is the `git` binary inside the sandbox — a CLI or MCP wrapper "
         "would have nothing to wrap. The credential it relays is managed via "
         "/api/v1/agents/{agent_id}/credentials + `agnes agent credential`, "

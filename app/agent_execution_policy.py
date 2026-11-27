@@ -2,7 +2,7 @@
 
 §E of ``docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md``.
 An agent's OWNER narrows how its runs execute — which sandbox template, which
-extra egress hosts (kai engine only), and turn / tool-timeout / USD limits —
+extra egress hosts, and turn / tool-timeout / USD limits —
 in ``agent_execution_profiles`` (Postgres-only, A3). The OPERATOR bounds what
 an owner may ask for in ``instance.yaml`` ``agents.execution``:
 
@@ -27,8 +27,7 @@ Two moments, two behaviours, one policy:
   a profile, and a profile can never carry more than the current policy.
 
 The enforcement adapters are deliberately small and pure:
-``runner_env_overrides`` (native runner env), ``engine_claim`` (kai engine
-JWT claim, §F), and ``load_effective_profile`` (the repository read every
+``runner_env_overrides`` (native runner env) and ``load_effective_profile`` (the repository read every
 enforcement point shares, which answers ``None`` on the frozen DuckDB
 app-state backend instead of raising — a feature that is Postgres-only must
 never break chat on an instance that is not).
@@ -53,14 +52,8 @@ DEFAULT_MAX_RUN_MINUTES_CEILING = 30
 
 RUN_BUDGET_USD_MIN = 0.0001
 
-#: An egress list is a short allowlist, not a crawl target. Bounded so a JWT
-#: claim (every engine call carries it) stays small.
 MAX_EGRESS_HOSTS = 50
 
-ENGINE_MAX_TURNS = 1000
-ENGINE_MAX_TOOL_TIMEOUT_MS = 7_200_000
-ENGINE_MAX_TURN_BUDGET_USD = 1000.0
-ENGINE_TURN_SPEND_FUSE_USD = 15.0
 ENGINE_MAX_HOST_LENGTH = 253
 
 #: One hostname, lowercase, optionally with a leading ``*.`` wildcard label,
@@ -220,8 +213,7 @@ _GLOB_CHARS = frozenset("*?[]")
 
 
 def _engine_acceptable_host(host: str) -> bool:
-    """The kai engine's own ``allow_out`` grammar (it refuses the whole
-    ``sandbox_profile`` claim otherwise): a DNS name of at least two labels
+    """The egress host grammar: a DNS name of at least two labels
     — at least two after a leading ``*.`` — whose last label carries a
     letter, so no bare ``*``, no ``*.com``, no single label like
     ``localhost``, and no IP literal (link-local metadata and RFC 1918
@@ -306,7 +298,7 @@ def _egress_refusal_message(host: str, policy: ExecutionPolicy) -> str:
         f"requested egress host {host!r} is refused: {ceiling}. "
         "The ceiling is set by the operator in instance.yaml and is not editable in /admin/server-config today; "
         "an agent can only request hosts the ceiling already admits "
-        "(the kai engine on E2B, and workflow agent steps; "
+        "(workflow agent steps; "
         "DNS names, no IP addresses)"
     )
 
@@ -482,9 +474,7 @@ def runner_env_overrides(profile: dict[str, Any] | None) -> dict[str, str]:
     and a per-agent ``AGNES_PER_TOOL_CALL_SECONDS``. Empty without a profile,
     so the instance-wide ``chat.per_tool_call_seconds`` stays in force.
 
-    ``tool_timeout_s`` reaches each runtime differently. The kai engine gets
-    it as ``engine_claim``'s ``tool_timeout_ms`` and times each tool call
-    itself. The native runner (docker provider) applies it as the Bash
+    ``tool_timeout_s`` is applied by the native runner (docker provider) as the Bash
     execution deadline and the default MCP request timeout, stops a
     foreground command the CLI moved to the background at that deadline, and
     still keeps the per-TURN wall-clock allowance
@@ -497,25 +487,3 @@ def runner_env_overrides(profile: dict[str, Any] | None) -> dict[str, str]:
     if profile.get("tool_timeout_s"):
         env["AGNES_PER_TOOL_CALL_SECONDS"] = str(int(profile["tool_timeout_s"]))
     return env
-
-
-def engine_claim(profile: dict[str, Any] | None) -> dict[str, Any] | None:
-    """The kai engine's ``sandbox_profile`` JWT claim (§F), or ``None``.
-
-    Unset limits are OMITTED rather than sent as ``null`` — the engine
-    validates the claim with optional fields, where an absent key means "use
-    your default" and a null would be a type error. ``allow_out`` is always a
-    list (possibly empty: no extra egress).
-    """
-    if not profile:
-        return None
-    claim: dict[str, Any] = {"allow_out": list(profile.get("egress_allow") or [])[:MAX_EGRESS_HOSTS]}
-    if profile.get("sandbox_template"):
-        claim["template"] = profile["sandbox_template"]
-    if profile.get("max_turns"):
-        claim["max_turns"] = min(int(profile["max_turns"]), ENGINE_MAX_TURNS)
-    if profile.get("tool_timeout_s"):
-        claim["tool_timeout_ms"] = min(int(profile["tool_timeout_s"]) * 1000, ENGINE_MAX_TOOL_TIMEOUT_MS)
-    if profile.get("run_budget_usd") is not None:
-        claim["turn_budget_usd"] = min(float(profile["run_budget_usd"]), ENGINE_MAX_TURN_BUDGET_USD)
-    return claim

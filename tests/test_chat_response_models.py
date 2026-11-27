@@ -133,7 +133,7 @@ def test_a_message_row_keeps_every_field_the_projection_emits():
 
 def test_a_created_session_keeps_the_run_start_tool_snapshot():
     toolset = ToolsetOut(
-        engine="kai",
+        engine="docker",
         surface="interactive",
         checked_at="2026-10-01T09:30:00+00:00",
         check="ok",

@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
-import json
 import logging
 import struct
 import zlib
@@ -25,7 +24,6 @@ from src.mcp_images import (
     select_images,
     with_image_summary,
     without_image_data,
-    without_image_data_in_text,
 )
 
 POLICY = ImagePolicy(
@@ -256,16 +254,6 @@ def test_image_data_is_stripped_from_tool_output_and_everything_else_is_kept():
     assert stripped["value"][2] == csv
     assert stripped["schema"] == schema["schema"]
     assert without_image_data("plain") == "plain"
-
-    as_text = json.dumps(output)
-    assert image not in without_image_data_in_text(as_text)
-    assert json.loads(without_image_data_in_text(as_text)) == stripped
-    deep = "[" * 1100 + '{"type":"image","data":"AAAA"}' + "]" * 1100
-    assert "AAAA" not in without_image_data_in_text(deep)
-    escaped = "[" * 1100 + r'{"type":"image","\u0064ata":"AAAA"}' + "]" * 1100
-    assert "AAAA" not in without_image_data_in_text(escaped)
-    for unchanged in ("plain text", '{"rows": [1, 2]} ', "[1, 2", '"quoted"'):
-        assert without_image_data_in_text(unchanged) == unchanged
 
 
 def test_the_tool_runtime_hands_images_to_the_model_and_keeps_their_bytes_out_of_transcript_and_review():

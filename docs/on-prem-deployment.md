@@ -90,7 +90,7 @@ run on this same host and compete with the gateway for its resources.
 
    # App-owned: everything EXCEPT the postgres data dirs.
    find /data -mindepth 1 -maxdepth 1 \
-       ! -name postgres ! -name dispatcher-postgres ! -name kai-agent-postgres \
+       ! -name postgres ! -name dispatcher-postgres \
        -exec chown -R 999:999 {} +
    chown 999:999 /data
 
@@ -890,7 +890,7 @@ credentials described under [Chat](#chat).
 
 Automatic upgrades resolve the chat provider from the `AGNES_CHAT_PROVIDER`
 deployment pin first, then the writable `${STATE_DIR}/instance.yaml`, defaulting
-to `kai-agent` when neither specifies a provider. YAML is read in the selected
+to `docker` when neither specifies a provider. YAML is read in the selected
 application image with a read-only state mount; host Python needs no PyYAML and
 the serving API need not be healthy. An unreadable or invalid configuration,
 unsupported provider, or unavailable parser runtime holds the running release
@@ -1417,11 +1417,10 @@ chat:
   docker_network: "agnes-apps"
 ```
 
-The default provider is `kai-agent`, which needs a turn engine that lives
-outside this repository. `chat.provider: docker` runs each session in a
-container on this host's own daemon and has no cloud sandbox dependency. It is
-also the more capable of the two: durable per-user workspaces, agent memory
-writes, operator-controlled egress, and enforced per-tool budgets.
+The provider is `docker` (the former `kai-agent` provider is removed). It runs
+each session in a container on this host's own daemon and has no cloud sandbox
+dependency: durable per-user workspaces, agent memory writes,
+operator-controlled egress, and enforced per-tool budgets.
 
 Prerequisites, all yours to provide:
 
@@ -1599,28 +1598,11 @@ Optional, behind the `computers` switch (off by default). It needs a host that c
 
 ### Pin the chat model
 
-The kai-agent turn engine reads the model it runs chat on from its own
-environment variable, `LLM_MODEL_NAME`, once at boot. When the variable is
-unset the engine's own schema default applies, and that default lags the
-current Claude generation. Neither a compose file nor `instance.yaml` sets it
-for you, so set it wherever you define the engine's environment, next to the
-`HOST_*` lines:
+The model chat runs on is the `chat.llm.model` setting, resolved on every turn;
+a model pinned on an agent wins. Set it in `/admin/server-config` so chat does
+not stay on a superseded model.
 
-```
-LLM_MODEL_NAME=claude-opus-5-5
-TITLE_MODEL_NAME=claude-haiku-5-5
-SUGGESTIONS_MODEL_NAME=claude-haiku-5-5
-```
-
-`LLM_MODEL_NAME` is the chat model; the other two are the cheap tier the
-engine uses for session titles and follow-up suggestions. Agnes ships
-`claude-opus-5-5` as the chat value, the first entry of `CURRENT_CLAUDE_MODELS`
-in [`connectors/llm/factory.py`](../connectors/llm/factory.py). The Terraform
-module writes the same three lines from its `kai_agent_model` and
-`kai_agent_utility_model` variables, and an `LLM_MODEL_NAME` entry in
-`kai_agent_env` overrides them for one deployment.
-
-If you skip this, chat answers on a superseded model and only your provider's
+Left on a superseded model, chat answers on it and only your provider's
 usage report shows it. Agnes does surface it after the fact: the
 `/admin/server-config` overview's **Chat** line names the model the most
 recent chat turn ran on and warns when that model is not a current one, and
@@ -1784,16 +1766,6 @@ Things the managed path provides that you now own:
   has no push. Without all of that the feature is off: no push notification is queued, the
   device registration answers `503 push_not_enabled`, and nothing is sent to
   Apple (Appendix A). Postgres app-state only.
-- **Converting Office files to PDF in chat.** The converter runs LibreOffice
-  without network access, using `unshare -rn` inside the container. Where the
-  container may not create a network namespace (the default Docker seccomp
-  profile blocks it), `.doc`, `.ppt`, `.odt`, `.odp` and `.rtf` uploads are
-  marked unavailable with the reason `network_isolation_unavailable`, because
-  they cannot be checked for links to outside resources, and are tried again
-  after ten minutes; `.docx`, `.pptx` and `.potx` still convert after that
-  check. The decision is made by the worker that runs LibreOffice, so in a
-  role-split deployment only the worker container needs the namespace
-  permission. Allow it there to convert the other formats.
 - **Infrastructure as code.** The compose path is a documented sequence, not a
   reproducible artifact. The upstream Terraform module targets one specific
   cloud; porting it is mostly mechanical — the secret fetch, the registry

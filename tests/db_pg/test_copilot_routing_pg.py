@@ -163,7 +163,7 @@ async def _ready(session, harness="copilot", version=3, expected=None):
     manager = ChatManager.__new__(ChatManager)
     manager._repo = chat_session_repo()
     manager._config = SimpleNamespace(provider="docker", harness=harness)
-    manager._provider = SimpleNamespace(provides_own_credentials=False)
+    manager._provider = SimpleNamespace()
     manager._known_protocol_sessions = set()
 
     async def drain():
@@ -1873,7 +1873,7 @@ def test_cancelled_readiness_publication_settles_before_same_reference_replaceme
         manager = ChatManager.__new__(ChatManager)
         manager._repo = chat_session_repo()
         manager._config = SimpleNamespace(provider="docker", harness="copilot")
-        manager._provider = SimpleNamespace(provides_own_credentials=False)
+        manager._provider = SimpleNamespace()
         manager._runner_installs = set()
         old = SimpleNamespace(sandbox_id="route-sandbox", pid=42)
         replacement = SimpleNamespace(sandbox_id="route-sandbox", pid=42)
@@ -2995,7 +2995,6 @@ def test_fresh_default_preparation_is_owned_deduplicated_and_has_no_paid_turn(co
         manager = ChatManager(
             provider=SimpleNamespace(
                 can_prepare=False,
-                provides_own_credentials=False,
                 syncs_workspace=True,
                 spawn=spawn,
                 prepare=prepare,
@@ -3073,7 +3072,7 @@ def test_retired_executor_retirement_requires_verified_termination_and_exact_cur
         await _ready(session, version=4 if proof == 4 else 2, expected=4)
         manager = ChatManager.__new__(ChatManager)
         manager._repo = chat_session_repo()
-        manager._provider = SimpleNamespace(provides_own_credentials=False)
+        manager._provider = SimpleNamespace()
         retired = []
 
         async def terminate(sandbox_id):
@@ -3233,8 +3232,7 @@ def test_retired_executor_crash_recovery_and_remote_stop_preserve_ownership(copi
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("own_credentials", [False, True])
-def test_legacy_pg_unknown_refs_keep_the_default_off_retirement_contract(routing_app, own_credentials):
+def test_legacy_pg_unknown_refs_keep_the_default_off_retirement_contract(routing_app):
     _, session, _, _ = routing_app
     removed = []
 
@@ -3244,7 +3242,7 @@ def test_legacy_pg_unknown_refs_keep_the_default_off_retirement_contract(routing
     async def run():
         manager = ChatManager.__new__(ChatManager)
         manager._repo = chat_session_repo()
-        manager._provider = SimpleNamespace(provides_own_credentials=own_credentials, destroy=destroy)
+        manager._provider = SimpleNamespace(destroy=destroy)
         manager._config = SimpleNamespace(harness="claude-code")
         current = manager._repo.get_session(session.id)
         assert current.relay_protocol_version is None
@@ -3296,7 +3294,7 @@ def test_retired_executor_retirement_holds_owner_and_exact_refs_through_physical
                 )
         manager = ChatManager.__new__(ChatManager)
         manager._repo = chat_session_repo()
-        manager._provider = SimpleNamespace(provides_own_credentials=False)
+        manager._provider = SimpleNamespace()
 
         async def terminate(sandbox_id):
             entered.set()
@@ -3360,7 +3358,7 @@ def test_cold_topic_renewal_requires_verified_retirement_and_keeps_history(copil
         async def verify(*, sandbox_id):
             return verified
 
-        manager._provider = SimpleNamespace(provides_own_credentials=False, destroy=destroy, verify_terminated=verify)
+        manager._provider = SimpleNamespace(destroy=destroy, verify_terminated=verify)
         message = manager._repo.append_message(
             session_id=session.id, role="assistant", content="Keep this Topic history"
         )
@@ -3412,7 +3410,7 @@ def test_retired_executor_retirement_refuses_missing_or_newly_renewed_owner_befo
             monkeypatch.setattr("app.chat.manager.chat_turns_repo", lambda: turns)
         manager = ChatManager.__new__(ChatManager)
         manager._repo = chat_session_repo()
-        manager._provider = SimpleNamespace(provides_own_credentials=False)
+        manager._provider = SimpleNamespace()
 
         async def forbidden(sandbox_id):
             raise AssertionError("Retirement without the held owner condition must not reach physical teardown")
@@ -3458,7 +3456,7 @@ def test_verified_foreign_native_retirement_keeps_the_topic_for_the_next_runtime
             )
         manager = ChatManager.__new__(ChatManager)
         manager._repo = ChatRepository(None)
-        manager._provider = SimpleNamespace(provides_own_credentials=True, destroy=forbidden)
+        manager._provider = SimpleNamespace(destroy=forbidden)
         manager._config = SimpleNamespace(harness="claude-code")
         message = manager._repo.append_message(
             session_id=session.id, role="assistant", content="Same Topic after runtime switch"
@@ -3547,9 +3545,7 @@ def test_retired_executor_retirement_intent_survives_a_remote_delete_after_local
         manager = ChatManager.__new__(ChatManager)
         manager._repo = chat_session_repo()
         manager._live = {}
-        manager._provider = SimpleNamespace(
-            provides_own_credentials=False, destroy=forbidden, verify_terminated=forbidden
-        )
+        manager._provider = SimpleNamespace(destroy=forbidden, verify_terminated=forbidden)
         manager._config = SimpleNamespace(provider="docker", harness="copilot")
         current = manager._repo.get_session(session.id)
         retiring = asyncio.create_task(manager._retire_fixed_refs(current))
@@ -3806,7 +3802,7 @@ def test_historical_gateway_reference_never_gets_native_authority_or_unverified_
     )
     manager = ChatManager.__new__(ChatManager)
     manager._repo = repo
-    manager._provider = SimpleNamespace(provides_own_credentials=False)
+    manager._provider = SimpleNamespace()
     manager._config = SimpleNamespace(provider="docker", harness="copilot")
     manager._live = {}
     manager._durable = DurableTurns(manager)

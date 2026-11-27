@@ -1440,11 +1440,6 @@ CATALOG: dict[str, AuditEvent] = {
         "teams.message", "read", "The Teams bot accepted an inbound personal chat message from a linked user."
     ),
     "slack.command": AuditEvent("slack.command", "mutation", "A Slack slash command was dispatched."),
-    "chat_upload.pdf_conversion": AuditEvent(
-        "chat_upload.pdf_conversion",
-        "mutation",
-        "A chat upload that could not be read was converted to PDF, or the conversion was refused or failed.",
-    ),
     "chat.session.create": AuditEvent("chat.session.create", "mutation", "A chat session was created."),
     "chat.session.open_in_full_chat": AuditEvent(
         "chat.session.open_in_full_chat",

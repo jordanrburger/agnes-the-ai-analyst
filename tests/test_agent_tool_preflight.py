@@ -242,14 +242,14 @@ def test_the_durable_response_and_the_polled_job_carry_the_snapshot_from_the_wor
     assert not any(key.startswith("tools_") for key in bare_body)
 
 
-def _kai(monkeypatch):
-    monkeypatch.setattr("src.agent_tool_preflight.current_engine", lambda: "kai")
+def _docker(monkeypatch):
+    monkeypatch.setattr("src.agent_tool_preflight.current_engine", lambda: "docker")
 
 
 def _toolset(**kwargs):
     from src.agent_tool_preflight import ToolsetOut
 
-    base = {"engine": "kai", "surface": "api", "checked_at": "2026-10-09T10:00:00+00:00", "check": "ok"}
+    base = {"engine": "docker", "surface": "api", "checked_at": "2026-10-09T10:00:00+00:00", "check": "ok"}
     return ToolsetOut(**{**base, **kwargs})
 
 
@@ -293,7 +293,7 @@ def test_a_failed_check_is_a_failed_snapshot_in_every_consumer(seeded_app, monke
     from cli.tool_preflight_text import toolset_lines
     from src.agent_tool_preflight import run_start_toolset, toolset_prompt_section
 
-    _kai(monkeypatch)
+    _docker(monkeypatch)
     monkeypatch.setattr("src.agent_tool_preflight._resolve_engine", lambda *_a: 1 / 0)
     seed = _seed()
     snapshot = run_start_toolset(seed["agent"], seed["owner_id"], "api")

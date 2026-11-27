@@ -36,20 +36,7 @@ class SlackConfig:
 @dataclass(frozen=True)
 class ChatConfig:
     enabled: bool = False
-    # Sandbox provider id. ``kai-agent`` (the embedded kai-agent turn engine
-    # — sessions run on the engine's own agent loop + sandbox, see
-    # app/chat/kai_engine_provider.py; requires the KAI_HOST_JWT_SECRET host
-    # wiring from app/api/kai.py) and ``docker`` (self-hosted containers,
-    # driven through the apps-runner sidecar) are the production-supported
-    # values; a further variant would extend the gate in ``app/main.py``.
-    # The ``e2b`` provider was removed in 0.89.0 — a stale ``provider: e2b``
-    # boots with chat disabled and an actionable error log.
-    provider: str = "kai-agent"
-    # Where the embedded engine listens, for ``provider: kai-agent`` only.
-    # The default is the compose service name the customer-instance module
-    # materializes; the engine is loopback/compose-network-only by design,
-    # so this is never a public URL.
-    kai_agent_url: str = "http://kai-agent:3000"
+    provider: str = "docker"
     harness: str = "claude-code"
     concurrency_per_user: int = 3
     idle_ttl_seconds: int = 30 * 60
@@ -139,11 +126,6 @@ class ChatConfig:
     # Host-wide ceiling on live sandboxes, checked at spawn on top of
     # ``concurrency_per_user``.
     docker_max_total_sandboxes: int = 10
-    kai_max_total_sandboxes: int = 20
-    kai_stop_paused_after_s: int = 3600
-    sidecar_max_parts: int = 40
-    sidecar_continuation_streak_cap: int = 40
-    sidecar_progress_ttl_hours: int = 24
     replay_stream_ttl_hours: int = 24
     # Lifecycle when the last sink detaches: "pause" (snapshot, resumable)
     # or "kill" (legacy cost-minimizing behavior).
@@ -508,18 +490,6 @@ def _effective_chat_int(config_value: int, key: str, floor: int = 1) -> int:
     return value
 
 
-def sidecar_max_parts(config: ChatConfig) -> int:
-    return _effective_chat_int(config.sidecar_max_parts, "sidecar_max_parts")
-
-
-def sidecar_continuation_streak_cap(config: ChatConfig) -> int:
-    return _effective_chat_int(config.sidecar_continuation_streak_cap, "sidecar_continuation_streak_cap")
-
-
-def sidecar_progress_ttl_hours(config: ChatConfig) -> int:
-    return _effective_chat_int(config.sidecar_progress_ttl_hours, "sidecar_progress_ttl_hours")
-
-
 def replay_stream_ttl_seconds() -> int:
     return 3600 * _effective_chat_int(ChatConfig.replay_stream_ttl_hours, "replay_stream_ttl_hours")
 
@@ -546,7 +516,7 @@ def _resolve_chat_enabled(raw: dict) -> bool:
 
 def _resolve_chat_provider(raw: dict) -> str:
     """``chat.provider`` resolution: ``AGNES_CHAT_PROVIDER`` env > the
-    ``provider`` key in the parsed ``chat:`` block > ``"kai-agent"``.
+    ``provider`` key in the parsed ``chat:`` block > ``"docker"``.
 
     The env override exists so INFRASTRUCTURE can pin the provider durably:
     the deployment env rides code-reviewed Terraform (the ``customer-instance``
@@ -560,26 +530,7 @@ def _resolve_chat_provider(raw: dict) -> str:
     env = (os.environ.get("AGNES_CHAT_PROVIDER") or "").strip()
     if env:
         return env
-    return _raw_str(raw, "provider", "kai-agent")
-
-
-def _resolve_kai_agent_url(raw: dict) -> str:
-    """``chat.kai_agent_url`` resolution: ``AGNES_CHAT_KAI_AGENT_URL`` env >
-    the ``kai_agent_url`` key > ``"http://kai-agent:3000"``.
-
-    Same precedence convention and same motivation as
-    :func:`_resolve_chat_provider` — the provider it configures is pinned from
-    the deployment env, so its endpoint has to be pinnable the same way or the
-    pair can only ever be half-configured from infrastructure. It also makes
-    the provider reachable from a laptop: the default names a compose service,
-    which does not resolve outside the compose network, and the local-dev flow
-    deliberately runs without an ``instance.yaml`` (see
-    ``docs/kai-agent-local-dev.md``).
-    """
-    env = (os.environ.get("AGNES_CHAT_KAI_AGENT_URL") or "").strip()
-    if env:
-        return env
-    return _raw_str(raw, "kai_agent_url", "http://kai-agent:3000")
+    return _raw_str(raw, "provider", "docker")
 
 
 def _main_ai_section(data: dict) -> dict:
@@ -612,7 +563,6 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
             # infra-pinned provider — without this the first boot ran the
             # default provider regardless of the deployment env.
             provider=_resolve_chat_provider({}),
-            kai_agent_url=_resolve_kai_agent_url({}),
             approvals_enabled=_resolve_chat_approvals({}),
         )
     data = yaml.safe_load(instance_yaml.read_text()) or {}
@@ -635,7 +585,6 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
     return ChatConfig(
         enabled=_resolve_chat_enabled(raw),
         provider=_resolve_chat_provider(raw),
-        kai_agent_url=_resolve_kai_agent_url(raw),
         harness=_raw_str(raw, "harness", "claude-code"),
         concurrency_per_user=_raw_int(raw, "concurrency_per_user", DEFAULT_CONCURRENCY_PER_USER),
         idle_ttl_seconds=_raw_int(raw, "idle_ttl_seconds", 30 * 60),
@@ -660,11 +609,6 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         docker_egress_allow_hosts=[str(h) for h in (raw.get("docker_egress_allow_hosts") or [])],
         docker_egress_proxy_url=_raw_str(raw, "docker_egress_proxy_url", "http://agnes-egress-proxy:3128"),
         docker_max_total_sandboxes=_raw_int(raw, "docker_max_total_sandboxes", 10),
-        kai_max_total_sandboxes=_raw_int(raw, "kai_max_total_sandboxes", 20),
-        kai_stop_paused_after_s=_raw_int(raw, "kai_stop_paused_after_s", 3600),
-        sidecar_max_parts=_raw_int(raw, "sidecar_max_parts", 40),
-        sidecar_continuation_streak_cap=_raw_int(raw, "sidecar_continuation_streak_cap", 40),
-        sidecar_progress_ttl_hours=_raw_int(raw, "sidecar_progress_ttl_hours", 24),
         replay_stream_ttl_hours=_raw_int(raw, "replay_stream_ttl_hours", 24),
         on_detach=_parse_on_detach(raw),
         detach_linger_seconds=detach_linger_seconds,
@@ -847,9 +791,9 @@ def sandbox_rails_url(provider: str = "") -> str:
       DNS. It can reach the app over compose DNS (``http://app:8000``) and
       nothing else, so a **container-reachable** address wins:
       ``AGNES_INTERNAL_URL`` → ``SERVER_URL`` → loopback.
-    * everything else (the embedded ``kai-agent`` engine's sandbox) — a remote
-      microVM that egresses from the public internet and cannot resolve a
-      compose service name at all, so the **public** origin wins:
+    * everything else — a remote sandbox that egresses from the public
+      internet and cannot resolve a compose service name at all, so the
+      **public** origin wins:
       ``SERVER_URL`` → ``AGNES_INTERNAL_URL`` → loopback.
 
     ``AGNES_INTERNAL_URL`` is read by nothing outside this chain (the

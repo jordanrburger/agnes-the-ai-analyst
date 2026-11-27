@@ -196,11 +196,7 @@ class ChatRepository:
         private: bool = False,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id instead of taking a
-        generated ``chat_<hex>`` one. Needed when an external turn engine
-        shares the row's key and constrains its shape: the embedded
-        ``kai-agent`` engine stores the chat id in a Postgres ``uuid`` column,
-        so ``chat_<hex>`` is rejected outright and the two sides could not key
-        off one value (``app/api/kai.py``). Omitted ⇒ generated, as before.
+        generated ``chat_<hex>`` one. Omitted ⇒ generated.
 
         ``profile_context`` (0171) is the companion binding; see the Postgres
         repository. On the frozen DuckDB backend it is REFUSED, not dropped.

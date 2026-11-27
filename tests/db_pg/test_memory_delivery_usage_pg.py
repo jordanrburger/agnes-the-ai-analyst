@@ -75,31 +75,6 @@ def test_a_switched_off_instance_records_nothing(world, monkeypatch):
     assert _rows("chat-4") == []
 
 
-def test_the_engine_tarball_records_delivery_and_a_refetch_adds_nothing(world):
-    from app.api.kai import _session_memory_members
-
-    finance = world.approve("Payroll closes on day three.", domains=["md_finance"])
-    owner = world.add_user("both1")
-    _session_memory_members(_session("chat-5"), None, owner)
-    _session_memory_members(_session("chat-5"), None, owner)
-    assert _rows("chat-5") == [("delivered", finance, 1)]
-
-
-def test_a_failed_engine_render_records_nothing(world, monkeypatch):
-    import app.api.memory as memory_api
-    from app.api.kai import _session_memory_members
-
-    world.approve("Payroll closes on day three.", domains=["md_finance"])
-    owner = world.add_user("both1")
-
-    def _fail(*a, **k):
-        raise RuntimeError("bundle unavailable")
-
-    monkeypatch.setattr(memory_api, "build_agent_bundle", _fail)
-    assert _session_memory_members(_session("chat-6"), None, owner) == {}
-    assert _rows("chat-6") == []
-
-
 def _transcript(session_id: str) -> bytes:
     turns = [
         {"type": "user", "sessionId": session_id, "timestamp": "2026-10-14T09:00:00Z", "message": {"content": "hi"}},

@@ -31,7 +31,6 @@ LOCKED_SWITCHES = {
     "data_apps_allow_same_origin": ("data_apps", "allow_same_origin"),
     "agent_inbound_triggers": ("agents", "inbound_triggers", "enabled"),
     "agent_profiles": ("agent_profiles", "enabled"),
-    "kai_broker_mcp_enabled": ("kai", "broker_mcp_enabled"),
 }
 RETIRED_KEY: ConfigPath = ("data_source", "keboola", "skip_unchanged")
 UNSET_PROBE_KEY: ConfigPath = ("features", "news_enabled")

@@ -1681,7 +1681,8 @@ approved definition, and each number is marked *verified* only while the
 approval still stands, the data behind it can be traced and it is fresh
 enough. A number from your own SQL is never verified; if the approval is
 revoked or the metric changes, its rows are withheld until you publish a new
-version. Readers open *Check numbers* in the document menu to see, on a page
+version. A withheld number's tile says why it is empty, for example that the
+certified query changed after it was certified. Readers open *Check numbers* in the document menu to see, on a page
 the document's author cannot change, who approved the metric, how old the data
 is and when it expires. This works the same in shared and per-reader reports:
 a number is verified because of how it is computed, not because of who looks.

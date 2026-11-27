@@ -54,7 +54,7 @@ function readiness(
     enabled: true,
     anthropic_api_key_source: key.set ? 'page' : 'unset',
     anthropic_api_key_server_fallback: false,
-    provider: 'kai-agent',
+    provider: 'docker',
     llm_provider: 'anthropic',
     follows_main: false,
     runs_without_claude: false,
@@ -365,14 +365,14 @@ describe('AreaConnections', () => {
       chatReadiness: vi
         .fn()
         .mockResolvedValue(
-          readiness({ missing: ['kai_host_jwt_secret'] }, { set: true, required: true }),
+          readiness({ missing: ['apps_runner_token'] }, { set: true, required: true }),
         ),
     })
     renderIn(
       <AreaConnections api={{} as never} data={settings('keboola')} area="chat" client={c} />,
     )
     expect(await screen.findByText('Chat is missing something')).toBeInTheDocument()
-    expect(screen.getByText(/the chat engine secret on the server/)).toBeInTheDocument()
+    expect(screen.getByText(/the sandbox runner token on the server/)).toBeInTheDocument()
   })
 
   it('runs chat through the LLM gateway and stores the key it needs there', async () => {

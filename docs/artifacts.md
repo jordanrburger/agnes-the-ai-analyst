@@ -7370,8 +7370,7 @@ a bare id. The title is the author's: the untrusted-content notices cover it.
 The chat does not rely on the model doing that. `app/chat/artifact_sources.py`
 derives, from the turn's own SUCCESSFUL artifact tool calls, which artifacts
 an answer was built from — CONTENT reads only: MCP `artifact_read` /
-`artifact_query` under the Agnes server (`mcp__agnes__…`, the native
-runner) or the kai engine's host server (`mcp__host__…`) (a metadata read,
+`artifact_query` under the Agnes server (`mcp__agnes__…`) (a metadata read,
 `artifact_get` / `artifact_data`, CLI `show` / `data`, is not a source),
 never a bare or foreign-server name (a workspace MCP server can register a
 tool called `artifact_read`), or the docker runtime's `agnes artifact …` in
@@ -7603,8 +7602,7 @@ stream (`app/api/agent_sse.py`) forwards a fixed field set, so an `agnes
 chat` client gets the plain reason and the truncated `command` only. The
 seam understands three tool namings: `mcp__agnes__<tool>` (the native runner's stdio
 server), `mcp__agnes-foundation__<tool>` (the native runner's `agnes-foundation`
-HTTP server, [ADR 0012](adr/0012-native-sandbox-foundation-mcp.md)) and
-`mcp__host__<tool>` (the kai engine). The stdio `agnes mcp` server
+HTTP server, [ADR 0012](adr/0012-native-sandbox-foundation-mcp.md)). The stdio `agnes mcp` server
 (`cli/mcp/server.py`) does not register `artifact_comment`,
 `artifact_comment_reply` or `artifact_update`, so on the native runner they
 arrive through `agnes-foundation` and get the previewed card there; an agent
@@ -7842,24 +7840,13 @@ say-so. The reader's own identity, grants and budget apply throughout; a
 Because the pin is a prompt, an Editor's edit to the agent reaches a running
 session at its next turn: the manager fingerprints the pin's instructions at
 spawn, compares at every turn, and replaces the runner with one materialized
-on the current text (same artifact, same version, same pin id) — on the
-native providers. The `kai-agent` engine keeps its own SDK process and reads
-the workspace tarball only when it starts a fresh one; nothing Agnes can call
-forces that, so there a pin whose current instructions differ from the
-fingerprint stored in the binding refuses the next turn instead
-(`companion_persona_changed`: "the instructions for this artifact's chat
-changed — start a new conversation"), and the new conversation spawns on the
-current instructions. The stored fingerprint, not the runner's in-memory
-one, is what kai compares, so a gateway restart (after which nothing knows
-what persona the engine's process runs on) is not mistaken for an edit. Refusing beats pretending: a "refreshed" handle over the
-same engine process would still carry the old prompt.
+on the current text (same artifact, same version, same pin id).
 
 **What a pin never brings.** Nothing of the pin owner's: no memory notebook
 (a companion materializes no notebook at all — not the pinned agent's and not
 the reader's default agent's, and `POST /api/v1/sessions/{id}/memories`
 answers `403 companion_memory_writes_disabled`), no credentials, no
-execution profile or `git` claim (the kai `sandbox_profile` claim is minted
-for the reader's default agent), no standing unattended approvals (every
+execution profile or `git` claim, no standing unattended approvals (every
 write shows a card; companions exist on the web surface only), no budget or
 model, and no delegation (`@delegate` answers `denied: companion_session`).
 This is mitigation, not isolation: a hostile pin can still try to talk the
@@ -7875,9 +7862,7 @@ stored reference, the switch and `chat_enabled` are still on, the pinned
 version is still a published one, the pin is unchanged and the agent is not
 deleted. A failure refuses — the reader sees a `companion_access` error frame
 and an audit row `chat.companion_denied` (reason and stage, never content) is
-written — and never falls back to a plain chat, on either provider (the kai
-workspace route answers `409`, which the engine treats as fatal, rather than
-`204`, and a companion whose overlay cannot be rendered for any reason is
+written — and never falls back to a plain chat, (a companion whose overlay cannot be rendered for any reason is
 refused rather than shipped with the default agent's persona; the web socket
 closes with `4409 companion_access_revoked`, which the client does not retry).
 Forwarded continuations (an approval or answer relayed from another gateway)
@@ -8236,7 +8221,7 @@ companion has.
 Every seam that re-validates a companion re-validates a bound conversation,
 through one predicate (`is_artifact_bound`): session creation, every turn
 (both ingress paths), delivery, spawn, resume, reconnect, the crash respawn,
-an affirmative approval or answer, and the kai-agent workspace fetch. The
+and an affirmative approval or answer. The
 validator runs the companion's order without the version check — readable
 (404) → instance switch and `chat_enabled` (409) → pin unchanged → pinned
 agent alive. When chat is turned off or the pin changes, the conversation

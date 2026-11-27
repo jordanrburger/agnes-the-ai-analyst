@@ -631,10 +631,6 @@ class DockerSandboxProvider:
     ) -> DockerSandboxHandle:
         if not self._image:
             raise RuntimeError("chat.docker_image missing — refusing to spawn chat sandbox")
-        # An agent execution profile's template picks its image from
-        # ``chat.docker_images``; an unmapped template (possibly meant for the
-        # kai engine only) runs the default image — there is still a sandbox
-        # to run. The sidecar's image-prefix allowlist applies either way.
         image = self._images.get(sandbox_template, self._image) if sandbox_template else self._image
         if sandbox_template and sandbox_template not in self._images:
             logger.info(

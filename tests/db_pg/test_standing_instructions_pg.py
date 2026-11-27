@@ -533,8 +533,7 @@ def _next_turn(manager, live, session_user):
     return note
 
 
-def test_both_engines_pick_up_an_edit_and_an_undo_at_the_next_turn(world, tmp_path):
-    from app.api.kai import _standing_instruction_members
+def test_the_runner_picks_up_an_edit_and_an_undo_at_the_next_turn(world, tmp_path):
     from app.chat.types import Surface
     from src.repositories import chat_session_repo
     from src.standing_instructions import delivery, resolver, service
@@ -543,14 +542,12 @@ def test_both_engines_pick_up_an_edit_and_an_undo_at_the_next_turn(world, tmp_pa
     manager = SimpleNamespace(_repo=chat_session_repo())
     live = SimpleNamespace(chat_id=session.id, standing_instructions_version=delivery.materialize(session, tmp_path))
     rules_file = tmp_path / ".claude" / "rules" / resolver.RULES_FILENAME
-    kai_member = ".claude/rules/standing_instructions.md"
     assert _next_turn(manager, live, GRANTEE) == ""
 
     added = service.add(world.agent_id, "grantee1", "Always answer in Czech", source="web")
     note = _next_turn(manager, live, GRANTEE)
     assert "Always answer in Czech" in note and "replaces every earlier" in note
     assert _next_turn(manager, live, GRANTEE) == ""
-    assert "Always answer in Czech" in _standing_instruction_members(session)[kai_member].decode()
     delivery.materialize(session, tmp_path)
     assert "Always answer in Czech" in rules_file.read_text()
 

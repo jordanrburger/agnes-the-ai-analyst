@@ -8237,8 +8237,7 @@ def _v122_to_v123(conn: duckdb.DuckDBPyConnection) -> None:
 
     ``parts`` stores the sequence instead: ``[{type:'text'|'tool', …}]``, with
     a tool entry carrying its own ``state``/``result``/``is_error``. See
-    ``app/chat/message_parts.py`` for the shape and why it mirrors the one
-    ``apps/kai-agent`` persists.
+    ``app/chat/message_parts.py`` for the shape.
 
     Additive and nullable, with NO backfill: the ordering a historical row
     lost cannot be recovered from ``content`` + ``tool_calls`` — the positions

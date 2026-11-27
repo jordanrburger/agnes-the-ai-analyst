@@ -150,23 +150,6 @@ def test_sse_and_streamable_hit_same_executor(env, monkeypatch):
     ]
 
 
-def test_kai_engine_calls_are_labelled_kai(env, monkeypatch):
-    from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID
-
-    app = env["client"].app
-    _access()
-    _route(monkeypatch, app, {})
-    person = create_access_token("ua", "ua@test.com")
-    monkeypatch.setattr(
-        "app.api.mcp_streamable.get_access_token",
-        lambda: SimpleNamespace(token=person, client_id=KAI_BROKER_CLIENT_ID),
-    )
-    out = asyncio.run(_streamable_tool(app, "apify_search_actors")(keywords="maps"))
-    assert out["ok"] is True, out
-    rows = _rows(env, "SELECT reported_transport FROM access_usage WHERE id = :i", i=out["usage_id"])
-    assert rows == [{"reported_transport": "kai"}]
-
-
 def test_native_sandbox_calls_are_labelled_native(env, monkeypatch):
     from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
 

@@ -170,7 +170,7 @@ hard ceiling.
 ### Pinning the proxy and Postgres images
 
 The reverse proxy runs `caddy:2-alpine` and every Postgres side-car (the
-app-state `postgres`, plus `kai-agent-pg` and `dispatcher-pg` where enabled)
+app-state `postgres`, plus `dispatcher-pg` where enabled, and `kai-agent-pg` where the deprecated Kai engine overlay is still on)
 runs `postgres:16-alpine`. To pin them by digest instead, typically to images
 in a registry you control, set the module variables `caddy_image` and
 `postgres_image`:
@@ -1542,8 +1542,7 @@ to spare. Separate replicas let Caddy choose a process per request.
   reach a replica chosen by Docker DNS for each new connection, and `app` on
   `agnes-dataapps-internal` when hosted data apps are on (see above). The
   process that answers `app` on the default network (the gateway, in a split
-  that retires `app`) keeps that alias, because the kai engine callbacks and
-  the Caddy TLS check for data app hosts call `app:8000`. A scheduler whose
+  that retires `app`) keeps that alias, because the Caddy TLS check for data app hosts call `app:8000`. A scheduler whose
   `API_URL` points at `api` reaches the replicas, and its semantic auto-draft
   sweep then finds no chat manager and drafts nothing; point it at the
   gateway if that job matters. Services that waited for `api` wait for
@@ -2208,33 +2207,25 @@ unit/contract tests:
 ## Cloud-chat host requirements
 
 Agnes can serve a zero-install web chat and Slack DM bot at `/chat`.
-Sessions run on one of two providers: the embedded **kai-agent** turn
-engine (the default — the engine owns the agent loop and its own
-execution sandbox, so Agnes spawns nothing per session) or **docker**
-(a self-hosted container per session on the host's own Docker daemon).
+Sessions run on the **docker** provider: a self-hosted container per session on
+the host's own Docker daemon. The former embedded **kai-agent** turn engine
+provider is removed; see
+[`cloud-chat.md`](cloud-chat.md#removed-the-kai-agent-provider). The
+`customer-instance` Terraform module still accepts `kai_agent_enabled` and the
+`kai_agent_*` variables; they are deprecated and will be removed in a follow-up
+change, so leave `kai_agent_enabled` at `false` and set `chat_provider = "docker"`.
 
-**Full operator guide** — provider setup, prerequisites, and how to
-choose between them: [`cloud-chat.md`](cloud-chat.md)
+**Full operator guide** — provider setup and prerequisites: [`cloud-chat.md`](cloud-chat.md)
 
 ### Agnes server floor
 
-Under the default kai-agent provider the Agnes server itself needs only:
+The Agnes server itself needs only:
 
 - 2 GB RAM (FastAPI + ChatManager + chat_repo + WS connections)
 - 1 vCPU for small teams; bump if you regularly host 50+ concurrent WS
   clients
 
-The engine's chat model is also the deployment's to set: the engine reads
-`LLM_MODEL_NAME` from its own environment at boot and falls back to an older
-default of its own when it is unset. Agnes ships `claude-opus-5-5`; the
-Terraform module writes it from `kai_agent_model`, and a compose deployment
-puts the line in the engine's env file. The `/admin/server-config` overview
-shows the model the last chat turn ran on and warns when it is not current.
-See [`on-prem-deployment.md`](on-prem-deployment.md) → *Pin the chat model*.
-
-The engine sidecar (and whatever sandbox infrastructure it manages) is
-sized by the deployment, not by the Agnes app. Under the docker provider,
-sandboxes run on the Agnes host itself — budget the per-sandbox bounds
+Sandboxes run on the Agnes host itself — budget the per-sandbox bounds
 (`chat.docker_mem_limit` × `chat.docker_max_total_sandboxes`) on top of
 the floor above; see [`cloud-chat.md`](cloud-chat.md) → *Docker provider
 (self-hosted)*.
@@ -2347,11 +2338,10 @@ the chat surfaces to gateway-role upstreams:
   artifact viewer's "Reading now" roster and its Show/Hide cursor choice: both
   read or update the live-cursor rooms, which live in memory in the gateway
   process that also serves the reader host's `/p/*/presence/*`;
-- the LLM broker the chat sandboxes and the kai-agent engine call through
+- the LLM broker the chat sandboxes call through
   the public host, `/api/broker/anthropic` and `/api/broker/anthropic/*`
   (it resolves the ticket's session through the `ChatManager`); the other
   broker surfaces, OTLP among them, stay on the api replicas;
-- the kai-agent engine's callbacks, `/api/kai/*`;
 - `/api/admin/semantic-auto-draft-sweep`, which runs a headless chat
   session, and the `/admin/chat` pages;
 - the older MCP SSE transport, `/api/mcp/sse` and `/api/mcp/messages/*`,

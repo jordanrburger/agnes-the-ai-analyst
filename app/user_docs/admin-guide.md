@@ -599,8 +599,7 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   then asks for an approval again unless something else already allows the
   call, and a workflow can no longer read with the tool: a workflow that was
   activated while the tool was marked stops until you mark the tool again.
-  Chat on the kai engine
-  follows `--mutating` only and does not change. A tool that can
+  A tool that can
   change data cannot be marked read-only. `agnes admin mcp tool list` shows
   the mark in its `READ_ONLY` column. The mark needs the Postgres app-state
   backend; on the legacy DuckDB backend the source's page says so and offers
@@ -895,19 +894,6 @@ the bot token also pauses mentions until Slack confirms the replacement
 bot's identity; a failed lookup does not reuse the previous bot's identity.
 Saving the same bot token again keeps the confirmed identity.
 
-When the Cloud chat provider is `kai-agent` and its engine secret is set,
-**Chat sandboxes — E2B API key** appears in the same page. Paste the E2B key
-there to store it in the secrets vault; it is never shown again. The key takes
-effect after the operator runs `sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply` on the server
-or at the next server boot. The apply restarts only the Kai engine and
-interrupts any turns running at that moment. The **E2B domain** field in the
-same panel picks which of the two E2B endpoints the key's team lives on,
-`e2b.dev` or `e2b-juliett.dev` (EU); "Not set here" keeps the deployment's
-setting. It takes effect the same way. The same settings are available as
-`agnes admin kai e2b-key status|set|clear` and `agnes admin kai e2b-domain
-set`. Storing the key or the domain requires the Postgres app-state backend; on a
-DuckDB-backed instance the save is refused with a message saying so.
-
 To send the instance's traces (model calls, agent turns) to your own
 OpenTelemetry collector, enter its address under **Trace export (OTLP)**
 and store the collector's credential in the **Trace export — auth
@@ -1036,21 +1022,13 @@ next message. While chat uses the provider, you can't remove it or
 clear its Anthropic address until you send chat's Claude calls elsewhere.
 
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
-using is paused and kept, so the next message resumes it where it left off,
-but a paused sandbox still holds its memory. After **chat →
-kai_stop_paused_after_s** seconds paused (3600 by default, `0` to keep it
-paused), it is stopped instead: that releases its memory and keeps its files,
-and the chat's next message starts it again, which takes a second or so longer
-than resuming a paused one. **chat →
-kai_max_total_sandboxes** limits how many sandboxes one host keeps, running
-and paused together (20 by default, `0` for no limit). When a new chat needs
-one past the limit, the sandbox paused longest is removed first, together
-with the files its agent wrote; the conversation itself stays and continues
-in a fresh sandbox. A running sandbox is never removed, so when every one is
-in use the new chat is refused until one frees up. Lowering the limit takes
-effect within seconds. `agnes doctor` shows how many sandboxes the host is
-keeping against the limit. The limit applies to the `kai-agent` chat
-provider when its sandboxes run on the server itself.
+using is paused and kept, so the next message resumes it where it left off.
+**chat → paused_ttl_seconds** sets how long a paused sandbox is kept before it
+is removed (7 days by default); the conversation itself stays and continues in
+a fresh sandbox. **chat → docker_max_total_sandboxes** limits how many
+sandboxes one host keeps (10 by default). A running sandbox is never removed,
+so when every one is in use the new chat is refused until one frees up.
+The limit applies to the Docker chat provider, whose sandboxes run on the server itself.
 
 Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a
