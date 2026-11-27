@@ -32,8 +32,6 @@ LINES_PER_PAGE = 45
 
 
 def _page_lines(page: int) -> list[str]:
-    # ~80 chars a line, ~3,600 chars a page: a chunk (3,200 chars) is about a
-    # page, so chunks land on page boundaries and inside pages both.
     return [
         f"p{page}w{line:02d} " + " ".join(f"word{page}x{line}x{k}" for k in range(6)) for line in range(LINES_PER_PAGE)
     ]
@@ -112,20 +110,13 @@ def _assert_pdf_chunk_pages(chunks) -> None:
         if chunk.text.lstrip().startswith(f"p{token}w"):
             assert chunk.page == token, chunk.text[:80]
         else:
-            # Started mid-line: on the first token's page, or the tail of the page before it.
             assert chunk.page in (token, token - 1), chunk.text[:80]
 
 
-# Few, broad tests on purpose: CI budgets test CPU per test, and each of these
-# checks one behaviour end to end on the same generated documents.
-
-
 def test_page_starts_from_markers_offsets_and_names():
-    # Source type comes from the name (and, for a SharePoint conversion, its path).
     assert source_kind("Quarterly report.pdf", "md") == "pdf"
     assert source_kind("Board deck.PPTX", "md") == "slides"
     assert source_kind("legacy.ppt", "markdown") == "slides"
-    # A markdown file's own name never proves it is a conversion.
     assert source_kind("report.pdf.md", "md") is None
     assert source_kind("upload.pdf", "pdf") == "pdf"
     assert source_kind("x", "pptx") == "slides"
@@ -138,11 +129,8 @@ def test_page_starts_from_markers_offsets_and_names():
     assert stored_source_name("notes.md", "Team/notes.md") == "notes.md"
     assert stored_source_name("notes.md", None) == "notes.md"
     assert stored_source_name("handbook.pdf", "handbook.pdf") == "handbook.pdf"
-    # A path moved aside by a name clash loses its suffix: no pages, never wrong ones.
     assert source_kind(stored_source_name("report.md", "Finance/report.pdf~abc123"), "md") is None
 
-    # PDF separators: the n-th opens page n+1, blank pages included; a separator
-    # belongs to the page it opens.
     text = PAGE_BREAK.join(["one", "two", "", "four"])
     starts = pdf_page_starts(text)
     assert [p for _, p in starts] == [1, 2, 3, 4]
@@ -151,22 +139,19 @@ def test_page_starts_from_markers_offsets_and_names():
     assert stripped.startswith("---")
     assert page_at(pdf_page_starts(stripped), stripped.index("three")) == 3
 
-    # A rule inside one page is escaped so it does not count as a page.
     pages = ["first\n\n---\n\nstill first", "---\n\nsecond", "third\n---"]
     ruled = PAGE_BREAK.join(neutralize_page_breaks(p) for p in pages)
     ruled_starts = pdf_page_starts(ruled)
     assert [p for _, p in ruled_starts] == [1, 2, 3]
     assert [page_at(ruled_starts, ruled.index(w)) for w in ("still first", "second", "third")] == [1, 2, 3]
-    assert neutralize_page_breaks("Title\n---") == "Title\n---"  # setext heading untouched
+    assert neutralize_page_breaks("Title\n---") == "Title\n---"
 
-    # Slide markers; text before the first slide has no slide.
     deck = "intro\n<!-- Slide number: 1 -->\nA\n\n<!-- Slide number: 2 -->\nB"
     slides = slide_starts(deck)
     assert [p for _, p in slides] == [1, 2]
     assert page_at(slides, 0) is None
     assert page_at(slides, deck.index("B")) == 2
 
-    # Offsets recorded while joining keep the text byte-for-byte.
     joined, joined_starts = joined_page_starts(["  ", "first page", "", "third page  "], "\n\n")
     assert joined == "\n\n".join(["  ", "first page", "", "third page  "]).strip()
     assert page_at(joined_starts, joined.index("first")) == 2
@@ -182,12 +167,10 @@ def test_chunk_pages_never_change_chunk_text():
     assert all(c.page is None for c in without)
     _assert_pdf_chunk_pages(with_pages)
 
-    # A chunk starting inside a separator takes the page it opens.
     two = PAGE_BREAK.join(["a" * 3000, "b" * 3000])
     for chunk in chunk_text(extract_text_content(two, "md", "r.pdf"), target_chars=1000, overlap_chars=0):
         assert chunk.page == (1 if chunk.text.lstrip()[0] == "a" else 2), chunk.text[:20]
 
-    # Offsets survive control-character cleanup.
     dirty = PAGE_BREAK.join(["\x00" * 50 + "a" * 1500, "\x01" * 70 + "b" * 1500, "c" * 1500])
     cleaned = chunk_text(extract_text_content(dirty, "md", "r.pdf"), target_chars=400, overlap_chars=0)
     assert all("\x00" not in c.text and "\x01" not in c.text for c in cleaned)
@@ -197,7 +180,6 @@ def test_chunk_pages_never_change_chunk_text():
         if first in expected:
             assert chunk.page == expected[first], chunk.text[:20]
 
-    # Markdown that is not a converted PDF: a rule is a rule, not a page.
     notes = extract_text_content("intro\n\n---\n\nnext section", "md", "notes.md")
     assert notes.page_starts == []
     assert all(c.page is None for c in chunk_text(notes))
@@ -210,11 +192,10 @@ def test_passage_page_matches_the_document_page_for_every_passage():
     for chunk in chunks:
         for m in _PAGE_TOKEN.finditer(chunk.text):
             if m.start() and chunk.text[m.start() - 1] != "\n":
-                continue  # only whole tokens at a line start
+                continue
             assert passage_page(chunk.text, chunk.page, "pdf", m.start()) == int(m.group(1)), m.group(0)
             checked += 1
     assert checked > 200
-    # Most chunks run onto a second page: the reason passages need their own page.
     assert sum(1 for c in chunks if PAGE_BREAK in c.text) >= len(chunks) // 2
 
     slides = "end of slide 3\n\n<!-- Slide number: 4 -->\nfour\n\n<!-- Slide number: 5 -->\nfive"
@@ -228,7 +209,6 @@ def test_pdf_pages_from_pypdf_upload_and_from_a_stored_conversion(tmp_path, monk
     import src.ingest.text_extract as te
     from pypdf import PdfReader
 
-    # Upload read by pypdf: same text as before, plus page offsets.
     monkeypatch.setattr(te, "_try_docling", lambda path: None)
     upload = _write_pdf(tmp_path, "report.pdf", [_page_lines(1), _page_lines(2), [], _page_lines(4)])
     result = extract_text(str(upload), "pdf")
@@ -239,7 +219,6 @@ def test_pdf_pages_from_pypdf_upload_and_from_a_stored_conversion(tmp_path, monk
     _assert_pdf_chunk_pages(chunks)
     assert {c.page for c in chunks} == {1, 2, 4}
 
-    # Converter markdown (structure pass), as the SharePoint crawl stores and re-reads it.
     pytest.importorskip("pypdfium2")
     source = _write_pdf(tmp_path, "source.pdf", [[], _page_lines(2), _page_lines(3), [], _page_lines(5)])
     markdown = convert_to_markdown(source, "application/pdf").markdown
@@ -250,13 +229,14 @@ def test_pdf_pages_from_pypdf_upload_and_from_a_stored_conversion(tmp_path, monk
     assert {c.page for c in stored_chunks} == {2, 3, 5}
     on_disk = tmp_path / "0123abcd.md"
     on_disk.write_text(markdown, encoding="utf-8")
-    # Re-read from disk (a reingest): same pages, even where Docling is installed.
     monkeypatch.undo()
     reread = extract_text(str(on_disk), "md", name="report.pdf")
-    assert reread.full_text == markdown and reread.page_starts == stored.page_starts
+    assert reread.full_text == markdown and reread.page_starts == []
+    crlf_markdown = markdown.replace("\n", "\r\n")
     crlf = tmp_path / "crlf.md"
-    crlf.write_bytes(markdown.replace("\n", "\r\n", 1).encode("utf-8"))
-    assert extract_text(str(crlf), "md", name="report.pdf").full_text == markdown.replace("\n", "\r\n", 1)
+    crlf.write_bytes(crlf_markdown.encode("utf-8"))
+    assert extract_text(str(crlf), "md", name="report.pdf").full_text == crlf_markdown
+    assert [p for _, p in pdf_page_starts(crlf_markdown)] == [p for _, p in stored.page_starts]
     assert extract_text_content(markdown, "md", "report.pdf.md").page_starts == []
 
 
@@ -265,7 +245,6 @@ def test_decks_get_slide_numbers_uploaded_and_stored(tmp_path, monkeypatch):
         pytest.skip("extraction extra not installed")
     import src.ingest.convert as convert
 
-    # Decks read by markitdown (the default image); Docling writes no slide markers.
     monkeypatch.setattr(convert, "docling_capability", lambda: False)
     path = _write_deck(tmp_path, "deck.pptx", 4)
 
@@ -309,7 +288,7 @@ def test_ingested_pdf_upload_stores_page_on_each_chunk(e2e_env, tmp_path, monkey
         assert row["page"] in (token, token - 1)
 
 
-def test_ingested_sharepoint_conversion_stores_pages_on_crawl_and_reingest(e2e_env, tmp_path):
+def test_ingested_sharepoint_conversion_pages_on_crawl_not_on_reingest(e2e_env, tmp_path):
     from src.ingest.runner import ingest_file
     from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
@@ -329,18 +308,18 @@ def test_ingested_sharepoint_conversion_stores_pages_on_crawl_and_reingest(e2e_e
             path=path,
         )
 
-    # What CollectionSink writes for a crawled "Finance/report.pdf": report.md.
     crawled = add("report.md", "Finance/report.pdf", 1)
     plain = add("policy notes.md", "Team/policy notes.md", 2)
 
-    assert ingest_file(crawled, preloaded_text=markdown) == "indexed"  # the crawl
+    assert ingest_file(crawled, preloaded_text=markdown) == "indexed"
     crawl_rows = corpus_chunks_repo().list_for_file(crawled)
     assert {r["page"] for r in crawl_rows} == {1, 2, 3}
     _assert_pdf_chunk_pages([type("C", (), {"text": r["text"], "page": r["page"]}) for r in crawl_rows])
 
-    assert ingest_file(crawled) == "indexed"  # a reingest reads the stored copy
+    assert ingest_file(crawled) == "indexed"
     reingest_rows = corpus_chunks_repo().list_for_file(crawled)
-    assert [(r["text"], r["page"]) for r in reingest_rows] == [(r["text"], r["page"]) for r in crawl_rows]
+    assert [(r["text"], None) for r in reingest_rows] == [(r["text"], r["page"]) for r in reingest_rows]
+    assert [r["text"] for r in reingest_rows] == [r["text"] for r in crawl_rows]
     assert not {r["id"] for r in reingest_rows} & {r["id"] for r in crawl_rows}
 
     assert ingest_file(plain) == "indexed"

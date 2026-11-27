@@ -208,7 +208,6 @@ def _ext_of(path: str, file_type: str | None) -> str:
 
 
 def _read_text_exactly(path: str) -> str:
-    """The stored text with its line endings kept, as the sync indexed it."""
     with open(path, encoding="utf-8", errors="replace", newline="") as f:
         return f.read()
 
@@ -668,9 +667,8 @@ def extract_text(path: str, file_type: str | None = None, *, name: str | None = 
     fallback. Raises :class:`UnsupportedDocument` when nothing can read the
     file.
 
-    ``name`` is the document's filename when ``path`` is a storage name that
-    has lost it; it only types a stored conversion (``report.pdf.md``) for
-    page numbers.
+    ``name`` is the source name of a stored conversion whose ``path`` is a
+    storage name; it only gives a stored deck conversion its slide numbers.
     """
     ext = _ext_of(path, file_type)
 
@@ -680,7 +678,7 @@ def extract_text(path: str, file_type: str | None = None, *, name: str | None = 
     page_kind = source_kind(name, ext) if ext in _PLAIN_EXTS else None
     if page_kind is not None:
         text = _read_text_exactly(path)
-        return ExtractResult(full_text=text, page_starts=marker_page_starts(text, page_kind))
+        return ExtractResult(full_text=text, page_starts=slide_starts(text) if page_kind == "slides" else [])
 
     doc = _try_docling(path)
     if doc is not None and doc.full_text.strip():
