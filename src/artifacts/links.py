@@ -542,6 +542,19 @@ def repair_vector_column() -> None:
             log.exception("artifacts: building the section vector index failed")
 
 
+def ensure_search_vector_indexes() -> None:
+    from app.switches import switch_value
+    from src.repositories import search_index_repo
+
+    if not switch_value("artifact_search_index"):
+        return
+    for fingerprint in dict.fromkeys(filter(None, (_current_fingerprint(), _current_target_fingerprint()))):
+        try:
+            search_index_repo().ensure_vector_index(fingerprint)
+        except Exception:
+            log.exception("artifacts: building the search index of %s failed", fingerprint)
+
+
 def _write_sections(
     artifact_id: str,
     number: int,
@@ -756,6 +769,7 @@ def run_index_job(payload: dict) -> dict:
     if exhausted:
         repair_vector_column()
         mirror_full = sync_search_index(svc, payload.get("mirror_after")) >= SWEEP_BATCH
+        ensure_search_vector_indexes()
     config = semantic_indexing() if exhausted else None
     more = bool(indexed) if not exhausted else mirror_full
     if config is not None:

@@ -1252,3 +1252,83 @@ def test_a_quote_is_refused_unless_it_names_one_section_exactly():
         with pytest.raises(PassageRefused) as refused:
             locate_section(section_rows, "Plan", quote)
         assert refused.value.status == status, quote
+
+
+def _found(c, tok, query: str) -> list[tuple[str, str]]:
+    r = c.get("/api/artifacts", params={"q": query, "sort": "relevance"}, headers=tok)
+    assert r.status_code == 200, r.text
+    return [(row["id"], row["best_section"]["snippet"]) for row in r.json()["data"] if row.get("best_section")]
+
+
+def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
+    state_backend, seeded_app_both, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts import links, semantic_search
+    from src.repositories import artifact_search_sections_repo, artifacts_repo, search_index_repo
+    from src.repositories.artifact_search_sections_pg import (
+        ArtifactSearchSectionsPgRepository,
+        hnsw_index_name,
+    )
+    from src.repositories.artifacts_pg import ArtifactsPgRepository
+
+    sections = artifact_search_sections_repo()
+    if not sections.enable_vector():
+        pytest.skip("pgvector is not installed on the test Postgres server")
+    config = _config()
+    _model(monkeypatch, config)
+    _switches_on(monkeypatch, "better_search")
+
+    class Pending:
+        elapsed_ms = None
+
+        def result(self):
+            return [1.0, 0.0, 0.0, 0.0]
+
+        def cancel(self):
+            pass
+
+    monkeypatch.setattr(semantic_search, "embeddings_config", lambda: config)
+    monkeypatch.setattr(semantic_search, "deadline_ms", lambda: 10000)
+    monkeypatch.setattr(semantic_search, "start_query_embedding", lambda cfg, query, deadline: Pending())
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    other = _auth(_other_user(state_backend))
+    source = _create(c, me, "Field guide", f"One|alpha{FILLER}", f"Two|alpha too{FILLER}", instance_audience="everyone")
+    secret = _create(c, me, "Private notes", f"First|alpha{FILLER}")
+    shared = _create(c, me, "Open notes", f"Here|beta{FILLER}", instance_audience="everyone")
+    _indexed(source, secret, shared)
+    assert sections.ensure_vector_index(config.dimensions)
+
+    def answers() -> list:
+        return [(_nearby(c, tok, source).json(), _found(c, tok, "alpha")) for tok in (me, other)]
+
+    before = answers()
+    assert secret in {item["artifact_id"] for item in before[0][0]["data"]}
+    assert [item["artifact_id"] for item in before[1][0]["data"]] == [shared]
+    assert {i for i, _ in before[1][1]} == {source, shared}
+
+    _switches_on(monkeypatch, "better_search", "artifact_search_index")
+    enqueued: list = []
+    with monkeypatch.context() as quiet:
+        quiet.setattr(ArtifactsPgRepository, "has_stale_index", lambda self: False)
+        quiet.setattr(ArtifactSearchSectionsPgRepository, "stale_ids", lambda self, *a, **k: [])
+        quiet.setattr(links, "enqueue_index", lambda artifact_id=None, **kw: enqueued.append(artifact_id))
+        semantic_search.refresh_stale_index(artifacts_repo())
+    assert enqueued == [None]
+    links.run_index_job({})
+    assert search_index_repo().vector_index_dimensions(config.fingerprint) == config.dimensions
+
+    engine = artifacts_repo().engine
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        conn.execute(sa.text(f"DROP INDEX IF EXISTS {hnsw_index_name(config.dimensions)}"))
+    assert answers() == before
+
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE search_documents SET content = 'older text' WHERE owner_ref = :id"), {"id": shared}
+        )
+    theirs, found = answers()[1]
+    assert theirs["data"] == []
+    assert shared not in {i for i, _ in found}

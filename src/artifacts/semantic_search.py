@@ -11,6 +11,7 @@ from typing import Any
 
 import sqlalchemy as sa
 
+from src.artifacts import search_mirror
 from src.artifacts.search_models import (
     SearchModelError,
     SearchModelSkipped,
@@ -141,7 +142,11 @@ def refresh_stale_index(repo: Any) -> None:
         stale = repo.has_stale_index()
         if not stale and config is not None:
             sections = artifact_search_sections_repo()
-            stale = bool(sections.stale_ids(config.fingerprint, 1, pages=_pages_enabled())) or sections.vector_pending()
+            stale = (
+                bool(sections.stale_ids(config.fingerprint, 1, pages=_pages_enabled()))
+                or sections.vector_pending()
+                or (sections.vector_enabled() and search_mirror.index_pending(config.fingerprint, config.dimensions))
+            )
         mirror_after = None
         if not stale and _mirror_check_due():
             mirror_after = artifact_search_sections_repo().search_index_drift_window()

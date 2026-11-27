@@ -380,7 +380,7 @@ def _ann(req: _Request, sources: list[SourceSection]) -> tuple[dict[tuple[str, s
     if not 0 < req.dimensions <= HNSW_MAX_DIMENSIONS:
         raise _Stop(UNAVAILABLE, "The embedding dimensions exceed what the vector index supports.")
     with req.bounded():
-        ready = req.repo.nearby_index_ready(req.dimensions)
+        ready = req.repo.nearby_index_ready(req.dimensions, req.fingerprint)
     if not ready:
         raise _Stop(PENDING, "The vector index is not ready yet; try again later.")
     literals = {s.index: vector_literal(s.vector) for s in sources}
@@ -797,7 +797,9 @@ def _run(req: _Request) -> list[dict[str, Any]]:
     matches, totals = _ann(req, sources) if in_database else _memory(req, sources)
     req.check()
     floor = req.tuning.min_score if req.tuning.min_score is not None else nearby_min_score()
-    ranked = [item for item in _ranked(req, sources, matches, totals) if float(item[2].score) >= floor - SCORE_TOLERANCE]
+    ranked = [
+        item for item in _ranked(req, sources, matches, totals) if float(item[2].score) >= floor - SCORE_TOLERANCE
+    ]
     data = _hydrated(req, sources, ranked)
     req.check()
     return data

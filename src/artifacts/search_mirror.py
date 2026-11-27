@@ -23,6 +23,77 @@ _LATEST = (
 )
 
 
+_SECTION_COLUMNS = (
+    "artifact_id",
+    "page_id",
+    "ordinal",
+    "heading_path",
+    "text",
+    "version_number",
+    "page_version",
+    "origin",
+    "section_id",
+    "section_sha256",
+    "parser_version",
+    "template",
+    "generation",
+    "model_fingerprint",
+)
+
+_LIVE_COPY = f"d.kind = '{KIND}' AND d.owner_ref = s.artifact_id AND d.source_id = {_SOURCE_ID} AND d.content = s.text"
+
+
+def section_source() -> str:
+    columns = ", ".join(f"s.{column}" for column in _SECTION_COLUMNS)
+    return (
+        f"(SELECT {columns}, COALESCE(CAST(v.embedding AS vector), s.embedding) AS embedding "
+        f"FROM artifact_search_sections s JOIN search_documents d ON {_LIVE_COPY} "
+        "LEFT JOIN search_vectors v ON v.doc_id = d.id AND v.model = s.model_fingerprint) s"
+    )
+
+
+def nearest_artifacts_sql(model: str, dimensions: int) -> str:
+    return (
+        "SELECT d.owner_ref AS artifact_id FROM search_vectors v "
+        f"JOIN search_documents d ON d.id = v.doc_id AND d.kind = '{KIND}' WHERE v.model = '{model}' "
+        f"ORDER BY v.embedding::halfvec({dimensions}) <=> CAST(:qv AS halfvec({dimensions})) LIMIT :ann"
+    )
+
+
+def nearest_sections_sql(model: str, dimensions: int) -> str:
+    distance = f"v.embedding::halfvec({dimensions}) <=> CAST(q.v AS halfvec({dimensions}))"
+    return (
+        "SELECT s.artifact_id, s.page_id, s.ordinal, s.version_number, s.page_version, s.model_fingerprint, "
+        f"1 - ({distance}) AS sim FROM search_vectors v JOIN search_documents d ON d.id = v.doc_id "
+        f"JOIN artifact_search_sections s ON {_LIVE_COPY} AND s.model_fingerprint = v.model "
+        f"WHERE v.model = '{model}' AND s.artifact_id <> :source "
+        "AND NOT (CAST(:skip_templates AS boolean) AND s.template) "
+        f"ORDER BY {distance} LIMIT :ann"
+    )
+
+
+def index_serves(fingerprint: str, dimensions: int) -> bool:
+    from app.switches import switch_value
+    from src.repositories import search_index_repo
+
+    if not switch_value("artifact_search_index"):
+        return False
+    return search_index_repo().vector_index_dimensions(fingerprint) == int(dimensions)
+
+
+def index_pending(fingerprint: str, dimensions: int) -> bool:
+    from app.switches import switch_value
+    from src.repositories import search_index_repo
+    from src.repositories.search_index_pg import HNSW_MAX_DIMENSIONS
+
+    if not switch_value("artifact_search_index") or not 0 < int(dimensions) <= HNSW_MAX_DIMENSIONS:
+        return False
+    index = search_index_repo()
+    if index.vector_index_dimensions(fingerprint) == int(dimensions):
+        return False
+    return index.model_dimensions(fingerprint) == int(dimensions)
+
+
 def _unbounded(_column: str) -> str:
     return ""
 
