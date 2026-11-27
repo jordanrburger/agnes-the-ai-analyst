@@ -581,6 +581,8 @@ class WorkdirManager:
         # a malformed env var should not cost a full template copy per session.
         if read_sentinel_server_url(self.user_workspace(user_email)) != self._server_url.strip():
             return True
+        if self._template_override_active() or self._render_workspace_prompt is None:
+            return False
         return self._read_roster_stamp(user_email) != self._roster_fingerprint(user_email)
 
     @staticmethod
