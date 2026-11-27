@@ -95,14 +95,20 @@ def catalog(
     # schedule`, the same field `/admin/sync`'s Refresh column and
     # `GET /api/admin/registry` carry, so a CLI answer never disagrees with
     # the dashboard about how fresh a table's data is.
-    typer.echo(f"{'ID':30s}  {'SOURCE':10s}  {'MODE':8s}  {'REFRESH':10s}  {'ENTITY':18s}  NAME")
+    typer.echo(f"{'ID':30s}  {'SOURCE':10s}  {'MODE':8s}  {'REFRESH':10s}  {'ENTITY':18s}  {'QUALITY':7s}  NAME")
     for t in data.get("tables", []):
         entity = t.get("entity_type") or "-"
         refresh_mode = t.get("refresh_mode") or "-"
         typer.echo(
             f"{t['id']:30s}  {t['source_type']:10s}  {t['query_mode']:8s}  "
-            f"{refresh_mode:10s}  {entity:18s}  {t.get('display_name') or t.get('name', '')}{_retirement_label(t)}"
+            f"{refresh_mode:10s}  {entity:18s}  {_quality_label(t):7s}  {t.get('display_name') or t.get('name', '')}{_retirement_label(t)}"
         )
+
+
+def _quality_label(table: dict) -> str:
+    quality = table.get("quality") or {}
+    grade = (quality.get("table") or {}).get("grade") or quality.get("grade") or {}
+    return str(grade.get("label") or "-")
 
 
 def _retirement_label(table: dict) -> str:

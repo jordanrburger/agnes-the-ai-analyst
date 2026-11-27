@@ -118,6 +118,15 @@ are the unit of curation and user-facing discovery.
 > `enforcement_shared_with`: the names of the rows that read the same physical table as passthrough,
 > which make this row read as passthrough whatever its own setting.
 
+> **`quality` (read-only, `GET /api/v2/catalog`).** Present on a table only while the
+> `package_quality_report` switch is on, and only when a data package that holds the table, that you
+> can read, has a stored quality report; otherwise the key is absent. It carries `package`
+> (`id`, `slug`, `name`), `table` (the table's `score`, `grade`, `provisional`, or `null` when the
+> report has no mark for it), and the package's `score`, `grade`, `provisional` and `measured_at`. It
+> never carries recommendations, findings or the summary: those are in `GET /api/v2/schema/{table_id}`
+> (`quality`). `agnes catalog` prints the grade in a QUALITY column; `--json` has the whole object.
+> When several readable packages hold the table, the first by name is shown.
+
 > **`refresh_mode` (read-only, `GET /api/admin/registry` / `GET /api/catalog/tables` / `GET /api/v2/catalog`).**
 > The classification of a row's `sync_schedule`: `on_change`, `manual`, `scheduled` (a schedule
 > expression), or `always` (empty — every sweep, legacy default). For a Keboola table, three more
@@ -13819,7 +13828,12 @@ that does not find them shows no card. With the access-request switch off, the e
 returns no rows for such a table with `state: no_access` and answers with the same
 `row_scope`. The `quality` list of `GET /api/v2/schema/{table_id}` carries per entry
 `report.recommendations` (the first 3 of the report), `report.recommendation_count` and
-`report.finding_count`.
+`report.finding_count`. With the `package_access_requests` switch off, an entry has no
+`request_access_packages` key (and no `card`); the key is present, possibly empty, only when
+packages were looked up. `GET /api/catalog/tables/{table_id}` omits `rows` and `size_bytes` for a
+table whose policy gives the caller no access (`restriction.state` is `no_access`) and returns
+that `restriction` (`state`, `reason`, `hidden_columns`); it is `null` for admins and for readers
+without a restriction.
 
 - /api/query
 - /api/query/hybrid

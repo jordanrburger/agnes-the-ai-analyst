@@ -239,3 +239,69 @@ def table_quality(table_id: str, user: Any, conn: Any = None) -> list[dict[str, 
             }
         )
     return out
+
+
+def catalog_quality(user: Any, table_ids: Any, conn: Any = None) -> dict[str, dict[str, Any]]:
+    if not reports_shown():
+        return {}
+    wanted = set(table_ids)
+    if not wanted:
+        return {}
+    from app.services.restricted_tables import _visible_package_ids
+    from app.api.stack_views import require_readable_package
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from fastapi import HTTPException
+    from src.repositories import RequiresPostgresBackend, data_package_quality_reports_repo, data_packages_repo
+
+    try:
+        repo = data_packages_repo()
+        members = {pid: tids for pid, tids in repo.list_member_ids_bulk().items() if wanted.intersection(tids)}
+        if not members:
+            return {}
+        rows = data_package_quality_reports_repo().get_many(sorted(members))
+        if not rows:
+            return {}
+        packages = {pid: repo.get(pid) for pid in rows}
+        packages = {pid: p for pid, p in packages.items() if p}
+        if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
+            visible = _visible_package_ids(user, conn)
+            readable = [pid for pid in packages if pid in visible]
+        else:
+            readable = []
+            for pid, pkg in packages.items():
+                try:
+                    require_readable_package(user, pkg, conn)
+                except HTTPException:
+                    continue
+                readable.append(pid)
+        out: dict[str, dict[str, Any]] = {}
+        for pid in sorted(readable, key=lambda p: (packages[p].get("name") or "", p)):
+            report = stored_report(pid)
+            if not report:
+                continue
+            marks = {t.get("table_id"): t for t in report.get("tables") or []}
+            package = {"id": pid, "slug": packages[pid]["slug"], "name": packages[pid]["name"]}
+            for tid in wanted.intersection(members[pid]):
+                if tid in out:
+                    continue
+                mark = marks.get(tid)
+                out[tid] = {
+                    "package": package,
+                    "table": {
+                        "score": mark.get("score"),
+                        "grade": mark.get("grade"),
+                        "provisional": bool(mark.get("provisional")),
+                    }
+                    if mark
+                    else None,
+                    "score": report.get("score"),
+                    "grade": report.get("grade"),
+                    "provisional": bool(report.get("provisional")),
+                    "measured_at": report.get("measured_at"),
+                }
+        return out
+    except RequiresPostgresBackend:
+        return {}
+    except Exception:
+        logger.warning("catalog quality marks could not be resolved", exc_info=True)
+        return {}

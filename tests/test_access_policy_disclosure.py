@@ -549,7 +549,21 @@ class TestV2SampleNoAccess:
         assert r.json()["rows"] == []
         assert [e["state"] for e in scope["restricted_tables"]] == ["no_access"]
         assert "card" not in scope["restricted_tables"][0]
-        assert scope["restricted_tables"][0]["request_access_packages"] == []
+        assert "request_access_packages" not in scope["restricted_tables"][0]
+        assert "admin page" in scope["note"]
+
+    def test_table_detail_omits_the_row_count_for_a_no_access_reader(self, policied_orders):
+        from src.repositories import sync_state_repo
+
+        sync_state_repo().update_sync("orders", rows=5, file_size_bytes=2048, hash="h")
+        self._set_policy(self.NO_ROWS_POLICY)
+        c = policied_orders["client"]
+        blocked = c.get("/api/catalog/tables/orders", headers=_auth(policied_orders["team_a_token"]))
+        assert blocked.status_code == 200, blocked.text
+        assert blocked.json()["rows"] is None and blocked.json()["size_bytes"] is None
+        assert blocked.json()["restriction"]["state"] == "no_access"
+        admin = c.get("/api/catalog/tables/orders", headers=_auth(policied_orders["admin_token"])).json()
+        assert admin["rows"] == 5 and admin["restriction"] is None
 
     def test_partial_table_still_returns_its_rows(self, policied_orders):
         self._set_policy(self.MASKED_POLICY)
