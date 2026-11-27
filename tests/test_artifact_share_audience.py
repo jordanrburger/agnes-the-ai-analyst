@@ -31,8 +31,8 @@ def _install(monkeypatch, row, group_ids=()):
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
     monkeypatch.setattr(
         library_sharing,
-        "share_group_ids_by_resource",
-        lambda resource_type: {"A1": set(group_ids)} if group_ids else {},
+        "_grant_audiences",
+        lambda resource_type, resource_id=None: {"A1": set(group_ids)} if group_ids else {},
     )
     return repo
 
