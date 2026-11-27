@@ -434,11 +434,11 @@ class KnowledgeRepositoryIndexPgRepository:
             "knowledge_repository_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model)"
         )
         removed = 0
-        touched: list[int] = []
-        with self._engine.begin() as conn:
-            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_RETIRE_TIMEOUT_MS}"))
-            while removed < limit:
-                params = {"model": keep_model, "dim": dim, "room": limit - removed}
+        while removed < limit:
+            room = limit - removed
+            with self._engine.begin() as conn:
+                conn.execute(sa.text(f"SET LOCAL statement_timeout = {_RETIRE_TIMEOUT_MS}"))
+                params = {"model": keep_model, "dim": dim, "room": room}
                 candidates = list(
                     conn.execute(
                         sa.text(
@@ -468,20 +468,19 @@ class KnowledgeRepositoryIndexPgRepository:
                         {**params, "ids": candidates},
                     ).scalars()
                 )
-                if len(handled) < params["room"]:
+                if len(handled) < room:
                     handled += conn.execute(
                         sa.text(
                             "UPDATE knowledge_repository_chunks SET embedding = NULL WHERE ctid IN "
                             f"(SELECT c.ctid FROM knowledge_repository_chunks c WHERE c.id = ANY(:ids) AND {superseded} "
                             "LIMIT :room) RETURNING id"
                         ),
-                        {**params, "ids": candidates, "room": params["room"] - len(handled)},
+                        {**params, "ids": candidates, "room": room - len(handled)},
                     ).scalars()
-                removed += len(handled)
-                touched += handled
-                if set(handled) == set(candidates):
-                    break
-            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_chunk_vectors(conn, sorted(set(touched))))
+                search_mirror.mirror_safely(conn, lambda: search_mirror.sync_chunk_vectors(conn, sorted(set(handled))))
+            removed += len(handled)
+            if set(handled) == set(candidates):
+                break
         return removed
 
     def owners_missing_embeddings(self, *, reader: RepositoryReader, model: str, limit: int) -> list[str]:
