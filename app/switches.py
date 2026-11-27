@@ -1018,7 +1018,7 @@ SWITCHES: tuple[Switch, ...] = (
             "in parts that fit the tool output budget, and the MCP server instructions tell it to load a "
             "matching skill before acting; agnes marketplace skill read prints the same text. Off: the "
             "single-skill read answers 404, the tool is not listed and the server instructions do not "
-            "mention it; the skills tool is unchanged."
+            "mention it; each entry of the skills tool's index then carries the skill's body."
         ),
     ),
     Switch(

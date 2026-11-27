@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+import asyncio
+import uuid
+
+import httpx
+import pytest
+
+pytest.importorskip("mcp", reason="mcp package not installed")
+
+from tests.test_mcp_skill_read import _marketplace, _set_switch, _skill_text
+
+PLUGINS = 30
+PER_PLUGIN = 10
+TARGET = {"marketplace_id": "mk", "plugin_name": "zz-bot-onboarding", "skill_name": "setup"}
+
+
+def _filler(i: int) -> str:
+    return f"Step {i}: " + "do the routine thing carefully. " * 15
+
+
+def _three_hundred_skills(data_dir) -> None:
+    plugins = {
+        f"plugin-{p:02d}": {
+            f"skill-{p:02d}-{s}": _skill_text(f"Skill {p}.{s}", _filler(s), f"Routine helper number {p}.{s}.")
+            for s in range(PER_PLUGIN)
+        }
+        for p in range(PLUGINS - 1)
+    }
+    tail = {f"skill-tail-{s}": _skill_text(f"Tail {s}", _filler(s), "Routine helper.") for s in range(PER_PLUGIN - 1)}
+    tail["setup"] = _skill_text("Setup", "# Setup\n\nConnect the bot to its workspace.\n", "Configure a bot.")
+    plugins[TARGET["plugin_name"]] = tail
+    _marketplace(data_dir, "mk", plugins)
+
+
+def _grant_all(user_id: str) -> None:
+    from src.repositories import (
+        marketplace_plugins_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
+
+    group = user_groups_repo().create(name=f"skills-index-{uuid.uuid4().hex[:8]}", description=None)
+    user_group_members_repo().add_member(user_id, group["id"], source="admin")
+    for row in marketplace_plugins_repo().list_all():
+        resource_grants_repo().create(group["id"], "marketplace_plugin", f"{row['marketplace_id']}/{row['name']}")
+
+
+@pytest.fixture
+def env(seeded_app, monkeypatch):
+    app = seeded_app["client"].app
+    real_async_client = httpx.AsyncClient
+
+    def _asgi_async_client(*args, **kwargs):
+        return real_async_client(transport=httpx.ASGITransport(app=app), base_url="http://t")
+
+    monkeypatch.setattr(httpx, "AsyncClient", _asgi_async_client)
+    import app.api.mcp_http as mcp_mod
+
+    def call(tool: str, **kwargs):
+        reset = mcp_mod._current_token.set(seeded_app["analyst_token"])
+        try:
+            return asyncio.run(getattr(mcp_mod, tool)(**kwargs))
+        finally:
+            mcp_mod._current_token.reset(reset)
+
+    _three_hundred_skills(seeded_app["env"]["data_dir"])
+    _grant_all("analyst1")
+    return call
+
+
+def _key(entry: dict) -> tuple[str, str, str]:
+    return entry["marketplace_id"], entry["plugin_name"], entry["skill_name"]
+
+
+def _all_pages(call, **kwargs) -> list[dict]:
+    from src.mcp_tooling import search_max_chars, wire_size
+
+    pages = [call("skills", **kwargs)]
+    while pages[-1]["has_more"]:
+        pages.append(call("skills", cursor=pages[-1]["next_cursor"], **kwargs))
+    assert all(wire_size(p) <= search_max_chars() for p in pages)
+    return pages
+
+
+@pytest.mark.parametrize("query", ["setup", "bot setup", "configure"])
+def test_a_tail_skill_among_300_is_found_by_keyword_and_read_in_two_calls(env, monkeypatch, query):
+    _set_switch(monkeypatch, True)
+
+    found = env("skills", query=query)
+    hit = found["skills"][0]
+    read = env("skill_read", skill_name=hit["skill_name"], plugin_name=hit["plugin_name"], marketplace_id="mk")
+
+    assert _key(hit) == tuple(TARGET.values())
+    assert "body" not in hit
+    assert "skill_read" in found["next_step"]
+    assert read["text"].startswith("# Setup")
+
+
+@pytest.mark.parametrize("skill_read_on", [True, False])
+def test_paging_without_query_reaches_every_one_of_300_skills_exactly_once(env, monkeypatch, skill_read_on):
+    _set_switch(monkeypatch, skill_read_on)
+
+    pages = _all_pages(env)
+    listed = [_key(e) for p in pages for e in p["skills"]]
+
+    assert len(pages) > 1
+    assert len(listed) == len(set(listed)) == PLUGINS * PER_PLUGIN == pages[0]["total"]
+    assert tuple(TARGET.values()) in listed
+    assert all(("body" in e) is not skill_read_on for p in pages for e in p["skills"])
+    assert not any(e.get("truncated") for p in pages for e in p["skills"])
+
+
+def test_without_skill_read_a_keyword_finds_the_skill_with_its_body(env, monkeypatch):
+    _set_switch(monkeypatch, False)
+
+    found = env("skills", query="bot onboarding setup")
+
+    assert [_key(e) for e in found["skills"]] == [tuple(TARGET.values())]
+    assert found["skills"][0]["body"].startswith("# Setup")
+    assert found["has_more"] is False
+
+
+def test_a_cursor_from_another_query_is_refused(env, monkeypatch):
+    _set_switch(monkeypatch, True)
+    first = env("skills")
+
+    assert env("skills", query="routine", cursor=first["next_cursor"])["error"] == "invalid_cursor"
