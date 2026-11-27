@@ -111,7 +111,6 @@ describe('DocumentationRoute', () => {
     })
     await screen.findByText('Quickstart')
     await userEvent.type(screen.getByLabelText('Search the documentation'), 'pull')
-    await userEvent.click(screen.getByRole('button', { name: 'Search' }))
     await screen.findByText('1 result for “pull”')
     expect(screen.getByText('agnes pull downloads changed parquets.')).toBeInTheDocument()
   })
@@ -122,12 +121,8 @@ describe('DocumentationRoute', () => {
     })
     await screen.findByText('Quickstart')
     await userEvent.type(screen.getByLabelText('Search the documentation'), 'zzz')
-    await userEvent.click(screen.getByRole('button', { name: 'Search' }))
     await screen.findByText(/Nothing matched/)
-    expect(screen.getByRole('link', { name: 'browse every page' })).toHaveAttribute(
-      'href',
-      '/documentation',
-    )
+    expect(screen.getByRole('button', { name: 'Clear search and filters' })).toBeInTheDocument()
     expect(screen.getByText(/ask Acme in/)).toBeInTheDocument()
   })
 
@@ -183,19 +178,40 @@ describe('DocumentationRoute', () => {
     expect(screen.getByLabelText('Search the documentation')).toHaveValue('2025')
   })
 
-  it('writes the term into ?q= only when the search is submitted, like the Jinja form', async () => {
+  it('writes the term into ?q= as it is typed', async () => {
     const { router } = mount({
       'GET /api/documentation?q=sync&limit=50': () => json({ query: 'sync', count: 0, pages: [] }),
     })
     await screen.findByText('Quickstart')
-    const box = screen.getByLabelText('Search the documentation')
-    await userEvent.type(box, 'sync')
-    expect(router.state.location.search).toEqual({})
-    await userEvent.type(box, '{Enter}')
+    await userEvent.type(screen.getByLabelText('Search the documentation'), 'sync')
     await waitFor(() => expect(router.state.location.search).toEqual({ q: 'sync' }))
   })
 
-  it('keeps the bookmarked ?q= and its results while the box is cleared but not submitted', async () => {
+  it('keeps the box while an unmatched search is replaced', async () => {
+    let searchedPull = false
+    mount(
+      {
+        'GET /api/documentation?q=zzz&limit=50': () => json({ query: 'zzz', count: 0, pages: [] }),
+        'GET /api/documentation?q=pull&limit=50': () => {
+          searchedPull = true
+          return json({ query: 'pull', count: 1, pages: [{ ...SYNCING, score: 5, snippet: null }] })
+        },
+      },
+      `${PILOT}?q=zzz`,
+    )
+    await waitFor(() =>
+      expect(document.querySelector('[data-state-kind="nothing_found"]')).not.toBeNull(),
+    )
+    const box = screen.getByLabelText('Search the documentation')
+    await userEvent.clear(box)
+    await userEvent.type(box, 'pull')
+    expect(screen.getByLabelText('Search the documentation')).toBe(box)
+    expect(box).toHaveValue('pull')
+    expect(await screen.findByRole('link', { name: /Syncing data/ })).toBeInTheDocument()
+    expect(searchedPull).toBe(true)
+  })
+
+  it('goes back to browsing by section when the box is cleared', async () => {
     const { router } = mount(
       {
         'GET /api/documentation?q=pull&limit=50': () =>
@@ -208,12 +224,9 @@ describe('DocumentationRoute', () => {
       `${PILOT}?q=pull`,
     )
     await screen.findByText('1 result for “pull”')
-    const box = screen.getByLabelText('Search the documentation')
-    await userEvent.clear(box)
-    expect(router.state.location.search).toEqual({ q: 'pull' })
-    expect(screen.getByText('1 result for “pull”')).toBeInTheDocument()
-    await userEvent.type(box, '{Enter}')
+    await userEvent.clear(screen.getByLabelText('Search the documentation'))
     await waitFor(() => expect(router.state.location.search).toEqual({}))
+    expect(await screen.findByText('Getting started')).toBeInTheDocument()
   })
 
   it('searches only the first 200 characters of a long ?q=, like the Jinja page', async () => {
@@ -230,6 +243,19 @@ describe('DocumentationRoute', () => {
       `${PILOT}?q=${encodeURIComponent(long)}`,
     )
     expect(await screen.findByText(/1 result for/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Search the documentation')).toHaveValue(long.slice(0, 200))
+  })
+
+  it('writes at most 200 characters into ?q=, not counting leading spaces', async () => {
+    const long = 'x'.repeat(230)
+    const { router } = mount({
+      [`GET /api/documentation?q=${long.slice(0, 200)}&limit=50`]: () =>
+        json({ query: long.slice(0, 200), count: 0, pages: [] }),
+    })
+    await screen.findByText('Quickstart')
+    await userEvent.click(screen.getByLabelText('Search the documentation'))
+    await userEvent.paste(`    ${long}`)
+    await waitFor(() => expect(router.state.location.search).toEqual({ q: long.slice(0, 200) }))
   })
 })
 
