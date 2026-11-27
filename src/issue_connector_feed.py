@@ -98,9 +98,9 @@ class Responders:
         except Exception:
             logger.warning("issue %s: could not tell where an escalation goes", report["id"], exc_info=True)
             return None
-        if redirect is None:
-            return self.view(responder_id, kind, report)
-        return self.view(redirect[0].id, redirect[0].kind, report)
+        if redirect is not None:
+            responder_id, kind = redirect[0].id, redirect[0].kind
+        return self.view(responder_id, kind, report)
 
     def reporter(self, report: Mapping[str, Any]) -> dict[str, Any]:
         reporter = {"name": report["reporter_name"]}
