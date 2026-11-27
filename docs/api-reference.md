@@ -9691,7 +9691,13 @@ with a `truncated_note` saying the search ran out of time); if that left no
 result at all, the request is refused with `422 search_query_too_broad`,
 `reason: "capped_no_match"`. A search-backend outage (a database-side
 memory or operational failure) answers a typed `503 search_unavailable`
-instead of an anonymous server error.
+instead of an anonymous server error. While any searched collection still has
+a file waiting or being read, or the embedding backfill job is queued or
+running, the response carries `indexing`: `files_in_progress` and
+`embedding_running` (booleans, never counts) and a `note` saying that passages not yet embedded can be
+found only by shared words, so a query in another language than the documents
+can miss them. The state is read at most once per 30 seconds per set of
+searched collections and is absent when indexing is finished.
 
 **Editing a collection** (`PATCH /api/collections/{collection_id}`) changes
 its `name`, `slug` and `description` — the files inside are untouched. The

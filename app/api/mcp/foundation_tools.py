@@ -3934,6 +3934,12 @@ def register_foundation_tools(
         silently ranking an arbitrary slice; the tool call raises with the
         server's ``search_query_too_broad`` detail in that case.
 
+        While indexing is not finished the response carries ``indexing`` with
+        a ``note``: passages not yet embedded can be found only by shared
+        words, so a query in another language than the documents can miss them.
+        Read it before concluding a document lacks the answer; retry later or
+        search with words that appear in the documents.
+
         **Narrowing to a folder.** ``path_prefix`` restricts the search to
         files whose path starts with it — the right move for follow-on work,
         where a crawled bucket is ONE collection holding every client's
