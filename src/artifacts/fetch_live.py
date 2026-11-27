@@ -75,7 +75,7 @@ def _tool_row(tools_repo: Any, source: dict | None, tool_name: str) -> dict | No
 
     if not isinstance(source, dict):
         return None
-    rows = [t for t in tools_repo.list_for_source(source["id"]) or [] if t.get("original_name") == tool_name]
+    rows = tools_repo.list_named(source["id"], tool_name) or []
     return next((t for t in rows if t.get("mode") == PASSTHROUGH), rows[0] if rows else None)
 
 

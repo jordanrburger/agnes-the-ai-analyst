@@ -866,10 +866,7 @@ from app.api.agent_builder_page import router as agent_builder_page_router
 from app.api.agent_computer import router as agent_computer_router
 from app.api.agent_conversations import router as agent_conversations_router
 from app.api.agent_credentials import router as agent_credentials_router
-from app.api.agent_delegation import router as agent_delegation_router
-from app.api.agent_exchanges import router as agent_exchanges_router
 from app.api.agent_execution_profile import router as agent_execution_profile_router
-from app.api.agent_handoffs import router as agent_handoffs_router
 from app.api.agent_instruction_revisions import router as agent_instruction_revisions_router
 from app.api.agent_instructions import router as agent_instructions_router
 from app.api.chief_of_staff import router as chief_of_staff_router
@@ -1123,6 +1120,8 @@ from app.api.scim import scim_error_handler
 from src.directory.scim import ScimError
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.sharing import router as sharing_router
+from app.api.agent_messages import router as agent_messages_router
+from app.api.sharing_rules import router as sharing_rules_router
 from app.api.slack import router as slack_router
 from app.api.teams import router as teams_router
 from app.api.source_credentials import router as source_credentials_router
@@ -1885,6 +1884,10 @@ async def lifespan(app):
     from app.startup_guards import validate_deployment
 
     validate_deployment()
+
+    from app.process_restart_watch import capture_start_baseline
+
+    _restart_start_baseline = await capture_start_baseline()
 
     from app.startup_guards import validate_artifacts
 
@@ -3065,7 +3068,9 @@ async def lifespan(app):
     # each one decides for itself. Returns at once on the DuckDB backend.
     from app.process_restart_watch import restart_watch_loop
 
-    _restart_watch_task = asyncio.create_task(restart_watch_loop(), name="process-restart-watch")
+    _restart_watch_task = asyncio.create_task(
+        restart_watch_loop(start_baseline=_restart_start_baseline), name="process-restart-watch"
+    )
 
     from src.session_telemetry.ledger import flush_loop as otlp_ledger_flush_loop
 
@@ -3111,6 +3116,9 @@ async def lifespan(app):
 
     _tune_server_runtime()
     async with streamable_session_manager_lifespan(app):
+        from app.process_restart_watch import mark_serving
+
+        mark_serving()
         yield
     # Start the shared drain budget before cancelling anything: the loops
     # cancelled below drain their in-flight DB call, and they must share one
@@ -4157,7 +4165,6 @@ def create_app() -> FastAPI:
     app.include_router(collaborative_artifact_router)
     app.include_router(collaborative_seat_router)
     app.include_router(standing_instructions_router)
-    app.include_router(agent_delegation_router)
     app.include_router(agent_webhooks_router)
     app.include_router(agent_memory_router)
     app.include_router(agent_schedules_router)
@@ -4170,8 +4177,8 @@ def create_app() -> FastAPI:
     app.include_router(agent_triggers_public_router)
     app.include_router(agent_execution_profile_router)
     app.include_router(agent_credentials_router)
-    app.include_router(agent_exchanges_router)
-    app.include_router(agent_handoffs_router)
+    app.include_router(agent_messages_router)
+    app.include_router(sharing_rules_router)
     app.include_router(v2_catalog_router)
     app.include_router(v2_schema_router)
     app.include_router(v2_sample_router)

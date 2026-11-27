@@ -134,6 +134,3 @@ stateDisk = container "Instance data disk" "DATA_DIR outside the extracts tree: 
     tags "Datastore"
 }
 
-nativeRuntimeHost = container "Native runtime host operations" "Operator-invoked portable migration with quiescence, verified backups, complete workspace import and controlled provider reconciliation. An explicitly migrated dedicated host restores its pinned topology through a boot service and root-controlled records; ordinary instances retain their existing startup and upgrade path." "Python, systemd, Docker CLI" {
-    tags "Infrastructure"
-}

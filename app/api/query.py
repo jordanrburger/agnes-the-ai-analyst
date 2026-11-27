@@ -2374,7 +2374,10 @@ def _dry_run_report(
     service_bq,
 ) -> "QueryDryRunResponse":
     cap_bytes = _default_remote_query_cap_bytes()
-    report = QueryDryRunResponse(engine="duckdb", row_scope=row_scope_payload(policied_table_ids))
+    report = QueryDryRunResponse(
+        engine="duckdb",
+        row_scope=row_scope_payload(policied_table_ids, policy_restricted_tables(policied_table_ids, user, conn)),
+    )
     if dbx_plan is not None:
         report.engine = "databricks"
         report.estimated_bytes_note = _DRY_RUN_NOTE_DATABRICKS
@@ -3178,9 +3181,7 @@ def run_catalog_query(
         if refusal.reason == "protected_in_source":
             from app.services.restricted_tables import annotate_source_refusal
 
-            annotate_source_refusal(
-                refusal, user, [str(r['id']) for r in _bigquery_rows_in(_bq_referenced)], conn
-            )
+            annotate_source_refusal(refusal, user, [str(r["id"]) for r in _bigquery_rows_in(_bq_referenced)], conn)
         _first_table = _first_table_from_sql(request.sql)
         _resource = (f"table:{_first_table}" if _first_table else "adhoc")[:256]
         try:

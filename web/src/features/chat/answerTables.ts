@@ -8,7 +8,7 @@ import { parseView, type ViewBlock } from './genui/schema'
 import { textTableOf } from './textTables'
 import { resultView, unwrapped, type ResultRow } from './toolText'
 import { isDataLookup } from './dataLookup'
-import { restrictedResultOf } from '../package-access/packageAccessCardResult'
+import { noAccessResultOf, restrictedResultOf } from '../package-access/packageAccessCardResult'
 import { formatAbsolute, formatMonth } from '../../patterns/timeFormat'
 
 export interface AnswerTable {
@@ -112,6 +112,12 @@ export const keyNumberOf = (table: AnswerTable): KeyNumber | null => {
 const emptyOrZero = (rows: readonly ResultRow[]) =>
   rows.every((row) => Object.values(row).every((cell) => cell === null || cell === 0))
 
+const zeroMeasures = (rows: readonly ResultRow[]) =>
+  rows.every((row) => {
+    const numbers = Object.values(row).filter((cell) => typeof cell === 'number')
+    return numbers.length > 0 && numbers.every((cell) => cell === 0)
+  })
+
 export const answerTableOf = (part: ToolPart): AnswerTable | null => {
   if (part.state !== 'output-available' || readsDocument(part)) return null
   const lookup = isDataLookup(part)
@@ -124,6 +130,7 @@ export const answerTableOf = (part: ToolPart): AnswerTable | null => {
         : null
   if (!shape || shape.rows.length === 0) return null
   if (schemaShaped(shape.columns)) return null
+  if (noAccessResultOf(part) && zeroMeasures(shape.rows)) return null
   if (restrictedResultOf(part) && emptyOrZero(shape.rows)) return null
   return {
     key: part.tool_use_id,

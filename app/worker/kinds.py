@@ -1237,6 +1237,12 @@ def _agent_response_job_timeout_seconds(agent_id: str | None = None) -> int:
         return _DEFAULT_AGENT_RESPONSE_JOB_TIMEOUT_S
 
 
+def _run_agent_message_deliver(payload: dict) -> Any:
+    from app.worker.kinds_agent_message import run_agent_message_deliver
+
+    return run_agent_message_deliver(payload, _agent_response_job_timeout_seconds(payload.get("agent_id")))
+
+
 def _agent_response_origin(payload: dict) -> str | None:
     from src.source_access.session_origin import stored_origin
 
@@ -2543,6 +2549,16 @@ def _run_corpus_chunks_embed(payload: dict) -> dict:
     from src.ingest.embedding_backfill import backfill_missing_embeddings
 
     return backfill_missing_embeddings(after_id=(payload or {}).get("after_id") or None)
+
+
+def _run_corpus_chunks_pages(payload: dict) -> dict:
+    from src.ingest.page_backfill import backfill_missing_pages
+
+    payload = payload or {}
+    return backfill_missing_pages(
+        after_file_id=payload.get("after_file_id") or None,
+        scan_ocr_never_used=payload.get("scan_ocr_never_used") is True,
+    )
 
 
 def _run_graph_record_reconcile(payload: dict) -> dict:
@@ -4341,6 +4357,16 @@ def register_all_kinds() -> None:
 
     register_kind(
         JobKind(
+            name="corpus-chunks-pages",
+            handler=_run_corpus_chunks_pages,
+            lane=EXTRACTION_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+
+    register_kind(
+        JobKind(
             name="graph-record-reconcile",
             handler=_run_graph_record_reconcile,
             lane=LIGHT_LANE,
@@ -4522,6 +4548,15 @@ def register_all_kinds() -> None:
                 # via `GET /api/v1/jobs/{id}` and can re-POST if they want a
                 # fresh attempt.
                 retry_in_seconds=None,
+            )
+        )
+        register_kind(
+            JobKind(
+                name="agent-message-deliver",
+                handler=_run_agent_message_deliver,
+                lane=AGENT_LANE,
+                lease_seconds=_agent_response_job_timeout_seconds() + 120,
+                retry_in_seconds=60,
             )
         )
         register_kind(

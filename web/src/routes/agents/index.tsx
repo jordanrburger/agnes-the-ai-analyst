@@ -1,6 +1,4 @@
 import { retryWhileServerIsAway } from '../../api/queryClient'
-import { handoffsApi } from '../../features/agent-handoffs/api'
-import { handoffPermissionsApi } from '../../features/agent-handoffs/permissionsApi'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -253,13 +251,6 @@ function AgentsRoute() {
     }
   }
   const client = useMemo(() => agentsListApi(api), [api])
-  const handoffsOn = bootstrap.flags?.guards.agent_handoff_chains === true
-  const handoffs = useMemo(() => (handoffsOn ? handoffsApi(api) : undefined), [api, handoffsOn])
-  const handoffPermissionsOn = bootstrap.flags?.guards.agent_handoffs === true
-  const handoffPermissions = useMemo(
-    () => (handoffPermissionsOn ? handoffPermissionsApi(api) : undefined),
-    [api, handoffPermissionsOn],
-  )
   const queryClient = useQueryClient()
   const connectionMarks = bootstrap.switches?.agent_chat_setup === true
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
@@ -1661,10 +1652,14 @@ function AgentsRoute() {
         agent={openAgent}
         brand={brand}
         schedules={schedulesByAgent.get(openAgent.id) ?? []}
+        schedulesRunsAvailable={ownerSchedules.data?.runs_available ?? false}
+        scheduleClient={scheduleClient}
+        onSchedulesChanged={() => {
+          void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
+          void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+        }}
         client={client}
         panelApi={panelApi}
-        handoffs={handoffs}
-        handoffPermissions={handoffPermissions}
         sessionId={panelSession}
         conversation={panelConversation}
         open={agentPanel.open}
@@ -1685,8 +1680,6 @@ function AgentsRoute() {
         client={client}
         runStopping={runStopping}
         scheduleClient={scheduleClient}
-        handoffs={handoffs}
-        handoffPermissions={handoffPermissions}
         connectionMarks={connectionMarks}
         onSchedulesChanged={() => {
           badgeTouched.current = true

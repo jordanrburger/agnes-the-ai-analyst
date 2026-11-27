@@ -15,7 +15,9 @@ PR descriptions and CHANGELOG stay English.
 1. **Tests are the exception.** Verify by running the change, not by writing
    tests. For a change a user can see (a page, an endpoint, a CLI command),
    run it in the app with the `verify-agnes-app` skill and put the evidence in
-   your report. Write one only where `CONTRIBUTING.md` → *Tests are the exception, not the
+   your report. Run it on every surface the changelog fragment or user docs
+   name, and against each existing reader of a state you add, and list each
+   run. Write one only where `CONTRIBUTING.md` → *Tests are the exception, not the
    default* allows it: basic coverage of a new or uncovered feature (a handful
    of tests), or an exception (a found bug, a security property, non-obvious
    logic running the product does not exercise, a frozen-pair contract case, a

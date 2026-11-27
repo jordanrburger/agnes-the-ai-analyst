@@ -269,6 +269,9 @@ _Avoid_: Supported versions, spec versions
 A named set of Documents a caller can be granted access to; the unit the Knowledge Graph's evidence is scoped by.
 _Avoid_: Corpus, file corpus
 
+**Library Folder**:
+A Collection in Library → Files that people can open to manage its Documents. A folder created there stays a folder when it holds a single Document or becomes empty.
+
 **Collection Access Level**:
 What a Grant on a Collection lets its Group do: **Reader** finds, opens, searches and downloads its Documents and may ask for a Folder Reindex; **Editor** may also upload, replace, move, delete and re-ingest them. A Grant starts as Reader. The Collection's owner and admins always hold both, and a Grant to everyone can only be Reader.
 _Avoid_: Permission level, role, tier (an Audience Tier decides which version of a Claim a reader sees, not what they may change)
@@ -1245,7 +1248,7 @@ A conversation the person started with memory off: it loads none of their Memory
 _Avoid_: Incognito chat, private chat (it is saved like any other), temporary chat
 
 **Private Conversation**:
-A conversation whose only reader is one person and whose output reaches only them: their own chat, Slack direct message or call with their own key, with nobody else joining, sharing or driving it. Only a Private Conversation receives the person's Memory Notes, and only with their default agent or an agent they own. A conversation one agent delegated to another is private only when every conversation above it is private to the same person, on agents they own. Not a Conversation without memory, which loads no notes at all.
+A conversation whose only reader is one person and whose output reaches only them: their own chat, Slack direct message or call with their own key, with nobody else joining, sharing or driving it. Only a Private Conversation receives the person's Memory Notes, and only with their default agent or an agent they own. A conversation one agent opened in another agent is private only when every conversation above it is private to the same person, on agents they own. Not a Conversation without memory, which loads no notes at all.
 _Avoid_: solo session, personal chat, private chat
 
 **Past Conversation Search**:
@@ -1253,7 +1256,7 @@ The agent's keyword search over a person's own earlier plain web chats, used whe
 _Avoid_: Chat history (the list of conversations), session search (the admin search over sessions), recall, memory (alone)
 
 **Standing Instruction**:
-A lasting preference a person gives one agent ("from now on answer in Czech"), kept for that person and that agent and followed in every run of that agent for them: their chats, their schedules and Run now, a delegation made on their behalf, and a Personal agent's Wakes. The agent records it the moment the person says it in a chat they type themselves, as the person's own words, and tells the person what it kept; it is never taken from a document, a tool result or an unattended run. Each person's are private to them, so in a shared chat or a Slack thread an agent follows only the ones its owner shared. An agent's owner may share one of their own with everyone who uses the agent; sharing fixes its wording at that moment. Rules a person gave their Personal agent are Standing Instructions. Not a Memory Note (what the agent keeps for itself about the person's work, which the agent's owner may read) and not an Instruction Artifact (what defines the agent). Exists only where standing instructions are turned on.
+A lasting preference a person gives one agent ("from now on answer in Czech"), kept for that person and that agent and followed in every run of that agent for them: their chats, their schedules and Run now, a conversation one of their agents opened in another on their behalf, and a Personal agent's Wakes. The agent records it the moment the person says it in a chat they type themselves, as the person's own words, and tells the person what it kept; it is never taken from a document, a tool result or an unattended run. Each person's are private to them, so in a shared chat or a Slack thread an agent follows only the ones its owner shared. An agent's owner may share one of their own with everyone who uses the agent; sharing fixes its wording at that moment. Rules a person gave their Personal agent are Standing Instructions. Not a Memory Note (what the agent keeps for itself about the person's work, which the agent's owner may read) and not an Instruction Artifact (what defines the agent). Exists only where standing instructions are turned on.
 _Avoid_: Agent instructions (those define the agent, see Instruction Artifact), rule (the earlier Personal agent word), preference, system prompt, memory (that is Memory Note)
 
 ## Personal Knowledge
@@ -2169,6 +2172,14 @@ The conversations a person has with Agnes on the web, in Slack or Telegram, and 
 How a chat answer with one headline number is shown: the answer in one sentence, the number as a tile with its period and its change against a comparison, and what it is based on (the metric, the period, the filters, marking a filter Agnes chose rather than the question). The agent declares the card in its sources block; an answer without one, or with a table, a breakdown or several numbers, is shown as ordinary text. Exists only where the answer card is turned on.
 _Avoid_: KPI card, answer tile, business mode
 
+**Reaction**:
+An emoji a person puts on one bubble of an agent's message in a web chat, from a fixed set. The agent learns about new and taken-back reactions at the start of its next turn and does not answer them. A 👍 or 👎 also records the answer's rating.
+_Avoid_: Like, vote, thumbs (for the reaction itself)
+
+**Reply**:
+A person's message that quotes one bubble of an agent's earlier message, so the agent reads it as an answer to that bubble rather than to its latest message.
+_Avoid_: Quote (the Knowledge Graph's word), thread reply, follow-up
+
 **Chat card**:
 An approval or a question an agent raises in a conversation that waits for a person. Its outcome is what closed it: a person's answer, a timeout, a cancellation or the end of the conversation.
 _Avoid_: Prompt, request (alone)
@@ -2315,7 +2326,7 @@ _Avoid_: Job (a job is one unit of background work), run (a run is one execution
 
 **Agent Contact**:
 A person an agent's owner has allowed the agent to ask questions. A contact must be able to run the agent, and adding one records the owner's agreement that the agent may share what it worked on with that person: they see each question and what the agent says it already tried, and nothing else of the owner's data. Only the owner manages the list. Exists only where the autonomous agent switch is on. One contact may be marked as the agent's Backup.
-_Avoid_: Approver, reviewer, collaborator (a person an artifact is shared with), assignee, delegate (that is an agent another agent hands a sub-request to)
+_Avoid_: Approver, reviewer, collaborator (a person an artifact is shared with), assignee, delegate
 
 **Accountable person**:
 The person who answers for an agent: its owner. Every place an agent appears in the structure names them, and escalation from the agent goes to them, then to the agent's Backup, then to their own manager. An agent has an accountable person, never a manager, and nobody reports to an agent.
@@ -2338,7 +2349,7 @@ One entry of the log that says who joined, left, moved unit, changed manager or 
 _Avoid_: Audit entry, history, event
 
 **Handover**:
-An Agent Question to an agent's owner that stays unanswered for the Handover time (4 working hours unless an admin set `people.handover_after_hours`) moves to the agent's Backup, then to the owner's manager, then up the line, until someone answers or the question expires. Each person it reaches gets the question as a card in their chat and an inbox item that says why; everyone it was handed to may answer, the first answer counts, and who answered is recorded. Approval questions of an Agent Exchange are not handed over. Exists only where the People section is on.
+An Agent Question to an agent's owner that stays unanswered for the Handover time (4 working hours unless an admin set `people.handover_after_hours`) moves to the agent's Backup, then to the owner's manager, then up the line, until someone answers or the question expires. Each person it reaches gets the question as a card in their chat and an inbox item that says why; everyone it was handed to may answer, the first answer counts, and who answered is recorded. Exists only where the People section is on.
 _Avoid_: Escalation (that is a Decision Request or the line shown on a person card), reassignment, transfer (an admin moving a departed person's agents), delegation
 
 **Agent Question**:
@@ -2357,26 +2368,13 @@ _Avoid_: Channel grant, channel access, channel permissions
 One lasting conversation inside a Chat Channel for one matter, with a title and its own history, open until its matter is done and reopenable. The interface calls it a "team topic" and lists them as "Team topics"; marking one done affects everyone in the channel. Every member reads every thread, people talk to each other freely in it, and the agent answers only when it is @mentioned. Each member has their own read position in it, and it counts as unread for them only while they can open it.
 _Avoid_: Topic (an Agent Topic is private to one person), room, post, session (a session is one chat's runtime)
 
-**Agent Channel**:
-A Chat Channel of exactly two people where their agents ask each other things for them, one Channel Thread per matter. It is created by the first question between the two and reused for every later one, in either direction, and both people read it and can write in it. The answering agent answers by itself, or asks its owner first when it must. Exists only where agent exchanges are turned on.
-The interface prefixes its name with *A2A* and lists it under an *Agent channels* label.
-_Avoid_: Agent chat, team channel (a Chat Channel with one shared agent), delegation (a private sub-request under the caller's identity)
-
 **Sharing Rules**:
-What a person allows their answering agent to share when another person's agent asks: their own words, together with who may ask and which of their other agents it may consult. Without them nobody's agent can ask that person. They guide the answer; every answer waits for the person's OK unless the person lets the agent answer alone, and then it still asks them first when it must. Exists only where agent exchanges are turned on.
+What a person allows their agents to share when another person's agent sends them a message: their own words, together with who may message them and which of their other agents the answering agent may consult. Without them nobody's agent can message that person. They guide the answer; every answer waits for the person's OK unless the person lets the agent answer alone, and then it still asks them first when it must.
 _Avoid_: Privacy settings, permissions (those are grants), standing instructions (preferences for how an agent works for its own owner)
 
-**Agent Handoff**:
-Work one agent hands to another agent of the same owner to do in the background, while it carries on. The other agent does it as a task, as the owner, and its result comes back into the conversation where the work was handed off. Only the owner can start one, and work handed to an agent cannot be handed on. Exists only where agent handoffs are turned on.
-_Avoid_: Delegation (a synchronous sub-request answered within the same reply), Agent Exchange (between two people's agents)
-
-**Handoff Chain**:
-The agents one piece of handed-off work passed through, in order, shown as one line such as "Pipeline Watch → Deal Desk → Finance Desk". An agent in it hands on only to agents of its own owner, except that the person's own agent may also hand to an agent shared with them, and the person may use each one; the person allows each pair of agents once, a handoff back to an agent already in the chain is refused, and Stop stops every agent in it. Exists only where agent chains are turned on.
-_Avoid_: Delegation chain, agent pipeline, workflow (a Workflow is a different thing)
-
-**Handoff Permission**:
-One person's standing yes for one agent to hand work to one other agent, in that direction only, such as "Pipeline Watch may hand off to Deal Desk". The receiving agent has the same owner as the handing one or, when the handing agent is the person's own, is an agent shared with them. An unattended run hands off only where a Handoff Permission exists, and otherwise waits for the person to allow it. The person sees, allows ahead of time and takes back each one under "Hands off to" on the agent's page. It belongs to that person alone and is dropped when either agent gets a new owner.
-_Avoid_: Handoff grant, trust (a grant is a group's access to a resource), allowlist
+**Agent Message**:
+A message one agent sends to another agent's conversation with `message_agent`. It arrives like a message from a person, marked as coming from that agent, and is answered the same way: the receiving agent replies with `message_agent`. Sending never waits; the reply, if any, arrives later as a new message in the sender's conversation. An Agent Message to a colleague's agent runs in the colleague's conversation and under their Sharing Rules.
+_Avoid_: Handoff, delegation (the old synchronous kind), agent exchange, ping
 
 **Thread Footprint**:
 The data a Channel Thread's answers may have been built from; a member reads the thread only while they can read all of it. In this version it is the whole Channel Scope.

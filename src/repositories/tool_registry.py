@@ -139,6 +139,13 @@ class ToolRegistryRepository:
         ).fetchall()
         return self._rows_to_dicts(rows)
 
+    def list_named(self, source_id: str, original_name: str) -> List[Dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM tool_registry WHERE source_id = ? AND original_name = ? ORDER BY exposed_name",
+            [source_id, original_name],
+        ).fetchall()
+        return self._rows_to_dicts(rows)
+
     def list_by_mode(self, mode: str, *, enabled_only: bool = True) -> List[Dict[str, Any]]:
         sql = "SELECT * FROM tool_registry WHERE mode = ?"
         params: List[Any] = [mode]

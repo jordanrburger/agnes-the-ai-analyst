@@ -52,9 +52,23 @@ export const UserMessage = ({
       createdAt={message.createdAt}
       status={message.steering ? undefined : message.status}
       onRetry={failed ? () => onRetry(clientMsgId) : undefined}
-      author={fromSomeoneElse ? message.senderEmail : undefined}
+      author={
+        message.senderAgent
+          ? `${message.senderAgent.name} (agent)`
+          : fromSomeoneElse
+            ? message.senderEmail
+            : undefined
+      }
       collapseAfterPx={COLLAPSE_AFTER_PX}
-      quote={blocks.quote ?? message.quote}
+      quote={
+        blocks.replyTo !== null ? (
+          <span className="tw:line-clamp-2" title={blocks.replyTo}>
+            {blocks.replyTo}
+          </span>
+        ) : (
+          (blocks.quote ?? message.quote)
+        )
+      }
       actions={
         failed ? (
           <ButtonInline color="link" onClick={() => onDiscard(clientMsgId)}>

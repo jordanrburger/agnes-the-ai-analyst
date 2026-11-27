@@ -19,7 +19,7 @@ import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { useAgentConversationHost } from '../agent-conversation/host'
 import { sameOriginParent } from '../chat/railBridge'
 import { connectionCardKey, type ChatConnectionsClient, type ConnectionCard } from './api'
-import { cardDetail, cardState, cardTitle } from './copy'
+import { cardDetail, cardState, cardTitle, oauthHint } from './copy'
 import { returnParams } from './returnParams'
 
 const FAILED = 'That didn’t work. Try again.'
@@ -224,6 +224,14 @@ export const ConnectionOfferCard = ({
         <ChatCardHead mark={logo} title={cardTitle(current)} sub={cardState(current)} />
       )}
       <ChatCardActions note={cardDetail(current)}>{action}</ChatCardActions>
+      {current.kind === 'connect' && current.oauth_setup_href && live.dataUpdatedAt > 0 && (
+        <Note
+          tone="neutral"
+          actions={[{ label: 'Set up sign-in', href: current.oauth_setup_href, external: true }]}
+        >
+          {oauthHint(current)}
+        </Note>
+      )}
       {error && (
         <Note
           tone="neutral"

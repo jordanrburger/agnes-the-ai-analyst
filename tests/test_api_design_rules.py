@@ -82,7 +82,6 @@ _VERBS = frozenset(
 _VERB_PATH_ALLOWLIST = frozenset(
     {
         "/api/admin/product-events/export",
-        "/api/v1/agent-exchanges/send",
         "/api/v1/computers/{computer_id}/reset",
         "/api/artifacts/{artifact_id}/sheet/import",
         "/api/artifacts/{artifact_id}/sheet/reset",

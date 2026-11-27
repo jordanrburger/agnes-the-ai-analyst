@@ -67,12 +67,18 @@ class SessionRenamedFrame(_Stamped):
     title: str
 
 
+class FrameSenderAgent(BaseModel):
+    id: str
+    name: str
+
+
 class HistoryMessageFrame(_Stamped):
     """A persisted user message replayed to a sink that attached with history."""
 
     type: Literal["user_msg"]
     content: str
     sender_email: str | None = None
+    sender_agent: FrameSenderAgent | None = None
     client_msg_id: str | None = None
     message_id: str | None = None
 

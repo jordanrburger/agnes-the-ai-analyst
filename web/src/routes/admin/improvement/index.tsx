@@ -31,14 +31,12 @@ import {
   REVIEW_GUIDE_MENU,
   topicFindingsOn,
   reviewRoles,
-  reviewStatusOn,
   teamHintOn,
 } from '../../../features/improvement/paths'
 import {
   decidedColumns,
   decidedOrder,
   proposalTitle,
-  proposalColumns,
   PROPOSAL_VIEWS,
   type ProposalView,
   waitingColumns,
@@ -111,7 +109,6 @@ function ReviewRoute() {
   const isAdmin = bootstrap.user.is_admin
   const roles = reviewRoles(bootstrap)
   const autopilot = autopilotOn(bootstrap)
-  const statusOn = reviewStatusOn(bootstrap) || autopilot
   const checksLead = !autopilot && bootstrap.switches?.learned_check_results === true
 
   const status = VIEW_STATUS[view]
@@ -138,34 +135,26 @@ function ReviewRoute() {
   const rows = useMemo(() => {
     if (!proposals.data) return undefined
     const merged = mergePages(proposals.data.pages)
-    return statusOn && !waiting ? merged.sort(decidedOrder) : merged
-  }, [proposals.data, statusOn, waiting])
+    return waiting ? merged : merged.sort(decidedOrder)
+  }, [proposals.data, waiting])
   const firstPage = proposals.data?.pages[0]
   const counts = firstPage?.counts
-  const stateFacet = !statusOn ? 'check' : waiting && !autopilot ? 'status' : 'none'
+  const stateFacet = waiting && !autopilot ? 'status' : 'none'
   const filteredHere = (selection.status?.length ?? 0) > 0
   const total = !filteredHere ? firstPage?.total : undefined
   const narrowed = Boolean(search.q) || Object.keys(selection).length > 0
   const linkFor = (row: ProposalSummary) => queuedProposalHref(row.id, search)
   const open = (row: ProposalSummary) => void navigate({ href: linkFor(row) })
   const knownDomains = domains.data ?? []
-  const columns = !statusOn
-    ? proposalColumns(
+  const columns = waiting
+    ? waitingColumns(
         isAdmin,
         knownDomains,
         linkFor,
         topicFindingsOn(bootstrap),
         teamHintOn(bootstrap),
       )
-    : waiting
-      ? waitingColumns(
-          isAdmin,
-          knownDomains,
-          linkFor,
-          topicFindingsOn(bootstrap),
-          teamHintOn(bootstrap),
-        )
-      : decidedColumns(isAdmin, knownDomains, linkFor)
+    : decidedColumns(isAdmin, knownDomains, linkFor)
   const conflictView = isConflictFilter(search.f)
   const chosen = useMemo(() => rows?.filter((row) => selected.has(row.id)) ?? [], [rows, selected])
 
@@ -239,7 +228,7 @@ function ReviewRoute() {
         onChange: setSelection,
         noun: 'proposal',
       }}
-      display={statusOn && waiting && !autopilot ? waitingDisplay(search, update) : undefined}
+      display={waiting && !autopilot ? waitingDisplay(search, update) : undefined}
       query={{
         data: rows,
         isPending: proposals.isPending,
@@ -258,10 +247,8 @@ function ReviewRoute() {
                 quick: (row: ProposalSummary) => (
                   <ProposalQuickActions
                     proposal={row}
-                    domains={knownDomains}
                     onApprove={(proposal) => setDialog({ kind: 'approve-one', proposal })}
                     onReject={(proposal) => setDialog({ kind: 'reject-one', proposal })}
-                    statusShown={statusOn}
                     holdApprove={checksLead && approveHeldBack(row)}
                   />
                 ),
@@ -272,7 +259,7 @@ function ReviewRoute() {
           ? {
               selected,
               onChange: setSelected,
-              label: (row) => `Select ${proposalTitle(row, statusOn)}`,
+              label: (row) => `Select ${proposalTitle(row)}`,
               selectable: (row) => row.can_decide,
             }
           : undefined,

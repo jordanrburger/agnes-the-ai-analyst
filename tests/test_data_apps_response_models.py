@@ -34,6 +34,7 @@ def _app_row(**overrides: object) -> dict:
         "idle_timeout_s": 1800,
         "sleep_mode": "recreate",
         "files_cache_ttl_s": 0,
+        "stop_paused_after_s": None,
         "parent_app_id": "",
         "is_draft": False,
         "draft_branch": "",

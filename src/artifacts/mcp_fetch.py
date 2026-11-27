@@ -571,17 +571,21 @@ class _Failure(Exception):
         self.retry_after = retry_after
 
 
-def resolve_tool_id(source_slug: str, tool_name: str) -> str | None:
-    from src.repositories import mcp_sources_repo, tool_registry_repo
+def passthrough_tool(source: dict[str, Any] | None, tool_name: str) -> dict[str, Any] | None:
+    from src.repositories import tool_registry_repo
     from src.repositories.tool_registry import PASSTHROUGH
 
-    source = mcp_sources_repo().get_by_name(source_slug)
     if source is None:
         return None
-    for tool in tool_registry_repo().list_for_source(source["id"]):
-        if tool.get("mode") == PASSTHROUGH and tool.get("original_name") == tool_name:
-            return tool["tool_id"]
-    return None
+    rows = tool_registry_repo().list_named(source["id"], tool_name)
+    return next((tool for tool in rows if tool.get("mode") == PASSTHROUGH), None)
+
+
+def resolve_tool_id(source_slug: str, tool_name: str) -> str | None:
+    from src.repositories import mcp_sources_repo
+
+    tool = passthrough_tool(mcp_sources_repo().get_by_name(source_slug), tool_name)
+    return tool["tool_id"] if tool is not None else None
 
 
 class _BudgetSpent(Exception):
