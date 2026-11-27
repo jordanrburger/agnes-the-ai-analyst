@@ -55,6 +55,7 @@ if [[ ! -s "$STATE/auth.mode" ]]; then
 fi
 [[ "$(cat "$STATE/auth.mode")" == "$AUTH" ]] \
   || { echo "launch: $RUN_DIR was created in $(cat "$STATE/auth.mode") auth mode; run cleanup.sh before launching with AGNES_VERIFY_AUTH=$AUTH" >&2; exit 1; }
+echo "$ROOT" >"$RUN_DIR/owner"
 
 if [[ "${AGNES_VERIFY_SKIP_WEB_BUILD:-0}" != 1 ]]; then
   [[ ! -L web/node_modules ]] || rm web/node_modules
@@ -131,6 +132,5 @@ if [[ "$AUTH" == real ]]; then
     >"$STATE/bootstrap.log" 2>&1 </dev/null 9>&- &
   echo $! >"$RUN_DIR/bootstrap.pid"
 fi
-echo "$ROOT" >"$RUN_DIR/owner"
 echo "launch: run dir $RUN_DIR, app http://127.0.0.1:$PORT, Postgres 127.0.0.1:$PG_PORT, auth $AUTH"
 exec .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port "$PORT"
