@@ -17,5 +17,11 @@ describe('bubble targets', () => {
         `Use \`[\` to start a class.\nOrders holds raw values. [Orders \\[EU\\]](${CITE_PREFIX}0)`,
       )?.text,
     ).toBe('Use `[` to start a class.\nOrders holds raw values.')
+    expect(
+      bubbleTarget(
+        't1',
+        'Brno is the second largest city.\n\n```next_actions\n- Name the third\n```\n\n```sources\nassumption: general knowledge\n```',
+      )?.text,
+    ).toBe('Brno is the second largest city.')
   })
 })
