@@ -162,11 +162,14 @@ describe('AdminIssuesPage', () => {
     ).toBe(true)
   })
 
-  it('shows the tracker key once a send has landed, otherwise the local number', async () => {
+  it('keeps the report number next to the tracker key once a send has landed', async () => {
     mount()
     await screen.findByText('Export button does nothing')
+    expect(screen.queryByRole('columnheader', { name: 'Support ticket' })).toBeNull()
     await userEvent.click(screen.getByRole('radio', { name: 'Resolved' }))
     await screen.findByText('TRACK-9')
+    expect(screen.getByRole('columnheader', { name: 'Support ticket' })).toBeInTheDocument()
+    expect(within(rowOf('Dashboard is slow')).getByText('#43')).toBeInTheDocument()
   })
 
   it('links the title to its own ?report= deep link', async () => {

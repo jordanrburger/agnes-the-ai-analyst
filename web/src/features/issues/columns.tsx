@@ -6,7 +6,7 @@ import { PersonName } from './PersonName'
 import { reporterEmail, reporterName } from './via'
 
 export function issueRef(row: IssueQueueRow): string {
-  return row.external_key || '#' + row.number
+  return row.external_key ? '#' + row.number + ' · ' + row.external_key : '#' + row.number
 }
 
 export function issueDetailHref(row: IssueQueueRow, basePath: string): string {
@@ -45,6 +45,7 @@ export interface IssueColumnsOptions {
   basePath: string
   viewer?: IssueViewer
   showTeam?: boolean
+  showTicket?: boolean
   onOpen?: (row: IssueQueueRow) => void
 }
 
@@ -54,10 +55,19 @@ function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
 
 export function issueColumns(
   showCategory: boolean,
-  { basePath, viewer = 'admin', showTeam = false, onOpen }: IssueColumnsOptions,
+  { basePath, viewer = 'admin', showTeam = false, showTicket = false, onOpen }: IssueColumnsOptions,
 ): Column<IssueQueueRow>[] {
   const columns: Column<IssueQueueRow>[] = [
-    { id: 'id', header: 'ID', cell: (r) => issueRef(r) },
+    { id: 'number', header: '#', cell: (r) => '#' + r.number },
+    ...(showTicket
+      ? [
+          {
+            id: 'ticket',
+            header: 'Support ticket',
+            cell: (r: IssueQueueRow) => r.external_key ?? '',
+          },
+        ]
+      : []),
     {
       id: 'title',
       header: 'Title',
