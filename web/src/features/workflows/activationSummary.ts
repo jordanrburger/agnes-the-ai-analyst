@@ -211,7 +211,12 @@ function reachPlace(item: Disclosure, place: DisclosurePlace, titles: StepTitles
       name: place.title ?? (place.sharing ? 'Untitled artifact' : "An artifact you can't open"),
       hidden: place.title === null && !place.sharing,
       sharing: place.sharing,
-      note: place.title === null && !place.sharing ? "You can't see who can open it" : null,
+      note:
+        place.title === null && !place.sharing
+          ? "You can't see who can open it"
+          : place.sharing
+            ? null
+            : 'Who can open it could not be read',
     }
   if (isList(place)) {
     const step = place.value.slice(DATA_PREFIX.length)
@@ -220,7 +225,7 @@ function reachPlace(item: Disclosure, place: DisclosurePlace, titles: StepTitles
       chip: 'group',
       page: false,
       name: `People that ${titles.get(step) ?? humanize(step)} finds`,
-      note: 'Up to its maximum per run, on a list a person approves each run',
+      note: `Up to its maximum per run, by ${place.kind === 'phone' ? 'phone call' : 'email'}, on a list a person approves each run`,
     }
   }
   return { ...base, chip: 'connection', page: false, name: place.value || 'Not set' }

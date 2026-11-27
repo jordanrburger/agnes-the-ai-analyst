@@ -16,7 +16,7 @@ import {
 } from './activationCopy'
 import { ActivationDataReach } from './ActivationDataReach'
 import { dataReach, parseDisclosures } from './activationSummary'
-import { canResume, pauseReasonText, stepTitles, type WorkflowState } from './present'
+import { allStepNames, canResume, pauseReasonText, stepTitles, type WorkflowState } from './present'
 import { CheckFix } from './ReadinessFix'
 import { checksNeedAttention, isBlocking } from './readiness'
 import type { Disclosure, WorkflowCheck, WorkflowReadiness, WorkflowShow } from './types'
@@ -194,10 +194,13 @@ export function useWorkflowControls(
   useEffect(() => {
     if (noteOpen) noteRef.current?.focus()
   }, [noteOpen])
-  const titles = useMemo(
-    () => new Map([...stepTitles(activeDefinition), ...stepTitles(targetDefinition)]),
-    [activeDefinition, targetDefinition],
-  )
+  const titles = useMemo(() => {
+    const present = new Set(allStepNames(targetDefinition))
+    const out = new Map(stepTitles(targetDefinition))
+    for (const [name, title] of stepTitles(activeDefinition))
+      if (!present.has(name)) out.set(name, title)
+    return out
+  }, [activeDefinition, targetDefinition])
   const judged = probeReport ?? dialogReadiness.data
   const required = disclosuresOf(judged)
   const reach = dataReach(required, titles)

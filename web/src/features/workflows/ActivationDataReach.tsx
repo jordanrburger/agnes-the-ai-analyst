@@ -1,6 +1,7 @@
 import { ButtonInline, Checkbox, Collapsible } from '@keboola/design'
 import { useId } from 'react'
 import { AccessCell, ResourceChip, ResourceGroup } from '../../patterns'
+import { pluralize } from '../../patterns/pluralize'
 import { artifactAccessLabel } from '../artifact-viewer/bar'
 import type { DataReach, ReachPlace, ReachSource } from './activationSummary'
 import type { Disclosure } from './types'
@@ -27,9 +28,11 @@ function PlaceChip({ place }: { place: ReachPlace }) {
 function Audience({ place }: { place: ReachPlace }) {
   if (place.sharing) {
     const { level, groups, people } = place.sharing
-    return (
-      <AccessCell level={level} label={artifactAccessLabel(level, groups, people)} size="inline" />
-    )
+    const named =
+      level === 'groups' && groups && groups.length > 0
+        ? `${groups.join(', ')}${people ? ` and ${pluralize(people, 'person', 'people')}` : ''}`
+        : artifactAccessLabel(level, groups, people)
+    return <AccessCell level={level} label={named} size="inline" />
   }
   return place.note ? <span className="tw:text-muted-foreground">{place.note}</span> : null
 }

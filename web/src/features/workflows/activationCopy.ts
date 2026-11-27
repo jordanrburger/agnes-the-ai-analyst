@@ -49,7 +49,9 @@ function startPhrases(definition: Definition, instance: boolean): string[] {
   if (typeof trigger.schedule === 'string') out.push(scheduleWhen(trigger))
   if (isObj(trigger.form)) return [...out, 'when someone fills in its form']
   if (isObj(trigger.event) && typeof trigger.event.project === 'string')
-    out.push(`when a Jira issue is created in ${trigger.event.project}`)
+    out.push(
+      `when a Jira issue is created in ${trigger.event.project} (once its trigger is turned on)`,
+    )
   out.push(instance ? 'when an admin presses Run now' : 'when you press Run now')
   return out
 }
