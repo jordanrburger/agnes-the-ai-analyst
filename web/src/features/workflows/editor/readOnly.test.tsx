@@ -137,12 +137,15 @@ describe('A read-only step panel', () => {
     expect(within(panel).queryByRole('button', { name: /designer/i })).toBeNull()
   })
 
-  it('shows the workflow’s own settings in words', () => {
-    render(<Harness target={{ kind: 'workflow' }} />)
-    const panel = screen.getByRole('region', { name: 'Workflow' })
+  it('shows the workflow’s own settings and how it starts in words', () => {
+    const { unmount } = render(<Harness target={{ kind: 'settings' }} />)
+    const panel = screen.getByRole('region', { name: 'Workflow settings' })
     expect(within(panel).queryAllByRole('textbox')).toHaveLength(0)
     expect(within(panel).getByRole('group', { name: 'Goal' })).toHaveTextContent('Tell finance')
-    expect(within(panel).getByRole('group', { name: 'Starts' })).toHaveTextContent(
+    unmount()
+    render(<Harness target={{ kind: 'start' }} />)
+    const start = screen.getByRole('region', { name: 'Starts' })
+    expect(within(start).getByRole('group', { name: 'Starts' })).toHaveTextContent(
       triggerText(DEFINITION),
     )
   })

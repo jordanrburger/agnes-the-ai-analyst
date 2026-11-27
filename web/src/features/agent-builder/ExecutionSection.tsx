@@ -1,6 +1,8 @@
 import { Button, FormGroup, Label, Select, TextInput } from '@keboola/design'
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { Note, StateView } from '../../patterns'
+import { pluralize } from '../../patterns/pluralize'
+import { RaiseBudgetDialog } from '../budget/RaiseBudgetDialog'
 import { BuilderSection } from '../../patterns/BuilderShell'
 import { ChipField } from './ChipField'
 import {
@@ -93,6 +95,9 @@ export function ExecutionSection({
 }) {
   const execution = autonomy.execution
   const ids = { runtime: useId(), review: useId(), template: useId() }
+  const [raising, setRaising] = useState(false)
+  const stops = execution.data?.budget_stops
+  const agentId = autonomy.target?.id ?? null
   const failure = execution.error ? loadFailure(execution.error) : null
   const data = execution.data
   const form = execution.form
@@ -258,6 +263,16 @@ export function ExecutionSection({
             disabled={execution.busy}
             onChange={(value) => set('budget', value)}
           />
+          {stops && stops.count > 0 && agentId && (
+            <Note
+              tone="warn"
+              heading={`${pluralize(stops.count, 'run')} stopped at a budget in the last ${pluralize(stops.days, 'day')}`}
+              actions={[{ label: 'Raise budget', onClick: () => setRaising(true) }]}
+            >
+              Each stopped because its next answer would have cost more than what was left of the
+              budget.
+            </Note>
+          )}
           <NumberField
             label="Run duration"
             value={form.runMinutes}
@@ -308,6 +323,16 @@ export function ExecutionSection({
             </span>
           )}
         </>
+      )}
+      {agentId && (
+        <RaiseBudgetDialog
+          api={autonomy.api}
+          open={raising}
+          onClose={() => setRaising(false)}
+          stop={null}
+          agentId={agentId}
+          agentDirty={execution.dirty}
+        />
       )}
     </BuilderSection>
   )

@@ -20,6 +20,7 @@ export interface NoteItem {
   detail?: ReactNode
   action?: NoteAction
   secondary?: NoteAction
+  more?: readonly NoteAction[]
   onDismiss?: () => void
   dismissLabel?: string
   dismissHint?: string
@@ -201,6 +202,9 @@ function NoteList({ id, role, heading, dismissLabel, items, children }: NoteList
               <div className="note__item-end">
                 {item.action ? <FixButton action={item.action} /> : null}
                 {item.secondary ? <FixButton action={item.secondary} /> : null}
+                {item.more?.map((action) => (
+                  <FixButton key={action.label} action={action} />
+                ))}
                 {onDismiss ? (
                   <DismissButton
                     label={item.dismissLabel ?? dismissLabel ?? 'Dismiss'}

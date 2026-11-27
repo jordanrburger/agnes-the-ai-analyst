@@ -190,13 +190,21 @@ export const READINESS_RED: WorkflowReadiness = {
       kind: 'local',
       message: 'the owner has to acknowledge that Support Desk comments reach #support-alerts',
       path: '',
-      subject: 'pair-1',
+      subject: 'ack-1',
       fix_url: '',
     },
   ],
   disclosure: {
     acknowledgements_required: [
       { pair_id: 'pair-1', text: 'Support Desk comments reach #support-alerts' },
+      { pair_id: 'pair-2', text: 'Support Desk tickets reach #support-alerts' },
+    ],
+    acknowledgements: [
+      {
+        acknowledgement_id: 'ack-1',
+        pair_ids: ['pair-1', 'pair-2'],
+        text: 'Support Desk comments reach #support-alerts',
+      },
     ],
     blocked: [],
   },

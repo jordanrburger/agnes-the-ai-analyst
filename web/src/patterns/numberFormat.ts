@@ -56,6 +56,31 @@ export function formatUsd(amount: number, digits = 2): string {
   return formatMoney(amount, 'USD', { digits })
 }
 
+export function currencySymbol(currency: string): string {
+  const code = currency.toUpperCase()
+  const parts = format({ style: 'currency', currency: code }).formatToParts(0)
+  return parts.find((part) => part.type === 'currency')?.value ?? code
+}
+
+export function formatAmountInput(amount: number, digits = 2): string {
+  return format({
+    useGrouping: false,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(amount)
+}
+
+export function parseAmountInput(text: string): number | null {
+  const cleaned = text.replace(/[^\d.,-]/g, '')
+  if (cleaned === '') return null
+  const plain =
+    cleaned.includes('.') && cleaned.includes(',')
+      ? cleaned.replace(/,/g, '')
+      : cleaned.replace(',', '.')
+  const value = Number(plain)
+  return Number.isFinite(value) ? value : null
+}
+
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
 
 export function formatBytes(bytes: number, options: { down?: boolean } = {}): string {
