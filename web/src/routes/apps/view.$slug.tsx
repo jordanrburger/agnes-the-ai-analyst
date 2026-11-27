@@ -18,6 +18,7 @@ import { AccessChip } from '../../features/data-app-view/AccessChip'
 import { accessChip } from '../../features/data-app-view/accessSummary'
 import { ownerLabel, unavailableView } from '../../features/data-app-view/unavailable'
 import { UnavailableState } from '../../features/data-app-view/UnavailableState'
+import { useAnswering, useFrameGrace } from '../../features/data-app-view/useAnswering'
 import { AskAppBar } from '../../features/data-app-view/AskAppBar'
 import { CommandConfirmBar } from '../../features/data-app-view/CommandConfirmBar'
 import { useAppUiCommands } from '../../features/data-app-view/useAppUiCommands'
@@ -118,6 +119,9 @@ function DataAppViewRoute() {
   })
 
   const [attempt, setAttempt] = useState(0)
+  const silent = useAnswering(client, slug, running && app?.state === 'running')
+  const [frameLoadStart, setFrameLoadStart] = useState<number | null>(null)
+  const answering = useFrameGrace(frameLoadStart, silent.recheck) ? null : silent.answering
   const needsGrant = running && !!app && !isIsolatedOrigin(app.url) && app.my_role === 'owner'
   const grant = usePreviewGrant(api, slug, needsGrant, attempt)
 
@@ -293,6 +297,8 @@ function DataAppViewRoute() {
           marks:
             entity.kind === 'linked' ? (
               linkedBadge(entity)
+            ) : entity.state === 'running' && answering === false ? (
+              <StatusMark tone="failed" label="Not answering" />
             ) : (
               <StatusMark tone={state.tone} label={state.label} />
             ),
@@ -351,9 +357,13 @@ function DataAppViewRoute() {
           canStart: Boolean(entity.deployed_sha) && entity.can_author !== false,
           ownerName: owner,
           hasOwnerEmail: Boolean(entity.owner_email),
+          answering: answering ?? undefined,
         })
+        const askGuard = canAsk ? (
+          <LeaveGuard dirty={ask.value.trim() !== ''} copy={ASK_LEAVE_COPY} />
+        ) : null
         if (blocked) {
-          return (
+          const unavailable = (
             <UnavailableState
               view={blocked}
               appName={entity.name}
@@ -363,7 +373,18 @@ function DataAppViewRoute() {
               settingsHref={detailHref}
               starting={start.isPending}
               onStart={() => start.mutate()}
+              retrying={silent.checking}
+              onRetry={() => {
+                silent.retry()
+                setAttempt((n) => n + 1)
+              }}
             />
+          )
+          return (
+            <>
+              {unavailable}
+              {askGuard}
+            </>
           )
         }
         if (waitingForTabs)
@@ -430,7 +451,7 @@ function DataAppViewRoute() {
               ) : (
                 askBar
               )}
-              <LeaveGuard dirty={ask.value.trim() !== ''} copy={ASK_LEAVE_COPY} />
+              {askGuard}
             </div>
           ) : (
             <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
@@ -440,11 +461,13 @@ function DataAppViewRoute() {
           )
         const open = (path: string, title: string) => (
           <AppCanvas
+            key={attempt}
             grant={grant}
             target={frameTarget({ url: entity.url, slug, myRole: entity.my_role }, path)}
             title={title}
             openHref={entity.url}
             onRetry={() => setAttempt((n) => n + 1)}
+            onLoadStart={setFrameLoadStart}
           />
         )
         if (!activeTab) return withAsk(open('', entity.name))

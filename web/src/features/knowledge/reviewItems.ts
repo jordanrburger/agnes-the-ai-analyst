@@ -5,6 +5,7 @@ import { checkState, checkText } from '../improvement/check-state'
 import { improvementApi } from '../improvement/api'
 import type { ProposalSummary } from '../improvement/types'
 import { CURATOR_PROPOSALS_KEY } from './curatorReview'
+import { autopilotOn, HELD_FOR_PEOPLE } from '../improvement/autopilot'
 import { canOpenReview, learnedChecksOn } from './learnedChecks'
 import { proposalPath } from '../improvement/paths'
 import type { KnowledgeMemoryRow } from './memoryGroups'
@@ -57,13 +58,19 @@ export const REVIEW_GROUPS: { id: ReviewGroup; label: string; hint: string }[] =
   },
 ]
 
+export const HELD_GROUP = {
+  label: HELD_FOR_PEOPLE,
+  hint: 'Agnes decides new knowledge on its own and left these to a person',
+}
+
 export function useReviewItems() {
   const context = useRouter().options.context as { api: ApiClient; bootstrap: Bootstrap }
   const { api, bootstrap } = context
   const data = useTopics(api, bootstrap)
   const queues = useKnowledgeData()
   const me = bootstrap.user.id ?? null
-  const checks = learnedChecksOn(bootstrap)
+  const autopilot = autopilotOn(bootstrap)
+  const checks = learnedChecksOn(bootstrap) || autopilot
   const reviewOpens = canOpenReview(bootstrap)
   const role = queues.memory.data?.role ?? 'member'
   const proposals = useQuery({
@@ -199,7 +206,9 @@ function learnedProposals(
       key: `lp:${p.id}`,
       group: 'learned',
       title: row?.title ?? p.title,
-      sub: [checkText(checkState(p)), row?.area, p.statement].filter(Boolean).join(' · '),
+      sub: [autopilotOn() ? undefined : checkText(checkState(p)), row?.area, p.statement]
+        .filter(Boolean)
+        .join(' · '),
       href: row ? memoryHref(row.item.id) : (reviewHref?.(p.id) ?? '/knowledge/memory'),
       action: 'Review',
       mark: 'you',

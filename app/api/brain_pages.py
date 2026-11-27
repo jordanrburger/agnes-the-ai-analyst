@@ -71,6 +71,76 @@ class BrainSentencesOut(BaseModel):
 SENTENCE_ID = re.compile(r"^bs_[0-9a-f]{16}$")
 
 
+class BrainPageOut(BaseModel):
+    id: str = Field(description="The page's artifact id.")
+    title: str
+    url: str | None = Field(None, description="Where the page opens in the reader; null when no reader host is set.")
+    in_short: list[str] = Field(description="The page's \"In short\" lines.")
+    text: str = Field(description="The whole page as Markdown.")
+
+
+class BrainPageEntryOut(BaseModel):
+    id: str
+    title: str
+    url: str | None = None
+    in_short: list[str]
+
+
+class BrainPageReadOut(BaseModel):
+    page: BrainPageOut | None = Field(None, description="The page asked for; null when nothing matched.")
+    pages: list[BrainPageEntryOut] = Field(
+        default_factory=list, description="Every page the caller may read, when `ref` is empty or matched nothing."
+    )
+
+
+def _require_autopilot(_on: None = Depends(_require_brain_pages)) -> None:
+    from src.corporate_memory.delivery import autopilot_on
+
+    if not autopilot_on():
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+def _record_read(request: Request, user: Any, refs: list[tuple[str, int]]) -> None:
+    from app.auth.session_binding import request_chat_session_id
+    from src.audit_helpers import identity_for_audit
+    from src.corporate_memory.usage import CHAT_SOURCE, record_cited
+    from src.sharepoint_access import turn_marks
+
+    turn_marks.note_memory_items({"id": item_id, "revision": revision} for item_id, revision in refs)
+    chat_session_id = request_chat_session_id(request, user)
+    if chat_session_id and refs:
+        caller_id, _email = identity_for_audit(user)
+        record_cited(str(chat_session_id), refs, user_id=caller_id, source=CHAT_SOURCE)
+
+
+@router.get("/read", response_model=BrainPageReadOut)
+def read_page(
+    request: Request,
+    ref: str = Query("", max_length=300, description="A page id or title; empty lists every page you may read."),
+    _on: None = Depends(_require_autopilot),
+    user: Any = Depends(get_current_user),
+) -> BrainPageReadOut:
+    from src.brain_pages.delivery import find_page, page_text, readable_pages
+
+    pages = readable_pages(user)
+    found = find_page(pages, ref) if ref.strip() else None
+    if found is None:
+        listed = [{"id": p.artifact_id, "title": p.title, "url": p.url, "in_short": list(p.in_short)} for p in pages]
+        return BrainPageReadOut.model_validate({"page": None, "pages": listed})
+    _record_read(request, user, found.refs())
+    return BrainPageReadOut.model_validate(
+        {
+            "page": {
+                "id": found.artifact_id,
+                "title": found.title,
+                "url": found.url,
+                "in_short": list(found.in_short),
+                "text": page_text(found),
+            }
+        }
+    )
+
+
 @router.get("/pages/{artifact_id}/sentences", response_model=BrainSentencesOut)
 def page_sentences(
     request: Request,

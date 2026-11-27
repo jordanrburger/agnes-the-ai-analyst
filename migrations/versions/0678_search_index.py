@@ -1,7 +1,7 @@
 """search_documents and search_vectors: one index of documents and a vector per document and model
 
-Revision ID: 0677_search_index
-Revises: 0676_brain_pages_brains
+Revision ID: 0678_search_index
+Revises: 0677_brain_conflict_comments
 Create Date: 2026-11-26
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0677_search_index"
-down_revision: str | Sequence[str] | None = "0676_brain_pages_brains"
+revision: str = "0678_search_index"
+down_revision: str | Sequence[str] | None = "0677_brain_conflict_comments"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

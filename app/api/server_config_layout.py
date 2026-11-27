@@ -5176,6 +5176,16 @@ FIELDS: dict[str, _Field] = {
         "minutes. Approval rules do not change. Off by default.",
         "control": "toggle",
     },
+    "features.brain_autopilot": {
+        "label": "Brain autopilot",
+        "area": "knowledge",
+        "group": "Company memory",
+        "tier": "advanced",
+        "help": "Company memory runs on its own: Agnes keeps every correction, approves or rejects each change itself, "
+        "sends conflicts to the people behind them as decision cards, and gives conversations company memory as "
+        "Brain pages. No memory checks run and memory domains no longer limit who receives a fact. Off by default.",
+        "control": "toggle",
+    },
     "features.memory_team_hint_scope": {
         "label": "Keep one team's knowledge with that team",
         "area": "knowledge",

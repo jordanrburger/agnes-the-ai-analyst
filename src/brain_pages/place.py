@@ -62,6 +62,12 @@ def fold_small(
         step("merge", source, target)
 
 
+def _one_subject() -> bool:
+    from src.corporate_memory.autopilot import autopilot_on
+
+    return autopilot_on()
+
+
 class Bucket:
     def __init__(
         self,
@@ -75,6 +81,7 @@ class Bucket:
         extractor: Any,
         requested_by: str | None = None,
         fold: bool = True,
+        regroup: bool = False,
     ) -> None:
         self.repo = repo
         self.audience = audience
@@ -85,6 +92,7 @@ class Bucket:
         self.requests = requests
         self.requested_by = requested_by
         self.fold = fold
+        self.regroup = regroup
         self.extractor = extractor
         self.titles: dict[Ref, str] = {}
         self.area_titles: dict[str, str] = {GENERAL_AREA: GENERAL_TITLE}
@@ -96,12 +104,15 @@ class Bucket:
 
     def place(self) -> int:
         logical = self._load()
+        one_subject = _one_subject()
         result = assign_items(
             [self.items[i] for i in self.item_ids],
             existing=dict(logical),
-            structure=self._structure(logical),
+            structure=self._structure(logical, one_subject),
             structure_requests=self.requests,
             extractor=self.extractor,
+            one_subject=one_subject,
+            regroup=self.regroup and one_subject,
         )
         self.asked = result.asked
         for new in result.new_topics:
@@ -119,7 +130,7 @@ class Bucket:
             if done is not None:
                 applied.append(done)
         procedures = frozenset(i for i in logical if i in self.items and is_procedure(self.items[i]))
-        _, folds = fold_small(logical, self.titles, procedures) if self.fold else (logical, [])
+        _, folds = fold_small(logical, self.titles, procedures) if self.fold and not one_subject else (logical, [])
         for row in folds:
             done = apply_restructure(row, logical, self.items, self.carry, self.extractor, self.intended)
             if done is not None:
@@ -145,7 +156,7 @@ class Bucket:
                 logical[item_id] = (subject_of(topic["area_slug"]), topic["slug"])
         return logical
 
-    def _structure(self, logical: dict[str, Ref]) -> list[dict]:
+    def _structure(self, logical: dict[str, Ref], with_titles: bool = False) -> list[dict]:
         rows = []
         for key, n in sorted(Counter(logical.values()).items()):
             row = {
@@ -157,6 +168,12 @@ class Bucket:
             }
             if key[0] == GENERAL_AREA and key in self.intended:
                 row["intended_area"] = self.intended[key]
+            if with_titles:
+                row["item_titles"] = sorted(
+                    str(self.items[i].get("title") or "")
+                    for i, ref in logical.items()
+                    if ref == key and i in self.items
+                )
             rows.append(row)
         return rows
 

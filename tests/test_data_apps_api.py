@@ -231,7 +231,7 @@ class _FakeRunner:
         self.thread_checks.append(("resume", _on_event_loop()))
         return {"container": "running", "ready": True}
 
-    def status(self, slug):
+    def status(self, slug, serving=False):
         self.thread_checks.append(("status", _on_event_loop()))
         return self._status
 
@@ -1566,6 +1566,27 @@ class TestReadiness:
         body = r.json()
         assert body["state"] == "created"
         assert body["ready"] is False
+
+    def test_readiness_says_when_the_runner_could_not_be_asked(
+        self, client_as_user, fake_runner, seeded_repo_with_commit, monkeypatch
+    ):
+        client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        assert client_as_user.get("/api/data-apps/sapp/readiness").json()["checked"] is True
+
+        import app.api.data_apps as data_apps_api
+
+        monkeypatch.setattr(data_apps_api, "_runner", lambda: _DeadRunner())
+        body = client_as_user.get("/api/data-apps/sapp/readiness").json()
+        assert body == {"state": "running", "ready": False, "checked": False}
+
+    def test_serving_readiness_flags_an_open_port_that_never_answers(
+        self, client_as_user, fake_runner, seeded_repo_with_commit
+    ):
+        client_as_user.post("/api/data-apps/sapp/deploy", json={})
+        fake_runner._status = {"container": "running", "ready": True, "serving": False}
+        assert client_as_user.get("/api/data-apps/sapp/readiness").json()["ready"] is True
+        body = client_as_user.get("/api/data-apps/sapp/readiness?serving=true").json()
+        assert body == {"state": "running", "ready": False, "checked": True}
 
 
 class TestReap:
@@ -3020,7 +3041,7 @@ class TestDeployWaitsForReadiness:
         assert client_as_user.post("/api/data-apps/sapp/deploy", json={}).status_code == 202
         fake_runner._status = {"container": "running", "ready": True}
         r = client_as_user.get("/api/data-apps/sapp/readiness")
-        assert r.json() == {"state": "running", "ready": True}
+        assert r.json() == {"state": "running", "ready": True, "checked": True}
 
     @pytest.mark.parametrize("container", ["stopped", "absent"])
     def test_dead_container_is_502_and_error_state(

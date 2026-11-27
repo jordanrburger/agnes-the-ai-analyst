@@ -366,7 +366,13 @@ page, and a tab the app does not declare opens the app's start page. An
 app that was asleep starts first, and the page says so while it opens. A draft, a
 stopped app or a linked app is not shown here and the page tells you why; if the
 app can't be shown inside {{ brand }}, the page says so and offers **Open in a new
-tab**. An app that has no address of its own shows inside {{ brand }} only for its
+tab**. An app that is marked running but doesn't send a page back (its address
+accepts the connection and then stays silent counts too) shows **Not answering** in
+the bar after a second look (a page that is still loading gets about 25 seconds to finish first), and the page offers **Try again**, which reopens the
+app and starts it again if it shut down; people who manage the app also get **Open
+logs**, everyone else can email its owner. {{ brand }} checks again every minute,
+and never says an app is not answering when it could not reach the service that
+runs apps. An app that has no address of its own shows inside {{ brand }} only for its
 owner; everyone else opens it at its address in a new tab, when the
 instance is set up to serve apps at its own address.
 

@@ -228,9 +228,11 @@ def test_forget_all_empties_brain_state_and_keeps_audit_history(repo):
                 "values ('a1', 'r1', 'art1', 1, '[]'::jsonb, 1, 0)"
             )
         )
+    brain.add_conflict_comment(proposal_id="p1", thread_id="th-c", artifact_id="art1", item_id="i1")
     counts = brain.forget_all()
     tables = [
         "brain_page_audits",
+        "brain_conflict_comments",
         "brain_comment_link_items",
         "brain_comment_links",
         "brain_page_state",

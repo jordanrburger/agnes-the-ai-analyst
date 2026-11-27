@@ -1204,6 +1204,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # prompt-injected turn must not be able to reach the destructive half.
     "collection_update",
     "knowledge_search",
+    "brain_page",
     "past_conversations_search",
     "knowledge_repository_search",
     "knowledge_repository_read",
@@ -2986,6 +2987,15 @@ def feature_hidden_tool_names() -> frozenset[str]:
     if not skill_read_on:
         hidden.add("skill_read")
     try:
+        from src.brain_pages.sync import enabled as brain_pages_on
+        from src.corporate_memory.delivery import autopilot_on
+
+        brain_page_on = brain_pages_on() and autopilot_on()
+    except Exception:  # noqa: BLE001
+        brain_page_on = False
+    if not brain_page_on:
+        hidden.add("brain_page")
+    try:
         from src.artifacts.audience import data_approvals_enabled
 
         data_approvals_on = data_approvals_enabled()
@@ -4056,6 +4066,30 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return compact_search_results(r.json(), "knowledge_search")
+
+    @tool(read_only=True)
+    async def brain_page(ref: str = "") -> dict:
+        """Open a Brain page: company memory written up as one page per subject. Pass the page id or its title as ``ref``, as the Brain page index in your rules lists them.
+
+        Returns ``page`` with the whole page as Markdown in ``text``, its ``title``, ``url`` and
+        ``in_short`` lines. Open the page whose subject the question touches before you answer, and cite
+        its ``url`` when you use it. The page is approved company knowledge; decisions and agreed metric
+        definitions win where they differ. With an empty ``ref``, or one that matches no page, ``page`` is
+        null and ``pages`` lists every page you may read. Single memory items stay findable with
+        ``knowledge_search``.
+
+        Args:
+            ref: A page id or title. Empty lists the pages.
+        """
+        async with _self_call_client() as c:
+            r = await c.get(
+                f"{base_url}/api/brain-pages/read",
+                headers=headers_fn(),
+                params={"ref": ref},
+                timeout=60,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
 
     @tool(read_only=True)
     async def past_conversations_search(query: str, k: int = 8) -> dict:

@@ -415,6 +415,7 @@ def fetch(
 ) -> FetchedInputs:
     from app.instance_config import artifacts_limits
     from app.services.passthrough_call import RunAttribution, reader_context
+    from src.artifacts import run_dispatch
     from src.artifacts.mcp_fetch import run_fetches
     from src.request_memo import without_request_memo
     from src.run_async import run_async
@@ -423,7 +424,7 @@ def fetch(
     fetches = [{**spec.as_dict(), "arguments": bound_arguments(spec.arguments, values)} for spec in declared]
     limits = artifacts_limits()
     attribution = RunAttribution(via=via(query["id"]), run_kind=run_kind, subject=SUBJECT)
-    with without_request_memo():
+    with without_request_memo(), run_dispatch.reused() as reused:
         run = run_async(
             run_fetches(
                 fetches,
@@ -437,7 +438,7 @@ def fetch(
                 honour_retry_after=run_kind != RUN_ARTIFACT,
             )
         )
-    fetched_at = datetime.now(UTC)
+    fetched_at = min([datetime.now(UTC), *reused])
     relations: dict[str, InputRelation] = {}
     detail: dict[str, dict[str, Any]] = {}
     for spec in declared:

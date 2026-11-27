@@ -79,3 +79,4 @@ def test_two_short_items_still_fold():
     out, rows = fold_small(logical, {}, frozenset())
     assert set(out.values()) == {("finance", "rev")}
     assert rows
+

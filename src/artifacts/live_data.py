@@ -1199,26 +1199,31 @@ class LiveDataService:
             for query in manifest.queries
             if catalog_due and not getattr(query, "over_fetches", False) and query.name not in input_names
         ]
-        entries = self._run_viewer_queries(run, queries, str(self._viewer_id(viewer)), busy)
-        ran = {query.name: entry for query, entry in zip(queries, entries, strict=True)}
-        with _viewer_cache_reachable():
-            inputs = (
-                certified_input_live.refresh(
-                    certified_input_live.Run(
-                        live=self,
-                        artifact=artifact,
-                        manifest=manifest,
-                        viewer=viewer,
-                        http_request=http_request,
-                        attempt=attempt,
-                        expires_at=expires_at,
-                        ttl_s=ttl_s,
-                        enforcement_mode=enforcement_mode,
-                    )
-                )
+        certified_run = certified_input_live.Run(
+            live=self,
+            artifact=artifact,
+            manifest=manifest,
+            viewer=viewer,
+            http_request=http_request,
+            attempt=attempt,
+            expires_at=expires_at,
+            ttl_s=ttl_s,
+            enforcement_mode=enforcement_mode,
+        )
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="artifact-certified-phase") as phase:
+            refreshing = (
+                phase.submit(contextvars.copy_context().run, certified_input_live.refresh, certified_run)
                 if include_fetches
-                else certified_input_live.cached(self, artifact, manifest, viewer)
+                else None
             )
+            entries = self._run_viewer_queries(run, queries, str(self._viewer_id(viewer)), busy)
+            ran = {query.name: entry for query, entry in zip(queries, entries, strict=True)}
+            with _viewer_cache_reachable():
+                inputs = (
+                    refreshing.result()
+                    if refreshing is not None
+                    else certified_input_live.cached(self, artifact, manifest, viewer)
+                )
         batch = None
         if fetch_plan is not None:
             from src.artifacts import fetch_live

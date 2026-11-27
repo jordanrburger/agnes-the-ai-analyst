@@ -1,3 +1,4 @@
+import { autopilotOn } from './autopilot'
 import { domainLabel, isUnknownDomain, type SharedWith } from './format'
 import type { Domain } from './types'
 import { pluralWord } from '../../patterns/pluralize'
@@ -17,10 +18,12 @@ function firstKnown(domains: readonly Domain[], ids: readonly string[]): string 
 }
 
 function reachText(shared: SharedWith, domains: readonly Domain[]): string {
+  const autopilot = autopilotOn()
   if (shared.kind === 'everyone') return 'Everyone'
-  if (shared.kind === 'admins_only') return 'Admins only'
+  if (shared.kind === 'admins_only')
+    return autopilot && shared.unshared_domains.length > 0 ? 'Everyone' : 'Admins only'
   const groups = shared.groups.join(', ')
-  if (shared.narrowed_by.length === 0) return groups
+  if (autopilot || shared.narrowed_by.length === 0) return groups
   return `${groups}, only those who can read ${namesOf(domains, shared.narrowed_by)}`
 }
 
@@ -29,7 +32,7 @@ function unsharedReason(
   domains: readonly Domain[],
   canOpenAccess: boolean,
 ): string | null {
-  if (shared.unshared_domains.length === 0) return null
+  if (shared.unshared_domains.length === 0 || autopilotOn()) return null
   const names = namesOf(domains, shared.unshared_domains)
   const verb = pluralWord(shared.unshared_domains.length, "isn't", "aren't")
   const fact = `${names} ${verb} shared with any group`
@@ -48,6 +51,7 @@ export function describeReach(
   return {
     text: reachText(shared, domains),
     reason: unsharedReason(shared, domains, canOpenAccess),
-    fixDomainId: canOpenAccess ? firstKnown(domains, shared.unshared_domains) : null,
+    fixDomainId:
+      canOpenAccess && !autopilotOn() ? firstKnown(domains, shared.unshared_domains) : null,
   }
 }

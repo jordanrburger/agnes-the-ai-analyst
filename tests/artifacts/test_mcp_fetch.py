@@ -5,13 +5,14 @@ import inspect
 import math
 import threading
 import time
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
 
 from app.api.mcp_policy import CallerAuthority
 from app.services.passthrough_call import Attribution, PassthroughContext, PassthroughOutcome
+from connectors.mcp.client import ToolCallResult
 from src.artifacts.mcp_fetch import (
     FetchLimits,
     fetch_digest,
@@ -20,6 +21,8 @@ from src.artifacts.mcp_fetch import (
     resolved_args_digest,
     run_fetches,
 )
+from src.artifacts import run_dispatch
+from src.artifacts.run_dispatch import SharedDispatch
 
 RUN_DATE = date(2026, 3, 1)
 COLUMNS = [
@@ -1305,3 +1308,247 @@ def test_a_result_names_the_declared_columns_whose_path_was_in_any_row():
     rows.append({"id": 3, "user": {"login": None}})
     result = _run([_fetch()], Upstream(_ok({"items": rows}))).fetches["issues"]
     assert (result.rows[2], result.present_columns) == ((3, None), {"id", "login"})
+
+
+CRM = {"id": "src-crm"}
+
+
+def _signed_in(source, user_id):
+    return f"cred-{source['id']}-{user_id}"
+
+
+def _client(
+    release: threading.Event | None = None, fail_first: bool = False, first_answer: ToolCallResult | None = None
+):
+    calls: list[tuple] = []
+    lock = threading.Lock()
+
+    async def forward(source, tool_name, arguments=None, **kwargs):
+        with lock:
+            calls.append((tool_name, arguments, kwargs.get("caller_user_id")))
+            first = len(calls) == 1
+        if release is not None and (first or not fail_first):
+            await asyncio.to_thread(release.wait, 5)
+        if fail_first and first:
+            raise ConnectionError("upstream reset")
+        if first_answer is not None and first:
+            return first_answer
+        return ToolCallResult(text="{}", data={"items": [{"id": 1}], "args": arguments}, is_error=False)
+
+    return forward, calls
+
+
+def _send(dispatch, forward, arguments, user="u1"):
+    return dispatch.forwarding(forward)(
+        CRM, "crm_query", arguments=arguments, caller_user_id=user, reader_credential_only=True, max_text_bytes=100
+    )
+
+
+def test_an_identical_call_of_one_run_reaches_the_upstream_once():
+    forward, calls = _client()
+    dispatch = SharedDispatch(_signed_in)
+
+    async def scenario():
+        return [await _send(dispatch, forward, args) for args in ({"page": 1}, {"page": 1}, {"page": 2})]
+
+    with run_dispatch.reused() as reused:
+        first, again, other = asyncio.run(scenario())
+    assert [call[1] for call in calls] == [{"page": 1}, {"page": 2}]
+    assert again.data == first.data and again.data is not first.data
+    assert other.data["args"] == {"page": 2}
+    assert len(reused) == 1 and reused[0] <= datetime.now(UTC)
+
+
+def test_another_reader_or_another_run_never_shares_a_call():
+    forward, calls = _client()
+    dispatch = SharedDispatch(_signed_in)
+
+    async def scenario():
+        await _send(dispatch, forward, {"page": 1}, user="u1")
+        await _send(dispatch, forward, {"page": 1}, user="u2")
+        await _send(SharedDispatch(_signed_in), forward, {"page": 1}, user="u1")
+
+    asyncio.run(scenario())
+    assert [call[2] for call in calls] == ["u1", "u2", "u1"]
+
+
+def test_the_same_call_under_another_credential_is_sent_again():
+    forward, calls = _client()
+    credential = {"u1": "oauth-token-1"}
+    dispatch = SharedDispatch(lambda _source, user_id: credential.get(user_id))
+
+    async def scenario():
+        await _send(dispatch, forward, {"page": 1})
+        credential["u1"] = "oauth-token-2"
+        await _send(dispatch, forward, {"page": 1})
+        credential.pop("u1")
+        await _send(dispatch, forward, {"page": 1})
+        await _send(dispatch, forward, {"page": 1})
+
+    asyncio.run(scenario())
+    assert len(calls) == 4
+
+
+def test_a_concurrent_identical_call_joins_the_one_in_flight():
+    release = threading.Event()
+    forward, calls = _client(release)
+    dispatch = SharedDispatch(_signed_in)
+
+    async def scenario():
+        leader = asyncio.create_task(_send(dispatch, forward, {"page": 1}))
+        joiner = asyncio.create_task(_send(dispatch, forward, {"page": 1}))
+        while not calls:
+            await asyncio.sleep(0)
+        for _ in range(3):
+            await asyncio.sleep(0)
+        pending = (leader.done(), joiner.done(), len(calls))
+        release.set()
+        return pending, await asyncio.gather(leader, joiner)
+
+    pending, (first, second) = asyncio.run(scenario())
+    assert pending == (False, False, 1)
+    assert len(calls) == 1 and first.data == second.data
+
+
+def test_workers_that_start_the_same_call_together_invoke_the_tool_once():
+    release = threading.Event()
+    together = threading.Barrier(4, action=release.set)
+    forward, calls = _client(release)
+
+    def identity(source, user_id):
+        together.wait(5)
+        return _signed_in(source, user_id)
+
+    dispatch = SharedDispatch(identity)
+    outcomes: list = []
+
+    def worker():
+        outcomes.append(asyncio.run(_send(dispatch, forward, {"page": 1})).data)
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert len(calls) == 1
+    assert outcomes == [{"items": [{"id": 1}], "args": {"page": 1}}] * 4
+
+
+def test_a_failed_call_is_not_shared_and_the_waiting_workers_send_it_themselves(monkeypatch):
+    release = threading.Event()
+    joined = threading.Event()
+    followers: list = []
+    wrap = asyncio.wrap_future
+
+    def attach(future):
+        followers.append(future)
+        if len(followers) == 3:
+            joined.set()
+        return wrap(future)
+
+    monkeypatch.setattr(asyncio, "wrap_future", attach)
+    forward, calls = _client(release, fail_first=True)
+    dispatch = SharedDispatch(_signed_in)
+    outcomes: list = []
+
+    def worker():
+        try:
+            outcomes.append(asyncio.run(_send(dispatch, forward, {"page": 1})).data)
+        except ConnectionError as exc:
+            outcomes.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    assert joined.wait(5)
+    release.set()
+    for thread in threads:
+        thread.join(10)
+    assert len(calls) == 4
+    assert sum(isinstance(outcome, ConnectionError) for outcome in outcomes) == 1
+    assert [o for o in outcomes if isinstance(o, dict)] == [{"items": [{"id": 1}], "args": {"page": 1}}] * 3
+
+
+def test_an_answer_too_big_to_keep_still_reaches_the_workers_waiting_for_it(monkeypatch):
+    release = threading.Event()
+    joined = threading.Event()
+    followers: list = []
+    wrap = asyncio.wrap_future
+
+    def attach(future):
+        followers.append(future)
+        if len(followers) == 3:
+            joined.set()
+        return wrap(future)
+
+    monkeypatch.setattr(asyncio, "wrap_future", attach)
+    forward, calls = _client(release)
+    dispatch = SharedDispatch(_signed_in, max_bytes=1)
+    outcomes: list = []
+
+    def worker():
+        outcomes.append(asyncio.run(_send(dispatch, forward, {"page": 1})).data)
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    assert joined.wait(5)
+    release.set()
+    for thread in threads:
+        thread.join(10)
+    assert len(calls) == 1 and outcomes == [{"items": [{"id": 1}], "args": {"page": 1}}] * 4
+    asyncio.run(_send(dispatch, forward, {"page": 1}))
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        ToolCallResult(text="busy", data=None, is_error=True),
+        ToolCallResult(text="", data=None, is_error=False, too_large=True),
+    ],
+    ids=["error", "too_large"],
+)
+def test_an_error_or_oversized_answer_is_not_shared(refused):
+    forward, calls = _client(first_answer=refused)
+    dispatch = SharedDispatch(_signed_in)
+
+    async def scenario():
+        return [await _send(dispatch, forward, {"page": 1}) for _ in range(3)]
+
+    failed, retried, shared = asyncio.run(scenario())
+    assert len(calls) == 2
+    assert failed is refused and not retried.is_error and shared.data == retried.data
+
+
+def test_cursor_pages_bypass_the_shared_dispatch_and_numbered_pages_do_not():
+    paused: list[bool] = []
+
+    def answer(more):
+        def reply(_arguments):
+            paused.append(run_dispatch._PAUSED.get())
+            return _ok({"items": [{"id": len(paused)}], "next": f"c{len(paused)}" if more else None, "more": more})
+
+        return reply
+
+    _run([_cursor_fetch()], Upstream(answer(True), answer(False)))
+    numbered = _fetch(
+        arguments={"q": "x", "perPage": 5}, paging={"page_arg": "page", "start": 1, "per_page_arg": "perPage"}
+    )
+    _run([numbered], Upstream(answer(False)))
+    assert paused == [True, True, False]
+
+
+def test_answers_past_the_byte_budget_or_in_an_unshared_scope_are_not_shared():
+    forward, calls = _client()
+    dispatch = SharedDispatch(_signed_in, max_bytes=56)
+
+    async def scenario():
+        for args in ({"page": 1}, {"page": 1}, {"page": 2}, {"page": 2}):
+            await _send(dispatch, forward, args)
+        with run_dispatch.unshared():
+            await _send(dispatch, forward, {"page": 1})
+
+    asyncio.run(scenario())
+    assert [call[1] for call in calls] == [{"page": 1}, {"page": 2}, {"page": 2}, {"page": 1}]
+    assert len(dispatch._calls) == 1

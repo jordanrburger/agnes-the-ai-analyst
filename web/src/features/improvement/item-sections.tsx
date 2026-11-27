@@ -13,6 +13,7 @@ import {
   type OverflowMenuItem,
 } from '../../patterns'
 import type { ImprovementApi } from './api'
+import { agnesDecision, autopilotOn } from './autopilot'
 import { ChecksList } from './checks'
 import { ConversationLink } from './ConversationLink'
 import { EvidenceTable } from './evidence'
@@ -24,7 +25,7 @@ import { ReachCell } from './ReachCell'
 import { RetiredBy } from './RetiredBy'
 import { StatementBody } from './StatementBody'
 import { CONFLICTS_PATH, ITEMS_PATH, proposalPath } from './paths'
-import type { Domain, ItemDetail, Revision, Usage, UsageResponse } from './types'
+import type { Domain, ItemDetail, Proposal, Revision, Usage, UsageResponse } from './types'
 
 function failingNote(item: ItemDetail) {
   if (!item.failing_proposal_id || item.status !== 'active') return null
@@ -200,22 +201,48 @@ export function itemSections(
         />
       ),
     },
-    {
-      id: 'checks',
-      title: 'Checks',
-      body: (
-        <ChecksList
-          client={ctx.client}
-          params={{ item_id: item.id }}
-          emptyText="This item has no checks."
-        />
-      ),
-    },
+    ...(autopilotOn()
+      ? []
+      : [
+          {
+            id: 'checks',
+            title: 'Checks',
+            body: (
+              <ChecksList
+                client={ctx.client}
+                params={{ item_id: item.id }}
+                emptyText="This item has no checks."
+              />
+            ),
+          },
+        ]),
     { id: 'usage', title: 'Usage', body: usageBody(ctx.usage) },
   ]
 }
 
-export function itemAside(item: ItemDetail, domains: Domain[]): DetailSection[] {
+export interface ItemOrigin {
+  proposal:
+    | Pick<Proposal, 'decided_by' | 'decided_by_name' | 'decision_note' | 'status'>
+    | undefined
+  failed: boolean
+}
+
+function originFacts(origin: ItemOrigin | undefined) {
+  if (!origin) return []
+  if (origin.failed) return [{ label: 'Decided by', value: 'Could not load who decided it.' }]
+  const decision = origin.proposal ? agnesDecision(origin.proposal) : null
+  if (!origin.proposal || !decision) return []
+  return [
+    { label: 'Decided by', value: origin.proposal.decided_by_name ?? 'Agnes' },
+    ...(decision.reason ? [{ label: "Agnes's reason", value: decision.reason }] : []),
+  ]
+}
+
+export function itemAside(
+  item: ItemDetail,
+  domains: Domain[],
+  origin?: ItemOrigin,
+): DetailSection[] {
   return [
     {
       id: 'facts',
@@ -233,16 +260,21 @@ export function itemAside(item: ItemDetail, domains: Domain[]): DetailSection[] 
                 />
               ),
             },
-            {
-              label: 'Domain',
-              value: (
-                <DomainCell
-                  domainIds={item.domain_ids}
-                  unsharedIds={item.shared_with.unshared_domains}
-                  domains={domains}
-                />
-              ),
-            },
+            ...(autopilotOn()
+              ? []
+              : [
+                  {
+                    label: 'Domain',
+                    value: (
+                      <DomainCell
+                        domainIds={item.domain_ids}
+                        unsharedIds={item.shared_with.unshared_domains}
+                        domains={domains}
+                      />
+                    ),
+                  },
+                ]),
+            ...originFacts(origin),
             ...(item.entities.length
               ? [{ label: 'Entities', value: item.entities.join(', ') }]
               : []),

@@ -166,17 +166,17 @@ def readable_versions(subject: Any, artifact_id: str, numbers: Iterable[int]) ->
     if artifact is None or not is_brain_artifact(artifact):
         return frozenset(wanted)
     head = int(artifact.get("head_version") or 0)
-    older = wanted - {head}
-    if not older or _curates(subject, brain_key_of(artifact_id)):
+    if not wanted or _curates(subject, brain_key_of(artifact_id)):
         return frozenset(wanted)
     key = brain_key_of(artifact_id)
     if key is None:
         return frozenset(wanted & {head})
     repo = brain_pages_repo()
-    records = {n: repo.page_record(artifact_id, n) for n in older}
+    records = {n: repo.page_record(artifact_id, n) for n in wanted}
     shown = {n: {str(i) for i in (record.get("items") or {})} for n, record in records.items() if record is not None}
     kept = _still_in_brain(set().union(*shown.values()), key) if shown else set()
-    return frozenset((wanted & {head}) | {n for n, ids in shown.items() if ids <= kept})
+    unrecorded = (wanted & {head}) - shown.keys()
+    return frozenset(unrecorded | {n for n, ids in shown.items() if ids <= kept})
 
 
 def _still_in_brain(item_ids: set[str], key: str) -> set[str]:

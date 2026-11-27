@@ -171,3 +171,11 @@ def test_proposal_in_brain_reads_payload_and_sharepoint(monkeypatch):
     assert not proposal_in_brain(proposal, d2, sharing)
     monkeypatch.setattr("src.corporate_memory.proposal_dependencies.proposal_files", lambda p: KNOWN_EMPTY)
     assert proposal_in_brain(proposal, d2, sharing)
+
+
+def test_autopilot_puts_every_company_item_in_company_only(monkeypatch):
+    monkeypatch.setattr(audience_module, "autopilot", lambda: True)
+    sharing = DomainSharing([_grant("d1", FINANCE)], NAMES)
+    assert brains_of(_item(domains=["d1"]), sharing) == [COMPANY]
+    assert brains_of(_item(scope="group:" + FINANCE, domains=["d1"]), sharing) == []
+    assert brains_of({**_item(), "private_source_at": "2026-11-01"}, sharing) == []

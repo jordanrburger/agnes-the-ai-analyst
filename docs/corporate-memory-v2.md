@@ -1048,6 +1048,58 @@ own `next_actions` suggestions stay.
 **Not yet.** A web page for reviewing proposals (review is the CLI and REST
 surface above), and the analyst corpus's attribution.
 
+### Delivery from Brain pages (`brain_autopilot`)
+
+With the rollout switch `brain_autopilot` on, company knowledge reaches a
+conversation through Brain pages instead of the ranked core set. Memory items
+stay the store; the switch changes only reach and what is pushed. Turned off,
+delivery is exactly as above.
+
+- **Reach without domains.** An item scoped `all` reaches every person whatever
+  its memory domains (`admits` in `src/corporate_memory/delivery.py`), in the
+  bundle, the chat rules, `knowledge_search`, the received-items list and every
+  other reader of `select_items`. Group, user and agent scopes still apply, so
+  does the SharePoint guard on an item's sources, and a scoped agent
+  (`restricted` audience) keeps its own domain scope. `memory_item_domains` is
+  never touched, so turning the switch off restores the old reach.
+- **Disputed notes.** An item in an open conflict carries, besides its
+  `disputed` mark, one `disputed_notes` line per competing proposal the reader
+  may see (its scope admits the reader and its sources pass the SharePoint
+  guard): "Disputed: <name> says <statement>. Being decided." The name is the
+  verified statement author, else the people behind the proposal's signal
+  evidence (at most two), else "another person". The rules render it under the
+  item's identity line; `knowledge_search` hits carry it too.
+- **Always pushed.** Binding decisions (`km_decisions.md`), personal and agent
+  notes as before; in `km_approved.md` the disputed items and, ranked within the
+  budget, every company item that no page listed in the index holds at its current revision
+  (a new fact before the next page sync, a revised one, or one whose subject has
+  fewer than 3 facts); and the Brain
+  page index `km_brain_pages.md` (`src/brain_pages/delivery.py`): title, page
+  id, link and the "In short" lines of every open topic page the caller may
+  read (`readable_brain_ids`). It fits the organisation share of the memory
+  budget (`memory.rules_budget_tokens` × `memory.rules_share_organisation`,
+  6,000 tokens by default) minus the disputed items; when it does not fit, the
+  last pages lose their "In short" lines first, then their entries, and the
+  file says how many are left out. `GET /api/memory/bundle` returns the same
+  index under `pages` (`{pages, unlisted, token_estimate, text, refs}`), which
+  `agnes pull` writes to the same file. With no readable page (Brain pages off
+  or not written yet) the ranked core set is delivered instead.
+- **Pushed for the question.** At a web chat conversation's first user turn,
+  `app/chat/brain_page_note.py` matches the question against the readable pages
+  (built-in embeddings through `CandidateIndex`, words when no model is
+  installed) and prepends the best page in full as an Agnes note, once per
+  conversation. Claude Code, Codex and MCP clients get the index and the tool,
+  not a pushed page: the CLI hears no question at session start.
+- **On demand.** `brain_page` (MCP), `GET /api/brain-pages/read?ref=` and
+  `agnes memory page [REF]` return one page by id or title as Markdown, or the
+  list of pages. All three answer `404` (the tool is hidden) unless
+  `brain_pages` and `brain_autopilot` are on.
+- **Use.** The items behind the index's "In short" lines and the disputed items
+  are recorded as delivered when a chat session's rules are written; every item
+  on the pushed page is recorded as delivered at the first turn; every item on a
+  page opened with `brain_page` inside a chat is recorded as retrieved. These are
+  the `memory_item_usage` rows the "Was the fact used?" report reads.
+
 ## Dismissals and problem reports (M6)
 
 A person sees the items that reach them on `/memory/items` (React, behind
@@ -1873,6 +1925,40 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
   median_hours_to_settled}`, null while the switch is off;
   `agnes admin memory pipeline` prints a "decision cards" line.
 
+### Decision cards under Brain autopilot
+
+With `brain_autopilot` on, decision cards are on without `memory_decision_offers`
+(still needing `corporate_memory_v2` and `company_decisions`), and they become the
+way people settle conflicts. Code: `open_items.collect` and `offers.py`, both
+reading the switch on every call.
+
+- **No "not confirmed" kind.** Nothing waits for a check or a reviewer, so
+  unverified items and waiting proposals are never cards. "Two answers" and
+  "a rule against a definition" stay.
+- **Who gets the card: the people behind both sides.** A card goes to the
+  parties of the item and to no one else: the people behind each side (for two
+  answers, the teachers of the contradicted items on side A and the proposal's
+  author and evidence people on side B; for a rule against a definition, the
+  item's or proposal's people on side B) and the owner of every metric the item
+  names (`metric_owner_ids`, from `metric_owners`). Domains play no part: the
+  domain filter on proposals is skipped and requests carry no domain, so they
+  route to the admins. A party gets the card under their next finished answer
+  even when the conversation is on another subject (`match = party`); the
+  weekly limit and "Don't ask me about this" still hold. A colleague asked
+  through Ask someone can still answer: their answer is a vote.
+- **Binding.** An admin's or a named metric owner's answer settles the item.
+  Any other answer is a vote, and it settles the item when both sides agree:
+  every side with people has at least one of them answering, and every party
+  who answered picked the same reading (`agreed_reading`). A side with no
+  people (a glossary definition, an item whose teachers are unknown) is
+  satisfied only when the chosen reading is its own, so the other side has to
+  concede. The decision's rationale names who agreed.
+- **On settle.** A company decision is recorded; the conflict proposal is
+  approved (the newer statement wins) or rejected (memory wins) with full
+  authority, which closes its memory-conflict request; every losing item is
+  retired at once, not queued as a retire proposal; and a Brain pages sync is
+  queued so the page drops the disagreement.
+
 ## Re-checks and staleness (M6)
 
 A memory item's adopted checks are run again, so an item that stopped being
@@ -2032,6 +2118,98 @@ Retrain a head with `scripts/train_fast_path_head.py <examples.jsonl> --model <m
 built-in model (or reads `--embeddings`), measures the cutoffs with five folds grouped by conversation, fits
 the head on everything and writes `src/corporate_memory/fast_path_heads/<model>.json`. The head holds weights and
 cutoffs only, no text. Train it on Keboola's own conversations; customer text never leaves an instance.
+
+## Brain autopilot
+
+With the `brain_autopilot` switch on (rollout, issue #8420), company memory runs without a person before
+storing. Off, every step below behaves as described in the rest of this document.
+
+1. **Propose at once.** When capture stores signals of a conversation and company signals wait in it
+   (`unconsumed_conversation`), `improve_at_once` (`src/corporate_memory/autopilot.py`) queues
+   `enqueue_conversation_improvement` for it, from the three capture callers: chat facets and the fast-path
+   facets job (`app/worker/kinds_session_facets.py`) and analyst uploads (`services/session_processors/facets.py`).
+   The hourly `corporate-memory-improve` run stays as a sweep. With session sensitivity on, a conversation the
+   fast path flags is rated at once: the `brain-fast-path` job queues `session-sensitivity-rate` for that one
+   conversation (`enqueue_rating_now`, payload `source` and `thread_id`), which rates it even inside the quiet
+   window and counts that rating as final (a later message makes it due again), and checks again every 20
+   seconds (up to 15 minutes) instead of waiting for the 10-minute sweep. A conversation the rater holds stops
+   the fast path at once. The judge never decides a proposal whose evidence is not visible yet (a rating not
+   final); the next sweep judges it.
+2. **No domains.** The improvement run offers no memory domains: the prompt leaves out the domain rules
+   (`DOMAIN_RULES`, also stripped from a custom policy text) and the `Memory domains` list, and the
+   structured output has no `domain_ids` (`DECISION_SCHEMA_WITHOUT_DOMAINS`). Knowledge groups and team hints
+   are not read, so no `scope_held`, no team choices and no team pick: the scope is `all`, or the target item's
+   scope for an update or a conflict. A Kai note keeps its connection's domains, and an update keeps its
+   target item's domains. Domains already stored on items are kept, so turning the switch off restores them.
+3. **No checks.** `checked_target_kinds()` leaves out memory proposals, so `request_memory_checks` queues
+   none and the `corporate-memory-check` job checks only skill proposals (skipping when there is nothing else to
+   check); re-check requests and the `corporate-memory-recheck` job are skipped; the auto-apply sweep of verified
+   proposals does not run.
+4. **The judge.** Right after a proposal is written or gains evidence, `settle()` calls
+   `src/corporate_memory/ai_judge.py`: one structured-output call (`memory_autopilot_judge`, workload
+   `corporate_memory`, model `corporate_memory_v2.model` through `build_memory_extractor`) with the proposal,
+   its evidence quotes, the stored item it changes, the five nearest stored items and the agreed definitions
+   it names, answering `{approve, reason}`. It says no when the change is not company knowledge, is not
+   supported by the person's own words, is a one-off detail of one task, is sensitive, or looks planted. A
+   named person's work role, ownership, responsibilities, team or work location is company knowledge; their
+   private life, health, performance, pay, HR matters or contact details are sensitive.
+   A yes goes through `review.decide` as `approve` by the system actor `agnes-autopilot` (shown as Agnes,
+   `policy_decision` `auto`); a no closes it as `rejected` with the reason in `decision_note`. Both are
+   audited as `memory.proposal_decide` with `decided_as` `autopilot`. When the judge says no only because the
+   statement goes beyond the person's own words (`beyond_words`), one more call (`memory_autopilot_trim`)
+   shortens it to what their quoted words state, and the judge decides again: a yes stores the shortened
+   statement as an edit, with the note "Kept only what the person said."; a no rejects it. When it says no
+   because an update leaves out part of what the stored item says (`drops_stored`), one call
+   (`memory_autopilot_repair`) rewrites the update to keep the stored item plus the person's change, and the
+   judge decides again ("Kept what the stored fact already said."). An update is judged
+   on what it adds or changes, not on what the stored item already says. Under the switch the proposal prompt
+   also tells the improvement agent to state only what the person said (`OWN_WORDS_RULE`). It covers create,
+   update and retire;
+   the policy rules that otherwise make retire wait and want one domain do not apply. A model error leaves the
+   proposal open for the next sweep: the hourly run judges up to 20 open proposals, oldest first.
+5. **Still with people.** `held_for_people` keeps these out of the judge: a conflict (`resolve_conflict` or
+   `conflict_item_ids`), which also gets its decision request (`file_for_proposal`); a proposal naming an agreed
+   metric or glossary term (`defined_terms`); one that widens an item's scope; an admin-only proposal; a
+   promotion of a personal note; one passed to its owners; one whose source files are unknown to the
+   restricted-source manifest. `review._policy_allows` applies the same rule when the actor is
+   `agnes-autopilot`.
+6. **No card for a company note.** In web chat the agent's `remember` call with `scope=organization` is allowed
+   without an approval card (`approval_policy.autopilot_remember`, grant `brain_autopilot_remember`): the note is
+   queued as a suggestion the judge decides, and the turn ends at once instead of waiting up to 5 minutes for a
+   click, which held back analysis of the correction.
+7. **Clearing a backlog.** `POST /api/memory/autopilot/runs` (admin, `{"limit"}` up to 200) and
+   `agnes admin memory autopilot run` judge the open memory proposals now; the CLI repeats the call until none
+   is left. With `{"rejected": true}` (`--rejected`) the run reopens up to `limit` proposals Agnes rejected and
+   judges them again, for example after a change to the judge.
+
+Delivery without domains and conflict cards are separate parts of the same rollout.
+
+## Capture under Brain autopilot
+
+With `features.brain_autopilot` on, the signal pass (`src/corporate_memory/signal_pass.py`)
+keeps every `user_corrected` and `user_taught` signal it can ground in something the user
+said. Other kinds, and every kind with the switch off, are checked exactly as before.
+
+- **Quote matching.** A quote that fails the word-for-word check against the excerpt is
+  matched against every user turn of the whole conversation, the excerpt's first. Words are
+  compared case-folded with punctuation and quote marks removed, and a window of the turn
+  counts when its text is at least 90% similar to the quote (`FUZZY_QUOTE_RATIO`). The
+  stored `evidence_quote` is then the matching words of the user turn, not the model's
+  wording, so the re-read check in *Evidence a new prompt version no longer supports* finds
+  it, and that turn joins `evidence_turn_ids`.
+- **Fallback quote.** A quote that matches no user turn, or is under three words, is replaced
+  by the text of the signal's own user turn, whitespace collapsed and cut at a word boundary
+  to 400 characters (`MAX_FALLBACK_QUOTE_CHARS`). A short correction such as "No, is_bench."
+  is kept with its whole turn as the quote. The signal is dropped for its quote only when none
+  of its cited turns is a user turn.
+- **Empty statement.** An empty statement gets one more call (`memory_signal_repair`) with
+  the same excerpt and a stricter instruction appended to the system prompt
+  (`repair_instruction` in `signal_prompt.py`): what a user corrects or teaches is knowledge
+  even when short. It may still return an empty statement for a one-off detail of the task
+  or deal, a formatting preference, or table availability and access; only then is the
+  signal recorded as `dropped:empty_statement`.
+
+The number check (`unsupported_number`) and the 600-character limit still drop.
 
 ## Loop health and Impact (M6)
 
@@ -2254,6 +2432,45 @@ beside a sentence that opens a card with the memory behind it.
   that serves a version: versions, content and page reads, source notes, embed codes and
   the reader host. Code: `src/brain_pages/access.py`.
 - Excerpts from sessions marked sensitive or private never reach a page.
+
+### Under Brain autopilot
+
+With `brain_autopilot` on, read on every call:
+
+- **One Brain Space for the whole company.** `brains_for` puts every active
+  item with scope `all` in Company, whatever its domains and their grants; an
+  item with a group, person or agent scope, or from a restricted source
+  (`private_source_at`, SharePoint readability), stays off pages. Domain Brains
+  get no new items, so their pages are trashed on the next sync. Domains stay
+  stored and are only a hint for the grouping; turning the switch off brings
+  the domain Brains back.
+- **One subject per page.** The assignment (`assign_system(one_subject=True)`)
+  never files a fact under a topic about another subject to fill it, never
+  builds a catch-all ("Other", "General guidelines"), and starts a new topic for
+  a fact no listed topic covers. It sees each listed topic's item titles and
+  splits a topic whose items cover unrelated subjects into one topic per
+  subject; a full sync (`agnes admin jobs enqueue brain-pages-sync` with
+  `{"full": true}`) asks it even when no fact is new, so existing mixed pages
+  are regrouped. Small topics are not folded into others (`fold_small` is skipped): a
+  topic with fewer than 3 facts waits off the pages, and its facts are pushed on
+  their own (see *Delivery from Brain pages*).
+- **A conflict on a page.** A disputed item's own view is attributed to the
+  people who taught it (`load.with_own_views`), so the sentence reads "Petr says
+  …; Jana says …". The page record keeps the disputed item ids (`disputed`).
+  After each sync publishes, `conflicts.py` posts one comment per open conflict
+  proposal, as Agnes Brain, on the first body sentence of a Company page whose
+  current version shows that item as disputed. The comment @mentions the card's
+  parties who may read the thread (up to 20), lists each side's statement with
+  the names behind it and links the decision card (`/settle/item/<id>`). The
+  thread is kept in `brain_conflict_comments` (one row per proposal). Agnes's
+  own comment is not a page signal.
+- **When it settles.** Once the proposal is no longer open and the page's
+  current version no longer marks the item as disputed (or after 24 hours),
+  Agnes replies in the thread with the statement that now stands ("Settled: …
+  The page now says so.") and marks the thread addressed. Settling a card
+  queues the sync, so this happens within one run. The sync result counts
+  `conflict_comments_posted`, `conflict_comments_replied` and
+  `conflict_comments_waiting`.
 
 ### How a page is written
 
