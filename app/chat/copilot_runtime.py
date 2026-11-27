@@ -870,6 +870,7 @@ class CopilotBridge:
             self.lazy_tools is not None
             and raw_name.startswith("agnes-foundation-")
             and raw_name.removeprefix("agnes-foundation-") not in self.lazy_tools.registered
+            and all(candidate.startswith("mcp__agnes-foundation__") for candidate in candidates)
         )
         if name is None or unregistered:
             return _deny(
