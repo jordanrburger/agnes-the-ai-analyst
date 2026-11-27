@@ -1702,6 +1702,10 @@
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
+    "features/agent-panel-compact/ScheduleCard.tsx": {
+      "kind": "not-a-page",
+      "reason": "Finds a schedule inside the agent's side panel; the term ends with the panel."
+    },
     "features/data-app-detail/AgentAccess.tsx": {
       "kind": "not-a-page",
       "reason": "The search sits in the More info dialog of one app's agent description; it ends with the dialog, like any dialog search."

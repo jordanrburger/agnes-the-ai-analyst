@@ -18,15 +18,20 @@ const ROUTINE = {
   connection_issues: [],
 } as unknown as ScheduleRow
 
-function renderCard(client: Partial<AgentSchedulesApi>, onChanged = vi.fn()) {
+function renderCard(
+  client: Partial<AgentSchedulesApi>,
+  onChanged = vi.fn(),
+  { schedule = ROUTINE, runsAvailable = true } = {},
+) {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <ScheduleCard
         slug="default"
-        schedules={[ROUTINE]}
+        schedules={[schedule]}
         client={client as AgentSchedulesApi}
         onChanged={onChanged}
         manage
+        runsAvailable={runsAvailable}
       />
     </QueryClientProvider>,
   )
@@ -52,5 +57,17 @@ describe('ScheduleCard', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Delete schedule' }))
     expect(remove).toHaveBeenCalledWith('default', 's1')
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2))
+  })
+  it.each([
+    [
+      'a paused schedule runs once',
+      { schedule: { ...ROUTINE, enabled: false } },
+      ['Run now', 'Resume', 'Delete…'],
+    ],
+    ['no Run now where runs are unavailable', { runsAvailable: false }, ['Pause', 'Delete…']],
+  ])('%s', async (_name, options, expected) => {
+    renderCard({}, vi.fn(), options)
+    await userEvent.click(screen.getByRole('button', { name: 'Schedule actions' }))
+    expect((await screen.findAllByRole('menuitem')).map((i) => i.textContent)).toEqual(expected)
   })
 })

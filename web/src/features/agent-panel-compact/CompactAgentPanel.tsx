@@ -29,6 +29,7 @@ export function CompactAgentPanel({
   agent,
   brand,
   schedules,
+  schedulesRunsAvailable,
   scheduleClient,
   onSchedulesChanged,
   client,
@@ -48,6 +49,7 @@ export function CompactAgentPanel({
   agent: AgentIndexRow
   brand: string
   schedules: ScheduleRow[]
+  schedulesRunsAvailable: boolean
   scheduleClient: AgentSchedulesApi
   onSchedulesChanged: () => void
   client: AgentsListApi
@@ -158,6 +160,7 @@ export function CompactAgentPanel({
               client={scheduleClient}
               onChanged={onSchedulesChanged}
               manage={agent.editable}
+              runsAvailable={schedulesRunsAvailable}
               editHref={canManage ? `${builderHref(agent)}&section=schedules` : undefined}
             />
           )}

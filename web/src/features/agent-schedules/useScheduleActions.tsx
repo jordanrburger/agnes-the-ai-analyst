@@ -51,7 +51,7 @@ export function useScheduleActions({
     onError: (e: Error) => toast('Could not delete the schedule: ' + humanError(e), 'error'),
   })
   const canRun = (s: ScheduleRow) =>
-    s.enabled && s.last_run?.status !== 'running' && s.last_run?.status !== 'queued'
+    s.last_run?.status !== 'running' && s.last_run?.status !== 'queued'
   const runPending = (s: ScheduleRow) => runNow.isPending && runNow.variables?.id === s.id
   const menu = (s: ScheduleRow): OverflowMenuItem[] => [
     { label: s.enabled ? 'Pause' : 'Resume', onSelect: () => toggle.mutate(s) },

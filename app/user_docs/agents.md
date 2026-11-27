@@ -723,10 +723,12 @@ cards. A card shows only once it has something in it:
   is still running or waiting for you.
 - **Outputs**: files from this conversation and from the agent's runs.
 - **Schedule**: when the agent runs on its own. For your own agent, each
-  schedule's **⋯** menu has **Run now**, **Pause** or **Resume** and
-  **Delete…** (it asks first), also for your default agent; **Manage
-  schedules** and **Edit…** open the agent builder, which the default agent
-  does not have.
+  schedule's **⋯** menu has **Run now** (also for a paused schedule: it runs
+  once and stays paused), **Pause** or **Resume** and **Delete…** (it asks
+  first). With more than six schedules a search box finds one. Your default
+  agent gets the same card where it is listed on Agents (the simple agents
+  list with lasting conversations); **Manage schedules** and **Edit…** open
+  the agent builder, which the default agent does not have.
 - **Spending**: for the person who funds it, the agent's Spending Mandate and
   how much of it the agent has spent this period.
 
