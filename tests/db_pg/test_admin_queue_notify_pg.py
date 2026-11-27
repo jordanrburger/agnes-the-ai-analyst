@@ -941,7 +941,9 @@ def test_an_existing_share_backlog_row_is_replaced_by_one_row_per_request(env):
     assert env.inbox.counts(admin, ["admin_queue"])["needs_you"] == 2
 
 
-def test_a_backlog_row_counts_as_its_items_in_the_needs_you_count(env):
+def test_a_backlog_row_counts_once_and_admin_queues_leave_the_personal_count(env):
+    from app.notifications import NEEDS_YOU_KINDS, UPKEEP_KINDS
+
     _unrolled(env)
     for _ in range(3):
         env.issue(old=True)
@@ -950,8 +952,11 @@ def test_a_backlog_row_counts_as_its_items_in_the_needs_you_count(env):
     admin = env.admins[0]
     assert env.backlog_row(admin, "issue_reports") is not None
     counts = env.inbox.counts(admin, ["admin_queue"])
-    assert counts["needs_you"] == 4
+    assert counts["needs_you"] == 2, "the backlog row and the share request, one each"
     assert counts["needs_you_new"] == 2 and counts["needs_you_badge"] == 1
+    upkeep = env.inbox.counts(admin, sorted(NEEDS_YOU_KINDS), sorted(UPKEEP_KINDS))
+    assert upkeep["needs_you"] == 0 and upkeep["needs_you_badge"] == 0
+    assert upkeep["needs_fixing"] == 2, "one per queue"
 
 
 def test_a_rolled_up_queue_is_one_item_that_comes_back_only_when_it_grows(env):
@@ -966,7 +971,7 @@ def test_a_rolled_up_queue_is_one_item_that_comes_back_only_when_it_grows(env):
     row = env.backlog_row(admin, "source_gaps")
     assert (row["title"], row["body"]) == queue.text(2)
     assert (row["url"], row["target_type"]) == (queue.url, "source_gaps")
-    assert env.inbox.counts(admin, sorted(NEEDS_YOU_KINDS), sorted(aqn.ROLLED_UP_QUEUE_KEYS))["needs_you"] == 2
+    assert env.inbox.counts(admin, sorted(NEEDS_YOU_KINDS))["needs_you"] == 1, "a rolled-up row counts once"
     env.inbox.mark_read(admin, row["id"])
 
     env.sql("UPDATE improvement_proposals SET status = 'rejected' WHERE id = :id", id=first)
@@ -984,7 +989,7 @@ def test_a_rolled_up_queue_is_one_item_that_comes_back_only_when_it_grows(env):
     env.sql("UPDATE improvement_proposals SET status = 'rejected' WHERE target_kind = 'source_gap'")
     env.run()
     assert env.backlog_row(admin, "source_gaps")["resolved_at"] is not None
-    assert env.inbox.counts(admin, sorted(NEEDS_YOU_KINDS), sorted(aqn.ROLLED_UP_QUEUE_KEYS))["needs_you"] == 0
+    assert env.inbox.counts(admin, sorted(NEEDS_YOU_KINDS))["needs_you"] == 0
 
 
 def test_open_questions_count_every_undecided_or_reopened_question_past_the_listing_limit(env):

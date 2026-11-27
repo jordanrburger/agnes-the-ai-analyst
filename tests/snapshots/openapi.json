@@ -111225,6 +111225,11 @@
             "title": "Title",
             "type": "string"
           },
+          "upkeep": {
+            "default": false,
+            "title": "Upkeep",
+            "type": "boolean"
+          },
           "url": {
             "anyOf": [
               {
@@ -172286,6 +172291,11 @@
           },
           "count": {
             "title": "Count",
+            "type": "integer"
+          },
+          "needs_fixing": {
+            "default": 0,
+            "title": "Needs Fixing",
             "type": "integer"
           },
           "needs_you": {
@@ -294578,7 +294588,7 @@
     },
     "/api/notifications/unread-count": {
       "get": {
-        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany things still wait on you, read or not, an admin queue's roll-up row counting as its whole backlog,\nand ``needs_you_new`` how many items arrived or came back since you last called ``POST /seen``, such a row\ncounting as one. ``needs_you_badge`` is ``needs_you_new`` without the roll-up rows, for an app icon.\n``updates_unread`` counts unread items that ask nothing of you. ``agents_need_you`` and, for an admin,\n``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to\n``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,\nso this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in\nepoch milliseconds of the read that counted ``needs_you_new`` and ``needs_you_badge``, so a client can drop an older count.",
+        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how many things wait on you by name,\nread or not, one per row. Shared workspace upkeep (admin queues, service problems; ``upkeep`` on the item)\nstays listed in Needs you but never counts here: ``needs_fixing`` counts it instead, one per queue.\n``needs_you_new`` is how many of your own items arrived or came back since you last called ``POST /seen``,\nand ``needs_you_badge`` the same without roll-up rows, for an app icon. ``updates_unread`` counts unread\nitems that ask nothing of you. ``agents_need_you`` is the agent runs waiting on you; Home adds it to\n``needs_you``. ``admin_signals``, for an admin, is the admin checks with something to fix: workspace\nupkeep, never added to ``needs_you``. It is left out until the admin checks have been worked out once,\nso this poll never runs them itself. ``needs_you_new_as_of`` is the database statement time in epoch\nmilliseconds of the read that counted ``needs_you_new`` and ``needs_you_badge``, so a client can drop an\nolder count.",
         "operationId": "unread_count_api_notifications_unread_count_get",
         "parameters": [
           {
