@@ -8686,9 +8686,10 @@ def register_foundation_tools(
         sentence that it is shown, and do not call ``package_access_offer`` or
         repeat its link. When requests are not set up, never say they can request
         access: tell them to ask the people who manage the data. Without that card
-        give the package page link; with no package at all, say the table is not shared
-        with them through any data package they can see and they should ask the
-        people who manage the data.
+        give the package page link; with an empty ``request_access_packages``, say the
+        table is not shared with them through any data package they can see and they
+        should ask the people who manage the data; without that key, say only that it
+        is restricted for them, with no claim about packages.
 
         ``semantic_validation`` is present only when the semantic layer has
         something to say about the statement — an error-severity constraint

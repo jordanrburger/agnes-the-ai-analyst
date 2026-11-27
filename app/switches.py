@@ -6516,8 +6516,9 @@ SWITCHES: tuple[Switch, ...] = (
             "columns, a table read with the reader's own source permissions shows a neutral notice, and the "
             "tables section counts the restricted ones. A query that touches such a table, or a source that "
             "refuses the reader's own permission, carries a restricted marker in its response and the agent "
-            "guidance says the table is restricted instead of answering no data. Off: none of this shows and "
-            "the query response has no marker, as before. Read on every call."
+            "guidance says the table is restricted instead of answering no data. Off: none of this shows, "
+            "except that a table the reader has no access to still carries its restricted marker, without "
+            "a package or card. Read on every call."
         ),
     ),
     Switch(

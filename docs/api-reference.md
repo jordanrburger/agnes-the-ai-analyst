@@ -13727,8 +13727,9 @@ filtered slice. `agnes query` prints these tables on stderr as one machine-reada
 [{slug, name}]}` (no reason text), for every output format; `agnes describe` prints it too.
 The web chat reads every such line from a Bash `agnes query` or `agnes describe` result,
 and `row_scope` from an MCP `query` or `describe` result, to show its access card; a client
-that does not find them shows no card. With the access-request switch off, the entry of a
-`no_access` sample has no `card` and the note makes no statement about packages. `GET /api/v2/sample/{table_id}` (`agnes describe`, MCP `describe`)
+that does not find them shows no card. A `no_access` table is listed whether or not the `package_access_requests` switch is on; with it off, the entry is
+only `{table, restricted_by, state}` (no `card`, no `request_access_packages`) and the note makes no statement about
+packages. A `partial` table is listed only with the switch on. `GET /api/v2/sample/{table_id}` (`agnes describe`, MCP `describe`)
 returns no rows for such a table with `state: no_access` and answers with the same
 `row_scope`. The `quality` list of `GET /api/v2/schema/{table_id}` carries per entry
 `report.recommendations` (the first 3 of the report), `report.recommendation_count` and

@@ -454,14 +454,7 @@ def _no_access_scope(table_id: str, user, conn) -> dict | None:
     restriction = table_restriction(table_id, user)
     if restriction is None or restriction["state"] != NO_ACCESS:
         return None
-    entries = policy_restricted_tables([table_id], user, conn) or [
-        {
-            "table": table_id,
-            "restricted_by": "policy",
-            "state": NO_ACCESS,
-        }
-    ]
-    return row_scope_payload([table_id], entries)
+    return row_scope_payload([table_id], policy_restricted_tables([table_id], user, conn))
 
 
 def build_sample(
@@ -729,7 +722,9 @@ def build_sample(
                     _out_cols = [r[0] for r in c.execute(f"DESCRIBE {from_sql}", relation.params).fetchall()]
                     assert_unique_output_columns(_out_cols, relation.table_id)
                 except PolicyError as exc:
-                    raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
+                    raise HTTPException(
+                        status_code=500, detail={"reason": "policy_error", "table": exc.table_id}
+                    ) from exc
                 rows = fetch_records(c.execute(f"SELECT * FROM {from_sql} LIMIT {int(n)}", relation.params))
             else:
                 rows = fetch_records(
