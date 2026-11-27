@@ -1707,8 +1707,9 @@ is off nothing is measured. It needs a Postgres-backed instance.
   Its windows are calendar days in UTC: Today, the last 7 and the last 30.
   Tokens, cost and prompts are the ones each person sees on their own
   Activity page, counted on the day they happened (on an instance that keeps
-  its state in DuckDB, on the day the session started); sessions and hours
-  count sessions that started in the window. The trend charts count prompts
+  its state in DuckDB, on the day the session started), plus any of their
+  sessions recorded under their username without an account, which carry no
+  cost; sessions and hours count sessions that started in the window. The trend charts count prompts
   and tokens the same way, and everything else by the day a session started.
   The Connector activity tile, column and trend count tool calls people make
   through Claude connectors, from a public address or a Claude web or desktop

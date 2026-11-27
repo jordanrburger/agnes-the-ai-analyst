@@ -2021,6 +2021,8 @@ With super admin mode on, `facets`, `kpis` and `views` need Audit log access (`4
 
 ### `/api/admin/adoption` — Adoption dashboard (admin)
 
+`top-users` takes `limit` up to 2000, so one call per window returns every person; fewer rows than `limit` means the list is complete. A row counts the same tokens and prompts as that person's `users/{user_id}/kpis`, except sessions under a username that several people's emails share, which only `kpis` counts.
+
 - /api/admin/adoption/kpis
 - /api/admin/adoption/series
 - /api/admin/adoption/top-skills
