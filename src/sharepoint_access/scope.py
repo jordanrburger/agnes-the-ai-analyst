@@ -371,6 +371,7 @@ class ReadScope:
                     sa.text("SELECT DISTINCT corpus_id FROM corpus_files WHERE sp_origin = 'sharepoint'"), {}
                 )
             ),
+            **({} if self.conn is None else {"on": self.conn}),
         )
         note_admin_bypass(collections=names)
 

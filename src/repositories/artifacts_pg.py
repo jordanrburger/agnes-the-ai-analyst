@@ -42,6 +42,7 @@ from src.artifacts.properties import as_map
 from src.artifacts.snippet_text import plain_markdown
 from src.artifacts.topics import normalize_topic
 from src.repositories.artifact_previews_pg import rendered_lateral
+from src.request_memo import memoized_repo_read
 
 _PUB_COLS_BASE = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
@@ -852,6 +853,7 @@ class ArtifactsPgRepository:
             )
         return self.get(pub_id)  # type: ignore[return-value]
 
+    @memoized_repo_read("artifact")
     def get(self, artifact_id: str) -> dict[str, Any] | None:
         return self._one("id = :v", artifact_id)
 
@@ -3568,6 +3570,7 @@ class ArtifactsPgRepository:
             )
         return dict(before)
 
+    @memoized_repo_read("artifact")
     def get_version(self, artifact_id: str, number: int) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             return self.get_version_in(conn, artifact_id, number)

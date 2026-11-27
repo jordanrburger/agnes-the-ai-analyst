@@ -1563,6 +1563,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="request_read_memo",
+        purpose="kill",
+        config_keys=("features", "request_read_memo"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Per-request read memo for GET and HEAD requests: the artifact, version, person, group and "
+            "sign-in settings rows a request reads several times hit the database once, and any write in "
+            "the request makes the next read go to the database again. ON by default. Off: every read "
+            "goes to the database, as before the memo; a kill switch in case a request ever shows a stale "
+            "row. Read at the start of every request, so a save applies to the next request."
+        ),
+    ),
+    Switch(
         name="guardrails",
         purpose="kill",
         config_keys=("guardrails", "enabled"),

@@ -253,8 +253,9 @@ def reader_version(artifact: dict, repo: Any = None) -> int | None:
         return head
     from src.request_memo import memoized
 
+    source = repo or _repo()
     key = ("artifact_reader_version", str(artifact["id"]), int(head))
-    return memoized(key, lambda: _newest_approved(artifact, int(head), repo or _repo()))
+    return memoized(key, lambda: _newest_approved(artifact, int(head), source), on=source)
 
 
 def _newest_approved(artifact: dict, head: int, repo: Any) -> int:
@@ -274,7 +275,7 @@ def reader_view(artifact: dict, repo: Any = None) -> dict:
         return artifact
     from src.request_memo import prime
 
-    prime(("artifact_reader_version", str(artifact["id"]), int(number)), number)
+    prime(("artifact_reader_version", str(artifact["id"]), int(number)), number, on=repo or _repo())
     return {**artifact, "head_version": number}
 
 

@@ -253,19 +253,20 @@ class StackResolver:
 
     # -- Group + grant lookups (private) -----------------------------------
 
-    def _request_read(self, key, compute):
+    def _request_read(self, key, repo, read):
         if self._use_local_conn():
-            return compute()
+            return read(repo)
         from src.request_memo import memoized
 
-        return memoized(key, compute)
+        return memoized(key, lambda: read(repo), on=repo)
 
     def _user_group_ids(self, user_id: str) -> list[str]:
         if not self._memoize_reads:
             return sorted(
                 self._request_read(
                     ("group_ids", user_id),
-                    lambda: set(self._members_repo().list_groups_for_user(user_id)),
+                    self._members_repo(),
+                    lambda repo: set(repo.list_groups_for_user(user_id)),
                 )
             )
         if user_id not in self._group_ids_by_user:
@@ -276,7 +277,8 @@ class StackResolver:
         if not self._memoize_reads:
             return self._request_read(
                 ("stack_grant_rows", tuple(group_ids), str(resource_type)),
-                lambda: list(self._grants_repo().list_for_groups(list(group_ids), str(resource_type))),
+                self._grants_repo(),
+                lambda repo: list(repo.list_for_groups(list(group_ids), str(resource_type))),
             )
         key = (tuple(sorted(group_ids)), str(resource_type))
         if key not in self._grant_rows:
@@ -351,7 +353,8 @@ class StackResolver:
         return set(
             self._request_read(
                 ("stack_subscribed_ids", user_id, str(resource_type)),
-                lambda: set(self._subscriptions_repo().list_for_user(user_id, str(resource_type))),
+                self._subscriptions_repo(),
+                lambda repo: set(repo.list_for_user(user_id, str(resource_type))),
             )
         )
 
@@ -618,13 +621,15 @@ class StackResolver:
         if resource_type == ResourceType.DATA_PACKAGE:
             all_rows = self._request_read(
                 ("stack_registry_rows", str(resource_type)),
-                lambda: self._data_packages_repo().list(limit=100000),
+                self._data_packages_repo(),
+                lambda repo: repo.list(limit=100000),
             )
             rows = [r for r in all_rows if r["id"] in ids]
         elif resource_type == ResourceType.MEMORY_DOMAIN:
             all_rows = self._request_read(
                 ("stack_registry_rows", str(resource_type)),
-                lambda: self._memory_domains_repo().list(limit=100000),
+                self._memory_domains_repo(),
+                lambda repo: repo.list(limit=100000),
             )
             rows = [r for r in all_rows if r["id"] in ids]
         else:

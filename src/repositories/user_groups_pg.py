@@ -17,6 +17,7 @@ from sqlalchemy.engine import Connection, Engine
 # can catch one ``SystemGroupProtected`` regardless of which backend is
 # active. Both implementations raise the same class.
 from src.repositories.user_groups import SystemGroupProtected  # noqa: F401
+from src.request_memo import memoized_repo_read
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,7 @@ class UserGroupsPgRepository:
             )
         return dict(row) if row else None
 
+    @memoized_repo_read("user_group")
     def get_by_name(self, name: str, *, conn: Connection | None = None) -> Dict[str, Any] | None:
         statement = sa.text(f"SELECT {self._SELECT_COLS} FROM user_groups WHERE name = :name")
         if conn is not None:

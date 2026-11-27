@@ -12417,6 +12417,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "keeps serving whatever was already recorded."
             ),
         },
+        "request_read_memo": {
+            "kind": "bool",
+            "default": _flag_default("features", "request_read_memo", True),
+            "hint": (
+                "Per-request read memo for GET and HEAD requests. ON (default): rows a request "
+                "reads several times hit the database once, and a write in the same request makes "
+                "the next read go to the database again. OFF: every read goes to the database — "
+                "a kill switch in case a request ever shows a stale row. Read at the start of "
+                "every request."
+            ),
+        },
         "onboarding_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "onboarding_enabled", True),

@@ -33,6 +33,7 @@ import duckdb
 
 from src.repository_errors import RequiresPostgresBackend
 from src.service_accounts import refuse_service_account_right
+from src.request_memo import ends_memoized_reads
 
 # Same-user concurrent logins both rewrite the user's google_sync rows. The
 # shared singleton connection (get_system_db) gives each request its own
@@ -126,6 +127,7 @@ class UserGroupMembersRepository:
             raise RequiresPostgresBackend("user_group_members transactional read")
         return []
 
+    @ends_memoized_reads
     def move_all_members(self, from_group_id: str, to_group_id: str) -> int:
         """Move every membership from one group to another, ``source`` intact.
 
@@ -147,6 +149,7 @@ class UserGroupMembersRepository:
         ).fetchall()
         return len(rows)
 
+    @ends_memoized_reads
     def add_all_users(self, group_id: str, source: str, added_by: str) -> int:
         """Put every existing user in ``group_id``. Returns rows written.
 
@@ -168,6 +171,7 @@ class UserGroupMembersRepository:
         ).fetchall()
         return len(rows)
 
+    @ends_memoized_reads
     def add_member(
         self,
         user_id: str,
@@ -197,6 +201,7 @@ class UserGroupMembersRepository:
         except duckdb.ConstraintException:
             pass  # already a member; preserve original source
 
+    @ends_memoized_reads
     def replace_member_source(
         self,
         user_id: str,
@@ -259,6 +264,7 @@ class UserGroupMembersRepository:
         if is_service_account(dict(zip(columns, row))):
             raise refusal(user_id)
 
+    @ends_memoized_reads
     def remove_member(
         self,
         user_id: str,
@@ -288,6 +294,7 @@ class UserGroupMembersRepository:
             ).fetchone()
         return res is not None
 
+    @ends_memoized_reads
     def replace_synced_groups(
         self,
         user_id: str,
@@ -358,6 +365,7 @@ class UserGroupMembersRepository:
         if last_err is not None:
             raise last_err
 
+    @ends_memoized_reads
     def replace_group_members_for_source(self, group_id: str, user_ids: List[str], source: str, added_by: str) -> None:
         """Authoritative refresh of this GROUP's ``source``-tagged membership —
         the group-oriented transpose of :meth:`replace_synced_groups` for
@@ -393,6 +401,7 @@ class UserGroupMembersRepository:
         if last_err is not None:
             raise last_err
 
+    @ends_memoized_reads
     def replace_google_sync_groups(
         self,
         user_id: str,
@@ -402,6 +411,7 @@ class UserGroupMembersRepository:
         """``replace_synced_groups`` pinned to ``source='google_sync'``."""
         self.replace_synced_groups(user_id, group_ids, source="google_sync", added_by=added_by)
 
+    @ends_memoized_reads
     def replace_microsoft_sync_groups(
         self,
         user_id: str,
@@ -417,6 +427,7 @@ class UserGroupMembersRepository:
         except Exception:
             pass
 
+    @ends_memoized_reads
     def remove_user_from_all_groups(self, user_id: str) -> int:
         """Hard delete every membership for a user. Used on user deletion.
 
@@ -474,6 +485,7 @@ class UserGroupMembersRepository:
             out[str(g)].append(str(u))
         return out
 
+    @ends_memoized_reads
     def delete_all_for_group(self, group_id: str) -> int:
         """Drop every membership row pointing at ``group_id``.
 
