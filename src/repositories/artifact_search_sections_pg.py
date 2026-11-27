@@ -642,15 +642,18 @@ class ArtifactSearchSectionsPgRepository:
             )
         dropped = 0
         for artifact_id in candidates:
+            if dropped >= limit:
+                break
             with self._engine.begin() as conn:
                 if not self._lock(conn, artifact_id):
                     continue
                 removed = conn.execute(
                     sa.text(
-                        "DELETE FROM artifact_search_sections "
-                        "WHERE artifact_id = :id AND model_fingerprint NOT IN ('', :fp)"
+                        "DELETE FROM artifact_search_sections WHERE ctid IN ("
+                        "SELECT ctid FROM artifact_search_sections "
+                        "WHERE artifact_id = :id AND model_fingerprint NOT IN ('', :fp) LIMIT :left)"
                     ),
-                    {"id": artifact_id, "fp": keep_fingerprint},
+                    {"id": artifact_id, "fp": keep_fingerprint, "left": int(limit) - dropped},
                 ).rowcount
                 if removed:
                     self._mirror(conn, [artifact_id])
@@ -674,8 +677,11 @@ class ArtifactSearchSectionsPgRepository:
                 self._sync_locked(conn, [artifact_id])
         return len(artifact_ids)
 
-    def artifacts_out_of_sync_with_search_index(self, limit: int) -> list[str]:
-        return search_mirror.artifacts_out_of_sync(self._engine, limit)
+    def artifacts_out_of_sync_with_search_index(self, limit: int, after: str | None = None) -> list[str]:
+        return search_mirror.artifacts_out_of_sync(self._engine, limit, after)
+
+    def search_index_drift_window(self) -> str | None:
+        return search_mirror.drift_window(self._engine)
 
     def stale_ids(
         self, fingerprint: str, limit: int, exclude: Collection[str] = (), *, pages: bool = False

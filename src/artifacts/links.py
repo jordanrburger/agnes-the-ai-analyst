@@ -753,7 +753,7 @@ def run_index_job(payload: dict) -> dict:
     mirror_full = False
     if exhausted:
         repair_vector_column()
-        mirror_full = sync_search_index(svc) >= SWEEP_BATCH
+        mirror_full = sync_search_index(svc, payload.get("mirror_after")) >= SWEEP_BATCH
     config = semantic_indexing() if exhausted else None
     more = bool(indexed) if not exhausted else mirror_full
     if config is not None:
@@ -776,12 +776,12 @@ def run_index_job(payload: dict) -> dict:
     return {"status": "swept", "artifacts": len(attempted), "errors": errors, "continued": True}
 
 
-def sync_search_index(svc: Any) -> int:
+def sync_search_index(svc: Any, after: str | None = None) -> int:
     from src.repositories import artifact_search_sections_repo
 
     try:
         repo = artifact_search_sections_repo()
-        return repo.sync_search_index(repo.artifacts_out_of_sync_with_search_index(SWEEP_BATCH))
+        return repo.sync_search_index(repo.artifacts_out_of_sync_with_search_index(SWEEP_BATCH, after))
     except Exception:
         log.exception("artifacts: syncing the search index failed")
         return 0
@@ -804,7 +804,12 @@ def enqueue_page_index(artifact_id: str) -> None:
 
 
 def enqueue_index(
-    artifact_id: str | None = None, *, continuation: bool = False, strict: bool = False, rest_seconds: float = 0.0
+    artifact_id: str | None = None,
+    *,
+    continuation: bool = False,
+    strict: bool = False,
+    rest_seconds: float = 0.0,
+    mirror_after: str | None = None,
 ) -> None:
     try:
         from src.artifacts.ids import prefixed
@@ -817,6 +822,8 @@ def enqueue_index(
         else:
             key = "artifacts-index:sweep"
         payload = {"artifact_id": artifact_id} if artifact_id else {}
+        if mirror_after is not None and not artifact_id:
+            payload["mirror_after"] = mirror_after
         jobs_repo().enqueue(
             "artifacts-index",
             payload,

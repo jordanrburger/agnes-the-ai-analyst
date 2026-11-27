@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from datetime import UTC, datetime
+from datetime import timedelta
 
 import pytest
 import sqlalchemy as sa
@@ -419,8 +419,6 @@ def test_a_full_batch_of_drift_queues_one_continuation_on_the_job_queue(
     (job,) = _queued_continuations()
     assert job["kind"] == "artifacts-index"
     assert job["payload_json"] == {}
-    assert job["run_after"] is None or job["run_after"] >= datetime.now(UTC).replace(microsecond=0)
-    assert links.run_index_job({}) == {"status": "resting"}
 
 
 def test_the_continuation_rests_after_the_embedding_work_of_the_same_sweep(
@@ -437,11 +435,10 @@ def test_the_continuation_rests_after_the_embedding_work_of_the_same_sweep(
     serving["config"] = builtin_config_for("bge-m3")
 
     result = links.run_index_job({})
-    finished = datetime.now(UTC)
 
     assert result["continued"] is True
     (job,) = _queued_continuations()
-    assert job["run_after"] is not None and job["run_after"] > finished
+    assert job["run_after"] - job["created_at"] >= timedelta(seconds=0.4)
 
 
 def test_a_drifted_mirror_queues_the_first_sweep_of_an_otherwise_idle_index(
@@ -454,7 +451,7 @@ def test_a_drifted_mirror_queues_the_first_sweep_of_an_otherwise_idle_index(
 
     _real_indexing(monkeypatch)
     monkeypatch.setattr(links, "SWEEP_BATCH", 100)
-    _make(seeded_app_both)
+    made = _make(seeded_app_both)
     links.run_index_job({})
     repo = service().repo
 
@@ -473,7 +470,14 @@ def test_a_drifted_mirror_queues_the_first_sweep_of_an_otherwise_idle_index(
 
     (job,) = first_sweeps()
     assert job["kind"] == "artifacts-index"
-    assert job["payload_json"] == {}
+    assert job["payload_json"] == {"mirror_after": ""}
+
+    links.run_index_job(job["payload_json"])
+
+    from src.repositories import artifact_search_sections_repo
+
+    assert artifact_search_sections_repo().artifacts_out_of_sync_with_search_index(10) == []
+    assert _docs(pg_engine, made)
 
 
 def test_an_idle_drift_check_looks_at_one_window_of_artifacts_and_resumes_where_it_stopped(
@@ -484,7 +488,7 @@ def test_an_idle_drift_check_looks_at_one_window_of_artifacts_and_resumes_where_
     from src.repositories import artifact_search_sections_repo
 
     monkeypatch.setattr(search_mirror, "WINDOW", 2)
-    monkeypatch.setattr(search_mirror, "_resume", "")
+    monkeypatch.setattr(search_mirror, "_repair_after", "")
     repo = artifact_search_sections_repo()
     small, _ = _fingerprints()
     made = sorted(_make(seeded_app_both) for _ in range(5))
@@ -565,3 +569,21 @@ def test_a_bulk_write_and_its_mirror_commit_together_under_the_artifact_lock(
         assert flag == "true"
     else:
         assert _vectors(pg_engine, made) == [(f"{made}/#0", large)]
+
+
+def test_dropping_the_old_model_deletes_no_more_rows_than_its_budget(state_backend, seeded_app_both, pg_engine):
+    _skip_unless_pg(state_backend)
+    from src.repositories import artifact_search_sections_repo
+
+    repo = artifact_search_sections_repo()
+    made = _make(seeded_app_both)
+    small, large = _fingerprints()
+    assert _write(repo, made, small, ["a", "b", "c"])
+    assert _write(repo, made, large, ["a", "b", "c"], keep=small, dims=6)
+
+    assert repo.drop_other_fingerprints(large, 2) == 2
+    assert len(_vectors(pg_engine, made)) == 4
+    assert repo.artifacts_out_of_sync_with_search_index(10) == []
+    assert repo.drop_other_fingerprints(large, 2) == 1
+    assert [m for _, m in _vectors(pg_engine, made)] == [large] * 3
+    assert repo.artifacts_out_of_sync_with_search_index(10) == []

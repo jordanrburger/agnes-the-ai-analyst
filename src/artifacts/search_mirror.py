@@ -9,8 +9,9 @@ import sqlalchemy as sa
 KIND = "artifact_section"
 WINDOW = 250
 
-_RESUME_LOCK = threading.Lock()
-_resume = ""
+_CURSOR_LOCK = threading.Lock()
+_repair_after = ""
+_probe_after = ""
 
 _SOURCE_ID = "s.artifact_id || '/' || s.page_id || '#' || s.ordinal"
 _HASH = "encode(sha256(convert_to(s.text, 'UTF8')), 'hex')"
@@ -167,13 +168,28 @@ def _drifted_in(conn: Any, after: str, upper: str | None, limit: int) -> list[st
     return list(conn.execute(stmt, params).scalars())
 
 
-def artifacts_out_of_sync(engine: Any, limit: int) -> list[str]:
-    global _resume
-    with _RESUME_LOCK:
-        after = _resume
+def _scan(engine: Any, limit: int, after: str) -> tuple[list[str], str]:
     with engine.connect() as conn:
         upper = _window_end(conn, after)
-        found = _drifted_in(conn, after, upper, int(limit))
-    with _RESUME_LOCK:
-        _resume = found[-1] if len(found) >= limit else (upper or "")
+        found = _drifted_in(conn, after, upper, limit)
+    return found, (found[-1] if len(found) >= limit else (upper or ""))
+
+
+def artifacts_out_of_sync(engine: Any, limit: int, after: str | None = None) -> list[str]:
+    global _repair_after
+    with _CURSOR_LOCK:
+        start = _repair_after if after is None else after
+    found, resume = _scan(engine, int(limit), start)
+    with _CURSOR_LOCK:
+        _repair_after = resume
     return found
+
+
+def drift_window(engine: Any) -> str | None:
+    global _probe_after
+    with _CURSOR_LOCK:
+        start = _probe_after
+    found, resume = _scan(engine, 1, start)
+    with _CURSOR_LOCK:
+        _probe_after = start if found else resume
+    return start if found else None

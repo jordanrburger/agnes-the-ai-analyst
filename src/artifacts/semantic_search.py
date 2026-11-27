@@ -142,10 +142,12 @@ def refresh_stale_index(repo: Any) -> None:
         if not stale and config is not None:
             sections = artifact_search_sections_repo()
             stale = bool(sections.stale_ids(config.fingerprint, 1, pages=_pages_enabled())) or sections.vector_pending()
+        mirror_after = None
         if not stale and _mirror_check_due():
-            stale = bool(artifact_search_sections_repo().artifacts_out_of_sync_with_search_index(1))
+            mirror_after = artifact_search_sections_repo().search_index_drift_window()
+            stale = mirror_after is not None
         if stale:
-            enqueue_index(strict=True)
+            enqueue_index(strict=True, mirror_after=mirror_after)
     except Exception:
         log.exception("artifacts: the stale index check failed")
         _retry_index_check()
