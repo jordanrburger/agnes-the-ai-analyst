@@ -8026,6 +8026,16 @@ FIELDS: dict[str, _Field] = {
         "hosting. Off by default.",
         "control": "toggle",
     },
+    "features.knowledge_repository_search_index": {
+        "label": "Note search from the one index",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Searches repository notes in the one search index instead of the repository's own tables. Who may "
+        "find which note does not change. Notes not yet copied into the index are not found. Needs repository "
+        "hosting. Off by default.",
+        "control": "toggle",
+    },
     "features.knowledge_repository_capture": {
         "label": "Notes from repositories",
         "area": "knowledge",
