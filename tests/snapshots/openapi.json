@@ -191008,6 +191008,16 @@
             "description": "Insufficient permissions"
           },
           "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": {
+                    "error": "adoption_usage_export_disabled",
+                    "message": "..."
+                  }
+                }
+              }
+            },
             "description": "The adoption usage export is switched off on this instance."
           },
           "422": {
@@ -191021,6 +191031,16 @@
             "description": "Validation Error"
           },
           "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": {
+                    "error": "busy",
+                    "message": "..."
+                  }
+                }
+              }
+            },
             "description": "Two usage reports are being built; try again shortly."
           }
         },

@@ -663,18 +663,18 @@ def _usage_key(row: dict) -> list[str]:
     return [row["day"] or "", row["user_id"] or f"username:{row['username']}"]
 
 
-def _usage_cursor(key: list[str]) -> str:
-    return base64.urlsafe_b64encode(json.dumps(key).encode()).decode()
+def _usage_cursor(by: str, key: list[str]) -> str:
+    return base64.urlsafe_b64encode(json.dumps([by, *key]).encode()).decode()
 
 
-def _usage_after(cursor: str) -> list[str]:
+def _usage_after(cursor: str, by: str) -> list[str]:
     try:
         key = json.loads(base64.urlsafe_b64decode(cursor.encode()))
     except ValueError:
         key = None
-    if not (isinstance(key, list) and len(key) == 2 and all(isinstance(part, str) for part in key)):
-        raise HTTPException(status_code=422, detail="after is not a cursor this endpoint returned")
-    return key
+    if not (isinstance(key, list) and len(key) == 3 and all(isinstance(part, str) for part in key) and key[0] == by):
+        raise HTTPException(status_code=422, detail=f"after is not a cursor this endpoint returned for by={by}")
+    return key[1:]
 
 
 _USAGE_MAX_DAYS = 92
@@ -698,8 +698,18 @@ def _usage_body(head: dict, rows: list[dict]) -> Iterator[bytes]:
     "/usage",
     response_model=AdoptionUsageResponse,
     responses={
-        404: {"description": "The adoption usage export is switched off on this instance."},
-        429: {"description": "Two usage reports are being built; try again shortly."},
+        404: {
+            "description": "The adoption usage export is switched off on this instance.",
+            "content": {
+                "application/json": {
+                    "example": {"detail": {"error": "adoption_usage_export_disabled", "message": "..."}}
+                }
+            },
+        },
+        429: {
+            "description": "Two usage reports are being built; try again shortly.",
+            "content": {"application/json": {"example": {"detail": {"error": "busy", "message": "..."}}}},
+        },
     },
 )
 def adoption_usage(
@@ -730,7 +740,7 @@ def adoption_usage(
         raise HTTPException(status_code=422, detail="since and until must not be after today (UTC)")
     if since > until:
         raise HTTPException(status_code=422, detail="since must not be after until")
-    after_key = None if after is None else _usage_after(after)
+    after_key = None if after is None else _usage_after(after, by)
     if (until - since).days >= _USAGE_MAX_DAYS:
         raise HTTPException(status_code=422, detail=f"the range is at most {_USAGE_MAX_DAYS} days")
     if not _USAGE_BUILDS.acquire(blocking=False):
@@ -749,7 +759,7 @@ def adoption_usage(
         "since": since.isoformat(),
         "until": until.isoformat(),
         "by": by,
-        "next_cursor": _usage_cursor(_usage_key(page[-1])) if len(rows) > limit else None,
+        "next_cursor": _usage_cursor(by, _usage_key(page[-1])) if len(rows) > limit else None,
     }
     log_safe(
         user_id=user.get("id") or "anonymous",

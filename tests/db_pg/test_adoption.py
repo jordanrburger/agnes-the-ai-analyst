@@ -741,6 +741,7 @@ def test_adoption_usage_attributes_sessions_at_the_range_edges(state_backend, se
     if first["next_cursor"]:
         rest = client.get(query + f"&by=day&after={first['next_cursor']}", headers=admin).json()
         assert (first["rows"] + rest["rows"], rest["next_cursor"]) == (body["rows"], None)
+        assert client.get(query + f"&after={first['next_cursor']}", headers=admin).status_code == 422
     people = {r["user_id"]: r["tokens"] for r in client.get(query, headers=admin).json()["rows"]}
     assert people == ({"p1": 50, "s1": 500} if state_backend == "pg" else {"p1": 50})
 
@@ -762,6 +763,11 @@ def test_adoption_usage_rejects_bad_ranges(seeded_app_both, monkeypatch):
     assert client.get(f"/api/admin/adoption/usage?since={_day(1)}", headers=admin).status_code == 429
     analyst = _h(seeded_app_both["analyst_token"])
     assert client.get(f"/api/admin/adoption/usage?since={_day(1)}", headers=analyst).status_code == 403
-    monkeypatch.setattr(admin_adoption, "switch_value", lambda name: name != "adoption_usage_export")
+    monkeypatch.setattr(admin_adoption, "_USAGE_BUILDS", threading.BoundedSemaphore(1))
+    switch = {"sections": {"features": {"adoption_usage_export": False}}}
+    assert client.post("/api/admin/server-config", json=switch, headers=admin).status_code == 200
     off = client.get(f"/api/admin/adoption/usage?since={_day(1)}", headers=admin)
     assert (off.status_code, off.json()["detail"]["error"]) == (404, "adoption_usage_export_disabled")
+    switch["sections"]["features"]["adoption_usage_export"] = True
+    assert client.post("/api/admin/server-config", json=switch, headers=admin).status_code == 200
+    assert client.get(f"/api/admin/adoption/usage?since={_day(1)}", headers=admin).status_code == 200
