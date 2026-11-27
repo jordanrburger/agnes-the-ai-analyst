@@ -36,7 +36,9 @@ Otherwise return `OUT_OF_SCOPE` and stop.
    and the consumer (or the shared verifier for it) keeps every check that kind
    defines (audience, resource binding, expiry, one-time consumption, as
    applicable; security.md section 14).
-3. Error paths: no exception text in a response; refusals of an invisible
+3. Error paths: no exception text in a response, except a documented contract
+   the security playbook keeps (an upstream MCP error with caller-specific
+   redaction); refusals of an invisible
    resource answer as missing unless `docs/RBAC.md` names the exception
    (section 15).
 4. A changed account, credential or access policy: `git grep` the policy
