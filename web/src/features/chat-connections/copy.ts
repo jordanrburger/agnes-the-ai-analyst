@@ -45,9 +45,11 @@ export const cardState = (card: ConnectionCard): string => {
 export const cardDetail = (card: ConnectionCard): string => {
   switch (card.kind) {
     case 'connect':
-      return card.attach
+      return card.attach && card.redirect
         ? `Sign in with your own account. ${agentName(card)} then uses it right away.`
-        : 'Sign in with your own account, then come back to this chat.'
+        : card.attach
+          ? `Add your own token, then come back to this chat to use it in ${agentName(card)}.`
+          : 'Sign in with your own account, then come back to this chat.'
     case 'attach':
       return `${agentName(card)} doesn’t use it yet.`
     case 'ready':
