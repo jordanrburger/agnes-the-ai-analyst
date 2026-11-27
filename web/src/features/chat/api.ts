@@ -388,9 +388,7 @@ export const chatApi = (api: ApiClient) => {
       )
     },
     reactions: (chatId: string): Promise<BubbleReactions> =>
-      call(
-        api.GET('/api/chat/sessions/{chat_id}/reactions', { params: { path: path(chatId) } }),
-      ),
+      call(api.GET('/api/chat/sessions/{chat_id}/reactions', { params: { path: path(chatId) } })),
     setReaction: async (
       chatId: string,
       reaction: { turnId: string; anchor: string; emoji: string | null; excerpt: string },

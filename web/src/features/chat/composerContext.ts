@@ -32,10 +32,7 @@ export const EMPTY_CONTEXT: ComposerContext = {
 }
 
 export const isEmptyContext = (context: ComposerContext) =>
-  context.selection === null &&
-  context.run === null &&
-  context.about === null &&
-  !context.reply
+  context.selection === null && context.run === null && context.about === null && !context.reply
 
 export const aboutFor = (
   context: Pick<ComposerContext, 'run' | 'about'>,
