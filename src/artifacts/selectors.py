@@ -482,7 +482,9 @@ def _prose_attribute(name: str, value: str | None, *, words_only: bool) -> str:
     if not value or not (name in _PROSE_ATTRIBUTES or name.startswith("data-")):
         return ""
     text = _normalize(_replace_tags_with_space(value))
-    if text.lower().startswith(("data:", "javascript:")) or text[:1] in "{[" or "://" in text:
+    if text.lower().startswith(("data:", "javascript:")) or (
+        name.startswith("data-") and (text.startswith(("{", "[")) or "://" in text)
+    ):
         return ""
     if name in _PROSE_ATTRIBUTES or not words_only or _reads_as_prose(text):
         return text
@@ -560,11 +562,14 @@ def anchor_haystacks(html: str) -> tuple[str, ...]:
 
 @functools.lru_cache(maxsize=8)
 def _anchor_haystacks(html: str) -> tuple[str, ...]:
+    scripts = script_literal_text(html)
+    attributed = attributed_text_of_html(html, words_only=True)
     return (
         _squash(visible_text_of_html(html)),
-        _squash(text_of_html(html) + " " + script_literal_text(html)),
-        _squash(attributed_text_of_html(html, words_only=True)),
+        _squash(text_of_html(html) + " " + scripts),
+        _squash(attributed),
         _squash(attributed_text_of_html(html)),
+        _squash(attributed + " " + scripts),
     )
 
 
