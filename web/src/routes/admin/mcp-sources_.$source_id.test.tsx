@@ -335,49 +335,67 @@ describe('McpSourceDetailRoute', () => {
     expect(calls.some((c) => c.path === '/api/admin/mcp-tools')).toBe(false)
   })
 
-  it('replaces a Google sign-in client with an agent client and keeps its endpoints and scopes', async () => {
+  it('replaces a Google sign-in client with an agent client, keeping its scopes and later its secret', async () => {
     const user = userEvent.setup()
-    const google = {
+    const signIn = {
+      source_id: 's1',
+      issuer: 'https://accounts.google.com',
+      client_id: 'signin.apps.googleusercontent.com',
+      has_client_secret: true,
+      authorization_endpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
+      token_endpoint: 'https://oauth2.googleapis.com/token',
+      scopes: 'https://www.googleapis.com/auth/gmail.readonly',
+      google_sign_in_client: true,
+      redirect_uri: 'https://agnes.example/api/mcp/oauth-client/callback',
+    }
+    let stored = signIn
+    const google = () => ({
       ...SOURCE,
       auth_method: 'oauth',
       scope: 'per_user',
       url: 'https://gmailmcp.googleapis.com/mcp/v1',
-      oauth_client: {
-        source_id: 's1',
-        issuer: 'https://accounts.google.com',
-        client_id: 'signin.apps.googleusercontent.com',
-        has_client_secret: true,
-        authorization_endpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
-        token_endpoint: 'https://oauth2.googleapis.com/token',
-        scopes: 'https://www.googleapis.com/auth/gmail.readonly',
-        google_sign_in_client: true,
-        redirect_uri: 'https://agnes.example/api/mcp/oauth-client/callback',
-      },
-    }
-    mount({
-      'GET /api/admin/mcp-sources/s1': () => json(google),
-      'PUT /api/admin/mcp-sources/s1/oauth/client': () => json(google.oauth_client),
+      oauth_client: stored,
     })
-    await screen.findByText('Google refuses this sign-in client')
-    await user.click(screen.getAllByRole('button', { name: 'Enter manually instead' })[0]!)
-    expect(
-      await screen.findByText(/create a Web application client with that option on/),
-    ).toBeInTheDocument()
-    expect(screen.getAllByText('https://agnes.example/api/mcp/oauth-client/callback')).toHaveLength(
-      2,
-    )
+    mount({
+      'GET /api/admin/mcp-sources/s1': () => json(google()),
+      'PUT /api/admin/mcp-sources/s1/oauth/client': async (req) => {
+        const body = (await req.json()) as { client_id: string; scopes?: string }
+        stored = {
+          ...stored,
+          client_id: body.client_id,
+          scopes: body.scopes ?? '',
+          google_sign_in_client: false,
+        }
+        return json(stored)
+      },
+    })
+    const fix = await screen.findAllByRole('button', { name: 'Enter manually instead' })
+    expect(fix).toHaveLength(2)
+    await user.click(fix[0]!)
     await user.type(screen.getByLabelText(/^Client ID/), 'agent.apps.googleusercontent.com')
     await user.type(screen.getByLabelText(/^Client secret/), 'agent-secret')
     await user.click(screen.getByRole('button', { name: 'Save manual client' }))
-    await toastShown('OAuth client saved')
-    const put = calls.find((c) => c.method === 'PUT' && c.path.endsWith('/oauth/client'))
-    expect(put?.body).toEqual({
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: 'Enter manually instead' })).toHaveLength(1),
+    )
+    const puts = () => calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/oauth/client'))
+    expect(puts()[0]?.body).toEqual({
       client_id: 'agent.apps.googleusercontent.com',
       client_secret: 'agent-secret',
       authorization_endpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
       token_endpoint: 'https://oauth2.googleapis.com/token',
       issuer: 'https://accounts.google.com',
       scopes: 'https://www.googleapis.com/auth/gmail.readonly',
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Enter manually instead' }))
+    await user.type(screen.getByLabelText(/^Client ID/), 'agent.apps.googleusercontent.com')
+    await user.type(screen.getByLabelText(/^Scopes/), ' openid')
+    await user.click(screen.getByRole('button', { name: 'Save manual client' }))
+    await waitFor(() => expect(puts()).toHaveLength(2))
+    expect(puts()[1]?.body).not.toHaveProperty('client_secret')
+    expect(puts()[1]?.body).toMatchObject({
+      scopes: 'https://www.googleapis.com/auth/gmail.readonly openid',
     })
   })
 

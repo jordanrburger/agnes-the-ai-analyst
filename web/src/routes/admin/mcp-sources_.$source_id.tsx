@@ -438,9 +438,10 @@ function McpSourceDetailRoute() {
             onSaveManual: async (values) => {
               const issuer = str(values, 'issuer')
               const scopes = str(values, 'scopes')
+              const secret = str(values, 'client_secret')
               await sources.setOAuthClient(source_id, {
                 client_id: str(values, 'client_id'),
-                client_secret: str(values, 'client_secret'),
+                ...(secret ? { client_secret: secret } : {}),
                 authorization_endpoint: str(values, 'authorization_endpoint'),
                 token_endpoint: str(values, 'token_endpoint'),
                 ...(issuer ? { issuer } : {}),
