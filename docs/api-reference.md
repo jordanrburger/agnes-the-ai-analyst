@@ -7352,7 +7352,7 @@ still answers the original.
   answered, with or without a body. The body is stored as the answer is, and a hold in
   `solved` waits seven working days from now. On a report filed with the
   support tracker it is then sent there as a person's comment is
-  ([Automated answers](issue-reporting.md#automated-answers)). Answers
+  (`docs/issue-reporting.md`, Automated answers). Answers
   `201 {comment_id, replayed: false}`; the same `message_id` and body answers
   `200` with `replayed: true`. `404 unknown_thread`, `409 not_answered`, `409
   marked_duplicate` (with `original` as on `POST /comments`), `409 replies_closed` (also once the support tracker closed
