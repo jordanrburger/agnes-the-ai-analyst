@@ -30,7 +30,8 @@
     nudges += 1;
     var value = root.style.getPropertyValue("padding-bottom");
     var priority = root.style.getPropertyPriority("padding-bottom");
-    root.style.setProperty("padding-bottom", "1px", "important");
+    var current = parseFloat(window.getComputedStyle(root).paddingBottom) || 0;
+    root.style.setProperty("padding-bottom", (current + 1) + "px", "important");
     void root.offsetHeight;
     nextFrame(function () {
       nextFrame(function () {
@@ -53,7 +54,9 @@
 
   function watch() {
     if (typeof window.ResizeObserver === "function") {
-      new window.ResizeObserver(heightChanged).observe(root);
+      var observer = new window.ResizeObserver(heightChanged);
+      observer.observe(root);
+      if (document.body) { observer.observe(document.body); }
     }
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(heightChanged, function () { return null; });
