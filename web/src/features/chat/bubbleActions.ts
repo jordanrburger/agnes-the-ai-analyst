@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react'
 import { CITE_PREFIX, linkBulletSources } from './answerCard'
+import { stripTrailerFences } from './trailerFences'
 
 export interface BubbleTarget {
   turnId: string
@@ -52,7 +53,7 @@ const CITE_LINK = new RegExp(
 )
 
 export const quoteOf = (markdown: string) =>
-  linkBulletSources(markdown, []).markdown.replace(CITE_LINK, '').trim()
+  linkBulletSources(stripTrailerFences(markdown), []).markdown.replace(CITE_LINK, '').trim()
 
 export const bubbleTarget = (
   turnId: string | undefined,
@@ -61,5 +62,5 @@ export const bubbleTarget = (
 ): BubbleTarget | null => {
   const quote = quoteOf(text)
   if (!turnId || !plainBubbleText(quote)) return null
-  return { turnId, anchor: bubbleAnchor(text), text: quote, copy: shown.trim() }
+  return { turnId, anchor: bubbleAnchor(text), text: quote, copy: stripTrailerFences(shown).trim() }
 }
