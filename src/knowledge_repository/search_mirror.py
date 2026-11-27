@@ -55,8 +55,8 @@ def _fingerprints() -> list[tuple[str, str, int]]:
 def chunk_source(model_key: str) -> tuple[str, dict[str, Any]]:
     fingerprint = next((fingerprint for key, fingerprint, _ in _fingerprints() if key == model_key), None)
     text = (
-        "(SELECT d.id, live.user_id, live.path, live.ordinal, live.section_path, live.text, d.tsv, v.embedding, "
-        "d.metadata FROM search_documents d "
+        "(SELECT live.id, live.user_id, live.path, live.ordinal, live.section_path, live.text, d.tsv, "
+        "COALESCE(v.embedding, live.embedding) AS embedding, d.metadata FROM search_documents d "
         "JOIN knowledge_repository_chunks live ON live.user_id = d.owner_ref "
         f"AND live.path = d.metadata ->> 'path' AND d.source_id = {_source_id('live')} "
         "AND live.text = d.content "

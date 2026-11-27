@@ -43,15 +43,6 @@ def _snippet(text: str, query: str) -> str:
     return ("…" if start else "") + piece + ("…" if start + _SNIPPET_CHARS < len(flat) else "")
 
 
-def query_vector(query: str, candidates: list[dict[str, Any]]) -> list[float] | None:
-    from app.switches import switch_value
-    from src.ingest.embeddings import embed_builtin_query
-
-    if switch_value("knowledge_repository_search_index") and not any(c.get("embedding") for c in candidates):
-        return None
-    return embed_builtin_query(query)
-
-
 class _LiveLabels:
     def __init__(
         self,
@@ -123,6 +114,7 @@ def search(
     note_type: str | None = None,
     k: int = 10,
 ) -> dict[str, Any]:
+    from src.ingest.embeddings import embed_builtin_query
     from src.ingest.retrieval import rank_chunks, retrieval_mode
 
     k = max(1, min(int(k), MAX_K))
@@ -136,7 +128,7 @@ def search(
         live.prime([chunk["path"] for chunk in candidates])
         candidates = [chunk for chunk in candidates if live.normal(chunk["path"])]
     ranked, confidence = (
-        rank_chunks(candidates, query, k=k, q_vec=query_vector(query, candidates), builtin_vectors=True)
+        rank_chunks(candidates, query, k=k, q_vec=embed_builtin_query(query), builtin_vectors=True)
         if candidates
         else ([], "low")
     )

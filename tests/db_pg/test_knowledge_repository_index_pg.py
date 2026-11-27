@@ -656,7 +656,9 @@ def test_search_from_the_one_index_finds_the_same_chunks_and_vectors_for_each_re
 
     index = knowledge_repository_index_repo()
     served = (builtin_model_key(), "fp-served", builtin_dimension())
-    monkeypatch.setattr("src.ingest.embeddings.embed_builtin_query", lambda text: [0.5] * served[2])
+    monkeypatch.setattr(
+        "src.ingest.embeddings.embed_builtin_texts", lambda texts, model_key=None: [[0.5] * served[2] for _ in texts]
+    )
     fingerprints = [("not-served", "fp-other", 7), served]
     monkeypatch.setattr(search_mirror, "_fingerprints", lambda: fingerprints)
     _mirror(f"UPDATE knowledge_repository_chunks SET embedding = array_fill(0.5::real, ARRAY[{served[2]}])")
@@ -690,8 +692,12 @@ def test_search_from_the_one_index_finds_the_same_chunks_and_vectors_for_each_re
     _read_notes_from_the_index(vault)
 
     assert found() == before and answered() == answered_before
+    _mirror(
+        f"UPDATE search_vectors SET embedding = array_fill(0.25::real, ARRAY[{served[2]}]) WHERE model = 'fp-served'"
+    )
+    assert found()[0][0][-1] == [0.25] * served[2]
     _mirror("DELETE FROM search_vectors")
-    assert answered("discount alpha bravo charlie delta")
+    assert found() == before and answered() == answered_before
     _mirror("DELETE FROM search_documents WHERE kind = 'note_chunk'")
     assert not any(found())
     _read_notes_from_the_index(vault, on=False)

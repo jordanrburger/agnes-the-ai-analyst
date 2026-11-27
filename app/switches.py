@@ -5572,9 +5572,9 @@ SWITCHES: tuple[Switch, ...] = (
             "Personal Knowledge Repository search reads the one search index (search_documents and search_vectors) "
             "instead of the repository's own chunk tables. Who may find which note does not change. Only a copy "
             "that matches the note now is returned, so a repository whose copy into the index has not finished "
-            "returns only the notes already copied; the copy runs after each index job and every 15 minutes. With search.embeddings.model_revision set, no vector is copied "
-            "and the new index ranks by words only. Needs `knowledge_repository`. Off: the chunk tables answer, as "
-            "before. Read on every search."
+            "returns only the notes already copied; the copy runs after each index job and every 15 minutes. A "
+            "vector the index does not have is taken from the chunk tables. Needs `knowledge_repository`. Off: "
+            "the chunk tables answer, as before. Read on every search."
         ),
     ),
     Switch(

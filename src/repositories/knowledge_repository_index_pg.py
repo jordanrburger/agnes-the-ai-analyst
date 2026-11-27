@@ -244,7 +244,7 @@ class KnowledgeRepositoryIndexPgRepository:
             chunks, index_params = search_mirror.chunk_source(builtin_model_key())
             params.update(index_params)
             filters += f" AND {search_mirror.LABEL_MATCHES}"
-        elif model is not None:
+        if model is not None:
             embedding_column = (
                 "COALESCE(v.embedding, CASE WHEN cardinality(c.embedding) = :vdim THEN c.embedding END) AS embedding"
             )
