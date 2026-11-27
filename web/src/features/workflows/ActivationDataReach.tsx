@@ -6,6 +6,8 @@ import { artifactAccessLabel } from '../artifact-viewer/bar'
 import type { DataReach, ReachPlace, ReachSource } from './activationSummary'
 import type { Disclosure } from './types'
 
+const SHORT_AUDIENCE = 40
+
 const FALLBACK_CONFIRM = 'I understand that this data may reach these places.'
 
 function SourceChip({ source }: { source: ReachSource }) {
@@ -31,8 +33,22 @@ function Audience({ place }: { place: ReachPlace }) {
     const named =
       level === 'groups' && groups && groups.length > 0
         ? `${groups.join(', ')}${people ? ` and ${pluralize(people, 'person', 'people')}` : ''}`
-        : artifactAccessLabel(level, groups, people)
-    return <AccessCell level={level} label={named} size="inline" />
+        : null
+    if (named && named.length > SHORT_AUDIENCE) {
+      return (
+        <>
+          <AccessCell level={level} label={pluralize(groups?.length ?? 0, 'group')} size="inline" />
+          <span className="tw:basis-full tw:text-sm tw:text-muted-foreground">{named}</span>
+        </>
+      )
+    }
+    return (
+      <AccessCell
+        level={level}
+        label={named ?? artifactAccessLabel(level, groups, people)}
+        size="inline"
+      />
+    )
   }
   return place.note ? <span className="tw:text-muted-foreground">{place.note}</span> : null
 }
