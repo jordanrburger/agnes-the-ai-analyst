@@ -29,9 +29,12 @@ Preferred, from the desktop app's Browser pane: `preview_start` with
    repository's pinned pnpm runs rather than a global one; about 10 s; skip with
    `AGNES_VERIFY_SKIP_WEB_BUILD=1` only when `web/` is untouched and a bundle
    exists) — without it every React page renders "The web application bundle
-   is not built";
+   is not built"; a `web/node_modules` that is a link to
+   another checkout is unlinked first, so the install never purges that
+   checkout's modules;
 3. creates a private Postgres cluster under the run dir (`initdb`, TCP only on
-   `127.0.0.1:55100`, trust auth) and the `agnes` database;
+   `127.0.0.1:55100`, trust auth) and the `agnes` database; a `state/pg` left
+   half-initialised by an interrupted launch is emptied first;
 4. writes `instance.yaml` to a private `CONFIG_DIR`: `server.public_url`, and
    Artifacts on with the local-disk object store and reader host
    `artifacts.localhost`;

@@ -46,6 +46,7 @@ fi
   || { echo "launch: $RUN_DIR was created in $(cat "$STATE/auth.mode") auth mode; run cleanup.sh before launching with AGNES_VERIFY_AUTH=$AUTH" >&2; exit 1; }
 
 if [[ "${AGNES_VERIFY_SKIP_WEB_BUILD:-0}" != 1 ]]; then
+  [[ ! -L web/node_modules ]] || rm web/node_modules
   (cd web && "${PNPM[@]}" install --frozen-lockfile && "${PNPM[@]}" build) >"$RUN_DIR/web-build.log" 2>&1 \
     || { tail -20 "$RUN_DIR/web-build.log" >&2; exit 1; }
 fi
@@ -58,6 +59,7 @@ if [[ ${#AS_PG[@]} -gt 0 ]]; then
     || { echo "launch: the postgres user cannot reach $STATE/pg; set AGNES_VERIFY_RUN_DIR under a directory it can traverse, such as /tmp" >&2; exit 1; }
 fi
 if [[ ! -f "$STATE/pg/PG_VERSION" ]]; then
+  [[ ! -d "$STATE/pg" ]] || find "$STATE/pg" -mindepth 1 -delete
   LC_ALL=C ${AS_PG[@]+"${AS_PG[@]}"} initdb -D "$STATE/pg" -U agnes --auth=trust --locale=C -E UTF8 >"$STATE/initdb.log"
 fi
 if ! LC_ALL=C ${AS_PG[@]+"${AS_PG[@]}"} pg_ctl -D "$STATE/pg" status >/dev/null 2>&1; then
