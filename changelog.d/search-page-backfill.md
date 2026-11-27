@@ -6,4 +6,8 @@
   chunks. It never deletes, re-chunks or re-embeds anything, so search keeps
   working unchanged while it runs; a file whose stored text no longer matches
   its chunks is skipped and keeps no page. It is not scheduled and runs in
-  one-minute slices until it has visited every file.
+  one-minute slices until it has visited every file. PDFs synced from
+  SharePoint are only included when the admin adds
+  `"scan_ocr_never_used": true` to the job's payload, confirming scan OCR was
+  never switched on for the instance; without it they are held back and
+  counted.

@@ -2549,7 +2549,11 @@ def _run_corpus_chunks_embed(payload: dict) -> dict:
 def _run_corpus_chunks_pages(payload: dict) -> dict:
     from src.ingest.page_backfill import backfill_missing_pages
 
-    return backfill_missing_pages(after_file_id=(payload or {}).get("after_file_id") or None)
+    payload = payload or {}
+    return backfill_missing_pages(
+        after_file_id=payload.get("after_file_id") or None,
+        scan_ocr_never_used=payload.get("scan_ocr_never_used") is True,
+    )
 
 
 def _run_graph_record_reconcile(payload: dict) -> dict:

@@ -10,6 +10,14 @@ gone) leaves that file's pages empty rather than risking a wrong page.
 
 Formats with no page markers (Word, spreadsheets, Docling-read uploads) are
 skipped without being read.
+
+Stored PDF conversions are held back unless the admin starts the job with
+``{"scan_ocr_never_used": true}``. A scan transcribed by scan OCR before rule
+lines were escaped can hold a lone ``---`` inside a page, which reads exactly
+like a page break, and nothing on file says which conversions were
+transcripts; only someone who knows scan OCR was never switched on for the
+instance can vouch for them. Held-back files are counted, so the admin sees
+what a confirmed run would cover.
 """
 
 from __future__ import annotations
@@ -36,7 +44,7 @@ CONTINUATION_PRIORITY = -1
 _STORED_MARKDOWN_EXTS = {"md", "markdown"}
 MAX_FILE_BYTES = 50 * 1024 * 1024
 _OCR_MARKER = "<!-- scan_ocr:"
-_OUTCOMES = ("paged", "no_pages", "changed", "unreadable")
+_OUTCOMES = ("paged", "no_pages", "changed", "unreadable", "held_back")
 
 
 def _ext_of(filename: str, file_type: str | None) -> str:
@@ -45,16 +53,8 @@ def _ext_of(filename: str, file_type: str | None) -> str:
     return filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
 
 
-def _may_be_an_old_transcript(storage_path: str) -> bool:
-    """Whether a stored PDF conversion could be a scan OCR transcript.
-
-    Transcripts converted before rule lines were escaped may hold a lone
-    ``---`` inside a page, which reads exactly like a page break, and the
-    stored text cannot tell them apart. Text-layer PDFs are safe (their
-    escaped or ``\\r\\n``-delimited lines never form a separator), so only a
-    transcript is a risk: a triaged one carries a marker, and an untriaged
-    one is only possible on an instance with scan OCR switched on.
-    """
+def _is_a_known_transcript(storage_path: str) -> bool:
+    """A triaged transcript carries a marker; scan OCR switched on now means any could be one."""
     from src.ingest import scan_ocr
 
     if scan_ocr.scan_ocr_enabled():
@@ -63,7 +63,7 @@ def _may_be_an_old_transcript(storage_path: str) -> bool:
         return _OCR_MARKER in fh.read(4096)
 
 
-def page_one_file(file_id: str) -> tuple[str, int]:
+def page_one_file(file_id: str, *, scan_ocr_never_used: bool = False) -> tuple[str, int]:
     """Fill one file's missing pages. Returns ``(outcome, chunks updated)``."""
     row = corpus_files_repo().get(file_id)
     if not row or row.get("processing_status") != "indexed":
@@ -79,8 +79,11 @@ def page_one_file(file_id: str) -> tuple[str, int]:
     storage_path = row.get("storage_path")
     if not storage_path or not os.path.isfile(storage_path) or os.path.getsize(storage_path) > MAX_FILE_BYTES:
         return "unreadable", 0
-    if kind == "pdf" and ext in _STORED_MARKDOWN_EXTS and _may_be_an_old_transcript(storage_path):
-        return "no_pages", 0
+    if kind == "pdf" and ext in _STORED_MARKDOWN_EXTS:
+        if not scan_ocr_never_used:
+            return "held_back", 0
+        if _is_a_known_transcript(storage_path):
+            return "no_pages", 0
     try:
         extracted = extract_document(SourceDocument(name=name, file_type=row.get("file_type"), path=storage_path))
     except Exception as exc:  # noqa: BLE001 — a file that will not re-read keeps its NULL pages
@@ -101,6 +104,7 @@ def page_one_file(file_id: str) -> tuple[str, int]:
 def backfill_missing_pages(
     *,
     after_file_id: str | None = None,
+    scan_ocr_never_used: bool = False,
     time_budget_seconds: float = TIME_BUDGET_SECONDS,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
@@ -108,12 +112,20 @@ def backfill_missing_pages(
     counts = {f"files_{outcome}": 0 for outcome in _OUTCOMES}
     chunks_paged = 0
     repo = corpus_chunks_repo()
+    confirmed = {"scan_ocr_never_used": scan_ocr_never_used}
     while True:
         file_ids = repo.list_files_missing_pages(after_file_id=after_file_id, limit=FILE_BATCH)
         if not file_ids:
-            return {"status": "ok", "remaining": False, "after_file_id": None, "chunks_paged": chunks_paged, **counts}
+            return {
+                "status": "ok",
+                "remaining": False,
+                "after_file_id": None,
+                "chunks_paged": chunks_paged,
+                **confirmed,
+                **counts,
+            }
         for file_id in file_ids:
-            outcome, updated = page_one_file(file_id)
+            outcome, updated = page_one_file(file_id, scan_ocr_never_used=scan_ocr_never_used)
             counts[f"files_{outcome}"] += 1
             chunks_paged += updated
             after_file_id = file_id
@@ -123,6 +135,7 @@ def backfill_missing_pages(
                     "remaining": True,
                     "after_file_id": after_file_id,
                     "chunks_paged": chunks_paged,
+                    **confirmed,
                     **counts,
                 }
 
@@ -133,7 +146,7 @@ def continue_backfill(result: dict[str, Any] | None) -> bool:
         return False
     row = jobs_repo().enqueue(
         KIND,
-        {"after_file_id": result["after_file_id"]},
+        {"after_file_id": result["after_file_id"], "scan_ocr_never_used": bool(result.get("scan_ocr_never_used"))},
         priority=CONTINUATION_PRIORITY,
         idempotency_key=KIND,
     )

@@ -53,9 +53,14 @@ def test_backfill_fills_only_unchanged_documents_and_touches_nothing_else(e2e_en
     scanned = seed(5, "scan.md", "Finance/scan.pdf", transcript, transcript)
     before = {fid: [(c["id"], c["text"]) for c in chunks_repo.list_chunk_pages(fid)] for fid in (report, changed)}
 
-    result = backfill_missing_pages()
+    unconfirmed = backfill_missing_pages()
+    assert (unconfirmed["files_held_back"], unconfirmed["files_paged"], unconfirmed["chunks_paged"]) == (3, 0, 0)
+    assert all(c["page"] is None for c in chunks_repo.list_chunk_pages(report))
+
+    result = backfill_missing_pages(scan_ocr_never_used=True)
 
     assert result["status"] == "ok" and result["remaining"] is False
+    assert result["files_held_back"] == 0
     assert (result["files_paged"], result["files_changed"], result["files_no_pages"], result["files_unreadable"]) == (
         1,
         1,
@@ -72,13 +77,13 @@ def test_backfill_fills_only_unchanged_documents_and_touches_nothing_else(e2e_en
         assert {c["page"] for c in chunks_repo.list_chunk_pages(untouched)} == {None}
 
     # A second run finds nothing new to fill.
-    again = backfill_missing_pages()
+    again = backfill_missing_pages(scan_ocr_never_used=True)
     assert again["chunks_paged"] == 0 and again["files_paged"] == 0
 
     # Out of time: it stops after one file and queues the rest.
     ticks = iter([0.0, 100.0])
-    sliced = backfill_missing_pages(time_budget_seconds=1.0, clock=lambda: next(ticks, 100.0))
+    sliced = backfill_missing_pages(scan_ocr_never_used=True, time_budget_seconds=1.0, clock=lambda: next(ticks, 100.0))
     assert sliced["remaining"] is True and sliced["after_file_id"]
     assert continue_backfill(sliced) is True
     payloads = [j.get("payload_json") or {} for j in jobs_repo().list(kind=KIND)]
-    assert {"after_file_id": sliced["after_file_id"]} in payloads
+    assert {"after_file_id": sliced["after_file_id"], "scan_ocr_never_used": True} in payloads

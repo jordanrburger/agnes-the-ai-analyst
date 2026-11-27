@@ -1194,9 +1194,14 @@ deletes, re-chunks or re-embeds anything, so search works unchanged while it
 runs. It runs in one-minute slices on the extraction lane until it has visited
 every file, and a file whose stored text no longer matches its chunks keeps no
 page. It is not scheduled. If the worker restarts before the job finishes, start it
-again: files that already have pages are not touched twice. On an instance with scan OCR switched on, stored
-PDF conversions are skipped, because an older transcript cannot be told apart
-from a text PDF.
+again: files that already have pages are not touched twice. PDFs synced from SharePoint are held back unless the
+admin starts it with `{"kind": "corpus-chunks-pages", "payload":
+{"scan_ocr_never_used": true}}`: a scan transcribed by scan OCR before page
+numbers shipped can hold a rule line that reads as a page break, and nothing
+on file says which PDFs were scans. Send that only if scan OCR has never been
+switched on for this instance; a run without it reports how many PDFs it held
+back. Even with it, PDFs marked as triaged transcripts, and every SharePoint
+PDF while scan OCR is switched on, keep no page.
 
 The model encodes on half the CPUs of the container it runs in, at most
 four threads: one thread on the default two-CPU app container, four on a
