@@ -3876,6 +3876,16 @@ MESSAGES_DEFAULT_PAGE_SIZE = 200
 MESSAGES_MAX_PAGE_SIZE = 500
 
 
+def _sender_agent(m: Any) -> dict[str, str] | None:
+    agent_id = getattr(m, "sender_agent_id", None)
+    if not agent_id:
+        return None
+    from src.agent_messages.service import sender_agent_view
+    from src.request_memo import memoized
+
+    return memoized(("agent_message.sender", str(agent_id)), lambda: sender_agent_view(str(agent_id)))
+
+
 def _own_client_msg_id(m: Any, user: dict) -> str | None:
     """The submit id the web client sent this user row under (migration
     0133) — for the caller's OWN rows only. It is what lets a tab that lost
@@ -4012,6 +4022,7 @@ def _message_row(
         # answer, which is all the old row can honestly support.
         "parts": _message_history_parts(m),
         "sender_email": m.sender_email,
+        "sender_agent": _sender_agent(m),
         # Raw datetime, not .isoformat() — the app's datetime encoder
         # (app/serialization.py) labels the naive-UTC value `+00:00`;
         # pre-stringified it went out offset-less and the browser
@@ -4095,41 +4106,9 @@ def _agent_question_cards(rows: list[Any], user: dict) -> dict[str, dict]:
             "answered_late": q["late_answer_at"] is not None,
             "for_owner": bool(q.get("for_owner")),
             "why": q.get("why"),
-            "exchange": _exchange_card(q["id"], user) if q.get("for_owner") else None,
         }
         for message_id, q in found.items()
     }
-
-
-def _handoff_cards(rows: list[Any], user: dict) -> dict[str, dict]:
-    from src.repositories import use_pg
-
-    if not use_pg():
-        return {}
-    keys = {
-        str(m.id): str(getattr(m, "client_msg_id", None) or "")
-        for m in rows
-        if getattr(m, "role", None) == "assistant" and "handoff_" in str(getattr(m, "client_msg_id", None) or "")
-    }
-    if not keys:
-        return {}
-    try:
-        from src.agent_handoffs.service import message_cards
-
-        return message_cards(keys, str(user["id"]))
-    except Exception:
-        logger.warning("agent handoff cards could not be read", exc_info=True)
-        return {}
-
-
-def _exchange_card(question_id: str, user: dict) -> dict | None:
-    try:
-        from src.agent_exchanges.service import card_view
-
-        return card_view(str(question_id), str(user["id"]))
-    except Exception:
-        logger.warning("agent exchange card for %s could not be read", question_id, exc_info=True)
-        return None
 
 
 def _message_rows(
@@ -4185,7 +4164,6 @@ def _message_rows(
     user_text: str | None = None
     instruction_events = _standing_instruction_events(rows)
     question_cards = _agent_question_cards(rows, user)
-    handoff_cards = _handoff_cards(rows, user)
     for m in rows:
         out.append(
             _message_row(
@@ -4205,8 +4183,6 @@ def _message_rows(
             out[-1]["standing_instruction_events"] = instruction_events[m.id]
         if m.id in question_cards:
             out[-1]["agent_question"] = question_cards[m.id]
-        if str(m.id) in handoff_cards:
-            out[-1]["agent_handoff"] = handoff_cards[str(m.id)]
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
         if m.role == "user":
             user_text = m.content

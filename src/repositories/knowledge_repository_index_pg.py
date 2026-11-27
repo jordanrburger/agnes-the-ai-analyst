@@ -9,7 +9,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.ingest.embeddings import BUILTIN_MODELS, builtin_dimension, vector_model_key
+from src.ingest.embeddings import BUILTIN_MODELS, builtin_dimension, builtin_model_key, vector_model_key
 from src.knowledge_repository import search_mirror
 from src.search.index_mirror import mirror_safely
 from src.knowledge_repository.privacy import scope_text
@@ -217,6 +217,8 @@ class KnowledgeRepositoryIndexPgRepository:
         path_prefix: str | None = None,
         note_type: str | None = None,
     ) -> list[dict[str, Any]]:
+        from app.switches import switch_value
+
         user_id = reader.require_index_read()
         terms = _terms(query)
         if not terms:
@@ -236,23 +238,27 @@ class KnowledgeRepositoryIndexPgRepository:
             filters += " AND f.type = :type"
             params["type"] = note_type
         model = vector_model_key()
-        embedding_column = "c.embedding"
+        chunks = "knowledge_repository_chunks c"
+        embedding = "c.embedding"
         vector_join = ""
         if model is not None:
-            embedding_column = (
-                "COALESCE(v.embedding, CASE WHEN cardinality(c.embedding) = :vdim THEN c.embedding END) AS embedding"
-            )
+            embedding = "COALESCE(v.embedding, CASE WHEN cardinality(c.embedding) = :vdim THEN c.embedding END)"
             vector_join = " LEFT JOIN knowledge_repository_chunk_vectors v ON v.chunk_id = c.id AND v.model = :vmodel"
             params.update({"vmodel": model, "vdim": BUILTIN_MODELS[model][1]})
+        if switch_value("knowledge_repository_search_index"):
+            chunks, index_params = search_mirror.chunk_source(builtin_model_key())
+            params.update(index_params)
+            filters += f" AND {search_mirror.LABEL_MATCHES}"
+            embedding = f"COALESCE(c.indexed_embedding, {embedding})"
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
                         "SELECT c.id, c.path, c.path AS file_id, c.ordinal, c.section_path, c.text, "
-                        f"{embedding_column}, "
+                        f"{embedding} AS embedding, "
                         "f.title, f.type, "
                         "f.kind, f.visibility, f.commit_sha, f.blob_sha "
-                        f"FROM knowledge_repository_chunks c{vector_join} JOIN knowledge_repository_files f "
+                        f"FROM {chunks}{vector_join} JOIN knowledge_repository_files f "
                         "ON f.user_id = c.user_id AND f.path = c.path "
                         f"WHERE c.user_id = :u AND c.tsv @@ ({tsquery}){filters} "
                         f"ORDER BY ts_rank_cd(c.tsv, {tsquery}) DESC, c.id LIMIT :cap"

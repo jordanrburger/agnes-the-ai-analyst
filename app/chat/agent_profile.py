@@ -830,14 +830,28 @@ def graph_enabled_for(agent_row: dict | None) -> bool:
     return (agent_row or {}).get("graph_mode") != "none"
 
 
-def with_workspace_rails(rendered: str) -> str:
+def with_workspace_rails(
+    rendered: str, *, user_email: str | None = None, agent_id: str | None = None, session: Any = None
+) -> str:
     from app.chat.views_rails import views_rails, without_views_rails
 
-    return without_views_rails(ensure_provenance_rails(rendered) + _colleague_rails()) + views_rails()
+    return (
+        without_views_rails(
+            ensure_provenance_rails(rendered)
+            + _tool_lookup_rails()
+            + agent_message_rails(user_email, agent_id, session)
+        )
+        + views_rails()
+    )
 
 
 def workspace_prompt_override(
-    agent_row: dict, render_workspace_prompt: Callable[[], str | None], *, narrowed: bool
+    agent_row: dict,
+    render_workspace_prompt: Callable[[], str | None],
+    *,
+    narrowed: bool,
+    user_email: str | None = None,
+    session: Any = None,
 ) -> str | None:
     graph_withheld = _facts_rails_enabled() and not graph_enabled_for(agent_row)
     if not (graph_withheld or narrowed):
@@ -845,7 +859,7 @@ def workspace_prompt_override(
     rendered = render_workspace_prompt()
     if not rendered or not rendered.strip():
         return None
-    return with_workspace_rails(rendered)
+    return with_workspace_rails(rendered, user_email=user_email, agent_id=agent_row.get("id"), session=session)
 
 
 def _toolset_section(agent_row: dict, user_email: str | None, toolset: dict | None, surface: Surface | str) -> str:
@@ -1079,21 +1093,79 @@ def _tone_and_greeting(agent_row: dict, surface: Surface) -> str:
     return out
 
 
-def _colleague_rails() -> str:
-    try:
-        from src.agent_exchanges.prompts import colleague_rails
+AGENT_MESSAGE_RAILS = """
 
-        rails = colleague_rails()
-    except Exception:
-        logger.warning("colleague rails unavailable", exc_info=True)
-        rails = ""
-    try:
-        from src.agent_handoffs.prompts import handoff_rails
+---
 
-        rails += handoff_rails()
+## Messaging other agents
+
+You can send a message to another agent with `message_agent`: one of your person's own agents, an agent shared with them, or a colleague's agent. It is asynchronous, so the call returns at once and the reply arrives later as a new message in this conversation. Use it when your person asks you to involve another agent, or when another agent is better placed to answer. When a message arrives from another agent, answer it with `message_agent` if an answer is expected.
+"""
+
+
+AGENT_ROSTER_LIMIT = 15
+AGENT_ROLE_MAX_CHARS = 120
+
+AGENT_ROSTER_HEADER = """
+Your person's other agents. When a request falls within one of their roles, send it to that agent with `message_agent` instead of doing it yourself, unless your person asks you to do it:
+"""
+
+
+def agent_message_rails(user_email: str | None, agent_id: str | None, session: Any = None) -> str:
+    return AGENT_MESSAGE_RAILS + _agent_roster(user_email, agent_id, session)
+
+
+def _agent_role(agent: dict) -> str:
+    text = " ".join(str(agent.get("role") or agent.get("description") or "").split())
+    if len(text) > AGENT_ROLE_MAX_CHARS:
+        text = text[: AGENT_ROLE_MAX_CHARS - 1].rstrip() + "…"
+    return text
+
+
+def agent_roster_fingerprint(user_email: str | None) -> str:
+    import hashlib
+
+    return hashlib.sha256(_agent_roster(user_email, None, None).encode("utf-8")).hexdigest()
+
+
+def _agent_roster(user_email: str | None, agent_id: str | None, session: Any = None) -> str:
+    if not user_email:
+        return ""
+    try:
+        from src.agent_messages.service import roster_agents
+        from src.repositories import users_repo
+
+        person = users_repo().get_by_email_ci(user_email)
+        if not person:
+            return ""
+        person_id = str(person["id"])
+        agents = roster_agents(person_id, agent_id, session)
     except Exception:
-        logger.warning("handoff rails unavailable", exc_info=True)
-    return rails
+        logger.warning("agent roster unavailable", exc_info=True)
+        return ""
+    if not agents:
+        return ""
+    lines = []
+    for agent in agents[:AGENT_ROSTER_LIMIT]:
+        name = agent.get("name") or agent.get("slug") or agent.get("id")
+        if str(agent.get("owner_user_id")) != person_id:
+            name = f"{name} (shared with your person)"
+        role = _agent_role(agent)
+        lines.append(f"- {name}: {role}" if role else f"- {name}")
+    more = len(agents) - AGENT_ROSTER_LIMIT
+    if more > 0:
+        lines.append(f"- and {more} more: list them with `agent_list`.")
+    return AGENT_ROSTER_HEADER + "\n".join(lines) + "\n"
+
+
+def _tool_lookup_rails() -> str:
+    try:
+        from app.chat.tool_search import tool_lookup_rails
+
+        return tool_lookup_rails()
+    except Exception:
+        logger.warning("tool lookup rails unavailable", exc_info=True)
+        return ""
 
 
 def _chief_of_staff_owner_section(agent_row: dict) -> str:
@@ -1145,6 +1217,7 @@ def build_profile(
     advertise_memory_write: bool = True,
     user_email: str | None = None,
     toolset: dict | None = None,
+    session: Any = None,
 ) -> ChatProfile | None:
     # A git-bound prompt (2026-09-21 git-bound-agent-prompts design) wins over
     # the stored column. `None` means unbound OR any read failure, and either
@@ -1175,7 +1248,8 @@ def build_profile(
     claude_md += _views_rails()
     claude_md += ARTIFACT_OR_APP_RAILS
     claude_md += PROVENANCE_RAILS
-    claude_md += _colleague_rails()
+    claude_md += _tool_lookup_rails()
+    claude_md += agent_message_rails(user_email, agent_row.get("id"), session)
     claude_md += _semantic_layer_section(user_email)
     claude_md += _toolset_section(agent_row, user_email, toolset, surface)
     claude_md += _chief_of_staff_setup_section(agent_row)
@@ -1221,7 +1295,7 @@ runs; when one is refused, name the action you could not take.
 """
 
 
-def tool_runtime_prompt(agent_row: dict, *, user_email: str | None) -> str:
+def tool_runtime_prompt(agent_row: dict, *, user_email: str | None, session: Any = None) -> str:
     from src.initial_workspace import resolve_agent_prompt
 
     persona = (resolve_agent_prompt(agent_row) or agent_row.get("system_prompt") or "").strip()
@@ -1235,6 +1309,7 @@ def tool_runtime_prompt(agent_row: dict, *, user_email: str | None) -> str:
         prompt += FACTS_ACCESS_RAILS
     prompt += DOCUMENT_SEARCH_RAILS + GENERAL_QUESTION_RAILS + _cant_answer_rails()
     prompt += ARTIFACT_OR_APP_RAILS + PROVENANCE_RAILS + ONE_MESSAGE_TALK_RAILS
+    prompt += agent_message_rails(user_email, agent_row.get("id"), session)
     prompt += _semantic_layer_section(user_email)
     return prompt + _toolset_section(agent_row, user_email, None, Surface.API)
 

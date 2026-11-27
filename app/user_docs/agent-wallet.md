@@ -867,10 +867,3 @@ result instead of paying again. The
 agent spends the standing budget its owner gave it. A person's own login is
 refused here on purpose: only an agent buys.
 
-## A payment agent for other agents
-
-To keep spending in one place, give a single "payment" agent a standing budget
-and let other agents delegate the purchase to it with an @delegate request. The
-delegate runs as the person who started the turn, so it spends that person's
-budget and allowance, never its owner's. Other agents then need no budget of
-their own.

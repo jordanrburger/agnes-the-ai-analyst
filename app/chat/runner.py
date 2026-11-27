@@ -324,13 +324,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_settings_get",
         "agent_secret_offer",
         "agent_builder_propose",
-        "agent_exchange_get",
-        "agent_exchanges_list",
-        "agent_handoff_chain_get",
-        "agent_handoff_chains_list",
-        "agent_handoff_permissions_list",
         "approval_level_get",
-        "agent_handoffs_list",
         "agent_job_file_download",
         "agent_job_files",
         "agent_job_get",
@@ -635,7 +629,7 @@ def _reserved_mcp_server_names() -> frozenset[str]:
     names = {
         _AGNES_MCP_SERVER_NAME,
         _FOUNDATION_MCP_SERVER_NAME,
-        "agnes-delegation",
+        "agnes-core",
         _WALLET_MCP_SERVER_NAME,
     }
     if _browser_active():
@@ -1095,9 +1089,6 @@ _POSTING_TOOLS = frozenset(
         "my_settings_undo",
         "remember_standing_instruction",
         "agent_schedule_propose",
-        "channel_reply_propose",
-        "channel_reply_send",
-        "channel_thread_wait",
         "agent_schedule_list",
         "create_agent_from_conversation",
         "agent_creation_undo",
@@ -1108,7 +1099,6 @@ _POSTING_TOOLS = frozenset(
         "agent_responsibilities_propose",
         "capability_propose",
         "agent_secret_offer",
-        "hand_off_to_agent",
         "report_cant_answer",
     )
 )
@@ -3109,106 +3099,6 @@ def _mcp_server_startup_warnings(init_data: object) -> list[str]:
     return lines
 
 
-async def _call_delegation_endpoint(agent_slug: str, message: str) -> dict:
-    """POST one delegation request through the in-sandbox relay's main-scope
-    leg (Track C7 MVP, @delegation).
-
-    ``AGNES_SERVER`` is already rewritten by ``_start_relay`` to the relay's
-    own loopback address before any subprocess spawn — the SAME env this
-    process's own outbound calls use, so this rides the identical envelope-
-    replay path (``app/chat/relay.py``, ``app/api/broker.py::_replay``)
-    every other Agnes MCP tool call already rides: the request runs
-    server-side under THIS chat session's own identity, minted fresh by the
-    broker (``_mint_identity_jwt``) — never a credential this process holds
-    directly (AC-F2b).
-
-    Never raises: a missing/broken relay, a malformed target, or an HTTP
-    error all degrade to a denial-shaped dict so the model's tool call
-    always gets SOMETHING to reason about, rather than the whole turn
-    crashing on a delegation attempt.
-    """
-    if not agent_slug or not message:
-        return {"status": "denied", "reason": "invalid_request", "agent_slug": agent_slug, "answer": None}
-    server = os.environ.get("AGNES_SERVER", "").strip()
-    if not server:
-        return {
-            "status": "denied",
-            "reason": "delegation_unavailable",
-            "agent_slug": agent_slug,
-            "answer": None,
-            "message": "no AGNES_SERVER in this environment — delegation is unavailable",
-        }
-    import urllib.parse
-
-    import httpx
-
-    segment = urllib.parse.quote(agent_slug.replace("/", "-"), safe="")
-    url = f"{server.rstrip('/')}/api/v1/agents/{segment}/delegate"
-    # Bound generously under `_DELEGATION_TIMEOUT_S` (`app/chat/manager.py`,
-    # 180s) — the manager's own wait for B's turn is the tighter,
-    # authoritative bound, so this client timeout only needs to comfortably
-    # outlive it, not add a second race. Built lazily (not module-level):
-    # httpx may not be importable yet at THIS module's own import time (see
-    # the module docstring's `app.chat.relay` lazy-import note).
-    timeout = httpx.Timeout(connect=15.0, read=200.0, write=30.0, pool=15.0)
-    try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(url, json={"message": message, "agent": agent_slug})
-        resp.raise_for_status()
-        result = resp.json()
-        return result if isinstance(result, dict) else {"status": "denied", "reason": "bad_response"}
-    except Exception as exc:  # noqa: BLE001 — a delegation failure must not crash the turn
-        return {
-            "status": "denied",
-            "reason": "delegation_request_failed",
-            "agent_slug": agent_slug,
-            "answer": None,
-            "message": f"delegation request failed: {exc}",
-        }
-
-
-_DELEGATE_TO_AGENT_DESCRIPTION = (
-    "Delegate this request to another Agnes agent you are permitted to run, "
-    "named in `agent_slug` by its name, slug or id. When no single agent matches, "
-    "the answer lists the agents you can use in `candidates` and the attempt does "
-    "not count: delegate again with one of their ids. The delegate answers under YOUR CALLER's own "
-    "data access (never yours) and returns control to you once it answers. "
-    "Depth-1 only: the delegate cannot itself delegate, and you may delegate "
-    "at most once per turn."
-)
-
-
-def _delegation_mcp_server():
-    """Build the in-process SDK MCP server exposing ``delegate_to_agent`` to
-    the model (Track C7 MVP, @delegation) — ``None`` when the installed
-    ``claude-agent-sdk`` predates ``create_sdk_mcp_server``/``tool`` (the
-    sandbox image's SDK is outside the wheel's pin, see the HookMatcher/
-    can_use_tool feature probes above for the same degrade-not-crash
-    posture on an older template).
-
-    Unlike ``ApprovalGate``/``QuestionGate`` (which intercept an EXISTING
-    SDK-builtin tool's permission check), this registers a brand-new tool
-    the model can choose to call — the documented ``claude_agent_sdk.tool``
-    + ``create_sdk_mcp_server`` mechanism for app-defined in-process tools.
-    The handler makes one HTTP round-trip (:func:`_call_delegation_endpoint`)
-    and returns the server's JSON result verbatim as the tool's text
-    output — all of the RBAC gate, the depth-1 guard, the one-delegation-
-    per-turn guard, and the caller-bound child-session spawn live
-    server-side in ``ChatManager.handle_delegation``.
-    """
-    try:
-        from claude_agent_sdk import create_sdk_mcp_server, tool  # type: ignore[import-untyped]
-    except ImportError:
-        return None
-
-    @tool("delegate_to_agent", _DELEGATE_TO_AGENT_DESCRIPTION, {"agent_slug": str, "message": str})
-    async def _delegate_to_agent(args: dict) -> dict:
-        result = await _call_delegation_endpoint(str(args.get("agent_slug", "")), str(args.get("message", "")))
-        return {"content": [{"type": "text", "text": json.dumps(result)}]}
-
-    return create_sdk_mcp_server("agnes-delegation", tools=[_delegate_to_agent])
-
-
 _WALLET_TOOL_TEXT_LIMIT = 200 * 1024
 _WALLET_TRUNCATION_MARKER = (
     "\n[truncated: the full response is stored server-side; a retry with the same idempotency_key "
@@ -4782,19 +4672,6 @@ async def _real_agent_loop(
     # a local Claude Code / Cowork install gets. Empty dict when unconfigured
     # (fake-agent tests) so the agent still runs with built-in tools.
     mcp_servers = _agnes_mcp_servers()
-    # Track C7 (@delegation MVP): an in-process SDK MCP server exposing
-    # `delegate_to_agent` — a distinct mechanism from `_agnes_mcp_servers()`
-    # above (that one spawns the `agnes mcp` STDIO subprocess; this one runs
-    # in THIS process, per claude_agent_sdk.create_sdk_mcp_server). Merged
-    # into the same `mcp_servers` dict under its own key so it costs no
-    # extra `allowed_tools` wiring (bypassPermissions already admits every
-    # registered server's tools). `None` when the installed SDK predates
-    # `create_sdk_mcp_server`/`tool` — degrade to no delegation capability
-    # rather than crash the runner (same posture as the HookMatcher/
-    # can_use_tool feature probes above).
-    delegation_server = None if _action_mode_active() else _delegation_mcp_server()
-    if delegation_server is not None:
-        mcp_servers = {**mcp_servers, "agnes-delegation": delegation_server}
     wallet_server = None if _action_mode_active() else _wallet_mcp_server()
     if wallet_server is not None:
         mcp_servers = {**mcp_servers, _WALLET_MCP_SERVER_NAME: wallet_server}
@@ -4805,9 +4682,8 @@ async def _real_agent_loop(
         "BASH_DEFAULT_TIMEOUT_MS": timeout_ms,
         "BASH_MAX_TIMEOUT_MS": timeout_ms,
         "MCP_TOOL_TIMEOUT": timeout_ms,
+        "ENABLE_TOOL_SEARCH": "true",
     }
-    if os.environ.get("AGNES_TOOL_SEARCH", "").strip() == "1":
-        timeout_env["ENABLE_TOOL_SEARCH"] = "true"
     timeout_stop_failure = asyncio.get_running_loop().create_future()
     options_kwargs: dict = {
         "permission_mode": "bypassPermissions",

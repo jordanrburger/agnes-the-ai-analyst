@@ -4885,32 +4885,6 @@ html[data-ui-layout="rail"] .rail-agent-topic-count {
     }
 }
 
-html[data-ui-layout="rail"] .rail-history .cloud-chat-list li.rail-agent-channels,
-html[data-ui-layout="rail"] .rail-history .cloud-chat-list li.rail-agent-channels:hover {
-    display: block;
-    background: transparent;
-    border: none;
-    list-style: none;
-}
-
-html[data-ui-layout="rail"] .rail-agent-channels > .cloud-chat-list {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-
-html[data-ui-layout="rail"] .rail-agent-channels-label {
-    display: block;
-    padding: 8px var(--rail-row-pad-x) 2px calc(var(--rail-content-x) + 4px);
-    font-size: var(--fs-11, 11px);
-    line-height: var(--lhr-11);
-    color: var(--ds-text-muted);
-}
-
-html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-channel-id].is-agent-channel:not(.is-active):not(:hover):not(:focus-within) {
-    color: var(--ds-text-muted);
-}
-
 html[data-ui-layout="rail"] .rail .rail-nav-pinned {
     margin-top: 12px;
 }

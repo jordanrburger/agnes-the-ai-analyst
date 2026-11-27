@@ -11,7 +11,21 @@ SYNC_FILES = 100
 SYNC_SECONDS = 60.0
 LOCK_TIMEOUT = "5s"
 
-_SOURCE_ID = "c.user_id || '/' || c.path || '#' || c.ordinal"
+
+def _source_id(chunk: str) -> str:
+    return f"{chunk}.user_id || '/' || {chunk}.path || '#' || {chunk}.ordinal"
+
+
+def _label_matches(document: str) -> str:
+    return (
+        f"{document}.metadata ->> 'visibility' = f.visibility "
+        f"AND {document}.metadata ->> 'federation_scope' = f.federation_scope "
+        f"AND {document}.metadata -> 'principals' = COALESCE(f.label -> 'federation_scope', '[]'::jsonb)"
+    )
+
+
+LABEL_MATCHES = _label_matches("c")
+_SOURCE_ID = _source_id("c")
 _HASH = "encode(sha256(convert_to(c.text, 'UTF8')), 'hex')"
 
 
@@ -25,6 +39,20 @@ def _fingerprints() -> list[tuple[str, str, int]]:
         if config is not None and not config.revision:
             found.append((key, config.fingerprint, dimensions))
     return found
+
+
+def chunk_source(model_key: str) -> tuple[str, dict[str, Any]]:
+    fingerprint = next((fingerprint for key, fingerprint, _ in _fingerprints() if key == model_key), None)
+    text = (
+        "(SELECT live.id, live.user_id, live.path, live.ordinal, live.section_path, live.text, d.tsv, "
+        "live.embedding, v.embedding AS indexed_embedding, d.metadata FROM search_documents d "
+        "JOIN knowledge_repository_chunks live ON live.user_id = d.owner_ref "
+        f"AND live.path = d.metadata ->> 'path' AND d.source_id = {_source_id('live')} "
+        "AND live.text = d.content "
+        "LEFT JOIN search_vectors v ON v.doc_id = d.id AND v.model = :fingerprint "
+        "WHERE d.kind = :kind AND d.owner_ref = :u) c"
+    )
+    return text, {"kind": KIND, "fingerprint": fingerprint}
 
 
 def sync_paths(conn: Any, user_id: str, paths: Sequence[str]) -> None:
@@ -125,9 +153,7 @@ def delete_owner(conn: Any, user_id: str) -> None:
 
 _UNMATCHED = (
     f"NOT EXISTS (SELECT 1 FROM search_documents d WHERE d.kind = :kind AND d.source_id = {_SOURCE_ID} "
-    f"AND d.content_hash = {_HASH} AND d.metadata ->> 'visibility' = f.visibility "
-    "AND d.metadata ->> 'federation_scope' = f.federation_scope "
-    "AND d.metadata -> 'principals' = COALESCE(f.label -> 'federation_scope', '[]'::jsonb))"
+    f"AND d.content_hash = {_HASH} AND {_label_matches('d')})"
 )
 _CHUNKS_OF_FILES = (
     "FROM knowledge_repository_chunks c JOIN knowledge_repository_files f ON f.user_id = c.user_id AND f.path = c.path"

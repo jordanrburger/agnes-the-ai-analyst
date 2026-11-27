@@ -1711,6 +1711,10 @@ is off nothing is measured. It needs a Postgres-backed instance.
   sessions recorded under their username without an account, which carry no
   cost; sessions and hours count sessions that started in the window. The trend charts count prompts
   and tokens the same way, and everything else by the day a session started.
+  For a range of up to 92 days, `agnes admin telemetry adoption-usage --since
+  YYYY-MM-DD --until YYYY-MM-DD` lists every person's tokens, prompts,
+  sessions and cost counted the same way (`--by day` for one row per person
+  and day).
   The Connector activity tile, column and trend count tool calls people make
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no

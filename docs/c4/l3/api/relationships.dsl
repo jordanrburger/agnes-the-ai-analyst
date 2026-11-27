@@ -256,7 +256,6 @@ apiBroker -> apiAgentAuthority "Binds the restricted principal to every brokered
 apiBroker -> gwTurnHandoff "Reads the turn record; keyless upstream credentials" "in-process"
 apiBroker -> gwAgentRuns "Admits or updates a same-profile background run; revalidates fixed worker policy and root/child budget authority before physical dispatch" "in-process"
 apiBroker -> gwChatChannels "Refuses a channel seat's ticket unless its turn still qualifies; mints the seat credential" "in-process"
-apiBroker -> gwAgentExchanges "Refuses every write from a run that prepares an answer for another person's agent and from an agent it consults" "in-process"
 apiBroker -> apiAppFactory "Replays agnes API and MCP calls in-process under a minted session token" "ASGI"
 apiBroker -> apiDataApps "Data-app control-plane replay" "in-process"
 apiBroker -> apiKnowledgeRepositoryGit "Sandbox repository route: the owner's clone and push, with the writer lease held for the run" "in-process"
