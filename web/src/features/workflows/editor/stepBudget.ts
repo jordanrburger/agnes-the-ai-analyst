@@ -23,8 +23,10 @@ export async function agentAnswerCosts(api: ApiClient): Promise<Map<string, Agen
   for (const row of rows) {
     const slug = str(row.slug)
     const cost = row.answer_max_usd
-    if (slug && typeof cost === 'number' && Number.isFinite(cost))
-      out.set(slug, { usd: cost, model: str(row.answer_model) || null })
+    if (typeof cost !== 'number' || !Number.isFinite(cost)) continue
+    const answer = { usd: cost, model: str(row.answer_model) || null }
+    if (slug) out.set(slug, answer)
+    if (row.mine === true && str(row.id)) out.set(str(row.id), answer)
   }
   return out
 }
