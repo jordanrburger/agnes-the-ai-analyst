@@ -19,8 +19,13 @@ genuinely self-service routes, or a documented `_EXEMPT` entry in
 - **`require_resource_access(ResourceType.X, "{path_param}")`**
   (`app/auth/access.py::require_resource_access`) — entity-scoped access. It's a FACTORY returning a
   dependency; the 2nd arg is a format string resolved against the route's
-  path params at request time; admins short-circuit. Examples:
-  `app/api/marketplace.py::curated_detail` (interpolated), `app/api/chat.py::require_chat_access` (fixed id).
+  path params at request time. Only an admin with full reach passes without a grant:
+  an admin bypass you add asks `app/auth/elevation.py::admin_reach` with the user dict,
+  never `is_user_admin`, so a narrowed credential (`surface='stack'`), a paused admin
+  and a view-as are decided like a member ([RBAC → Admin elevation consent gate](../../../../docs/RBAC.md#admin-elevation-consent-gate)).
+  When you change a protected read, a listing or a derived-access path, run it with a
+  narrowed admin token: its own resource is served, a foreign private one is refused.
+  Examples: `app/api/marketplace.py::curated_detail` (interpolated), `app/api/chat.py::require_chat_access` (fixed id).
 
 ```python
 from app.auth.access import require_resource_access
@@ -31,6 +36,20 @@ def detail(plugin_id: str,
     _u: dict = Depends(require_resource_access(ResourceType.MARKETPLACE_PLUGIN, "{plugin_id}"))):
     ...
 ```
+
+## Request and response models
+
+- A request body is a pydantic model with `extra='forbid'`; every free-text field
+  has `max_length` and refuses control and bidi characters; a shared password has
+  a minimum length; an admin-writable config value has a format validator.
+- A field is validated once, server-side, at its domain boundary: the single,
+  bulk, import and every other transport path that writes it call the same
+  validator with the same limits. An upload's type is decided by its content,
+  never by the client's declared type.
+- Resolve every referenced object (404) before any state check (409); a write and
+  its preview share one version check.
+- A route that returns a resource uses the response model and mapper of its read
+  route.
 
 ## `def` or `async def`
 

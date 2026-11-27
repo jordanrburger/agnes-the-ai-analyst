@@ -272,6 +272,15 @@ of routes as plain `def`, and targeted regression tests cover a few more paths
 `tests/test_broker_event_loop_blocking.py`); no general check detects
 blocking work elsewhere, so review holds the line there ([`REVIEW.md`](REVIEW.md#10-no-blocking-work-on-the-event-loop)).
 
+## Bound what one request can cost
+
+An endpoint or tool whose response or working set grows with data has a byte cap
+as well as a row cap, a concurrency limit when it materialises server-side data
+in memory, and reports truncation (`total`, `next`) so its clients page; an
+output cap comes with paging, never a refusal. Background work in the API process
+(a `BackgroundTask`, an ingest) is bounded in size and stops when the object it
+serves is deleted. Review only.
+
 ## When a feature needs a rollout switch
 
 A verified feature is available as soon as its release is deployed. Use a
@@ -354,6 +363,15 @@ it against the rules here and the paved paths in
 [`REVIEW.md`](REVIEW.md#4-paved-paths); when they disagree, the rule wins.
 Migrating the old code is not part of your change unless it is small and in
 the file you already touch; otherwise record it in the PR description.
+
+**One policy, one function.** An account, credential or access policy (password
+rules, forced password change, account state at sign-in, credential surface,
+admin reach, owner-only operations, name validators) lives in one function that
+every entry point calls: REST, web form, CLI exchange, MCP, the bulk and the
+single route, and any side effect that amounts to the guarded operation (a move
+that empties and deletes a collection). A PR that adds an entry point or changes
+a policy lists in its description the callers it found with `git grep` of the
+function and of the raw check. Review only ([`REVIEW.md` → Paved paths](REVIEW.md#4-paved-paths)).
 
 ## A repeated mistake is fixed in structure, not in prose
 
@@ -599,7 +617,12 @@ app the way a user does and keep the evidence, use the
 **A new or uncovered feature gets basic coverage:** its main use case, one
 refusal and one boundary — a handful of tests at whatever level is cheapest
 to make real (an end-to-end call through the API, the CLI or the page counts),
-never one per line, field or variant.
+never one per line, field or variant. Verification reaches further than the
+tests: run the main use case on every surface the changelog fragment or the user
+docs name (web chat, REST, CLI, MCP), against each existing reader of a state the
+change adds to an existing object (an end date, a status), and, for a readiness or
+preflight check, against each precondition the executor refuses on; the PR's
+validation section shows each run.
 
 **Beyond that, a new test is allowed only for:**
 
@@ -978,6 +1001,12 @@ mirror is missing.
 | Synchronous work added to async code of a uvicorn server process (`app`, `api`, `gateway`, `worker`) — an `async def` route, a dependency, middleware, a lifespan hook or a background coroutine | a synchronous wait is always offloaded and CPU work that can exceed 10 ms on production-size input is offloaded (a worker thread, or a subprocess for work that holds the GIL), and the PR description lists what the move changes ([Keep the event loop free](#keep-the-event-loop-free)) | BLOCKING | partial — `scripts/verify_syncmap.py` (direct `*_repo()` calls in some new or re-declared async routes), `tests/test_event_loop_offload_guard.py` and targeted regression tests (named paths); the rest is review only |
 | Any added or changed code line, in any language, tests included | no comment, `TODO`/`FIXME` or commented-out code — the why goes in the PR description. Runtime-consumed docstrings (FastAPI route/model, MCP tool, Typer/Click command) and tool directives (`# noqa`, `# type: ignore[...]`) are not comments. Full rule: [No comments in code](#no-comments-in-code) | BLOCKING | none — review only |
 | New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why; so is a first-boot seed input of the instance module that meets the predicate in [`REVIEW.md` §3](REVIEW.md#3-configuration-values-and-secrets-are-runtime-resolved): an existing setting, written into the `instance.yaml` overlay only while that file is absent, no `.env` line, its key listed as `first-boot-seed` in the config ownership map. Full rule: [`docs/CONFIGURATION.md` → *Adding a configuration value or secret*](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret) | BLOCKING | none — review only |
+| A new entry point to an account, credential or access policy, or a change to one | every other entry point calls the same policy function, and the PR lists the callers found with `git grep`. Full rule: [One policy, one function](#existing-code-is-not-precedent) | BLOCKING | none — review only (`REVIEW.md` §4, §11) |
+| A new or changed credential issuer, resolver, revocation or logout path | the credential stores its parent and `resolve_token_to_user` refuses it once the parent is revoked or expired, on REST, MCP and CLI alike. Full rule: [`security.md` §14](.claude/skills/agnes-conventions/references/security.md#14-every-credential-names-its-parent-and-dies-with-it) | BLOCKING | none — review only (`REVIEW.md` §11) |
+| A new or changed error or refusal response | no exception text in the body; one mapper shared with sibling routes, previews and dry runs; an invisible resource refused as missing. Full rule: [`security.md` §15](.claude/skills/agnes-conventions/references/security.md#15-error-and-refusal-bodies) | BLOCKING | none — review only (`REVIEW.md` §11) |
+| Untrusted text reaching a Markdown plain-text preview, CLI output, a cookie, or a consumer of a fenced tool-output field | the sink rule in [`security.md` §16](.claude/skills/agnes-conventions/references/security.md#16-sinks-beyond-innerhtml) | BLOCKING | none — review only (`REVIEW.md` §11) |
+| A route that creates a session (sign-in, password reset, setup, email-link confirmation) | `web_csrf_ok` on the POST, signed-out included, and no GET that signs in. Full rule: [`security.md` §10](.claude/skills/agnes-conventions/references/security.md#10-state-changing-web-routes-need-csrf-defense-f2) | BLOCKING | none — review only (`REVIEW.md` §11) |
+| An endpoint, tool or background task whose response or working set grows with data | a byte cap as well as a row cap, truncation reported (`total`, `next`) with paging, bounded background work. Full rule: [Bound what one request can cost](#bound-what-one-request-can-cost) | BLOCKING | none — review only |
 | A capability needs staged enablement or rapid independent disablement; a new outbound destination, data export, paid external call or surface reachable without sign-in always needs an off control | Share one switch across the affected surfaces. For a new switch, add the registry entry (staged rollout: `purpose="rollout"`, `default=False`, `issue`, `introduced`; permanent emergency control: `purpose="kill"`, default on), the row in `docs/feature-flags.md` and the RC flag-sweep entry (`SWEEP` or a reasoned `EXCLUDED_FROM_SWEEP` entry in `tests/remote/test_admin_config.py`). Verify both states. See [When a feature needs a rollout switch](#when-a-feature-needs-a-rollout-switch). | BLOCKING | `tests/test_switches.py` (registry fields and sweep entry) + review (operational reason and coverage) |
 | New or moved test file under `tests/remote/` | its place in a shard of `tests/remote/shards.yaml`, which the release regression splits across parallel jobs; a file that writes server config or toggles a flag instance-wide goes in the exclusive shard | BLOCKING | `tests/test_rc_shards.py` (every collected test file belongs to exactly one shard; `python3 scripts/rc/shards.py check`) |
 | New user-visible switch (feature flag, theme, layout, mode) | an entry in `app.switches.SWITCHES` + a row in `docs/feature-flags.md` (see that doc's "How to add a switch") — never a hand-rolled `os.environ.get(...)` / `get_value(...)` pair | BLOCKING | `tests/test_switches.py` (registry integrity) + `tests/test_admin_configure_api.py` (editable-section derivation) |

@@ -195,6 +195,11 @@ Never mutate state on a GET. For a state-changing POST that isn't a JSON+bearer
 API call, require a CSRF token (double-submit cookie: same random value in a
 `SameSite=Strict` cookie and a hidden form field, compared with
 `secrets.compare_digest`). See `app/web/router.py:slack_bind` / `slack_bind_confirm`.
+Signed-out routes count: sign-in, password reset, setup and email-link
+confirmation create a session and need the same pair (`app/web/csrf.py::web_csrf_ok`),
+and an email link's GET shows a confirm page and never signs in.
+`CsrfOriginMiddleware` (`app/middleware/csrf_origin.py`) acts only on requests
+that already carry a session cookie, so it does not cover them.
 
 ## 11. Infrastructure blast radius is per-instance (F12)
 
@@ -232,6 +237,48 @@ it at write time too: `_reject_disallowed_token_env` for a connection row,
 use-time gate is what stops a row/overlay written before the guard, the
 write-time one is what stops a silently dead config.
 
+## 14. Every credential names its parent and dies with it
+
+A credential minted from, alongside or on behalf of another one (a bundle PAT, a
+file link, a preview or viewer grant, an OAuth access and refresh pair, a CLI
+session) stores its parent, and `resolve_token_to_user`
+(`app/auth/pat_resolver.py`) refuses it once the parent is revoked or expired.
+Revocation and expiry are decided in that shared resolver, never in one
+transport, so REST, MCP and the CLI agree; a refresh that races a revocation or
+sign-out ends revoked. Credentials issued by different actors never share a
+storage slot, and a client's logout revokes every credential that client stores.
+An issuance request with a constraint the issuer does not support is refused
+before anything is minted. A change that narrows what may be issued also decides
+what happens to credentials already issued (refused at resolution or migrated),
+and the PR says which. Check: review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodies-and-untrusted-sinks)).
+
+## 15. Error and refusal bodies
+
+A response never carries exception text: map database, engine, filesystem and
+provider errors to a typed code and a message written for the caller, log the
+raw text server-side with the existing redaction, and reuse the same mapper on
+sibling routes, previews and dry runs. A refusal of a resource the caller cannot
+see answers as for a missing one unless `docs/RBAC.md` names the route as an
+intended exception. A typed refusal from an inner service (budget, quota,
+permission) reaches the caller with its own code and is not retried. Check:
+review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodies-and-untrusted-sinks)); a new
+`detail=str(exc)` is refused there even though existing code has many.
+
+## 16. Sinks beyond innerHTML
+
+- Markdown renders through the shared renderers in section 3. A plain-text preview
+  of Markdown extracts text from the parsed nodes and keeps literal and escaped
+  punctuation, never a character-class regex.
+- CLI output of data values goes through `cli/lib/terminal_text.py`: no Rich
+  markup, no ESC or C1 control characters.
+- A session or auth cookie is `__Host-` prefixed. A host that serves user code
+  (data apps, artifacts) never shares a cookie scope with the main origin, and
+  its `Set-Cookie` is not forwarded for the parent domain.
+- A fence or marker added to tool output is stripped by every consumer of that
+  field; the PR lists the readers it checked.
+
+Check: review ([`REVIEW.md` section 11](../../../../REVIEW.md#11-credentials-error-bodies-and-untrusted-sinks)).
+
 ---
 
 **Reviewer quick-scan** (grep the diff): new `f'"{`-quoted identifier;
@@ -240,4 +287,6 @@ write-time one is what stops a silently dead config.
 named `password`; a caller-supplied path opened without containment; a new
 `ATTACH … TOKEN` without `is_attach_host_allowed`; a state-changing GET route;
 `_resolve_env_refs` applied to admin-written config; an
-`os.environ.get(<a name read from config>)` with no `is_*_env_allowed` check.
+`os.environ.get(<a name read from config>)` with no `is_*_env_allowed` check;
+`detail=str(e` in an error body; a `_set_login_cookie` call without
+`web_csrf_ok`; a new token mint with no parent column.

@@ -6,7 +6,7 @@ every pull request) and for humans. The project conventions live in
 [`CONTRIBUTING.md`](CONTRIBUTING.md); this file names the rules a review must
 check on every diff and what counts as a violation.
 
-Report every violation in sections 1-6 and 8-10 below as a **bug**, with the `file:line`
+Report every violation in sections 1-6 and 8-11 below as a **bug**, with the `file:line`
 of the added line (for missing scenario evidence in section 6, cite the PR's validation section, and for section 9 its ticket section).
 Each one blocks the merge. Section 7 is advice: post it as a
 suggestion, never as a bug. For code findings, judge only lines the pull
@@ -176,6 +176,7 @@ code is not precedent
 | New app-state table or repository | `src/repositories/<name>_pg.py` registered `PG`-only + an Alembic revision + `src/db_pg.py` model | a DuckDB repository module, a `src/db.py` `_vN_to_v(N+1)` step |
 | A Postgres-only feature on the DuckDB backend | raise `RequiresPostgresBackend` (a typed `501`) | an unhandled `500` |
 | Gate an endpoint | a gate dependency from `app/auth/access.py` — `require_admin`, `require_admin_all_surface`, `require_resource_access(...)`, `require_collection_access(...)` — or an existing entity-authorizing dependency such as `require_session_principal` (`app/api/agent_sessions.py`) | a hand-written role or group check |
+| Apply an account, credential or access policy (password rules, account state at sign-in, credential surface, admin reach, owner-only operations, name validators) | the one shared policy function, called from every entry point (REST, web form, CLI, MCP, bulk and single route); `admin_reach` (`app/auth/elevation.py`) for an admin bypass on a read path | an inline `len(password) < N`, a hand-copied account-state check, `is_user_admin` as an admin bypass on a read path, a bulk route without the single route's validator |
 | Audit a surface | declare its posture in `src/audit_posture.py`; extra rows through `log_safe` (`src/audit_helpers.py`) with an action in `src/audit_events.py` `CATALOG` | `audit_repo().log()` outside the repository layer, an uncataloged action string |
 | Put an identifier into SQL | `quote_ident` (`src/sql_ident.py`) | an f-string `f'"{name}"'` |
 | Render markdown to HTML in the browser | `window.AgnesMarkdown.render` (`app/web/static/js/components/markdown_safe.js`) | `marked.parse` into `innerHTML`, a second sanitizer |
@@ -235,8 +236,9 @@ second PR needs the first one deployed and verified. Full text:
 **Flag:**
 
 - a behavior change whose validation section does not show the requested
-  scenario run on this candidate: name the unverified behavior and cite the
-  validation section. A faithful local run is enough; ask for a test
+  scenario run on this candidate on every surface its changelog fragment or user
+  docs name and against each existing reader of a state it adds: name the
+  unverified surface or reader and cite the validation section. A faithful local run is enough; ask for a test
   deployment only for behavior that depends on the deployment environment;
 - a change that sends instance data to a new outbound destination, exports
   data, adds a paid external call or opens a surface reachable without sign-in,
@@ -410,3 +412,23 @@ uvicorn server loop (CLI, scheduler, a job body the worker runs in a
 subprocess, scripts, and connector code reached only that way; a connector
 helper a route awaits does run on the loop); a synchronous wait in a job body
 the worker runs in a thread (the GIL check above still applies to it); a line the diff does not add or change.
+
+## 11. Credentials, error bodies and untrusted sinks
+
+**Rule.** A credential records its parent and stops working when the parent is
+revoked, on every transport; a response carries no exception text; untrusted
+text reaches only the sinks the security playbook names; a route that creates a
+session checks CSRF even when the visitor is signed out. Full text:
+[`security.md`](.claude/skills/agnes-conventions/references/security.md)
+sections 10 and 14-16.
+
+**Flag:**
+
+- a mint path with no stored parent, or a revocation or expiry check in one
+  transport instead of `resolve_token_to_user`;
+- `detail=str(exc)` or a provider or database error returned to a caller;
+- untrusted text into a sink outside security.md sections 3 and 16 (a regex
+  Markdown strip, a raw CLI cell, a cookie shared with a user-code host);
+- a sign-in, reset, setup or email-link route without `web_csrf_ok`, or a GET
+  that signs in;
+- an admin bypass on a read path through `is_user_admin` instead of `admin_reach`.
