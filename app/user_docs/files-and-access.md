@@ -365,7 +365,9 @@ agnes admin grant create <group> collection <collection id> --level edit  # admi
 
 Ask Agnes how many files in a Collection match a title, how many have identical
 prepared content, or how often a whole word occurs in a series. You can specify
-a date range using dates in the filenames. The answer can group files by month,
+a date range using dates in the filenames, for example `2025-03-14`,
+`20250314` or `14.03.2025`. If a matching title has an ambiguous or missing
+date, Agnes reports that the dated count is incomplete. The answer can group files by month,
 link to each original, and show how many files contain the word. Identical
 prepared contents share a SHA-256 even when the source files have different IDs.
 

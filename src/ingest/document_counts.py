@@ -23,7 +23,9 @@ from src.ingest.exhaustive_snapshot import (
     prepared_bytes,
 )
 
-_DATE = re.compile(r"(?<!\d)(\d{4})([-_. ])(\d{2})\2(\d{2})(?!\d)")
+_DATE = re.compile(r"(?<!\d)(?:\d{4}[-_. /]\d{1,2}[-_. /]\d{1,2}|\d{1,2}[-_. /]\d{1,2}[-_. /]\d{4}|\d{8})(?!\d)")
+_YEAR_FIRST = re.compile(r"(\d{4})([-_. ]?)(\d{2})\2(\d{2})")
+_DAY_FIRST = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})")
 _MAX_INVENTORY_FILES = 4096
 
 
@@ -65,16 +67,35 @@ def _fold(value: str) -> str:
     return unicodedata.normalize("NFC", value).casefold()
 
 
-def _filename_date(title: str, required: bool) -> date | None:
+def _filename_date(title: str) -> date | None:
     dates = set()
-    for year, _, month, day in _DATE.findall(title):
+    for candidate in _DATE.finditer(title):
+        token = candidate[0]
+        if match := _YEAR_FIRST.fullmatch(token):
+            year, _, month, day = match.groups()
+        elif match := _DAY_FIRST.fullmatch(token):
+            day, month, year = match.groups()
+        else:
+            return None
         try:
             dates.add(date(int(year), int(month), int(day)))
         except ValueError:
-            continue
-    if required and len(dates) > 1:
-        raise SnapshotUnavailable
+            return None
     return dates.pop() if len(dates) == 1 else None
+
+
+def _word_character(char: str) -> bool:
+    category = unicodedata.category(char)
+    return category[0] in ("L", "M", "N") or category == "Pc"
+
+
+def _occurrences(term: re.Pattern[str], text: str) -> int:
+    text = _fold(text)
+    return sum(
+        (hit.start() == 0 or not _word_character(text[hit.start() - 1]))
+        and (hit.end() == len(text) or not _word_character(text[hit.end()]))
+        for hit in term.finditer(text)
+    )
 
 
 def _count(
@@ -87,15 +108,17 @@ def _count(
     for entry in entries:
         if not entry.filename:
             raise SnapshotUnavailable
-        title = PurePath(entry.filename).stem
+        suffix = PurePath(entry.filename).suffix
+        title = entry.filename if suffix[1:].isdecimal() else entry.filename.removesuffix(suffix)
         candidate = _fold(title)
         if not (candidate == name if query.match == "exact" else candidate.startswith(name)):
             continue
-        day = _filename_date(title, dated)
-        if dated and (
-            day is None or (query.date_from and day < query.date_from) or (query.date_to and day > query.date_to)
-        ):
-            continue
+        day = _filename_date(title)
+        if dated:
+            if day is None:
+                return DocumentCountsResult("incomplete", "unresolved_filename_date")
+            if (query.date_from and day < query.date_from) or (query.date_to and day > query.date_to):
+                continue
         if len(rows) >= MAX_DOCUMENTS:
             return DocumentCountsResult("incomplete", "budget_exceeded")
         occurrences = None
@@ -106,7 +129,7 @@ def _count(
             chars += len(text)
             if chars > MAX_SNAPSHOT_CHARS or len(text) > MAX_DOCUMENT_CHARS:
                 return DocumentCountsResult("incomplete", "budget_exceeded")
-            occurrences = sum(1 for _ in term.finditer(_fold(text)))
+            occurrences = _occurrences(term, text)
         rows.append(DocumentCountFile(entry.file_id, entry.filename, day, entry.source_url, entry.sha256, occurrences))
     rows.sort(key=lambda row: (row.filename_date or date.min, row.filename, row.file_id))
     return DocumentCountsResult(
@@ -136,9 +159,14 @@ def run_document_counts(
     term = None
     if query.word is not None:
         word = _fold(query.word)
-        if len(query.word) > 128 or not re.fullmatch(r"\w+", word):
+        if (
+            len(query.word) > 128
+            or not word
+            or unicodedata.category(word[0]).startswith("M")
+            or not all(_word_character(char) for char in word)
+        ):
             raise ValueError("Provide one literal word of up to 128 characters")
-        term = re.compile(r"(?<!\w)" + re.escape(word) + r"(?!\w)")
+        term = re.compile(re.escape(word))
     with bounded_statements(QUERY_BUDGET_MS):
         try:
             ids = (collection_id,)

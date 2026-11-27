@@ -134,11 +134,11 @@ def test_document_counts_compute_over_complete_dated_files_and_recheck_their_rev
         assert access.reserve_collection("notes-source", corpus)
     entries = []
     for name, data in [
-        ("Notes 2024 01 31.md", b"term"),
+        ("Notes 20240131.md", b"term"),
         ("Notes 2024 02 01.md", b"term midterm. TERMish\n" + b"." * 5_000 + b"Term, x_term"),
         ("Notes 2024 02 01.md", b"term midterm. TERMish\n" + b"." * 5_000 + b"Term, x_term"),
-        ("Notes 2024-02-29.md", b"termish"),
-        ("Notes 2024 03 01.md", b"term"),
+        ("Notes 29.02.2024.md", "termish क कि İ".encode()),
+        ("Notes 20240301.md", b"term"),
     ]:
         blob = store_corpus_bytes(corpus, name, data)
         repo = factory.corpus_files_repo()
@@ -176,6 +176,17 @@ def test_document_counts_compute_over_complete_dated_files_and_recheck_their_rev
     assert not (noted if managed else protected)
     exact = counts.run_document_counts(READER, corpus, counts.DocumentCountsQuery("Notes 2024 02 01"))
     assert exact.matched_files == 2 and exact.distinct_contents == 1 and exact.total_occurrences is None
+    for word in ("क", "कि", "İ"):
+        unicode_count = counts.run_document_counts(
+            READER, corpus, counts.DocumentCountsQuery("Notes 29.02.2024", word=word)
+        )
+        assert unicode_count.total_occurrences == 1
+    compact = counts.run_document_counts(
+        READER,
+        corpus,
+        counts.DocumentCountsQuery("Notes 20240131", date_from=date(2024, 1, 31), date_to=date(2024, 1, 31)),
+    )
+    assert compact.matched_files == 1 and compact.by_month == {"2024-01": 1}
     count = counts._count
 
     def interleave(*args):
@@ -191,3 +202,17 @@ def test_document_counts_compute_over_complete_dated_files_and_recheck_their_rev
     )
     assert failed.status == "incomplete" and failed.total_occurrences is None and not failed.files
     assert not noted and not protected
+
+
+@pytest.mark.parametrize("name", ["Undated", "Report 02/03/2024", "Bad 20240231", "Two 01.01.2024 2024-03-01"])
+def test_document_counts_with_an_unresolved_filename_date_withhold_partial_results(factory, name):
+    from datetime import date
+
+    from src.ingest.document_counts import DocumentCountsQuery, run_document_counts
+
+    corpus = _collection(factory, "mixed-dates")
+    _add(factory, corpus, "Meeting 2024-01-01")
+    _add(factory, corpus, "Meeting " + name)
+    result = run_document_counts(READER, corpus, DocumentCountsQuery("Meeting ", "prefix", date(2024, 1, 1)))
+    assert result.reason == "unresolved_filename_date" and result.status == "incomplete"
+    assert result.matched_files is None and result.total_occurrences is None and not result.files
