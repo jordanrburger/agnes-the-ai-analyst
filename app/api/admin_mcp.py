@@ -2055,7 +2055,7 @@ async def register_oauth_client(
     import httpx
 
     from connectors.mcp.client import exc_summary as _exc_summary
-    from connectors.mcp.google_oauth import published_scopes, sign_in_client_for
+    from connectors.mcp.google_oauth import AgentClientRequired, published_scopes, require_agent_client
     from connectors.mcp.oauth_client import (
         ManualClientRequired,
         OAuthDiscoveryError,
@@ -2113,8 +2113,8 @@ async def register_oauth_client(
             # stored row pointed at a cancelled registration and every user
             # silently lost access (Devin Review on #1124). A failed revoke
             # merely leaves a dangling upstream registration (harmless).
-            sign_in_client = sign_in_client_for(src["url"], as_metadata, resource_meta, scopes)
-            registered = sign_in_client or await register_dynamic_client(
+            require_agent_client(src["url"], as_metadata)
+            registered = await register_dynamic_client(
                 as_metadata,
                 redirect_uri=redirect_uri,
                 scopes=scopes,
@@ -2141,6 +2141,7 @@ async def register_oauth_client(
             "message": f"oauth_discovery_failed: {_exc_summary(exc)}",
             "redirect_uri": redirect_uri,
             "manual_client": isinstance(exc, ManualClientRequired),
+            "agent_client": isinstance(exc, AgentClientRequired),
         }
         if as_metadata:
             for key in ("authorization_endpoint", "token_endpoint", "issuer"):
@@ -2280,7 +2281,7 @@ async def register_oauth_client(
         "mcp_oauth.client_register",
         f"mcp_source:{source_id}",
         {
-            "method": "google_sign_in_client" if sign_in_client else "dcr",
+            "method": "dcr",
             "issuer": registered.issuer,
             "client_id": registered.client_id,
             "re_registered": bool(existing),
