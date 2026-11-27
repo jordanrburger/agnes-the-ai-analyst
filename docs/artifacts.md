@@ -2776,7 +2776,7 @@ with a `-word` exclusion keeps requiring every word). Ranking stays weighted rel
 one word in a title can outrank several words in the body. Snippets are taken only from
 the head version's indexed text.
 
-**Semantic search (same switch).** With `search.embeddings.url` and `.model` set, or with both empty (the model built into the image, chosen by `search.embeddings.builtin_model`: 1024 dimensions for `bge-m3`, 384 for `bge-small`, fingerprint address `builtin`),
+**Semantic search (same switch).** With `search.embeddings.url` and `.model` set, or with both empty (the model built into the image, chosen by `search.embeddings.builtin_model`: 1024 dimensions for `bge-m3`, 384 for `bge-small`; the endpoint address is not part of the fingerprint),
 the `artifacts-index` job also splits
 the head version into search windows and stores their embeddings in
 `artifact_search_sections` (one row per window, primary key `artifact_id, page_id,
@@ -2852,8 +2852,9 @@ stored rows is skipped. Every write also records what the index was built from: 
 row's `index_stamp` is `<index format>:<md5 of the live Pages' id, head version and
 title>`, and each Page row's `page_version` is the Page head it was read from. The sweep
 backfills an artifact whose home row (`page_id = ''`, ordinal 0) is missing, belongs to
-an older head, to another model (`model_fingerprint` = model, dimensions, the normalized
-endpoint address and the optional `search.embeddings.model_revision`), or carries a stamp
+an older head, to another model (`model_fingerprint` = model, dimensions and the optional
+`search.embeddings.model_revision`; the endpoint address is left out, so moving between an endpoint and the built-in
+model of the same name keeps the vectors), or carries a stamp
 that differs from the one Postgres computes for its live Pages now (empty while
 `artifact_knowledge_spaces` is off), and stops at the first model failure. Raising the
 index format (`INDEX_FORMAT` in `src/repositories/artifact_search_sections_pg.py`, now

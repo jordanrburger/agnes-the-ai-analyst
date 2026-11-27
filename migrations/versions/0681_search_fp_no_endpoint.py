@@ -10,8 +10,15 @@ depends_on = None
 
 DROP_ENDPOINT = sa.text(
     "UPDATE artifact_search_sections "
-    "SET model_fingerprint = regexp_replace(model_fingerprint, '^([^|]*[|][^|]*)[|].*[|]([^|]*)$', '\\1|\\2') "
-    "WHERE model_fingerprint ~ '^[^|]*[|][^|]*[|].*[|][^|]*$'"
+    "SET model_fingerprint = regexp_replace(model_fingerprint, "
+    "'^([^|]*[|][^|]*)[|](builtin|https?://[^|]*)[|](.*)$', '\\1|\\3') "
+    "WHERE model_fingerprint ~ '^[^|]*[|][^|]*[|](builtin|https?://[^|]*)[|]'"
+)
+
+RESTORE_BUILTIN = sa.text(
+    "UPDATE artifact_search_sections "
+    "SET model_fingerprint = regexp_replace(model_fingerprint, '^([^|]*[|][^|]*)[|](.*)$', '\\1|builtin|\\2') "
+    "WHERE model_fingerprint ~ '^[^|]*[|][^|]*[|]'"
 )
 
 
@@ -20,4 +27,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    pass
+    op.execute(RESTORE_BUILTIN)

@@ -2215,6 +2215,8 @@ def test_stored_vectors_lose_the_endpoint_from_their_label_and_keep_their_model_
         "BAAI/bge-m3|1024|builtin|": "BAAI/bge-m3|1024|",
         "BAAI/bge-m3|1024|https://gpu.example:10000/embed/v1/embeddings|r2": "BAAI/bge-m3|1024|r2",
         "BAAI/bge-m3|1024|r3": "BAAI/bge-m3|1024|r3",
+        "BAAI/bge-m3|1024|builtin|r2|mean": "BAAI/bge-m3|1024|r2|mean",
+        "BAAI/bge-m3|1024|r4|mean": "BAAI/bge-m3|1024|r4|mean",
     }
     ids = {}
     for old in legacy:
@@ -2235,3 +2237,23 @@ def test_stored_vectors_lose_the_endpoint_from_their_label_and_keep_their_model_
             )
         }
     assert {old: stored[artifact_id] for old, artifact_id in ids.items()} == legacy
+
+    with pg_engine.begin() as conn:
+        conn.execute(migration.DROP_ENDPOINT)
+        conn.execute(migration.RESTORE_BUILTIN)
+        restored = {
+            row[0]: row[1]
+            for row in conn.execute(
+                sa.text(
+                    "SELECT artifact_id, model_fingerprint FROM artifact_search_sections WHERE artifact_id = ANY(:ids)"
+                ),
+                {"ids": list(ids.values())},
+            )
+        }
+    assert {restored[artifact_id] for artifact_id in ids.values()} == {
+        "BAAI/bge-m3|1024|builtin|",
+        "BAAI/bge-m3|1024|builtin|r2",
+        "BAAI/bge-m3|1024|builtin|r3",
+        "BAAI/bge-m3|1024|builtin|r2|mean",
+        "BAAI/bge-m3|1024|builtin|r4|mean",
+    }
