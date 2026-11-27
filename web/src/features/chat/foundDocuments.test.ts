@@ -145,14 +145,14 @@ describe('found documents', () => {
     ])
   })
 
-  it('keeps acronyms but not joiners, and drops possessives after digits', () => {
+  it('requires exactly the words search uses, whatever their case', () => {
     const partial = (query: string, text: string) =>
       documentsOf({ ...search([{ file_id: 'f1', filename: 'a.md', text }]), args: { query } })[0]
         ?.partial
-    expect(partial('CAN bus', 'School bus maintenance.')).toBe(true)
-    expect(partial('can I find the bus', 'School bus maintenance.')).toBe(false)
+    expect(partial('sales BY region', 'Region: Europe. Sales grew.')).toBe(false)
     expect(partial('CEO AND CFO salaries', 'CEO/CFO salaries for Q4.')).toBe(false)
     expect(partial('Q4’s revenue', 'Q4 revenue grew.')).toBe(false)
+    expect(partial('İstanbul budget', 'The İstanbul budget.')).toBe(false)
   })
 
   it('drops filler words from the search terms', () => {

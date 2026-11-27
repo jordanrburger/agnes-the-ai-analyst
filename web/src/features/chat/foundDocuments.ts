@@ -148,21 +148,13 @@ const QUERY_FILLER: ReadonlySet<string> = new Set([
   'your',
 ])
 
-const JOINERS: ReadonlySet<string> = new Set(['AND', 'OR', 'NOT'])
-
-const coverageTerms = (query: string): string[] => {
-  const mixedCase = /\p{Ll}/u.test(query)
-  const acronym = (word: string) =>
-    mixedCase && /^\p{Lu}[\p{Lu}\p{N}]+$/u.test(word) && !JOINERS.has(word)
-  const filler = (word: string) => QUERY_FILLER.has(word) || STOP_WORDS.has(word)
-  return [
-    ...new Set(
-      (query.replace(/(?<=[\p{L}\p{N}])['’]s\b/giu, '').match(WORD) ?? [])
-        .filter((word) => acronym(word) || !filler(word.toLowerCase()))
-        .map((word) => word.toLowerCase()),
+const coverageTerms = (query: string): string[] => [
+  ...new Set(
+    wordsOf(query.replace(/(?<=[\p{L}\p{N}])['’]s\b/giu, '')).filter(
+      (word) => !QUERY_FILLER.has(word) && !STOP_WORDS.has(word),
     ),
-  ]
-}
+  ),
+]
 
 const sentencesOf = (body: string) =>
   [...body.matchAll(/[^.!?\n]+[.!?]?/g)].map((match) => ({
