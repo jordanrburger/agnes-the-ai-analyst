@@ -25,7 +25,6 @@ import signal
 import threading
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
 
 from src.process_restart import (
     APP_POLL_INTERVAL_SECONDS,
@@ -47,12 +46,19 @@ logger = logging.getLogger(__name__)
 _HARD_EXIT_MARGIN_S = 15.0
 
 _serving = threading.Event()
-_started_at: datetime | None = None
+_start_baseline: int | None = None
 
 
-def mark_started() -> None:
-    global _started_at
-    _started_at = datetime.now(UTC)
+async def capture_start_baseline() -> None:
+    global _start_baseline
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return
+    try:
+        _start_baseline = await asyncio.to_thread(lambda: _repo().latest_id())
+    except Exception:
+        logger.warning("process restart: could not read the baseline at start; reading it later", exc_info=True)
 
 
 def mark_serving() -> None:
@@ -129,9 +135,13 @@ async def restart_watch_loop(
                 identity = _identity()
             process_id, roles, lanes = identity
             if baseline is None:
-                baseline = await to_thread_drain_on_cancel(lambda: _repo().latest_id(before=_started_at))
+                baseline = (
+                    _start_baseline
+                    if _start_baseline is not None
+                    else await to_thread_drain_on_cancel(lambda: _repo().latest_id())
+                )
             if not returned_reported and _serving.is_set():
-                if not ((await to_thread_drain_on_cancel(readiness_state))[0] and readiness.last_canary_ok()):
+                if not await to_thread_drain_on_cancel(lambda: readiness_state()[0] and readiness.last_canary_ok()):
                     ready_since = None
                 elif ready_since is None:
                     ready_since = time.monotonic()

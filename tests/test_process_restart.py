@@ -73,7 +73,7 @@ class _FakeRepo:
         self.rows = rows
         self.acks: list[tuple[int, dict]] = []
 
-    def latest_id(self, *, before=None) -> int:
+    def latest_id(self) -> int:
         return self.latest
 
     def list_after(self, after: int) -> list[dict]:
