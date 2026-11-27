@@ -187,6 +187,10 @@ def stored_report(package_id: str) -> dict[str, Any] | None:
     except Exception:
         logger.warning("quality report unavailable for %s", package_id, exc_info=True)
         return None
+    return _report_from_row(package_id, row)
+
+
+def _report_from_row(package_id: str, row: dict[str, Any] | None) -> dict[str, Any] | None:
     if row is None:
         return None
     try:
@@ -276,10 +280,12 @@ def catalog_quality(user: Any, table_ids: Any, conn: Any = None) -> dict[str, di
                 readable.append(pid)
         out: dict[str, dict[str, Any]] = {}
         for pid in sorted(readable, key=lambda p: (packages[p].get("name") or "", p)):
-            report = stored_report(pid)
+            report = _report_from_row(pid, rows[pid])
             if not report:
                 continue
-            marks = {t.get("table_id"): t for t in report.get("tables") or []}
+            marks: dict[Any, dict[str, Any]] = {}
+            for t in report.get("tables") or []:
+                marks.setdefault(t.get("table_id"), t)
             package = {"id": pid, "slug": packages[pid]["slug"], "name": packages[pid]["name"]}
             for tid in wanted.intersection(members[pid]):
                 if tid in out:

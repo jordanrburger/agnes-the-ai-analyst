@@ -107,7 +107,7 @@ def catalog(
 
 def _quality_label(table: dict) -> str:
     quality = table.get("quality") or {}
-    grade = (quality.get("table") or {}).get("grade") or quality.get("grade") or {}
+    grade = (quality.get("table") or {}).get("grade") or {}
     return str(grade.get("label") or "-")
 
 

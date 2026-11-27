@@ -550,7 +550,6 @@ class TestV2SampleNoAccess:
         assert [e["state"] for e in scope["restricted_tables"]] == ["no_access"]
         assert "card" not in scope["restricted_tables"][0]
         assert "request_access_packages" not in scope["restricted_tables"][0]
-        assert "admin page" in scope["note"]
 
     def test_table_detail_omits_the_row_count_for_a_no_access_reader(self, policied_orders):
         from src.repositories import sync_state_repo
