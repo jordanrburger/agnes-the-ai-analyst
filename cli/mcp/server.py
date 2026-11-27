@@ -89,6 +89,7 @@ from src.mcp_tooling import (
     ensure_query_output_size,
     progressive_tool,
     protect_knowledge_content,
+    require_chunk_preview,
     require_path_segment,
     resolve_share_group_ids,
     surface_tool_failure_reasons,
@@ -460,7 +461,7 @@ def collections_exhaustive_query(
 
 @tool(read_only=True)
 def collections_search(query: str, k: int = 10, collection_id: str = "", path_prefix: str = "") -> dict:
-    """Hybrid search across your accessible file Collections (RBAC-filtered). Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+    """Hybrid search across your accessible file Collections (RBAC-filtered). Open a relevant document hit with collection_file_read using all of its read.arguments. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
     Returns ranked chunks with citations (``filename``, ``ordinal``, ``text``,
     ``score``). Optionally restrict to one collection via ``collection_id``.
@@ -487,15 +488,11 @@ def collections_search(query: str, k: int = 10, collection_id: str = "", path_pr
     case you are in; read them before concluding anything about
     permissions.
 
-    Long passages are shortened to fit the tool output budget rather than
-    failing the call. When the response carries ``truncated: true``, each hit
-    whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
-    ``…``) — never summarize a prefix as the whole passage. Read the document
-    with ``collection_file_read(collection_id=<corpus_id>,
-    file_id=<file_id>)`` (a chunk hit carries both) — that returns the
-    document's FIRST page; follow its ``next_offset`` with ``offset=``
-    until it is null, as its own docstring says — or narrow the query /
-    lower ``k``; ``truncated_note`` says exactly what was cut.
+    Document hits from the server carry a ``read`` action. Pass its ``arguments`` to
+    ``collection_file_read`` for the chunk and its neighbors. Omit ``chunk_id``
+    to read from the beginning of the file. A shortened hit (``truncated_fields``)
+    contains only a prefix of the marked fields. Follow the action before
+    drawing conclusions about the missing text. Follow ``next_offset`` to continue the selected read.
 
     A large collection set (#2151) can ALSO set ``truncated: true`` for a
     different reason: the server ranked over a bounded, query-matched subset
@@ -559,7 +556,7 @@ def collections_search(query: str, k: int = 10, collection_id: str = "", path_pr
 
 @tool(read_only=True)
 def knowledge_search(query: str, k: int = 10) -> dict:
-    """One query across documents, the knowledge base, and the data catalog. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+    """One query across documents, the knowledge base, and the data catalog. Open a relevant document hit with collection_file_read using all of its read.arguments. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
     Fans out server-side over Collections chunks (hybrid lexical+vector),
     corporate-memory knowledge items (fulltext), and table catalog cards —
@@ -587,15 +584,11 @@ def knowledge_search(query: str, k: int = 10) -> dict:
     An HTTP error from a reachable server (``V2ClientError``) is NOT a
     fallback trigger — the server answered, its error is the truth.
 
-    Long passages are shortened to fit the tool output budget rather than
-    failing the call. When the response carries ``truncated: true``, each hit
-    whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
-    ``…``) — never summarize a prefix as the whole passage. Read the document
-    with ``collection_file_read(collection_id=<corpus_id>,
-    file_id=<file_id>)`` (a chunk hit carries both) — that returns the
-    document's FIRST page; follow its ``next_offset`` with ``offset=``
-    until it is null, as its own docstring says — or narrow the query /
-    lower ``k``; ``truncated_note`` says exactly what was cut.
+    Document hits from the server carry a ``read`` action. Pass its ``arguments`` to
+    ``collection_file_read`` for the chunk and its neighbors. Omit ``chunk_id``
+    to read from the beginning of the file. A shortened hit (``truncated_fields``)
+    contains only a prefix of the marked fields. Follow the action before
+    drawing conclusions about the missing text. Follow ``next_offset`` to continue the selected read.
     """
     try:
         return compact_search_results(
@@ -636,13 +629,16 @@ def knowledge_search(query: str, k: int = 10) -> dict:
 
 
 @tool(read_only=True)
-def collection_file_read(collection_id: str, file_id: str, offset: int = 0) -> dict:
-    """Read one file's text straight, without guessing search terms.
+def collection_file_read(collection_id: str, file_id: str, offset: int = 0, chunk_id: str | None = None) -> dict:
+    """Read the text supporting a document hit. Copy its read.arguments, including chunk_id, to see the chunk and its neighbors. Omit chunk_id for a whole-file read.
 
     Use this when you know WHICH file you want — "what is in this
     document?", "summarize this upload". `collections_search` is for
     when you do not: it needs words that appear in the body, and it
     cannot enumerate a collection (see its own note).
+
+    Use the arguments in a document hit's ``read`` action to open its chunk context.
+    Omit ``chunk_id`` for the whole file. Keep it when paging through the chunk context.
 
     Returns ``kind`` plus, for readable files, ``text``, ``truncated``,
     ``offset``, ``next_offset`` and ``total_chars``. One call returns
@@ -672,11 +668,14 @@ def collection_file_read(collection_id: str, file_id: str, offset: int = 0) -> d
         file_id: File id from ``collection_get`` (``cf_...``).
         offset: Character offset to read from — ``0`` (the default) for
             the start, the previous response's ``next_offset`` to continue.
+        chunk_id: Optional search hit id for reading the matching chunk and its neighbors.
     """
+    params: dict[str, str | int] = {"offset": offset}
+    if chunk_id is not None:
+        params["chunk_id"] = chunk_id
     try:
-        return protect_knowledge_content(
-            api_get_json(f"/api/collections/{collection_id}/files/{file_id}/preview", offset=offset)
-        )
+        page = api_get_json(f"/api/collections/{collection_id}/files/{file_id}/preview", **params)
+        return protect_knowledge_content(require_chunk_preview(page, chunk_id))
     except V2ClientError as exc:
         raise ValueError(_mcp_error("collection_file_read", exc)) from exc
 

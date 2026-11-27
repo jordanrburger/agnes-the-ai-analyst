@@ -468,6 +468,34 @@ class TestAPdfWhoseBytesAreGoneStillReads:
 
 
 class TestCliCat:
+    def test_cat_forwards_the_chunk_id_and_rejects_a_file_page(self):
+        cid, fid, chunk_id = "col_1", "cf_1", "ck_1"
+        args = ["cat", cid, fid, "--chunk-id", chunk_id, "--json"]
+        page = {"source": "chunk", "chunk_id": chunk_id, "text": "One chunk with its exception."}
+        with patch("cli.commands.collections.api_get_json", return_value=page) as get:
+            result = runner.invoke(collections_app, args)
+            get.assert_called_once_with(f"/api/collections/{cid}/files/{fid}/preview", offset=0, chunk_id=chunk_id)
+        assert result.exit_code == 0
+        assert json.loads(result.output)["text"] == page["text"]
+        with patch("cli.commands.collections.api_get_json", return_value={"source": "upload", "text": "entire file"}):
+            result = runner.invoke(collections_app, args)
+        assert result.exit_code == 1
+        assert "entire file" not in result.output
+
+    def test_anchored_read_relays_the_no_text_reason_without_legacy_metadata(self):
+        from cli.mcp.server import collection_file_read
+
+        page = {"kind": "none", "text": None, "reason": "No preview is available.", "filename": "private.md"}
+        with patch("cli.commands.collections.api_get_json", return_value=page):
+            cli = runner.invoke(collections_app, ["cat", "col_1", "cf_1", "--chunk-id", "ck_1", "--json"])
+        with patch("cli.mcp.server.api_get_json", return_value=page):
+            mcp = collection_file_read("col_1", "cf_1", chunk_id="ck_1")
+        assert cli.exit_code == 0
+        for payload in (json.loads(cli.output), mcp):
+            assert payload["kind"] == "none" and payload["text"] is None
+            assert payload["reason"] == page["reason"]
+            assert "filename" not in payload
+
     def test_cat_prints_the_text_of_a_pdf(self):
         """The CLI keys on `text`, not on `kind` — a PDF with text is readable."""
         payload = {

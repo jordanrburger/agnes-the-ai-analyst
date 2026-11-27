@@ -59,6 +59,7 @@ from src.mcp_tooling import (
     progressive_tool,
     protect_graph_content,
     protect_knowledge_content,
+    require_chunk_preview,
     require_path_segment,
     resolve_share_group_ids,
 )
@@ -3869,7 +3870,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def collections_search(query: str, k: int = 10, collection_id: str = "", path_prefix: str = "") -> dict:
-        """Hybrid search across your accessible file Collections (RBAC-filtered). Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+        """Hybrid search across your accessible file Collections (RBAC-filtered). Open a relevant document hit with collection_file_read using all of its read.arguments. Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
         Search with 2 to 4 distinctive keywords, not a whole sentence. Every extra
         word adds a pass over the corpus, and on a very large collection a long
@@ -3908,15 +3909,11 @@ def register_foundation_tools(
         higher-risk change since other features (e.g. the /agents knowledge
         picker) share this endpoint.
 
-        Long passages are shortened to fit the tool output budget rather than
-        failing the call. When the response carries ``truncated: true``, each hit
-        whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
-        ``…``) — never summarize a prefix as the whole passage. Read the document
-        with ``collection_file_read(collection_id=<corpus_id>,
-        file_id=<file_id>)`` (a chunk hit carries both) — that returns the
-        document's FIRST page; follow its ``next_offset`` with ``offset=``
-        until it is null, as its own docstring says — or narrow the query /
-        lower ``k``; ``truncated_note`` says exactly what was cut.
+        Document hits from the server carry a ``read`` action. Pass its ``arguments`` to
+        ``collection_file_read`` for the chunk and its neighbors. Omit ``chunk_id``
+        to read from the beginning of the file. A shortened hit (``truncated_fields``)
+        contains only a prefix of the marked fields. Follow the action before
+        drawing conclusions about the missing text. Follow ``next_offset`` to continue the selected read.
 
         A large collection set (#2151) can ALSO set ``truncated: true`` for a
         different reason: the server ranked over a bounded, query-matched
@@ -3992,7 +3989,7 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def knowledge_search(query: str, k: int = 10) -> dict:
-        """One query across documents, the knowledge base, and the data catalog. Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
+        """One query across documents, the knowledge base, and the data catalog. Open a relevant document hit with collection_file_read using all of its read.arguments. Search with 2 to 4 distinctive keywords, not a whole sentence: a long sentence can run out of time and return few or no results. Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
         Fans out server-side over Collections chunks (hybrid lexical+vector),
         corporate-memory knowledge items (fulltext), table catalog cards,
@@ -4025,15 +4022,11 @@ def register_foundation_tools(
         ``searched_tables`` and a ``hint`` saying which of the two it is;
         read the hint before telling anyone they have no access.
 
-        Long passages are shortened to fit the tool output budget rather than
-        failing the call. When the response carries ``truncated: true``, each hit
-        whose ``truncated_fields`` names a field holds a PREFIX of it (ending in
-        ``…``) — never summarize a prefix as the whole passage. Read the document
-        with ``collection_file_read(collection_id=<corpus_id>,
-        file_id=<file_id>)`` (a chunk hit carries both) — that returns the
-        document's FIRST page; follow its ``next_offset`` with ``offset=``
-        until it is null, as its own docstring says — or narrow the query /
-        lower ``k``; ``truncated_note`` says exactly what was cut.
+        Document hits from the server carry a ``read`` action. Pass its ``arguments`` to
+        ``collection_file_read`` for the chunk and its neighbors. Omit ``chunk_id``
+        to read from the beginning of the file. A shortened hit (``truncated_fields``)
+        contains only a prefix of the marked fields. Follow the action before
+        drawing conclusions about the missing text. Follow ``next_offset`` to continue the selected read.
 
         Args:
             query: Natural-language or keyword query.
@@ -7604,13 +7597,18 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def collection_file_read(collection_id: str, file_id: str, offset: int = 0) -> dict:
-        """Read one file's text straight, without guessing search terms.
+    async def collection_file_read(
+        collection_id: str, file_id: str, offset: int = 0, chunk_id: str | None = None
+    ) -> dict:
+        """Read the text supporting a document hit. Copy its read.arguments, including chunk_id, to see the chunk and its neighbors. Omit chunk_id for a whole-file read.
 
         Use this when you know WHICH file you want — "what is in this
         document?", "summarize this upload". `collections_search` is for
         when you do not: it needs words that appear in the body, and it
         cannot enumerate a collection (see its own note).
+
+        Use the arguments in a document hit's ``read`` action to open its chunk context.
+        Omit ``chunk_id`` for the whole file. Keep it when paging through the chunk context.
 
         Returns ``kind`` plus, for readable files, ``text``, ``truncated``,
         ``offset``, ``next_offset`` and ``total_chars``. One call returns
@@ -7640,16 +7638,20 @@ def register_foundation_tools(
             file_id: File id from ``collection_get`` (``cf_...``).
             offset: Character offset to read from — ``0`` (the default) for
                 the start, the previous response's ``next_offset`` to continue.
+            chunk_id: Optional search hit id for reading the matching chunk and its neighbors.
         """
+        params: dict[str, str | int] = {"offset": offset}
+        if chunk_id is not None:
+            params["chunk_id"] = chunk_id
         async with _self_call_client() as c:
             r = await c.get(
                 f"{base_url}/api/collections/{_path_segment(collection_id)}/files/{_path_segment(file_id)}/preview",
-                params={"offset": offset},
+                params=params,
                 headers=headers_fn(),
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            return protect_knowledge_content(r.json())
+            return protect_knowledge_content(require_chunk_preview(r.json(), chunk_id))
 
     @tool(read_only=False)
     async def collections_reingest(collection_id: str, file_id: str) -> dict:

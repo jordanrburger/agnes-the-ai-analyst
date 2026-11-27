@@ -9763,6 +9763,18 @@ plain-text upload is read from disk up to 512 KiB: `total_chars` counts that
 window, and when the file continues past it the last page still says
 `truncated: true` with no `next_offset`.
 
+Pass an optional `chunk_id` from a search result to read the matching chunk
+and its immediate neighbors in the same readable file. The response identifies
+the window with `source: "chunk"`, the requested `chunk_id` and ordered
+`chunks` with IDs, ordinals and available section paths. Its offsets and
+`total_chars` describe the window. Keep the same `chunk_id` when following
+`next_offset`. A stale or mismatched chunk returns 404. Repeat the search to
+obtain a current reference. The same option is available on
+`collection_file_read` and as `--chunk-id` on `agnes collections cat`.
+Online document hits in the MCP tools `collections_search` and `knowledge_search`
+carry a `read` action with the tool name and its arguments. A filename match
+opens the file from the beginning.
+
 `POST …/files/{file_id}/publish` (spec 2026-09-15) is the Library file
 detail page's "Publish" action: reads the SAME blob `preview`/`raw` do,
 refuses anything that is not `.html`/`.htm`/`.md`/`.markdown` (`415`), and

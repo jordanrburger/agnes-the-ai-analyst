@@ -870,6 +870,11 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(
         )
         assert scope.sp_allows_file(allowed)
         assert not scope.sp_allows_file(denied)
+        allowed_chunk = chunks.list_for_file(allowed)[0]["id"]
+        denied_chunk = chunks.list_for_file(denied)[0]["id"]
+        window = chunks.chunk_window(scope, CORPUS_ID, allowed, revisions[allowed], allowed_chunk)
+        assert [p["text"] for p in window] == ["common facts"]
+        assert chunks.chunk_window(scope, CORPUS_ID, denied, revisions[denied], denied_chunk) == []
         assert {row["file_id"] for row in chunks.search_candidates(scope, "common", limit=20)} == {allowed}
         assert retrieval.search_with_meta(scope, query)["results"] == []
         assert embedding_requests == []

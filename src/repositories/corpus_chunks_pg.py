@@ -17,6 +17,7 @@ from sqlalchemy.engine import Engine
 
 from src.ingest.embeddings import BUILTIN_MODELS, embedding_dimension, vector_model_key
 from src.db_pg import exceeded_statement_bound
+from src.search.chunk_window import CHUNK_WINDOW_SQL
 from src.search.words import words
 
 if TYPE_CHECKING:
@@ -216,6 +217,16 @@ class CorpusChunksPgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
+
+    def chunk_window(
+        self, scope: ReadScope, corpus_id: str, file_id: str, revision: str, chunk_id: str
+    ) -> list[dict[str, Any]]:
+        files = scope.readable_files("f")
+        chunks = scope.readable_chunks("c")
+        sql = sa.text(CHUNK_WINDOW_SQL.format(bind=":", files=files.text, chunks=chunks.text))
+        params = {"corpus_id": corpus_id, "file_id": file_id, "revision": revision, "chunk_id": chunk_id}
+        with self._engine.connect() as conn:
+            return [dict(row) for row in conn.execute(sql, {**files.params, **chunks.params, **params}).mappings()]
 
     def list_text_for_file(self, file_id: str) -> list[str]:
         """Chunk texts for one file in ordinal order — nothing else.
