@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Any, Literal
 
@@ -18,6 +19,8 @@ from src.workflows import handover as handover_rules
 from src.workflows import job_grants
 from src.workflows import operators
 from src.workflows.operators import Operator
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/workflows", tags=["workflows"], dependencies=[Depends(require_workflows_surface)])
 _require_manage = require_artifact_level("manage")
@@ -365,12 +368,16 @@ def _artifact_destination(repo: Any, artifact_id: str, user: Any) -> tuple[str |
     if artifact is None or level is None:
         return None, None
     title = " ".join(str(artifact.get("title") or "").split())[:TITLE_CAP] or None
-    sharing = artifact_sharing(
-        artifact,
-        repo,
-        manage=at_least(level, "manage"),
-        public_links=artifacts_config().get("external_access") != "deny",
-    )
+    try:
+        sharing = artifact_sharing(
+            artifact,
+            repo,
+            manage=at_least(level, "manage"),
+            public_links=artifacts_config().get("external_access") != "deny",
+        )
+    except Exception:
+        logger.warning("workflow readiness: sharing of artifact %s could not be read", artifact_id, exc_info=True)
+        sharing = None
     return title, sharing
 
 

@@ -4,7 +4,7 @@ import { dataReach, parseDisclosures } from './activationSummary'
 const table = (value: string, label: string) => ({ kind: 'agnes_table', value, label })
 
 describe('dataReach', () => {
-  it('lists each source once by name and each page with who can open it', () => {
+  it('lists each source once by name and each artifact with who can open it', () => {
     const items = parseDisclosures({
       acknowledgements: [
         {
@@ -31,16 +31,16 @@ describe('dataReach', () => {
     expect(reach?.places.map((place) => [place.name, place.hidden, place.sharing?.groups])).toEqual(
       [
         ['Weekly CFO brief', false, ['Finance']],
-        ["A page you can't open", true, undefined],
+        ["An artifact you can't open", true, undefined],
       ],
     )
     expect(reach).toMatchObject({
       sourcesLead: 'The workflow reads',
       sourcesCount: '2 tables',
-      placesCount: '2 pages',
-      exposure: 'Anyone who can open these pages could read that data.',
-      foldLabel: 'Which tables reach which page',
-      confirm: 'I understand that data from these tables may appear on these pages.',
+      placesCount: '2 artifacts',
+      exposure: 'Anyone who can open these artifacts could read that data.',
+      foldLabel: 'Which tables reach which artifact',
+      confirm: 'I understand that data from these tables may appear in these artifacts.',
     })
   })
 

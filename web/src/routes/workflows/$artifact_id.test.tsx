@@ -448,7 +448,7 @@ describe('Workflow detail', () => {
     return dialog
   }
 
-  it('confirms every place with one checkbox after naming the sources and who can open each page', async () => {
+  it('confirms every place with one checkbox after naming the sources and who can open each artifact', async () => {
     renderAt(PAGE, {
       [`GET /api/workflows/${WF_ID}/readiness`]: () => json(TWO_PAGES([])),
       [`POST /api/workflows/${WF_ID}/activation`]: () =>
@@ -462,16 +462,18 @@ describe('Workflow detail', () => {
     expect(within(dialog).getByText('Finance')).toBeInTheDocument()
     expect(within(dialog).getByText('Private')).toBeInTheDocument()
     expect(
-      within(dialog).getByText('Anyone who can open these pages could read that data.'),
+      within(dialog).getByText('Anyone who can open these artifacts could read that data.'),
     ).toBeInTheDocument()
     expect(within(dialog).queryByText(/tbl_margin|art-brief/)).toBeNull()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Which tables reach which page' }))
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Which tables reach which artifact' }),
+    )
     expect(within(dialog).getAllByText('ax_margin_monthly')).toHaveLength(3)
     const confirm = () => within(dialog).getByRole('button', { name: 'Activate version 2' })
     expect(confirm()).toHaveAttribute('aria-disabled', 'true')
     fireEvent.click(
       within(dialog).getByRole('checkbox', {
-        name: 'I understand that data from these tables may appear on these pages.',
+        name: 'I understand that data from these tables may appear in these artifacts.',
       }),
     )
     await waitFor(() => expect(confirm()).not.toHaveAttribute('aria-disabled', 'true'))
