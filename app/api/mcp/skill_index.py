@@ -69,17 +69,17 @@ def _fingerprint(query: str, plugin_name: str | None, marketplace_id: str | None
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
 
 
-def _cursor(last: SortKey, fingerprint: str) -> str:
-    raw = json.dumps({"after": list(last), "f": fingerprint}, separators=(",", ":"))
+def _cursor(last: SortKey, fingerprint: str, match: str) -> str:
+    raw = json.dumps({"after": list(last), "f": fingerprint, "m": match}, separators=(",", ":"))
     return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii")
 
 
-def _cursor_after(cursor: str, fingerprint: str) -> SortKey | None:
+def _cursor_after(cursor: str, fingerprint: str) -> tuple[SortKey, str] | None:
     try:
         decoded = json.loads(base64.urlsafe_b64decode(cursor.strip().encode("ascii")))
     except (ValueError, binascii.Error, UnicodeError):
         return None
-    if not isinstance(decoded, dict) or decoded.get("f") != fingerprint:
+    if not isinstance(decoded, dict) or decoded.get("f") != fingerprint or not isinstance(decoded.get("m"), str):
         return None
     after = decoded.get("after")
     if (
@@ -89,7 +89,7 @@ def _cursor_after(cursor: str, fingerprint: str) -> SortKey | None:
         or not all(isinstance(part, str) for part in after[1:])
     ):
         return None
-    return (after[0], after[1], after[2], after[3])
+    return (after[0], after[1], after[2], after[3]), decoded["m"]
 
 
 def _entry(skill: dict, with_body: bool) -> dict:
@@ -152,28 +152,35 @@ def skills_index(
     plugin_name, marketplace_id = _blank_to_none(plugin_name), _blank_to_none(marketplace_id)
     fingerprint = _fingerprint(query, plugin_name, marketplace_id, with_body)
     matched, match = _match_skills(skills, query, plugin_name, marketplace_id)
+    total = len(matched)
     if cursor.strip():
-        after = _cursor_after(cursor, fingerprint)
-        if after is None:
+        parsed = _cursor_after(cursor, fingerprint)
+        if parsed is None:
             return {
                 "error": "invalid_cursor",
                 "message": "This cursor is not from a skills page with the same query, plugin_name and "
                 "marketplace_id. Call skills again without cursor.",
             }
+        after, cursor_match = parsed
+        if cursor_match != match:
+            return {
+                "error": "results_changed",
+                "message": "The skills matching this query changed since the previous page. Call skills again "
+                "without cursor.",
+            }
         matched = [(key, s) for key, s in matched if key > after]
-    total = len(matched)
     rest = [(key, _entry(s, with_body)) for key, s in matched]
 
     def page(kept: list[tuple[SortKey, dict]]) -> dict:
         entries = [entry for _, entry in kept]
-        remaining = total - len(kept)
+        remaining = len(rest) - len(kept)
         shortened = sorted({f for e in entries for f in e.get("truncated_fields") or ()})
         result: dict[str, Any] = {
             "skills": entries,
             "total": total,
             "match": match,
             "has_more": remaining > 0,
-            "next_cursor": _cursor(kept[-1][0], fingerprint) if remaining else None,
+            "next_cursor": _cursor(kept[-1][0], fingerprint, match) if remaining else None,
             "next_step": _next_step(
                 total=total,
                 remaining=remaining,

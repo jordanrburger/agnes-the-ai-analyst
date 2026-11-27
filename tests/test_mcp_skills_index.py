@@ -99,6 +99,7 @@ def test_paging_without_query_reaches_every_one_of_300_skills_exactly_once(env, 
 
     assert len(pages) > 1
     assert len(listed) == len(set(listed)) == PLUGINS * PER_PLUGIN == pages[0]["total"]
+    assert {p["total"] for p in pages} == {PLUGINS * PER_PLUGIN}
     assert tuple(TARGET.values()) in listed
     assert all(("body" in e) is not skill_read_on for p in pages for e in p["skills"])
     assert not any(e.get("truncated") for p in pages for e in p["skills"])
@@ -140,3 +141,20 @@ def test_a_page_after_a_plugin_left_continues_without_skipping_a_skill():
     assert first["has_more"] and "p0" in seen
     assert [k for k in unseen if k not in listed] == []
     assert len(listed) == len(set(listed))
+
+
+def test_a_continuation_whose_match_mode_changed_asks_for_a_restart():
+    from app.api.mcp.skill_index import skills_index
+
+    tax = [
+        {"marketplace_id": "mk", "plugin_name": "tax", "skill_name": f"filing-{i}", "description": "d" * 300}
+        for i in range(20)
+    ]
+    other = [{"marketplace_id": "mk", "plugin_name": "misc", "skill_name": "tax-notes", "description": "notes"}]
+    first = skills_index(tax + other, query="tax filing", skill_read_on=True, budget=3000)
+
+    assert first["match"] == "every_word" and first["has_more"]
+    assert (
+        skills_index(other, query="tax filing", cursor=first["next_cursor"], skill_read_on=True, budget=3000)["error"]
+        == "results_changed"
+    )

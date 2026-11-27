@@ -8871,6 +8871,8 @@ def register_foundation_tools(
         ``has_more`` is true, call again with ``cursor=next_cursor`` and the
         same ``query``, ``plugin_name`` and ``marketplace_id`` to get the next
         page, so every skill is reachable and none is left out unannounced.
+        ``error: results_changed`` means the skills matching ``query`` changed
+        between pages: call again without ``cursor``.
 
         Args:
             query: Words to look for in the skill name, plugin name, label and description; empty lists every skill.
@@ -8889,13 +8891,14 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             listed = r.json().get("skills") or []
         return await asyncio.to_thread(
-            skills_index,
-            listed,
-            query=query,
-            plugin_name=plugin_name,
-            marketplace_id=marketplace_id,
-            cursor=cursor,
-            skill_read_on=_skill_read_on(),
+            lambda: skills_index(
+                listed,
+                query=query,
+                plugin_name=plugin_name,
+                marketplace_id=marketplace_id,
+                cursor=cursor,
+                skill_read_on=_skill_read_on(),
+            )
         )
 
     @tool(read_only=True)
