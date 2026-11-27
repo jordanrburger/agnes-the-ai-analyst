@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react'
+import { CITE_PREFIX, linkBulletSources } from './answerCard'
 
 export interface BubbleTarget {
   turnId: string
@@ -45,11 +46,20 @@ export const clipExcerpt = (text: string) => {
   return chars.length <= EXCERPT_MAX ? text : `${chars.slice(0, EXCERPT_MAX - 1).join('')}…`
 }
 
+const CITE_LINK = new RegExp(
+  `\\s?\\[[^\\]]*\\]\\(${CITE_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\d+\\)`,
+  'g',
+)
+
+export const quoteOf = (markdown: string) =>
+  linkBulletSources(markdown, []).markdown.replace(CITE_LINK, '').trim()
+
 export const bubbleTarget = (
   turnId: string | undefined,
   text: string,
   shown: string = text,
 ): BubbleTarget | null => {
-  if (!turnId || !plainBubbleText(text)) return null
-  return { turnId, anchor: bubbleAnchor(text), text: text.trim(), copy: shown.trim() }
+  const quote = quoteOf(text)
+  if (!turnId || !plainBubbleText(quote)) return null
+  return { turnId, anchor: bubbleAnchor(text), text: quote, copy: shown.trim() }
 }
