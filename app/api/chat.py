@@ -27,6 +27,8 @@ if TYPE_CHECKING:
     from src.repositories.chat_turns_pg import Admission
 
 from app.api.chat_models import (
+    BubbleReaction,
+    BubbleReactions,
     ChatCost,
     ChatLanding,
     ChatMessage,
@@ -2631,6 +2633,94 @@ def submit_feedback(
     }
 
 
+class ReactionBody(BaseModel):
+    turn_id: str = Field(min_length=1, max_length=64)
+    anchor: str = Field(min_length=1, max_length=64)
+    emoji: str | None = Field(default=None, max_length=16)
+    excerpt: str = Field(default="", max_length=8000)
+
+
+def _reactions_repo() -> Any:
+    from src.repositories import chat_message_reactions_repo
+
+    return chat_message_reactions_repo()
+
+
+def _owned_session(request: Request, chat_id: str, user: dict) -> Any:
+    repo = _get_repo(request)
+    s = repo.get_session(chat_id)
+    if s is None or s.user_email != user["email"] or session_audience.hidden_under_view_as(s, user):
+        raise HTTPException(404)
+    return repo
+
+
+@router.get("/sessions/{chat_id}/reactions", response_model=BubbleReactions)
+def list_reactions(
+    chat_id: str,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+    reactions_repo: Any = Depends(_reactions_repo),
+):
+    from app.chat.reactions import ALLOWED, MORE, QUICK
+
+    _reject_restricted_principal(user, "read reactions")
+    _owned_session(request, chat_id, user)
+    rows = reactions_repo.list_for_session(chat_id, user["id"])
+    return {
+        "reactions": [
+            {"turn_id": row["turn_id"], "anchor": row["anchor"], "emoji": row["emoji"]}
+            for row in rows
+            if row["emoji"] in ALLOWED
+        ],
+        "choices": [*QUICK, *MORE],
+        "quick": list(QUICK),
+    }
+
+
+@router.put("/sessions/{chat_id}/reactions", response_model=BubbleReaction)
+def set_reaction(
+    chat_id: str,
+    body: ReactionBody,
+    request: Request,
+    user: dict = Depends(require_chat_access),
+    reactions_repo: Any = Depends(_reactions_repo),
+    feedback_repo: Any = Depends(_feedback_repo),
+):
+    from app.chat.reactions import ALLOWED, VERDICT, excerpt_of
+
+    _reject_restricted_principal(user, "react to a message")
+    if body.emoji is not None and body.emoji not in ALLOWED:
+        raise HTTPException(422, detail="unknown reaction")
+    repo = _owned_session(request, chat_id, user)
+    if not repo.has_turn(chat_id, body.turn_id):
+        raise HTTPException(404, detail="turn not found in this session")
+    reactions_repo.set(
+        session_id=chat_id,
+        turn_id=body.turn_id,
+        anchor=body.anchor,
+        user_id=user["id"],
+        emoji=body.emoji,
+        excerpt=excerpt_of(body.excerpt),
+    )
+    verdict = VERDICT.get(body.emoji or "")
+    if verdict is not None:
+        row = feedback_repo.set_verdict(
+            session_id=chat_id,
+            turn_id=body.turn_id,
+            user_id=user["id"],
+            verdict=verdict,
+        )
+        product_events.record(
+            "chat.answer_rated",
+            actor=user,
+            object_id=chat_id,
+            source_ref=("chat_feedback", str(row["id"])),
+            upsert=True,
+            attrs={"verdict": verdict, "turn_id": body.turn_id},
+        )
+    return {"turn_id": body.turn_id, "anchor": body.anchor, "emoji": body.emoji}
+
+
 @router.get("/sessions/{chat_id}/cost", response_model=ChatCost)
 def session_cost(
     chat_id: str,
@@ -4875,6 +4965,15 @@ def _text_about_run(repo: Any, chat_id: str, user_email: str, run_id: Any, text:
         return text
 
 
+def _text_replying_to(repo: Any, chat_id: str, user_email: str, raw: Any, text: str) -> str:
+    from app.chat import reply_context
+
+    parsed = reply_context.allowed(repo, chat_id, user_email, raw)
+    if parsed is None:
+        return text
+    return reply_context.compose(parsed[0], parsed[1], text)
+
+
 def _text_about_day(repo: Any, chat_id: str, user_email: str, raw: Any, text: str) -> str:
     from app.chat import day_context
     from app.instance_config import get_home_dashboard_enabled
@@ -5397,8 +5496,20 @@ async def _admit_on_socket(
     if advertised:
         await mgr.clear_spent_designer(chat_id, sender_email=user_email)
     dispatch: dict[str, JsonValue] = {
-        key: frame[key] for key in ("artifacts", "selection", "reply_to_run_id", "about") if frame.get(key) is not None
+        key: frame[key]
+        for key in ("artifacts", "selection", "reply_to_run_id", "about", "reply_to")
+        if frame.get(key) is not None
     }
+    reply: tuple[str, str] | None = None
+    if "reply_to" in dispatch:
+        from app.chat.reply_context import descriptor
+        from app.chat.reply_context import parse as parse_reply
+
+        reply = parse_reply(dispatch["reply_to"])
+        if reply is None:
+            del dispatch["reply_to"]
+        else:
+            dispatch["reply_to"] = descriptor(*reply)
     raw_copy = frame.get("working_copy")
     if raw_copy is not None:
         from app.chat import working_copy
@@ -5426,6 +5537,9 @@ async def _admit_on_socket(
             else None
         )
         if existing is None:
+            if reply is not None:
+                quoted = {"turn_id": reply[0], "text": reply[1]}
+                text = await asyncio.to_thread(_text_replying_to, repo, chat_id, user_email, quoted, text)
             if frame.get("reply_to_run_id"):
                 text = await asyncio.to_thread(
                     _text_about_run, repo, chat_id, user_email, frame["reply_to_run_id"], text
@@ -5630,6 +5744,15 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                         )
                         continue
                     await mgr.clear_spent_designer(chat_id_v, sender_email=user_email)
+                    if frame.get("reply_to") is not None and isinstance(text, str):
+                        text = await asyncio.to_thread(
+                            _text_replying_to,
+                            ws.app.state.chat_repo,
+                            chat_id_v,
+                            user_email,
+                            frame.get("reply_to"),
+                            text,
+                        )
                     if frame.get("reply_to_run_id") and isinstance(text, str):
                         text = await asyncio.to_thread(
                             _text_about_run,

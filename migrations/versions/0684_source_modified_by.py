@@ -1,7 +1,7 @@
 """corpus_file_sources.source_modified_by: who made the source revision stored in source_modified_at.
 
-Revision ID: 0683_source_modified_by
-Revises: 0682_agent_schedule_home_chat
+Revision ID: 0684_source_modified_by
+Revises: 0683_chat_message_reactions
 Create Date: 2026-11-27
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0683_source_modified_by"
-down_revision: str | Sequence[str] | None = "0682_agent_schedule_home_chat"
+revision: str = "0684_source_modified_by"
+down_revision: str | Sequence[str] | None = "0683_chat_message_reactions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

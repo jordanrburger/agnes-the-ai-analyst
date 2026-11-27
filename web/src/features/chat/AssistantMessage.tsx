@@ -78,6 +78,8 @@ import { ASK_AGAIN_WAITS, timedOutFromHistory, timedOutTitle } from './timedOutA
 import { stripTrailerFences } from './trailerFences'
 import { heldKeys, liveStatus, updateKeys } from './textingStyle'
 import { TextBubble } from './TextBubble'
+import { bubbleTarget } from './bubbleActions'
+import { ReactableBubble } from './ReactableBubble'
 import { ViewHostProvider, type ViewHost } from './genui/viewContextProvider'
 import { answerPieces, viewShowsFigures } from './genui/fence'
 
@@ -447,12 +449,14 @@ export const AssistantMessage = ({
         <ViewHostProvider key={segment.key} host={viewHost}>
           <AnswerCardBody
             card={card}
-            text={linkArtifactIds(segment.text, claims)}
+            text={segment.text}
+            linkText={(raw) => linkArtifactIds(raw, claims)}
             chooser={identity.name}
             claims={claims}
             citations={citations}
             anchor={message.id}
             tile={!viewed}
+            turnId={message.id.startsWith('local-') ? undefined : message.turnId}
           />
         </ViewHostProvider>
       )
@@ -463,6 +467,8 @@ export const AssistantMessage = ({
     ).markdown
     const streaming = live && index === segments.length - 1
     const pieces = answerPieces(markdown)
+    const rawPieces = answerPieces(segment.text)
+    const reactable = !message.id.startsWith('local-')
     return (
       <ViewHostProvider key={segment.key} host={viewHost}>
         <div data-answer-text className="tw:flex tw:flex-col tw:gap-3">
@@ -475,10 +481,21 @@ export const AssistantMessage = ({
                 components={ANSWER_COMPONENTS}
               />
             )
+            const settled = reactable && !(streaming && at === pieces.length - 1)
+            const raw = rawPieces.length === pieces.length ? rawPieces[at] : undefined
             return piece.kind === 'view' ? (
               <div key={at}>{body}</div>
             ) : (
-              <TextBubble key={at}>{body}</TextBubble>
+              <ReactableBubble
+                key={at}
+                target={
+                  settled && raw?.kind === 'prose'
+                    ? bubbleTarget(message.turnId, raw.text, piece.text)
+                    : null
+                }
+              >
+                <TextBubble>{body}</TextBubble>
+              </ReactableBubble>
             )
           })}
         </div>
@@ -492,15 +509,21 @@ export const AssistantMessage = ({
       {segments.map((segment) =>
         segment.kind === 'text' && updates.has(segment.key) ? (
           <MessageBubble key={`update-${segment.key}`} variant="assistant">
-            <TextBubble>
-              <div data-answer-text data-answer-update>
-                <AnswerMarkdown
-                  text={segment.text}
-                  streaming={false}
-                  components={ANSWER_COMPONENTS}
-                />
-              </div>
-            </TextBubble>
+            <ReactableBubble
+              target={
+                message.id.startsWith('local-') ? null : bubbleTarget(message.turnId, segment.text)
+              }
+            >
+              <TextBubble>
+                <div data-answer-text data-answer-update>
+                  <AnswerMarkdown
+                    text={segment.text}
+                    streaming={false}
+                    components={ANSWER_COMPONENTS}
+                  />
+                </div>
+              </TextBubble>
+            </ReactableBubble>
           </MessageBubble>
         ) : null,
       )}

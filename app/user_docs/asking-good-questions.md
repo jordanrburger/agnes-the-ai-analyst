@@ -147,8 +147,8 @@ report, a decision or an email:
   tell you it is a best match.
 - **Say when something is wrong.** Tell {{ brand }} in the conversation — it
   can offer to report a wrong answer or a missing definition so it gets
-  fixed. You can also rate an answer with the **Good answer** / **Bad
-  answer** buttons under it.
+  fixed. You can also react to the message with 👍 or 👎 (hover it, or
+  right-click it), which rates the answer too.
 
 ## Good and weak questions
 

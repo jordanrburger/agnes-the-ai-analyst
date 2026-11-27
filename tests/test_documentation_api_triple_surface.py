@@ -5583,6 +5583,12 @@ _EXEMPT: dict[str, str] = {
         "analyst CLI/MCP analogue — an agent rating its own answers is not a "
         "signal"
     ),
+    "/api/chat/sessions/{chat_id}/reactions": (
+        "web-chat UI affordance: an emoji on one bubble of the caller's own "
+        "conversation, keyed on the live turn id the client learns from the WS "
+        "frames; the agent reads it as a note on its next turn, so no CLI/MCP "
+        "analogue — an agent reacting to its own answers is not a signal"
+    ),
     # Self-service session cost (TEAG-28) — the caller's own conversation
     # cost, scoped by ownership, mirroring the admin-only chat-cost route's
     # shape. Reachable via `agnes chat cost <chat_id>`; no MCP analogue by
