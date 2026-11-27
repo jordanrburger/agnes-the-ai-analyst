@@ -99,9 +99,15 @@ def test_a_reader_does_not_get_what_they_dismissed_through_a_page():
     assert not _page_from(artifact, {}, record, None, frozenset({"mi_a", "mi_b"})).items
 
 
-def test_a_page_left_out_of_the_index_does_not_cover_its_facts():
+def test_a_page_left_out_of_the_index_still_delivers_its_facts(monkeypatch):
+    import src.brain_pages.delivery as pages
+
     full = build_index(PAGES, None)
-    tight = build_index(PAGES, full.tokens // 2)
-    assert tight is not None and tight.unlisted > 0
-    listed = {p.artifact_id for p in tight.pages}
-    assert set(tight.covered) == {f"mi_{a}" for a in listed}
+    monkeypatch.setattr(pages, "page_index", lambda subject, budget: build_index(PAGES, budget))
+    monkeypatch.setattr(delivery, "pages_budget", lambda: full.tokens // 2)
+    items = [{"id": f"mi_{p.artifact_id}", "revision": 3, "title": p.title, "content": p.summary()} for p in PAGES]
+    bundle = delivery.autopilot_bundle(object(), items, budget_tokens=None)
+    assert bundle is not None and bundle["pages"]["unlisted"] > 0
+    listed = {f"mi_{p['id']}" for p in bundle["pages"]["pages"]}
+    pushed = {item["id"] for item in bundle["approved"]}
+    assert pushed == {item["id"] for item in items} - listed
