@@ -5559,7 +5559,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="knowledge_repository_search_index",
         purpose="rollout",
-        issue=1,
+        issue=8550,
         introduced="2026-11-27",
         config_keys=("features", "knowledge_repository_search_index"),
         env_var="",
