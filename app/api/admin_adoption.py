@@ -524,13 +524,8 @@ def adoption_top_users(
     connector_rows = _connector_calls(cutoff)
     by_user = _connector_by_user(connector_rows)
     rows, legacy = _fold_username_only(_enrich_with_users(usage_repo().adoption_top_users(cutoff, limit=_ALL_ROWS)))
-    usage = _usage(None, cutoff)
-    present = {r["user_id"] for r in rows}
-    turns_only = {
-        uid: 0 for uid, u in (usage or {}).items() if uid and uid not in present and u["total"] + u["prompts"]
-    }
     consumed = _attribute_connector_calls(rows, by_user)
-    for extra in _connector_only_users(turns_only | by_user, consumed, _connector_last_seen(connector_rows)):
+    for extra in _connector_only_users(by_user, consumed, _connector_last_seen(connector_rows)):
         rows.append(
             {
                 "user_id": extra["user_id"],
@@ -556,12 +551,13 @@ def adoption_top_users(
         ]
     rows.sort(key=lambda r: (r["active_seconds"], r["connector_calls"]), reverse=True)
     rows = rows[:limit]
+    usage = _usage([r["user_id"] for r in rows if r.get("user_id")], cutoff)
     marks = upload_only((r["resolved_user_id"] for r in rows if r.get("resolved_user_id")), cutoff)
     for r in rows:
         r["active_hours"] = _hours(r["active_seconds"])
         r["upload_only"] = None if marks is None else marks.get(r.get("resolved_user_id") or "")
         if usage is not None and r.get("user_id"):
-            mine = usage.get(r["user_id"]) or usage_stats.no_usage()
+            mine = usage[r["user_id"]]
             legacy_tokens, legacy_prompts = legacy.get(r["user_id"], (0, 0))
             r["tokens"] = mine["total"] + legacy_tokens
             r["prompts"] = mine["prompts"] + legacy_prompts
