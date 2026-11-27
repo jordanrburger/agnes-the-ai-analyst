@@ -2490,6 +2490,12 @@ def _run_corpus_chunks_embed(payload: dict) -> dict:
     return backfill_missing_embeddings(after_id=(payload or {}).get("after_id") or None)
 
 
+def _run_collections_search_mirror(payload: dict) -> dict:
+    from src.ingest.search_mirror_job import run_mirror_job
+
+    return run_mirror_job(payload)
+
+
 def _run_graph_record_reconcile(payload: dict) -> dict:
     from src.record_route import run_reconcile_job
 
@@ -4281,6 +4287,16 @@ def register_all_kinds() -> None:
         JobKind(
             name="corpus-chunks-embed",
             handler=_run_corpus_chunks_embed,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+
+    register_kind(
+        JobKind(
+            name="collections-search-mirror",
+            handler=_run_collections_search_mirror,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=None,
