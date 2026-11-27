@@ -42,7 +42,6 @@ function bellLabel(needsYou: number, fresh: number, unread: number): string {
 }
 
 function railBell(counts: BellCounts): RailBell {
-  // Admin checks are shared workspace upkeep: they live in Admin and never count toward the badge.
   const needsYou = (counts.needs_you || 0) + (counts.agents_need_you ?? 0)
   const fresh = counts.needs_you_new || 0
   const unread = counts.updates_unread || 0

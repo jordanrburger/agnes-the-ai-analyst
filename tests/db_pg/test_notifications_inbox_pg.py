@@ -474,7 +474,6 @@ def test_needs_you_counts_only_your_own_rows_once_each(repo, pg_engine_at_head):
                 "VALUES ('u1', 'metric_owner:m1', 5)"
             )
         )
-    # shared admin work: a rolled-up queue, two items of another queue, a service problem
     _add(repo, key="admin_queue:source_gaps", kind="admin_queue", target_type="source_gaps", title="107 source gaps")
     _add(repo, key="sub:1", kind="admin_queue", target_type="store_submissions")
     _add(repo, key="sub:2", kind="admin_queue", target_type="store_submissions")

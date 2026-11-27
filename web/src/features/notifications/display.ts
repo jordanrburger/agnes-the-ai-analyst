@@ -124,7 +124,6 @@ function sortRows(
 }
 
 export const FOR_YOU = 'For you'
-// Shared workspace upkeep: listed for admins after their own items, never counted in Needs you.
 export const NEEDS_FIXING = 'Needs fixing'
 
 const queueLabel = (queue: string, rows: readonly NotificationItem[]): string =>

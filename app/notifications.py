@@ -186,8 +186,6 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "data_app_signal",
     }
 )
-# Shared workspace upkeep: work that waits on whichever admin gets to it, not on one person. It stays listed in
-# Needs you, in its own "Needs fixing" group, and never counts toward anyone's personal Needs you or the badge.
 UPKEEP_KINDS: frozenset[str] = frozenset(
     {
         "admin_queue",
@@ -399,7 +397,6 @@ def admin_signal_count(user: dict | None, *, wait: bool = True) -> int:
 
 
 def with_agents(counts: dict[str, int], agents: int, signals: int = 0) -> dict[str, int]:
-    """Add the agent runs waiting on you to Needs you. Admin checks are workspace upkeep: reported, never counted."""
     return {
         **counts,
         "needs_you": int(counts.get("needs_you") or 0) + agents,

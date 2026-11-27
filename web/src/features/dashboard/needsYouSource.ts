@@ -25,8 +25,6 @@ export type NeedsYouList = DayGroup & {
   fixing?: number
 }
 
-// What waits on you by name: your Inbox rows and your agents. Admin checks and shared admin queues are
-// workspace upkeep, shown apart and never counted here.
 export function needsYouTotal(group: NeedsYouList, counts: BellCounts | undefined): number {
   if (!counts) return group.counts.agent + group.counts.inbox
   return counts.needs_you + (counts.agents_need_you ?? group.counts.agent)

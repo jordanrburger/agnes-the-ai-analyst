@@ -346,8 +346,6 @@ export interface NeedCounts {
   signal: number
 }
 
-// Shared workspace upkeep (admin checks, admin queues, service problems): shown to admins apart from
-// Needs you, never counted in it.
 export const isUpkeep = (item: DayItem) =>
   item.kind === 'signal' || (item.kind === 'inbox' && !!item.item.upkeep)
 

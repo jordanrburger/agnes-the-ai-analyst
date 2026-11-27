@@ -495,10 +495,9 @@ export function NeedsYouCard({
   const count = group.state === 'ready' ? (total ?? mine.length) : 0
   const shown = mine.map((item) => named(item, monitoring))
   const more = group.counts ? needsYouMore(group.counts, shown, group.inboxTotal) : []
-  // Shared admin work (admin checks, queues, service problems) is never counted here: one quiet link instead.
   const upkeep =
     group.state === 'ready' && ((group.counts?.signal ?? 0) > 0 || (group.fixing ?? 0) > 0)
-  const calm = group.state === 'ready' && shown.length === 0 && !group.agentsFailed
+  const calm = group.state === 'ready' && count === 0 && shown.length === 0 && !group.agentsFailed
   return (
     <LandingCard
       id={NEEDS_ID}
@@ -510,13 +509,15 @@ export function NeedsYouCard({
       {group.agentsFailed && (
         <SectionFailed title="Your agents could not be loaded." onRetry={onRetry} />
       )}
-      {group.state === 'ready' && shown.length === 0 ? null : group.state === 'ready' ? (
+      {group.state === 'ready' ? (
         <>
-          <LandingList label="Needs you" actions="hover" shown={NEEDS_SHOWN}>
-            {shown.map((item) => (
-              <NeedItemRow key={item.id} item={item} now={now} opensRow />
-            ))}
-          </LandingList>
+          {shown.length > 0 && (
+            <LandingList label="Needs you" actions="hover" shown={NEEDS_SHOWN}>
+              {shown.map((item) => (
+                <NeedItemRow key={item.id} item={item} now={now} opensRow />
+              ))}
+            </LandingList>
+          )}
           {more.length > 0 && (
             <p className="landing-card__more-row">
               {more.map((link) => (

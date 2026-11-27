@@ -166,7 +166,6 @@ export function emptyPaneText({
           message: 'Pick one to read it here.',
         }
       : { title: 'Pick an update to see it here' }
-  // Shared admin work is listed under Needs fixing but never counted as needing you.
   const shared =
     isAdmin && fixing > 0
       ? 'Needs fixing is shared with other admins and doesn’t count toward your number.'
@@ -186,7 +185,6 @@ export function firstInboxTab(
   fixing = 0,
 ): InboxTab | null {
   if (needsYouTotal === undefined) return null
-  // Shared admin work is listed under Needs you (uncounted), so it still decides where the Inbox opens.
   if (needsYouTotal > 0 || fixing > 0 || updatesFailed) return 'needs_you'
   if (!updates) return null
   return updates.pages.some((page) => page.items.length > 0) ? 'updates' : 'needs_you'
@@ -254,7 +252,7 @@ export function InboxPage({
       needs.total,
       updates.data,
       updates.isError,
-      isAdmin ? (counts.data?.needs_fixing ?? 0) : 0,
+      isAdmin ? (counts.data?.needs_fixing ?? 0) + needs.group.counts.signal : 0,
     )
   const decidingTab = !search.tab && firstTab.current === null
   const tab: InboxTab = search.tab ?? firstTab.current ?? 'needs_you'
@@ -843,7 +841,6 @@ export function InboxPage({
     (item) => hidden.has(item.id) && !item.read_at && !item.resolved_at,
   ).length
   const updatesUnread = Math.max(0, (counts.data?.updates_unread ?? 0) - hiddenUnread)
-  // Only rows that count toward Needs you: shared admin work and admin checks were never in the number.
   const listedIds = new Set([
     ...needsRows.filter((item) => !item.upkeep).map((item) => item.id),
     ...leadItems.filter((item) => item.kind === 'agent').map((item) => `lead:${item.id}`),
