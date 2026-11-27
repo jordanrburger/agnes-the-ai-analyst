@@ -200,6 +200,16 @@ describe('spreadsheet exports', () => {
     expect(queryAccessOffersOf(lookup({ columns: ['n'], rows: [[0]] }))).toEqual([])
   })
 
+  it('draws no figure and offers no card for a restricted entry without packages', () => {
+    const row_scope = {
+      policied_tables: ['orders'],
+      restricted_tables: [{ table: 'orders', restricted_by: 'policy', state: 'no_access' }],
+    }
+    const zero = lookup({ columns: ['n'], rows: [[0]], row_scope })
+    expect(answerTableOf(zero)).toBeNull()
+    expect(queryAccessOffersOf(zero)).toEqual([])
+  })
+
   it('reads the [restricted] lines of a Bash agnes query: no figure, and the package offered', () => {
     const line = (table: string) =>
       `[restricted] [{"table":"${table}","state":"no_access","card":"request","packages":[{"slug":"finance","name":"Finance"}]}]`

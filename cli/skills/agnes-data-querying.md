@@ -53,7 +53,7 @@ do not repeat it.
 For a question about the data quality of a package or table, use its stored
 quality report first. `agnes catalog --json` (MCP `catalog`) shows only the mark, `quality`, on a table
 of a package with a report (the table's mark, the package score, grade and `measured_at`); for the
-summary and top recommendations call `describe` on a table of that package: `describe` (or `agnes schema --json` / `agnes describe --json`: the plain output
+summary and top recommendations call `describe` on a table of that package: `describe` (or `agnes schema --json`: the plain output
 leaves `quality` out) carries `quality` for a
 table in a package with a report (the table's mark, the package score, grade,
 summary, `measured_at`, the first 3 `recommendations` and the counts
