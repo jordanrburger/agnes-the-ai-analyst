@@ -65,6 +65,8 @@ def check_base_url(base_url: str) -> str:
         raise SystemExit("--base-url must be an origin such as https://test-host")
     if parsed.username or parsed.password:
         raise SystemExit("--base-url must not carry credentials")
+    if parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
+        raise SystemExit("--base-url must use https for a remote host; tokens are never sent in plain text")
     return base_url.rstrip("/")
 
 

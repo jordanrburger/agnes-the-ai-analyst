@@ -18,43 +18,55 @@ STREAM_WAIT=${STRESS_STREAM_WAIT_SECONDS:-180}
 SAFETY_PAUSE=5
 WINDOW=60
 fail() { echo "$*" >&2; exit 1; }
-[[ "$NAME" =~ ^[A-Za-z0-9._-]+$ ]] || fail "run name must be letters, digits, dot, dash or underscore"
+[[ "$NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "run name must start with a letter or digit and hold only letters, digits, dot, dash or underscore"
 for n in "$RATE" "$LOAD" "$WARMUP" "$STREAMS" "$HEAVY_RATE" "$HEAVY_ROWS" "$USERS" "$RECORD_BYTES" "$SAMPLE_SECONDS" "$HEALTH_SECONDS" "$SETTLE" "$STREAM_WAIT"; do
   [[ "$n" =~ ^[0-9]+$ ]] || fail "numeric parameters must be whole numbers, got $n"
 done
 DURATION=$(( WARMUP + LOAD ))
-(( DURATION % WINDOW == 0 )) || fail "warm-up plus load ($DURATION s) must be a multiple of $WINDOW s"
+(( DURATION > 0 && DURATION % WINDOW == 0 )) || fail "warm-up plus load ($DURATION s) must be a positive multiple of $WINDOW s"
 case "$RESTART" in
   none) RESTART_KIND=none; RESTART_WHAT=""; RESTART_AT=0 ;;
   container:*@*|admin:*@*) RESTART_KIND=${RESTART%%:*}; RESTART_WHAT=${RESTART#*:}; RESTART_WHAT=${RESTART_WHAT%@*}; RESTART_AT=${RESTART##*@} ;;
   *) fail "restart must be none, container:<service>@<seconds> or admin:<target>@<seconds>" ;;
 esac
-[[ "$RESTART_WHAT" =~ ^[A-Za-z0-9_-]*$ && "$RESTART_AT" =~ ^[0-9]+$ ]] || fail "restart service or target and seconds must be plain"
-(( RESTART_AT < LOAD )) || [ "$RESTART_KIND" = none ] || fail "the restart must fall inside the load window"
+if [ "$RESTART_KIND" != none ]; then
+  [[ "$RESTART_WHAT" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || fail "the restart needs a service or target name"
+  if ! [[ "$RESTART_AT" =~ ^[0-9]+$ ]] || (( RESTART_AT >= LOAD )); then fail "the restart must fall inside the load window"; fi
+fi
 R=$STRESS_RUNS_DIR/$NAME
 [ -e "$R" ] && fail "$R already exists; pick a new run name"
-mkdir -p "$R"
 BASE="https://$STRESS_TARGET_HOST"
 T_DIR=$(target_home)/$STRESS_REMOTE_DIR
-GEN="cd $REMOTE && ulimit -n 8192 && setsid nohup .venv/bin/python $REMOTE"
+G_RUN="runs/$NAME"
+T_RUN="$STATE_DIR/runs/$NAME"
 LOCK="$REMOTE/campaign.lock"
+OWNER="$NAME-$$-$(date +%s)"
+MINE="[r]uns/$NAME/"
 log() { echo "$(date -u +%FT%TZ) $*" | tee -a "$R/timeline.txt"; }
 compose() { tg "cd $STRESS_TARGET_APP_DIR && sudo docker compose $1"; }
 snapshot() { compose "ps -a --format '{{.Name}} {{.Status}} {{.Image}}'" > "$R/$1"; }
-stop_side_load() { lg "pkill -f '$STRESS_REMOTE_DIR/[c]oncurrent_load.py' ; true"; }
-stop_monitors() { tg "sudo sh -c 'for p in $STATE_DIR/sampler-$NAME.pid $STATE_DIR/health-$NAME.pid; do [ -f \$p ] && kill \$(cat \$p) 2>/dev/null; rm -f \$p; done'"; }
+stop_side_load() { lg "pkill -f '$STRESS_REMOTE_DIR/[c]oncurrent_load.py .*$MINE' ; true"; }
+stop_monitors() { tg "sudo sh -c 'for p in $T_RUN/sampler.pid $T_RUN/health.pid; do [ -f \$p ] && kill \$(cat \$p) 2>/dev/null; rm -f \$p; done'"; }
+release_lock() { lg "[ \"\$(cat $LOCK/owner 2>/dev/null)\" = $OWNER ] && rm -rf $LOCK; true"; }
 abort() {
   log "aborted: $*"
-  lg "pkill -f '$STRESS_REMOTE_DIR/[o]tlp_ingest.py' ; true"
-  stop_side_load
+  lg "pkill -f '$MINE' ; true"
   stop_monitors
-  lg "rmdir $LOCK" >/dev/null 2>&1
+  release_lock
   exit 1
 }
-trap 'abort interrupted' INT TERM
 
-lg "mkdir -p $REMOTE/runs && mkdir $LOCK" || fail "another campaign holds $LOCK on the generator; one campaign per host pair"
+if ! lg "mkdir -p $REMOTE/runs && mkdir $LOCK && echo $OWNER > $LOCK/owner"; then
+  fail "another campaign holds $LOCK on the generator; one campaign per host pair"
+fi
+trap 'abort interrupted' INT TERM
+mkdir -p "$R"
+lg "mkdir $REMOTE/$G_RUN" || abort "$G_RUN already exists on the generator; pick a new run name"
+tg "sudo mkdir -p $STATE_DIR/runs && sudo mkdir $T_RUN" || abort "$T_RUN already exists on the target; pick a new run name"
 log "run $NAME rate=$RATE load=$LOAD restart=$RESTART warmup=$WARMUP streams=$STREAMS heavy_rate=$HEAVY_RATE heavy_rows=$HEAVY_ROWS users=$USERS bytes_per_record=$RECORD_BYTES"
+if [ "$RESTART_KIND" = container ]; then
+  compose "config --services" | grep -qx "$RESTART_WHAT" || abort "no compose service $RESTART_WHAT on the target"
+fi
 APIS=$(compose "ps --format '{{.Name}}'" | grep -E -- '-api[0-9]+-[0-9]+$' | sort -V)
 [ -n "$APIS" ] || abort "no api replicas found on the target"
 for c in $APIS; do echo "$c $(tg "sudo docker inspect -f '{{.Config.Hostname}}' $c")"; done > "$R/replicas.txt"
@@ -63,16 +75,21 @@ CADDY=$(compose "ps --format '{{.Name}}' caddy" | head -1)
 PREFIX=${CADDY%caddy-*}
 snapshot containers-before.txt
 tg "sudo docker exec $CADDY wget -qO- http://127.0.0.1:2019/reverse_proxy/upstreams" > "$R/upstreams-before.json"
-tg "sudo sh -c 'cd $T_DIR/on_target && setsid nohup python3 container_sampler.py --out $STATE_DIR/sampler-$NAME.jsonl --container-prefix $PREFIX --caddy-container $CADDY --interval $SAMPLE_SECONDS >/dev/null 2>&1 </dev/null & echo \$! > $STATE_DIR/sampler-$NAME.pid'"
-tg "sudo env STRESS_TARGET_APP_DIR=$STRESS_TARGET_APP_DIR STRESS_TARGET_STATE_DIR=$STATE_DIR sh -c 'setsid nohup sh $T_DIR/on_target/health_poll.sh $STRESS_TARGET_HOST $STATE_DIR/health-$NAME.jsonl $HEALTH_SECONDS >/dev/null 2>&1 </dev/null & echo \$! > $STATE_DIR/health-$NAME.pid'"
+tg "sudo sh -c 'cd $T_DIR/on_target && setsid nohup python3 container_sampler.py --out $T_RUN/sampler.jsonl --container-prefix $PREFIX --caddy-container $CADDY --interval $SAMPLE_SECONDS >/dev/null 2>&1 </dev/null & echo \$! > $T_RUN/sampler.pid'"
+tg "sudo env STRESS_TARGET_APP_DIR=$STRESS_TARGET_APP_DIR STRESS_TARGET_STATE_DIR=$STATE_DIR sh -c 'setsid nohup sh $T_DIR/on_target/health_poll.sh $STRESS_TARGET_HOST $T_RUN/health.jsonl $HEALTH_SECONDS >/dev/null 2>&1 </dev/null & echo \$! > $T_RUN/health.pid'"
 sleep $(( SAMPLE_SECONDS + 5 ))
-tg "sudo test -s $STATE_DIR/sampler-$NAME.jsonl && sudo test -s $STATE_DIR/health-$NAME.jsonl" || abort "a target monitor wrote nothing"
+tg "sudo test -s $T_RUN/sampler.jsonl" || abort "the container sampler wrote nothing"
+tg "sudo grep -q freshness $T_RUN/health.jsonl" || abort "the health poller got no valid answer"
 
 if [ "$STREAMS" != "0" ]; then
-  lg_detached "$GEN/concurrent_load.py mcp-streams --base-url $BASE --tokens pats.json --streams $STREAMS --out runs/$NAME-mcp.jsonl >runs/$NAME-mcp.err 2>&1 </dev/null &"
+  lg_detached "cd $REMOTE && ulimit -n 8192 && setsid nohup .venv/bin/python $REMOTE/concurrent_load.py mcp-streams --base-url $BASE --tokens pats.json --streams $STREAMS --out $G_RUN/mcp.jsonl >$G_RUN/mcp.err 2>&1 </dev/null &"
   OPEN=0
   for _ in $(seq 1 $(( STREAM_WAIT / 10 ))); do
-    OPEN=$(lg "grep '\"ev\": \"tick\"' $REMOTE/runs/$NAME-mcp.jsonl 2>/dev/null | tail -1" | python3 -c 'import json,sys; t=sys.stdin.read().strip(); print(json.loads(t)["open_ok"] if t else 0)')
+    OPEN=$(lg "grep '\"ev\": \"tick\"' $REMOTE/$G_RUN/mcp.jsonl 2>/dev/null | tail -1" | python3 -c '
+import json, sys, time
+line = sys.stdin.read().strip()
+tick = json.loads(line) if line else {}
+print(tick.get("open_ok", 0) if time.time() - tick.get("t", 0) < 60 else 0)')
     [ "$OPEN" -ge "$STREAMS" ] && break
     sleep 10
   done
@@ -81,10 +98,10 @@ if [ "$STREAMS" != "0" ]; then
 fi
 T0=$(date -u +%FT%TZ)
 START=$(date +%s)
-lg_detached "cd $REMOTE && ulimit -n 8192 && setsid nohup sh -c '.venv/bin/python $REMOTE/otlp_ingest.py --base-url $BASE --allow-host $STRESS_TARGET_HOST --i-know-this-is-not-production --tokens telemetry.json --virtual-users $USERS --rate $RATE --duration $DURATION --bytes-per-record $RECORD_BYTES --window-seconds $WINDOW --out runs/$NAME-otlp.jsonl; echo \$? > runs/$NAME-otlp.exit' >runs/$NAME-otlp.err 2>&1 </dev/null &"
+lg_detached "cd $REMOTE && ulimit -n 8192 && setsid nohup sh -c '.venv/bin/python $REMOTE/otlp_ingest.py --base-url $BASE --allow-host $TARGET_HOSTNAME --i-know-this-is-not-production --tokens telemetry.json --virtual-users $USERS --rate $RATE --duration $DURATION --bytes-per-record $RECORD_BYTES --window-seconds $WINDOW --out $G_RUN/otlp.jsonl; echo \$? > $G_RUN/otlp.exit' >$G_RUN/otlp.err 2>&1 </dev/null &"
 log "generator started T0=$T0 duration=$DURATION"
 if [ "$HEAVY_RATE" != "0" ]; then
-  lg_detached "$GEN/concurrent_load.py heavy-queries --base-url $BASE --tokens pats.json --rate $HEAVY_RATE --rows $HEAVY_ROWS --duration $DURATION --out runs/$NAME-heavy.jsonl >runs/$NAME-heavy.err 2>&1 </dev/null &"
+  lg_detached "cd $REMOTE && ulimit -n 8192 && setsid nohup .venv/bin/python $REMOTE/concurrent_load.py heavy-queries --base-url $BASE --tokens pats.json --rate $HEAVY_RATE --rows $HEAVY_ROWS --duration $DURATION --out $G_RUN/heavy.jsonl >$G_RUN/heavy.err 2>&1 </dev/null &"
   log "heavy queries started"
 fi
 since_start() { echo $(( $(date +%s) - START )); }
@@ -110,27 +127,32 @@ while [ "$REMAINING" -gt 0 ]; do
 done
 log "load window over"
 stop_side_load
-for _ in $(seq 1 30); do lg "test -f $REMOTE/runs/$NAME-otlp.exit" && break; sleep 10; done
+for _ in $(seq 1 30); do lg "test -f $REMOTE/$G_RUN/otlp.exit" && break; sleep 10; done
 sleep "$SETTLE"
 stop_monitors
-trap - INT TERM
-lg "rmdir $LOCK"
 target_sudo ledger_dump.sh "$T0" > "$R/ledger.csv"
 target_sudo admin_api.sh "$STRESS_TARGET_HOST" GET "/api/admin/telemetry/health?window=1h" > "$R/health-1h.json"
 [ "$RESTART_KIND" = "admin" ] && target_sudo admin_api.sh "$STRESS_TARGET_HOST" GET "/api/admin/processes/restarts?limit=20" > "$R/restarts.json"
-tg "sudo docker logs --since $T0 $CADDY 2>&1 | python3 $T_DIR/on_target/caddy_log.py" > "$R/caddy-non200.txt"
-tg "sudo docker logs --since $T0 $CADDY 2>&1 | python3 $T_DIR/on_target/caddy_log.py --summary" > "$R/caddy-summary.txt"
+if tg "sudo sh -c 'docker logs --since $T0 $CADDY > $T_RUN/caddy.log 2>&1'"; then
+  tg "sudo sh -c 'python3 $T_DIR/on_target/caddy_log.py < $T_RUN/caddy.log'" > "$R/caddy-non200.txt"
+  tg "sudo sh -c 'python3 $T_DIR/on_target/caddy_log.py --summary < $T_RUN/caddy.log'" > "$R/caddy-summary.txt" || rm -f "$R/caddy-summary.txt"
+else
+  log "could not read the Caddy log"
+fi
 for c in $APIS; do tg "sudo docker logs --since $T0 $c 2>&1 | grep -F 'process restart'" | sed "s/^/$c /"; done > "$R/restart-log.txt"
-tg "sudo cat $STATE_DIR/sampler-$NAME.jsonl" > "$R/sampler.jsonl"
-tg "sudo cat $STATE_DIR/health-$NAME.jsonl" > "$R/health.jsonl"
+tg "sudo cat $T_RUN/sampler.jsonl" > "$R/sampler.jsonl"
+tg "sudo cat $T_RUN/health.jsonl" > "$R/health.jsonl"
 snapshot containers-after.txt
 echo "oom_kills_in_dmesg $(tg "sudo dmesg 2>/dev/null | grep -ic 'killed process'")" >> "$R/containers-after.txt"
 for f in otlp.jsonl otlp.err otlp.exit mcp.jsonl mcp.err heavy.jsonl heavy.err; do
-  lg "cat $REMOTE/runs/$NAME-$f 2>/dev/null" > "$R/$f"
+  lg "cat $REMOTE/$G_RUN/$f 2>/dev/null" > "$R/$f"
 done
+trap - INT TERM
+release_lock
 python3 "$STRESS_TOOLS_DIR/analyze_run.py" "$R" > "$R/analysis.json"
 ANALYSIS=$?
 GEN_EXIT=$(cat "$R/otlp.exit" 2>/dev/null)
-log "done; otlp_ingest exit ${GEN_EXIT:-missing}; ledger rows $(( $(wc -l < "$R/ledger.csv") - 1 )); caddy non-2xx lines $(wc -l < "$R/caddy-non200.txt"); analysis complete=$([ "$ANALYSIS" = 0 ] && echo yes || echo no)"
+log "done; otlp_ingest exit ${GEN_EXIT:-missing}; ledger rows $(( $(wc -l < "$R/ledger.csv") - 1 )); caddy non-2xx lines $(wc -l < "$R/caddy-non200.txt" 2>/dev/null || echo 0); analysis complete=$([ "$ANALYSIS" = 0 ] && echo yes || echo no)"
+[[ "${GEN_EXIT:-}" =~ ^[1-9][0-9]*$ ]] && exit "$GEN_EXIT"
 [ "$ANALYSIS" = 0 ] || exit 1
-[ "${GEN_EXIT:-}" = 0 ] || exit "${GEN_EXIT:-1}"
+[ "${GEN_EXIT:-}" = 0 ] || exit 1

@@ -19,7 +19,7 @@ multi-replica production shape a capacity test needs:
 Every service it adds waits for Postgres and the migrate and data-migrate jobs and gets
 the app-state DATABASE_URL, as docker-compose.postgres.yml does for app, so that overlay
 (or a variant defining the same services) must come before this one in COMPOSE_FILE.
-The standalone app and api services move to a profile nobody enables. The image is
+The standalone app service moves to a profile nobody enables. The image is
 ${AGNES_IMAGE_REPO}:${AGNES_TAG} from the host's .env and compose fails when either
 is unset. Needs docker compose 2.24 or newer (!reset / !override). The output goes to
 stdout; campaign/on_target/setup_target.sh installs it.
@@ -134,7 +134,6 @@ def overlay(args: argparse.Namespace) -> str:
       redis:
         condition: service_healthy
 {APP_STATE_DEPENDS}""",
-        '  api:\n    profiles: ["standalone"]\n',
         *(api(i, args) for i in replicas),
         f"""\
   scheduler:

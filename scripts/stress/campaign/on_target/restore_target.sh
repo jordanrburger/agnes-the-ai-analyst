@@ -3,20 +3,22 @@ set -eu
 HERE=$(dirname "$(readlink -f "$0")")
 . "$HERE/common.sh"
 B=$STATE/backup
-[ -d "$B" ] || { echo "no backup in $B" >&2; exit 1; }
+[ -f "$B/complete" ] || { echo "no complete backup in $B" >&2; exit 1; }
+for f in .env Caddyfile docker-compose.yml instance-overlay.json; do
+  [ -s "$B/$f" ] || { echo "backup is missing $f" >&2; exit 1; }
+done
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["state"] in ("present", "absent")' "$B/instance-overlay.json"
 cd "$APP"
-if [ -f "$B/instance-overlay.state" ]; then
-  docker exec -i -e STATE="$(cat "$B/instance-overlay.state")" "$(service_container api1)" python -c '
-import os, sys
+docker exec -i "$(service_container api1)" python -c '
+import json, sys
 from app.instance_overlay import overlay_path, overlay_write_lock, replace_overlay_file
-text = sys.stdin.read()
+saved = json.load(sys.stdin)
 with overlay_write_lock:
-    if os.environ["STATE"] == "present":
-        replace_overlay_file(overlay_path(), text)
+    if saved["state"] == "present":
+        replace_overlay_file(overlay_path(), saved["text"])
     else:
         overlay_path().unlink(missing_ok=True)
-' < "$B/instance-overlay.yaml"
-fi
+' < "$B/instance-overlay.json"
 docker compose --profile tls down --remove-orphans
 rm -f docker-compose*.yml
 cp -p "$B"/.env "$B"/Caddyfile "$B"/docker-compose*.yml .

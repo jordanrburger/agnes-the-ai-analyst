@@ -21,8 +21,8 @@ ledger_*      the target's own outcome ledger (otlp_outcome_minutes): requests,
               refused as telemetry health counts it (busy, db_unavailable,
               inbox_full, client_gone_lost, too_large, undecodable), failed
               apart, worst minute, max slot wait
-gen_*         otlp_ingest.py windows: achieved rate, latency p50/p95/p99 minute
-              medians and maxima, status counts, lost batches
+gen_*         otlp_ingest.py windows wholly inside the window's minutes: achieved
+              rate, latency p50/p95/p99 medians and maxima, statuses, lost batches
 heavy_*       concurrent_load.py heavy-queries minutes: rate, latency, statuses
 mcp           streams opened and errors during load
 caddy         Caddy access-log non-2xx answers per path class and status
@@ -166,8 +166,16 @@ def generator(run: Run) -> dict[str, Any]:
     windows = [w for w in jsonl(run.dir / "otlp.jsonl") if w.get("type") == "window" and w.get("phase") == "load"]
 
     def window(minutes: list[datetime]) -> dict[str, Any]:
-        wanted = set(minutes)
-        chosen = [w for w in windows if floor_minute(run.t0 + timedelta(seconds=w["window_start_s"])) in wanted]
+        if not minutes:
+            chosen: list[dict[str, Any]] = []
+        else:
+            low, high = minutes[0], minutes[-1] + timedelta(minutes=1)
+            chosen = [
+                w
+                for w in windows
+                if low <= run.t0 + timedelta(seconds=w["window_start_s"])
+                and run.t0 + timedelta(seconds=w["window_start_s"] + w.get("window_seconds", 60)) <= high
+            ]
         statuses: Counter[str] = Counter()
         for w in chosen:
             statuses.update(w["statuses"])
@@ -269,15 +277,26 @@ def caddy(run: Run) -> dict[str, Any]:
     }
 
 
-def lifetime_delta(rows: list[dict[str, Any]], name: str, key: str) -> int:
+def started_at(value: str) -> Optional[datetime]:
+    try:
+        return datetime.fromisoformat(value[:26].rstrip("Z") + "+00:00")
+    except ValueError:
+        return None
+
+
+def lifetime_delta(rows: list[dict[str, Any]], name: str, key: str, window_start: datetime) -> int:
     total = 0
     previous: Optional[dict[str, Any]] = None
     for row in rows:
         current = row["c"].get(name)
         if current is None:
             continue
-        if previous is not None and previous["started"] == current["started"] and current[key] >= previous[key]:
-            total += current[key] - previous[key]
+        if previous is not None and previous["started"] == current["started"]:
+            total += max(0, current[key] - previous[key])
+        elif previous is not None:
+            began = started_at(current["started"])
+            if began is not None and began >= window_start:
+                total += current[key]
         previous = current
     return total
 
@@ -292,14 +311,16 @@ def containers(run: Run) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for name in names:
         samples = [r["c"][name] for r in rows if name in r["c"]]
-        periods = lifetime_delta(rows, name, "nr_periods")
+        periods = lifetime_delta(rows, name, "nr_periods", run.load_start)
         lifetimes = sorted({s["started"] for s in samples})
         result[name] = {
-            "cores": round(lifetime_delta(rows, name, "usage_usec") / 1e6 / seconds, 2),
-            "throttled_share": round(lifetime_delta(rows, name, "nr_throttled") / periods, 3) if periods > 0 else None,
+            "cores": round(lifetime_delta(rows, name, "usage_usec", run.load_start) / 1e6 / seconds, 2),
+            "throttled_share": round(lifetime_delta(rows, name, "nr_throttled", run.load_start) / periods, 3)
+            if periods > 0
+            else None,
             "mem_gib_max": round(max(s["mem"] for s in samples) / 2**30, 2),
             "mem_gib_end": round(samples[-1]["mem"] / 2**30, 2),
-            "oom_kill_events": lifetime_delta(rows, name, "oom_kill_events"),
+            "oom_kill_events": lifetime_delta(rows, name, "oom_kill_events", run.load_start),
             "oom_killed_flag": any(s["oom_killed"] for s in samples),
             "observed_restarts": len(lifetimes) - 1,
         }
@@ -374,9 +395,15 @@ def analyze(directory: Path) -> dict[str, Any]:
     }
     for section in (ledger, generator, heavy, mcp, caddy, containers, drain, restart):
         out.update(section(run))
-    missing = [k for k in ("ledger_all", "gen_all", "gen_step_summary") if k not in out]
+    missing = [k for k in ("ledger_all", "gen_all", "gen_step_summary", "caddy", "containers", "drain") if k not in out]
     if "ledger_all" in out and not out["ledger_all"]["requests"]:
         missing.append("ledger_requests")
+    if "drain" in out and out["drain"]["polls"] == out["drain"]["failed_polls"]:
+        missing.append("health_samples")
+    if run.meta.get("heavy_rate", "0") != "0" and not out.get("heavy_all", {}).get("minutes"):
+        missing.append("heavy_all")
+    if run.meta.get("streams", "0") != "0" and not out.get("mcp", {}).get("opened"):
+        missing.append("mcp")
     out["missing"] = missing
     out["complete"] = not missing
     return out

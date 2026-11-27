@@ -8,10 +8,24 @@ PG_MAX=${3:?AGNES_PG_MAX_CONNECTIONS for all replicas together}
 shift 3
 OVERLAY=$HERE/replicas.yml
 [ -s "$OVERLAY" ] || { echo "no $OVERLAY; generate it with replica_overlay.py" >&2; exit 1; }
+B=$STATE/backup
 cd "$APP"
-if [ ! -d "$STATE/backup" ]; then
-  mkdir -p "$STATE/backup"; chmod 700 "$STATE" "$STATE/backup"
-  cp -p .env Caddyfile docker-compose*.yml "$STATE/backup"/
+mkdir -p "$STATE"
+chmod 700 "$STATE"
+if [ ! -f "$B/complete" ]; then
+  rm -rf "$B.partial"
+  mkdir "$B.partial"
+  cp -p .env Caddyfile docker-compose*.yml "$B.partial"/
+  docker exec "$(service_container app)" python -c '
+import json, sys
+from app.instance_overlay import overlay_path
+path = overlay_path()
+json.dump({"state": "present" if path.exists() else "absent", "text": path.read_text() if path.exists() else ""}, sys.stdout)
+' > "$B.partial/instance-overlay.json"
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["state"] in ("present", "absent")' "$B.partial/instance-overlay.json"
+  touch "$B.partial/complete"
+  rm -rf "$B"
+  mv "$B.partial" "$B"
 fi
 set_key() {
   if grep -q "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else printf '%s=%s\n' "$1" "$2" >> .env; fi
@@ -34,21 +48,14 @@ grep -q '^COMPOSE_FILE=.*docker-compose.stress-replicas.yml' .env \
   || sed -i 's|^\(COMPOSE_FILE=.*\)$|\1:docker-compose.stress-replicas.yml|' .env
 grep -q '^COMPOSE_FILE=.*docker-compose.stress-replicas.yml' .env \
   || { echo "COMPOSE_FILE missing from .env; add the overlay by hand" >&2; exit 1; }
-docker compose --profile standalone rm -sf app api >/dev/null 2>&1 || true
+STANDALONE=$(docker ps -aq --filter "label=com.docker.compose.project.working_dir=$APP" --filter label=com.docker.compose.service=app)
+[ -z "$STANDALONE" ] || echo "$STANDALONE" | xargs docker rm -f >/dev/null
 docker compose --profile tls up -d --remove-orphans
 docker compose --profile tls up -d --no-deps --force-recreate caddy
-if [ ! -f "$STATE/backup/instance-overlay.state" ]; then
-  docker exec "$(service_container api1)" python -c '
-import sys
-from app.instance_overlay import overlay_path
-path = overlay_path()
-sys.stdout.write(path.read_text() if path.exists() else "")
-' > "$STATE/backup/instance-overlay.yaml"
-  docker exec "$(service_container api1)" python -c '
-from app.instance_overlay import overlay_path
-print("present" if overlay_path().exists() else "absent")
-' > "$STATE/backup/instance-overlay.state"
-fi
+[ -z "$(docker ps -q --filter "label=com.docker.compose.project.working_dir=$APP" --filter label=com.docker.compose.service=app)" ] \
+  || { echo "the standalone app container is still running" >&2; exit 1; }
+ACTUAL=$(pg_query -c 'show max_connections')
+[ "$ACTUAL" -ge "$PG_MAX" ] || { echo "Postgres max_connections is $ACTUAL, below the requested $PG_MAX; this Postgres overlay does not read AGNES_PG_MAX_CONNECTIONS" >&2; exit 1; }
 for feature in "$@"; do sh "$HERE/set_feature.sh" "$feature" true; done
 grep -E '^(AGNES_TAG|AGNES_IMAGE_REPO|COMPOSE_FILE)=' .env
 docker compose ps --format '{{.Name}} {{.Status}}'
