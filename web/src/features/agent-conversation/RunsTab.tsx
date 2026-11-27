@@ -290,7 +290,7 @@ export function RunsTab({
           ) : (
             <SchedulesList
               schedules={sortSchedules(schedules)}
-              canRun={schedule.canRun}
+              canRun={(s) => s.enabled && schedule.canRun(s)}
               runPending={schedule.runPending}
               onRun={(s) => runNow.mutate(s)}
               onStop={runStop.enabled ? setStopping : undefined}

@@ -58,16 +58,27 @@ describe('ScheduleCard', () => {
     expect(remove).toHaveBeenCalledWith('default', 's1')
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2))
   })
-  it.each([
-    [
-      'a paused schedule runs once',
-      { schedule: { ...ROUTINE, enabled: false } },
-      ['Run now', 'Resume', 'Delete…'],
-    ],
-    ['no Run now where runs are unavailable', { runsAvailable: false }, ['Pause', 'Delete…']],
-  ])('%s', async (_name, options, expected) => {
-    renderCard({}, vi.fn(), options)
+  it('runs a paused schedule once without resuming it', async () => {
+    const runNow = vi.fn().mockResolvedValue({ run_id: 'r2', job_id: 'j2' })
+    const update = vi.fn()
+    renderCard({ runNow, update }, vi.fn(), { schedule: { ...ROUTINE, enabled: false } })
     await userEvent.click(screen.getByRole('button', { name: 'Schedule actions' }))
-    expect((await screen.findAllByRole('menuitem')).map((i) => i.textContent)).toEqual(expected)
+    expect((await screen.findAllByRole('menuitem')).map((i) => i.textContent)).toEqual([
+      'Run now',
+      'Resume',
+      'Delete…',
+    ])
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Run now' }))
+    expect(runNow).toHaveBeenCalledWith('default', 's1')
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('leaves out Run now where runs are unavailable', async () => {
+    renderCard({}, vi.fn(), { runsAvailable: false })
+    await userEvent.click(screen.getByRole('button', { name: 'Schedule actions' }))
+    expect((await screen.findAllByRole('menuitem')).map((i) => i.textContent)).toEqual([
+      'Pause',
+      'Delete…',
+    ])
   })
 })
