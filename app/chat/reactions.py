@@ -23,7 +23,7 @@ def excerpt_of(text: str, limit: int = EXCERPT_MAX) -> str:
 
 
 def _line(row: dict[str, Any]) -> str:
-    quoted = excerpt_of(row.get("excerpt") or "", _NOTE_EXCERPT).replace("”", "'")
+    quoted = excerpt_of(row.get("excerpt") or "", _NOTE_EXCERPT).replace("“", "'").replace("”", "'")
     target = f"your message “{quoted}”" if quoted else "one of your messages"
     if row.get("emoji") is None:
         return f"- took back their reaction to {target}"
