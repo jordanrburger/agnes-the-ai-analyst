@@ -153,6 +153,8 @@ import { Transcript } from './Transcript'
 import { useChatSession } from './useChatSession'
 import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
 import { useComposerContext } from './useComposerContext'
+import { useBubbleReactions } from './useBubbleReactions'
+import { BubbleActionsProvider, type BubbleTarget } from './bubbleActions'
 import { seedComposerDraft, useComposerDraft } from './useComposerDraft'
 import { useArtifactDock } from './useArtifactDock'
 import { useDiscussPrefill } from './useDiscussPrefill'
@@ -854,6 +856,21 @@ export const ChatPage = ({
   ) : null
   const readOnly = session.state.readOnly || topicClosed || earlier || readOnlyReason !== undefined
   const stuck = chatId !== null && readOnlyReason === undefined && cannotContinue(session.state)
+  const setReply = composerContext.setReply
+  const replyTo = useCallback(
+    (target: BubbleTarget) => {
+      setReply({ turnId: target.turnId, text: target.text, author: agent.label })
+      textareaRef.current?.focus()
+    },
+    [setReply, agent.label],
+  )
+  const bubbles = useBubbleReactions({
+    client,
+    chatId,
+    author: agent.label,
+    enabled: !readOnly,
+    onReply: replyTo,
+  })
   useEffect(() => {
     if (stuck) onCannotContinue?.()
   }, [stuck, onCannotContinue])
@@ -2315,6 +2332,8 @@ export const ChatPage = ({
     </div>
   )
   return (
-    <StopAskingContext.Provider value={approvalLevel.stopAsking}>{page}</StopAskingContext.Provider>
+    <StopAskingContext.Provider value={approvalLevel.stopAsking}>
+      <BubbleActionsProvider value={bubbles}>{page}</BubbleActionsProvider>
+    </StopAskingContext.Provider>
   )
 }

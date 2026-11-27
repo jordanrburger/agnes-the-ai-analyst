@@ -59,7 +59,15 @@ export const UserMessage = ({
       onRetry={failed ? () => onRetry(clientMsgId) : undefined}
       author={fromSomeoneElse ? message.senderEmail : undefined}
       collapseAfterPx={COLLAPSE_AFTER_PX}
-      quote={blocks.quote ?? message.quote}
+      quote={
+        blocks.replyTo !== null ? (
+          <span className="tw:line-clamp-2" title={blocks.replyTo}>
+            {blocks.replyTo}
+          </span>
+        ) : (
+          (blocks.quote ?? message.quote)
+        )
+      }
       actions={
         failed ? (
           <ButtonInline color="link" onClick={() => onDiscard(clientMsgId)}>

@@ -2169,6 +2169,14 @@ The conversations a person has with Agnes on the web, in Slack or Telegram, and 
 How a chat answer with one headline number is shown: the answer in one sentence, the number as a tile with its period and its change against a comparison, and what it is based on (the metric, the period, the filters, marking a filter Agnes chose rather than the question). The agent declares the card in its sources block; an answer without one, or with a table, a breakdown or several numbers, is shown as ordinary text. Exists only where the answer card is turned on.
 _Avoid_: KPI card, answer tile, business mode
 
+**Reaction**:
+An emoji a person puts on one bubble of an agent's message in a web chat, from a fixed set. The agent learns about new and taken-back reactions at the start of its next turn and does not answer them. A 👍 or 👎 also records the answer's rating.
+_Avoid_: Like, vote, thumbs (for the reaction itself)
+
+**Reply**:
+A person's message that quotes one bubble of an agent's earlier message, so the agent reads it as an answer to that bubble rather than to its latest message.
+_Avoid_: Quote (the Knowledge Graph's word), thread reply, follow-up
+
 **Chat card**:
 An approval or a question an agent raises in a conversation that waits for a person. Its outcome is what closed it: a person's answer, a timeout, a cancellation or the end of the conversation.
 _Avoid_: Prompt, request (alone)

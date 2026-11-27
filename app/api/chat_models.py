@@ -166,6 +166,18 @@ class FeedbackRecorded(BaseModel):
     updated_at: ChatStamp | None = None
 
 
+class BubbleReaction(BaseModel):
+    turn_id: str
+    anchor: str
+    emoji: str | None = None
+
+
+class BubbleReactions(BaseModel):
+    reactions: list[BubbleReaction] = []
+    choices: list[str] = []
+    quick: list[str] = []
+
+
 class ChatCostPricedAs(BaseModel):
     input_per_mtok: float
     output_per_mtok: float

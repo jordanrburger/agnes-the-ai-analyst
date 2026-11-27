@@ -1,0 +1,43 @@
+import { createContext, useContext } from 'react'
+
+export interface BubbleTarget {
+  turnId: string
+  anchor: string
+  text: string
+}
+
+export interface BubbleActionsApi {
+  author: string
+  quick: readonly string[]
+  more: readonly string[]
+  reactionOf: (turnId: string, anchor: string) => string | null
+  react: (target: BubbleTarget, emoji: string | null) => void
+  reply: (target: BubbleTarget) => void
+  downTurn: string | null
+  clearDown: () => void
+}
+
+const BubbleActionsContext = createContext<BubbleActionsApi | null>(null)
+
+export const BubbleActionsProvider = BubbleActionsContext.Provider
+
+export const useBubbleActions = () => useContext(BubbleActionsContext)
+
+export const reactionKey = (turnId: string, anchor: string) => `${turnId} ${anchor}`
+
+export const plainBubbleText = (text: string) => text.replace(/\s+/g, ' ').trim()
+
+export const bubbleAnchor = (text: string) => {
+  const plain = plainBubbleText(text)
+  let hash = 0x811c9dc5
+  for (let at = 0; at < plain.length; at++) {
+    hash ^= plain.charCodeAt(at)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return `b${hash.toString(16).padStart(8, '0')}${plain.length.toString(36)}`
+}
+
+export const bubbleTarget = (turnId: string | undefined, text: string): BubbleTarget | null => {
+  if (!turnId || !plainBubbleText(text)) return null
+  return { turnId, anchor: bubbleAnchor(text), text: text.trim() }
+}
