@@ -1154,6 +1154,11 @@ _AGENT_RUN_START_LEASE_S = 120
 #: module owns the source of truth for it.
 CONCURRENCY_CAP_ERROR_PREFIX = "concurrency_cap: "
 
+UNDELIVERED_PROMPT_ERROR = (
+    "Agnes could not confirm that the agent received the prompt. Check the agent's conversation before "
+    "starting it again, so the work is not done twice."
+)
+
 #: Prefix marking a `_run_agent_response` failure as a `response_format`
 #: schema-validation failure (V1b Task 7, C13). Duplicated (not imported)
 #: into `app/api/agent_runtime.py::_serialize_error` — same rationale as
@@ -1269,7 +1274,12 @@ def _run_agent_response(payload: dict) -> dict:
 
         assert_session_may_use_agent(chat_session_repo().get_session(payload["chat_id"]))
 
-    from app.chat.manager import ConcurrencyCapHit, get_current_chat_loop, get_current_chat_manager
+    from app.chat.manager import (
+        ConcurrencyCapHit,
+        UserMessagePersistedButUndelivered,
+        get_current_chat_loop,
+        get_current_chat_manager,
+    )
 
     manager = get_current_chat_manager()
     loop = get_current_chat_loop()
@@ -1362,6 +1372,10 @@ def _run_agent_response(payload: dict) -> dict:
         # `retry_in_seconds=None` on this kind (see `register_all_kinds()`
         # below) means this finalizes straight to `'failed'`, no retry loop.
         raise RuntimeError(f"{CONCURRENCY_CAP_ERROR_PREFIX}{exc}") from exc
+    except UserMessagePersistedButUndelivered as exc:
+        if exc.reason == "concurrency_cap":
+            raise RuntimeError(f"{CONCURRENCY_CAP_ERROR_PREFIX}{exc.__cause__}") from exc
+        raise RuntimeError(UNDELIVERED_PROMPT_ERROR) from exc
     except MandateRefused as exc:
         from app.chat.agent_outcome import mandate_refused_error
 
