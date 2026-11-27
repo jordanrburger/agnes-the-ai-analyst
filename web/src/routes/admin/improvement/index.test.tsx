@@ -278,7 +278,7 @@ describe('/admin/improvement', () => {
       { isAdmin: false, memoryReview: { curator: false, metric_owner: true } },
     )
     expect(
-      await screen.findByRole('button', { name: 'Approve m#metric:revenue/description' }),
+      await screen.findByRole('button', { name: 'Approve Revenue · description' }),
     ).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Conflicts' })).not.toBeInTheDocument()
   })
@@ -311,36 +311,45 @@ describe('/admin/improvement', () => {
     renderAt(
       '/admin/improvement?f=%7B%22check%22%3A%5B%22Couldn%27t%20check%22%5D%7D',
       {
-        'GET /api/memory/proposals': () =>
-          json({
-            proposals: [
-              proposal({
-                id: 'prop_error',
-                title: 'Errored run',
-                status: 'unverified',
-                evaluation: evaluation('error'),
-              }),
-              proposal({
-                id: 'prop_budget',
-                title: 'Spent budget',
-                status: 'unverified',
-                evaluation: evaluation('budget_exhausted'),
-              }),
-              proposal({
-                id: 'prop_nolift',
-                title: 'No lift',
-                status: 'unverified',
-                evaluation: evaluation('no_lift'),
-              }),
-              proposal({
-                id: 'prop_regression',
-                title: 'Regression',
-                status: 'unverified',
-                evaluation: evaluation('regression'),
-              }),
-              proposal({ id: 'prop_unchecked', title: 'Unchecked' }),
-            ],
-          }),
+        'GET /api/memory/proposals': (req) => {
+          const couldNotCheck = new URL(req.url).searchParams
+            .getAll('check')
+            .includes('could_not_check')
+          const all = [
+            proposal({
+              id: 'prop_error',
+              title: 'Errored run',
+              status: 'unverified',
+              evaluation: evaluation('error'),
+            }),
+            proposal({
+              id: 'prop_budget',
+              title: 'Spent budget',
+              status: 'unverified',
+              evaluation: evaluation('budget_exhausted'),
+            }),
+            proposal({
+              id: 'prop_nolift',
+              title: 'No lift',
+              status: 'unverified',
+              evaluation: evaluation('no_lift'),
+            }),
+            proposal({
+              id: 'prop_regression',
+              title: 'Regression',
+              status: 'unverified',
+              evaluation: evaluation('regression'),
+            }),
+            proposal({ id: 'prop_unchecked', title: 'Unchecked' }),
+          ]
+          return json({
+            proposals: couldNotCheck
+              ? all.filter((row) =>
+                  ['error', 'budget_exhausted'].includes(row.evaluation?.reason ?? ''),
+                )
+              : all,
+          })
+        },
       },
       { isAdmin: false },
     )
