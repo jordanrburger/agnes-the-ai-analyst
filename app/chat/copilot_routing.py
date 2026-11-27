@@ -304,6 +304,8 @@ def prepare_attempt(
     try:
         if background is not None:
             root_claim = copilot_background_runs.hold_worker_root(background, idle_timeout_ms)
+        elif copilot_background_runs.enabled():
+            root_claim = copilot_background_runs.hold_parent_root(session_id, idle_timeout_ms)
     except BackgroundRunRefused as exc:
         raise background_refusal(session_id, exc) from exc
     try:

@@ -121,7 +121,10 @@ unverified.
 
 With the Copilot engine enabled, every conversation without an explicitly
 chosen model uses automatic model choice, including new private web chats,
-agent conversations and topics. A conversation that earlier stayed on the
+agent conversations and topics. A conversation stays on one fixed model
+instead when its agent has a chosen model, when you chose a model for the
+conversation, or when your administrator set one model for all conversations
+to a model from a named provider. A conversation that earlier stayed on the
 smaller model switches to automatic model choice with your next message and
 keeps its history. You can keep working in the same conversation past one
 hour, including while an answer is in progress. Unattended work uses its

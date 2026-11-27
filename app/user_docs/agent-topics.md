@@ -13,8 +13,9 @@ Next to your main conversation with an agent you can keep **topics**: a client, 
 You open a topic yourself, or the agent opens one when you ask it to or when it meets a new matter while it works on its own, for example in a schedule. You can have a limited number of open topics with one agent; your administrator sets it, 20 by default. When you reach it, mark a resolved topic done to free a place.
 
 A topic uses [automatic model choice](/documentation/chats#automatic-model-choice)
-unless its agent has an explicitly chosen model, which takes precedence. The
-topic keeps its history across reconnects and runtime changes.
+unless its agent has an explicitly chosen model, which takes precedence, or
+your administrator set one model for all conversations to a model from a named
+provider, in which case the topic uses that model. The topic keeps its history across reconnects and runtime changes.
 
 Where enabled, a topic can keep
 [background work](/documentation/background-runs) running while you continue

@@ -2582,6 +2582,73 @@ def test_connected_transport_rechecks_budget_before_first_provider_body(routing_
     asyncio.run(run())
 
 
+def test_routed_foreground_call_is_refused_once_parent_and_background_spend_reach_the_run_budget(
+    copilot_app, monkeypatch
+):
+    from app.chat import copilot_background_runs
+    from src.observability.llm_context import LlmCallContext
+    from src.observability.llm_record import build_record
+    from src.repositories import copilot_background_runs_repo, llm_calls_repo
+
+    app, session, settings, _ = copilot_app
+    settings["features"]["agent_job_durable_runs"] = True
+    accepted_bodies = []
+
+    def record(session_id, cost):
+        row = build_record(
+            kind="generation",
+            context=LlmCallContext(session_id=session_id, turn_id="route-turn", user_id="route-owner"),
+            provider="anthropic",
+            upstream="anthropic",
+            model_requested="claude-haiku-5-5",
+            model_response=None,
+            usage={"input_tokens": 100, "output_tokens": 10},
+            latency_ms=7,
+            status="ok",
+        ).to_row()
+        row["cost_usd"] = cost
+        llm_calls_repo().insert_batch([row])
+
+    record(session.id, 0.4)
+    record("background-child-session", 0.7)
+    monkeypatch.setattr(
+        "app.agent_execution_policy.load_effective_profile", lambda agent_id, strict=True: {"run_budget_usd": 1.0}
+    )
+    monkeypatch.setattr(
+        copilot_background_runs_repo().__class__,
+        "cost_sessions",
+        lambda self, parent: sorted({parent, "background-child-session"}),
+    )
+    assert copilot_background_runs.enabled()
+
+    async def run():
+        await _ready(session)
+        ticket = ticket_repo().mint(session.id, "main")
+
+        def upstream_handler(request):
+            accepted_bodies.append(request.content)
+            return httpx.Response(200, json={"model": "claude-haiku-5-5", "usage": {"input_tokens": 1}})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(upstream_handler)) as upstream:
+            monkeypatch.setattr(broker, "_upstream_client", lambda: upstream)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+                response = await client.post(
+                    "/api/broker/anthropic/v1/messages",
+                    json=_body(),
+                    headers={
+                        "authorization": "Bearer " + ticket,
+                        "X-Agnes-Copilot-Tier": "light",
+                        "X-Agnes-Copilot-Reason": "routine",
+                    },
+                )
+        assert response.status_code == 429, response.text
+        assert response.json()["detail"] == {"code": "run_budget_exhausted"}
+        assert response.headers["x-agnes-budget-refusal"] == "run_budget_exhausted"
+        assert accepted_bodies == []
+
+    asyncio.run(run())
+
+
 def test_body_dispatch_holds_immutable_runner_reference_only_until_bytes_are_consumed(routing_app, monkeypatch):
     app, session, _, engine = routing_app
     accepted = []
