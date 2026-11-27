@@ -3741,6 +3741,13 @@ def register_foundation_tools(
           default). ``downloaded_at`` / ``upstream_changed_at`` (Keboola
           only) say when it was last pulled and when Storage last reported a
           change.
+        - ``quality``    — only on a table of a data package whose quality report
+          you can read, while quality reports are on: the table's ``table``
+          mark (score, grade, ``provisional``), the package's ``score``,
+          ``grade``, ``provisional``, ``measured_at`` and its ``package``.
+          It is the mark only: ``describe`` on a table of that package adds
+          the summary, the top recommendations and the counts; every finding
+          is on the package page its ``full_report`` links.
 
         Always call this first so you know what data is available.
         """

@@ -33652,6 +33652,7 @@ export interface components {
             partition_col?: string | null;
             platforms: string[];
             query_mode: string;
+            restriction?: components["schemas"]["CatalogTableRestriction"] | null;
             rows?: number | null;
             sample_questions: string[];
             size_bytes?: number | null;
@@ -33674,6 +33675,11 @@ export interface components {
             source_type?: string | null;
             sync_strategy?: string | null;
             upstream_changed_at?: string | null;
+        };
+        CatalogTableRestriction: {
+            hidden_columns: string[];
+            reason: string;
+            state: string;
         };
         CatalogTablesResponse: {
             count: number;

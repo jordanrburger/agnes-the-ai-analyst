@@ -270,6 +270,14 @@ class TestDataPackageQualityReportSmoke:
         assert schema.status_code == 200, schema.text
         marks = schema.json()["quality"]
         assert marks[0]["package"]["id"] == pkg_id and marks[0]["table"]["score"]["value"] == 94
+        listed = c.get("/api/v2/catalog", headers=_analyst_headers(seeded_app_both)).json()["tables"]
+        mark = next(t for t in listed if t["id"] == table_id)["quality"]
+        assert mark["package"]["id"] == pkg_id and mark["table"]["score"]["value"] == 94
+        assert mark["score"] == {"value": 87.6, "max": 100} and mark["measured_at"].startswith("2026-11-05")
+        assert "recommendations" not in mark and "summary" not in mark
+        monkeypatch.setattr(switches, "switch_value", real)
+        off = c.get("/api/v2/catalog", headers=_analyst_headers(seeded_app_both)).json()["tables"]
+        assert "quality" not in next(t for t in off if t["id"] == table_id)
         assert c.delete(url, headers=h).status_code == 204
         assert c.get(f"/api/admin/data-packages/{pkg_id}", headers=h).json()["quality_report"] is None
 
@@ -6848,8 +6856,7 @@ class TestSemanticLayerSmoke:
 
         assert c.post(f"/api/admin/semantic-sources/{source_id}/sync", headers=h).status_code == 200
         assert (
-            c.post("/api/admin/semantic-sources/preview", json={"source_id": source_id}, headers=h).status_code
-            == 200
+            c.post("/api/admin/semantic-sources/preview", json={"source_id": source_id}, headers=h).status_code == 200
         )
         assert c.delete(f"/api/admin/semantic-sources/{source_id}", headers=h).status_code == 204
 

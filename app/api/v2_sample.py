@@ -459,7 +459,6 @@ def _no_access_scope(table_id: str, user, conn) -> dict | None:
             "table": table_id,
             "restricted_by": "policy",
             "state": NO_ACCESS,
-            "request_access_packages": [],
         }
     ]
     return row_scope_payload([table_id], entries)
