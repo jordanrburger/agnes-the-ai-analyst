@@ -227,6 +227,11 @@ def test_an_escalation_names_where_it_goes_before_and_after_the_answer(env, emai
 
     r = _answer(fake, thread_ref=thread.thread_ref, verdict="escalate")
     assert r.status_code == 200 and r.json()["responder"] == requested["data"]["routes_to"], r.text
+    changed = [e["data"]["responder"] for e in fake.poll() if e["type"] == "responder.changed"]
+    assert changed == [r.json()["responder"]]
+    from app.worker.kinds_issue_triage import route
+
+    assert route({"issue_id": issue_id}) == {"routed": routes_to}
     from src.db_pg import get_engine
 
     with get_engine().begin() as conn:
