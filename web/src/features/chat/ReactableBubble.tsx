@@ -101,16 +101,14 @@ export const ReactableBubble = ({
       <div className="tw:flex tw:min-w-0 tw:flex-col tw:items-start tw:gap-1">
         {children}
         {chosen && (
-          <div className="tw:ml-3">
-            <IconButton
-              label={removeLabel(chosen)}
-              variant="secondary"
-              size="icon-sm"
-              onClick={() => api.react(target, null)}
-            >
-              <span className="tw:text-base tw:leading-none">{chosen}</span>
-            </IconButton>
-          </div>
+          <IconButton
+            label={removeLabel(chosen)}
+            variant="secondary"
+            size="icon-sm"
+            onClick={() => api.react(target, null)}
+          >
+            <span className="tw:text-base tw:leading-none">{chosen}</span>
+          </IconButton>
         )}
       </div>
       <div

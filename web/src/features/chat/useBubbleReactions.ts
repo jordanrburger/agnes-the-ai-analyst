@@ -80,7 +80,7 @@ export const useBubbleReactions = ({
           put(key, before, null)
           toast.error(
             errorStatus(error) === 501
-              ? 'Reactions need the Postgres app-state backend.'
+              ? "Reactions aren't available on this instance. Ask your admin."
               : "Couldn't save your reaction. Try again.",
           )
         })
