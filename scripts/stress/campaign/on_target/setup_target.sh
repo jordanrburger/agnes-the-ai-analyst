@@ -18,6 +18,7 @@ if [ ! -f "$B/complete" ]; then
   cp -p .env Caddyfile docker-compose*.yml "$B.partial"/
   for f in .env Caddyfile docker-compose*.yml; do echo "$f"; done > "$B.partial/files.txt"
   COMPOSE_FILE_LIST=$(sed -n 's/^COMPOSE_FILE=//p' .env | tail -1 | tr -d "\"'" | tr ':' ' ')
+  [ -n "$COMPOSE_FILE_LIST" ] || { echo "$APP/.env has no COMPOSE_FILE; the campaign needs an explicit list" >&2; exit 1; }
   for f in $COMPOSE_FILE_LIST; do
     [ -f "$B.partial/$f" ] || { echo "COMPOSE_FILE names $f, which is not in the backup" >&2; exit 1; }
   done

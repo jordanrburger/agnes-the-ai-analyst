@@ -22,6 +22,7 @@ fail() { echo "$*" >&2; exit 1; }
 for n in "$RATE" "$LOAD" "$WARMUP" "$STREAMS" "$HEAVY_RATE" "$HEAVY_ROWS" "$USERS" "$RECORD_BYTES" "$SAMPLE_SECONDS" "$HEALTH_SECONDS" "$SETTLE" "$STREAM_WAIT"; do
   [[ "$n" =~ ^[0-9]+$ ]] || fail "numeric parameters must be whole numbers, got $n"
 done
+(( SAMPLE_SECONDS > 0 && SAMPLE_SECONDS <= 30 )) || fail "STRESS_SAMPLER_SECONDS must be between 1 and 30 so the analysis sees every minute"
 DURATION=$(( WARMUP + LOAD ))
 (( DURATION > 0 && DURATION % WINDOW == 0 )) || fail "warm-up plus load ($DURATION s) must be a positive multiple of $WINDOW s"
 case "$RESTART" in
@@ -52,11 +53,13 @@ release_lock() {
     || { echo "could not release $LOCK on the generator; remove it by hand once no run is active" >&2; return 1; }
 }
 RESERVED=0
+generator_idle() { lg "pgrep -f '$MINE' >/dev/null; [ \$? -eq 1 ]"; }
 abort() {
   log "aborted: $*"
   if [ "$RESERVED" = 1 ]; then
-    lg "pkill -f '$MINE' ; true"
+    for _ in 1 2 3 4 5 6; do lg "pkill -f '$MINE' ; true"; generator_idle && break; sleep 5; done
     stop_monitors
+    generator_idle || { log "this run's generator processes did not stop; $LOCK stays held, stop them and remove it by hand"; exit 1; }
   fi
   release_lock
   exit 1
@@ -75,12 +78,19 @@ lg "mkdir $REMOTE/$G_RUN" || refuse "$G_RUN already exists on the generator; pic
 tg "sudo mkdir -p $STATE_DIR/runs && sudo mkdir $T_RUN" || refuse "$T_RUN already exists on the target; pick a new run name"
 RESERVED=1
 mkdir -p "$R"
-log "run $NAME rate=$RATE load=$LOAD restart=$RESTART warmup=$WARMUP streams=$STREAMS heavy_rate=$HEAVY_RATE heavy_rows=$HEAVY_ROWS users=$USERS bytes_per_record=$RECORD_BYTES"
 if [ "$RESTART_KIND" = container ]; then
   compose "--profile tls config --services" | grep -qx "$RESTART_WHAT" || abort "no compose service $RESTART_WHAT on the target"
 fi
-APIS=$(compose "ps --format '{{.Name}}'" | grep -E -- '-api[0-9]+-[0-9]+$' | sort -V)
-[ -n "$APIS" ] || abort "no api replicas found on the target"
+API_SERVICES=$(compose "--profile tls config --services" | grep -E '^api[0-9]+$' | sort -V)
+REPLICAS=$(echo "$API_SERVICES" | grep -c .)
+[ "$REPLICAS" -gt 0 ] || abort "the campaign compose set defines no api replicas"
+APIS=""
+for svc in $API_SERVICES; do
+  c=$(compose "ps --status running --format '{{.Name}}' $svc" | head -1)
+  [ -n "$c" ] || abort "api replica $svc is not running"
+  APIS="$APIS $c"
+done
+log "run $NAME rate=$RATE load=$LOAD restart=$RESTART replicas=$REPLICAS warmup=$WARMUP streams=$STREAMS heavy_rate=$HEAVY_RATE heavy_rows=$HEAVY_ROWS users=$USERS bytes_per_record=$RECORD_BYTES"
 for c in $APIS; do
   h=$(tg "sudo docker inspect -f '{{.Config.Hostname}}' $c")
   [ -n "$h" ] || abort "could not read the host name of $c"
@@ -149,8 +159,9 @@ while [ "$REMAINING" -gt 0 ]; do
 done
 log "load window over"
 stop_side_load
-for _ in $(seq 1 12); do lg "! pgrep -f '$STRESS_REMOTE_DIR/[c]oncurrent_load.py .*$MINE' >/dev/null" && break; sleep 5; stop_side_load; done
-lg "! pgrep -f '$STRESS_REMOTE_DIR/[c]oncurrent_load.py .*$MINE' >/dev/null" || abort "the side load did not stop; stop it by hand before the next run"
+side_load_idle() { lg "pgrep -f '$STRESS_REMOTE_DIR/[c]oncurrent_load.py .*$MINE' >/dev/null; [ \$? -eq 1 ]"; }
+for _ in $(seq 1 12); do side_load_idle && break; sleep 5; stop_side_load; done
+side_load_idle || abort "the side load did not stop"
 for _ in $(seq 1 30); do lg "test -f $REMOTE/$G_RUN/otlp.exit" && break; sleep 10; done
 sleep "$SETTLE"
 tg "sudo sh -c 'kill -0 \$(cat $T_RUN/caddy.pid)'" || { log "the Caddy log follower died during the run"; CADDY_DIED=1; }

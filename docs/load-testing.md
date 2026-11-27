@@ -485,7 +485,7 @@ incomplete.
 Tunables, from the environment, with the reference campaigns' values as defaults:
 `STRESS_WARMUP_SECONDS` 120, `STRESS_VIRTUAL_USERS` 250, `STRESS_BYTES_PER_RECORD`
 4000, `STRESS_STREAMS` 600 (0 turns them off), `STRESS_HEAVY_RATE` 330 per minute (0
-turns them off), `STRESS_HEAVY_ROWS` 100,000,000, `STRESS_SAMPLER_SECONDS` 10,
+turns them off), `STRESS_HEAVY_ROWS` 100,000,000, `STRESS_SAMPLER_SECONDS` 10 (at most 30),
 `STRESS_HEALTH_SECONDS` 60, `STRESS_SETTLE_SECONDS` 90, `STRESS_STREAM_WAIT_SECONDS`
 180, `STRESS_DETACH_SECONDS` 20 (how long a detaching remote start may take). The first line of `timeline.txt` records the
 values a run used.
@@ -503,7 +503,7 @@ Three records of the same run, because each one misses something the others see:
 | Record | File | Sees | Misses |
 |---|---|---|---|
 | Client | `otlp.jsonl`, `heavy.jsonl`, `mcp.jsonl` | what a sender experiences: every status, latency, retries, lost batches, timeouts, stream drops | where a failure came from |
-| Caddy log | `caddy-non200.txt`, `caddy-summary.txt` | every non-2xx answer on `/api/otlp` and `/api/query`, including the 502/503 Caddy writes itself when no replica takes the request | anything that was answered 200 |
+| Caddy log | `caddy-non200.txt`, `caddy-summary.txt` | every non-2xx answer on `/api/otlp` and `/api/query` (detail file), including the 502/503 Caddy writes itself when no replica takes the request, and all access entries per minute (summary totals) | which process wrote an error |
 | Outcome ledger | `ledger.csv` (`otlp_outcome_minutes`) | the application's own verdict per minute and replica: accepted, busy, client gone, slot wait | requests that never reached a replica |
 
 Beside them: `sampler.jsonl` (container CPU, throttling, memory, OOM, restarts, Caddy
@@ -535,7 +535,8 @@ minute and every minute from it, without one into the first and last 15 minutes.
 - **Client-side loss is not server-side loss**: `gen_*.lost_batches` counts batches the
   client never saw delivered after the exporter's retries. The ledger's
   `client_gone_stored` and `client_gone_lost` count requests where the receiver itself
-  saw the client leave, stored or not; an answer lost after the receiver recorded
+  saw the client leave, stored or not (`client_gone_lost` also counts handlers cancelled
+  by a shutdown, so it rises during a restart without any client leaving); an answer lost after the receiver recorded
   `accepted` shows in neither. Which client-lost batches landed can only be settled by
   matching batch identities against the stored events. `gen_step_summary.batches` splits delivery into
   first try, after retry, lost, dropped at the cap and dropped by the scheduler. A step marked
@@ -547,14 +548,18 @@ minute and every minute from it, without one into the first and last 15 minutes.
   replica's numbers stay valid), cores and throttled share per replica, memory growth;
   `drain` shows whether ingest kept up: the inbox (`inbox_pending_rows_max`,
   `inbox_oldest_pending_age_s_max`, `inbox_failed_rows_max`) for store-first ingest, the
-  projection (`behind_any` false, no failed jobs), and no `failed_polls`.
+  projection (`behind_any` false, no failed jobs), and no `failed_polls` (health) or
+  `inbox_failed_polls` (ingest status).
 - **`complete` must be true** (ledger rows, generator windows in every comparison
   window and its summary, the Caddy summary, container samples, valid health and inbox
-  polls, sampler rows covering the load with readable cgroup counters, OTLP access entries
-  in the Caddy summary, heavy-query minutes with successful queries for at least 90 % of
+  polls, sampler rows covering the load for every running measured container with
+  readable cgroup counters, OTLP access entries in the Caddy summary for every load
+  minute, heavy-query minutes with successful queries for at least 90 % of
   the load, MCP stream ticks covering the whole load with at least 95 % of the configured
-  streams open until the restart (`open_ok_min_in_load` shows the drop after it), and for an admin restart a
-  `restarting` acknowledgement from every replica it targets) and `t0_source` should be `generator`. Generator windows
+  streams open until the restart (`open_ok_min_in_load` shows the drop after it), and
+  for an admin restart of `api` a `restarting` acknowledgement from as many processes as
+  the compose set has api replicas, for any other target at least one; `restart_acks`
+  lists them all) and `t0_source` should be `generator`. Generator windows
   run on the generator's clock, so a comparison window uses only the generator windows
   wholly inside its minutes.
 - **After a restart**: `replica_share_after_pct` shows how quickly the restarted replicas

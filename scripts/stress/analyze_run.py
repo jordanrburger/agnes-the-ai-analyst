@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 import statistics
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
@@ -45,6 +46,7 @@ FAILED = {"failed"}
 TICK_GAP_S = 60
 STREAMS_KEPT = 0.95
 SAMPLE_GAP_S = 60
+MEASURED = re.compile(r"-(api\d+|gateway|worker|worker-light|caddy|postgres|redis)-\d+$")
 PROCESSING = {"processed", "processing_undecodable", "processing_failed"}
 
 
@@ -280,6 +282,7 @@ def caddy(run: Run) -> dict[str, Any]:
     by_status: dict[str, Counter[str]] = defaultdict(Counter)
     gateway_by_minute: dict[str, Counter[str]] = defaultdict(Counter)
     access: Counter[str] = Counter()
+    covered: dict[str, set[str]] = defaultdict(set)
     in_load = {m.strftime("%Y-%m-%dT%H:%M") for m in run.minutes}
     for line in path.read_text().splitlines():
         parts = line.split("\t")
@@ -290,6 +293,7 @@ def caddy(run: Run) -> dict[str, Any]:
             continue
         if status == "total":
             access[kind] += int(count)
+            covered[kind].add(minute)
             continue
         by_status[kind][status] += int(count)
         if status in ("502", "503", "504"):
@@ -298,6 +302,7 @@ def caddy(run: Run) -> dict[str, Any]:
         "caddy": {
             "load_minutes_only": True,
             "access_entries": dict(access),
+            "load_minutes_without_otlp_access": sorted(in_load - covered["/api/otlp"]),
             "non_2xx_by_status": {k: dict(v) for k, v in by_status.items()},
             "gateway_errors_by_minute": {k: dict(sorted(v.items())) for k, v in gateway_by_minute.items()},
         }
@@ -339,16 +344,20 @@ def containers(run: Run) -> dict[str, Any]:
     rows = [r for r in jsonl(run.dir / "sampler.jsonl") if low <= r["t"] <= high]
     if len(rows) < 3:
         return {}
-    times = [r["t"] for r in rows]
-    covers = (
-        times[0] <= low + SAMPLE_GAP_S
-        and times[-1] >= high - SAMPLE_GAP_S
-        and all(b - a < SAMPLE_GAP_S for a, b in zip(times, times[1:]))
-    )
-    names = sorted({name for row in rows for name in row["c"]})
+    measured = sorted({n for r in rows for n, c in r["c"].items() if MEASURED.search(n) and c["status"] == "running"})
+    covers = bool(measured)
+    for name in measured:
+        times = [r["t"] for r in rows if name in r["c"]]
+        covers = (
+            covers
+            and times[0] <= low + SAMPLE_GAP_S
+            and times[-1] >= high - SAMPLE_GAP_S
+            and all(b - a < SAMPLE_GAP_S for a, b in zip(times, times[1:]))
+        )
+    names = measured
     result: dict[str, Any] = {}
     for name in names:
-        own = [r for r in rows if name in r["c"]]
+        own = [r for r in rows if name in r["c"] and r["c"][name]["status"] == "running"]
         samples = [r["c"][name] for r in own]
         periods = lifetime_delta(own, name, "nr_periods", run.load_start)
         usage, usage_from = lifetime_span(own, name, "usage_usec", run.load_start)
@@ -468,7 +477,7 @@ def analyze(directory: Path) -> dict[str, Any]:
         and out["mcp"].get("ticks_cover_load")
     ):
         missing.append("mcp_streams_in_load")
-    if "caddy" in out and not out["caddy"]["access_entries"].get("/api/otlp"):
+    if "caddy" in out and out["caddy"]["load_minutes_without_otlp_access"]:
         missing.append("caddy_access_entries")
     if "containers" in out and not out.get("sampler_covers_load"):
         missing.append("sampler_coverage")
@@ -477,8 +486,8 @@ def analyze(directory: Path) -> dict[str, Any]:
     restart_spec = run.meta.get("restart", "none")
     if restart_spec.startswith("admin:"):
         restarting = out.get("restart_restarting", 0)
-        expected = len(replica_hosts(run.dir / "replicas.txt")) if restart_spec.startswith("admin:api@") else 1
-        if restarting < expected:
+        expected = int(run.meta.get("replicas", "0")) if restart_spec.startswith("admin:api@") else 1
+        if not expected or restarting < expected:
             missing.append("restart_acks")
         out["restart_expected_min"] = expected
     out["missing"] = missing
