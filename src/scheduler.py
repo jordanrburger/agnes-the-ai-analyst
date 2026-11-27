@@ -651,7 +651,7 @@ def _parse_timestamp(iso_string: str) -> datetime | None:
     # Fallback: try common formats
     for fmt in ("%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S"):
         try:
-            return datetime.strptime(iso_string, fmt)
+            return datetime.strptime(iso_string, fmt).replace(tzinfo=UTC)
         except ValueError:
             continue
 

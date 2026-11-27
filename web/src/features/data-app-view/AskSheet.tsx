@@ -1,7 +1,8 @@
-import { MessageSquare, Plus, Trash2, X } from 'lucide-react'
+import { Button, ButtonInline } from '@keboola/design'
+import { Archive, Plus, X } from 'lucide-react'
 import { IconButton } from '../../patterns/IconButton'
 import { AppAskThread } from './AppAskThread'
-import type { AskChat } from './askHistory'
+import { ASK_TABS, type AskChat } from './askHistory'
 import type { ChatApi } from '../chat/api'
 import type { ChatSession } from '../chat/useChatSession'
 import { useState, type ReactNode } from 'react'
@@ -12,6 +13,9 @@ export interface AskSheetProps {
   client: ChatApi
   chatId: string | null
   chats: AskChat[]
+  historyFailed?: boolean
+  hasOlder?: boolean
+  onRetryHistory?: () => void
   onSelect: (id: string | null, agentId?: string | null) => void
   onForget: (id: string) => void
   onClose: () => void
@@ -25,6 +29,9 @@ export function AskSheet({
   client,
   chatId,
   chats,
+  historyFailed = false,
+  hasOlder = false,
+  onRetryHistory,
   onSelect,
   onForget,
   onClose,
@@ -48,45 +55,60 @@ export function AskSheet({
             <span
               role="tab"
               aria-selected
-              aria-label="New conversation"
-              title="New conversation"
-              className="tw:inline-flex tw:h-7 tw:w-7 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:bg-primary/10 tw:text-primary"
+              className="tw:inline-flex tw:h-7 tw:shrink-0 tw:items-center tw:rounded-md tw:bg-primary/10 tw:px-2.5 tw:text-xs tw:font-medium tw:text-primary"
             >
-              <MessageSquare aria-hidden size={14} />
+              New conversation
             </span>
           )}
           {chats.map((chat) => (
             <span
               key={chat.id}
-              className="tw:inline-flex tw:shrink-0 tw:items-center"
+              className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-0.5"
               onMouseEnter={() => setNear(chat.id)}
               onMouseLeave={() => setNear((current) => (current === chat.id ? null : current))}
               onFocus={() => setNear(chat.id)}
               onBlur={() => setNear((current) => (current === chat.id ? null : current))}
             >
-              <IconButton
+              <Button
+                type="button"
                 role="tab"
                 aria-selected={chat.id === chatId}
-                label={chat.title}
+                title={chat.title}
                 variant={chat.id === chatId ? 'secondary' : 'invisible'}
-                size="icon-sm"
+                size="small"
                 onClick={() => onSelect(chat.id, chat.agentId)}
               >
-                <MessageSquare aria-hidden size={14} />
-              </IconButton>
-              {near === chat.id && (
+                <span className="tw:block tw:max-w-48 tw:truncate" title={chat.title}>
+                  {chat.title}
+                </span>
+              </Button>
+              {(near === chat.id || chat.id === chatId) && (
                 <IconButton
-                  label={`Delete ${chat.title}`}
-                  tooltip="Delete conversation"
-                  variant="danger"
+                  label={`Archive ${chat.title}`}
+                  tooltip="Archive conversation"
+                  variant="invisible"
                   size="icon-sm"
                   onClick={() => onForget(chat.id)}
                 >
-                  <Trash2 aria-hidden size={14} />
+                  <Archive aria-hidden size={14} />
                 </IconButton>
               )}
             </span>
           ))}
+          {hasOlder && (
+            <span className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-1 tw:text-xs tw:text-muted-foreground">
+              Only your {ASK_TABS} newest conversations are shown here.
+            </span>
+          )}
+          {historyFailed && (
+            <span
+              role="status"
+              className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-1.5 tw:text-xs tw:text-muted-foreground"
+            >
+              Earlier conversations couldn’t be loaded.
+              {onRetryHistory && <ButtonInline onClick={onRetryHistory}>Try again</ButtonInline>}
+            </span>
+          )}
         </div>
         <IconButton
           label="New conversation"

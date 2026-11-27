@@ -2352,6 +2352,10 @@ class TestDrafts:
         assert r.status_code == 500, r.text
         assert r.json()["detail"] == "owner_not_found"
 
+    def test_get_names_the_owner(self, client_as_user, seeded_repo_with_commit):
+        detail = client_as_user.get("/api/data-apps/sapp").json()
+        assert detail["owner_name"] == "Owner"
+
     def test_get_inlines_drafts(self, client_as_user, seeded_repo_with_commit):
         d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
         detail = client_as_user.get("/api/data-apps/sapp").json()

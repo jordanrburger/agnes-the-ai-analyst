@@ -11,6 +11,7 @@ import {
 } from './testing/fixtures'
 import { RUNS_PAGE } from './keys'
 import { startedBy, stepName } from './runs'
+import * as harness from './testing/harness'
 import { bodyOf, json, renderAt, requestsTo, stubFetch } from './testing/harness'
 
 vi.mock('../../patterns/FlowDiagram', () => ({ FlowDiagram: () => null }))
@@ -29,6 +30,10 @@ const runList = () => screen.findByRole('list', { name: 'Runs' })
 const openRun = async (name: RegExp) => {
   const list = await runList()
   fireEvent.click(within(list).getAllByRole('button', { name })[0]!)
+  const router = harness.latestRouter!
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ tab: 'diagram' }))
+  const run = (router.state.location.search as { run: string }).run
+  await router.navigate({ href: `${RUNS}&run=${run}` })
   await screen.findByRole('button', { name: 'All runs' })
 }
 const manyRuns = (from: number, count: number) =>
@@ -36,13 +41,40 @@ const manyRuns = (from: number, count: number) =>
 
 describe('Workflow runs', () => {
   it('shows the summary above the list and titles runs by mode', async () => {
-    renderAt(RUNS)
+    renderAt(RUNS, {
+      [`GET ${RUNS_PATH}/summary`]: () => json({ ...RUNS_SUMMARY, runs: 6 }),
+    })
     const list = await runList()
     expect(await screen.findByText('Steps run')).toBeInTheDocument()
     expect(screen.getByText('$1.50')).toBeInTheDocument()
     expect(within(list).getAllByText('Test run')).toHaveLength(1)
     expect(within(list).getAllByText('Live run')).toHaveLength(1)
     expect(within(list).queryByText('Test')).toBeNull()
+  })
+
+  it('leaves the summary tiles out for a handful of runs', async () => {
+    renderAt(RUNS)
+    await runList()
+    await waitFor(() => expect(requestsTo('GET', `${RUNS_PATH}/summary`).length).toBeGreaterThan(0))
+    expect(screen.queryByText('Steps run')).toBeNull()
+  })
+
+  it('folds consecutive live failures with the same reason into one row that opens to the runs', async () => {
+    const failed = (id: string) => ({
+      ...RUN_LIVE,
+      id,
+      state: 'failed',
+      failure_reason: 'An approval was refused.',
+      finished_at: '2026-10-27T08:05:00Z',
+    })
+    renderAt(RUNS, {
+      [`GET ${RUNS_PATH}`]: () => json({ data: [failed('f3'), failed('f2'), failed('f1')] }),
+    })
+    const list = await runList()
+    const fold = within(list).getByRole('button', { name: /Failed 3× since/ })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1)
+    fireEvent.click(fold)
+    expect(await within(list).findAllByRole('button', { name: /Schedule, / })).toHaveLength(3)
   })
 
   it('says on the row what a waiting, rejected or failed run is, and never shows the raw error', async () => {
@@ -53,14 +85,20 @@ describe('Workflow runs', () => {
           data: [
             { ...RUN_LIVE, id: 'r-wait', state: 'waiting_for_approval' },
             { ...RUN_LIVE, id: 'r-rej', state: 'rejected', error: secret },
-            { ...RUN_TEST, id: 'r-fail', state: 'failed', error: secret },
+            {
+              ...RUN_TEST,
+              id: 'r-fail',
+              state: 'failed',
+              error: secret,
+              failure_reason: 'A step failed.',
+            },
           ],
         }),
     })
     const list = await runList()
     expect(within(list).getByText(/Waiting for someone to approve an action\./)).toBeInTheDocument()
     expect(within(list).getByText(/An approval was refused or ran out\./)).toBeInTheDocument()
-    expect(within(list).getByText(/Open the run to see why\./)).toBeInTheDocument()
+    expect(within(list).getByText(/A step failed\./)).toBeInTheDocument()
     expect(screen.queryByText(/sk-secret/)).toBeNull()
   })
 
@@ -119,8 +157,14 @@ describe('Workflow runs', () => {
       within(list).getByRole('button', { name: /^(?!More for).*Schedule/ }),
     ).toBeInTheDocument()
     fireEvent.click(within(list).getByRole('button', { name: /^(?!More for).*Test/ }))
+    await waitFor(() =>
+      expect(harness.latestRouter!.state.location.search).toMatchObject({
+        tab: 'diagram',
+        run: RUN_TEST.id,
+      }),
+    )
+    await harness.latestRouter!.navigate({ href: `${RUNS}&run=${RUN_TEST.id}` })
     expect(await screen.findByText('escalate')).toBeInTheDocument()
-    expect(requestsTo('GET', `/api/workflow-runs/${RUN_TEST.id}`)).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: /notify/i }))
     expect(await screen.findByText(/Nothing was sent for slack.post_message/)).toBeInTheDocument()
   })
@@ -310,6 +354,36 @@ describe('Workflow runs', () => {
     fireEvent.click(screen.getByRole('button', { name: 'All runs' }))
     await runList()
     await waitFor(() => expect(requestsTo('GET', RUNS_PATH).length).toBeGreaterThan(before))
+  })
+
+  it('names who refused an approval and why, by the step title, with the fixes in the note', async () => {
+    const failed = { ...RUN_LIVE, state: 'failed', error: 'approval denied for step notify' }
+    renderAt(RUNS, {
+      'GET /api/workflow-runs/run-live': () =>
+        json({
+          ...RUN_LIVE_DETAIL,
+          run: failed,
+          steps: RUN_LIVE_DETAIL.steps.map((step) => ({
+            ...step,
+            state: 'failed',
+            decision: { error: 'approval denied' },
+            approval: {
+              outcome: 'denied',
+              decided_via: 'person',
+              decided_by_name: 'Dana',
+              agent_slug: null,
+              reason: 'wrong recipient',
+              decided_at: '2026-10-27T08:00:03Z',
+            },
+          })),
+        }),
+    })
+    await openRun(/Schedule/)
+    expect(
+      (await screen.findAllByText(/Dana refused the approval of 'Notify': wrong recipient/)).length,
+    ).toBeGreaterThan(0)
+    expect(screen.queryByText(/approval denied for step notify/)).toBeNull()
+    expect(screen.queryByText('What is happening')).toBeNull()
   })
 
   it('offers no Cancel for a run that has finished', async () => {
@@ -510,7 +584,7 @@ describe('Workflow runs', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Load older runs' }))
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(2 * RUNS_PAGE))
     newest = [{ ...RUN_TEST, id: `run-${3 * RUNS_PAGE}` }, ...newest.slice(0, RUNS_PAGE - 1)]
-    fireEvent.click(within(list).getAllByRole('button', { name: /Test/ })[0]!)
+    await act(() => harness.latestRouter!.navigate({ href: `${RUNS}&run=run-1` }))
     fireEvent.click(await screen.findByRole('button', { name: 'All runs' }))
     const refreshed = await runList()
     await waitFor(() => expect(within(refreshed).getAllByRole('listitem')).toHaveLength(RUNS_PAGE))
@@ -582,6 +656,7 @@ describe('Workflow run labels', () => {
         }),
     })
     await openRun(/Test/)
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
     expect(await screen.findAllByText('Started by')).toHaveLength(1)
     expect(screen.getByText('Petr, by hand')).toBeInTheDocument()
   })

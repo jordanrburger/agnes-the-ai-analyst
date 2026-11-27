@@ -59,3 +59,23 @@ def test_a_checked_preview_never_asks_for_a_hand_off():
     content, sent = _preview(httpx.Response(200, json=checked), HIDDEN)
     assert _body(content)["valid"] is True
     assert [r.url.path.rsplit("/", 1)[-1] for r in sent if "/edits/" in r.url.path] == ["preview"]
+
+
+def test_a_preview_on_the_turns_working_copy_sends_only_the_operations_and_answers_without_the_copy():
+    checked = {"valid": True, "errors": [], "definition": {"workflow": "w"}, "yaml": "workflow: w\n", "ops": []}
+    sent: list[httpx.Request] = []
+    real_client = httpx.AsyncClient
+
+    def factory(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(
+            lambda request: sent.append(request) or httpx.Response(200, json=checked)
+        )
+        return real_client(*args, **kwargs)
+
+    mcp = MCPServer("test")
+    register_foundation_tools(mcp, base_url="http://internal", headers_fn=lambda: {"Authorization": "Bearer t"})
+    tool = mcp._tool_manager.get_tool("workflow_edit_preview")
+    with patch("app.api.mcp.foundation_tools.httpx.AsyncClient", side_effect=factory):
+        content = asyncio.run(tool.fn(artifact_id="wf-1", ops=OPS, base_version=3, working_copy=True))
+    assert json.loads(sent[-1].content) == {"ops": OPS, "base_version": 3, "working_copy": True}
+    assert _body(content) == {"valid": True, "errors": [], "ops": []}

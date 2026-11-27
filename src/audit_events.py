@@ -5400,6 +5400,21 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An Editor read a workflow run with its step outputs, attempts and receipts.",
     ),
+    "workflow.step_data.query": AuditEvent(
+        "workflow.step_data.query",
+        "read",
+        "The agent of a running workflow step queried the tables its step names, as the workflow's owner.",
+    ),
+    "workflow.step_data.search": AuditEvent(
+        "workflow.step_data.search",
+        "read",
+        "The agent of a running workflow step searched a collection its step names, as the workflow's owner.",
+    ),
+    "workflow.step_data.read": AuditEvent(
+        "workflow.step_data.read",
+        "read",
+        "The agent of a running workflow step read a file of a collection its step names, as the workflow's owner.",
+    ),
     "workflow.version.create": AuditEvent(
         "workflow.version.create",
         "mutation",

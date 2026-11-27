@@ -8,8 +8,11 @@ export const MODEL_BUSY_COPY =
 export const answerBrokeCopy = (brand: string) =>
   `${brand} couldn't finish this answer. Nothing is wrong on your side, so you can ask again.`
 
+export const chatLimitReached = (cap: number | null) =>
+  `You've reached the limit of ${cap ? `${pluralize(cap, 'chat')} running` : 'chats running'} at once.`
+
 export const chatLimitCopy = (cap: number | null) =>
-  `You've reached the limit of ${cap ? `${pluralize(cap, 'chat')} running` : 'chats running'} at once. Your question is back in the box.`
+  `${chatLimitReached(cap)} Your question is back in the box.`
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)

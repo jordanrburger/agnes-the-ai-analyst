@@ -393,11 +393,16 @@ def refuse_protected_right_on_unit_group(group_id: str, resource_type: str) -> N
 def refuse_full_data_access_on_unchosen_group(group_id: str, resource_type: str) -> None:
     if resource_type != ResourceType.FULL_DATA_ACCESS.value:
         return
+    from app.auth.group_write_policy import sync_managed_reason
     from src.repositories import user_group_members_repo, user_groups_repo
 
     group = user_groups_repo().get(group_id) or {}
     members = user_group_members_repo().list_members_for_group(group_id)
-    if group.get("owner_id") or any(row.get("source") not in _CHOSEN_MEMBERSHIP_SOURCES for row in members):
+    if (
+        group.get("owner_id")
+        or sync_managed_reason(group) is not None
+        or any(row.get("source") not in _CHOSEN_MEMBERSHIP_SOURCES for row in members)
+    ):
         raise unit_group_protected_right_refusal(
             f"This group has members that something other than an admin adds, so it can't hold "
             f"{_right_label(resource_type)}. Grant it to a group whose members you choose."

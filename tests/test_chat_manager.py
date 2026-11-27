@@ -1918,6 +1918,12 @@ def test_daily_spend_prices_each_turn_at_its_own_model():
     assert [frame_spend_usd(turn) for turn in turns] == pytest.approx([6.2, 0.1, 2.25, 0.75])
 
 
+def test_daily_spend_prices_one_hour_cache_writes_at_twice_the_input_rate():
+    written = {"model": "claude-opus-5-5", "tokens_in": 0, "tokens_out": 0, "cache_creation_tokens": 1_000_000}
+    assert frame_spend_usd(written) == pytest.approx(5.0)
+    assert frame_spend_usd({**written, "cache_creation_1h_tokens": 1_000_000}) == pytest.approx(8.0)
+
+
 def test_turn_buffer_cleared_after_assistant_message(manager: ChatManager):
     """After a full turn completes (assistant_message frame), a newly added
     sink must NOT receive any token replay."""
@@ -3593,9 +3599,8 @@ def test_spawn_stages_wheel_and_context_for_a_bind_mounting_provider(manager: Ch
         assert staged_wheel == b"later application wheel"
 
 
-@pytest.mark.parametrize("delivery", ["mounted", "different_mount", "absent"])
 def test_boot_staging_retains_history_before_ready_with_a_captured_wheel(
-    manager: ChatManager, tmp_path: Path, monkeypatch, delivery
+    manager: ChatManager, tmp_path: Path, monkeypatch
 ):
     import hashlib
 
@@ -3604,18 +3609,11 @@ def test_boot_staging_retains_history_before_ready_with_a_captured_wheel(
         SANDBOX_CONTEXT_RESTORE,
         SANDBOX_WHEEL_READY,
         AgnesWheelArtifact,
-        cache_agnes_wheel,
     )
 
-    monkeypatch.setattr("app.utils.get_data_dir", lambda: tmp_path / "data")
     data = b"captured application wheel"
     artifact = AgnesWheelArtifact("agnes-1.0-py3-none-any.whl", data, hashlib.sha256(data).hexdigest())
-    mounted = cache_agnes_wheel(artifact)
-    handle = SimpleNamespace(mounted_cli_wheel=mounted if delivery == "mounted" else None)
-    if delivery == "different_mount":
-        handle.mounted_cli_wheel = cache_agnes_wheel(
-            AgnesWheelArtifact(artifact.filename, b"older wheel", hashlib.sha256(b"older wheel").hexdigest())
-        )
+    handle = SimpleNamespace()
     staged = {}
 
     async def stage(actual, path, value):
@@ -3634,12 +3632,7 @@ def test_boot_staging_retains_history_before_ready_with_a_captured_wheel(
     assert "verified prior answer" in staged[SANDBOX_CONTEXT_RESTORE]
     assert "prior question" in staged[SANDBOX_CONTEXT_HISTORY]
     assert list(staged)[-1] == SANDBOX_WHEEL_READY
-    wheel_path = "/tmp/agnes-cli/" + mounted.filename
-    if delivery == "mounted":
-        assert wheel_path not in staged
-        assert mounted.source.read_bytes() == data
-    else:
-        assert staged[wheel_path] == data
+    assert staged["/tmp/agnes-cli/" + artifact.filename] == data
 
 
 def test_agnes_server_url_resolution_chain(monkeypatch):

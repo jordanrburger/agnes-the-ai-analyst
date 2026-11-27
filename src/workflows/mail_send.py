@@ -19,7 +19,7 @@ MAX_DISPLAY_NAME = 80
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _DISPLAY_FORBIDDEN = re.compile(r'[\x00-\x1f\x7f"<>\\]')
 
-Status = Literal["accepted", "rejected", "unknown", "blocked"]
+Status = Literal["accepted", "rejected", "unknown", "blocked", "not_sent"]
 
 
 @dataclass(frozen=True)
@@ -94,6 +94,10 @@ def _reply_text(reply: object) -> str:
     return str(reply)[:300]
 
 
+def _refusal(code: int) -> Status:
+    return "not_sent" if 400 <= code < 500 else "rejected"
+
+
 def deliver(
     message: EmailMessage,
     *,
@@ -123,7 +127,7 @@ def deliver(
             smtp.login(settings.user, settings.password)
         code, reply = smtp.mail(envelope_from)
         if code != 250:
-            return MailOutcome("rejected", f"the relay refused the sender ({code})")
+            return MailOutcome(_refusal(code), f"the relay refused the sender ({code})")
         refused = []
         for recipient in recipients:
             code, reply = smtp.rcpt(recipient)
@@ -135,7 +139,7 @@ def deliver(
             return MailOutcome("rejected", f"the relay refused {len(refused)} of {len(recipients)} recipients")
         code, reply = smtp.docmd("DATA")
         if code != 354:
-            return MailOutcome("rejected", f"the relay did not accept DATA ({code})")
+            return MailOutcome(_refusal(code), f"the relay did not accept DATA ({code})")
         if before_data is not None:
             try:
                 reason = before_data()
@@ -148,9 +152,11 @@ def deliver(
         smtp.send(wire)
         code, reply = smtp.getreply()
     except (smtplib.SMTPException, OSError, TimeoutError) as exc:
+        if isinstance(exc, smtplib.SMTPAuthenticationError):
+            return MailOutcome("rejected", f"the relay refused the login ({exc.smtp_code})")
         if phase == "body_sent":
             return MailOutcome("unknown", f"the connection failed after the message was sent: {type(exc).__name__}")
-        return MailOutcome("rejected", f"the relay could not be used: {type(exc).__name__}")
+        return MailOutcome("not_sent", f"the relay could not be used: {type(exc).__name__}")
     finally:
         if smtp is not None:
             if not abandoned:

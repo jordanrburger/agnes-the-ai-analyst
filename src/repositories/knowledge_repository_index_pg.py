@@ -17,6 +17,7 @@ from src.search.words import words
 _FTS_CONFIG = "simple"
 _MAX_TERMS = 8
 _CANDIDATE_CAP = 2000
+_RETIRE_TIMEOUT_MS = 30_000
 DAILY_ACTION_ITEMS_PATTERN = r"(^|/)action-items(/|-[0-9]{4}-[0-9]{2}-[0-9]{2}[^/]*$)"
 
 
@@ -394,6 +395,34 @@ class KnowledgeRepositoryIndexPgRepository:
                 ).scalar():
                     found.add(key)
         return found
+
+    def drop_retired_vectors(self, *, reader: RepositoryReader, keep_model: str, limit: int) -> int:
+        reader.require_vector_state()
+        dim = BUILTIN_MODELS[keep_model][1]
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_RETIRE_TIMEOUT_MS}"))
+            removed = conn.execute(
+                sa.text(
+                    "DELETE FROM knowledge_repository_chunk_vectors WHERE ctid IN (SELECT o.ctid FROM "
+                    "knowledge_repository_chunk_vectors o WHERE o.model <> :model AND (EXISTS (SELECT 1 FROM "
+                    "knowledge_repository_chunk_vectors k WHERE k.chunk_id = o.chunk_id AND k.model = :model) "
+                    "OR EXISTS (SELECT 1 FROM knowledge_repository_chunks c WHERE c.id = o.chunk_id "
+                    "AND cardinality(c.embedding) = :dim)) LIMIT :limit)"
+                ),
+                {"model": keep_model, "dim": dim, "limit": int(limit)},
+            ).rowcount
+            if removed < limit:
+                removed += conn.execute(
+                    sa.text(
+                        "UPDATE knowledge_repository_chunks SET embedding = NULL WHERE ctid IN "
+                        "(SELECT c.ctid FROM knowledge_repository_chunks c WHERE c.embedding IS NOT NULL "
+                        "AND cardinality(c.embedding) <> :dim AND EXISTS (SELECT 1 FROM "
+                        "knowledge_repository_chunk_vectors v WHERE v.chunk_id = c.id AND v.model = :model) "
+                        "LIMIT :limit)"
+                    ),
+                    {"model": keep_model, "dim": dim, "limit": int(limit) - removed},
+                ).rowcount
+        return removed
 
     def owners_missing_embeddings(self, *, reader: RepositoryReader, model: str, limit: int) -> list[str]:
         reader.require_relabel_sweep()

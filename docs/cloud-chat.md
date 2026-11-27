@@ -339,6 +339,14 @@ runaway-conversation guard — ten context windows of re-sent input; the
 per-sender daily spend cap is the cost control. When it trips, the user is
 told the conversation has reached its token budget and to start a new one;
 the reason string surfaces to operators as `max_session_tokens_exhausted`.
+Two kinds of conversation count from a fresh start instead of from their
+first message: an agent's main conversation and topics count from their
+current segment, and a workflow designer conversation (profile
+`workflow-designer`) counts from its last clear. A designer conversation that
+has reached the budget is cleared by the server before the socket admits the
+next message, with a divider whose stored part carries
+`reason: "length_limit"`, so the person keeps working in the same
+conversation instead of being refused; a clear by hand resets the count too.
 
 **Session lifecycle.** What a session holds depends on the provider:
 under `docker` it is a per-session container; under `kai-agent` it is a
@@ -524,8 +532,7 @@ while on the Claude harness the agent decides to plan. Differences: Claude
 Code also blocks its own file edit tools in plan mode, which Copilot does not
 have; on Copilot plan mode refuses background runs, and every other call
 still goes through the approval gate. Plan mode lasts, across turns, until
-the plan is approved or rejected or the runner restarts. Subagents, in fast and routed conversations
-alike, can neither enter or leave plan mode nor start or change a background
+the plan is approved or rejected or the runner restarts. Subagents can neither enter or leave plan mode nor start or change a background
 run: the gate refuses those calls from a child, and the plan tools' handlers
 act only for the conversation's own session.
 
@@ -600,7 +607,11 @@ save](CONFIGURATION.md#copilot-model-routing) after deploying compatible gateway
 worker and sidecar images.
 
 Historical experimental gateway references (`copilot-gateway:` or protocol
-`5`) remain protected records. The active foreground experiment is removed;
+`5`) remain protected records. So do the retired lightweight conversation's
+protocols `0` (pending) and `4`: a conversation that still carries one retires
+that executor with verified termination on its next message or attach, then
+continues in the same conversation with its saved history on automatic model
+routing. The active foreground experiment is removed;
 these references cannot be resumed as Docker sandboxes or cleared to select
 another runtime without proof that their original executor stopped. Resolve
 such a reference through verified retirement before replacing it.
@@ -675,9 +686,8 @@ that is not a `stdio` command or an `http`/`sse` URL, is skipped with a warning.
 The servers are read once per runner, before the first turn, so a file the
 agent writes into the tree later starts nothing. A stdio server runs inside the
 sandbox as the sandbox user, like the agent's own shell commands, with no
-credential beyond what that shell already has. Fast and routed conversations
-both keep them (only `agnes` and `agnes-foundation` give way to the lazy
-foundation tools), action mode drops them, and every tool goes through the MCP
+credential beyond what that shell already has. Copilot conversations keep
+them, action mode drops them, and every tool goes through the MCP
 gate and `ApprovalGate.check` as on Claude Code: no plugin tool is on a
 read-only list, so each call asks first, and a server that is not in the
 session's configuration is still denied.
@@ -741,7 +751,7 @@ The manager writes it, while `copilot_conversations` is on, as one
 `unpaired`, `subagent_disallowed`, `subagent_refused`, `plugin_hook`,
 `approval_denied`, `approval_gate_unavailable`, `tool_call_budget`,
 `plan_mode`, `root_session_required`, `bound_conversation_required`,
-`tool_discovery_unavailable`, `routing_unavailable`); a tool name or reason
+`tool_discovery_unavailable`, `routing_unavailable`, `unknown_tool`); a tool name or reason
 outside that shape is stored as `other`. Arguments and refusal text are never
 stored. The turn's Copilot diagnostics in `agent_runs.end_detail` count
 `tool_denials` and `unpaired_tool_calls`. Count refusals per day with the
@@ -956,28 +966,13 @@ arrive as ordinary `tool_call`/`tool_result` frames.
   agent's; its shell commands run through the same `bash` handler. A subagent
   cannot start another subagent: `task` from a subagent is refused. Its model
   requests reach the same relay with `parent_agent_id` set and count toward
-  the turn's model-call limit; with tier routing on, and in the lightweight
-  conversation, only a direct child of the session is let through.
+  the turn's model-call limit; with tier routing on, only a direct child of
+  the session is let through.
 - **Usage and Stop.** The subagent's `assistant.usage` events count toward
   the turn, and its completions go through the same broker, so turn usage and
   cost include it. Stop aborts the session; the SDK ends a running subagent
   with it (`subagent.completed` with `cancelled: true`), and unfinished steps
   get the usual interrupted result.
-- **Lightweight conversation.** A person's private web chat (relay
-  protocol 4, `fast_conversation_allowed`) offers the same `task` tool and
-  agents. The subagent runs in the foreground of the turn on the
-  conversation's fixed model and effort (Haiku 5.5, low): the broker pins the
-  `copilot_fast_model` ticket to that model and refuses any other body, and a
-  subagent's requests reach it through the same relay and ticket, so nothing
-  about the broker changes. The relay lets a model request through only from
-  the session itself or from its direct child (`parent_agent_id` is the
-  session, `agent_id` is the subagent's own id), on an open turn that was not
-  stopped. The foundation tools the lightweight conversation registers
-  lazily (`agnes-foundation-<tool>`) work in a subagent too, as
-  `mcp__agnes-foundation__<tool>` in its `tools` and `disallowedTools`, with
-  the same pairing and approval; discovering more tools
-  (`agnes_tools_search`) and the background-run tools stay with the main
-  agent. Longer work still goes to a background run.
 - **Not offered** in action mode.
 
 Three notes on the flattened shape:
@@ -2358,6 +2353,13 @@ Dropped on purpose:
 | `tool_input` | the model is writing a tool call's arguments; `tool` names the tool | the tool card's generic headline, such as "Running a command…"; "Thinking…" for a call that never becomes a card (`AskUserQuestion`, the data-app preview tools) | "Running *tool*…" |
 | `compacting` | the engine is compacting the conversation's context | "Compacting the conversation…" | "Compacting the conversation…" |
 
+The native runner (the `docker` provider) sends one kind of its own:
+`tool_input`, with the tool's full name, when the model starts writing a
+top-level tool call (a `content_block_start` of type `tool_use` on its
+token stream). The workflow designer's dock then reads **Drafting the
+change…** while the model writes a `workflow_edit_preview`, instead of
+showing only the last finished step.
+
 On `/chat` the label sits beside the waiting dots and fades in only when the
 wait outlasts about a second. A `tool_input` frame also seals a streaming text
 bubble, so the dots and the label show under the finished text.
@@ -2836,11 +2838,11 @@ actually starts one writes an audit row (`chat.session.prepare`).
 optional in effect: the docker provider returns `False` because the manager
 already spawns its runner on WebSocket attach. With the selected Docker/Copilot
 engine and the `copilot_conversations` rollout, the manager starts the runner
-itself instead (see *Conversation preparation and background work*): a fresh
-lightweight conversation through its fixed executor, and any other own web
-conversation (routed, pinned model, or one whose sandbox is gone) through the
-same resume-or-spawn path a WebSocket attach takes. Both share the in-flight
-limit (`docker_max_total_sandboxes`), the cooldown and the owner-lease check.
+itself instead (see *Conversation preparation and background work*): an own
+web conversation (fresh, routed, pinned model, or one whose sandbox is gone)
+goes through the same resume-or-spawn path a WebSocket attach takes. It shares
+the in-flight limit (`docker_max_total_sandboxes`), the cooldown and the
+owner-lease check.
 
 ### Session files — engine wire contract
 
@@ -3219,7 +3221,7 @@ chat:
   conversation whose agent pins no model runs on it; `chat.copilot.work.model`
   does the same for agent API runs and delegated work. Set both and chat needs
   no Claude provider. Such a conversation runs as one fixed model, exactly
-  like an agent that pins it: no automatic model tiers, no fast replies and no
+  like an agent that pins it: no automatic model tiers and no
   background runs. An agent's pinned model still wins. Left on a Claude model
   (the default), the two settings change nothing and automatic model tiers
   choose the model. Both are read at each turn, with no restart: a
@@ -3250,8 +3252,8 @@ chat:
   light tier's model and carry the tier (`403 model_not_allowed` without it),
   a tier sent on a route of another wire is `403 copilot_routing_unavailable`,
   and the Claude path refuses such a conversation (`403 model_not_allowed`).
-- **What stays on Claude.** Fast replies and background runs, through
-  `chat.llm.provider`; both are off while the tiers are not Claude models. So
+- **What stays on Claude.** Background runs, through
+  `chat.llm.provider`; they are off while the tiers are not Claude models. So
   does a pinned Claude model the engine serves itself, even when a named
   provider lists the same id, and a model two providers list is served by
   neither.
@@ -3443,7 +3445,7 @@ What changes when that holds and no Claude credential exists:
   own Claude model or a stale conversation can still send a Claude call: the
   broker answers `503 chat_no_claude_provider` instead of forwarding an empty
   key, and the same under `chat.llm.auth: workload_identity` with incomplete
-  federation settings. Fast replies and background runs never start, since they need Claude
+  federation settings. Background runs never start, since they need Claude
   tiers. Auto-titles fall back to the first sentence of the message, as on any
   instance without a Claude credential.
 
@@ -3476,8 +3478,8 @@ chat:
   [<model> | --auto]` does the same from a terminal. The choice is stored on
   the conversation (`chat_sessions.model`).
 - **What it does.** The conversation runs on the chosen model as one fixed
-  model, exactly like an agent that pins it: no automatic model tiers, no fast
-  replies and no background runs, and the broker refuses its model calls for
+  model, exactly like an agent that pins it: no automatic model tiers
+  and no background runs, and the broker refuses its model calls for
   any other model on every model path. It is read at each turn, so a change
   applies to the next message; the runtime keeps the conversation and moves
   it to the new model, reopening its session when the new model speaks
@@ -3666,23 +3668,6 @@ context staging still complete before dispatch;
 preinstallation grants no earlier model or tool access. Manual dependency-only
 images remain supported, and the bundle verifier retains older contracts.
 
-Selected fixed lightweight Copilot Docker starts can mount their captured
-CLI wheel as one read-only file instead of uploading the full package for
-each sandbox. The gateway verifies its bytes and original filename and
-publishes it atomically beneath `DATA_DIR/native_runtime/cli_wheels`.
-The Docker handle records the exact mounted identity; without a matching
-receipt the ordinary upload remains in use. Current conversation history
-and context are still staged before `.ready`. The runner independently
-checks the installed package and retains its hash-checked offline fallback.
-This cache contains package bytes, never workspace data or permissions.
-
-Each distinct wheel digest and filename remains on disk, about 24 MB for
-the current package; there is no automatic pruning or total cache bound.
-Unsafe cache permissions retain the upload path. Wheel capture, hashing,
-verification and first publication occur before `provider_spawn_begin`:
-include them in total cold-start timing. A shorter boot-file interval
-alone does not establish a faster start.
-
 With Artifact Registry delivery configured, application releases verify the
 sandbox's immutable Python base in the private registry before publication.
 Host upgrades refresh both sandbox image helpers
@@ -3766,36 +3751,30 @@ generation-2 runner is also recreated before automatic routing can use it.
 A confirmed current-generation runner can resume across an ordinary
 application restart.
 
-With Docker/Copilot selected, a new eligible private Agent Topic
-owned by the agent's owner can select fixed Haiku 5.5/low execution. Explicit
-model pins and shared, delegated or unattended contexts are excluded. Selection
-requires Postgres durable turns and early admission; an already saved first
-pending question does not make the Topic ineligible. The executor keeps the
-same policy for later questions, ticket renewal and history maintenance.
-It cannot request inline model tiers; demanding work can use the separately
-bounded background path described below. Selection makes no first-response
-latency guarantee.
-
-When foundation HTTP is available, the fixed executor starts with nine core
-tool definitions generated from the foundation registry and a metadata-search
-tool. It opens its existing scoped MCP relay connection only when needed.
-Discovery fetches the current permitted catalog and registers concrete tools;
-each action retains its canonical name, original invocation, approval and
-limits. Metadata search does not grant permission to invoke its results.
-Cold resume refreshes the catalog rather than trusting workspace schemas.
-The transport has one owned lifetime and closes before Stop or retirement
-can report a settled final boundary. Ordinary executors and configurations
-without foundation HTTP retain their existing MCP setup. The fixed executor
-keeps every other MCP server the session is configured with, such as the
-computer's `browser` server, as a direct MCP server, because foundation does
-not reach those.
+A conversation that still carries a retired protocol-0 or protocol-4 executor
+reference, or a protocol-5 gateway reference, requires verified termination
+before replacement, including recovery and takeover. Retirement commits an
+ownership- and reference-matched quiesce intent before remote teardown and
+removes the captured immutable container identity. Timeout or cancellation
+retains that intent, so neither a successor nor a late readiness frame can
+revive the old executor while removal is uncertain. Successful retirement
+continues in the same conversation with its saved history; it does not require
+the user to create a new one. Cold segment renewal uses the same ownership and
+exact-reference retirement fence. Unconfirmed cleanup preserves the references.
+Ordinary legacy unknown references and confirmed protocol-2/3 behavior retain
+their existing lifecycle. The model proxy refuses a main or `llm` ticket for
+such a conversation until the executor is replaced.
 
 The Copilot gate (`CopilotBridge.pre_tool` in `app/chat/copilot_runtime.py`)
 recognises the MCP servers the session was configured with
-(`CopilotBridge.known_servers()`: the servers handed to the SDK session, plus
-`agnes-foundation` while its tools are reached lazily), not a fixed list. A
-tool of any other server is denied with "Tool is not authorized for this
-session". A recognised tool takes the same `ApprovalGate.check` decision as on
+(`CopilotBridge.known_servers()`: the servers handed to the SDK session and the
+native custom-tool servers), not a fixed list. A tool name that matches no
+native tool and no such server is denied as `unknown_tool` with "No tool by this
+name exists in this session. Use a tool from the list this session was given.",
+so the model picks a listed tool instead of reading the refusal as a permission
+problem. "Tool is not authorized for this session" stays for a
+known tool refused because the turn stopped or action mode confines it. A
+recognised tool takes the same `ApprovalGate.check` decision as on
 the Claude Agent SDK harness, so the `browser` server's read tools run without
 a card and its other tools ask for approval. The SDK reports a tool as
 `<server>-<tool>`; the longest configured server name wins, and the call must
@@ -3824,45 +3803,6 @@ routes are refused on both harnesses. A handler runs
 only for the root session's current, paired and approved call; a subagent's call
 is denied.
 
-The packaged core definitions are checked with
-`python3 scripts/generate_copilot_core_tools.py --root . --output app/chat/copilot_core_tools.json --check`. Generation runs
-during development or building, without importing the server inside a chat.
-The check compares the filtered core definitions: unrelated changes to other
-foundation tools do not invalidate the catalog, while changes to a core
-definition still fail the check.
-
-This path negotiates protocol `4`. Stored value `0` means that this contract
-was selected and its exact initial sandbox references were published atomically
-under the current owner and generation, but readiness is still unconfirmed.
-It never authorizes a model request. Only the actual matching protocol-4
-readiness report, confirmed under the current owner, generation and non-quiescing
-executor references, makes the dedicated model ticket usable. Ordinary model
-tickets cannot authorize a pending or confirmed fixed-policy executor. Ordinary
-API and MCP tickets are released on the same ordered stdin stream before
-preparation and question delivery; they are separate from the model ticket.
-
-Native requests retain their adaptive format. After validating the original
-body and current authority, the broker changes only the physical thinking mode
-to disabled. It preserves messages, tool results, instructions, output limits,
-temperature and effort. Unknown thinking directives, historical thinking blocks
-and per-message output overrides are refused. Every paid dispatch retains the
-owner, reference, Stop, pin, access and budget checks and records the actual
-model and usage.
-
-Changing an incompatible pin, flag or scope cannot switch that executor's
-physical policy in place. Pending and confirmed protocol-4 references require
-verified termination before replacement, including recovery and takeover.
-Retirement commits an ownership- and reference-matched quiesce intent before
-remote teardown and removes the captured immutable container identity.
-Timeout or cancellation retains that intent, so neither a successor nor a late
-readiness frame can revive the old executor while removal is uncertain.
-Successful retirement continues in the same Topic with its saved history;
-it does not require the user to create a new Topic. Cold segment renewal uses
-the same ownership and exact-reference retirement fence.
-Unconfirmed cleanup preserves the references and refuses another role. A
-candidate that was never published can dispose only its own immutable container
-identity. Ordinary legacy unknown references and confirmed protocol-2/3 behavior
-retain their existing lifecycle.
 Providers that own their executor and credentials use their existing
 lifecycle rather than this native compatibility generation. Readiness
 attestation fields are internal and are removed before client broadcast.
@@ -4135,17 +4075,16 @@ when handing conversations back to the previous provider.
 
 ### Conversation preparation and background work
 
-The selected Docker/Copilot lightweight policy covers genuinely fresh ordinary
-chats and main agent conversations, alongside topics. Existing adaptive sessions
-are not converted into a fixed role. Ownership, privacy, model-pin,
-audience, profile and durable-turn checks still apply on every turn.
-A conversation on this policy leaves it when it gets one fixed model or the
+Every eligible selected Docker/Copilot conversation uses automatic model
+routing unless its agent pins a model or a model is chosen for it. A
+conversation leaves automatic routing when it gets one fixed model or the
 tiers stop being Claude models: its agent is given a pinned model,
 `chat.copilot.conversation.model` names a
 [named provider's model](#llm-provider-a-named-providers-model-copilot-engine),
 or the automatic model tiers are set to named providers' models. Its executor
 is then retired and replaced before the next turn, and the conversation
-continues on that model or those tiers.
+continues on that model or those tiers. Ownership, privacy, model-pin,
+audience, profile and durable-turn checks still apply on every turn.
 
 Eligible selected Copilot conversations can create one owned empty
 conversation on deliberate opening and prepare its Docker executor
@@ -4167,7 +4106,7 @@ hidden and only heartbeat traffic is sent. A failed handshake uses a fresh
 ticket on Send. Unused preparation expires after 50 seconds, closing the
 socket before releasing the empty conversation; agent or memory changes
 invalidate the candidate immediately, including a late creation response.
-Verified retirement remains mandatory before replacing a fixed executor.
+Verified retirement remains mandatory before replacing a retired executor.
 Conversation preparation and ordinary runner startup use a thin pulsing
 outline on the message field, without a banner, glow, prefix slot or layout
 shift. Only typed startup progress moves into the outline; reconnect notices,
@@ -4177,9 +4116,8 @@ executor has finished preparing. Reduced motion uses a static outline, hidden
 tabs pause its pulse, and preparation does not disable the composer.
 
 The selected Copilot background-work path requires Postgres durable turns
-and durable agent jobs. A confirmed fixed conversation, or a routed one (an
-agent with a pinned model, a chosen model or automatic tiers), can
-admit one same-profile background run per initiating turn, with at most one
+and durable agent jobs. A routed conversation (automatic tiers, an agent with a
+pinned model or a chosen model) can admit one same-profile background run per initiating turn, with at most one
 nonterminal run per conversation and no child recursion. The native
 `agnes_background_run` and `agnes_background_update` tools accept only a
 task instruction. Their invocation and captured turn identities are added
@@ -4190,8 +4128,7 @@ the current main-scoped ticket and stored rows.
 Both kinds of parent pass the same identity check
 (`background_parent_allowed`): a web conversation of the person who owns
 both the conversation and its agent, who runs the initiating turn, may use
-chat and may read the conversation. A fixed conversation adds its fast-only
-conditions on top. Shared chats (channel threads), delegated
+chat and may read the conversation. Shared chats (channel threads), delegated
 chats, authoring-profile and artifact-companion conversations, and agents
 the person does not own have no background runs: the worker is a fresh
 durable job that runs as the person and the agent, so it would lose a
@@ -4259,32 +4196,6 @@ status stream. The browser reconciles only the currently open conversation
 and invalidates its run cards. During an answer this uses the canonical-post
 merge, preserving the active answer and Stop target. A missed notice falls
 back to existing history/run polling; it never creates a model turn.
-
-Fast model admission emits numeric `chat_timing_v1` records with
-`kind="copilot_broker"`: ticket verification, route/body, budget, credential,
-planned authority and physical authority phases. These contain identifiers
-and bounded monotonic durations, without prompts, bodies, headers or tokens.
-Use them with end-to-end Send/DOM timing; they do not measure user-visible
-meaningfulness or establish first-response latency on their own.
-
-Fixed conversations also emit gateway `copilot_pending_dispatch` and
-`copilot_delivery` records for queued dispatch, locks, current authority,
-context preparation and stdin delivery. Their native `copilot_turn` records
-cover session options, conditional revalidation, SDK Send and request-handler
-entry. Collect the latter from the exact owned executor's stderr alongside
-gateway logs, joining by chat and turn identifiers. Native tracking retains
-at most 32 turns and 32 stage points. Request-handler counters count entries,
-including token-count requests, rather than paid model calls; reconcile usage
-through the physical ledger. Missing boundaries remain unknown.
-
-Protocol 4 runtime confirmation also emits `copilot_runner_ready` records
-for protocol-lock waits, database confirmation, full ticket publication,
-policy reload and executor preparation writes. Each confirmation retains at
-most 32 numeric stage points and emits at most two snapshots, without request
-content or credentials. These records distinguish work inside confirmation
-from time spent waiting to receive the readiness frame. They preserve the
-existing startup and authority ordering; a preparation block finishing does
-not by itself prove that an executor was prepared.
 
 ### Applying the Copilot schema
 

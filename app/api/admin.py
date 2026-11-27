@@ -8725,6 +8725,33 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Clamped to 1-720; default 72. Read each time an approval is opened."
             ),
         },
+        "blocked_run_max_minutes": {
+            "kind": "int",
+            "default": 1440,
+            "hint": (
+                "Minutes a live workflow run may stay blocked (for example by a changed agent, a revoked "
+                "authority or a switched-off connection) before it fails, so the workflow's schedule runs "
+                "again. A paused workflow and runs waiting for a person are not counted. Clamped to "
+                "1-43200; default 1440 (24 hours). Read on every check of a blocked run."
+            ),
+        },
+        "person_wait_recheck_minutes": {
+            "kind": "int",
+            "default": 15,
+            "hint": (
+                "Minutes between safety checks of a workflow run that waits for a person's approval or task. "
+                "A decision or an answer wakes the run at once; this check only catches a missed wake or an "
+                "expiry. Clamped to 1-60; default 15. Read each time a run starts waiting."
+            ),
+        },
+        "run_slots": {
+            "kind": "int",
+            "default": 2,
+            "hint": (
+                "Workflow runs one worker process ticks at the same time, on the workflow lane of its own. "
+                "Clamped to 1-16; default 2. Read on every poll, so a change applies without a restart."
+            ),
+        },
         "email_reply_address_template": {
             "kind": "string",
             "default": "",

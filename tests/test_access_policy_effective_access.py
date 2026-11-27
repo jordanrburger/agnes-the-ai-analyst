@@ -332,3 +332,11 @@ def test_full_data_access_counts_only_memberships_an_admin_added(policied_worksp
     )
     assert refused.status_code == 409, refused.text
     assert refused.json()["detail"]["error"] == "unit_group_protected_right"
+
+    empty_okta = user_groups_repo().create(name="okta:00gE", description="grp_finance", created_by="system:okta-sync")
+    refused = c.post(
+        "/api/admin/grants",
+        json={"group_id": empty_okta["id"], "resource_type": right, "resource_id": right},
+        headers=_auth(root_token),
+    )
+    assert refused.status_code == 409, refused.text

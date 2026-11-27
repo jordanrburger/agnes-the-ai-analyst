@@ -137,9 +137,11 @@ service nobody has added to Agnes yet can only be added by an admin, in MCP sour
 
 A chat works without your admin rights, so an admin needs a service shared with
 them like everyone else. For an admin the card says so and offers "Give me access",
-which shares the service with you at once. When nobody could be let in yet, the
-card links to the service in MCP sources, where you check its Member Access and
-tools. If you paused Admin mode, the card offers the ordinary request instead.
+which shares the service with you at once; if you paused Admin mode, it offers the
+ordinary request instead. When the service's Member Access or tools are not set up,
+no card can share it: the card links to the service in MCP sources, where you set
+them up, and the agent tells you the same. If you paused Admin mode, that card
+offers to resume it first.
 
 You don't have to wait for the agent to offer it. On an agent you own, choose
 **+ → Connection** in the chat box, or **Add** on the **Works with** card in the

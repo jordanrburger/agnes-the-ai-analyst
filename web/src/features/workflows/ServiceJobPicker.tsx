@@ -8,6 +8,7 @@ import type { WorkflowsApi } from './api'
 import { workflowError } from './errors'
 import type { ServiceApp } from './instanceJob'
 import { APP_JOBS_KEY, SERVICE_APPS_KEY } from './keys'
+import { workflowPage } from './paths'
 import type { AppJobChoices } from './editor/fields'
 import type { AppJob, WorkflowShow } from './types'
 
@@ -216,7 +217,7 @@ export function useAppJobChoices(
         return (
           <>
             {`Not granted: ${may}. `}
-            <AppLink href={`/workflows/${encodeURIComponent(id)}?tab=settings#workflow-job-grant`}>
+            <AppLink href={`${workflowPage(id, true)}?tab=settings#workflow-job-grant`}>
               {grant ? 'Change job…' : 'Grant job…'}
             </AppLink>
           </>

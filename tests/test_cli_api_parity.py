@@ -361,6 +361,7 @@ def parity_env(seeded_app, monkeypatch):
             "cli.commands.admin",
             "cli.commands.admin_jobs",
             "cli.commands.admin_marketplace",
+            "cli.commands.marketplace",
             "cli.commands.admin_mcp",
             "cli.commands.admin_connection",
             "cli.commands.admin_support",
@@ -394,6 +395,15 @@ def parity_env(seeded_app, monkeypatch):
         "analyst_token": analyst_token,
         "run_cli": run_cli,
     }
+
+
+def test_marketplace_detail_with_a_wrong_id_names_the_accepted_forms(parity_env):
+    result = parity_env["run_cli"](
+        ["marketplace", "detail", "skill:5d0c5a3e-1111-4222-8333-944455556666"], expect_success=False
+    )
+    assert result.exit_code == 1
+    assert "entity_not_found" in result.output
+    assert "flea-<uuid>" in result.output and "<marketplace_id>/<plugin>" in result.output
 
 
 # ---------------------------------------------------------------------------

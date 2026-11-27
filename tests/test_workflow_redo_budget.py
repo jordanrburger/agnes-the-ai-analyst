@@ -240,3 +240,21 @@ def test_an_approval_in_a_fork_branch_before_the_agent_ends_the_first_round(monk
     block = [{"review": review}, {"draft": _draft()}, {"publish": _publish()}]
     definition = _normalized([{"loop": {"rework": {"max_repeats": 1, "do": block}}}], 5, monkeypatch)
     assert _codes(definition) == []
+
+
+@pytest.mark.parametrize(
+    ("do", "status"),
+    [
+        ([{"read": {"call": "agnes.query", "input": {"sql": "SELECT 1"}}}], "ok"),
+        ([_agent("draft")], "red"),
+        ([{"ask": {"call": "phone.call", "input": {}}}], "red"),
+        ([{"sub": {"workflow": "wf-2"}}], "red"),
+        ([{"post": {"call": "slack.post_message", "input": {}, "approval": "agent($bindings.judge)"}}], "red"),
+    ],
+)
+def test_the_dollar_cap_is_required_only_when_a_step_can_spend_money(do, status):
+    run = ready._Run("wf-1", datetime.now(UTC))
+    ready._budget_check(run, {"workflow": "w", "do": do})
+    assert [(c.code, c.status) for c in run.checks] == [
+        ("budget_cap_missing" if status == "red" else "budget_cap_not_needed", status)
+    ]

@@ -231,10 +231,7 @@ class TestListMarketplaceSkills:
         assert f"description: {menu[0]['description']}\n" in (roots[0] / "SKILL.md").read_text(encoding="utf-8")
 
     @pytest.mark.anyio
-    @pytest.mark.parametrize("fast", [True, False])
-    async def test_copilot_starts_plugin_mcp_servers_behind_the_approval_gate(
-        self, db_conn, tmp_path, monkeypatch, fast
-    ):
+    async def test_copilot_starts_plugin_mcp_servers_behind_the_approval_gate(self, db_conn, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
         monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
@@ -281,7 +278,7 @@ class TestListMarketplaceSkills:
 
         frames: list[dict] = []
         gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
-        bridge = CopilotBridge(frames.append, workdir, gate, None, TurnStopSignal(), 4, fast_conversation=fast)
+        bridge = CopilotBridge(frames.append, workdir, gate, None, TurnStopSignal(), 4)
         options, _ = _session_options(bridge, workdir, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
 
         root = (workdir / ".claude" / "agnes-marketplace" / "plugins" / "mkt-probe").absolute()
@@ -292,7 +289,7 @@ class TestListMarketplaceSkills:
             "plugin_probe_agnes",
         }
         assert {"plugin_probe_probe-mcp", "plugin_probe_agnes"} <= bridge.known_servers()
-        assert ("agnes" in options["mcp_servers"]) is not fast
+        assert "agnes" in options["mcp_servers"]
         assert "mcp:*" in options["available_tools"]
 
         bridge.begin("t", "claude-haiku-5-5", "low")

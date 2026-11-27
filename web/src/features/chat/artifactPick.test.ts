@@ -38,5 +38,7 @@ describe('artifact picker', () => {
     expect(restored).toHaveLength(6)
     expect(overCapLabel(6)).toContain('6')
     expect(overCapLabel(5)).toBe('')
+    expect(overCapLabel(2, 3)).toBe('')
+    expect(overCapLabel(3, 3)).toBe('6 of 5 with the queued message — remove one to send')
   })
 })

@@ -2039,6 +2039,11 @@ _NUMBERS_CAUSES: dict[str, tuple[str, bool]] = {
         " document, then check again.",
         False,
     ),
+    "dates_moved": (
+        "The dates of this number moved to a new day and its numbers for today are not computed yet. Refresh the"
+        " numbers in the document, then check again.",
+        False,
+    ),
     "locked_to_earlier_definition": (
         "The author keeps this number on an earlier version of the certified query, so it is not verified. Ask the"
         " author to unlock it to follow the newest version.",

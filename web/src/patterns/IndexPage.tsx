@@ -643,8 +643,8 @@ function useAsideKeys({
       const prevented = event.defaultPrevented && event !== tooltipEscape.current
       if (prevented || event.metaKey || event.ctrlKey || event.altKey) return
       if (isTyping(event.target as HTMLElement | null)) return
+      if (document.querySelector(OVERLAY_SELECTOR)) return
       if (event.key === 'Escape' && docked && onClose) {
-        if (document.querySelector(OVERLAY_SELECTOR)) return
         event.preventDefault()
         onClose()
         return

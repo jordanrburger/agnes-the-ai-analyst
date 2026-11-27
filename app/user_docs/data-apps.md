@@ -47,12 +47,14 @@ stop it, read its logs and change who can see it. If Artifacts is turned off
 on your instance, apps have their own [Apps](/apps) page instead.
 
 An app that runs as a service account (see *Running an app as a service
-account* below) is still a hosted app, and it carries a second mark, **Service
-app**, with the name of the account it runs as. It is listed with your other
-apps. On the [Apps](/apps) page **Filter → Type → Service app** lists only
-those apps, and **Filter → Type → Not a service app** hides them. Where apps are listed in Artifacts, the row shows the same mark and
-**Filter → Type** works the same way. `agnes app list` shows such an app as
-`hosted (service app)`.
+account* below) is a service app. It does a job for the instance, so admins
+manage it in Admin, and it is listed with your apps only when it has been
+shared with you, with a group you are in or with everyone, for example a
+dashboard you use. Owning it, collaborating on it or being an admin does not
+list it. Where it is listed it is still a hosted app and carries a second
+mark, **Service app**, with the name of the account it runs as; `agnes app
+list` shows it as `hosted (service app)`. Its page opens at its usual address
+for everyone who may open it.
 
 ## Who can build one
 
@@ -108,7 +110,8 @@ can use chat and hold the **Build apps** permission described in
 
 ## Sharing an app
 
-You choose who can open an app: only you, specific groups, or everyone. As
+You choose who can open an app: **Private** (only you and the people you add
+as collaborators), **Groups**, or **Everyone**. As
 the owner, change it from the app's detail page (reached from its row in
 [Artifacts](/apps)), or ask {{ brand }} in chat.
 
@@ -121,6 +124,16 @@ Decide how the app **reads data** before you share it widely:
 | **Service account** | The app reads data as a [service account](/documentation/service-accounts) an admin bound it to. Everyone who opens the app sees what the account may see, and the app keeps running when you leave. Only an admin chooses it (see *Running an app as a service account* below). Available where your admin has turned on **Service apps**. |
 
 On the app's page the **Data** block in the **Who sees what** panel has an (i) icon with the same explanation. If you can only view the app, or can edit it but not change its data identity, the panel shows a short sentence instead of the icon and the separate **Data identity** section is not shown. {{ brand }} warns you when you pick Owner for an app that is shared with anyone but you: everyone who can open this app sees what you can see.
+
+The app's header, the **Who sees what** panel and the details panel in the
+Apps list use the same words. Who can open it reads **Private**, **Groups** or
+**Everyone**, as in the Share dialog. Whose data it reads is **Reads as you**,
+**Reads as** the owner's name, **Reads as each person** or **Reads as** the
+service account's name for the owner, collaborators and admins; people who
+only open the app read **You see** the owner's **data** or **You see your own
+data**. When the app's service account is deactivated, these places say the
+app can't read data. **People & access** lists the groups that can open the
+app as **Can see**, like the Share dialog.
 
 If an app shows data not everyone should see, switch it to **Viewer** before
 you share it with a broad group. For the same reason, {{ brand }} may ask
@@ -163,6 +176,9 @@ an admin shares one with a group or with everyone, and {{ brand }} asks the
 admin to confirm first and records the confirmation in the audit log. Its
 owner and collaborators can still make it private or remove a group. An admin
 who binds an app that is already shared is asked to confirm in the same way.
+Admins find every service app in Admin › Apps (**Filter → Type → Service
+app**), on the service account's page and with `agnes admin apps usage
+--service`.
 
 If an admin adds a row-level access rule to a table after an owner-mode app has been shared, the admin is warned and the change is audited, but the app keeps running unchanged until you switch it. A linked app, which {{ brand }} does not run, is flagged too, and what its viewers see depends on the identity the app itself uses to query {{ brand }}.
 
@@ -287,7 +303,8 @@ an admin, you get these sections below the app's header:
 - **Deployments** lists every deploy, newest first, with its outcome and who
   started it. Open one (**Details**) to read a summary, the deploy check's
   findings and its log, add a note, approve it or revoke its approval, or
-  choose **Roll back** on an earlier approved production deployment.
+  choose **Roll back** on any earlier production deployment that deployed. The
+  version running now is marked **Live**.
 - **Jobs** lists the commands the app runs on a schedule and their runs.
 - **App-owned tables** lists the app's own tables with their columns, row count
   and size, and gives you the query to read one from your terminal. Declaring
@@ -359,7 +376,19 @@ When your admin has turned it on, opening a hosted app anywhere in {{ brand }}
 the {{ brand }} page on its first tab, and **Open in a new tab** in the **...**
 menu opens it at its own address. Inside {{ brand }} the app keeps the left menu beside it, so you can move on to other
 pages without losing your place. The bar on top has a back arrow to the app's
-page, and its **...** menu has **Open in a new tab** and **App settings**. If the
+page, and its **...** menu has **Open in a new tab** and **Settings** (**Details**
+if you only view the app); for an app you manage it also has Deploy, Share, Copy
+link, Stop and Move to trash. Settings opens in a panel beside the app, grouped
+as About, Access, Data, Agents, Operations, Variables & secrets, Runtime and
+Alerts, and the address keeps the open section. Details shows About and the
+app's Code; the other groups are for people who manage the app, as on the
+app's own page. Operations opens deployments,
+logs, jobs and usage full width in place of the app, with **Back** to the app;
+**Code** opens the full-screen editor, or names the repository for an app whose
+code lives outside {{ brand }}. Leaving a section, the panel or the page with
+unsaved changes asks first. An app that was never deployed has **Deploy** on the
+bar, and an app in the trash has **Restore from trash** there; its settings open
+on the app's own page. If the
 app declares tabs for agents (see below), they are not shown as a strip: the app
 brings its own navigation. A link ending in `?tab=<id>` opens the app on that tab's
 page, and a tab the app does not declare opens the app's start page. An
@@ -381,10 +410,15 @@ instance is set up to serve apps at its own address.
 An app opened inside {{ brand }} has an **Ask {{ brand }}** bar at the bottom of
 the page, when you can use chat. Type a question about what the app shows and
 send it. The answer is written in a panel under the app, which stays visible above it,
-and you can keep asking in the bar at the foot of the panel. The conversation
-has a row of small chat icons for your earlier conversations about this app
-(hover one for its title and a trash icon that deletes it), a button for a
-new one and a close button. In the bar, a
+and you can keep asking in the bar at the foot of the panel. The panel has a
+row of tabs for your conversations about this app, each named after its
+question, a button for a new one and a close button. It shows your 20 newest
+and says so when there are more; a link you saved to an older one still opens it. Your conversations are saved with your account, so they are
+there on another device too. Hover a tab,
+or open it, for an **Archive** button; the confirmation names the conversation
+and offers **Undo** for ten seconds, which brings you back into it. The address
+carries the open conversation (`?chat=<id>`), so a reload or a link you saved opens
+it again; a link to an archived or deleted conversation says so. In the bar, a
 small chip names the agent that responded, and an icon after the send arrow
 opens the conversation in the full chat; **Show
 conversation** opens it again. Drag the edge between the app and the
@@ -777,17 +811,24 @@ Every time an app is deployed, {{ brand }} keeps a record: which version
 (commit) went out, who started it, whether it worked, and the last lines of the
 app's log from that moment, so you can see why a deploy failed without the app
 running. A deploy that was refused or failed is recorded too. Only the app's
-owner and admins see this history. Every succeeded deployment starts as
-**Not approved**; only an **Approved** version can be rolled back to. To keep
-anyone from rolling back to a bad version, simply do not approve it, or add a
-**note** to it (up to 500 characters, for example "first version, do not roll
-back"); a note stays on its row and is shown in the table and in the details.
-Approved a version by mistake? Choose **Revoke approval**; you can approve it
-again later. If a new version
-misbehaves, roll back to an earlier approved version; the app is redeployed on
-that code and the rollback is recorded as a deployment of its own. A version
-can only be rolled back to while its commit still exists in the app's
-repository. The
+owner and admins see this history; the version running now is marked
+**Live**. Every succeeded deployment starts as **Not approved**. **Approved**
+marks a version as safe to go back to; approve one in its details. If a new
+version misbehaves, choose **Roll back** on any earlier version that deployed;
+the app is redeployed on that code and the rollback is recorded as a deployment
+of its own. Rolling back to a version that is not approved yet approves it in
+the same confirmation, as one step: the audit log records the approval and the
+rollback by the same person, and if the rollback is refused or the app fails to
+start on it while you wait, the approval is taken back and recorded too.
+To warn people off a bad version, add a **note** to it (up to 500 characters,
+for example "first version, do not roll back"); a note stays on its row and is
+shown in the table, in the details and in the rollback confirmation. Rolling
+back to a version with a note that is not approved asks you to roll back anyway
+and offers the newest approved version instead, and approving a version with a
+note asks first. Approved a version by mistake? Choose **Revoke approval**; you
+can approve it again later. If a rollback fails to start, the version keeps its
+**Roll back** button so you can try again. A version can only be rolled back to
+while its commit still exists in the app's repository. The
 history keeps the most recent deployments of each app (50 by default; an admin
 can change it) and goes away when the app is deleted. It is available when your
 {{ brand }} runs on the Postgres backend.
@@ -860,13 +901,16 @@ off). Turn it on and agents can read the app; it saves at once and is off by
 default. A person asking an agent is read as that person; a schedule or an agent
 working alone is read as the app's owner; it never sees more than the app would
 show them. Under it, **Limit to these agents** limits reading to the agents you pick
-from a list of the agents you can reach, each shown with its name and description; with it off, every agent that can open
+from a list of the agents you can reach, each shown with its name and description.
+Turning it on saves nothing until you pick the first agent, and the last agent on
+the list cannot be removed while the limit is on: turn the limit off instead. With it off, every agent that can open
 the app may read it, and an agent that is not on the list is refused with
 `403 agent_not_allowed`. The list limits agents that run with their own scope; an
 agent whose every mode is `all` runs with its owner's own sign-in and is not limited. In a question asked from inside the app (the Ask panel on the app's page), the agents on that list also hand a question to one another without an approval card each time, for example from the default agent to the app's own agent. This applies only between two agents on the list, only in a conversation opened from that same app, only while agent access is on and only for people who can open the app. In a plain chat, or a conversation opened from another app, the card stays; each agent still reads, writes and hands on only what its own access and approvals allow.
-A status line says whether the app is ready, has no description for
-agents yet, or has a changed description to sync. **Sync description** reads the
-description again after a deploy, and **More info** shows what agents know about
+A status line says who can read the app (every agent, how many agents from the
+list, or Off when agent access is off), or that it has no description for agents
+yet or a changed description to sync. **Sync description** reads the
+description again after a deploy, and **What agents know** shows what agents know about
 the app and what they can read.
 
 Agents can read an app only when its owner or an admin has turned agent access
@@ -1399,10 +1443,11 @@ agnes app deploy <slug> --wait                  # ...and wait until the app is s
 agnes app logs <slug>
 agnes app deployments ls <slug>                 # deploy history, newest first
 agnes app deployments show <slug> <id> --log    # what the app logged for that deploy
-agnes app deployments approve <slug> <id>       # allow rolling back to it
+agnes app deployments approve <slug> <id>       # mark it as safe to go back to
 agnes app deployments unapprove <slug> <id>     # revoke that approval
 agnes app deployments note <slug> <id> "do not roll back to this"   # --clear removes it
 agnes app deployments rollback <slug> <id>      # redeploy that deployment's version
+agnes app deployments rollback <slug> <id> --approve   # approve it too, in the same step
 agnes app stop <slug>
 agnes app readiness <slug>                      # is the container up?
 agnes app share <slug> --group Sales            # replaces the whole audience

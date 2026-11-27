@@ -356,7 +356,9 @@ def list_collections(
     }
 
 
-def _empty_search_hint(searched: int, corpus_id: str | None, *, still_indexing: int = 0) -> str:
+def _empty_search_hint(
+    searched: int, corpus_id: str | None, *, still_indexing: int = 0, formats: list[str] | None = None
+) -> str:
     """Why an empty search is empty, in terms the caller can act on.
 
     Two different diagnoses share one empty ``results``:
@@ -390,6 +392,13 @@ def _empty_search_hint(searched: int, corpus_id: str | None, *, still_indexing: 
         if still_indexing
         else ""
     )
+    if formats:
+        listed = ", ".join(ext.upper() for ext in formats)
+        return indexing + (
+            f"Searched only {listed} files in {scope} and found no match. Files in other "
+            "formats were not searched, so the document may be one of them: search again "
+            "without the format filter before concluding it is not there."
+        )
     return indexing + (
         f"Searched {scope} and found no match. Everything shared with this account "
         "was searched, so an empty result is NOT evidence that access is missing — "
@@ -443,6 +452,13 @@ async def search_collections(
     k: int = 10,
     corpus_id: str | None = None,
     path_prefix: str | None = None,
+    format: list[str] | None = Query(
+        None,
+        description=(
+            "Only files of these formats (file extension without the dot, case-insensitive). "
+            "Repeat the parameter for several, e.g. `?format=pdf&format=docx`. Blank means no filter."
+        ),
+    ),
     body_only: bool = False,
     user=Depends(get_current_user),
     scope: ReadScope = Depends(get_read_scope),
@@ -491,6 +507,14 @@ async def search_collections(
     collections in scope — a crawled bucket is routinely ONE collection
     holding every client's documents, so ``corpus_id`` alone could not
     express "only this engagement's folder".
+
+    ``format`` (repeatable) narrows the search to files whose extension is one
+    of the given values (``pdf``, ``docx``, ``md`` ...; case-insensitive, no
+    dot). It is applied while candidates are selected, not to the top ``k``
+    afterwards, so a format filter never hides a real match. Blank values mean
+    no filter; a value that is not a short alphanumeric extension, or more than
+    ``MAX_FORMATS`` values, is a 422. The applied list is echoed in
+    ``searched_in.formats`` (``null`` when unfiltered).
     """
     from starlette.concurrency import run_in_threadpool
 
@@ -528,6 +552,7 @@ async def search_collections(
     # empty string — harmless by luck rather than by design, and the
     # opposite of harmless the day the clause changes shape.
     path_prefix = (path_prefix or "").strip() or None
+    formats = _clean_formats(format)
     k = max(1, min(k, 50))
     try:
         # #2151: search_with_meta does a DB fetch + pure-Python IDF/cosine
@@ -537,7 +562,9 @@ async def search_collections(
         # is this codebase's established offload idiom for exactly this
         # (e.g. `app/api/mcp/foundation_tools.py`'s
         # `graph_repo().count_visible_nodes_by_type` call).
-        meta = await asyncio.to_thread(search_with_meta, scope, q, k=k, path_prefix=path_prefix, body_only=body_only)
+        meta = await asyncio.to_thread(
+            search_with_meta, scope, q, k=k, path_prefix=path_prefix, formats=formats, body_only=body_only
+        )
     except SearchQueryTooBroad as exc:
         raise HTTPException(
             status_code=422,
@@ -598,7 +625,7 @@ async def search_collections(
     await run_in_threadpool(_attach_paths, results)
     turn_marks.note_files(r.get("file_id") for r in results)
     payload: dict = {"results": results, "retrieval": await run_in_threadpool(retrieval_mode)}
-    payload["searched_in"] = await run_in_threadpool(_searched_in, allowed, path_prefix)
+    payload["searched_in"] = await run_in_threadpool(_searched_in, allowed, path_prefix, formats)
     if meta["truncated"]:
         # The bounded candidate scan filled its cap — `min(knowledge.
         # retrieval.max_candidate_chunks, collections.search_max_chunks)`,
@@ -631,7 +658,7 @@ async def search_collections(
         if syncing:
             payload["still_indexing"] = len(syncing)
             payload["still_indexing_names"] = syncing[:_SEARCHED_NAMES_SHOWN]
-        payload["hint"] = _empty_search_hint(len(allowed), corpus_id, still_indexing=len(syncing))
+        payload["hint"] = _empty_search_hint(len(allowed), corpus_id, still_indexing=len(syncing), formats=formats)
     return payload
 
 
@@ -661,13 +688,33 @@ def _attach_paths(results: list[dict]) -> None:
             hit["collection_name"] = names[corpus_id]
 
 
-def _searched_in(corpus_ids: list[str], path_prefix: str | None) -> dict:
+MAX_FORMATS = 64
+_FORMAT_RE = re.compile(r"^[a-z0-9]{1,10}$")
+
+
+def _clean_formats(raw: list[str] | None) -> list[str] | None:
+    out: list[str] = []
+    for value in raw or []:
+        ext = (value or "").strip().lstrip(".").lower()
+        if not ext:
+            continue
+        if not _FORMAT_RE.match(ext):
+            raise HTTPException(status_code=422, detail="format must be a file extension such as pdf or docx")
+        if ext not in out:
+            out.append(ext)
+    if len(out) > MAX_FORMATS:
+        raise HTTPException(status_code=422, detail=f"at most {MAX_FORMATS} formats can be given")
+    return out or None
+
+
+def _searched_in(corpus_ids: list[str], path_prefix: str | None, formats: list[str] | None = None) -> dict:
     wanted = set(corpus_ids)
     names = sorted((row.get("name") or row["id"]) for row in file_corpora_repo().list_all() if row["id"] in wanted)
     return {
         "count": len(wanted),
         "names": names[:_SEARCHED_NAMES_SHOWN],
         "path_prefix": path_prefix,
+        "formats": formats,
     }
 
 
@@ -3108,6 +3155,11 @@ def _extracted_text(file_id: str) -> str:
     return _join_chunks(corpus_chunks_repo().list_text_for_file(file_id))
 
 
+def _read_head(path, size: int) -> bytes:
+    with path.open("rb") as fh:
+        return fh.read(size)
+
+
 @router.get("/{collection_id}/files/{file_id}/preview")
 async def preview_file(
     collection_id: str,
@@ -3162,7 +3214,7 @@ async def preview_file(
     )
     offset = _clamp_preview_offset(offset)
     limit = _clamp_preview_limit(limit)
-    row = _readable_file_or_404(collection_id, file_id, user)
+    row = await run_in_threadpool(_readable_file_or_404, collection_id, file_id, user)
     ext = (row.get("file_type") or "").lower()
     base = {
         "file_id": file_id,
@@ -3180,7 +3232,7 @@ async def preview_file(
         "reason": None,
     }
 
-    if not _document_text_visible(user, collection_id):
+    if not await run_in_threadpool(_document_text_visible, user, collection_id):
         # Tiered collection, caller below the top audience class (or in
         # none): the same "no text preview available" shape a not-yet-
         # indexed file gets — no new error vocabulary, no 403 oracle.
@@ -3202,10 +3254,10 @@ async def preview_file(
         # at an endpoint that would 404 — that is what keeps the modal from
         # rendering the broken embed this check exists to prevent.
         # (Devin Review on this PR.)
-        media_blob = _blob_path_or_none(row)
-        media_text = _extracted_text(file_id)
+        media_blob = await run_in_threadpool(_blob_path_or_none, row)
+        media_text = await run_in_threadpool(_extracted_text, file_id)
         if media_blob is None and not media_text:
-            _blob_path_or_404(row)  # raises 404 file_blob_missing
+            await run_in_threadpool(_blob_path_or_404, row)
         # The modal draws these from `raw_url` and ignores `text` — but a
         # non-browser reader (`agnes collections cat`, the
         # `collection_file_read` MCP tool) cannot draw anything, and a PDF
@@ -3258,11 +3310,9 @@ async def preview_file(
     # answer — and would throw away extracted text that is already in the DB.
     # Fall through to the same two outcomes every non-textual format gets.
     # Inline media above keeps its 404: there, a broken <img> is worse.
-    path = _blob_path_or_none(row) if ext in _PREVIEW_TEXTUAL_EXTS else None
+    path = await run_in_threadpool(_blob_path_or_none, row) if ext in _PREVIEW_TEXTUAL_EXTS else None
     if path is not None:
-        with path.open("rb") as fh:
-            # One byte past the cap: enough to know the file continues.
-            data = fh.read(_PREVIEW_READ_MAX_BYTES + 1)
+        data = await run_in_threadpool(_read_head, path, _PREVIEW_READ_MAX_BYTES + 1)
         clipped = len(data) > _PREVIEW_READ_MAX_BYTES
         text = data[:_PREVIEW_READ_MAX_BYTES].decode("utf-8", errors="replace")
         page = await run_in_threadpool(_page_around, text, offset, limit, find, continues_beyond=clipped)
@@ -3274,7 +3324,7 @@ async def preview_file(
                     return {**base, "kind": "text", **indexed, "source": "extracted"}
         return {**base, "kind": "text", **page, "source": "file"}
 
-    text = _extracted_text(file_id)
+    text = await run_in_threadpool(_extracted_text, file_id)
     if text:
         return {
             **base,

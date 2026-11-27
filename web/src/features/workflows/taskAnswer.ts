@@ -1,3 +1,5 @@
+import { formatNumber } from '../../patterns/numberFormat'
+
 export type TaskFieldKind = 'text' | 'choice' | 'number' | 'integer' | 'boolean' | 'json'
 
 export interface TaskField {
@@ -99,4 +101,65 @@ export function buildAnswer(fields: TaskField[], values: Record<string, TaskValu
     }
   }
   return { answer }
+}
+
+export interface TaskDecision {
+  field: string
+  kind: 'boolean'
+  note: string | undefined
+}
+
+export function decisionOf(fields: TaskField[]): TaskDecision | undefined {
+  const flags = fields.filter((field) => field.kind === 'boolean')
+  const flag = flags.length === 1 ? flags[0] : undefined
+  if (flag && fields.length <= 2) {
+    const note = fields.find((field) => field !== flag)
+    if (!note) return { field: flag.name, kind: 'boolean', note: undefined }
+    return note.kind === 'text' && !note.required
+      ? { field: flag.name, kind: 'boolean', note: note.name }
+      : undefined
+  }
+  return undefined
+}
+
+export function decisionAnswer(
+  decision: TaskDecision,
+  approved: boolean,
+  note: string,
+): Record<string, unknown> {
+  const text = note.trim()
+  return decision.note && text
+    ? { [decision.field]: approved, [decision.note]: text }
+    : { [decision.field]: approved }
+}
+
+export interface AnswerRow {
+  label: string
+  value: string
+}
+
+const MAX_ANSWER_ROWS = 20
+
+function scalarText(value: string | number | boolean | null): string {
+  if (value === null) return '—'
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No'
+  return typeof value === 'number' ? formatNumber(value) : value
+}
+
+export function answerRows(output: unknown): AnswerRow[] | null {
+  if (output === null || typeof output !== 'object' || Array.isArray(output)) return null
+  const entries = Object.entries(output as Record<string, unknown>)
+  if (entries.length === 0 || entries.length > MAX_ANSWER_ROWS) return null
+  const rows: AnswerRow[] = []
+  for (const [name, value] of entries) {
+    if (
+      value !== null &&
+      typeof value !== 'string' &&
+      typeof value !== 'number' &&
+      typeof value !== 'boolean'
+    )
+      return null
+    rows.push({ label: humanise(name), value: scalarText(value) })
+  }
+  return rows
 }

@@ -1168,8 +1168,9 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
 ```
 
 - **Declaration (publish).** `src/artifacts/reader_params.py` resolves the
-  relative date values (`"today"`, `{"days_ago": N}`) of `default`, `min` and
-  `max` with the UTC date, then the certified-query validator runs:
+  relative date values of `default`, `min` and `max` with the UTC date (the
+  forms are listed under *Relative dates* below; one resolver,
+  `reader_params.resolve_relative`, serves `sql` and certified entries), then the certified-query validator runs:
   `parse_template` (placeholders only in value positions, so a value can never
   become an identifier; no comments, no `?`, no dollar quotes) and
   `check_declarations` (every placeholder declared, every declaration used).
@@ -1187,8 +1188,8 @@ format (`src/semantic/certified_query.py::normalize_parameters`: name, type,
 - **Reader runs.** `POST /p/{share}/data/{name}/runs` (and the authenticated
   `POST /api/artifacts/{id}/data/{name}/runs`, `agnes artifact query --param`,
   MCP `artifact_query(params=...)`) takes `{"params": {name: value}}`. Values
-  are typed as declared and never coerced; a date may be `"YYYY-MM-DD"`,
-  `"today"` or `{"days_ago": N}` (UTC); parameters left out take their
+  are typed as declared and never coerced; a date may be `"YYYY-MM-DD"` or a
+  relative date (UTC); parameters left out take their
   defaults. A malformed value, one outside `min`/`max`/`allowed`, an unknown
   name or `from` after `to` answers `422` (`invalid_parameter_value`,
   `parameter_out_of_range`, `parameter_not_allowed`, `unexpected_parameter`);
@@ -1504,7 +1505,8 @@ An entry may also carry `"reader_filters": ["country"]` and
   `certified_query`). Publishing needs a current certification (not revoked,
   its definition hash and reference owner equal to the query's now), else
   `422 certified_query_not_certified`. The stored entry carries the parameters
-  resolved against the declared ones (typed, allowed values, min/max) and a
+  resolved against the declared ones (typed, allowed values, min/max), a
+  relative date kept as written, and a
   pin (`certified_query_id`, `certification_id`, `definition_hash`, the
   reference owner and the tables read). The pin identifies the query and
   records what was certified at publish; the entry is a **reference** and
@@ -1540,6 +1542,37 @@ An entry may also carry `"reader_filters": ["country"]` and
     runs and the error names the parameter;
   - `input_needs_viewer_mode`: the query gained MCP inputs and the artifact is
     `shared`; nothing runs.
+- **Relative dates.** A `date` parameter of a certified entry, and a date of a
+  `sql` entry's `default`, `min`, `max` or reader value, takes an ISO date or a
+  relative date resolved with the current UTC date at every run:
+
+  | Form | Resolves to | N |
+  |---|---|---|
+  | `"today"` | today | |
+  | `{"days_ago": N}` | N days before today | 0..36500 |
+  | `{"months_ago": N}` | the first day of the month N months before the current one (`0`: this month) | -12..1200 |
+  | `{"month_end_ago": N}` | the last day of the month N months before the current one (`0`: this month, `1`: last month) | -12..1200 |
+  | `{"year_start": N}` | 1 January N years before the current year (`0`: this year) | -2..100 |
+
+  A negative N looks forward, for an excluded `date_to`: `{"months_ago": -1}`
+  is the first day of next month, `{"year_start": -1}` 1 January of next year.
+  A certified entry stores the form as written (`pin_entry` checks it once
+  with today's date) and binds the resolved date at each run; its evidence
+  carries the resolved `params_echo` and the stored `params_stored`. A
+  malformed or out-of-bounds form, or one on a parameter that is not a `date`,
+  answers `422` naming the parameter. A stored result whose `params_echo`
+  differs from today's resolution is withheld as `dates_moved` (a cache miss
+  for a `viewer` reader) and refreshed on open without waiting for the
+  refresh interval, so a result is never served for dates other than the ones
+  it was computed for; a window whose resolved dates did not change (a month
+  window inside one month) keeps its result. The CLI writes a relative date
+  as `--param name=date:months_ago:12` (also `date:days_ago:`,
+  `date:month_end_ago:`, `date:year_start:`); without the `date:` prefix the
+  value stays text.
+  Certification references, `certify`, the daily check and the certified-query
+  run endpoint keep literal dates only. Example dashboard: "current pipeline"
+  `{"as_of": "today"}`; "last 12 closed months" `{"date_from": {"months_ago":
+  12}, "date_to": {"months_ago": 0}}`.
 - **Version lock.** An Editor can keep a certified entry on the version of its
   query that is certified at that moment: `PUT …/data-settings`
   `{"certified_locks": {"<query name>": true}}`, or `"lock": true` on the
@@ -1680,9 +1713,10 @@ An entry may also carry `"reader_filters": ["country"]` and
   the call, compared after it, and compared with the reader's admission on
   every serve, without calling the tool. Any failed, refused or incomplete
   input leaves no rows, not even earlier ones (unlike a query over fetches),
-  with the refusal kinds of *Live data from MCP tools*. A throttled input fails at
-  once: a refresh never waits for the source, unlike certify, the daily check and a
-  direct run. A failed entry is
+  with the refusal kinds of *Live data from MCP tools*. A throttled input follows
+  the same rule as certify, the daily check and a direct run: the call is repeated
+  after the wait the source names when that wait ends before the run deadline, and
+  fails at once otherwise (see *Throttled calls* below). A failed entry is
   retried after `min_refresh_interval_s`. In an artifact with such entries a
   refresh runs only the groups that are due (catalog entries, queries over
   fetches, and each entry with inputs on its own), so a failing entry never
@@ -2363,6 +2397,19 @@ the SQL and the result); `viewer_query_concurrency_per_reader` bounds how
 many fetches run at once; `max_refreshes_per_day`, `max_rows_per_query` and
 `max_result_bytes` apply to the queries as usual.
 
+**Throttled calls.** A call the source throttles (Agnes's own per-tool rate
+limit, or an upstream HTTP 429 with `Retry-After`) releases its page slot,
+waits the time it names, at least one second, and is called again, when that
+wait ends before the run deadline. The repeated call is admitted again and
+reserves the daily budget again. Without a wait, or when the wait would reach
+the deadline, the fetch fails at once as `throttled`. The wait counts towards
+`query_timeout_s`, so it leaves less time for later pages and for the SQL of a
+query over fetches. A certified entry's SQL starts after its inputs are fetched,
+with its own `query_timeout_s`, so a wait shortens only the fetching. A
+source on the legacy SSE transport does not pass `Retry-After` on, so its 429
+is not repeated. A viewer refresh, certify, the daily check and a direct run
+of a certified query all follow this rule.
+
 **Completeness and refusal states.** A query over fetches depends on every
 fetch of the artifact: one failed fetch fails all of them, one incomplete
 fetch makes all of them incomplete. Each result (`GET /p/{share_id}/data`,
@@ -2385,7 +2432,7 @@ fetch makes all of them incomplete. Each result (`GET /p/{share_id}/data`,
 | `unavailable` | the switch was turned off, or the call path found the source or the reader's stored sign-in unusable at call time | dropped | `No access to <source> for these numbers.` |
 | `budget_exhausted` | the artifact's daily call budget is spent | carried forward, marked stale | `Daily limit reached for these numbers.` |
 
-A throttled call, an upstream error, the deadline or an SQL failure is
+A throttled call whose wait does not fit, an upstream error, the deadline or an SQL failure is
 transient: the last valid result is carried forward and marked stale.
 
 These notices are the reader host's own chrome, not the author's HTML: the

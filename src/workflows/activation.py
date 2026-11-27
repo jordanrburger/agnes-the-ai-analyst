@@ -79,6 +79,33 @@ def check_readiness(
     return report
 
 
+def reusable_acknowledgements(report: ReadinessReport) -> list[str]:
+    active = report.active_snapshot
+    if active is None:
+        return []
+    recorded = {
+        item["pair_id"]: item
+        for item in active.get("acknowledgements") or []
+        if isinstance(item, dict) and item.get("pair_id")
+    }
+    pairs = {pair["pair_id"]: pair for pair in report.disclosure.get("acknowledgements_required") or []}
+
+    def unchanged(pair_id: str) -> bool:
+        before = recorded.get(pair_id)
+        now = pairs.get(pair_id)
+        return (
+            before is not None
+            and now is not None
+            and all(before.get(key) == now.get(key) for key in ("source", "destination", "text"))
+        )
+
+    return [
+        group["acknowledgement_id"]
+        for group in report.disclosure.get("acknowledgements") or []
+        if group.get("pair_ids") and all(unchanged(pair_id) for pair_id in group["pair_ids"])
+    ]
+
+
 def _show_recorded_acknowledgements(report: ReadinessReport) -> None:
     active = report.active_snapshot
     if (
@@ -98,9 +125,20 @@ def _show_recorded_acknowledgements(report: ReadinessReport) -> None:
         return
     from src.workflows.readiness import Check
 
+    groups = {
+        item["acknowledgement_id"]: item
+        for item in report.disclosure.get("acknowledgements") or []
+        if isinstance(item, dict) and item.get("acknowledgement_id")
+    }
     checks: list[Check] = []
     for check in report.checks:
-        entry = recorded.get(check.subject or "") if check.code == "disclosure_unacknowledged" else None
+        group = groups.get(check.subject or "") if check.code == "disclosure_unacknowledged" else None
+        pairs = list(group["pair_ids"]) if group else []
+        entry = (
+            max((recorded[pair] for pair in pairs), key=lambda e: str(e.get("at") or ""))
+            if pairs and all(pair in recorded for pair in pairs)
+            else None
+        )
         if entry is None:
             checks.append(check)
             continue
@@ -138,18 +176,27 @@ def activate(
     note: str | None = None,
     expected_active_activation_id: Any = NO_PRECONDITION,
     principal: Any = None,
+    job_grant: tuple[str, str] | None = None,
 ) -> dict[str, Any]:
     from app.instance_config import get_agent_workflows_works
     from src.repositories import workflow_activations_repo, workflows_repo
+    from src.workflows import job_grants
 
     operator = _operator(user_id, artifact_id, "activate", principal)
     clean_note = normalize_note(note)
+    proposed = (
+        job_grants.prepare_grant(actor=principal, artifact_id=artifact_id, app_slug=job_grant[0], job_name=job_grant[1])
+        if job_grant is not None
+        else None
+    )
     if version_number is None:
         latest = workflows_repo().latest_version(artifact_id)
         if latest is None:
             raise WorkflowError("the workflow has no version")
         version_number = int(latest["version_number"])
-    report = readiness(artifact_id, version_number, acknowledged=set(acknowledged), probe=True, prober=prober)
+    report = readiness(
+        artifact_id, version_number, acknowledged=set(acknowledged), probe=True, prober=prober, job_grant=proposed
+    )
     if (
         expected_active_activation_id is not NO_PRECONDITION
         and expected_active_activation_id != report.current_activation_id
@@ -169,6 +216,7 @@ def activate(
     acknowledgements = [
         {
             "pair_id": pair["pair_id"],
+            "acknowledgement_id": pair.get("acknowledgement_id"),
             "source": pair["source"],
             "destination": pair["destination"],
             "text": pair["text"],
@@ -189,7 +237,7 @@ def activate(
             execution_snapshot=_json_safe(report.execution_snapshot),
             acknowledgements=_json_safe(acknowledgements),
             note=clean_note,
-            before_insert=lambda conn: _materialize_borrowed(prepared, user_id, conn, revisions),
+            before_insert=lambda conn: _before_insert(conn, prepared, user_id, revisions, proposed),
             instance_admin=operator.role == "instance_admin",
         )
     except ActivationConflict as exc:
@@ -212,6 +260,20 @@ def activate(
         activation["authority_epoch"],
     )
     return activation
+
+
+def _before_insert(
+    conn: Any,
+    prepared: list[tuple[Any, dict[str, Any]]],
+    user_id: str,
+    revisions: list[Any],
+    proposed: dict[str, Any] | None,
+) -> None:
+    from src.workflows import job_grants
+
+    if proposed is not None:
+        job_grants.write_grant_in(conn, proposed, user_id)
+    _materialize_borrowed(prepared, user_id, conn, revisions)
 
 
 def _prepare_borrowed(pins: dict[str, Any]) -> list[tuple[Any, dict[str, Any]]]:

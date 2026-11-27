@@ -256,7 +256,7 @@ _ERROR_MESSAGES = {
     "rollback_target_not_prod": "Only a production deployment can be rolled back to.",
     "rollback_target_not_approved": (
         "That deployment hasn't been approved for production — approve it first "
-        "with `agnes app deployments approve <slug> <id>`."
+        "with `agnes app deployments approve <slug> <id>`, or pass --approve to approve and roll back in one step."
     ),
     "approve_target_not_succeeded": "Only a succeeded (or later superseded) deployment can be approved.",
     "approve_target_already_final": "That deployment is already approved.",
@@ -570,7 +570,7 @@ def list_apps(
     limit: int = typer.Option(20, "--limit", min=1, help="Max results"),
     linked: bool = typer.Option(False, "--linked", help="Show only linked (externally-hosted) apps"),
     view: str = typer.Option(
-        "all", "--view", help="mine | shared | all | instance (instance = every app, admins only)"
+        "all", "--view", help="mine | shared | all | instance (instance = every app, service apps too, admins only)"
     ),
     label: str = typer.Option("", "--label", help="Only apps carrying this one of your private labels"),
     scope: str = typer.Option("auto", "--scope", help="auto | trash (trash = the apps you moved to trash)"),
@@ -578,8 +578,9 @@ def list_apps(
 ):
     """List the apps you can see; an admin sees every app, marked as such.
 
-    You see apps you own, collaborate on or were granted access to. An app that runs as a service account
-    reads ``hosted (service app)`` in KIND. --scope trash lists the apps you moved to trash.
+    You see apps you own, collaborate on or were granted access to. A service app (one that runs as a service
+    account) is listed only when it is shared with you, and reads ``hosted (service app)`` in KIND; an admin lists
+    every service app with ``agnes admin apps usage --service``. --scope trash lists the apps you moved to trash.
     """
     if scope not in ("auto", "trash"):
         typer.echo("Error: --scope must be one of auto, trash", err=True)
@@ -3146,9 +3147,15 @@ def _jobs_fail(resp, slug: str) -> None:
     _fail(resp)
 
 
-def _run_line(run: dict) -> str:
+def _started_by(run: dict) -> str:
+    if run.get("started_by"):
+        return str(run["started_by"])
     by = run.get("triggered_by")
-    who = "schedule" if by == "schedule" else (run.get("triggered_by_email") or by or "-")
+    return "schedule" if by == "schedule" else (run.get("triggered_by_email") or by or "-")
+
+
+def _run_line(run: dict) -> str:
+    who = _started_by(run)
     exit_code = run.get("exit_code")
     code = "-" if exit_code is None else str(exit_code)
     return f"{run.get('id', ''):34s} {run.get('status', ''):10s} {code:>4s} {run.get('started_at') or '':26s} {who}"
@@ -3410,8 +3417,9 @@ def jobs_show(
     typer.echo(f"Run {body.get('id')} of {body.get('job')}: {body.get('status')}")
     typer.echo(f"  started:  {body.get('started_at')}  finished: {body.get('finished_at') or '-'}")
     typer.echo(f"  exit code: {'-' if exit_code is None else exit_code}  timeout: {body.get('timeout_s')} s")
-    by = body.get("triggered_by")
-    typer.echo(f"  started by: {'schedule' if by == 'schedule' else body.get('triggered_by_email') or by}")
+    workflow = body.get("started_by_workflow") or {}
+    run_ref = f" (workflow run {workflow['run_id']})" if workflow.get("run_id") else ""
+    typer.echo(f"  started by: {_started_by(body)}{run_ref}")
     if body.get("summary"):
         typer.echo(f"  summary:  {body['summary']}")
     typer.echo("--- log tail ---")
@@ -3587,24 +3595,33 @@ def deployments_note(
 def deployments_rollback(
     slug: str = typer.Argument(..., help="App slug"),
     deployment_id: str = typer.Argument(..., metavar="ID", help="Deployment to roll back to"),
+    approve: bool = typer.Option(
+        False, "--approve", help="Approve the deployment in the same step if it is not approved yet"
+    ),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Redeploy the app at an earlier deployment's sha (owner/Admin only)."""
     if not yes and not typer.confirm(f"Redeploy {slug} at the sha of deployment {deployment_id}? The app restarts."):
         raise typer.Abort()
-    resp = api_post(f"/api/data-apps/{slug}/deployments/{deployment_id}/rollback", json={})
+    resp = api_post(
+        f"/api/data-apps/{slug}/deployments/{deployment_id}/rollback",
+        json={"approve": True} if approve else {},
+        timeout=_DEPLOY_REQUEST_TIMEOUT_S,
+    )
     if resp.status_code == 404 and _raw_detail(resp) != "deployment_not_found":
         _not_found(slug)
-    if resp.status_code != 200:
+    if resp.status_code not in (200, 202):
         _fail(resp)
     body = resp.json()
     if json:
         typer.echo(json_lib.dumps(body, indent=2, default=str))
         return
-    typer.echo(f"State: {body.get('state', '')}  deployed_sha={body.get('deployed_sha', '')}")
+    typer.echo(f"State: {_state_word(body)}  deployed_sha={body.get('deployed_sha', '')}")
     _print_deploy_check(body.get("deploy_check"))
     _print_tables_result(body.get("tables"))
+    if resp.status_code == 202:
+        typer.echo(f"The app is still starting. Run `agnes app readiness {slug}` to see when it answers.")
 
 
 class _AlertsGroup(TyperGroup):

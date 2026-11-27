@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { approvalTitle } from './approvalModel'
-import { milestoneText, money, startedBy, stepName } from './runs'
+import {
+  approvalCause,
+  foldRuns,
+  milestoneText,
+  money,
+  plainRunError,
+  startedBy,
+  stepName,
+} from './runs'
 
 describe('money', () => {
   it('shows cents for round amounts and keeps the precision a small amount needs', () => {
@@ -43,5 +51,55 @@ describe('startedBy', () => {
     [run, 'Webhook'],
   ])('names who started %o', (started, expected) => {
     expect(startedBy(started)).toBe(expected)
+  })
+})
+
+describe('folding failures', () => {
+  const run = (id: string, over: object = {}) => ({
+    id,
+    mode: 'live',
+    state: 'failed',
+    failure_reason: 'A step failed.',
+    ...over,
+  })
+
+  it('folds consecutive live failures with one reason and leaves the rest alone', () => {
+    const entries = foldRuns([
+      run('a'),
+      run('b'),
+      run('c', { failure_reason: 'An approval was refused.' }),
+      run('d', { mode: 'test' }),
+      run('e', { state: 'succeeded' }),
+    ])
+    expect(entries.map((entry) => entry.kind)).toEqual(['fold', 'run', 'run', 'run'])
+    expect(entries[0]).toMatchObject({ kind: 'fold', runs: [{ id: 'a' }, { id: 'b' }] })
+  })
+})
+
+describe('run causes', () => {
+  const approval = {
+    outcome: 'denied' as const,
+    decided_via: 'person',
+    decided_by_name: 'Dana',
+    agent_slug: null,
+    reason: null,
+    decided_at: null,
+  }
+
+  it('names the person or the agent who refused', () => {
+    expect(approvalCause(approval, 'Send it')).toBe("Dana refused the approval of 'Send it'.")
+    expect(
+      approvalCause(
+        { ...approval, decided_via: 'agent', agent_slug: 'chief', reason: 'looks odd' },
+        'Send it',
+      ),
+    ).toBe("Agent chief refused the approval of 'Send it': looks odd")
+  })
+
+  it('swaps a step id in an error for its title', () => {
+    const titles = new Map([['send_it', 'Send it']])
+    expect(plainRunError('approval denied for step send_it', titles)).toBe(
+      "approval denied for 'Send it'",
+    )
   })
 })

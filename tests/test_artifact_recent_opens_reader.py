@@ -95,7 +95,7 @@ def test_a_failing_repository_never_raises(monkeypatch):
 
 
 def test_titles_lose_control_characters_and_are_capped():
-    assert recent_opens.clean_title("Q3\x1b[31m plan‮\nnext") == "Q3 [31m plan next"
+    assert recent_opens.clean_title("Q3\x1b[31m plan\u202e\nnext") == "Q3 [31m plan next"
     assert len(recent_opens.clean_title("x" * 1000)) == recent_opens.TITLE_MAX
 
 

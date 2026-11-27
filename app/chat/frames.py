@@ -262,6 +262,7 @@ class AssistantMessageFrame(_TurnStamped):
     tokens_out: int | None = None
     cache_read_tokens: int | None = None
     cache_creation_tokens: int | None = None
+    cache_creation_1h_tokens: int | None = None
     model: str | None = None
     llm_calls: int | None = None
     llm_duration_ms: int | None = None
@@ -413,6 +414,7 @@ class ContextClearedFrame(_Stamped):
     created_at: str | None = None
     sender_email: str | None = None
     client_msg_id: str | None = None
+    reason: Literal["length_limit"] | None = None
 
 
 class AdminChangeRequestFrame(_TurnStamped):
@@ -497,11 +499,19 @@ class ArtifactAttachment(_Frame):
     ref: str
 
 
+class WorkingCopyPage(_Frame):
+    tab: Literal["diagram", "readiness", "runs", "approvals", "definition", "settings"]
+    run_id: str | SkipJsonSchema[None] = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,80}$")
+    version: int | SkipJsonSchema[None] = Field(default=None, ge=1)
+    summary: str | SkipJsonSchema[None] = Field(default=None, max_length=8000)
+
+
 class WorkingCopy(_Frame):
     artifact_id: str = Field(min_length=1, max_length=64)
     base_version: int = Field(ge=1)
     yaml: str = Field(min_length=1, max_length=262144)
     selected_step: str | SkipJsonSchema[None] = Field(default=None, pattern=NAME_PATTERN)
+    page: WorkingCopyPage | SkipJsonSchema[None] = None
 
 
 class UserMsgFrame(_Frame):

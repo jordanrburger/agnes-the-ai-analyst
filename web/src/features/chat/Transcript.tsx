@@ -306,6 +306,7 @@ export const Transcript = ({
           key={itemKey(item)}
           expanded={expanded}
           onToggle={index === clearedAt ? toggleEarlier : null}
+          reason={item.cleared.reason}
         />
       )
     }

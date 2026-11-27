@@ -1205,6 +1205,7 @@ from app.api.workflow_recipients import router as workflow_recipients_router
 from app.api.workflow_forms import router as workflow_forms_router
 from app.api.workflow_run_card import router as workflow_run_card_router
 from app.api.workflow_runs import router as workflow_runs_router
+from app.api.workflow_step_data import router as workflow_step_data_router
 from app.api.workflow_tasks import router as workflow_tasks_router
 from app.api.workflow_triggers import public_router as workflow_triggers_public_router
 from app.api.workflow_triggers import router as workflow_triggers_router
@@ -4480,6 +4481,7 @@ def create_app() -> FastAPI:
     app.include_router(workflow_approvals_router)
     app.include_router(workflow_tasks_router)
     app.include_router(workflow_runs_router)
+    app.include_router(workflow_step_data_router)
     app.include_router(workflow_forms_router)
     app.include_router(workflow_run_card_router)
     app.include_router(workflow_event_webhooks_router)
@@ -5179,7 +5181,7 @@ def create_app() -> FastAPI:
         request_id_var.set(request_id)
         headers = {"x-request-id": request_id} if request_id else None
 
-        logger.exception("Unhandled exception on %s %s", request.method, redact_secret_path(request.url.path))
+        logger.error("Unhandled exception on %s %s", request.method, redact_secret_path(request.url.path), exc_info=exc)
 
         path_is_api = _is_api_path(request)
         debug_on = _os.environ.get("DEBUG", "").lower() in ("1", "true", "yes")

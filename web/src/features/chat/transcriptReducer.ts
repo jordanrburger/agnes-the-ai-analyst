@@ -294,7 +294,8 @@ const interruptionNotice = (row: HistoryMessage, brand: string): ChatNotice | nu
             : (row.content ?? '').trim()
               ? 'This answer was interrupted before it finished.'
               : `This answer was interrupted before ${brand} wrote anything — ask again to retry.`
-  return { id, tone: 'warn', text }
+  const reask = reason !== 'human_input_timeout' && reason !== 'turn_paused'
+  return { id, tone: 'warn', text, ...(reask ? { reask } : {}) }
 }
 
 const noticeItem = (notice: ChatNotice): TranscriptItem => ({ kind: 'notice', notice })
@@ -304,15 +305,25 @@ const isClearedRow = (row: HistoryMessage) =>
 
 const clearedItem = (cleared: ContextCleared): TranscriptItem => ({ kind: 'cleared', cleared })
 
+const clearReason = (row: HistoryMessage) =>
+  (row.parts ?? []).some(
+    (part) => part.type === 'context_cleared' && part.reason === 'length_limit',
+  )
+    ? ('length_limit' as const)
+    : undefined
+
 const historyItems = (row: HistoryMessage, brand: string): TranscriptItem[] => {
-  if (isClearedRow(row))
+  if (isClearedRow(row)) {
+    const reason = clearReason(row)
     return [
       clearedItem({
         id: row.id,
         createdAt: row.created_at ?? undefined,
         clientMsgId: row.client_msg_id ?? undefined,
+        ...(reason ? { reason } : {}),
       }),
     ]
+  }
   const message = historyToMessage(row)
   const note = row.role === 'assistant' ? interruptionNotice(row, brand) : null
   const contentIsFallback = (row.parts ?? []).length === 0
@@ -1047,14 +1058,32 @@ const knownMessage = (items: readonly TranscriptItem[], id: string | null | unde
 
 const onContextCleared = (state: TranscriptState, frame: ContextClearedFrame): TranscriptState => {
   const id = frame.message_id ?? frame.id ?? `cleared-${state.items.length}`
-  if (knownMessage(state.items, id)) return state
-  const items = frame.client_msg_id
-    ? mapMessages(
-        state.items,
-        (m) => m.role === 'user' && m.clientMsgId === frame.client_msg_id,
-        () => null,
-      )
-    : [...state.items]
+  if (frame.reason) {
+    if (knownMessage(state.items, id)) return state
+    const divider = clearedItem({
+      id,
+      createdAt: frame.created_at ?? undefined,
+      reason: frame.reason,
+    })
+    const sending = state.items.findIndex(
+      (item) =>
+        item.kind === 'message' && item.message.role === 'user' && !item.message.persistedId,
+    )
+    const items =
+      sending === -1
+        ? [...state.items, divider]
+        : [...state.items.slice(0, sending), divider, ...state.items.slice(sending)]
+    return { ...state, items }
+  }
+  const items = mapMessages(
+    state.items,
+    (m) =>
+      m.role === 'user' &&
+      ((!!frame.client_msg_id && m.clientMsgId === frame.client_msg_id) || m.persistedId === id),
+    () => null,
+  )
+  if (knownMessage(items, id))
+    return items.length === state.items.length ? state : { ...state, items }
   return endTurn(state, [
     ...closeOpenAssistant(items),
     clearedItem({
@@ -1649,7 +1678,7 @@ const onFrame = (
           ((frame.client_msg_id && i.message.clientMsgId === frame.client_msg_id) ||
             (frame.message_id && i.message.persistedId === frame.message_id)),
       )
-      if (known) return state
+      if (known || knownMessage(state.items, frame.message_id)) return state
       return {
         ...state,
         items: [

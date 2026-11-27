@@ -464,3 +464,26 @@ def service() -> Spaces:
     from src.repositories import artifact_spaces_repo, artifacts_repo
 
     return Spaces(artifact_spaces_repo(), artifacts_repo())
+
+
+def readable_memberships(user: Any, artifact_ids: list[str]) -> dict[str, list[dict[str, str]]]:
+    from app.artifacts.access import effective_levels
+    from src.repositories import artifact_spaces_repo, artifacts_repo
+
+    if not artifact_ids:
+        return {}
+    memberships = artifact_spaces_repo().list_summaries(artifact_ids)["memberships"]
+    parent_ids = sorted({space for ids in memberships.values() for space in ids})
+    if not parent_ids:
+        return {}
+    repo = artifacts_repo()
+    live = {key: row for key, row in repo.get_many(parent_ids).items() if row.get("status") != "trashed"}
+    levels = effective_levels(user, live, repo=repo) if live else {}
+    return {
+        member: [
+            {"id": space, "title": str(live[space].get("title") or "Untitled space")}
+            for space in ids
+            if space in live and levels.get(space) is not None
+        ]
+        for member, ids in memberships.items()
+    }

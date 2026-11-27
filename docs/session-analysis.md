@@ -896,8 +896,7 @@ extracted.
 The table is `FAILURE_SIGNATURES` in `src/session_analysis/deterministic.py`;
 its order is the priority order and its second column says whether the code
 files a report. `claimed_no_tool` marks a claim made without looking: a turn
-that searched for tools (`ToolSearch`, which is also how the Copilot runtime
-records `agnes_tools_search`) or hit another code, such as an egress block,
+that searched for tools (`ToolSearch`) or hit another code, such as an egress block,
 has a reason for the claim and is not counted. The turn is the `turn_id` the
 chat export puts on each message and tool call. It is counted only: on the 35
 conversations it was calibrated on, 2 of its 3 hits claimed a tool was missing

@@ -1218,6 +1218,7 @@ class ArtifactVerificationDetail(_Out):
     definition_hash: str | None = None
     compiled_sql: str | None = None
     params_echo: dict[str, Any] | None = None
+    params_stored: dict[str, Any] | None = None
     resolved: dict[str, Any] | None = None
     compiler_version: int | None = None
     dependencies: list[dict[str, Any]] = Field(default_factory=list)
@@ -1396,7 +1397,8 @@ class ArtifactFilteredRunRequest(BaseModel):
         default=None,
         description=(
             "For a sql entry that declares parameters: parameter name -> value, typed as declared. A date is "
-            '"YYYY-MM-DD", "today" or {"days_ago": N}, resolved in UTC; values must lie within the declared min '
+            '"YYYY-MM-DD", "today", {"days_ago": N}, {"months_ago": N}, {"month_end_ago": N} or '
+            '{"year_start": N}, resolved in UTC; values must lie within the declared min '
             "and max, and 'from' must not be after 'to'. Send at least one value; parameters left out take their "
             "defaults, and the defaults alone are the published result (GET .../data/{name})."
         ),

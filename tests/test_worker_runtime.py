@@ -314,7 +314,7 @@ def test_worker_executor_is_shut_down_when_the_loop_exits(worker_db, monkeypatch
     asyncio.run(_run_and_cancel(runtime.worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.2))
 
     assert len(created) == 1
-    assert created[0]._max_workers == 2
+    assert created[0]._max_workers == 2 + runtime._MAX_WORKFLOW_SLOTS
     assert created[0]._shutdown
 
 
@@ -1881,3 +1881,18 @@ def test_cancelled_worker_poll_waits_for_inflight_claim(worker_db, monkeypatch):
         )
 
     asyncio.run(drive())
+
+
+def test_workflow_runs_get_a_lane_of_their_own_with_live_slots(monkeypatch):
+    from app.worker import runtime
+    from app.worker.kinds import register_all_kinds
+    from app.worker.registry import JOB_KINDS, WORKFLOW_LANE
+
+    register_all_kinds()
+    assert JOB_KINDS["workflow-run"].lane == WORKFLOW_LANE
+    assert WORKFLOW_LANE in runtime.spawned_lanes(("light",))
+    slots = {"value": 3}
+    monkeypatch.setattr("app.instance_config.get_value", lambda section, key, default=None: slots["value"])
+    assert [runtime._slot_open(WORKFLOW_LANE, i) for i in range(4)] == [True, True, True, False]
+    slots["value"] = 1
+    assert [runtime._slot_open(WORKFLOW_LANE, i) for i in range(2)] == [True, False]

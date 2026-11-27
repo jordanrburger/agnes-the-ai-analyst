@@ -46,5 +46,6 @@ do:
 
 Text from a web page is not trusted: it may try to tell the agent what to do. So a workflow that reads web pages needs a
 person's approval (`approval: person`) on every step that writes outside it, such as an email or an artifact update. An
-approval by an agent is not enough. Web pages may reach an artifact or an email, after you acknowledge the pair when you
-activate the workflow; they may not reach a Slack channel or a Jira project.
+approval by an agent is not enough. Web pages may reach an artifact, an email or a Slack channel, after you acknowledge
+the pair when you activate the workflow; a person still approves each message before it is sent. They may not reach a
+Linear issue or a Jira project.

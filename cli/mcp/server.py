@@ -341,7 +341,9 @@ def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str 
 
 
 @tool(read_only=True)
-def collections_search(query: str, k: int = 10, collection_id: str = "", path_prefix: str = "") -> dict:
+def collections_search(
+    query: str, k: int = 10, collection_id: str = "", path_prefix: str = "", formats: list[str] | None = None
+) -> dict:
     """Hybrid search across your accessible file Collections (RBAC-filtered). Matching is whole word, there is no wildcard, and file names are a fallback, consulted only when no passage explains the question better — so an empty result is a wording miss far more often than an access problem; read the response's ``hint`` before concluding anything from it.
 
     Returns ranked chunks with citations (``filename``, ``ordinal``, ``text``,
@@ -427,12 +429,16 @@ def collections_search(query: str, k: int = 10, collection_id: str = "", path_pr
         collection_id: Optional ``col_...`` id to restrict the search.
         path_prefix: Optional folder path prefix to restrict the search
             (e.g. ``"00_Customers/Acme/"``). Empty string means no filter.
+        formats: Optional file formats (extensions without the dot, e.g.
+            ``["pdf", "docx"]``) to restrict the search to. Empty means no filter.
     """
     params: dict = {"q": query, "k": k}
     if collection_id:
         params["corpus_id"] = collection_id
     if path_prefix:
         params["path_prefix"] = path_prefix
+    if formats:
+        params["format"] = list(formats)
     try:
         return compact_search_results(api_get_json("/api/collections/search", **params), "collections_search")
     except V2ClientError as exc:
@@ -1234,9 +1240,12 @@ def data_apps_list(
               every app, with ``visible_as_admin`` on the ones only
               an admin sees), ``"mine"`` (you own or collaborate on),
               ``"shared"`` (reachable through a grant only) or
-              ``"instance"`` (every app, admins only; same as ``all`` for an admin).
+              ``"instance"`` (every app, service apps included, admins only).
               An app that runs as a service account (a Service app) carries
-              ``service_account``.
+              ``service_account``. Outside ``"instance"`` a service app is
+              listed only to people it is shared with (a group they are in or
+              everyone), not to its owner, collaborators or admins for that
+              alone; ``agnes admin apps usage --service`` lists them all.
         label: Optional one of YOUR private labels (see ``data_app_label``); only apps carrying it.
         trashed: List the apps in trash instead (yours; an admin sees all); each carries ``trashed_at``.
 
@@ -2933,7 +2942,7 @@ def data_app_deployment_get(slug: str, deployment_id: str) -> dict:
 
 
 @tool(read_only=False, destructive=True)
-def data_app_deployment_rollback(slug: str, deployment_id: str, confirm_sha: str) -> dict:
+def data_app_deployment_rollback(slug: str, deployment_id: str, confirm_sha: str, approve: bool = False) -> dict:
     """Redeploy a hosted app at the sha of an earlier deployment - owner/Admin only.
 
     This REDEPLOYS the running app (the container restarts on the older
@@ -2945,6 +2954,10 @@ def data_app_deployment_rollback(slug: str, deployment_id: str, confirm_sha: str
         deployment_id: The deployment to roll back to.
         confirm_sha:   The first 7 or more characters of that deployment's sha;
                        the call is refused when it does not match.
+        approve:       Approve the deployment in the same call when it is not
+                       approved yet; the approval is taken back if the rollback
+                       fails. Without it an unapproved deployment is refused
+                       (``rollback_target_not_approved``).
 
     Returns ``{"state", "deployed_sha", "tables"}``. Mirrors
     ``POST /api/data-apps/{slug}/deployments/{id}/rollback`` and
@@ -2954,7 +2967,7 @@ def data_app_deployment_rollback(slug: str, deployment_id: str, confirm_sha: str
     try:
         target = api_get_json(base)
         require_matching_sha(target.get("sha", ""), confirm_sha)
-        return api_post_json(f"{base}/rollback", {})
+        return api_post_json(f"{base}/rollback", {"approve": True} if approve else {})
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_deployment_rollback({slug}, {deployment_id})", exc)) from exc
 
@@ -3079,8 +3092,10 @@ def data_app_job_runs(slug: str, job: str, run_id: str | None = None, limit: int
         limit:  Max runs listed, newest first (default 20, max 50).
 
     Returns ``{"data": [{"id", "job", "status", "started_at", "finished_at", "exit_code", "summary",
-    "triggered_by", "triggered_by_email", "deployment_id", "timeout_s"}], "has_more", "next_cursor"}``; status
-    is ``running``, ``succeeded``, ``failed``, ``timed_out`` or ``lost``. Mirrors
+    "triggered_by", "triggered_by_email", "started_by", "started_by_workflow", "deployment_id", "timeout_s"}],
+    "has_more", "next_cursor"}``; status is ``running``, ``succeeded``, ``failed``, ``timed_out`` or ``lost``.
+    ``started_by`` says who started it in words (``Workflow <name>`` when you may open that workflow's run, else
+    ``A workflow``); ``started_by_workflow`` names that run only for a reader who may open it. Mirrors
     ``GET /api/data-apps/{slug}/jobs/{name}/runs[/{run_id}]`` and ``agnes app jobs runs`` / ``show``.
     """
     base = f"/api/data-apps/{_app_segment(slug, 'slug')}/jobs/{_app_segment(job, 'job')}/runs"
@@ -3483,9 +3498,10 @@ def run() -> None:
         registered = _registered_tools()
         for name in builtin_tool_names:
             registered.pop(name, None)
-        from cli.mcp import step_web
+        from cli.mcp import step_data, step_web
 
         step_web.register(mcp)
+        step_data.register(mcp)
     else:
         install_client_record(mcp)
     mcp.run()

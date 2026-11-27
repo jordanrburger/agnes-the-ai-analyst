@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError } from '../../api/errors'
 import { ViewerPage } from '../../patterns'
 import { toast } from '../../patterns/toast'
@@ -13,6 +13,17 @@ import { agentViewsSwitchedOff, dataAppDetailApi } from '../../features/data-app
 import { AGENT_ACCESS_QUERY_KEY, DETAIL_QUERY_KEY } from '../../features/data-app-detail/keys'
 import { startLastWorking } from '../../features/data-app-detail/lastWorking'
 import { appState, linkedBadge } from '../../features/data-app-detail/present'
+import {
+  AppSettingsSheet,
+  isAppSheetSection,
+  type AppSheetSection,
+} from '../../features/data-app-detail/AppSettingsSheet'
+import { useDataAppHeaderActions } from '../../features/data-app-detail/headerActions'
+import {
+  AppOperations,
+  isAppOpsTab,
+  type AppOpsTab,
+} from '../../features/data-app-detail/AppOperations'
 import { AppCanvas, LoadFailed } from '../../features/data-app-view/AppCanvas'
 import { AccessChip } from '../../features/data-app-view/AccessChip'
 import { accessChip } from '../../features/data-app-view/accessSummary'
@@ -26,9 +37,8 @@ import { ShowConversationButton } from '../../features/data-app-view/ShowConvers
 import { AskSheet } from '../../features/data-app-view/AskSheet'
 import { SplitHandle, readShare } from '../../features/data-app-view/SplitHandle'
 import {
-  forgetAskChat,
-  readAskChats,
-  rememberAskChat,
+  askChatList,
+  hasOlderAskChats,
   type AskChat,
 } from '../../features/data-app-view/askHistory'
 import { chatApi } from '../../features/chat/api'
@@ -54,11 +64,18 @@ import { LeaveGuard } from '../../patterns/leaveGuard'
 
 interface ViewSearch {
   tab?: string
+  chat?: string
+  settings?: AppSheetSection
+  ops?: AppOpsTab
 }
 
 export const Route = createFileRoute('/apps/view/$slug')({
-  validateSearch: (raw: Record<string, unknown>): ViewSearch =>
-    typeof raw.tab === 'string' && raw.tab ? { tab: raw.tab.slice(0, 128) } : {},
+  validateSearch: (raw: Record<string, unknown>): ViewSearch => ({
+    ...(typeof raw.tab === 'string' && raw.tab ? { tab: raw.tab.slice(0, 128) } : {}),
+    ...(typeof raw.chat === 'string' && raw.chat ? { chat: raw.chat.slice(0, 128) } : {}),
+    ...(isAppSheetSection(raw.settings) ? { settings: raw.settings } : {}),
+    ...(isAppOpsTab(raw.ops) ? { ops: raw.ops } : {}),
+  }),
   remountDeps: ({ params }) => params.slug,
   component: DataAppViewRoute,
 })
@@ -129,7 +146,14 @@ function DataAppViewRoute() {
     if (app) document.title = `${app.name} — ${bootstrap.instance.name}`
   }, [app, bootstrap.instance.name])
 
-  const detailHref = `/apps/detail/${encodeURIComponent(slug)}`
+  const sheetHref = (section: AppSheetSection) => {
+    const params = new URLSearchParams()
+    if (search.tab) params.set('tab', search.tab)
+    if (search.chat) params.set('chat', search.chat)
+    params.set('settings', section)
+    return `/apps/view/${encodeURIComponent(slug)}?${params.toString()}`
+  }
+  const pageHref = `/apps/detail/${encodeURIComponent(slug)}`
   const notFound = <StateView size="page" state="not_found" message="This app no longer exists." />
 
   const declared = tabsOf(access.data?.tabs, app?.name ?? 'App')
@@ -139,8 +163,24 @@ function DataAppViewRoute() {
   const navigate = Route.useNavigate()
   const startTabId = startTab?.id ?? null
   useEffect(() => {
-    if (startTabId) void navigate({ search: { tab: startTabId }, replace: true })
+    if (startTabId)
+      void navigate({ search: (prev) => ({ ...prev, tab: startTabId }), replace: true })
   }, [startTabId, navigate])
+  const appParams = new URLSearchParams()
+  if (search.tab) appParams.set('tab', search.tab)
+  if (search.chat) appParams.set('chat', search.chat)
+  const appQuery = appParams.toString()
+  const appHref = `/apps/view/${encodeURIComponent(slug)}${appQuery ? `?${appQuery}` : ''}`
+  const setOps = (tab: AppOpsTab) =>
+    void navigate({
+      search: (prev) => ({ ...prev, settings: undefined, ops: tab }),
+      replace: search.ops !== undefined,
+    })
+  const setSheet = (section: AppSheetSection | null) =>
+    void navigate({
+      search: (prev) => ({ ...prev, settings: section ?? undefined }),
+      replace: search.settings !== undefined,
+    })
   const pinItems = usePinMenu({
     enabled: pinsOn && running,
     slug,
@@ -176,8 +216,33 @@ function DataAppViewRoute() {
     retry: false,
   })
   const modelFollowUp = followUp.data ?? null
-  const viewer = bootstrap.user.email ?? ''
-  const [chats, setChats] = useState<AskChat[]>(() => readAskChats(slug, viewer))
+  const queryClient = useQueryClient()
+  const askSessionsKey = ['app-ask-sessions', slug]
+  const askSessions = useQuery({
+    queryKey: askSessionsKey,
+    queryFn: () => chatApi(api).appAskSessions(slug),
+    enabled: canAsk,
+    retry: false,
+  })
+  const [archived, setArchived] = useState<ReadonlySet<string>>(() => new Set())
+  const hide = (id: string, gone: boolean) =>
+    setArchived((current) => {
+      const next = new Set(current)
+      if (gone) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  const restore = useMutation({
+    mutationFn: (chat: AskChat) => chatsApi(api).setArchived(chat.id, false),
+    onSuccess: (_done, chat) => {
+      hide(chat.id, false)
+      ask.openChat(chat.id, chat.agentId ?? null)
+      setPanel(ASK_PANEL)
+      void queryClient.invalidateQueries({ queryKey: askSessionsKey })
+    },
+    onError: (error: unknown) => toast.error(humanError(error)),
+    meta: { success: { inPlace: true } },
+  })
   const forget = useMutation({
     mutationFn: async (id: string) => {
       try {
@@ -186,24 +251,98 @@ function DataAppViewRoute() {
         if (!(error instanceof ApiError && error.status === 404)) throw error
       }
     },
+    onMutate: (id) => hide(id, true),
     onSuccess: (_done, id) => {
-      setChats((known) => forgetAskChat(slug, viewer, known, id))
       if (id === ask.chatId) ask.openChat(null)
+      const chat = chats.find((row) => row.id === id) ?? { id, title: 'Question' }
+      toast(`Archived “${chat.title}”`, 'success', {
+        timeout: 10000,
+        action: { label: 'Undo', onClick: () => restore.mutate(chat) },
+      })
+      void queryClient.invalidateQueries({ queryKey: askSessionsKey })
     },
-    meta: { success: { inPlace: true } },
+    onError: (error: unknown, id) => {
+      hide(id, false)
+      toast.error(humanError(error))
+    },
   })
-  const lastQuestion = useRef('')
+  const [lastQuestion, setLastQuestion] = useState('')
   const [share, setShare] = useState(readShare)
   const splitArea = useRef<HTMLDivElement | null>(null)
   const askChatId = ask.chatId
+  const askTurnRunning = ask.session.state.turnInFlight
   useEffect(() => {
-    if (askChatId)
-      setChats((known) =>
-        rememberAskChat(slug, viewer, known, askChatId, lastQuestion.current, ask.agentId),
-      )
-  }, [askChatId, slug, viewer, ask.agentId])
+    if (askChatId && !askTurnRunning)
+      void queryClient.invalidateQueries({ queryKey: ['app-ask-sessions', slug] })
+  }, [askChatId, askTurnRunning, slug, queryClient])
+  const [seen, setSeen] = useState<AskChat[]>([])
+  useEffect(() => {
+    if (!askChatId) return
+    setSeen((known) =>
+      known.some((chat) => chat.id === askChatId)
+        ? known
+        : [{ id: askChatId, title: lastQuestion, agentId: ask.agentId }, ...known],
+    )
+  }, [askChatId, lastQuestion, ask.agentId])
+  const chats = askChatList(askSessions.data, seen, archived)
+  const [openedFromLink, setOpenedFromLink] = useState(false)
+  const [linkedChat] = useState(() => search.chat ?? null)
+  const linked = useQuery({
+    queryKey: ['app-ask-linked', slug, linkedChat],
+    queryFn: () => chatApi(api).appAskSession(slug, linkedChat ?? ''),
+    enabled: canAsk && Boolean(linkedChat) && !openedFromLink,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  })
+  useEffect(() => {
+    if (!linkedChat || openedFromLink) return
+    if (linked.isError) {
+      setOpenedFromLink(true)
+      toast.error(humanError(linked.error))
+      return
+    }
+    if (!linked.isSuccess || !linked.isFetchedAfterMount || linked.isFetching) return
+    setOpenedFromLink(true)
+    const row = linked.data
+    if (!row) {
+      toast.info('That conversation is archived or no longer exists.')
+      void navigate({
+        search: ({ chat: _gone, ...rest }) => rest,
+        replace: true,
+      })
+      return
+    }
+    setSeen((known) =>
+      known.some((chat) => chat.id === row.id)
+        ? known
+        : [{ id: row.id, title: row.title ?? '', agentId: row.agent_id ?? null }, ...known],
+    )
+    ask.openChat(row.id, row.agent_id ?? null)
+    setPanel(ASK_PANEL)
+  }, [
+    linkedChat,
+    openedFromLink,
+    linked.isError,
+    linked.error,
+    linked.isSuccess,
+    linked.isFetchedAfterMount,
+    linked.isFetching,
+    linked.data,
+    ask,
+    navigate,
+  ])
+  const chatInAddress = search.chat ?? null
+  useEffect(() => {
+    if (!openedFromLink && linkedChat) return
+    if ((askChatId ?? undefined) === (chatInAddress ?? undefined)) return
+    void navigate({
+      search: ({ chat: _old, ...rest }) => (askChatId ? { ...rest, chat: askChatId } : rest),
+      replace: true,
+    })
+  }, [askChatId, chatInAddress, linkedChat, openedFromLink, navigate])
   const submit = (text: string) => {
-    lastQuestion.current = text
+    setLastQuestion(text)
     ask.ask(text)
     setPanel(ASK_PANEL)
   }
@@ -266,6 +405,16 @@ function DataAppViewRoute() {
   })
   const canManage = app?.can_edit ?? (app?.my_role === 'owner' || app?.my_role === 'admin')
   const ownsAccess = app?.my_role === 'owner' || app?.my_role === 'admin'
+  const headerActions = useDataAppHeaderActions(
+    api,
+    slug,
+    app,
+    canManage,
+    bootstrap.user.can_chat !== false && app?.can_author !== false,
+    bootstrap.switches?.data_app_trash === true,
+    bootstrap.artifacts?.viewer === true,
+    on,
+  )
   const start = useMutation({
     mutationFn: () => startLastWorking(client, slug, app?.deployed_sha),
     meta: { success: { inPlace: true } },
@@ -275,7 +424,7 @@ function DataAppViewRoute() {
   const availability = askAvailability({
     accessStatus: access.data?.status,
     accessFailed: access.isError,
-    settingsHref: detailHref,
+    settingsHref: sheetHref('agents'),
     brand,
     canManage,
   })
@@ -290,6 +439,7 @@ function DataAppViewRoute() {
       }}
       bar={(entity) => {
         const state = appState(entity)
+        const settingsHref = entity.trashed_at ? pageHref : sheetHref('about')
         return {
           back: { href: '/apps', label: 'All apps' },
           lead: <KindTile kind="app" size={20} />,
@@ -309,9 +459,11 @@ function DataAppViewRoute() {
                   visibility: entity.visibility,
                   dataIdentity: entity.data_identity,
                   serviceAccountName: entity.service_account?.name ?? null,
+                  serviceAccountActive: entity.service_account?.active ?? null,
                   ownerName: ownerLabel(entity.owner_name, entity.owner_email),
                   isOwner: entity.my_role === 'owner',
                   canManage: ownsAccess,
+                  canEdit: canManage,
                   agents: access.data
                     ? {
                         enabled: access.data.enabled,
@@ -324,11 +476,11 @@ function DataAppViewRoute() {
                 })}
                 href={
                   ownsAccess
-                    ? `${detailHref}#${
+                    ? sheetHref(
                         entity.visibility !== 'private' && entity.data_identity === 'owner'
-                          ? 'identity'
-                          : 'access'
-                      }`
+                          ? 'data'
+                          : 'access',
+                      )
                     : null
                 }
               />
@@ -337,12 +489,34 @@ function DataAppViewRoute() {
             ...(canOpenApp(entity)
               ? [{ label: 'Open in a new tab', href: entity.url, external: true }]
               : []),
-            { label: 'App settings', href: detailHref },
+            { label: canManage ? 'Settings' : 'Details', href: settingsHref },
             ...pinItems,
+            ...(headerActions?.menu ?? []).filter(
+              (item) => !('label' in item) || item.label !== 'Open in a new tab',
+            ),
           ],
+          primaryAction:
+            canManage &&
+            entity.kind === 'hosted' &&
+            !entity.is_draft &&
+            (entity.trashed_at || entity.state === 'created')
+              ? headerActions?.primaryAction
+              : undefined,
         }
       }}
       canvas={(entity) => {
+        if (search.ops && canManage && entity.kind === 'hosted' && !entity.trashed_at) {
+          return (
+            <AppOperations
+              api={api}
+              app={entity}
+              tab={search.ops}
+              isAdmin={bootstrap.user.is_admin}
+              canChat={bootstrap.user.can_chat === true}
+              backHref={appHref}
+            />
+          )
+        }
         const owner = ownerLabel(entity.owner_name, entity.owner_email)
         const blocked = unavailableView({
           name: entity.name,
@@ -359,9 +533,6 @@ function DataAppViewRoute() {
           hasOwnerEmail: Boolean(entity.owner_email),
           answering: answering ?? undefined,
         })
-        const askGuard = canAsk ? (
-          <LeaveGuard dirty={ask.value.trim() !== ''} copy={ASK_LEAVE_COPY} />
-        ) : null
         if (blocked) {
           const unavailable = (
             <UnavailableState
@@ -370,7 +541,9 @@ function DataAppViewRoute() {
               url={entity.url}
               ownerName={owner}
               ownerEmail={entity.owner_email}
-              settingsHref={detailHref}
+              settingsHref={entity.trashed_at ? pageHref : sheetHref('about')}
+              logsHref={`${appHref}${appQuery ? '&' : '?'}ops=logs`}
+              pageHref={pageHref}
               starting={start.isPending}
               onStart={() => start.mutate()}
               retrying={silent.checking}
@@ -380,12 +553,7 @@ function DataAppViewRoute() {
               }}
             />
           )
-          return (
-            <>
-              {unavailable}
-              {askGuard}
-            </>
-          )
+          return unavailable
         }
         if (waitingForTabs)
           return <StateView size="page" state="loading" message="Opening the app…" />
@@ -441,6 +609,9 @@ function DataAppViewRoute() {
                     client={ask.client}
                     chatId={ask.chatId}
                     chats={chats}
+                    historyFailed={askSessions.isError}
+                    hasOlder={hasOlderAskChats(askSessions.data)}
+                    onRetryHistory={() => void askSessions.refetch()}
                     onSelect={ask.openChat}
                     onForget={(id) => forget.mutate(id)}
                     onClose={() => setPanel(null)}
@@ -451,7 +622,6 @@ function DataAppViewRoute() {
               ) : (
                 askBar
               )}
-              {askGuard}
             </div>
           ) : (
             <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
@@ -479,6 +649,31 @@ function DataAppViewRoute() {
       loading="Loading app…"
       failed={<LoadFailed onRetry={() => void query.refetch()} />}
       notFound={notFound}
-    />
+    >
+      {app && search.settings && !app.trashed_at && (
+        <AppSettingsSheet
+          api={api}
+          app={app}
+          section={search.settings}
+          canManage={canManage}
+          isAdmin={bootstrap.user.is_admin}
+          isOwner={app.my_role === 'owner'}
+          canBindServiceAccount={
+            bootstrap.user.is_admin && bootstrap.switches?.data_app_service_identity === true
+          }
+          canChat={bootstrap.user.can_chat === true}
+          agentAccess={agentAccessOn}
+          instanceName={bootstrap.instance.name}
+          openShare={headerActions?.openShare}
+          onStart={() => start.mutate()}
+          starting={start.isPending}
+          onSection={setSheet}
+          onOps={setOps}
+          onClose={() => setSheet(null)}
+        />
+      )}
+      {headerActions?.dialog}
+      {canAsk && <LeaveGuard dirty={ask.value.trim() !== ''} samePage copy={ASK_LEAVE_COPY} />}
+    </ViewerPage>
   )
 }

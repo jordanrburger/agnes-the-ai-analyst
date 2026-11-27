@@ -61,6 +61,18 @@ class WorkflowJobLinksPgRepository:
             )
         return dict(row) if row else None
 
+    def for_root(self, root_run_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(f"SELECT {_COLUMNS} FROM workflow_job_links WHERE root_run_id = :root"),
+                    {"root": root_run_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(row) for row in rows]
+
     def settle(self, root_run_id: str, invocation_key: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
