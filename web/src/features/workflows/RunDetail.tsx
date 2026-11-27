@@ -503,7 +503,7 @@ function usdOf(value: unknown): number | null {
   return Number.isFinite(amount) ? amount : null
 }
 
-function budgetWorkflowStep(
+export function budgetWorkflowStep(
   show: WorkflowShow,
   step: RunStep,
   stop: BudgetStop,

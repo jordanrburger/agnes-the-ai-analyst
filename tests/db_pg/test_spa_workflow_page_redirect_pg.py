@@ -29,6 +29,6 @@ def test_workflow_pages_and_the_old_service_tab_redirect_through_the_spa_route(s
         302,
         f"/admin/service-workflows/{service}?tab=runs",
     )
-    assert _location(client, f"/workflows/{personal}", admin)[1] is None
+    assert _location(client, f"/workflows/{personal}", admin) == (200, None)
     assert _location(client, "/workflows?view=service", admin) == (302, "/admin/service-workflows")
-    assert _location(client, "/workflows?view=service", user)[1] is None
+    assert _location(client, "/workflows?view=service", user) == (200, None)

@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
+import { budgetWorkflowStep } from '../workflows/RunDetail'
+import type { WorkflowShow } from '../workflows/types'
 import { RaiseBudgetDialog, type BudgetWorkflowStep } from './RaiseBudgetDialog'
 
 const STEP: BudgetWorkflowStep = {
@@ -58,5 +60,33 @@ describe('raising a step budget while a newer draft exists', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save version 6' }))
     await waitFor(() => expect(calls).toContain('POST /api/workflows/wf-1/versions'))
     expect(calls.some((c) => c.endsWith('/activation'))).toBe(false)
+  })
+})
+
+describe('the budget raise built from a failed run', () => {
+  const definition = { do: [{ summarizer: { agent: 'default', task: 'Sum up' } }] }
+  const showWith = (active: number) =>
+    ({
+      artifact_id: 'wf-1',
+      instance: false,
+      can_manage: true,
+      active_version: active,
+      active_activation_id: 'act-1',
+      versions: [{ version_number: 5, definition }],
+      version: { version_number: active, definition },
+    }) as unknown as WorkflowShow
+  const build = (active: number) =>
+    budgetWorkflowStep(
+      showWith(active),
+      { step_path: 'summarizer' } as never,
+      { stepUsd: 1, stepDefaultUsd: 1 } as never,
+      new Map(),
+      true,
+      'Olga',
+    )
+
+  it('activates only when the newest version is the active one', () => {
+    expect(build(4)).toMatchObject({ headVersion: 5, activates: false, newerDraft: true })
+    expect(build(5)).toMatchObject({ headVersion: 5, activates: true, newerDraft: false })
   })
 })
