@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 SCHEMA_V1 = "quality-report/v1"
 MAX_DOCUMENT_BYTES = 256 * 1024
 
-_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f​-‏‪-‮⁦-⁩]")
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 
 
 def _clean(value: Any, limit: int) -> Any:
