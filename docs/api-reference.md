@@ -1326,10 +1326,13 @@ fabricated one is dropped rather than corrected.
   serving `target` (`scheduler`, `worker`, `api`, `gateway`; `lane` =
   `heavy`/`light`/`extraction`/`agent`, only with `worker`) to restart itself. It only
   records the request and answers `202 {request, affects_serving_process}`;
-  each addressed app process sees it within ~10 s, acks it in the row and
+  the addressed app processes see it within ~10 s and restart one at a time:
+  each claims the turn (none starts while another app process restarts, for
+  at most 300 s), acks it in the row,
   shuts down the way `docker stop` does (graceful SIGTERM, worker drain, a
   hard exit 60 s later by default), and its container's restart policy
-  starts it again. The scheduler polls `GET /api/admin/processes/restart-signal?target=scheduler&after=<id>`
+  starts it again; once it has been ready for 10 s it answers `returned`,
+  which lets the next one go. The scheduler polls `GET /api/admin/processes/restart-signal?target=scheduler&after=<id>`
   once per tick and acks through `POST /api/admin/processes/restarts/{request_id}/ack`.
   A process that is not its container's main process (PID 1) declines, and
   acks `skipped_unsupervised`. On a single-process instance `worker`, `api`
@@ -2018,10 +2021,23 @@ With super admin mode on, `facets`, `kpis` and `views` need Audit log access (`4
 
 ### `/api/admin/adoption` — Adoption dashboard (admin)
 
+`top-users` takes `limit` up to 2000, so one call per window returns every person; fewer rows than `limit` means the list is complete. A row counts the same tokens and prompts as that person's `users/{user_id}/kpis`, except sessions under a username that several people's emails share, which only `kpis` counts.
+
 - /api/admin/adoption/kpis
 - /api/admin/adoption/series
 - /api/admin/adoption/top-skills
 - /api/admin/adoption/top-users
+- /api/admin/adoption/usage
+
+  Every person with usage between `since` and `until` (UTC calendar days, both inclusive, at most 92 days;
+  `until` defaults to today and cannot be later): input, output, cache read and cache write tokens, their total
+  (`tokens`), prompts, sessions started and `cost_usd` (null when it cannot be priced). `by=day` gives one row per
+  person and day, whose tokens, prompts and sessions sum to the `by=person` row. Counted as on the Adoption page,
+  so on a Postgres-backed instance a person whose only activity is in a session started before `since` is listed;
+  for a range ending today a row equals that person's `top-users` row. Rows are ordered by day and person, at most `limit` (up to 10000) per call; pass `next_cursor` as
+  `after` for the next page (null on the last one). `429` while two reports are being built, `404` while the
+  `adoption_usage_export` switch is off. Mirrored by `agnes admin telemetry adoption-usage`.
+
 - /api/admin/adoption/users/{user_id}/kpis
 - /api/admin/adoption/users/{user_id}/series
 - /api/admin/adoption/users/{user_id}/top-skills
@@ -7342,8 +7358,10 @@ still answers the original.
   thread. The body becomes a staff comment named after the connector and
   marked `automated`; `solved` moves the report to `awaiting_customer`, and
   `escalate` sends it on to its responder. Answers `200 {report: {id, number,
-  url, status}, comment_id, verdict, replayed: false}`; the same `message_id`,
-  or with no body the same verdict, answers `replayed: true`. `404
+  url, status}, comment_id, verdict, responder, replayed: false}`; `responder`
+  is the responder `escalate` routed the report to, in the feed's shape, and
+  null with `solved` or when it cannot be read. The same `message_id`, or with no body the same verdict,
+  answers `replayed: true` with the first answer's `responder`. `404
   unknown_thread`, `409 not_held` with the hold's `outcome` (the hold ended, or is another
   connector's), `409 already_answered`, `409 message_id_taken`. Audited as
   `issue.connector_answered` with `verdict` and `has_body`.
@@ -7430,10 +7448,10 @@ thread_ref, data}`. A connector ignores a type it does not know.
 | `type` | `data` |
 |---|---|
 | `comment.created` | `{comment_id, body, author: {kind, name, agnes_user_id}, files, created_at, automated}`; `kind` is `reporter`, `participant`, `staff` or `support`, `files` a count, `automated` true for an automated or follow-up answer |
-| `status.changed` | `{from, to, note, by}`; when `to` is `resolved`, `note` is the resolution note and `by` who resolved it, both read when served. `by` is `{name, kind}` or null: `kind` is `staff` (an Agnes user), `support` (the support tracker; `name` is the person it sent, else the tracker's name), `reporter` or `participant` (their reply to an automated answer resolved it); null when nothing acted, as in an automatic resolve, and once the report has been reopened. A duplicate's resolve adds `duplicate_of: {number, title, url}` when this connector has a thread on the original |
+| `status.changed` | `{from, to, note, by}`; when `to` is `resolved`, `note` is the resolution note and `by` who resolved it, both read when served. `by` is `{name, kind, reporter}` or null: `reporter` is true when the report's own reporter resolved it, in Agnes or by their reply, and always false for `support`; `kind` is `staff` (an Agnes user), `support` (the support tracker; `name` is the person it sent, else the tracker's name), `reporter` or `participant` (their reply to an automated answer resolved it); null when nothing acted, as in an automatic resolve, and once the report has been reopened. A duplicate's resolve adds `duplicate_of: {number, title, url}` when this connector has a thread on the original |
 | `responder.changed` | `{responder: {id, name, kind}, move}`; `move` is the move's kind in the responder history, for example `triage`, `reassign`, `decline`, `withdraw` or `answer_routed` |
 | `thread.requested` | `{title, body, reporter: {name, email?}, page_url?, app_version?, app_commit?, chat_session_id?, admin_url?, screenshot_url?}`, with `thread_ref` null: open a thread for a report filed here, sent only to a connector with `opens_threads`. Each optional field is left out when the report has none; `admin_url` opens the report on the admin issues page and is sent while that page is on, and `screenshot_url` is sent once the report has a screenshot. A report whose screenshot is still uploading is sent once it lands or 20 seconds after filing, so it can follow reports filed after it, and this connector's `answer.requested` for it waits until it is sent |
-| `answer.requested` | `{title, body, reporter: {name, email?}, responder: {id, name, kind}, answer_by}`, with `thread_ref` this connector's thread or null: answer with `POST /answer` by `answer_by`; sent only to the answer-first connector, served while the report waits for that answer, and needs no ack |
+| `answer.requested` | `{title, body, reporter: {name, email?}, responder: {id, name, kind}, routes_to: {id, name, kind}, answer_by}`, with `thread_ref` this connector's thread or null: answer with `POST /answer` by `answer_by`. `routes_to` is where an `escalate` answer would send the report, read when served: `responder`, or the default responder when that group is gone, the reporter is the only person in it, or the support tracker would refuse the report; null when it cannot be read. It is sent only to the answer-first connector, served while the report waits for that answer, and needs no ack |
 
 A pending comment has the shape of `comment.created`'s `data`. The feed leaves
 out a connector's own comments and everything about a report filed from a page
@@ -9083,8 +9101,7 @@ Audited as `help_record.record`, `help_record.list_read` and `help_record.decide
 Agnes derives, from ids, states and timestamps only and never from a conversation, the work someone
 demonstrably did for someone else in the last 180 days: an artifact another person read (named) or
 commented on (`artifact_shared`), an Agent Question answered for someone's agent
-(`question_answered`), a delegation an agent served (`delegation_served`), an agent exchange
-answered (`agent_task_delivered`), memory taught by an explicit capture someone approved
+(`question_answered`), a delegation an agent served (`delegation_served`), memory taught by an explicit capture someone approved
 (`memory_taught`), a certification request resolved (`certification_resolved`) and a thumbs-up on
 an agent's answer (`channel_answer`). A confirmed Help Record counts as `help_recorded` without
 being asked. Nothing is stored until Agnes asks about it or the receiver answers; an ask stores the
@@ -9250,6 +9267,7 @@ field ever being non-empty.
   `{"archived": false}` tears nothing down and is never refused for it.
 - /api/chat/sessions/{chat_id}/cost
 - /api/chat/sessions/{chat_id}/feedback
+- /api/chat/sessions/{chat_id}/reactions
 - /api/chat/sessions/{chat_id}/next-actions/accept
 - /api/chat/sessions/{chat_id}/open-in-full-chat — `POST`. Legacy only:
   copies an `artifact-companion` conversation (the retired "Ask Agnes"
@@ -10849,7 +10867,16 @@ means it answered and named the problem (`image_not_found`,
 second into the first blames a healthy, responding process; `GET /{slug}/logs`
 reports the same pair the same way. `POST /reap-idle` is `require_admin`-gated (the
 scheduler's shared-secret token resolves to a synthetic Admin user) and
-stops any `running` app idle longer than its own `idle_timeout_s`.
+stops any `running` app idle longer than its own `idle_timeout_s`, counting
+from its last request or its last deploy, whichever is newer (an app nobody
+has opened since its deploy sleeps too). A `sleeping` app in `pause` mode that
+has been asleep longer than its `stop_paused_after_s` (the app's own value, else
+`data_apps.stop_paused_after_s`, default 14400; `0` keeps it paused) has its
+container removed to free its memory: the row stays `sleeping` and its next
+request starts it again, as for `recreate` (an app job runs in its own
+container and does not wake it). The response and the
+`data_app.reap_idle` audit entry list those apps under `released`, beside
+`reaped`, `timed_out`, `recovered`, `reconciled` and `gone`.
 
 `POST /rotate-credentials` is an admin/scheduler maintenance sweep, scheduled daily at 06:30
 in the scheduler's configured timezone. Runtime and container clone tokens expire after
@@ -10964,7 +10991,13 @@ value from the person's browser to `PUT /{slug}/secrets/{name}` and then offers
 `POST /{slug}/deploy`; the tool reads only `GET /{slug}/secrets`.
 
 **Settings after creation.** `PATCH /{slug}` also takes `idle_timeout_s`
-(60-172800), `sleep_mode` (`recreate`|`pause`; anything else is `422 {"error": "invalid_sleep_mode", "valid": [...]}`, on create too) and `files_cache_ttl_s`
+(60-172800), `sleep_mode` (`recreate`|`pause`; anything else is `422 {"error": "invalid_sleep_mode", "valid": [...]}`, on create too), `stop_paused_after_s`
+(how long a paused app keeps its memory before its container is removed: `0`,
+or 60-172800; `null` returns the app to the instance's
+`sleep_limits.stop_paused_after_s`; an owner may set at most that, and `0` only
+where the instance value is `0`, else `403 {"error":
+"stop_paused_after_above_limit", "stop_paused_after_s": <limit>}`; on create
+too; Postgres app-state only, typed `501` otherwise) and `files_cache_ttl_s`
 (0-86400, `0` = off - the `Cache-Control` max-age the app's own `/_files/*`
 route sends for Files-feature content), which apply live and the last of
 which needs the Postgres app-state backend (typed `501` otherwise), and `env`
@@ -11892,7 +11925,7 @@ route answers `200` for any signed-in caller, `401` otherwise, and is exempt
 from audit as UI support.
 
 `GET /api/page-data/settings` — `{memory, watches, personal_agent, personal_agent_href, inbox}`: which of the caller's settings areas the settings pages show.
-`GET /api/page-data/memory-review` — `{curator, metric_owner, curated_domain_ids, topic_findings?, review_status?}`: the caller's memory review roles for the Improvement pages.
+`GET /api/page-data/memory-review` — `{curator, metric_owner, curated_domain_ids, topic_findings?}`: the caller's memory review roles for the Improvement pages.
 `GET /api/page-data/artifacts` — the instance's Artifact settings (`web_editor`, `editor_assistant`, `edit_prompt`, `static_previews`, `public_links`, `default_visibility`, `host`, `origin`, `apps`, `metric_governance`).
 `GET /api/page-data/chat` — `{artifacts, web_journey_metrics, user_memory, media_upload, pin_to_home, voice}`: what the chat composer offers the caller.
 `GET /api/page-data/personal-agent` — `{agent_conversations, standing_instructions}`.
@@ -13721,8 +13754,9 @@ filtered slice. `agnes query` prints these tables on stderr as one machine-reada
 [{slug, name}]}` (no reason text), for every output format; `agnes describe` prints it too.
 The web chat reads every such line from a Bash `agnes query` or `agnes describe` result,
 and `row_scope` from an MCP `query` or `describe` result, to show its access card; a client
-that does not find them shows no card. With the access-request switch off, the entry of a
-`no_access` sample has no `card` and the note makes no statement about packages. `GET /api/v2/sample/{table_id}` (`agnes describe`, MCP `describe`)
+that does not find them shows no card. A `no_access` table is listed whether or not the `package_access_requests` switch is on; with it off, the entry is
+only `{table, restricted_by, state}` (no `card`, no `request_access_packages`) and the note makes no statement about
+packages. A `partial` table is listed only with the switch on. `GET /api/v2/sample/{table_id}` (`agnes describe`, MCP `describe`)
 returns no rows for such a table with `state: no_access` and answers with the same
 `row_scope`. The `quality` list of `GET /api/v2/schema/{table_id}` carries per entry
 `report.recommendations` (the first 3 of the report), `report.recommendation_count` and
@@ -13976,6 +14010,17 @@ repository is resolved as a dependency, so a DuckDB-backed instance answers
 the typed `501 requires_postgres_backend` before the body is even validated.
 The comment never enters the audit trail or the structured log line — only
 `session_id`, `turn_id` and `verdict` do.
+
+`GET /api/chat/sessions/{chat_id}/reactions` lists the caller's emoji
+reactions on the bubbles of their own conversation (`{reactions: [{turn_id,
+anchor, emoji}], choices, quick}`); `PUT` with `{turn_id, anchor, emoji,
+excerpt}` sets one (`emoji: null` takes it back). `anchor` names one bubble of
+the turn's answer and `excerpt` is that bubble's text. Only the emoji in
+`choices` are accepted (422 otherwise). Owner only, 404 for a stranger or a
+turn of another session. A 👍 or 👎 also records the turn's verdict, as
+`/feedback` does. The agent is told about new and taken-back reactions in a
+note at the start of its next turn and is asked not to answer them.
+Postgres-only: a DuckDB-backed instance answers `501 requires_postgres_backend`.
 
 `GET /api/chat/sessions/{chat_id}/cost` is the self-service counterpart of
 the admin-only `GET /api/admin/telemetry/chat-cost` — what one of the
@@ -14706,7 +14751,7 @@ A one-shot run can write deliverables under `outputs/` in its sandbox; the turn-
 
 A synchronous `POST /api/v1/agents/{slug}/responses` `200` (and the `agent_ask` MCP tool) returns `session_id` and no `job_id`; the job-keyed routes above only serve background runs. These session-keyed routes serve the same files for a synchronous answer, and share one implementation with the job routes. The REST `200` body itself carries no `files` list: the `agent_ask` MCP tool and `agnes agent ask` add one by listing the session, and a REST caller lists it with `GET /api/v1/sessions/{session_id}/files`, which returns every file of the session (the `files` in an `agent_ask` result and the lists the CLI prints show the deliverables under `outputs/` only).
 
-`GET /api/v1/sessions/{session_id}/files` — same `SessionFilesResponse` as the job listing. Owner-only: `404` for an unknown session, someone else's session, and (agent-PAT caller) a session of a different agent than the PAT's own. The listing also carries the files of the sessions this one delegated to (`delegate_to_agent`, the caller's own child sessions, at most ten), each entry stamped with the `session_id` it lives in (an entry of the session itself has none): download or link such a file with that `session_id`. An agent PAT of the delegating agent may reach the child sessions it delegated, and no others; child sessions are discoverable on the Postgres backend only. `?live=false` skips the live engine-sandbox call and lists only files already harvested or uploaded (the fallback `agent_ask` and the CLI use when the live listing times out). Mirrors the `agent_session_files` MCP tool and `agnes agent files`.
+`GET /api/v1/sessions/{session_id}/files` — same `SessionFilesResponse` as the job listing. Owner-only: `404` for an unknown session, someone else's session, and (agent-PAT caller) a session of a different agent than the PAT's own. The listing also carries the files of the sessions this one delegated to (the caller's own child sessions, at most ten), each entry stamped with the `session_id` it lives in (an entry of the session itself has none): download or link such a file with that `session_id`. An agent PAT of the delegating agent may reach the child sessions it delegated, and no others; child sessions are discoverable on the Postgres backend only. `?live=false` skips the live engine-sandbox call and lists only files already harvested or uploaded (the fallback `agent_ask` and the CLI use when the live listing times out). Mirrors the `agent_session_files` MCP tool and `agnes agent files`.
 
 `GET /api/v1/sessions/{session_id}/files/download?path=...` — downloads one file (`Content-Disposition: attachment`, `nosniff`), same scoping and serving rules as the job download. A `404` carries `{code: "file_not_found", hint}`: a file larger than `chat.agent_api_artifact_max_bytes` (25 MiB by default), or beyond `chat.agent_api_artifact_max_files` (20 by default) per run, is not kept once the sandbox ends. Mirrors the `agent_session_file_download` MCP tool and `agnes agent file`.
 
@@ -14827,6 +14872,8 @@ Besides the main conversation a person can keep several topics with an agent, ea
 
 `POST /api/v1/agent-threads/{session_id}/read` — `{seq}` → the thread body. Session-addressed twin of the conversation read route: moves `read_seq` forward to `seq`, never backward and never past `agent_post_seq`. Works for the main conversation and topics. CLI: `agnes chat topic read <topic-id> --seq N [--json]`.
 
+`POST /api/v1/agent-messages` — `{to, message}` → `200 {status: "sent", to, conversation_id, note}`. The running agent's own messaging tool (`message_agent`), not a durable user credential: it is authenticated by the identity credential of a live agent session, and the sending agent and person come from that session, never from the body. Always asynchronous: the call returns once the message is queued for delivery, and the reply, if there is one, arrives later as a new message in the calling conversation. `to` names, in this order: the agent whose message opened this conversation (a reply into its conversation), an agent the person owns or may use (slug, id or name; the receiving conversation is found or opened under the same person), or a colleague's agent / a colleague by name or email (the receiving conversation belongs to the colleague, runs as them, and needs their Sharing Rules to allow the sender). The receiving agent reads the text as a user message marked as from the sending agent. A conversation takes at most `agent_messages.max_per_hour` (default 20) messages from agents per rolling hour, and a message opens a new conversation only while the chain is shallower than `agent_messages.max_depth` (default 4). Refusals: `422 to_required|message_empty|message_too_long`, `403 requires_agent_session`, `409 agent_not_runnable` (with `candidates`) / `colleague_not_accepting` / `colleague_ambiguous` / `session_private` / `companion_session` / `agent_paused` / `agent_owner_deactivated` / `budget_exhausted`, `429 agent_message_limit` / `recipient_busy`.
+
 `POST /api/v1/agent-posts` — `{text, topic_id?, new_topic_title?, key?, sources?, final?}` → `200 {session_id, message_id, seq, replayed, topic_created, title}`. The running agent's own posting tool (`post_to_conversation`), not a durable user credential: it is authenticated by the identity credential of a live agent session (an interactive turn, a schedule, Run now, an inbound trigger or a delegated child), and the person and agent come from that session, never from the body. A delegated agent posts into the original caller's conversation with itself. With no target the message goes to the person's main conversation; `topic_id` names one of their topics; `new_topic_title` opens a new topic and posts its first message; control characters in it become spaces and invisible formatting characters are dropped, and a title left blank is `422 topic_title_required`. Giving both is `422 post_one_target_only`. `sources` (at most 20 entries of at most 200 characters each, shown as plain text with Markdown and HTML markup escaped, else `422 post_sources_invalid`) are the references behind the message and are stored under the text as a **Sources** list; they count as part of the text for `key` replays. With the `autonomous_agent` switch on, a post made by an unattended run (schedule or trigger) also queues one Slack direct message per run and conversation, carrying only the conversation title and a link; a failed send is retried once, then a note is added to the conversation, and a person without Slack set up or linked gets a note saying they were notified in Agnes only. In the worst case, a crash or an ambiguous Slack answer at the wrong moment delivers two direct messages for one post, never zero without a note. Refusals: `409 topic_closed`, `404 topic_not_found` (also for another person's topic), `409 topic_limit_reached`, `409 post_own_thread` (the thread the turn is answering), `409 post_requires_active_turn` (no turn of the session is executing: a finished or only queued turn cannot post), `429 post_rate_limited` (more than `agent_conversations.max_posts_per_run`, default 20, posts by one run or turn), `403 agent_access_revoked` / `chat_access_denied` when the person can no longer run the agent. `key` makes a retry safe: the same run and `key` with the same text and target returns the stored result (`replayed: true`) even if the topic was since renamed or closed, and the same `key` with different text or target is `409 operation_key_conflict`; a replay returns the stored response exactly as the first call answered it. Without `key` every call is a new post: nothing is deduplicated, so a retry that must be safe has to carry a `key`; the per-run post limit still bounds it. The message is stored as an agent post and shown to the agent at its next turn in that thread (at most 10 posts of 2000 characters each; delivery is at least once, not exactly once), and the person is told live through the notification socket.
 
 Covered by the path list:
@@ -14836,6 +14883,7 @@ Covered by the path list:
 - /api/v1/agent-threads/{session_id}
 - /api/v1/agent-threads/{session_id}/read
 - /api/v1/agent-posts
+- /api/v1/agent-messages
 
 ### `/api/v1/chat-channels` — Chat Channels
 
@@ -15061,20 +15109,6 @@ Body: `{key, name, instructions, description?, role?, tone?, greeting?, check_be
 
 Returns `201 {agent_id, slug, name, conversation_id, url, created: true}` after saving a ready agent with all four resource modes `selected`, graph access `none`, and its main conversation. The `url` opens that conversation. An identical retry returns `200` with the same identifiers and `created: false`; changed terms under the same key return `409 idempotency_conflict`. An incomplete attempt returns `409 creation_incomplete` rather than creating another agent. `403 scope_item_not_accessible` refuses unavailable resources before writing the agent; `403 human_turn_required` / `not_your_agent` refuses a session without its owner's current human turn. Creation does not schedule or run the new agent.
 
-### `POST /api/v1/agents/{slug}/delegate` — @delegation between shared agents (Track C7 MVP)
-
-Server-side handoff: a live, user-driven agent turn (agent A) hands ONE sub-request off to another agent the CALLER may run (agent B, named by `{slug}`), mid-turn, and gets B's answer back into A's turn. `{input: message: str (required)}` → `200 {status: "ok"|"denied"|"degraded", reason: str | null, agent_slug, answer: str | null, message: str | null}` — a denial or degrade is a normal `200` body, never an HTTP error: the caller (agent A's own in-process delegation tool) is expected to read `status`/`reason` and continue the turn on its own judgment.
-
-An empty or whitespace-only `message`, including byte-order marks (U+FEFF), returns HTTP `422` with `message must be non-empty`, before creating a child session. For an otherwise eligible live session, direct manager calls with blank text return `status: "denied"`, `reason: "message_empty"` without consuming the turn's delegation slot or creating a child.
-
-Same auth binding as `/api/v1/sessions/{id}/memories` above: reached exclusively through the secret broker under A's OWN session-scoped ticket (never a client-supplied session id) — `require_delegating_session` resolves the caller's identity from whatever the broker's JWT minting produced (an `AgentPrincipal` for a restricted/shared agent, or a plain user dict with a stashed `chat_session_id` claim for the "passthrough" optimization on an unrestricted agent run by its own owner), never from a client-shaped field.
-
-`{slug}` is resolved exactly like `require_agent_runtime_principal` resolves a runtime target (`agents_repo().get_runnable_by_slug`) — the CALLER's own runnable set (owned, or reachable via a `ResourceType.AGENT` grant), never A's owner's. THE SECURITY INVARIANT: B is spawned as a fresh CHILD session via `ChatManager.create_session(user_email=<the ORIGINAL caller>, agent_id=B)` — never A's owner, never B's owner — so B's row-level access policies (`src/access_policy.py`) bind to the caller, never a wider identity. Depth-1 only (a session spawned as a delegate target cannot itself delegate, `reason: "depth_exceeded"`) and one delegation per turn (`reason: "already_delegated_this_turn"`). An RBAC denial (`reason: "agent_not_runnable"`), an exhausted monthly budget on B (`status: "degraded"`, `reason: "budget_exhausted"`), the per-user concurrency cap (`reason: "concurrency_cap"`), or B simply not answering in time (`reason: "timeout"`) all degrade the result — none of them raise an HTTP error or crash A's turn.
-
-Sandbox-internal RPC (standing exemption from the triple-surface CLI/MCP ratchet — see `app/api/agent_delegation.py`'s module docstring): its only real caller is agent A's own in-process delegation tool (`app/chat/runner.py`'s `_delegation_mcp_server`), not something an analyst calls directly from a terminal.
-
-- /api/v1/agents/{slug}/delegate
-
 ### `/api/v1/agents/{slug}/webhooks` — outbound agent webhooks (V1b Task 6)
 
 SSRF-hardened, HMAC-signed outbound notifications: register an HTTPS URL to be POSTed a small notification whenever a background `agent_response` job (see `/api/v1/agents/{slug}/responses` above) reaches `job.completed` or `job.failed`. Owner-scoped standing config — every route requires an interactive session token (`require_session_token` rejects both plain PATs and agent PATs, same posture as `/api/v1/agents/{id}/tokens`).
@@ -15177,25 +15211,28 @@ With `agent_surface_parity` on, the list, `PUT` and `DELETE` also take `?agent=<
 
 ### `/api/v1/agent-schedule-proposals` and `/api/v1/schedule-proposals/{proposal_id}` — schedules an agent proposes
 
-Decision record: `docs/adr/0014-agent-proposed-schedules.md`. An agent cannot create a schedule; it can record a proposal, and only the owner's browser confirmation turns it into one.
+Decision record: `docs/adr/0014-agent-proposed-schedules.md`. An agent records a proposal. In the owner's own live web chat turn, at the approval level "Everything" or "Everything except critical", the proposal is applied at once and the owner can undo it from the browser; at "Always ask" only the owner's browser confirmation applies it.
 
-`POST /api/v1/agent-schedule-proposals` — `{action?: "create"|"update"|"pause"|"resume"|"delete" (default create), schedule_id?: str, name?: str, schedule?: str, prompt?: str, timezone?: str}` → `201 {id, agent_id, agent_name, agent_slug, action, name, schedule, schedule_label, timezone, prompt, status: "pending", schedule_id, target_schedule_id, before, after, changed_fields, stale, session_id, created_at, expires_at, decided_at, next_runs, confirm_url}`. `create` needs `name`, `schedule` and `prompt`; every other action needs the `schedule_id` of one of this agent's schedules (`404 schedule_not_found`), and `update` needs at least one changed field (`409 no_change`) and keeps the schedule's own time zone unless `timezone` is given. A `create` whose name is already used by a schedule of the agent is refused with `409 schedule_name_exists` and the existing schedule's `existing: {schedule_id, name, schedule, schedule_label, timezone, prompt, enabled}`; `409 schedule_already_paused` / `schedule_not_paused`. Anything but `create` is refused with `409 schedule_management_disabled` while the `autonomous_agent` switch is off. The proposal records the schedule's configuration revision; a newer proposal for the same schedule marks older pending ones `superseded`, and the same proposal sent again within two minutes returns the pending one. `pause` and `delete` are admitted for a paused agent; `create`, `update` and `resume` are not. `next_runs` are computed with the scheduler's own rules from the schedule's real anchor after the change (none for `pause` and `delete`). Called by the `agent_schedule_propose` tool with the credential of a live chat session; the agent and the owner come from the session, never from the body. Admitted only for the agent's owner in an open turn of their own web chat (`403 not_your_agent`; `403 human_turn_required` for a scheduled, triggered, delegated, API, Slack, Teams or channel run, an MCP connector token without a chat session included); `409 agent_is_draft` / `agent_paused` / `default_agent` (a default agent only where its chat cannot show scheduled runs, that is without chat background runs; otherwise a schedule confirmed from a default agent's chat remembers that chat and its runs are listed there by `GET /api/chat/agents/{agent_ref}/runs`); `429 too_many_pending_proposals` (5 pending per agent and owner). The terms are validated by the same rules as `POST /api/v1/agents/{slug}/schedules`, so the same `400 invalid_name` / `invalid_schedule` / `invalid_prompt` / `invalid_timezone` answers apply. `timezone` is the one given, else the owner's own time zone, else the instance default (`personal_agent.default_timezone`), and is frozen into the proposal (`503 timezone_lookup_failed` when the owner's cannot be read). The proposal expires after 24 hours. Typed `501` on the DuckDB backend. Audited as `agent_schedule_proposals.create`.
+`POST /api/v1/agent-schedule-proposals` — `{action?: "create"|"update"|"pause"|"resume"|"delete" (default create), schedule_id?: str, name?: str, schedule?: str, prompt?: str, timezone?: str}` → `201 {id, agent_id, agent_name, agent_slug, action, name, schedule, schedule_label, timezone, prompt, status: "pending"|"applied", schedule_id, target_schedule_id, before, after, changed_fields, stale, session_id, created_at, expires_at, decided_at, applied_in_turn, undoable, undone_at, next_runs, confirm_url}`. When the owner's approval level for the agent is `everything` or `except_critical` (everyone counts as `except_critical` while `approval_levels` is off) and the `autonomous_agent` switch is on, the proposal is applied in the same transaction with the confirm code (cap, name uniqueness, revision check, re-anchoring) and the answer has `status: "applied"`, `applied_in_turn: true`, `undoable: true`, the `schedule_id` and no `confirm_url`; a refused apply (`400 schedule_limit`, `409 schedule_name_taken` / `schedule_changed`) records nothing. At `ask` it is `status: "pending"` and changes nothing. `create` needs `name`, `schedule` and `prompt`; every other action needs the `schedule_id` of one of this agent's schedules (`404 schedule_not_found`), and `update` needs at least one changed field (`409 no_change`) and keeps the schedule's own time zone unless `timezone` is given. A `create` whose name is already used by a schedule of the agent is refused with `409 schedule_name_exists` and the existing schedule's `existing: {schedule_id, name, schedule, schedule_label, timezone, prompt, enabled}`; `409 schedule_already_paused` / `schedule_not_paused`. Anything but `create` is refused with `409 schedule_management_disabled` while the `autonomous_agent` switch is off. The proposal records the schedule's configuration revision; a newer proposal for the same schedule marks older pending ones `superseded`, and the same proposal sent again within two minutes returns the pending one. `pause` and `delete` are admitted for a paused agent; `create`, `update` and `resume` are not. `next_runs` are computed with the scheduler's own rules from the schedule's real anchor after the change (none for `pause` and `delete`). Called by the `agent_schedule_propose` tool with the credential of a live chat session; the agent and the owner come from the session, never from the body. Admitted only for the agent's owner in an open turn of their own web chat (`403 not_your_agent`; `403 human_turn_required` for a scheduled, triggered, delegated, API, Slack, Teams or channel run, an MCP connector token without a chat session included); `409 agent_is_draft` / `agent_paused` / `default_agent` (a default agent only where its chat cannot show scheduled runs, that is without chat background runs; otherwise a schedule confirmed from a default agent's chat remembers that chat and its runs are listed there by `GET /api/chat/agents/{agent_ref}/runs`); `429 too_many_pending_proposals` (5 pending per agent and owner). The terms are validated by the same rules as `POST /api/v1/agents/{slug}/schedules`, so the same `400 invalid_name` / `invalid_schedule` / `invalid_prompt` / `invalid_timezone` answers apply. `timezone` is the one given, else the owner's own time zone, else the instance default (`personal_agent.default_timezone`), and is frozen into the proposal (`503 timezone_lookup_failed` when the owner's cannot be read). The proposal expires after 24 hours. Typed `501` on the DuckDB backend. Audited as `agent_schedule_proposals.create`; an applied proposal also as `agent_schedules.create` / `update` / `delete` with `created_via: agent_proposal` and `applied_by: live_turn`.
 
 `GET /api/v1/agent-schedule-proposals/schedules` — `200 {agent_id, agent_name, owner_timezone, schedules: [{id, name, schedule, schedule_label, timezone, prompt, enabled, next_run_at, next_run_local, last_run_at, last_status}], proposals: [proposal]}`: this agent's own schedules and its ten most recent proposals with their state. Called by the `agent_schedule_list` tool; admitted exactly like the propose route (the agent's owner in an open turn of their own web chat); `409 schedule_management_disabled` while the `autonomous_agent` switch is off. Not audited (a read of the owner's own records).
 
-`GET /api/v1/schedule-proposals/{proposal_id}` — `200` the proposal in the shape above; `status` is `pending`, `applied`, `declined`, `expired` or `superseded` (a proposal confirmed before the change reads `applied` with `action: "create"`), `stale` is true while pending when the schedule changed or was deleted after the proposal, `next_runs` holds the next three run times (UTC ISO timestamps) while pending. Owner only (`404 proposal_not_found` for anyone else); a person's session or own token, never a chat-session credential.
+`GET /api/v1/schedule-proposals/{proposal_id}` — `200` the proposal in the shape above; `status` is `pending`, `applied`, `declined`, `expired`, `superseded` or `undone` (a proposal confirmed before the change reads `applied` with `action: "create"`), `stale` is true while pending when the schedule changed or was deleted after the proposal, `next_runs` holds the next three run times (UTC ISO timestamps) while pending, and of the live schedule once applied; `undoable` is true for an applied proposal while its schedule is still as the change left it. Owner only (`404 proposal_not_found` for anyone else); a person's session or own token, never a chat-session credential.
 
 `POST /api/v1/schedule-proposals/{proposal_id}/confirm` — `200 {proposal, schedule, applied}`: applies the proposal's action (create, update, pause, resume or delete a schedule) from the frozen terms in one transaction that also checks the schedule's configuration revision, running unattended as the owner. Needs an interactive browser session: a chat-sandbox credential, a personal access token and an MCP connector token are all refused (`403`). Confirming a proposal already confirmed returns the recorded outcome with `applied: false` and changes nothing more (`schedule` is `null` for a delete or if it was deleted since). `409 schedule_changed` when the schedule was edited or deleted after the proposal, `409 proposal_expired` / `proposal_declined` / `proposal_superseded` / `schedule_name_taken` / `schedule_management_disabled` / `agent_is_draft` / `agent_paused`, `400 schedule_limit` (the 20-schedule cap is checked under the same per-agent lock as `POST /api/v1/agents/{slug}/schedules`). Audited as `agent_schedules.create` (create), `agent_schedules.update` (update, pause, resume) or `agent_schedules.delete` with `client_kind` `agent`, `created_via: agent_proposal` and `confirmed_by_user_id`.
 
 `POST /api/v1/schedule-proposals/{proposal_id}/decline` — `200` the proposal with `status: "declined"`; same credential rules as confirm. Declining twice is harmless; `409 proposal_already_applied` once it was applied. Audited as `agent_schedule_proposals.decline`.
 
-No CLI command: the owner confirms on the page at `/agents/schedule-proposals/{proposal_id}`.
+`POST /api/v1/schedule-proposals/{proposal_id}/undo` — `200 {proposal, schedule, undone}`: undoes an applied proposal in one transaction that first checks the schedule is still at the configuration revision the change left: a created schedule is deleted, an update gets its earlier name, cadence, time zone and prompt back, a pause is resumed (re-anchored) and a resume paused, a deleted schedule is created again from its earlier terms, response format and home chat as a new schedule with a new id (`schedule` is that schedule; `null` after undoing a create). Same credential rules as confirm. The proposal becomes `status: "undone"` with `undone_at`; undoing twice returns the recorded outcome with `undone: false`. `409 schedule_changed` when the schedule was edited, paused, resumed or deleted after the change, `409 proposal_not_undoable` for a proposal that is not applied (or was applied before undo existed), `409 schedule_name_taken` / `schedule_management_disabled` / `agent_is_draft` / `agent_paused`, `400 schedule_limit`. Audited as `agent_schedule_proposals.undo`.
+
+No CLI command: the owner confirms and undoes on the card in the chat or on the page at `/agents/schedule-proposals/{proposal_id}`.
 
 - /api/v1/agent-schedule-proposals
 - /api/v1/agent-schedule-proposals/schedules
 - /api/v1/schedule-proposals/{proposal_id}
 - /api/v1/schedule-proposals/{proposal_id}/confirm
 - /api/v1/schedule-proposals/{proposal_id}/decline
+- /api/v1/schedule-proposals/{proposal_id}/undo
 
 ### `/api/v1/agents/index` — the agents page list
 
@@ -15378,7 +15415,7 @@ An agent that cannot finish a task without a person can ask one of its **contact
 
 `POST /api/v1/agent-tasks/ask` — `{contact_email, question, tried}` → `200 {question_id, state, asked_of, expires_at, task_state, replayed, message}`. The running agent's own tool (`ask_contact`), authenticated by the session credential of a live unattended run of the agent's owner that holds a task. `tried` (what the agent already tried) is required. In one transaction it records the question, posts a card in the contact's main conversation with the agent and a copy in the owner's task topic, adds an Inbox item for the contact (a Slack link as well when Slack is set up and the person linked it), puts the task to `waiting_for_answer` and marks the run yielded. From then on every tool, MCP and model call of that run is refused (`401 This run has finished its task` on a session token, `403 task_yielded` with the header `x-agnes-run-refusal: task_yielded` on a broker ticket), so the run can only end. A repeat from the same run returns the same question with `replayed: true`. Reminder and expiry deadlines are working days (Monday to Friday) in the contact's time zone, no holidays: `autonomous_agent.question_reminder_working_days` (default 1) and `autonomous_agent.question_expiry_working_days` (default 3). `contact_email` may be the agent's owner, who is always askable without a contact row; with the People section on, an unanswered question to the owner is handed to the agent's backup and then up the owner's manager line after `people.handover_after_hours` working hours (see the answer route). Errors: `403 contact_not_allowed` (not the owner and not on the list, inactive or no longer able to run the agent), `409 ask_requires_task`, `409 task_not_running`, `409 task_already_delivered`, `409 question_limit_reached`, `403 agent_paused`, `409 autonomous_agent_disabled`, `422 question_required|tried_required|question_too_long|tried_too_long`. A run that asked cannot deliver (`409 task_waiting_for_answer`), and its refused calls are not reported to the owner as a failed schedule. Audited as `agent.question.ask`. MCP `ask_contact`.
 
-`POST /api/v1/agent-questions/{question_id}/answer` — `{text}` → `200 {status, reason?}`. Only the person the question was addressed to, or a person it was handed over to, with their own session or personal access token (a sandbox, session-bound or agent credential gets `403`; any other person gets `404 question_not_found`). With the People section on, a question to the agent's owner that stays unanswered for `people.handover_after_hours` working hours (default 4) is handed to the agent's backup, then to the owner's manager and up the line; each person it reaches gets a card in their chat and an Inbox item that says why, everyone it was handed to may answer, the first answer counts and `answered_by` records who gave it. Approval questions of an Agent Exchange are not handed over. The chat message card carries `why` for a person it was handed to, and the task's `question` carries `handed_to` (role, person and time of each hand-over). The question's stored state decides, never a timestamp: an `open` question takes the answer (`accepted`), the task goes back to `queued` and the sweep starts it in a new run that receives the answer as quoted data; an `expired` question keeps the first answer and shows it to the owner without reopening the task (`late`: a message in the owner's topic, or an Inbox item that carries the question and the answer when the topic is closed); an answered one, or an expired one that already holds a late answer, ignores the answer (`ignored`, `reason: already_answered`; `question_cancelled` when the task was cancelled). An answer to an open question during a pause is accepted and the task starts after the agent is resumed. `422 answer_required|answer_too_long`. Audited as `agent.question.answer`. CLI `agnes agent question answer`; no MCP tool by design.
+`POST /api/v1/agent-questions/{question_id}/answer` — `{text}` → `200 {status, reason?}`. Only the person the question was addressed to, or a person it was handed over to, with their own session or personal access token (a sandbox, session-bound or agent credential gets `403`; any other person gets `404 question_not_found`). With the People section on, a question to the agent's owner that stays unanswered for `people.handover_after_hours` working hours (default 4) is handed to the agent's backup, then to the owner's manager and up the line; each person it reaches gets a card in their chat and an Inbox item that says why, everyone it was handed to may answer, the first answer counts and `answered_by` records who gave it. The chat message card carries `why` for a person it was handed to, and the task's `question` carries `handed_to` (role, person and time of each hand-over). The question's stored state decides, never a timestamp: an `open` question takes the answer (`accepted`), the task goes back to `queued` and the sweep starts it in a new run that receives the answer as quoted data; an `expired` question keeps the first answer and shows it to the owner without reopening the task (`late`: a message in the owner's topic, or an Inbox item that carries the question and the answer when the topic is closed); an answered one, or an expired one that already holds a late answer, ignores the answer (`ignored`, `reason: already_answered`; `question_cancelled` when the task was cancelled). An answer to an open question during a pause is accepted and the task starts after the agent is resumed. `422 answer_required|answer_too_long`. Audited as `agent.question.answer`. CLI `agnes agent question answer`; no MCP tool by design.
 
 Reminder, expiry and pause, in the per-minute `agent-task-sweep`: one reminder (Inbox item, Slack link) when `remind_at` passes and the question is still open; at `expires_at` the question expires, the owner gets an Inbox item and a note in the task topic, and the task continues in a new run without the answer. A paused agent's questions are not reminded or expired; on resume each open question keeps its unspent working time, so the deadlines move by the time the agent was paused.
 
@@ -15389,60 +15426,19 @@ Reminder, expiry and pause, in the per-minute `agent-task-sweep`: one reminder (
 - /api/v1/agent-tasks/ask
 - /api/v1/agent-questions/{question_id}/answer
 
-### `/api/v1/agent-exchanges` — questions between people's agents
+### `/api/v1/me/agent-exchange-policy` — Sharing Rules and colleagues
 
-A person's agent asks another person's agent in an **Agent Channel**, a Chat Channel of the two people, one thread per matter. Behind the `agent_exchanges` switch (needs `chat_channels` and `autonomous_agent`); Postgres only. Off: every route answers `404 agent_exchanges_disabled`.
+Sharing Rules are what a person allows their agents to share when another person's agent sends them a message. Postgres only; every route needs the agent profiles feature.
 
-`GET|PUT|DELETE /api/v1/me/agent-exchange-policy` — a person's own consent with their own sign-in or personal access token: which of their agents answers (`agent`), `accept_from` (`everyone` or `listed` with `allowed_emails`), `consult_agents`, `rules` (the Sharing Rules, up to 4000 characters) and `approval` (`always`, the default, or `when_needed`). Without a policy nobody's agent can ask the person (`409 colleague_not_accepting`). Audited as `agent.exchange.policy_set`. CLI `agnes agent exchange rules show|set|off`.
+`GET|PUT|DELETE /api/v1/me/agent-exchange-policy` — a person's own consent with their own sign-in or personal access token: which of their agents answers (`agent`), `accept_from` (`everyone` or `listed` with `allowed_emails`), `consult_agents`, `rules` (the Sharing Rules, up to 4000 characters) and `approval` (`always`, the default, or `when_needed`). Without a policy nobody's agent can message the person. Audited as `agent.exchange.policy_set`. CLI `agnes agent exchange rules show|set|off`.
 
 `GET|PUT /api/v1/own-sharing-rules` — the same policy from the answering agent's own live session, written only in a chat the owner types (`403 sharing_rules_need_owner_chat`). MCP `my_sharing_rules_get`, `my_sharing_rules_set`.
 
-`POST /api/v1/agent-exchanges` — `{colleague_email, question, why, thread_id?, agent?}` → `201 {status: asked, exchange_id, channel_id, thread_id, url, …}`. From a live session of the asking agent's owner, or as a person (the question is then posted under their name). `colleague_email` also takes a name as written; several matches answer `409 colleague_ambiguous` with `candidates`. Opens an answering task of the colleague's agent that runs as the colleague, read-only (the broker refuses its writes with `exchange_answer_read_only`). The reply is posted into the asker's conversation the moment it lands, with status notes meanwhile (`agent_exchanges.checkin_minutes`, doubling to 8 hours, until `agent_exchanges.wait_days`). Limits `agent_exchanges.max_turns_per_thread` and `max_per_day`. Audited as `agent.exchange.ask`. CLI `agnes agent exchange ask`, MCP `ask_colleague_agent`.
-
-`GET /api/v1/agent-exchanges` and `GET /api/v1/agent-exchanges/{exchange_id}` — questions in both directions with `status` (`queued`, `running`, `retrying`, `waiting_for_approval`, `stalled`, `expired`, `answered`, `declined`, `cancelled`) and `status_text`; the draft only for the answering owner. A person sees their own; an agent session sees the questions that agent asked or answers. CLI `agnes agent exchange list|show`, MCP `agent_exchanges_list`, `agent_exchange_get`.
-
-`POST /api/v1/agent-exchanges/propose` and `POST /api/v1/agent-exchanges/send` — the answering run's own tools: propose a draft with `reasoning`, an optional `decision` and up to three `options` (a decision brief card in the owner's main conversation with the agent, in the owner's language), or, only under `approval: when_needed`, send the answer with its `sources`. MCP `channel_reply_propose`, `channel_reply_send`. Audited as `agent.exchange.propose`, `agent.exchange.send`.
-
-`POST /api/v1/agent-exchanges/{exchange_id}/answer` — `{text}`: the answering owner decides with their own credential: `ok` sends exactly the draft, `no` declines, `send:<n>` sends option `n`, `send-text:<text>` sends edited text, anything else is guidance. `POST /api/v1/agent-exchanges/{exchange_id}/reply` — `{text | decline}` from the owner's own live chat with the answering agent, only the owner's words or an approved proposal (`409 reply_not_verbatim`). `POST /api/v1/agent-exchanges/{exchange_id}/withdraw` — the asker drops the question: check-ins stop, the card closes. CLI `agnes agent exchange approve|decline|revise|withdraw`, MCP `agent_exchange_answer`, `agent_exchange_reply`, `agent_exchange_withdraw`.
-
-`GET /api/v1/colleagues?q=` — people on this instance matching a name or email, with `can_be_asked`. MCP `colleagues_find`.
-
-Task-held waits: asked from a run that holds a task, `POST /api/v1/agent-exchanges` also takes `wait_until` and answers `waiting: true`; the task sleeps until the reply (or `wait_until`, else `agent_exchanges.wait_days`, capped by `autonomous_agent.task_wait_max_days`) and a new run continues with the reply in its note. `POST /api/v1/agent-thread-waits` — `{thread_id, until, note?, after_seq?}` from such a run: the task waits until `until` or until someone else writes in the thread (the owner must be a member). Audited as `agent.thread.wait`. MCP `channel_thread_wait`.
+`GET /api/v1/colleagues?q=` — people on this instance matching a name or email, with `can_be_asked`. CLI `agnes agent exchange colleagues`, MCP `colleagues_find`.
 
 - /api/v1/me/agent-exchange-policy
 - /api/v1/own-sharing-rules
-- /api/v1/agent-exchanges
-- /api/v1/agent-exchanges/propose
-- /api/v1/agent-exchanges/send
-- /api/v1/agent-exchanges/{exchange_id}
-- /api/v1/agent-exchanges/{exchange_id}/answer
-- /api/v1/agent-exchanges/{exchange_id}/reply
-- /api/v1/agent-exchanges/{exchange_id}/withdraw
 - /api/v1/colleagues
-- /api/v1/agent-thread-waits
-
-### `/api/v1/agent-handoffs` — work one agent hands to another agent of the same owner
-
-Behind the `agent_handoffs` switch (needs `autonomous_agent`); Postgres only.
-
-`POST /api/v1/agent-handoffs` — `{agent, goal, context?}` → `201 {status: handed_off, handoff_id, agent, session_id, waiting, message}` from a live run of the handing agent. The other agent works on it as a task, as the owner; its result is posted into the conversation where the work was handed off (from a channel or an unattended run: the owner's private conversation with the handing agent). From an unattended run the handing task waits for the result (`agent_handoffs.wait_hours`) and continues with it in its note. `403 handoff_owner_only`, `409 handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted` (`agent_handoffs.max_open`, `max_per_day`). `GET /api/v1/agent-handoffs` lists them with `status`. Audited as `agent.handoff.start`, `agent.handoff.deliver`. MCP `hand_off_to_agent`, `agent_handoffs_list`.
-
-An unattended run (scheduled, webhook, API or task) hands off only between two agents the person allowed, with chains on or off: without that permission it answers `409 handoff_needs_permission` with `{handoff_id, waiting, message}`, the person is asked in a card (the agent's page shows it as "Wants to hand off to …" with Allow/Deny), and a waiting task continues once they decide.
-
-`GET /api/v1/agent-handoff-permissions?agent_id=` → `{data: [{from_agent_id, from_agent, to_agent_id, to_agent, allowed_at}], waiting: [{handoff_id, from_agent_id, from_agent, to_agent_id, to_agent, goal, origin, created_at}], candidates: [{id, name}]}` lists the pairs the person allowed and the handoffs waiting for them; with `agent_id`, `candidates` are the agents that agent may still be allowed to hand work to. `POST /api/v1/agent-handoff-permissions` `{from_agent, to_agent}` → `201` pre-allows a pair (own web session or full-surface personal token, like `/allow`) and starts the handoffs of that pair waiting for the person (`started`); `DELETE /api/v1/agent-handoff-permissions/{from_agent_id}/{to_agent_id}` takes it back (`404 handoff_permission_not_found`). A permission is the person's own and is dropped when the handing or receiving agent changes owner. Audited as `agent.handoff.permission.allow`, `agent.handoff.permission.revoke`. MCP `agent_handoff_permissions_list` (read only, a person's own connector with `agent_surface_parity`); CLI `agnes agent handoff-permission list|allow|revoke`.
-
-With `agent_handoff_chains` on, the receiving agent may be another agent of the handing agent's owner that the caller's person may use, or, from the person's own agent, an agent shared with them (a shared agent hands off only to its own owner's agents, `403 handoff_agent_not_yours`), work handed to an agent may be handed on, and a first handoff between two agents answers `status: needs_permission` until the person allows it. `POST /api/v1/agent-handoffs/{handoff_id}/allow|deny` → `{handoff_id, state, changed}` records or refuses that one-time permission (the person only, own credential; anyone else `404 handoff_not_found`). `GET /api/v1/agent-handoff-chains?session_id=|agent_id=` lists the person's chains and `GET /api/v1/agent-handoff-chains/{chain_id}` reads one: `{chain_id, agents: [{id, name, openable}], status, stoppable, session_id, steps}`. `POST /api/v1/agent-handoff-chains/{chain_id}/stop` cancels every task in the chain. `409 handoff_loop|handoff_chain_too_long` (`agent_handoffs.max_chain`). Off: `404 agent_handoff_chains_disabled`. Audited as `agent.handoff.allow`, `agent.handoff.deny`, `agent.handoff.stop`.
-
-With `agent_surface_parity` on, the chain reads, `/stop` and `/deny` also accept the person's own CLI login token, personal token or Claude connector (never an agent run, chat sandbox or agent token); `/allow` keeps needing a web session or a full-surface personal token. MCP `agent_handoff_chains_list`, `agent_handoff_chain_get`, `agent_handoff_chain_stop`, `agent_handoff_deny` (listed to a person's own connector only); CLI `agnes agent handoff chains|show|stop|allow|deny`.
-
-- /api/v1/agent-handoffs
-- /api/v1/agent-handoffs/{handoff_id}/allow
-- /api/v1/agent-handoffs/{handoff_id}/deny
-- /api/v1/agent-handoff-chains
-- /api/v1/agent-handoff-chains/{chain_id}
-- /api/v1/agent-handoff-chains/{chain_id}/stop
-- /api/v1/agent-handoff-permissions
-- /api/v1/agent-handoff-permissions/{from_agent_id}/{to_agent_id}
 
 ### `/api/v1/agent-schedules` — every schedule one owner has
 

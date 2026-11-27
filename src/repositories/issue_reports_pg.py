@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime
@@ -79,6 +78,7 @@ from src.issue_triage import (
     MOVE_SUPPORT_FOLLOW_UP,
     MOVE_SUPPORT_REOPEN,
     MOVE_SUPPORT_RESOLVE,
+    MOVE_ANSWER_ROUTED,
     MOVE_ANSWER_SOLVED,
     MOVE_WITHDRAW,
     PASSED_ON_MOVES,
@@ -98,6 +98,7 @@ from src.models.issue_reports import (
     OUTBOUND_AUTHOR_KINDS_SQL,
     WIRE_UPLOAD_MAX_BYTES,
 )
+from src.term_search import term_matches
 from src.repositories.issue_triage_pg import (
     ANSWER_HELD_SQL,
     AUTOMATED_COMMENT_SQL,
@@ -122,19 +123,32 @@ from src.repositories.issue_triage_pg import (
 logger = logging.getLogger(__name__)
 
 
-def _accent_table() -> tuple[str, str]:
-    accented, plain = [], []
-    for code in range(0xC0, 0x250):
-        letter = chr(code)
-        base = unicodedata.normalize("NFD", letter)[0]
-        if letter == letter.lower() and base != letter and base.isascii() and base.isalpha():
-            accented.append(letter)
-            plain.append(base)
-    return "".join(accented), "".join(plain)
+_REPORTER_NAMES = (
+    "(SELECT u.name FROM users u WHERE u.id = r.created_by)",
+    "(SELECT string_agg(p.display_name, ' ') FROM issue_connector_links l"
+    " JOIN issue_connector_people p ON p.connector_id = l.connector_id"
+    " AND p.external_user_id = l.reporter_external_user_id"
+    " WHERE l.issue_id = r.id AND l.role IN ('origin', 'mirror'))",
+)
+_OWN_REPORT_FIELDS = ("r.title", "r.body")
+_QUEUE_FIELDS = (*_OWN_REPORT_FIELDS, "r.created_by_email", *_REPORTER_NAMES)
+_SHARED_FIELDS = (*_OWN_REPORT_FIELDS, "r.created_by_email")
 
 
-_ACCENTED, _PLAIN = _accent_table()
-_FOLDED_TITLE = "translate(lower(r.title), :accented, :plain)"
+def _with_search(
+    where: str, params: dict[str, Any], q: str | None, fields: Sequence[str], *, prefix: str = "q"
+) -> tuple[str, dict[str, Any]]:
+    for i, (term, match, bound) in enumerate(term_matches(fields, q, prefix=prefix)):
+        params = {**params, **bound}
+        number = _NUMBER_RE.match(term)
+        if number:
+            where += f" AND ({match} OR r.number = :{prefix}_number{i})"
+            params[f"{prefix}_number{i}"] = int(number.group(1))
+        else:
+            where += f" AND {match}"
+    return where, params
+
+
 _HISTORY_FROM = "FROM issue_responder_moves m JOIN issue_reports r ON r.id = m.issue_id"
 
 
@@ -443,6 +457,19 @@ def _same_answer(
     )
 
 
+def _answer_routed_to(conn: Connection, issue_id: str, verdict: str, answered_at: Any) -> tuple[str, str] | None:
+    if verdict == VERDICT_SOLVED:
+        return None
+    row = conn.execute(
+        sa.text(
+            "SELECT to_responder_id, to_responder_kind FROM issue_responder_moves "
+            "WHERE issue_id = :id AND move = :move AND created_at >= :at ORDER BY created_at, id LIMIT 1"
+        ),
+        {"id": issue_id, "move": MOVE_ANSWER_ROUTED, "at": answered_at},
+    ).first()
+    return None if row is None else (row[0], row[1])
+
+
 def _touch_activity(conn: Connection, issue_id: str) -> None:
     conn.execute(
         sa.text(
@@ -628,8 +655,11 @@ class IssueReportsPgRepository:
             return None
         return _row(rows[0])
 
-    def list_for_user(self, user_id: str, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
-        return self._list("r.created_by = :uid", {"uid": user_id}, status=status, limit=limit)
+    def list_for_user(
+        self, user_id: str, *, status: str | None = None, limit: int = 50, q: str | None = None
+    ) -> list[dict[str, Any]]:
+        where, params = _with_search("r.created_by = :uid", {"uid": user_id}, q, _OWN_REPORT_FIELDS)
+        return self._list(where, params, status=status, limit=limit)
 
     def list_all(
         self,
@@ -638,8 +668,9 @@ class IssueReportsPgRepository:
         limit: int = 100,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
+        q: str | None = None,
     ) -> list[dict[str, Any]]:
-        where, params = _without_surface("TRUE", {}, exclude_surface, exclude_pages)
+        where, params = _with_search(*_without_surface("TRUE", {}, exclude_surface, exclude_pages), q, _QUEUE_FIELDS)
         return self._list(where, params, status=status, limit=limit)
 
     def list_for_responders(
@@ -650,8 +681,11 @@ class IssueReportsPgRepository:
         limit: int = 100,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
+        q: str | None = None,
     ) -> list[dict[str, Any]]:
-        where, params = _without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages)
+        where, params = _with_search(
+            *_without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages), q, _QUEUE_FIELDS
+        )
         return self._list(where, params, status=status, limit=limit)
 
     def count_for_responders(
@@ -661,8 +695,11 @@ class IssueReportsPgRepository:
         status: str | None = None,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
+        q: str | None = None,
     ) -> int:
-        where, params = _without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages)
+        where, params = _with_search(
+            *_without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages), q, _QUEUE_FIELDS
+        )
         return self._count(where, params, status)
 
     def triage_load(
@@ -734,19 +771,7 @@ class IssueReportsPgRepository:
         if moves:
             where += " AND m.move = ANY(:moves)"
             params["moves"] = list(moves)
-        terms = (search or "").split()
-        if terms:
-            params |= {"accented": _ACCENTED, "plain": _PLAIN}
-        for i, term in enumerate(terms):
-            escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            params[f"term{i}"] = f"%{escaped}%"
-            match = f"{_FOLDED_TITLE} LIKE translate(lower(:term{i}), :accented, :plain) ESCAPE '\\'"
-            number = _NUMBER_RE.match(term)
-            if number:
-                where += f" AND ({match} OR r.number = :number{i})"
-                params[f"number{i}"] = int(number.group(1))
-            else:
-                where += f" AND {match}"
+        where, params = _with_search(where, params, search, ("r.title",), prefix="term")
         with self._engine.connect() as conn:
             if cursor:
                 at = conn.execute(
@@ -825,8 +850,9 @@ class IssueReportsPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def count_for_user(self, user_id: str, *, status: str | None = None) -> int:
-        return self._count("r.created_by = :uid", {"uid": user_id}, status)
+    def count_for_user(self, user_id: str, *, status: str | None = None, q: str | None = None) -> int:
+        where, params = _with_search("r.created_by = :uid", {"uid": user_id}, q, _OWN_REPORT_FIELDS)
+        return self._count(where, params, status)
 
     def list_shared_with(
         self,
@@ -836,8 +862,11 @@ class IssueReportsPgRepository:
         limit: int = 50,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
+        q: str | None = None,
     ) -> list[dict[str, Any]]:
-        where, params = _without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages)
+        where, params = _with_search(
+            *_without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages), q, _SHARED_FIELDS
+        )
         return self._list(where, params, status=status, limit=limit)
 
     def count_shared_with(
@@ -847,8 +876,11 @@ class IssueReportsPgRepository:
         status: str | None = None,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
+        q: str | None = None,
     ) -> int:
-        where, params = _without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages)
+        where, params = _with_search(
+            *_without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages), q, _SHARED_FIELDS
+        )
         return self._count(where, params, status)
 
     def add_participant(self, issue_id: str, user_id: str, *, added_by: str, cap: int) -> bool:
@@ -1455,9 +1487,14 @@ class IssueReportsPgRepository:
         return [dict(r) for r in rows]
 
     def count_all(
-        self, *, status: str | None = None, exclude_surface: str | None = None, exclude_pages: str | None = None
+        self,
+        *,
+        status: str | None = None,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+        q: str | None = None,
     ) -> int:
-        where, params = _without_surface("TRUE", {}, exclude_surface, exclude_pages)
+        where, params = _with_search(*_without_surface("TRUE", {}, exclude_surface, exclude_pages), q, _QUEUE_FIELDS)
         return self._count(where, params, status)
 
     def has_unmirrored(self, *, cutover_at: datetime | None = None) -> bool:
@@ -1861,7 +1898,12 @@ class IssueReportsPgRepository:
                 if _same_answer(
                     conn, hold, connector_id=connector_id, verdict=verdict, body=body, message_id=message_id
                 ):
-                    return {"comment_id": hold["answer_comment_id"], "verdict": hold["verdict"], "replayed": True}
+                    return {
+                        "comment_id": hold["answer_comment_id"],
+                        "verdict": hold["verdict"],
+                        "replayed": True,
+                        "routed_to": _answer_routed_to(conn, issue_id, hold["verdict"], hold["answered_at"]),
+                    }
                 raise AnswerRefused("already_answered")
             if hold["state"] != "answering" or current is None or current["responder_id"] is None:
                 raise AnswerRefused("not_held", hold["outcome"])
@@ -1925,7 +1967,8 @@ class IssueReportsPgRepository:
                     states=("answering",),
                     actor_name=connector_name,
                 )
-        return {"comment_id": comment_id, "verdict": verdict, "replayed": False}
+            routed_to = _answer_routed_to(conn, issue_id, verdict, answered_at)
+        return {"comment_id": comment_id, "verdict": verdict, "replayed": False, "routed_to": routed_to}
 
     def record_followup(
         self,

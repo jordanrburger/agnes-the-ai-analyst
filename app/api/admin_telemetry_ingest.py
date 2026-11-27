@@ -25,7 +25,7 @@ from src.repositories import (
 from src.service_accounts import HUMAN_KIND
 from src.session_telemetry.inbox import store_first_enabled
 from src.session_telemetry.ownership import hints_enabled, identity_claims, mask_hints
-from src.session_telemetry.upload_only import holds_telemetry_token
+from src.session_telemetry.upload_only import telemetry_token_holders
 
 router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry-ingest"])
 
@@ -202,11 +202,12 @@ def required_telemetry(
             )
             member["groups"].append(group["name"])
     last_seen = sessions.last_telemetry_by_owner(list(members))
+    holders = telemetry_token_holders(members)
     cutoff = datetime.now(UTC) - timedelta(days=stale_after_days)
     for user_id, member in members.items():
         last = last_seen.get(user_id)
         member["last_telemetry_at"] = last
-        member["telemetry_token"] = holds_telemetry_token(user_id)
+        member["telemetry_token"] = user_id in holders
         member["stale"] = last is None or last < cutoff
     ordered = sorted(members.values(), key=lambda member: (not member["stale"], member["email"]))
     log_safe(

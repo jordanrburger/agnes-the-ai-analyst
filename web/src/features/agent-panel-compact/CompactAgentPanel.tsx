@@ -2,8 +2,7 @@ import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { SidePanel, StateView } from '../../patterns'
-import type { HandoffsApi } from '../agent-handoffs/api'
-import type { HandoffPermissionsApi } from '../agent-handoffs/permissionsApi'
+import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentsListApi } from '../agents-list/api'
 import {
@@ -18,8 +17,6 @@ import { AboutCard } from './AboutCard'
 import { ActivityCard } from './ActivityCard'
 import type { CompactPanelApi } from './api'
 import { BudgetCard } from './BudgetCard'
-import { HandsOffToCard } from './HandsOffToCard'
-import { InProgressCard } from './InProgressCard'
 import { OutputsCard } from './OutputsCard'
 import { ScheduleCard } from './ScheduleCard'
 import { WorksWithCard } from './WorksWithCard'
@@ -28,10 +25,11 @@ export function CompactAgentPanel({
   agent,
   brand,
   schedules,
+  schedulesRunsAvailable,
+  scheduleClient,
+  onSchedulesChanged,
   client,
   panelApi,
-  handoffs,
-  handoffPermissions,
   sessionId,
   conversation,
   open,
@@ -45,10 +43,11 @@ export function CompactAgentPanel({
   agent: AgentIndexRow
   brand: string
   schedules: ScheduleRow[]
+  schedulesRunsAvailable: boolean
+  scheduleClient: AgentSchedulesApi
+  onSchedulesChanged: () => void
   client: AgentsListApi
   panelApi: CompactPanelApi
-  handoffs?: HandoffsApi
-  handoffPermissions?: HandoffPermissionsApi
   sessionId: string | null
   conversation?: PanelConversation & { act: (request: PanelFileAction) => void }
   open: boolean
@@ -130,26 +129,22 @@ export function CompactAgentPanel({
             onAdd={onAddConnection}
             connectionMarks={connectionMarks}
           />
-          {handoffPermissions ? (
-            <HandsOffToCard
-              api={handoffPermissions}
-              agentId={agent.id}
-              agentName={agentDisplayName(agent, brand)}
-              manage={!recipient}
-            />
-          ) : null}
           <ActivityCard
             agent={agent}
             client={client}
             schedules={schedules}
             onDetail={onDetailRun}
           />
-          {handoffs ? <InProgressCard api={handoffs} agentId={agent.id} /> : null}
           <OutputsCard agent={agent} sessionId={sessionId} conversation={conversation} />
           {recipient ? null : (
             <ScheduleCard
+              slug={slug}
               schedules={schedules}
-              manageHref={canManage ? `${builderHref(agent)}&section=schedules` : undefined}
+              client={scheduleClient}
+              onChanged={onSchedulesChanged}
+              manage={agent.editable}
+              runsAvailable={schedulesRunsAvailable}
+              editHref={canManage ? `${builderHref(agent)}&section=schedules` : undefined}
             />
           )}
           <BudgetCard api={panelApi} agentId={agent.id} />

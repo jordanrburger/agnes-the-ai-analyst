@@ -8,6 +8,7 @@ logger = logging.getLogger(__name__)
 PROMPT_FREE_TOOLS = frozenset({"artifact_create", "artifact_update"})
 SETTINGS_TOOL = "artifact_settings"
 AGENT_HANDOFF_TOOL = "agent_ask"
+AGENT_MESSAGE_TOOL = "message_agent"
 REMEMBER_TOOL = "remember"
 ORGANIZATION_SCOPE = "organization"
 
@@ -127,6 +128,14 @@ def _shared_with_anyone(artifact_id: str) -> bool:
     return any(g.get("resource_id") == artifact_id for g in resource_grants_repo().list_all(resource_type="artifact"))
 
 
+def agent_message_needs_ok(session_id: str, arguments: dict | None) -> bool:
+    if not isinstance(arguments, dict) or not isinstance(arguments.get("to"), str):
+        return True
+    from src.agent_messages.service import needs_owner_ok
+
+    return needs_owner_ok(session_id, arguments["to"])
+
+
 def agent_handoff_apps(
     tool: str | None, arguments: dict | None, user: Any, source_agent_id: str | None, app_slug: str | None
 ) -> list[str]:
@@ -150,6 +159,8 @@ def agent_handoff_apps(
 
 __all__ = [
     "AGENT_HANDOFF_TOOL",
+    "AGENT_MESSAGE_TOOL",
+    "agent_message_needs_ok",
     "PROMPT_FREE_TOOLS",
     "SETTINGS_TOOL",
     "keeps_settings",

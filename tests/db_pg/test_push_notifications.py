@@ -822,7 +822,7 @@ def test_a_single_request_in_an_admin_queue_still_alerts_every_phone(pg_only, st
         assert _run(delivery)["status"] == "sent"
     body = json.loads(apns_calls.calls[0].content)
     assert body["aps"]["category"] == "AGNES_NEEDS_YOU" and body["aps"]["interruption-level"] == "active"
-    assert body["aps"]["sound"] == "default" and body["aps"]["badge"] == 1
+    assert body["aps"]["sound"] == "default" and body["aps"]["badge"] == 0
 
     from app.notifications import resolve_notifications
 

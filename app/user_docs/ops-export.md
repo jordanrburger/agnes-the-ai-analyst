@@ -57,6 +57,21 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   of ontology models, of entity types and of relationship types, and a 16-character
   fingerprint of the rendered ontology with the extraction prompt, which changes when
   either changes. No name, type name or description.
+- **How much of the documents the graph read**, one row per day: the number of indexed documents that come from a
+  connected source, how many of them have an extraction record, how many gave at least one claim, and the totals of
+  extraction units, flagged units, table rows read, rows with a verbatim quote, rows tied to an entity and documents
+  that needed the second pass. Counts only, and a document read again counts once. These are counts, not a measure
+  of coverage: the share of documents with claims is not a coverage rate, because the total includes documents that
+  carry nothing to extract. The measured coverage rates will be added when they exist.
+- **How long a source takes to onboard**, one row per kind of source connection (for example `sharepoint` or
+  `bigquery`): when the first connection of that kind was created, when its first successful extraction run
+  started and finished, when the first claim appeared in the collections its connections route into (only
+  SharePoint connections name collections, so other kinds leave it empty), when anyone first used the graph at or
+  after the connection was created (a search, neighbours, claims, edges or an aggregate; not an ingest), and how many configuration changes people made between the connection and that
+  first use (or until now when there has been none yet). The configuration changes are the ones of the change
+  events table, made by people and not by service accounts. Timestamps and one count; no connection, collection or
+  person name. A step that has not happened is empty. Only the first successful extraction run of a connection counts, not the shards it starts, and only claims written after the connection was created. The audit log is pruned after `audit.retention_days` (365 by default), so for a connection older than that the first use and the count of changes can be missing or later than they were. The time that the customer, a field engineer and a developer
+  spend is not in any system and is not exported.
 - **Graph search outcome**, one row per day for the last 90 days: how many searches ran,
   how many found nothing, the median and the 95th percentile of the number of results,
   and the number of people who searched, as a count. It covers searches made through the

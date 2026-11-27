@@ -6,11 +6,15 @@ from typing import Any
 
 from fastapi import Depends, HTTPException, Request
 
-from app.api.agent_delegation import require_delegating_session
 from app.api.mcp_policy import CallerAuthority, agent_call_authority
 from app.auth.dependencies import get_current_user
 from app.auth.pat_resolver import agent_id_from_request
-from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal, DataAppViewerPrincipal
+from app.auth.session_principal import (
+    PRINCIPAL_TYPES,
+    AgentPrincipal,
+    ChannelAnswerPrincipal,
+    DataAppViewerPrincipal,
+)
 from src.repositories import chat_session_repo, wallet_repo
 from src.wallet.funding import UnknownSession, funding_user_id_for_session
 from src.wallet.refusals import Refusal
@@ -124,9 +128,22 @@ def _mcp_bridge(session_id: str, user: dict) -> WalletCaller:
     )
 
 
+def _bound_session(request: Request, user: Any) -> tuple[str, str, str]:
+    if isinstance(user, AgentPrincipal):
+        if not user.caller_user_id or not user.caller_email:
+            raise HTTPException(status_code=403, detail={"code": "agent_session_requires_resolved_caller"})
+        return user.session_id, user.caller_user_id, user.caller_email
+    if isinstance(user, ChannelAnswerPrincipal):
+        raise HTTPException(status_code=403, detail={"code": "requires_agent_session"})
+    session_id = getattr(request.state, "chat_session_id", None)
+    if not session_id:
+        raise HTTPException(status_code=403, detail={"code": "requires_agent_session"})
+    return session_id, user["id"], user["email"]
+
+
 def _agent_session(request: Request, user: Any) -> WalletCaller:
     try:
-        session_id, caller_user_id, _email = require_delegating_session(request, user)
+        session_id, caller_user_id, _email = _bound_session(request, user)
     except HTTPException:
         raise CallerNotResolved("wallet_requires_agent") from None
     session = chat_session_repo().get_session(session_id)

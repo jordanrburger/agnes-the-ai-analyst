@@ -389,7 +389,6 @@ export {
   type PersonAvatarUser,
 } from './PersonAvatar'
 export { BulkBar, type BulkAction, type BulkBarProps } from './BulkBar'
-export { AgentHandoffRoute, AgentTrail, type AgentHandoffRouteAgent } from './AgentHandoffRoute'
 export {
   AgentSteps,
   ChangedWords,

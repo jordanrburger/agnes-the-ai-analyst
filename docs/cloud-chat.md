@@ -32,7 +32,7 @@ Default is **off**. The provider defaults to `docker`; resolution is
    ```yaml
    chat:
      enabled: true
-     provider: docker                         # the default — may be omitted
+     provider: docker                         # the app's default, but pin it: the host updater skips sandbox preparation without it
    ```
 2. **Set environment variables on the Agnes server:**
 
@@ -62,24 +62,34 @@ What to do:
   `AGNES_CHAT_PROVIDER=docker`), or `chat_provider = "docker"` in the
   `customer-instance` module's variables, then restart. Do not just delete the
   key: the app reads a missing provider as `docker`, but the host updater
-  (`agnes-auto-upgrade.sh`) still reads it as `kai-agent` and then skips the
-  docker sandbox preparation. The module provisions apps-runner, the sandbox
+  (`agnes-auto-upgrade.sh`) reads it as "no docker chat" and skips the docker
+  sandbox preparation, and it refuses to upgrade a host whose provider is still
+  pinned to `kai-agent`, alerting instead. The module provisions apps-runner, the sandbox
   image and `AGNES_INTERNAL_URL` for it. Until the provider is pinned, the
   admin overview shows chat as off with the removed provider named, and
   `/api/admin/chat/readiness` lists `chat_provider` under `missing`.
-- History of Kai chats stays readable. A Kai chat is imported into the docker
-  provider with the prepared workspace snapshot and continues there on its
-  next start; see
-  [Kai chats on the docker provider](#kai-chats-on-the-docker-provider-prepare-existing-workspaces-first),
-  [workspace transfer](native-runtime-workspace-transfer.md) and the
-  [native runtime migration](native-runtime-migration.md).
+- History of Kai chats stays readable. A Kai chat with a prepared workspace
+  snapshot continues on the docker provider on its next start; see
+  [Kai chats on the docker provider](#kai-chats-on-the-docker-provider) and
+  [Prepared Kai workspaces on native chat](native-runtime-workspace-transfer.md).
 - Remove the engine-only settings; Agnes no longer reads them:
   `chat.kai_agent_url`, `AGNES_CHAT_KAI_AGENT_URL`, `KAI_HOST_JWT_SECRET`,
   `KAI_BROKER_MCP_ENABLED`, the engine's E2B key settings and the
   `agnes admin kai` CLI group. The `/api/kai/*` routes and
   `/api/admin/kai/e2b-key` are gone.
-- The `customer-instance` module's `kai_agent_enabled` input is deprecated
-  and will be removed in a follow-up infra change; leave it `false`.
+- The `customer-instance` module no longer runs the engine. Its per-instance
+  `kai_agent_*` and `kai_sandbox_*` fields are ignored, the module-level
+  `kai_agent_*` and `kai_sandbox_image` inputs are ignored for one release and
+  then removed, and `chat_provider = "kai-agent"` fails the plan. Delete those
+  inputs from the root module and set `chat_provider = "docker"`. The one
+  exception is `kai_agent_jwt_secret` on a root whose VM ran the engine: it
+  keeps the VM's read access to that secret, which the VM's old startup script
+  needs at every boot, so delete it in the apply that recreates the VM with
+  `-replace`, or after.
+- On a self-hosted install that added `docker-compose.kai-agent.yml` to
+  `COMPOSE_FILE` in `.env`, remove it there. The host updater and certificate
+  rotation already leave it out, but they do not rewrite `.env`, so a plain
+  `docker compose up` would still start the engine.
 
 ## Removed: the `e2b` provider
 
@@ -604,6 +614,56 @@ these references cannot be resumed as Docker sandboxes or cleared to select
 another runtime without proof that their original executor stopped. Resolve
 such a reference through verified retirement before replacing it.
 
+### Agent messages
+
+`message_agent` (REST `POST /api/v1/agent-messages`) is asynchronous. The route resolves the receiving agent and
+conversation (`src/agent_messages/service.py`), opens the receiving conversation when none exists (surface `api`,
+`delegated_from` = the sender's conversation, titled "Message from <agent>", through `ChatManager.create_session`
+or, for an in-process tools-runtime agent, `tool_runtime.open_session`), checks the hourly and depth limits, and
+enqueues one `agent-message-deliver` job on the agent lane (`app/worker/kinds_agent_message.py`); the tool then
+returns `{status: "sent", to, conversation_id, note}`. The job is the durable part: it survives the sender's turn
+ending and a restart of the gateway (an unclaimed or expired job is claimed again, up to 3 attempts, and a job
+queued while no ChatManager runs in the process waits for a gateway-colocated worker).
+
+The job (`app/chat/agent_message_delivery.py::deliver`) attaches a `HeadlessSink` to the receiving conversation when
+nobody else is attached (a person's open browser keeps the primary seat), calls `ChatManager.send_user_message` with
+`sender_agent_id` / `sender_session_id`, which persists the user row with those columns under a `client_msg_id` of
+`agent-message:<uuid>` (a retried job cannot write the message twice), announces it to attached sockets as a `user_msg`
+frame carrying `sender_agent`, and waits until the conversation is idle again or the agent-run timeout passes. A
+message that arrives while a turn runs queues behind it exactly like a typed message. A conversation of an
+in-process tools-runtime agent runs the turn through `tool_runtime` and re-queues the job (15 seconds) while that
+conversation already has a turn running. Because the receiving conversation has no person at the keyboard, approvals
+resolve the way they do for any headless run (`Surface.API`), apart from the `message_agent` reply itself.
+
+### Tool search and the always-loaded tools
+
+Tool search is always on in chat, on both harnesses: an MCP tool's definition is
+sent to the model only after the agent finds it with tool search, except for the
+always-loaded tier. That tier is one list in `app/chat/tool_search.py`: the data
+tools (`whoami`, `catalog`, `schema`, `describe`, `query`, `get_semantic_context`,
+`metric_get`, `knowledge_search`), `tool_docs`, `remember`, `message_agent`, the
+posting and task tools (`_POSTING_TOOLS` in `app/chat/runner.py`), a workflow
+designer session's workflow tools, and every name an admin adds under
+`chat.tool_search_always_load` in `instance.yaml`. Every other foundation tool belongs to
+exactly one named group in the same module (`TOOL_GROUPS`), and a test keeps
+every registered tool in the tier or in a group. The workspace prompt carries one
+sentence per group under "Tools you can look up" (`with_workspace_rails` and
+`build_profile` in `app/chat/agent_profile.py`), only for a group of which the
+session can see a tool, so a feature that is off or an admin group a person
+cannot reach adds nothing. Connector and passthrough tools and a marketplace
+plugin's MCP servers stay behind tool search with no sentence.
+
+On the docker harness the `agnes-foundation` server marks the tier with
+`_meta["anthropic/alwaysLoad"]` on `tools/list` of the native transport, and
+Claude Code honours it. The Copilot runtime ignores that mark and defers every
+tool of a server unless the server says `"deferTools": "never"`, so Copilot gets
+two servers on the same `/agnes-foundation` relay route: `agnes-core` (the tier,
+`deferTools: "never"`) and `agnes-foundation` (everything else), told apart by
+the `X-Agnes-Mcp-Surface` request header that the server reads on a native
+`tools/list`. `copilot_runtime.canonical_tool` folds `agnes-core` into
+`agnes-foundation`, so approvals, audit, step labels and turn records see the
+same `mcp__agnes-foundation__<tool>` name on both harnesses.
+
 ### Marketplace plugins in a chat session
 
 A plugin in the user's stack reaches their chat session whole — skills, agents,
@@ -664,7 +724,7 @@ also set in a stdio server's environment. A server is named as Claude Code names
 it, `plugin_<plugin>_<server>` with any character outside `[A-Za-z0-9_-]`
 replaced by `_`, so its tools are `mcp__plugin_<plugin>_<server>__<tool>` on
 both engines and the `plugin_` prefix keeps it from shadowing `agnes`,
-`agnes-foundation` or `browser`. A second server with the same name, or one
+`agnes-foundation`, `agnes-core` or `browser`. A second server with the same name, or one
 that is not a `stdio` command or an `http`/`sse` URL, is skipped with a warning.
 The servers are read once per runner, before the first turn, so a file the
 agent writes into the tree later starts nothing. A stdio server runs inside the
@@ -824,7 +884,7 @@ next to the plugin servers, with `${VAR}` and `${VAR:-default}` expanded from
 the runner's environment, which the agent's shell already sees. The name is
 kept as written, so tools are `mcp__<name>__<tool>` as in Claude Code; a name
 outside `[A-Za-z0-9_-]{1,64}`, a reserved name (`agnes`, `agnes-foundation`,
-`agnes-delegation`, `agnes-wallet`, `browser`, `host`), a name starting with
+`agnes-core`, `agnes-wallet`, `browser`, `host`), a name starting with
 `plugin_` and a name in `disabledMcpjsonServers` of any settings file are
 skipped, and only the first 64 entries are read. A `stdio` server runs from the session directory, as Claude Code runs
 it from the project directory. Every tool goes through the MCP gate and
@@ -2138,14 +2198,15 @@ apps-runner sidecar and an operator-built sandbox image; see
 The `kai-agent` provider is gone; see
 [Removed: the `kai-agent` provider](#removed-the-kai-agent-provider).
 
-## Kai chats on the docker provider: prepare existing workspaces first
+## Kai chats on the docker provider
 
-`chat.provider` is a restart-effect switch. Handoff retains the Agnes chat ID,
-messages, uploads and artifact objects. Durable per-chat state tracks runtime
-generations even after a sandbox reference is cleared.
+Handoff retains the Agnes chat ID, messages, uploads and artifact objects.
+Durable per-chat state tracks runtime generations even after a sandbox
+reference is cleared.
 
-- **Kai chat → docker.** Before cutover, stop source writers and import a complete
-  workspace archive using the [workspace-transfer runbook](native-runtime-workspace-transfer.md).
+- **Kai chat → docker.** A Kai chat continues from the workspace snapshot
+  prepared at cutover; see
+  [Prepared Kai workspaces on native chat](native-runtime-workspace-transfer.md).
   Native mode performs no Kai recovery requests. A missing, stale or invalid
   snapshot blocks the chat. When no snapshot was imported at all, the person gets
   the `session_awaiting_import` error, which turns the conversation read-only and
@@ -2157,13 +2218,6 @@ generations even after a sandbox reference is cleared.
   and keeps previous host files for recovery. The runner receives a bounded prompt
   excerpt plus the full persisted transcript at `/tmp/agnes-history.md`, including
   message parts and tool-call records.
-Every Kai-to-native import requires a complete export. Kai's
-file-browser API omits hidden/internal files and refuses some downloads, so it
-cannot prove a complete export. An operator must obtain the archive through the
-sandbox provider's administrative export facility. Managed roots are preserved
-in the private source archive but regenerated in the active workspace; custom
-skills or changes to managed scripts require explicit migration. Fully automatic
-switching with complete functional parity is not supported by this release.
 
 ## LLM provider: Google Vertex AI
 
@@ -2954,25 +3008,23 @@ a card and its other tools ask for approval. The SDK reports a tool as
 still pair with an execution the SDK attributed to that same server, so a
 misread name is denied as unpaired.
 
-The Claude harness's in-process servers `agnes-delegation` and `agnes-wallet`
-reach Copilot as custom tools (`app/chat/copilot_native_tools.py`) named
-`agnes-delegation-delegate_to_agent`, `agnes-wallet-paid_fetch`,
-`agnes-wallet-wallet_status`, `agnes-wallet-wallet_discover` and the Purchased
-Access tools (`agnes-wallet-wallet_buy_access`, `agnes-wallet-wallet_access_*`
-and the adapter tools such as `agnes-wallet-apify_call_actor`). Both server
-names count as known servers, so each tool resolves to the same canonical
-`mcp__agnes-delegation__…` or `mcp__agnes-wallet__…` name as on the Claude
-harness and takes the same `ApprovalGate.check` decision: `delegate_to_agent`
-asks for approval, and the wallet tools the Spending Mandate covers run without
-a card. The handlers are the Claude harness's own (`_call_delegation_endpoint`,
-`_paid_fetch`, `_wallet_discover`, `_access_tool_specs` in `app/chat/runner.py`),
-so they call the same relay-routed endpoints under the session's own identity,
-and every limit (depth-1, one delegation per turn, the caller binding, the
-Spending Mandate) stays server-side. They are offered in every Copilot session
-except action mode, as on the Claude harness. In a Channel Thread the tools are
-present but the session's `channel_session` ticket reaches only the read
-allowlist in `src/chat_channels/capabilities.py`, so the delegate and wallet
-routes are refused on both harnesses. A handler runs
+The Claude harness's in-process server `agnes-wallet` reaches Copilot as
+custom tools (`app/chat/copilot_native_tools.py`) named
+`agnes-wallet-paid_fetch`, `agnes-wallet-wallet_status`,
+`agnes-wallet-wallet_discover` and the Purchased Access tools
+(`agnes-wallet-wallet_buy_access`, `agnes-wallet-wallet_access_*` and the
+adapter tools such as `agnes-wallet-apify_call_actor`). The server name counts
+as a known server, so each tool resolves to the same canonical
+`mcp__agnes-wallet__…` name as on the Claude harness and takes the same
+`ApprovalGate.check` decision: the wallet tools the Spending Mandate covers run
+without a card. The handlers are the Claude harness's own (`_paid_fetch`,
+`_wallet_discover`, `_access_tool_specs` in `app/chat/runner.py`), so they call
+the same relay-routed endpoints under the session's own identity, and every
+limit (the caller binding, the Spending Mandate) stays server-side. They are
+offered in every Copilot session except action mode, as on the Claude harness.
+In a Channel Thread the tools are present but the session's `channel_session`
+ticket reaches only the read allowlist in `src/chat_channels/capabilities.py`,
+so the wallet routes are refused on both harnesses. A handler runs
 only for the root session's current, paired and approved call; a subagent's call
 is denied.
 
@@ -3198,10 +3250,6 @@ chat turn a recorded thing instead of an in-memory one. See
   returns 503 until it recovers.
 
 ### Bundled native runtime releases
-
-For an existing instance, follow the [manual native runtime migration
-runbook](native-runtime-migration.md), including complete workspace transfer,
-shared host capacity, backup verification and managed boot reconciliation.
 
 The manually dispatched **Native runtime release variant** workflow takes a
 published application digest and its full revision. It builds the sandbox from

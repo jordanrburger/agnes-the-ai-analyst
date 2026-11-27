@@ -12,7 +12,7 @@ PRIVATE_HISTORY_TOOL_NAMES = frozenset(
     {"artifact_recent", "artifact_recent_remove", "artifact_recent_clear", "artifact_recent_settings"}
 )
 PRIVATE_HISTORY_READ_TOOL_NAMES = frozenset({"artifact_recent"})
-AGNES_TOOL_PREFIXES = ("", "mcp__agnes__", "mcp__agnes-foundation__", "agnes-foundation-", "mcp__host__")
+AGNES_TOOL_PREFIXES = ("", "mcp__agnes__", "mcp__agnes-foundation__", "agnes-foundation-", "agnes-core-", "mcp__host__")
 TITLE_MAX = 300
 RECORDED_READER_SOURCES = frozenset({"page", "review"})
 INTERACTIVE_ORIGINS = frozenset({"session", "dev"})

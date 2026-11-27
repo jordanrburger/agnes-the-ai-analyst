@@ -1078,7 +1078,6 @@ def test_the_rail_groups_channels_by_agent_and_unread_follows_read_marks(world):
             "sealed": False,
             "mentioned": False,
             "kind": None,
-            "agent_channel": False,
         }
     ]
     assert _rail_channel(world, channel_id, "alice")["unread"] == 0

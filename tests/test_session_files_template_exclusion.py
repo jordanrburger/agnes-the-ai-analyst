@@ -1,9 +1,8 @@
 """Session files must list what the CONVERSATION made, not the workspace.
 
 The drawer says "Files this conversation produced — deliverables first", and
-both walkers (the host one in ``app/api/chat_session_files.py`` and the engine
-one in ``app/chat/kai_engine_files.py``) skip the workspace template at the top
-level so it does not bury the deliverable.
+the walker in ``app/api/chat_session_files.py`` skips the workspace template
+at the top level so it does not bury the deliverable.
 
 What they skipped was a HARDCODED tuple — ``WORKSPACE_LINK_ENTRIES``, the
 inventory of the template this repo ships. An operator's own

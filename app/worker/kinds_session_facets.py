@@ -380,6 +380,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
             role=str(m.get("role") or ""),
             content=str(m.get("content") or ""),
             by_other_person=bool(m.get("by_other_person")),
+            by_agent=bool(m.get("by_agent")),
             author_user_id=m.get("author_user_id") or None,
             turn_id=str(m.get("turn_id") or ""),
         )

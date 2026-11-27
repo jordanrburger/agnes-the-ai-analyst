@@ -458,3 +458,31 @@ def test_every_writer_raises_a_push_only_for_a_new_or_returning_item(repo):
     repo.resolve("k1", "Done")
     repo.upsert_rolling_many(user_ids=["u1"], **item)
     assert _push(repo) == ("pending", 5)
+
+
+def test_needs_you_counts_only_your_own_rows_once_each(repo, pg_engine_at_head):
+    """Step 1 of the attention model: the badge counts rows addressed to you, never shared admin upkeep."""
+    from app.notifications import NEEDS_YOU_KINDS, UPKEEP_KINDS
+
+    _add(repo, key="mine:1", kind="artifact_access_request")
+    _add(repo, key="mine:2", kind="data_app_signal")  # a finding from an app you follow still counts
+    _add(repo, key="metric_owner:m1", kind="metric_owner")  # a repeating item counts as one row
+    with pg_engine_at_head.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO rolling_notification_counts (user_id, event_key, last_count) "
+                "VALUES ('u1', 'metric_owner:m1', 5)"
+            )
+        )
+    _add(repo, key="admin_queue:source_gaps", kind="admin_queue", target_type="source_gaps", title="107 source gaps")
+    _add(repo, key="sub:1", kind="admin_queue", target_type="store_submissions")
+    _add(repo, key="sub:2", kind="admin_queue", target_type="store_submissions")
+    _add(repo, key="service_problem:x", kind="service_problem")
+
+    counts = repo.counts("u1", sorted(NEEDS_YOU_KINDS), sorted(UPKEEP_KINDS))
+    assert counts["needs_you"] == 3
+    assert counts["needs_you_new"] == 3 and counts["needs_you_badge"] == 3
+    assert counts["needs_fixing"] == 3, "one per queue plus the service problem"
+    assert counts["updates_unread"] == 0
+    listed = {row["kind"] for row in repo.list_for_user("u1")}
+    assert {"admin_queue", "service_problem"} <= listed, "upkeep stays listed, only the count leaves"

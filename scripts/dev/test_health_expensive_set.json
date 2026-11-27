@@ -80,7 +80,6 @@
     "tests/test_startup_chat_egress_profile.py",
     "tests/test_startup_chat_provider_toggle.py",
     "tests/test_startup_datadog_toggle.py",
-    "tests/test_startup_kai_agent_toggle.py",
     "tests/test_startup_vm_sizing.py",
     "tests/test_test_lanes.py",
     "tests/test_third_party_image_pins.py",

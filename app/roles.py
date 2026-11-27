@@ -30,7 +30,6 @@ GATEWAY_PATHS: tuple[str, ...] = (
     "/api/v1/agents/*/sessions",
     "/api/v1/sessions/*",
     "/api/v1/agents/*/responses",
-    "/api/v1/agents/*/delegate",
     "/api/v1/agents/*/conversation",
     "/api/artifacts/*/action-runs/*/approval",
     "/api/artifacts/*/presence",

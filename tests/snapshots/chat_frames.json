@@ -2127,6 +2127,24 @@
         "title": "FollowUpTakenFrame",
         "type": "object"
       },
+      "FrameSenderAgent": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "FrameSenderAgent",
+        "type": "object"
+      },
       "FullRefreshFrame": {
         "additionalProperties": false,
         "description": "The replay buffer cannot fill the gap since ``last_seq``; reload the transcript.",
@@ -2210,6 +2228,17 @@
             ],
             "default": null,
             "title": "Message Id"
+          },
+          "sender_agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FrameSenderAgent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "sender_email": {
             "anyOf": [

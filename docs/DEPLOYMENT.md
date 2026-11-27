@@ -170,7 +170,7 @@ hard ceiling.
 ### Pinning the proxy and Postgres images
 
 The reverse proxy runs `caddy:2-alpine` and every Postgres side-car (the
-app-state `postgres`, plus `dispatcher-pg` where enabled, and `kai-agent-pg` where the deprecated Kai engine overlay is still on)
+app-state `postgres`, plus `dispatcher-pg` where enabled)
 runs `postgres:16-alpine`. To pin them by digest instead, typically to images
 in a registry you control, set the module variables `caddy_image` and
 `postgres_image`:
@@ -193,8 +193,8 @@ Postgres check finds the side-cars by that image name.
 The `postgres_image` digest must be of the Alpine variant of the official
 `postgres` image, or of an image with the same `postgres` user (uid 70) and
 the same entrypoint, at the major version the instance already runs. The
-module creates and owns the data directories of the `postgres`,
-`dispatcher-pg` and `kai-agent-pg` side-cars as uid 70, so an image whose
+module creates and owns the data directories of the `postgres` and
+`dispatcher-pg` side-cars as uid 70, so an image whose
 `postgres` user has another uid (the Debian variants use 999) cannot open
 them, and Postgres does not start on a data directory from another major
 version. An existing VM picks the value up on its next recreate. On a Compose self-host, set the same two
@@ -1186,6 +1186,25 @@ chunk added behind it in the meantime is not missed. The follow-up run has a low
 priority than other queued jobs, so the backfill runs back to back until
 it is done and other LIGHT-lane jobs still go first. Each run holds one of
 the two LIGHT-lane slots for at most about a minute.
+
+Document search chunks indexed before chunks carried page numbers have no
+page. An admin can fill them in with `POST /api/jobs` and
+`{"kind": "corpus-chunks-pages"}`. The job only sets the page: it never
+deletes, re-chunks or re-embeds anything, so search works unchanged while it
+runs. It runs in one-minute slices on the extraction lane until it has visited
+every file, and a file whose stored text no longer matches its chunks keeps no
+page. It is not scheduled. A worker restart does not stop it: the queued or
+interrupted slice is picked up again, so check the job list before starting
+another run. Files that already have pages are never touched twice. PDFs synced from SharePoint are held back unless the
+admin starts it with `{"kind": "corpus-chunks-pages", "payload":
+{"scan_ocr_never_used": true}}`: a scan transcribed by scan OCR before page
+numbers shipped can hold a rule line that reads as a page break, and nothing
+on file says which PDFs were scans. Send that only if scan OCR has never been
+switched on for this instance; a run without it reports how many PDFs it held
+back. Even with it, PDFs marked as triaged transcripts, and every SharePoint
+PDF while scan OCR is switched on, keep no page. The same caution applies to
+re-indexing: a re-indexed SharePoint PDF keeps no page until the sync converts
+it again or a confirmed run of this job fills it.
 
 The model encodes on half the CPUs of the container it runs in, at most
 four threads: one thread on the default two-CPU app container, four on a
@@ -2211,9 +2230,12 @@ Sessions run on the **docker** provider: a self-hosted container per session on
 the host's own Docker daemon. The former embedded **kai-agent** turn engine
 provider is removed; see
 [`cloud-chat.md`](cloud-chat.md#removed-the-kai-agent-provider). The
-`customer-instance` Terraform module still accepts `kai_agent_enabled` and the
-`kai_agent_*` variables; they are deprecated and will be removed in a follow-up
-change, so leave `kai_agent_enabled` at `false` and set `chat_provider = "docker"`.
+`customer-instance` Terraform module no longer runs the engine: set
+`chat_provider = "docker"`, and delete the `kai_agent_*` and `kai_sandbox_*`
+inputs from the root module (the module-level ones are ignored for one release,
+then removed). A root whose VM ran the engine keeps `kai_agent_jwt_secret` until
+the apply that recreates that VM with `-replace`: the VM's old startup script
+reads that secret at every boot.
 
 **Full operator guide** — provider setup and prerequisites: [`cloud-chat.md`](cloud-chat.md)
 
@@ -2330,8 +2352,7 @@ the chat surfaces to gateway-role upstreams:
 - the agent session API — `/api/v1/agents/*/sessions` (create, what
   `agnes chat` opens) and everything under `/api/v1/sessions/*` (messages,
   approvals, questions, cancel, delete);
-- the one-shot and delegated agent calls — `/api/v1/agents/*/responses`,
-  `/api/v1/agents/*/delegate` — and `/api/v1/agents/*/conversation`;
+- the one-shot agent call — `/api/v1/agents/*/responses` — and `/api/v1/agents/*/conversation`;
 - `/api/artifacts/*/action-runs/*/approval`, which resumes a paused action
   run in its session;
 - `/api/artifacts/*/presence` and `/api/me/artifact-live-cursors`, the

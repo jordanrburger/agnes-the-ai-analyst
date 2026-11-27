@@ -37,6 +37,11 @@ export interface OrgChartNode {
   href?: string
   onOpen?: () => void
   current?: boolean
+  slim?: boolean
+  reports?: number
+  agents?: number
+  countsLabel?: string
+  details?: readonly string[]
   group?: OrgChartGroup
   childCount: number
   missing: number
@@ -52,7 +57,7 @@ export interface OrgChartTree {
   roots: readonly string[]
 }
 
-type LayoutNode = Pick<OrgChartNode, 'childCount' | 'missing' | 'group'>
+type LayoutNode = Pick<OrgChartNode, 'childCount' | 'missing' | 'group' | 'slim'>
 
 export interface LayoutTree {
   nodes: ReadonlyMap<string, LayoutNode>
@@ -65,7 +70,11 @@ export type OrgChartDensity = 'detailed' | 'compact'
 export interface ChartMetrics {
   cardW: number
   cardH: number
+  plainH: number
+  slimH: number
   moreH: number
+  stubW: number
+  stubH: number
   gapX: number
   gapY: number
   rowGap: number
@@ -73,8 +82,32 @@ export interface ChartMetrics {
 }
 
 export const METRICS: Record<OrgChartDensity, ChartMetrics> = {
-  detailed: { cardW: 224, cardH: 88, moreH: 56, gapX: 20, gapY: 48, rowGap: 12, indent: 28 },
-  compact: { cardW: 176, cardH: 52, moreH: 40, gapX: 14, gapY: 36, rowGap: 8, indent: 24 },
+  detailed: {
+    cardW: 200,
+    cardH: 68,
+    plainH: 52,
+    slimH: 32,
+    moreH: 44,
+    stubW: 88,
+    stubH: 28,
+    gapX: 16,
+    gapY: 40,
+    rowGap: 8,
+    indent: 24,
+  },
+  compact: {
+    cardW: 176,
+    cardH: 52,
+    plainH: 52,
+    slimH: 32,
+    moreH: 40,
+    stubW: 88,
+    stubH: 28,
+    gapX: 14,
+    gapY: 36,
+    rowGap: 8,
+    indent: 24,
+  },
 }
 export const STACK_FROM = 4
 export const TWO_COLUMNS_FROM = 7
@@ -131,6 +164,9 @@ export interface OrgChartInput {
   hasMoreAtTop: boolean
   stubs?: ReadonlyMap<string, readonly string[]>
   density?: OrgChartDensity
+  plain?: boolean
+  detail?: 'far' | 'mid' | 'near'
+  detailLines?: number
 }
 
 interface Port {
@@ -283,7 +319,9 @@ function place(
   const { tree, isOpen } = input
   const node = tree.nodes.get(id)
   if (!node) return null
-  const card = leaf({ id, kind: 'card', parentId, w: m.cardW, h: m.cardH })
+  const bare = node.childCount === 0 && !leadsGroup(node)
+  const cardH = node.slim && bare ? m.slimH : input.plain ? m.plainH : m.cardH
+  const card = leaf({ id, kind: 'card', parentId, w: m.cardW, h: cardH })
   const open = node.childCount > 0 && isOpen(id)
   const kept = input.stubs?.get(id)
   const stubbed = open && kept !== undefined
@@ -297,21 +335,27 @@ function place(
     const sub = place(child, id, input, m)
     if (sub) children.push(sub)
   }
-  const more = (box: string): Sub => {
-    const sub = leaf({ id: box, kind: 'more', parentId: id, w: m.cardW, h: m.moreH })
+  const more = (box: string, w: number, h: number): Sub => {
+    const sub = leaf({ id: box, kind: 'more', parentId: id, w, h })
     sub.leaf = true
     return sub
   }
-  if (stubbed) children.push(more(stubId(id)))
-  else if (open && node.missing > 0) children.push(more(moreId(id)))
+  if (stubbed) children.push(more(stubId(id), m.stubW, m.stubH))
+  else if (open && node.missing > 0) children.push(more(moreId(id), m.cardW, m.moreH))
   if (!stubbed) {
-    const leaves = children.filter((child) => child.leaf)
+    const slim = children.filter(
+      (child) => child.leaf && tree.nodes.get(child.boxes[0]?.id ?? '')?.slim,
+    )
+    const leaves = children.filter((child) => child.leaf && !slim.includes(child))
     const cards = leaves.filter((child) => child.boxes[0]?.kind === 'card').length
-    if (cards >= STACK_FROM)
-      children = [...children.filter((child) => !child.leaf), stack(leaves, cards, m)]
+    children =
+      cards >= STACK_FROM
+        ? [...children.filter((child) => !child.leaf), stack(leaves, cards, m)]
+        : children.filter((child) => !slim.includes(child))
+    if (slim.length > 0) children.push(stack(slim, 1, { ...m, rowGap: 4 }))
   }
   let sub: Sub = card
-  if (node.childCount === 0 && !leadsGroup(node)) card.leaf = true
+  if (bare) card.leaf = true
   if (children.length > 0) {
     const beside = stubbed && children.length === 2
     const offsets: number[] = []
@@ -330,7 +374,7 @@ function place(
     const left = centre - m.cardW / 2
     const dx = Math.max(0, -left)
     const width = Math.max(row + dx, left + dx + m.cardW)
-    const top = m.cardH + m.gapY
+    const top = cardH + m.gapY
     const boxes = [...card.boxes.map((box) => ({ ...box, x: left + dx }))]
     const frames: ChartFrame[] = []
     const links: ChartLink[] = []
@@ -346,10 +390,10 @@ function place(
             from: id,
             to: port.id,
             x1,
-            y1: m.cardH,
+            y1: cardH,
             x2: port.x,
             y2: port.y,
-            bend: m.cardH + m.gapY / 2,
+            bend: cardH + m.gapY / 2,
             spine: (anchors[index] ?? 0) + dx,
           })
         return
@@ -358,10 +402,10 @@ function place(
         from: id,
         to: child.boxes[0]?.id ?? '',
         x1,
-        y1: m.cardH,
+        y1: cardH,
         x2: (anchors[index] ?? 0) + dx,
         y2: top,
-        bend: m.cardH + (top - m.cardH) / 2,
+        bend: cardH + (top - cardH) / 2,
       })
     })
     sub = {
@@ -391,8 +435,42 @@ function place(
   }
 }
 
+export const DETAIL_LINE_H = 14
+export const NEAR_EXTRA_W = 12
+
+export function metricsFor(
+  input: Pick<OrgChartInput, 'density' | 'detail' | 'detailLines'>,
+): ChartMetrics {
+  const base = METRICS[input.density ?? 'detailed']
+  if (input.detail === 'far')
+    return {
+      ...base,
+      cardW: 132,
+      cardH: 44,
+      plainH: 44,
+      slimH: 28,
+      moreH: 36,
+      stubW: 96,
+      stubH: 28,
+      indent: 16,
+      gapX: 8,
+      gapY: 28,
+      rowGap: 6,
+    }
+  if (input.detail === 'near') {
+    const extra = DETAIL_LINE_H * (input.detailLines ?? 0)
+    return {
+      ...base,
+      cardW: base.cardW + (extra > 0 ? NEAR_EXTRA_W : 0),
+      cardH: base.cardH + extra,
+      plainH: base.plainH + extra,
+    }
+  }
+  return base
+}
+
 export function layoutOrgChart(input: OrgChartInput): OrgChartLayout {
-  const m = METRICS[input.density ?? 'detailed']
+  const m = metricsFor(input)
   const subs: Sub[] = []
   for (const id of input.tree.roots) {
     const sub = place(id, null, input, m)
@@ -419,6 +497,82 @@ export function layoutOrgChart(input: OrgChartInput): OrgChartLayout {
     boxes,
     frames,
     links,
+    byId: new Map(boxes.map((box) => [box.id, box])),
+  }
+}
+
+export type LayoutTrio = readonly [OrgChartLayout, OrgChartLayout, OrgChartLayout]
+
+export function layoutTrio(input: Omit<OrgChartInput, 'detail'>): LayoutTrio {
+  return [
+    layoutOrgChart({ ...input, detail: 'far' }),
+    layoutOrgChart({ ...input, detail: 'mid' }),
+    layoutOrgChart({ ...input, detail: 'near' }),
+  ]
+}
+
+function sameShape(trio: LayoutTrio): boolean {
+  const [far, mid, near] = trio
+  return [far, near].every(
+    (other) =>
+      other.boxes.length === mid.boxes.length &&
+      other.links.length === mid.links.length &&
+      other.frames.length === mid.frames.length &&
+      other.boxes.every((box, index) => box.id === mid.boxes[index]?.id),
+  )
+}
+
+export function mixLayouts(
+  trio: LayoutTrio,
+  weights: readonly [number, number, number],
+): OrgChartLayout {
+  const [far, mid, near] = trio
+  if (!sameShape(trio)) return mid
+  const [wf, wm, wn] = weights
+  if (wm === 1) return mid
+  const mix = (a: number, b: number, c: number) => a * wf + b * wm + c * wn
+  const boxes = mid.boxes.map((box, index) => {
+    const a = far.boxes[index] as ChartBox
+    const c = near.boxes[index] as ChartBox
+    return {
+      ...box,
+      x: mix(a.x, box.x, c.x),
+      y: mix(a.y, box.y, c.y),
+      w: mix(a.w, box.w, c.w),
+      h: mix(a.h, box.h, c.h),
+    }
+  })
+  return {
+    width: mix(far.width, mid.width, near.width),
+    height: mix(far.height, mid.height, near.height),
+    boxes,
+    frames: mid.frames.map((frame, index) => {
+      const a = far.frames[index] as ChartFrame
+      const c = near.frames[index] as ChartFrame
+      return {
+        ...frame,
+        x: mix(a.x, frame.x, c.x),
+        y: mix(a.y, frame.y, c.y),
+        w: mix(a.w, frame.w, c.w),
+        h: mix(a.h, frame.h, c.h),
+        head: mix(a.head, frame.head, c.head),
+      }
+    }),
+    links: mid.links.map((link, index) => {
+      const a = far.links[index] as ChartLink
+      const c = near.links[index] as ChartLink
+      return {
+        ...link,
+        x1: mix(a.x1, link.x1, c.x1),
+        y1: mix(a.y1, link.y1, c.y1),
+        x2: mix(a.x2, link.x2, c.x2),
+        y2: mix(a.y2, link.y2, c.y2),
+        bend: mix(a.bend, link.bend, c.bend),
+        ...(link.spine !== undefined && {
+          spine: mix(a.spine ?? link.spine, link.spine, c.spine ?? link.spine),
+        }),
+      }
+    }),
     byId: new Map(boxes.map((box) => [box.id, box])),
   }
 }
@@ -558,19 +712,78 @@ export function stubReach(layout: OrgChartLayout, ids: ReadonlySet<string>): num
   return rights.length > 0 ? Math.max(...rights) : undefined
 }
 
+export const LINK_RADIUS = 8
+
+function corner(
+  from: readonly [number, number],
+  at: readonly [number, number],
+  to: readonly [number, number],
+): string {
+  const before = Math.hypot(at[0] - from[0], at[1] - from[1])
+  const after = Math.hypot(to[0] - at[0], to[1] - at[1])
+  const r = Math.min(LINK_RADIUS, before / 2, after / 2)
+  const straight = (at[0] - from[0]) * (to[1] - at[1]) === (at[1] - from[1]) * (to[0] - at[0])
+  if (r < 1 || straight) return `L${at[0]} ${at[1]}`
+  const ax = at[0] - ((at[0] - from[0]) / before) * r
+  const ay = at[1] - ((at[1] - from[1]) / before) * r
+  const bx = at[0] + ((to[0] - at[0]) / after) * r
+  const by = at[1] + ((to[1] - at[1]) / after) * r
+  return `L${ax} ${ay}Q${at[0]} ${at[1]} ${bx} ${by}`
+}
+
 export function linkPath(link: ChartLink): string {
-  return link.spine === undefined
-    ? `M${link.x1} ${link.y1}V${link.bend}H${link.x2}V${link.y2}`
-    : `M${link.x1} ${link.y1}V${link.bend}H${link.spine}V${link.y2}H${link.x2}`
+  const points: (readonly [number, number])[] =
+    link.spine === undefined
+      ? [
+          [link.x1, link.y1],
+          [link.x1, link.bend],
+          [link.x2, link.bend],
+          [link.x2, link.y2],
+        ]
+      : [
+          [link.x1, link.y1],
+          [link.x1, link.bend],
+          [link.spine, link.bend],
+          [link.spine, link.y2],
+          [link.x2, link.y2],
+        ]
+  for (let index = points.length - 1; index > 0; index -= 1) {
+    const a = points[index] as readonly [number, number]
+    const b = points[index - 1] as readonly [number, number]
+    if (a[0] === b[0] && a[1] === b[1]) points.splice(index, 1)
+  }
+  const first = points[0] as readonly [number, number]
+  const last = points[points.length - 1] as readonly [number, number]
+  const bends = points
+    .slice(1, -1)
+    .map((at, index) =>
+      corner(
+        points[index] as readonly [number, number],
+        at,
+        points[index + 2] as readonly [number, number],
+      ),
+    )
+  return `M${first[0]} ${first[1]}${bends.join('')}L${last[0]} ${last[1]}`
 }
 
 export type NavDirection = 'up' | 'down' | 'left' | 'right'
 
+function slimLeaf(tree: LayoutTree, id: string): boolean {
+  const node = tree.nodes.get(id)
+  return Boolean(node?.slim) && node?.childCount === 0 && !node.group
+}
+
 function siblingOrder(layout: OrgChartLayout, tree: LayoutTree, parentId: string | null): string[] {
-  const ids =
-    parentId === null
-      ? [...tree.roots, TOP_MORE_ID]
-      : [...(tree.children.get(parentId) ?? []), stubId(parentId), moreId(parentId)]
+  if (parentId === null) return [...tree.roots, TOP_MORE_ID].filter((id) => layout.byId.has(id))
+  const kids = tree.children.get(parentId) ?? []
+  const stubbed = layout.byId.has(stubId(parentId))
+  const ids = stubbed
+    ? [...kids, stubId(parentId), moreId(parentId)]
+    : [
+        ...kids.filter((id) => !slimLeaf(tree, id)),
+        moreId(parentId),
+        ...kids.filter((id) => slimLeaf(tree, id)),
+      ]
   return ids.filter((id) => layout.byId.has(id))
 }
 

@@ -163,6 +163,8 @@ import { Transcript } from './Transcript'
 import { useChatSession } from './useChatSession'
 import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
 import { useComposerContext } from './useComposerContext'
+import { useBubbleReactions } from './useBubbleReactions'
+import { BubbleActionsProvider, clipExcerpt, type BubbleTarget } from './bubbleActions'
 import { seedComposerDraft, useComposerDraft } from './useComposerDraft'
 import { useArtifactDock } from './useArtifactDock'
 import { useDiscussPrefill } from './useDiscussPrefill'
@@ -244,7 +246,6 @@ export interface ChatPageProps {
   agentFirstPrompts?: boolean
   agentChatSetup?: boolean
   agentOpensReady?: boolean
-  handoffChains?: boolean
   quickChoices?: boolean
   questionOffers?: boolean
   decisionOffers?: boolean
@@ -374,7 +375,6 @@ export const ChatPage = ({
   agentFirstPrompts = false,
   agentChatSetup = false,
   agentOpensReady = false,
-  handoffChains = false,
   quickChoices = false,
   questionOffers = false,
   decisionOffers = false,
@@ -862,6 +862,24 @@ export const ChatPage = ({
   ) : null
   const readOnly = session.state.readOnly || topicClosed || earlier
   const stuck = chatId !== null && cannotContinue(session.state)
+  const setReply = composerContext.setReply
+  const replyTo = useCallback(
+    (target: BubbleTarget) => {
+      setReply({ turnId: target.turnId, text: clipExcerpt(target.text), author: agent.label })
+      textareaRef.current?.focus()
+    },
+    [setReply, agent.label],
+  )
+  useEffect(() => {
+    setReply(null)
+  }, [chatId, setReply])
+  const bubbles = useBubbleReactions({
+    client,
+    chatId,
+    author: agent.label,
+    enabled: !readOnly,
+    onReply: replyTo,
+  })
   const startOverState: StartOverState =
     chatId === null || readOnly || !talkedSinceClear(session.state.items)
       ? 'empty'
@@ -1658,8 +1676,6 @@ export const ChatPage = ({
       history={history}
       api={api}
       canMentionPeople={admin}
-      canMentionAgents={handoffChains}
-      selfAgentId={agentId ?? landingAgent?.id ?? null}
       brand={brand}
       chatId={chatId}
       sessions={sessions.data ?? []}
@@ -2388,6 +2404,8 @@ export const ChatPage = ({
     </div>
   )
   return (
-    <StopAskingContext.Provider value={approvalLevel.stopAsking}>{page}</StopAskingContext.Provider>
+    <StopAskingContext.Provider value={approvalLevel.stopAsking}>
+      <BubbleActionsProvider value={bubbles}>{page}</BubbleActionsProvider>
+    </StopAskingContext.Provider>
   )
 }

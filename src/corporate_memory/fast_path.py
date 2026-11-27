@@ -84,7 +84,7 @@ def windows(record: ConversationRecord, *, after: int) -> list[Window]:
         if message.role == "assistant":
             assistant = (assistant + "\n" + message.content).strip()[-4 * PREV_CHARS :]
             continue
-        if message.role != "user" or message.by_other_person:
+        if message.role != "user" or message.by_other_person or message.by_agent:
             continue
         user_index += 1
         if user_index > after and message.content.strip():

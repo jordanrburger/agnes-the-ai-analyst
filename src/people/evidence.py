@@ -8,7 +8,6 @@ from typing import Any, TypedDict
 
 from src.corporate_memory.scope import MemoryReader
 from src.repositories import (
-    agent_exchanges_repo,
     agent_questions_repo,
     agents_repo,
     artifact_comments_repo,
@@ -23,7 +22,7 @@ from src.repositories import (
 
 DEFAULT_CAP = 500
 PERSON_KINDS = ("artifact_shared", "question_answered", "memory_taught", "certification_resolved")
-AGENT_KINDS = ("artifact_shared", "delegation_served", "agent_task_delivered", "channel_answer")
+AGENT_KINDS = ("artifact_shared", "delegation_served", "channel_answer")
 ASKED_KINDS = tuple(dict.fromkeys(PERSON_KINDS + AGENT_KINDS))
 SUMMARIES = {
     "artifact_shared": "{holder} made an artifact you read or commented on.",
@@ -129,7 +128,6 @@ def _person_sources(since: datetime, limit: int, holder: str | None, receiver: s
 def _agent_sources(since: datetime, limit: int, agent: str | None, receiver: str | None) -> list[EvidenceItem]:
     readers: list[tuple[str, Callable[..., list[dict[str, Any]]]]] = [
         ("delegation_served", capability_evidence_repo().delegations_served),
-        ("agent_task_delivered", agent_exchanges_repo().capability_evidence),
         ("channel_answer", chat_message_feedback_repo().capability_evidence),
     ]
     items: list[EvidenceItem] = []

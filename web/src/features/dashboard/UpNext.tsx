@@ -66,7 +66,8 @@ const ROLE_KINDS: ReadonlySet<string> = new Set([
 
 export const isWorkspaceItem = (item: DayItem) =>
   item.kind === 'signal' ||
-  (item.kind === 'inbox' && (ROLE_KINDS.has(item.item.kind) || item.item.reason === ADMIN_REASON))
+  (item.kind === 'inbox' &&
+    (!!item.item.upkeep || ROLE_KINDS.has(item.item.kind) || item.item.reason === ADMIN_REASON))
 
 export type WorkspaceArea = 'data' | 'agents' | 'access' | 'content'
 

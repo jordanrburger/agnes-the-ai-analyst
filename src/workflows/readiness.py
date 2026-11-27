@@ -996,7 +996,7 @@ TABULAR_SAMPLE = 200
 
 
 def tables_instead_of(collection: str) -> list[str] | None:
-    from src.ingest.runner import TABULAR_EXTS
+    from src.ingest.formats import TABULAR_EXTS
     from src.repositories import corpus_files_repo
 
     try:

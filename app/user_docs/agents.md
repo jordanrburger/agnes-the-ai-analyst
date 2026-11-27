@@ -289,20 +289,22 @@ agnes agent instruction-artifact <slug> --clear          # back to the typed ins
   **Run now** tests it once without moving its next run.
 
 - **Ask your agent for one:** in a web chat with your own agent, say what
-  you want and when, for example "warn me every working day at 9:00". The
-  agent writes a proposal in your time zone and gives you a link. Open it to
-  see the exact cadence, the next run times and the full prompt, then press
-  **Create schedule**, or **Decline**. Where the chat card is switched on, the
-  same terms appear in a card under the agent's reply and you press the
-  buttons there. The proposal page links back to the conversation. Nothing is scheduled until you press
-  Create, only you can do it, and a proposal expires after a day. The agent
-  must be ready (not a draft or paused), and proposals work in a web chat
-  only, not in Slack or Teams. Your time zone is the one in your personal
-  agent settings, else the instance default. In a chat with the default
-  assistant (a new chat, not one of your named agents) you can ask the same
-  way, for example "send me the actual ARR every morning". Each run of that
-  schedule then shows as a run card in the chat where you asked for it, and
-  a later change to it from another chat moves its next runs there. If you
+  you want and when, for example "warn me every working day at 9:00". Where
+  the chat card is switched on and your approval level for that agent is
+  **Everything** or **Everything except critical**, the schedule is created at
+  once in your time zone and a card under the agent's reply shows it (the
+  cadence, the next runs and the full prompt) with **Undo**. Undo deletes it
+  again; only you can press it, in your browser. At **Always ask** the agent
+  writes a proposal instead: the card (or, without the chat card, a link to the
+  proposal page) shows the same terms, and nothing is scheduled until you press
+  **Create schedule**, or **Decline**. A proposal expires after a day. The
+  agent must be ready (not a draft or paused), and this works in a web chat
+  only, not in Slack, Teams or a scheduled run. Your time zone is the one in
+  your personal agent settings, else the instance default. In a chat with the
+  default assistant (a new chat, not one of your named agents) you can ask the
+  same way, for example "send me the actual ARR every morning". Each run of
+  that schedule then shows as a run card in the chat where you asked for it,
+  and a later change to it from another chat moves its next runs there. If you
   delete that chat for good, the next run opens a new chat named after the
   schedule and its runs show up there.
 
@@ -310,17 +312,22 @@ agnes agent instruction-artifact <slug> --clear          # back to the typed ins
   in plain words what you want about the agent's schedules: "move the morning
   report to 8:16", "pause the weekly digest", "resume it", "delete the Friday
   check", "run it in Prague time". The agent looks at the agent's schedules
-  first; if your words could mean several, it asks you once which one, then
-  puts one card under its reply. The card says what it will do (Change
-  schedule, Pause, Resume or Delete), shows each changed field as before and
-  after, and the next runs after the change. Press **Apply change**, **Pause**,
-  **Resume** or **Delete schedule**, or **Decline**; the list on the Agents
-  page updates by itself. Nothing changes until you press the button. If the
-  schedule was edited after the card appeared, or the agent proposed again for
-  the same schedule, the card says so and has no buttons: ask the agent again.
-  A deleted schedule stops future runs; a run already queued or running
-  finishes and the run history stays. Pausing and deleting also work while the
-  agent is paused.
+  first; if your words could mean several, it asks you once which one. At
+  **Everything** or **Everything except critical** the change is made at once
+  and the card under its reply says what was done (Changed, Paused, Resumed or
+  Deleted) with each changed field as before and after, and **Undo**. Undo
+  puts the earlier terms back, resumes what was paused, pauses what was
+  resumed, or brings a deleted schedule back as a new schedule (its earlier
+  run history stays with the deleted one). If the schedule was changed again
+  after that, Undo changes nothing and says so; change it on the Agents page
+  instead. At **Always ask** the card is a proposal: press **Apply change**,
+  **Pause**, **Resume** or **Delete schedule**, or **Decline**, and nothing
+  changes until you press the button. If the schedule was edited after a
+  proposal appeared, or the agent proposed again for the same schedule, the
+  card says so and has no buttons: ask the agent again. The list on the Agents
+  page updates by itself. A deleted schedule stops future runs; a run already
+  queued or running finishes and the run history stays. Pausing and deleting
+  also work while the agent is paused.
 
 **Results in your conversation.** When automatic scheduled results are enabled,
 a successful check saves its final answer in your main conversation with the
@@ -610,7 +617,7 @@ never the same as "everything is available".
 A run started by an inbound trigger or by an artifact watch works from text that
 someone else wrote. It can read with your access and report to you, but
 approvals made in advance and approval levels never apply to it: it cannot change
-settings, create schedules or agents, hand work to another agent, write memory,
+settings, create schedules or agents, write memory,
 use web access or tools of outside servers, or spend from a wallet. If a task it
 opened continues in a later run, that run is held to the same limits. It never
 runs in the agent's computer: it runs in an ordinary sandbox, so it cannot use
@@ -722,7 +729,13 @@ cards. A card shows only once it has something in it:
 - **In progress**: work handed between this agent and your other agents that
   is still running or waiting for you.
 - **Outputs**: files from this conversation and from the agent's runs.
-- **Schedule**: when the agent runs on its own, with **Manage schedules**.
+- **Schedule**: when the agent runs on its own. For your own agent, each
+  schedule's **⋯** menu has **Run now** (also for a paused schedule: it runs
+  once and stays paused), **Pause** or **Resume** and **Delete…** (it asks
+  first). With more than six schedules a search box finds one. Your default
+  agent gets the same card where it is listed on Agents (the simple agents
+  list with lasting conversations); **Manage schedules** and **Edit…** open
+  the agent builder, which the default agent does not have.
 - **Spending**: for the person who funds it, the agent's Spending Mandate and
   how much of it the agent has spent this period.
 
@@ -1275,19 +1288,15 @@ with the account of the person who started it, so that person has to have
 connected the service under Settings › Connections first; you are asked to connect or
 reconnect it if not. This needs the Postgres backend.
 
-## Handing a request to another agent
+## Sharing Rules
 
-During a live conversation an agent can pass one sub-request to another agent
-you are allowed to run. Tell it which agent by name; it finds the agent among
-the ones you own or that were shared with you, and asks you which one you mean
-when the name fits several. Once a conversation has read data only you can see,
-it can hand requests only to your own agents. Delegation goes one hop only: the agent that receives
-the request cannot hand it on again, and this limit holds across server
-restarts. Conversations started through the agent API before this release
-cannot delegate; start a new conversation to delegate. With the Copilot engine
-enabled, delegation works the same way and asks for your approval the same way.
-In a team channel the agent cannot delegate on either engine, because there it
-can only read the channel's data.
+Sharing Rules are what you allow your agents to share when another person's agent sends them a message. Nobody's agent can message yours until you allow it. Tell your assistant in a chat, for example: "Answer other people's agents for me. You may share when I am free and what I eat. Never share anything about salaries or hiring." It keeps three things:
+
+- **Who may ask**: everyone on this instance, or only the people you name.
+- **Your Sharing Rules**: what it may share and what never, in your own words.
+- **Which of your other agents it may consult**, for example your executive assistant for your calendar. When you name none, it may consult any of your agents.
+
+Another agent's message reaches yours as described in [Agents messaging other agents](/documentation/messaging-agents). Say "stop answering other agents" to switch it off. From the command line, `agnes agent exchange rules show|set|off` manages the same settings, and `agnes agent exchange colleagues <name>` finds a colleague and says whether their agent takes messages. With the API it is `GET`, `PUT` and `DELETE /api/v1/me/agent-exchange-policy`.
 
 ## Tips
 

@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { agentPanelApi, type AgentPanel, type AgentPanelApi } from './api'
 import { agentSchedulesApi } from '../agent-schedules/api'
-import { handoffsApi } from '../agent-handoffs/api'
 import { standingApi } from '../personal-agent/standing'
 import { ApiError } from '../../api/errors'
 import { PanelBody } from './PanelBody'
@@ -37,7 +36,6 @@ function open(get: AgentPanelApi['get']) {
           panel: { ...agentPanelApi(createApiClient('', 'http://localhost')), get },
           schedules: agentSchedulesApi(createApiClient('', 'http://localhost')),
           standing: standingApi(createApiClient('', 'http://localhost')),
-          handoffs: handoffsApi(createApiClient('', 'http://localhost')),
         }}
         target={{ agentId: 'a1' }}
         docked

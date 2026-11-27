@@ -63,8 +63,6 @@ export interface ComposerProps {
   canArtifacts: boolean
   connect?: ConnectMode | null
   canMentionPeople: boolean
-  canMentionAgents?: boolean
-  selfAgentId?: string | null
   dragActive: boolean
   idlePlaceholder?: string | null
   call?: ReactNode
@@ -130,8 +128,6 @@ export const Composer = ({
   canArtifacts,
   connect = null,
   canMentionPeople,
-  canMentionAgents = false,
-  selfAgentId = null,
   dragActive,
   idlePlaceholder,
   call,
@@ -147,19 +143,13 @@ export const Composer = ({
   const [focused, setFocused] = useState(false)
   const shell = useRef<HTMLDivElement | null>(null)
   useToastClearance(shell)
-  const mentions = useMentions(
-    api,
-    canMentionPeople,
-    canMentionAgents,
-    value,
-    textareaRef,
-    selfAgentId,
-  )
+  const mentions = useMentions(api, canMentionPeople, value, textareaRef)
   const queuedArtifacts = queued?.artifacts ?? 0
   const overCap = overCapLabel(attachments.artifacts.length, queuedArtifacts) !== ''
   const hasContext =
     context.selection !== null ||
     context.run !== null ||
+    Boolean(context.reply) ||
     codeAsk !== null ||
     context.about?.about.kind === 'documents'
   const pendingView = usePendingView(chatId)

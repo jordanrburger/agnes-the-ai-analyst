@@ -3,6 +3,16 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FacetSelection } from './facets'
 import { stringifySearch } from '../searchParams'
 
+export const SERVER_SEARCH_MAX = 200
+
+export const serverSearchTerm = (q: string | undefined): string | undefined =>
+  q?.trim().slice(0, SERVER_SEARCH_MAX).trim() || undefined
+
+export const withSearch = (q: string | undefined): { q?: string } => {
+  const term = serverSearchTerm(q)
+  return term ? { q: term } : {}
+}
+
 export interface ListSearch {
   q?: string
   f?: Record<string, string[]>
