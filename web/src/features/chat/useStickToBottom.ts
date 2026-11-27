@@ -53,5 +53,27 @@ export const useStickToBottom = (contentKey: unknown, followKey: number) => {
     if (el && atBottom && !held.current) el.scrollTop = el.scrollHeight
   }, [contentKey, atBottom])
 
+  const following = useRef(atBottom)
+  following.current = atBottom
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const resize = new ResizeObserver(() => {
+      if (following.current && !held.current) el.scrollTop = el.scrollHeight
+    })
+    const watch = () => {
+      resize.disconnect()
+      for (const child of el.children) resize.observe(child)
+    }
+    watch()
+    const children = new MutationObserver(watch)
+    children.observe(el, { childList: true })
+    return () => {
+      resize.disconnect()
+      children.disconnect()
+    }
+  }, [])
+
   return { ref, atBottom, onScroll, jump, reveal }
 }
