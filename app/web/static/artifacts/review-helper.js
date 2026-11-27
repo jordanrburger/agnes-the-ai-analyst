@@ -1382,25 +1382,25 @@
 
   var SETTLE_MS = 3000;
   var SETTLE_STEP_MS = 100;
-  var SETTLE_STOPPERS = ["wheel", "touchstart", "keydown", "pointerdown"];
+  var SETTLE_STOPPERS = ["wheel", "touchstart", "keydown", "pointerdown", "hashchange"];
+  var stopSettling = function () {};
   function scrollToSettled(y) {
+    stopSettling();
     var until = Date.now() + SETTLE_MS;
     var timer = null;
-    function reached() {
-      return Math.abs((window.pageYOffset || 0) - y) < 2;
-    }
     function stop() {
       if (timer !== null) { window.clearInterval(timer); }
       timer = null;
       SETTLE_STOPPERS.forEach(function (name) { window.removeEventListener(name, stop, true); });
+      stopSettling = function () {};
     }
     function step() {
-      window.scrollTo(0, y);
-      if (reached() || Date.now() > until) { stop(); }
+      if (Date.now() > until) { stop(); return; }
+      if (Math.abs((window.pageYOffset || 0) - y) >= 2) { window.scrollTo(0, y); }
     }
     window.scrollTo(0, y);
-    if (reached()) { return; }
     SETTLE_STOPPERS.forEach(function (name) { window.addEventListener(name, stop, true); });
+    stopSettling = stop;
     timer = window.setInterval(step, SETTLE_STEP_MS);
   }
 
@@ -1658,6 +1658,7 @@
        nothing — unlike the reverse direction, which the parent validates. */
     var data = event.data;
     if (!data || typeof data !== "object") { return; }
+    if (data.type === "pub-anchor" || data.type === "pub-top" || data.type === "pub-reveal") { stopSettling(); }
     if (data.type === "pub-anchors") {
       lastAnchors = data.anchors || [];
       if (editing) { anchorsWaiting = true; } else { applyAnchors(lastAnchors); }
@@ -1712,7 +1713,7 @@
     if (data.type === "pub-scroll-to" && event.source === window.parent && event.origin === ORIGIN &&
         typeof data.y === "number" && isFinite(data.y)) {
       if (data.settle === true) { scrollToSettled(Math.max(0, data.y)); }
-      else { window.scrollTo(0, Math.max(0, data.y)); }
+      else { stopSettling(); window.scrollTo(0, Math.max(0, data.y)); }
     }
     if (data.type === "pub-active") { markActive(typeof data.tid === "string" ? data.tid : ""); }
     if (data.type === "pub-bp-report" && event.source === window.parent && event.origin === ORIGIN) {
