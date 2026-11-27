@@ -135,7 +135,8 @@ import {
 import { PublishFileDialog } from './PublishFileDialog'
 import { addSubject, runAddCommand } from './addCommand'
 import { Composer } from './Composer'
-import { EMPTY_TAKEN } from './attachments'
+import { queueDesignerPrompt, type DesignerQueue } from './designerQueue'
+import { EMPTY_TAKEN, isEmptyTaken, type TakenAttachments } from './attachments'
 import type { MediaUpload } from './mediaAccept'
 import { createJourneys } from './journeys'
 import type { UploadAction } from './PlusMenu'
@@ -1343,7 +1344,12 @@ export const ChatPage = ({
     })
   }
 
-  const submit = (text: string, gapChecked = false, reuse?: string) => {
+  const submit = (
+    text: string,
+    gapChecked = false,
+    reuse?: string,
+    takenOverride?: TakenAttachments,
+  ) => {
     flushDeletes(false)
     dismissTourIfShowing()
     const deliverToAgent = () => {
@@ -1357,7 +1363,7 @@ export const ChatPage = ({
       if (view || splitViewContext(text)) markViewContextSent(chatId)
       session.send(
         withViewContext(asked ? withAskContext(text, asked) : text, view),
-        attachments.take(),
+        takenOverride ?? attachments.take(),
         composerContext.take(text.trim() !== '', text),
         reuse,
       )
@@ -1366,12 +1372,13 @@ export const ChatPage = ({
       }
     }
     const sendToAgent = () => afterAppSaved(deliverToAgent)
+    const carriesFiles = takenOverride ? !isEmptyTaken(takenOverride) : attachments.count > 0
     if (bypassesOnboarding(workflow)) {
       sendToAgent()
       return
     }
     const offerGap = () => {
-      if (gapChecked || attachments.count > 0 || !landing.needsStack) {
+      if (gapChecked || carriesFiles || !landing.needsStack) {
         sendToAgent()
         return
       }
@@ -1385,7 +1392,7 @@ export const ChatPage = ({
         setGap({ chatKey: chatId, asked, question: text, candidates })
       }, sendToAgent)
     }
-    if (attachments.count > 0 || !addSubject(text)) {
+    if (carriesFiles || !addSubject(text)) {
       offerGap()
       return
     }
@@ -1449,14 +1456,15 @@ export const ChatPage = ({
       if (!sending) setHandoff(null)
     },
   })
-  const [designerQueue, setDesignerQueue] = useState<string | null>(null)
+  const [designerQueue, setDesignerQueue] = useState<DesignerQueue | null>(null)
   const designerWorking = session.state.turnInFlight || contentLoading
-  const sendToDesigner = (text: string) => {
+  const sendToDesigner = (text: string, fromComposer = false) => {
     if (!designerWorking) {
-      submit(text)
+      submit(text, false, undefined, fromComposer ? undefined : EMPTY_TAKEN)
       return
     }
-    setDesignerQueue((prev) => (prev ? `${prev}\n\n${text}` : text))
+    const taken = fromComposer ? attachments.take() : EMPTY_TAKEN
+    setDesignerQueue((prev) => queueDesignerPrompt(prev, text, taken))
   }
   const submitLatest = useRef(submit)
   useEffect(() => {
@@ -1465,12 +1473,13 @@ export const ChatPage = ({
   useEffect(() => {
     if (!proposeEdits || designerWorking || designerQueue === null) return
     setDesignerQueue(null)
-    submitLatest.current(designerQueue)
+    submitLatest.current(designerQueue.text, false, undefined, designerQueue.taken)
   }, [proposeEdits, designerWorking, designerQueue])
   const unqueue = () => {
     if (designerQueue === null) return
     setDesignerQueue(null)
-    setDraft(draft.value.trim() ? `${designerQueue}\n\n${draft.value}` : designerQueue)
+    attachments.restore(designerQueue.taken)
+    setDraft(draft.value.trim() ? `${designerQueue.text}\n\n${draft.value}` : designerQueue.text)
     requestAnimationFrame(() => textareaRef.current?.focus())
   }
   useDesignerAsks({
@@ -1485,7 +1494,7 @@ export const ChatPage = ({
         box?.setSelectionRange(text.length, text.length)
       })
     },
-    send: sendToDesigner,
+    send: (text) => sendToDesigner(text),
   })
   useAgentLink({
     agentRef: linkedAgent,
@@ -1614,7 +1623,7 @@ export const ChatPage = ({
     <Composer
       value={draft.value}
       onValueChange={setDraft}
-      onSend={proposeEdits ? sendToDesigner : submit}
+      onSend={proposeEdits ? (text) => sendToDesigner(text, true) : submit}
       onStop={session.stop}
       onSteer={session.canSteer ? session.steer : undefined}
       steeringPending={session.steeringPending}
@@ -1631,7 +1640,7 @@ export const ChatPage = ({
       sendHeld={contentLoading && !proposeEdits}
       queued={
         proposeEdits && designerQueue !== null
-          ? { text: designerQueue, label: DESIGNER_QUEUED, onCancel: unqueue }
+          ? { text: designerQueue.text, label: DESIGNER_QUEUED, onCancel: unqueue }
           : null
       }
       waitingOn={waitingOn(session.state)}
