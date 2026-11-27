@@ -102,9 +102,9 @@ const MARKDOWN_LINES = 16
 
 type MarkdownView = 'preview' | 'exact'
 
-const LINK_OR_IMAGE = /\]\(|\]\[|<https?:|^\s*\[[^\]]+\]:/m
-const HTML_TAG = /<\/?[a-z][a-z0-9-]*(\s[^>]*)?>/i
-const ANCHOR_LINK = /\[([^\]]*)\]\(#[^)]*\)/g
+const SCAN_CHARS = 20000
+const LINK_OR_IMAGE = /\]\(|\]\[|<https?:|^[ \t]*\[[^\]\n]{1,200}\]:/m
+const HTML_TAG = /<\/?[a-z][a-z0-9-]{0,30}[\s/>]/i
 
 function MarkdownValue({ name, text }: { name: string; text: string }) {
   const [view, setView] = useState<MarkdownView>('preview')
@@ -128,14 +128,14 @@ function MarkdownValue({ name, text }: { name: string; text: string }) {
         {view === 'preview' ? (
           <>
             <ReadMore lines={MARKDOWN_LINES}>
-              <ProseInline source={text.replace(ANCHOR_LINK, '$1')} />
+              <ProseInline source={text} />
             </ReadMore>
-            {LINK_OR_IMAGE.test(text) && (
+            {LINK_OR_IMAGE.test(text.slice(0, SCAN_CHARS)) && (
               <span className="tw:text-sm tw:text-muted-foreground">
                 Links and images show their text only. Exact text shows where each one points.
               </span>
             )}
-            {HTML_TAG.test(text) && (
+            {HTML_TAG.test(text.slice(0, SCAN_CHARS)) && (
               <span className="tw:text-sm tw:text-muted-foreground">
                 The text holds HTML, which the preview shows as text and the published artifact
                 renders. Exact text shows it as sent.
