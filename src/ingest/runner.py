@@ -20,6 +20,7 @@ from src.ingest.collection_lock import (
 )
 from src.ingest.document import SourceDocument, embed_chunks, extract_document
 from src.ingest.embeddings import embedding_dimension
+from src.ingest.pages import pdf_page_starts, stored_source_name
 from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
 from src.ingest.tabular import EmptyExtraction, TabularIngest, UnsupportedTabular, ingest_tabular_detailed
 from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, ScannedPdf, UnsupportedDocument
@@ -182,6 +183,7 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
             "ordinal": c.ordinal,
             "text": c.text,
             "section_path": c.section_path,
+            "page": c.page,
         }
         for c in chunks
     ]
@@ -262,7 +264,7 @@ def _transcribe_scanned_pdf(storage_path: str, filename: str) -> ExtractResult:
         raise ScanOcrFailed(f"scan OCR failed: {exc}") from exc
     if not text.strip():
         raise ScanOcrFailed("scan OCR read no text on the pages")
-    return ExtractResult(full_text=text)
+    return ExtractResult(full_text=text, page_starts=pdf_page_starts(text))
 
 
 def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count: int = 0) -> str:
@@ -401,7 +403,7 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         # rather than risking un-transformed content reaching storage.
         scan_ocr_used = False
         source_document = SourceDocument(
-            name=filename,
+            name=stored_source_name(filename, row.get("path")),
             file_type=file_type,
             path=storage_path,
             text=preloaded_text if ext in _PLAIN_EXTS or ext == "" else None,
