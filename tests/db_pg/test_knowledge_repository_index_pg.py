@@ -641,20 +641,26 @@ def test_the_stored_vectors_of_a_chunk_follow_its_text(vault, monkeypatch):
     assert victim not in left and len(left) == len(_chunk_hashes()) - 1
 
 
-def test_a_failing_mirror_never_fails_the_note_write(world, monkeypatch):
+def test_a_failing_mirror_never_fails_the_note_write(vault, monkeypatch):
+    import sqlalchemy as sa
+
     from src.knowledge_repository import search_mirror
+    from src.repositories import knowledge_repository_index_repo
 
-    def boom(*_args, **_kwargs):
-        raise RuntimeError("mirror down")
+    def broken(conn, *_args, **_kwargs):
+        conn.execute(sa.text("SELECT 1 FROM no_such_table"))
 
-    monkeypatch.setattr(search_mirror, "sync_paths", boom)
-    _create(world, world.tokens.owner)
-    head = _commit(world.work, {"knowledge-base/people/ann.md": "# Ann\n\nAnn writes notes.\n"}, "ann")
-    assert b"ok refs/heads/main" in _push(world, world.tokens.owner, ZERO, head).content
+    monkeypatch.setattr(search_mirror, "sync_paths", broken)
 
-    assert _index_now()["status"] == "indexed"
-    assert _chunk_hashes()
-    assert _mirrored_paths() == {}
+    knowledge_repository_index_repo().replace_file(
+        "analyst1",
+        file={"path": "extra.md", "blob_sha": "b", "commit_sha": "c", "visibility": "normal"},
+        chunks=[{"ordinal": 0, "text": "fresh words", "section_path": None}],
+        links=[],
+    )
+
+    assert "analyst1/extra.md#0" in _chunk_hashes()
+    assert "analyst1/extra.md#0" not in _mirrored_paths()
 
 
 def test_a_direct_delete_move_and_clear_reach_the_mirror_without_the_sync(vault):
@@ -705,3 +711,127 @@ def test_the_repair_waits_for_a_writer_holding_the_source_row(vault):
     assert finished.wait(60.0)
     thread.join()
     assert _mirrored_paths() == _chunk_hashes()
+
+
+def test_a_direct_replace_file_reaches_the_mirror_without_the_sync(vault):
+    from src.repositories import knowledge_repository_index_repo
+
+    knowledge_repository_index_repo().replace_file(
+        "analyst1",
+        file={"path": "extra.md", "blob_sha": "b", "commit_sha": "c", "visibility": "normal"},
+        chunks=[{"ordinal": 0, "text": "fresh words", "section_path": None}],
+        links=[],
+    )
+
+    assert "analyst1/extra.md#0" in _mirrored_paths()
+    assert _mirrored_paths() == _chunk_hashes()
+
+
+def test_a_label_changed_behind_the_mirror_is_found_and_repaired(vault):
+    from src.repositories import knowledge_repository_index_repo
+
+    index = knowledge_repository_index_repo()
+    reader = RepositoryReader.relabel_sweep()
+    _mirror(
+        "UPDATE knowledge_repository_files SET federation_scope = 'org' WHERE path = 'knowledge-base/people/sam.md'"
+    )
+    assert index.owners_out_of_sync_with_search_index(reader=reader, limit=10) == ["analyst1"]
+
+    assert index.sync_search_index("analyst1") is True
+
+    rows = _mirror(
+        "SELECT DISTINCT metadata ->> 'federation_scope' AS fs FROM search_documents "
+        "WHERE kind = 'note_chunk' AND metadata ->> 'path' = 'knowledge-base/people/sam.md'"
+    )
+    assert [r.fs for r in rows] == ["org"]
+    assert index.owners_out_of_sync_with_search_index(reader=reader, limit=10) == []
+
+
+def test_documents_without_a_chunk_alone_make_an_owner_out_of_sync(vault):
+    from src.repositories import knowledge_repository_index_repo
+
+    index = knowledge_repository_index_repo()
+    reader = RepositoryReader.relabel_sweep()
+    _mirror(
+        "INSERT INTO search_documents (kind, source_id, owner_ref, content, content_hash, tsv, metadata) "
+        "VALUES ('note_chunk', 'analyst1/gone.md#0', 'analyst1', 'x', 'h', to_tsvector('simple', 'x'), "
+        '\'{"path": "gone.md", "ordinal": 0}\')'
+    )
+    assert index.owners_out_of_sync_with_search_index(reader=reader, limit=10) == ["analyst1"]
+
+    assert index.sync_search_index("analyst1") is True
+    assert index.owners_out_of_sync_with_search_index(reader=reader, limit=10) == []
+
+
+def test_a_budget_that_runs_out_resumes_where_the_copy_stopped(vault, monkeypatch):
+    from src.db_pg import get_engine
+    from src.knowledge_repository import search_mirror
+
+    monkeypatch.setattr(search_mirror, "SYNC_FILES", 1)
+    _mirror("DELETE FROM search_documents WHERE kind = 'note_chunk'")
+    counts = []
+    for _ in range(20):
+        done = search_mirror.sync_owner(get_engine(), "analyst1", seconds=0)
+        counts.append(len(_mirrored_paths()))
+        if done:
+            break
+
+    assert done is True
+    assert counts[:-1] == sorted(set(counts[:-1])) and len(counts) > 2
+    assert _mirrored_paths() == _chunk_hashes()
+
+
+def test_the_vectors_of_two_models_reach_the_mirror_under_their_own_keys(vault, monkeypatch):
+    from src.artifacts.search_models import builtin_config_for
+    from src.repositories import knowledge_repository_index_repo
+
+    monkeypatch.setattr("src.ingest.embeddings.embedding_extra_installed", lambda: True)
+    small, large = builtin_config_for("bge-small").fingerprint, builtin_config_for("bge-m3").fingerprint
+    index = knowledge_repository_index_repo()
+    _mirror("UPDATE knowledge_repository_chunks SET embedding = array_fill(0.5::real, ARRAY[384])")
+    ids = [r.id for r in _mirror("SELECT id FROM knowledge_repository_chunks WHERE user_id = 'analyst1' ORDER BY id")]
+    total = len(ids)
+
+    index.set_missing_embeddings(
+        {chunk: [0.25] * 1024 for chunk in ids}, reader=RepositoryReader.indexer("analyst1"), model="bge-m3"
+    )
+
+    counts = {r.model: r.n for r in _mirror("SELECT model, count(*) AS n FROM search_vectors GROUP BY model")}
+    assert counts == {small: total, large: total}
+    dims = {
+        r.model: r.dim
+        for r in _mirror("SELECT model, max(cardinality(embedding)) AS dim FROM search_vectors GROUP BY model")
+    }
+    assert dims == {small: 384, large: 1024}
+
+
+def test_the_sweep_queues_an_out_of_sync_owner_once(vault, monkeypatch):
+    from src.knowledge_repository import indexer
+
+    queued = []
+    monkeypatch.setattr(indexer, "enqueue", lambda *args, **kwargs: queued.append(args[0]))
+    monkeypatch.setattr("src.knowledge_repository.settings.feature_enabled", lambda: True)
+    _mirror("DELETE FROM search_documents WHERE kind = 'note_chunk'")
+    _mirror("UPDATE knowledge_repository_files SET label = jsonb_set(label, '{classifier_version}', '0'::jsonb)")
+
+    indexer.run_relabel_sweep({})
+
+    assert queued == ["analyst1"]
+
+
+def test_another_owners_mirror_is_untouched_by_a_sync_and_a_clear(vault):
+    from src.repositories import knowledge_repository_index_repo
+
+    index = knowledge_repository_index_repo()
+    _mirror(
+        "INSERT INTO search_documents (kind, source_id, owner_ref, content, content_hash, tsv, metadata) "
+        "VALUES ('note_chunk', 'other/x.md#0', 'other', 'x', 'h', to_tsvector('simple', 'x'), "
+        '\'{"path": "x.md", "ordinal": 0}\')'
+    )
+
+    index.sync_search_index("analyst1")
+    index.clear("analyst1")
+
+    assert [r.source_id for r in _mirror("SELECT source_id FROM search_documents WHERE owner_ref = 'other'")] == [
+        "other/x.md#0"
+    ]

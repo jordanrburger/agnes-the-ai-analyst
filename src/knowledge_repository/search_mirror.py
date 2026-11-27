@@ -117,41 +117,31 @@ def delete_owner(conn: Any, user_id: str) -> None:
 
 _UNMATCHED = (
     f"NOT EXISTS (SELECT 1 FROM search_documents d WHERE d.kind = :kind AND d.source_id = {_SOURCE_ID} "
-    f"AND d.content_hash = {_HASH})"
+    f"AND d.content_hash = {_HASH} AND d.metadata ->> 'visibility' = f.visibility "
+    "AND d.metadata ->> 'federation_scope' = f.federation_scope "
+    "AND d.metadata -> 'principals' = COALESCE(f.label -> 'federation_scope', '[]'::jsonb))"
+)
+_CHUNKS_OF_FILES = (
+    "FROM knowledge_repository_chunks c JOIN knowledge_repository_files f ON f.user_id = c.user_id AND f.path = c.path"
+)
+_ORPHAN_DOCS = (
+    "NOT EXISTS (SELECT 1 FROM knowledge_repository_chunks c WHERE c.user_id = d.owner_ref "
+    "AND c.path = d.metadata ->> 'path' AND c.ordinal = (d.metadata ->> 'ordinal')::int)"
 )
 
 
 def owners_out_of_sync(engine: Any, limit: int) -> list[str]:
     stmt = sa.text(
         "SELECT user_id FROM ("
-        f"SELECT c.user_id FROM knowledge_repository_chunks c WHERE {_UNMATCHED} "
-        "UNION SELECT d.owner_ref FROM search_documents d WHERE d.kind = :kind AND NOT EXISTS ("
-        "SELECT 1 FROM knowledge_repository_chunks c WHERE c.user_id = d.owner_ref "
-        "AND c.path = d.metadata ->> 'path' AND c.ordinal = (d.metadata ->> 'ordinal')::int)"
+        f"SELECT c.user_id {_CHUNKS_OF_FILES} WHERE {_UNMATCHED} "
+        f"UNION SELECT d.owner_ref FROM search_documents d WHERE d.kind = :kind AND {_ORPHAN_DOCS}"
         ") o ORDER BY user_id LIMIT :limit"
     )
     with engine.connect() as conn:
         return list(conn.execute(stmt, {"kind": KIND, "limit": int(limit)}).scalars())
 
 
-def _out_of_sync(conn: Any, user_id: str) -> bool:
-    return bool(
-        conn.execute(
-            sa.text(
-                f"SELECT EXISTS (SELECT 1 FROM knowledge_repository_chunks c WHERE c.user_id = :u AND {_UNMATCHED}) "
-                "OR EXISTS (SELECT 1 FROM search_documents d WHERE d.kind = :kind AND d.owner_ref = :u AND NOT EXISTS ("
-                "SELECT 1 FROM knowledge_repository_chunks c WHERE c.user_id = :u "
-                "AND c.path = d.metadata ->> 'path' AND c.ordinal = (d.metadata ->> 'ordinal')::int))"
-            ),
-            {"u": user_id, "kind": KIND},
-        ).scalar()
-    )
-
-
 def sync_owner(engine: Any, user_id: str, seconds: float = SYNC_SECONDS) -> bool:
-    with engine.connect() as conn:
-        if not _out_of_sync(conn, user_id):
-            return True
     started = time.monotonic()
     after = ""
     while True:
@@ -159,18 +149,16 @@ def sync_owner(engine: Any, user_id: str, seconds: float = SYNC_SECONDS) -> bool
             paths = list(
                 conn.execute(
                     sa.text(
-                        "SELECT path FROM knowledge_repository_files WHERE user_id = :u AND path > :after "
-                        "ORDER BY path LIMIT :n"
+                        f"SELECT DISTINCT c.path {_CHUNKS_OF_FILES} WHERE c.user_id = :u AND c.path > :after "
+                        f"AND {_UNMATCHED} ORDER BY c.path LIMIT :n"
                     ),
-                    {"u": user_id, "after": after, "n": SYNC_FILES},
+                    {"u": user_id, "after": after, "n": SYNC_FILES, "kind": KIND},
                 ).scalars()
             )
             if not paths:
                 conn.execute(
                     sa.text(
-                        "DELETE FROM search_documents d WHERE d.kind = :kind AND d.owner_ref = :u AND NOT EXISTS ("
-                        "SELECT 1 FROM knowledge_repository_chunks c WHERE c.user_id = :u "
-                        "AND c.path = d.metadata ->> 'path' AND c.ordinal = (d.metadata ->> 'ordinal')::int)"
+                        f"DELETE FROM search_documents d WHERE d.kind = :kind AND d.owner_ref = :u AND {_ORPHAN_DOCS}"
                     ),
                     {"kind": KIND, "u": user_id},
                 )
