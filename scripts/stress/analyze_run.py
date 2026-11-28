@@ -384,7 +384,8 @@ def containers(run: Run) -> dict[str, Any]:
             (r["c"][name]["started"] for r in reversed(before_load) if name in r["c"]),
             None,
         )
-        if previous_lifetime is not None:
+        first_began = started_at(samples[0]["started"])
+        if previous_lifetime is not None and first_began is not None and first_began >= run.load_start:
             lifetimes.add(previous_lifetime)
         result[name] = {
             "cgroup": all(s.get("cgroup", True) for s in samples),

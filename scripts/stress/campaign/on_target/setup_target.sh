@@ -46,8 +46,17 @@ json.dump({"state": "present" if path.exists() else "absent", "text": path.read_
   touch "$B.partial/complete"
   mv "$B.partial" "$B"
 fi
+for f in .env Caddyfile docker-compose*.yml; do
+  [ ! -L "$f" ] || { echo "$APP/$f is a symlink; the campaign setup only handles regular files" >&2; exit 1; }
+done
 PRE=$(mktemp -d)
 cp -p .env Caddyfile docker-compose*.yml "$PRE"/
+roll_back() {
+  rm -f docker-compose*.yml
+  cp -p "$PRE"/.env "$PRE"/Caddyfile "$PRE"/docker-compose*.yml .
+  echo "setup failed before any container changed; the files from before this setup are back (snapshot kept in $PRE)" >&2
+}
+trap 'roll_back' EXIT
 set_key() {
   if grep -q "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else printf '%s=%s\n' "$1" "$2" >> .env; fi
 }
@@ -69,15 +78,10 @@ grep -q '^COMPOSE_FILE=.*docker-compose.stress-replicas.yml' .env \
   || sed -i 's|^\(COMPOSE_FILE=.*\)$|\1:docker-compose.stress-replicas.yml|' .env
 grep -q '^COMPOSE_FILE=.*docker-compose.stress-replicas.yml' .env \
   || { echo "COMPOSE_FILE missing from .env; add the overlay by hand" >&2; exit 1; }
-if ! docker compose --profile tls config -q; then
-  rm -f docker-compose*.yml
-  cp -p "$PRE"/.env "$PRE"/Caddyfile "$PRE"/docker-compose*.yml .
-  rm -rf "$PRE"
-  echo "the campaign compose configuration does not validate; the files from before this setup are back and no container was touched" >&2
-  exit 1
-fi
-rm -rf "$PRE"
+docker compose --profile tls config -q || { echo "the campaign compose configuration does not validate" >&2; exit 1; }
 docker compose --profile tls pull -q --ignore-buildable
+trap - EXIT
+rm -rf "$PRE"
 STANDALONE=$(docker ps -aq --filter "label=com.docker.compose.project.working_dir=$APP" --filter label=com.docker.compose.service=app)
 if [ -n "$STANDALONE" ]; then
   echo "$STANDALONE" | xargs docker stop -t 90 >/dev/null
