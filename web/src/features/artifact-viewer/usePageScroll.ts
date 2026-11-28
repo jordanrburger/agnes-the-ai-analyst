@@ -1,0 +1,182 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useNarrow } from '../../patterns/useNarrow'
+import { frameMessage, postToFrame } from './bridge'
+import {
+  PAGE_SCROLL_QUERY,
+  frameView,
+  heightReport,
+  loopGuard,
+  readerOffset,
+  scrollIntoRequest,
+  scrollTarget,
+  type HeightReport,
+  type PageViewport,
+} from './pageScroll'
+
+const RESTORE_WINDOW_MS = 2000
+
+type FrameRef = (node: HTMLIFrameElement | null) => void
+
+export interface PageScroll {
+  active: boolean
+  height: number | null
+  track: (inner: FrameRef) => FrameRef
+  restore: (y: number) => void
+}
+
+function reducedMotion(): boolean {
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+}
+
+function viewportOf(frame: HTMLIFrameElement): PageViewport {
+  const bar = frame.closest('.viewer-page')?.querySelector('.record-bar')
+  const height = window.innerHeight
+  const barBottom = bar ? Math.min(height, Math.max(0, bar.getBoundingClientRect().bottom)) : 0
+  return {
+    scrollY: window.scrollY,
+    frameTop: frame.getBoundingClientRect().top,
+    barBottom,
+    height,
+  }
+}
+
+export function usePageScroll({
+  eligible,
+  offset,
+  onOffset,
+}: {
+  eligible: boolean
+  offset: () => number
+  onOffset: (y: number) => void
+}): PageScroll {
+  const touch = useNarrow(PAGE_SCROLL_QUERY)
+  const [frame, setFrame] = useState<HTMLIFrameElement | null>(null)
+  const [report, setReport] = useState<HeightReport | null>(null)
+  const [looping, setLooping] = useState(false)
+  const active = touch && eligible && frame !== null && report?.fit === true && !looping
+  const activeRef = useRef(active)
+  activeRef.current = active
+  const touchRef = useRef(touch)
+  touchRef.current = touch
+  const reportRef = useRef(report)
+  reportRef.current = report
+  const guard = useMemo(() => loopGuard(), [])
+  const pending = useRef<{ y: number; at: number } | null>(null)
+  const offsetRef = useRef(offset)
+  offsetRef.current = offset
+  const onOffsetRef = useRef(onOffset)
+  onOffsetRef.current = onOffset
+  const lastY = useRef(0)
+  const shownIn = useRef<HTMLIFrameElement | null>(null)
+
+  const wrappers = useRef(new WeakMap<FrameRef, FrameRef>())
+  const track = useCallback((inner: FrameRef) => {
+    const known = wrappers.current.get(inner)
+    if (known) return known
+    const wrapped: FrameRef = (node) => {
+      inner(node)
+      setFrame(node)
+    }
+    wrappers.current.set(inner, wrapped)
+    return wrapped
+  }, [])
+
+  useEffect(() => {
+    setReport(null)
+    setLooping(false)
+    guard.reset()
+  }, [frame, guard])
+
+  useEffect(() => {
+    if (touch && frame) postToFrame(frame, { type: 'pub-fit-ask' })
+  }, [touch, frame])
+
+  useEffect(() => {
+    if (!frame) return
+    const onMessage = (event: MessageEvent) => {
+      const msg = frameMessage(event, frame)
+      if (!msg) return
+      if ((msg.type === 'pub-bridge' || msg.type === 'pub-ready') && touchRef.current) {
+        postToFrame(frame, { type: 'pub-fit-ask' })
+        return
+      }
+      const next = heightReport(msg)
+      if (next) {
+        const shown = reportRef.current
+        if (activeRef.current && shown && next.fit && guard.note(shown.height, next.height)) {
+          setLooping(true)
+          return
+        }
+        setReport(next)
+        return
+      }
+      const request = scrollIntoRequest(msg)
+      if (!request || !activeRef.current) return
+      const target = scrollTarget(viewportOf(frame), request)
+      if (target === null) return
+      window.scrollTo({
+        top: target,
+        behavior: request.smooth && !reducedMotion() ? 'smooth' : 'instant',
+      })
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [frame, guard])
+
+  useLayoutEffect(() => {
+    if (!active) {
+      const left = shownIn.current
+      shownIn.current = null
+      if (!left || left !== frame) return
+      const y = lastY.current
+      postToFrame(left, { type: 'pub-fit', on: false })
+      postToFrame(left, { type: 'pub-scroll-to', y })
+      onOffsetRef.current(y)
+      window.scrollTo({ top: 0, behavior: 'instant' })
+      return
+    }
+    if (!frame) return
+    shownIn.current = frame
+    const held = pending.current
+    pending.current = null
+    const fresh = held && Date.now() - held.at < RESTORE_WINDOW_MS ? held.y : null
+    const y = fresh ?? offsetRef.current()
+    const view = viewportOf(frame)
+    const top = scrollTarget(view, { top: y, bottom: y, block: 'start', smooth: false }) ?? 0
+    window.scrollTo({ top: y > 0 ? top : 0, behavior: 'instant' })
+    let pendingFrame = 0
+    const tell = () => {
+      pendingFrame = 0
+      const now = viewportOf(frame)
+      const offsetNow = readerOffset(now)
+      lastY.current = offsetNow
+      onOffsetRef.current(offsetNow)
+      postToFrame(frame, { type: 'pub-fit', on: true, ...frameView(now) })
+    }
+    tell()
+    const schedule = () => {
+      if (!pendingFrame) pendingFrame = window.requestAnimationFrame(tell)
+    }
+    window.addEventListener('scroll', schedule, { passive: true })
+    window.addEventListener('resize', schedule)
+    return () => {
+      window.removeEventListener('scroll', schedule)
+      window.removeEventListener('resize', schedule)
+      if (pendingFrame) window.cancelAnimationFrame(pendingFrame)
+    }
+  }, [active, frame])
+
+  const restore = useCallback(
+    (y: number) => {
+      if (activeRef.current) {
+        postToFrame(frame, { type: 'pub-scroll-to', y })
+        return
+      }
+      if (touchRef.current && reportRef.current === null) pending.current = { y, at: Date.now() }
+      postToFrame(frame, { type: 'pub-scroll-to', y })
+    },
+    [frame],
+  )
+
+  return { active, height: active && report ? report.height : null, track, restore }
+}

@@ -146,6 +146,7 @@ import { offerItems } from './offer'
 import { WithShareOwnership } from '../share-dialog/useShareOwnership'
 import type { NoteItem } from '../../patterns'
 import { ReadingNow, cursorItems, usePresence } from './presence'
+import { usePageScroll } from './usePageScroll'
 import {
   AGNES_PANEL,
   agnesWasOpen,
@@ -1251,6 +1252,16 @@ export function useArtifactViewer(
   const [sourceSid, setSourceSid] = useState<string | null>(null)
   const [bpMarks, setBpMarks] = useState<{ marks: BpMark[]; edge: number | null } | null>(null)
   const scrollFeed = useMemo(() => new ScrollFeed(), [])
+  const pageScroll = usePageScroll({
+    eligible: !presenting && !comparing && (narrow || (panel === null && !contentsOpen)),
+    offset: () => scrolled.current,
+    onOffset: (y) => {
+      scrolled.current = y
+      scrollFeed.set(0)
+    },
+  })
+  const pageScrollOn = useRef(pageScroll.active)
+  pageScrollOn.current = pageScroll.active
   const sourceCard = useSourceCard(api, id, brainArtifact ? sourceSid : null, showing, head)
   const brainSentences = useBrainSentences(api, brainArtifact, showing, head)
   const bpSentencesRef = useRef<BpSentence[] | null>(null)
@@ -1461,7 +1472,7 @@ export function useArtifactViewer(
       ...frameExtraRef.current,
     })
     if (scrollTo.current !== null) {
-      postToFrame({ type: 'pub-scroll-to', y: scrollTo.current })
+      pageScroll.restore(scrollTo.current)
       scrollTo.current = null
     }
     if (pendingReveal.current) {
@@ -1540,6 +1551,7 @@ export function useArtifactViewer(
       } else if (msg.type === 'pub-edit-tip-shown') {
         setTipShown(true)
       } else if (msg.type === 'pub-scroll') {
+        if (pageScrollOn.current) return
         const y = Number(msg.y)
         scrolled.current = Number.isFinite(y) && y > 0 ? y : 0
         scrollFeed.set(scrolled.current)
@@ -2251,6 +2263,7 @@ export function useArtifactViewer(
           }
         : null,
     leadingOpen: contentsOpen,
+    pageScroll: pageScroll.active,
     onLeadingChange: setContentsOpen,
     presenting,
     onPresentingChange: (next: boolean) => {
@@ -2616,7 +2629,8 @@ export function useArtifactViewer(
             <ArtifactFrame
               key={viewedPage.id}
               sandbox={READING_FRAME_SANDBOX}
-              onFrame={frameFor.page}
+              onFrame={pageScroll.track(frameFor.page)}
+              fitHeight={pageScroll.height}
               bare
               title={`${viewedPage.title || 'Untitled page'}, a page of ${a.title || 'Untitled artifact'}`}
               seed={`${a.id}:${viewedPage.id}`}
@@ -2741,13 +2755,14 @@ export function useArtifactViewer(
         ) : (
           <ArtifactFrame
             sandbox={READING_FRAME_SANDBOX}
-            onFrame={frameFor.reading}
             bare
             title={`${a.title || 'Untitled artifact'}, version ${showing}`}
             seed={a.id}
             openHref={a.url ? withLanguage(a.url, lang) : a.url}
             accessHref={accessRequestHref(a.url)}
             loadKey={readingKey}
+            onFrame={pageScroll.track(frameFor.reading)}
+            fitHeight={pageScroll.height}
             prepared={readingKey === preparedKey ? prepared : null}
             overlay={
               brainArtifact && bpMarks ? (
