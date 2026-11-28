@@ -199,6 +199,7 @@ export function CompareDialog({
                     <span className="tw:font-semibold">v{side.number}</span>
                     <AppLink
                       href={`${readerUrl}/v/${encodeURIComponent(String(side.number))}`}
+                      external
                       className={TEXT_LINK}
                     >
                       Open

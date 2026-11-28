@@ -83,6 +83,7 @@ export function CommentCard({
         {!isDocument(row) && reviewUrl && (
           <AppLink
             href={`${reviewUrl}${row.version_number ? `?v=${row.version_number}` : ''}`}
+            external
             className={TEXT_LINK}
           >
             Open on the page
