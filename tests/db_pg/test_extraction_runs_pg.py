@@ -806,7 +806,9 @@ def test_mark_partial_shard_rerun_keeps_the_rest_of_the_report(pg_engine, monkey
     assert repo.get(run_id)["report"] == {"partial_shard_rerun": True}
 
 
-def _seed_run(engine, run_id, *, days_ago, status="done", parent=None, usage=None, connection="conn_a", seen=10):
+def _seed_run(
+    engine, run_id, *, days_ago, status="done", parent=None, usage=None, connection="conn_a", seen=10, report=None
+):
     import json
 
     import sqlalchemy as sa
@@ -816,8 +818,8 @@ def _seed_run(engine, run_id, *, days_ago, status="done", parent=None, usage=Non
         conn.execute(
             sa.text(
                 "INSERT INTO extraction_runs (id, connection_id, status, phase, parent_run_id, started_at, "
-                "finished_at, files_seen, files_done, usage) VALUES (:id, :cid, :status, 'ingest', :parent, "
-                ":started, :finished, :seen, :done, CAST(:usage AS jsonb))"
+                "finished_at, files_seen, files_done, usage, report) VALUES (:id, :cid, :status, 'ingest', :parent, "
+                ":started, :finished, :seen, :done, CAST(:usage AS jsonb), CAST(:report AS jsonb))"
             ),
             {
                 "id": run_id,
@@ -829,6 +831,7 @@ def _seed_run(engine, run_id, *, days_ago, status="done", parent=None, usage=Non
                 "seen": seen,
                 "done": seen - 1,
                 "usage": json.dumps(usage or {}),
+                "report": json.dumps(report or {}),
             },
         )
 
@@ -840,14 +843,28 @@ def test_pruning_deletes_old_detail_keeps_the_newest_runs_and_leaves_a_daily_sum
     from src.repositories import extraction_runs_pg
 
     repo = _make_repo(pg_engine, monkeypatch)
+    from src.models.connections import SourceConnection
+
+    SourceConnection.__table__.create(pg_engine, checkfirst=True)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO source_connections (id, name, source_type, config, created_at) VALUES "
+                "('conn_a', 'a', 'sharepoint', :config, now())"
+            ),
+            {"config": '{"scopes": [{"source_scope_id": "s1", "collection_id": "c1"}]}'},
+        )
     monkeypatch.setattr(extraction_runs_pg, "HISTORY_KEEP_NEWEST", 2)
     monkeypatch.setattr(extraction_runs_pg, "HISTORY_KEEP_COMPLETED", 1)
     cost = {"facts": {"estimated_cost_usd": 1.5, "input_tokens": 10, "output_tokens": 5}, "crawl": "text"}
+    uncovered = {"scope_errors": [{"scope": "s1"}]}
     for index, age in enumerate((200, 190, 180, 170, 160), start=1):
-        _seed_run(pg_engine, f"r{index}", days_ago=age, usage=cost)
+        _seed_run(pg_engine, f"r{index}", days_ago=age, usage=cost, report=uncovered)
+    _seed_run(pg_engine, "first_done", days_ago=400)
+    _seed_run(pg_engine, "covering", days_ago=250)
     _seed_run(pg_engine, "failed_old", days_ago=300, status="failed")
     _seed_run(pg_engine, "running_old", days_ago=250, status="running")
-    _seed_run(pg_engine, "recent", days_ago=1)
+    _seed_run(pg_engine, "recent", days_ago=1, report=uncovered)
     _seed_run(pg_engine, "child_of_r2", days_ago=190, parent="r2", usage=cost)
     _seed_run(pg_engine, "child_of_r5", days_ago=160, parent="r5")
     _seed_run(pg_engine, "other_connection", days_ago=400, connection="conn_b")
@@ -863,7 +880,19 @@ def test_pruning_deletes_old_detail_keeps_the_newest_runs_and_leaves_a_daily_sum
             )
         ).all()
     assert (result["pruned"], result["drained"]) == (5, True)
-    assert left == {"r5", "failed_old", "running_old", "recent", "child_of_r5", "other_connection"}
+    assert left == {
+        "r5",
+        "failed_old",
+        "running_old",
+        "recent",
+        "child_of_r5",
+        "other_connection",
+        "first_done",
+        "covering",
+    }
+    assert repo.latest_covering_start("conn_a", "s1") < datetime.now(timezone.utc) - timedelta(days=249)
+    assert repo.pruned_runs("conn_a") == 5
+    assert repo.pruned_runs("conn_a", since=datetime.now(timezone.utc) - timedelta(days=175)) == 1
     assert [(d[0], d[1], d[2], d[3], d[4], float(d[5])) for d in days] == [
         ("conn_a", False, 1, 10, 10, 1.5),
         ("conn_a", True, 4, 40, 40, 6.0),

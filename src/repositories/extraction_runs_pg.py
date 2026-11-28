@@ -87,6 +87,16 @@ def _usage_sum(key: str, cast: str, pattern: str) -> str:
     )
 
 
+def _covering_filter(scope_sql: str) -> str:
+    return (
+        "status = 'done' AND parent_run_id IS NULL "
+        f"AND NOT COALESCE(CAST(report->>'{PARTIAL_SHARD_RERUN_KEY}' AS boolean), false) "
+        "AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements("
+        "CASE WHEN jsonb_typeof(report->'scope_errors') = 'array' THEN report->'scope_errors' ELSE '[]'::jsonb END"
+        f") AS scope_error WHERE scope_error->>'scope' = {scope_sql})"
+    )
+
+
 _HISTORY_KEEPERS = (
     "SELECT id FROM ("
     "(SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
@@ -97,7 +107,15 @@ _HISTORY_KEEPERS = (
     "AND status IN ('done', 'interrupted') ORDER BY started_at DESC LIMIT :completed) "
     "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
     "AND status IN ('done', 'interrupted', 'failed') AND finished_at IS NOT NULL "
-    "ORDER BY finished_at DESC LIMIT 1)) AS keepers"
+    "ORDER BY finished_at DESC LIMIT 1) "
+    "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
+    "ORDER BY started_at LIMIT 1) "
+    "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
+    "AND status = 'done' AND finished_at IS NOT NULL ORDER BY finished_at LIMIT 1) "
+    "UNION (SELECT covering.id FROM unnest(CAST(:scopes AS text[])) AS wanted(scope) CROSS JOIN LATERAL ("
+    "SELECT id FROM extraction_runs WHERE connection_id = :cid AND "
+    f"{_covering_filter('wanted.scope')} "
+    "ORDER BY started_at DESC LIMIT 1) AS covering)) AS keepers"
 )
 
 _HISTORY_CONNECTIONS = (
@@ -872,17 +890,10 @@ class ExtractionRunsPgRepository:
             return conn.execute(
                 sa.text(
                     "SELECT started_at FROM extraction_runs "
-                    "WHERE connection_id = :cid AND status = :done AND parent_run_id IS NULL "
-                    "AND NOT COALESCE((report->>:partial)::boolean, false) "
-                    "AND NOT EXISTS ("
-                    "  SELECT 1 FROM jsonb_array_elements("
-                    "    CASE WHEN jsonb_typeof(report->'scope_errors') = 'array' "
-                    "    THEN report->'scope_errors' ELSE '[]'::jsonb END"
-                    "  ) AS scope_error WHERE scope_error->>'scope' = :scope"
-                    ") "
+                    f"WHERE connection_id = :cid AND {_covering_filter(':scope')} "
                     "ORDER BY started_at DESC LIMIT 1"
                 ),
-                {"cid": connection_id, "done": DONE, "partial": PARTIAL_SHARD_RERUN_KEY, "scope": source_scope_id},
+                {"cid": connection_id, "scope": source_scope_id},
             ).scalar_one_or_none()
 
     def last_completed(self, connection_id: str) -> Optional[Dict[str, Any]]:
@@ -916,11 +927,16 @@ class ExtractionRunsPgRepository:
         with self._engine.connect() as conn:
             return bool(conn.execute(sa.text(_HISTORY_HAS_OLD), {"cid": connection_id, "before": before}).scalar())
 
-    def history_keepers(self, connection_id: str) -> List[str]:
+    def history_keepers(self, connection_id: str, scope_ids: List[str]) -> List[str]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(_HISTORY_KEEPERS),
-                {"cid": connection_id, "newest": HISTORY_KEEP_NEWEST, "completed": HISTORY_KEEP_COMPLETED},
+                {
+                    "cid": connection_id,
+                    "newest": HISTORY_KEEP_NEWEST,
+                    "completed": HISTORY_KEEP_COMPLETED,
+                    "scopes": list(scope_ids),
+                },
             ).all()
         return [str(r[0]) for r in rows]
 
@@ -931,3 +947,17 @@ class ExtractionRunsPgRepository:
                 sa.text(_HISTORY_PRUNE_BATCH),
                 {"cid": connection_id, "before": before, "keep": list(keep), "limit": int(limit)},
             ).rowcount
+
+    def pruned_runs(
+        self, connection_id: str, *, since: Optional[datetime] = None, until: Optional[datetime] = None
+    ) -> int:
+        sql = "SELECT COALESCE(SUM(runs), 0) FROM extraction_run_days WHERE connection_id = :cid"
+        params: Dict[str, Any] = {"cid": connection_id}
+        if since is not None:
+            sql += " AND day >= CAST(CAST(:since AS timestamptz) AT TIME ZONE 'UTC' AS date)"
+            params["since"] = since
+        if until is not None:
+            sql += " AND day < CAST(:until AS timestamptz) AT TIME ZONE 'UTC'"
+            params["until"] = until
+        with self._engine.connect() as conn:
+            return int(conn.execute(sa.text(sql), params).scalar() or 0)

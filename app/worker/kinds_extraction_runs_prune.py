@@ -5,11 +5,19 @@ import time
 from datetime import UTC, datetime, timedelta
 
 from app.instance_config import get_extraction_runs_retention_days
-from src.repositories import RequiresPostgresBackend, extraction_runs_repo
+from src.repositories import RequiresPostgresBackend, extraction_runs_repo, source_connections_repo
 
 BATCH_SIZE = 1000
 BUDGET_SECONDS = 20.0
 logger = logging.getLogger(__name__)
+
+
+def _scope_ids(connection_id: str) -> list[str]:
+    connection = source_connections_repo().get(connection_id) or {}
+    scopes = (connection.get("config") or {}).get("scopes")
+    if not isinstance(scopes, list):
+        return []
+    return [str(s["source_scope_id"]) for s in scopes if isinstance(s, dict) and s.get("source_scope_id")]
 
 
 def run_extraction_runs_prune(payload: dict) -> dict:
@@ -27,7 +35,7 @@ def run_extraction_runs_prune(payload: dict) -> dict:
     for connection_id in repo.history_connections():
         if not repo.has_history_before(connection_id, before):
             continue
-        keep = repo.history_keepers(connection_id)
+        keep = repo.history_keepers(connection_id, _scope_ids(connection_id))
         while True:
             if time.monotonic() >= deadline:
                 drained = False

@@ -1660,6 +1660,11 @@ def _print_breakdown(
         f"{runs.get('considered', 0)} run(s) considered — {runs.get('with_report', 0)} finished with a full "
         f"report, {runs.get('progress_only', 0)} interrupted (progress-only; a few counters undercount for those)."
     )
+    if runs.get("pruned"):
+        _console.print(
+            f"[yellow]{runs['pruned']} older run(s) of this period were pruned (retention.extraction_runs_days); "
+            "their failures and skips are not counted here.[/yellow]"
+        )
     unexplained = rec.get("unexplained", 0)
     style = "bold red" if unexplained else "green"
     _console.print(
