@@ -29,6 +29,7 @@ import {
 import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
 import { useIssueParticipantsPanel } from '../../features/issues/IssueParticipantsPanel'
 import { humanError } from '../../api/errorMessages'
+import { brandNames } from '../../brand'
 
 const SUBJECT = 'Everything reported from inside the product, across every reporter.'
 
@@ -192,7 +193,7 @@ function AdminIssuesRoute() {
   return (
     <IndexPage
       header={{
-        eyebrow: `${bootstrap.instance.brand || 'Agnes'} Content`,
+        eyebrow: `${brandNames(bootstrap.instance).full} Content`,
         title: 'Issue reports',
         subtitle: SUBJECT,
         menu:

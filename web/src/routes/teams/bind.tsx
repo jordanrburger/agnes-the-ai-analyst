@@ -5,6 +5,7 @@ import { teamsBindApi, type TeamsLink } from '../../features/teams-bind/api'
 import { LinkCheckFailed } from '../../features/teams-bind/LinkCheckFailed'
 import { Note } from '../../patterns'
 import { FormPage, type FormSection } from '../../patterns/FormPage'
+import { brandNames } from '../../brand'
 
 function codeFromHash(hash: string): string | null {
   const code = new URLSearchParams(hash.replace(/^#/, '')).get('code')?.trim()
@@ -19,7 +20,7 @@ function TeamsBindRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const code = codeFromHash(useLocation({ select: (location) => location.hash }))
   const client = useMemo(() => teamsBindApi(api), [api])
-  const brand = bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).full
   const email = bootstrap.user.email ?? ''
   const [outcome, setOutcome] = useState<'ok' | 'invalid' | null>(null)
   const query = useQuery({

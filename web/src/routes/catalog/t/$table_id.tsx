@@ -14,6 +14,7 @@ import {
 import { headerActions } from '../../../features/catalog-table-detail/HeaderActions'
 import { SamplePreviewModal } from '../../../features/catalog-table-detail/SamplePreviewModal'
 import type { CatalogTableDetail } from '../../../features/catalog-table-detail/types'
+import { brandNames } from '../../../brand'
 
 export const Route = createFileRoute('/catalog/t/$table_id')({
   component: CatalogTableDetailRoute,
@@ -30,7 +31,7 @@ function CatalogTableDetailRoute() {
   const [search, setSearch] = useState({ tableId: table_id, term: '' })
   const columnSearch = search.tableId === table_id ? search.term : ''
   const setColumnSearch = (term: string) => setSearch({ tableId: table_id, term })
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
 
   const query = useQuery({
     queryKey: ['catalog-table-detail', table_id],

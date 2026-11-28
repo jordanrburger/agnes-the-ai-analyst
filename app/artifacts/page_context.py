@@ -296,7 +296,7 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
         "shared_people_count": len(people),
         **_head_systems(user, head_version),
         **_manager_context(
-            svc, user, pub, level, artifact_chat_enabled(), get_instance_brand_short() or "Agnes", head_version
+            svc, user, pub, level, artifact_chat_enabled(), get_instance_brand_short(), head_version
         ),
     }
 

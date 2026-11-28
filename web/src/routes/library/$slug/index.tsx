@@ -36,6 +36,7 @@ import {
   uploadedMessage,
   type UploadTarget,
 } from '../../../features/library-collection/words'
+import { brandNames } from '../../../brand'
 
 const FALLBACK_BACK = { href: '/library', label: 'Library' }
 
@@ -68,7 +69,7 @@ function CollectionRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => collectionApi(api), [api])
   const queryClient = useQueryClient()
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const canChat = bootstrap.user.can_chat === true
 
   const queryKey = [

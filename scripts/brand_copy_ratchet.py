@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import argparse
+import ast
+import io
+import json
+import re
+import token
+import tokenize
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+BASELINE = REPO / "tests" / "brand_copy_ratchet_baseline.json"
+ROOTS = (
+    REPO / "web" / "src",
+    REPO / "app",
+    REPO / "cli",
+    REPO / "services",
+    REPO / "src",
+    REPO / "config" / "claude_md_template.txt",
+)
+SUFFIXES = {".py", ".ts", ".tsx", ".js", ".html", ".jinja", ".md", ".txt"}
+SKIP_DIRS = {"tests", "__tests__", "testing", "node_modules", "vendor", "spa", "__pycache__", "fonts"}
+GENERATED = {"routeTree.gen.ts", "schema.d.ts"}
+
+PRODUCT_NAME = re.compile(r"\bAgnes\b(?!\.app\b| CLI\b| Cowork\b| Desktop\b)")
+MARKUP_COMMENTS = re.compile(r"\{#.*?#\}|<!--.*?-->", re.DOTALL)
+SCRIPT_COMMENTS = re.compile(r"/\*.*?\*/|(?<![:\w\\])//[^\n]*", re.DOTALL)
+PY_STRING_TOKENS = {token.STRING, getattr(token, "FSTRING_MIDDLE", token.STRING)}
+
+
+def _skipped(path: Path) -> bool:
+    if not path.is_file() or path.suffix not in SUFFIXES or path.name in GENERATED:
+        return True
+    if SKIP_DIRS.intersection(path.relative_to(REPO).parts):
+        return True
+    return path.name.startswith("test_") or path.name.endswith(
+        (".test.ts", ".test.tsx", ".stories.tsx", ".min.js", "_test.py")
+    )
+
+
+def _module_docstring_lines(text: str) -> range:
+    try:
+        body = ast.parse(text).body
+    except SyntaxError:
+        return range(0)
+    first = body[0] if body else None
+    if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+        return range(first.lineno, (first.end_lineno or first.lineno) + 1)
+    return range(0)
+
+
+def _python_strings(text: str) -> str:
+    skip = _module_docstring_lines(text)
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return text
+    return "\n".join(tok.string for tok in tokens if tok.type in PY_STRING_TOKENS and tok.start[0] not in skip)
+
+
+def visible_text(path: Path) -> str:
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    if path.suffix == ".py":
+        return _python_strings(text)
+    text = MARKUP_COMMENTS.sub("", text)
+    if path.suffix in {".ts", ".tsx", ".js"}:
+        text = SCRIPT_COMMENTS.sub("", text)
+    return text
+
+
+def count(path: Path) -> int:
+    return len(PRODUCT_NAME.findall(visible_text(path)))
+
+
+def _files():
+    for root in ROOTS:
+        yield from [root] if root.is_file() else sorted(root.rglob("*"))
+
+
+def counts() -> dict[str, int]:
+    found: dict[str, int] = {}
+    for path in _files():
+        if _skipped(path):
+            continue
+        n = count(path)
+        if n:
+            found[str(path.relative_to(REPO))] = n
+    return found
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--write", action="store_true")
+    args = parser.parse_args()
+    current = counts()
+    if args.write:
+        BASELINE.write_text(json.dumps(current, indent=1, sort_keys=True) + "\n")
+    print(sum(current.values()), "hardcoded product names in", len(current), "files")
+
+
+if __name__ == "__main__":
+    main()

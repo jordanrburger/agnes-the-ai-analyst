@@ -21,6 +21,7 @@ import type { DataPackageDetail } from '../../../features/catalog-package-detail
 import { tableLabel } from '../../../features/catalog-package-detail/format'
 import { humanError } from '../../../api/errorMessages'
 import { termParams, useUrlSearchTerm } from '../../../patterns/listState'
+import { brandNames } from '../../../brand'
 
 type PackageDetailSearch = { from?: string; source?: string; q?: string }
 
@@ -43,7 +44,7 @@ function CatalogPackageDetailRoute() {
   const { from, source } = Route.useSearch()
   const { api, bootstrap } = Route.useRouteContext()
   const canChat = bootstrap.user.can_chat === true
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const client = useMemo(() => packageDetailApi(api), [api])
   const queryClient = useQueryClient()
   const accessClient = useMemo(() => packageAccessApi(api), [api])

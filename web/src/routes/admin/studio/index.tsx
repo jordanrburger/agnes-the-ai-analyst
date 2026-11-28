@@ -10,6 +10,7 @@ import { DOMAIN_COLUMNS, domainCard } from '../../../features/studio/columns'
 import type { StudioDomain } from '../../../features/studio/types'
 import { humanError } from '../../../api/errorMessages'
 import { useUrlSearchTerm } from '../../../patterns/listState'
+import { brandNames } from '../../../brand'
 
 export const Route = createFileRoute('/admin/studio/')({
   component: StudioIndexRoute,
@@ -29,7 +30,7 @@ function StudioIndexRoute() {
   return (
     <IndexPage
       header={{
-        eyebrow: `${bootstrap.instance.brand || 'Agnes'} Studio`,
+        eyebrow: `${brandNames(bootstrap.instance).full} Studio`,
         title: 'Studio',
         subtitle:
           'Chat-assisted builders for data packages, connections, and content — describe ' +

@@ -8,6 +8,7 @@ import { headerActions } from '../../../features/catalog-recipe-detail/HeaderAct
 import { recipeDetailApi } from '../../../features/catalog-recipe-detail/api'
 import { mainSections, recipeFacts } from '../../../features/catalog-recipe-detail/sections'
 import type { RecipeDetail } from '../../../features/catalog-recipe-detail/types'
+import { brandNames } from '../../../brand'
 
 const RECIPE_STATUS: Record<string, PageHeaderStatus | undefined> = {
   draft: { label: 'Draft', tone: 'draft' },
@@ -38,7 +39,7 @@ function CatalogRecipeDetailRoute() {
     }
   }, [query.data, bootstrap.instance.name])
 
-  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const brand = brandNames(bootstrap.instance).short
   const back = detailBackFor(bootstrap, `/catalog/r/${slug}`) ?? FALLBACK_BACK
 
   return (
