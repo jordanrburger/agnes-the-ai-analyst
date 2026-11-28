@@ -774,7 +774,7 @@ def _reset_module_caches():
     from src.sql_gate import parse as _gate_parse
 
     table_retirement.invalidate()
-    _gate_parse._inspected.clear()
+    _gate_parse._inspect_remembered.cache_clear()
     # Schema TTL cache — keyed on table_id (plus the policy identity for a
     # policied table) with a 1h TTL, so two suites registering the SAME id
     # with different columns hand each other the wrong schema. Surfaced when

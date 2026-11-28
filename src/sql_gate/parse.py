@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import contextvars
 import json
+import functools
 import logging
 import re
 import threading
 import time
-from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -271,30 +271,33 @@ _inspections: contextvars.ContextVar[dict[str, _Inspection] | None] = contextvar
 
 _INSPECTED_MAX_ENTRIES = 512
 _INSPECTED_MAX_SQL_BYTES = 16384
-_inspected: OrderedDict[str, _Inspection] = OrderedDict()
-_INSPECTED_LOCK = threading.Lock()
+
+
+class _NotRemembered(Exception):
+    def __init__(self, inspection: _Inspection) -> None:
+        super().__init__()
+        self.inspection = inspection
 
 
 def _cacheable_text(sql: str) -> bool:
     return len(sql) <= _INSPECTED_MAX_SQL_BYTES and len(sql.encode("utf-8", "surrogatepass")) <= _INSPECTED_MAX_SQL_BYTES
 
 
-def _remembered(sql: str) -> _Inspection | None:
-    with _INSPECTED_LOCK:
-        found = _inspected.get(sql)
-        if found is not None:
-            _inspected.move_to_end(sql)
-        return found
+def _inspect_uncached(sql: str) -> _Inspection:
+    try:
+        document = _serialize(sql)
+    except Exception as exc:
+        _warn_serialize_failure(exc)
+        raise _SerializeFailed from exc
+    return _Inspection(_parsed(sql, document), _base_table_names(document))
 
 
-def _remember(sql: str, inspection: _Inspection) -> None:
+@functools.lru_cache(maxsize=_INSPECTED_MAX_ENTRIES)
+def _inspect_remembered(sql: str) -> _Inspection:
+    inspection = _inspect_uncached(sql)
     if not isinstance(inspection.parsed, ParsedSql):
-        return
-    with _INSPECTED_LOCK:
-        _inspected[sql] = inspection
-        _inspected.move_to_end(sql)
-        while len(_inspected) > _INSPECTED_MAX_ENTRIES:
-            _inspected.popitem(last=False)
+        raise _NotRemembered(inspection)
+    return inspection
 
 
 @contextmanager
@@ -310,17 +313,13 @@ def _inspect(sql: str) -> _Inspection:
     memo = _inspections.get()
     if memo is not None and sql in memo:
         return memo[sql]
-    cacheable = _cacheable_text(sql)
-    inspection = _remembered(sql) if cacheable else None
-    if inspection is None:
+    if _cacheable_text(sql):
         try:
-            document = _serialize(sql)
-        except Exception as exc:
-            _warn_serialize_failure(exc)
-            raise _SerializeFailed from exc
-        inspection = _Inspection(_parsed(sql, document), _base_table_names(document))
-        if cacheable:
-            _remember(sql, inspection)
+            inspection = _inspect_remembered(sql)
+        except _NotRemembered as refused:
+            inspection = refused.inspection
+    else:
+        inspection = _inspect_uncached(sql)
     if memo is not None:
         memo[sql] = inspection
     return inspection
