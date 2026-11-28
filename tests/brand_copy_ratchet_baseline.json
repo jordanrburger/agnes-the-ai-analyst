@@ -69,7 +69,7 @@
  "app/api/data_apps_views.py": 2,
  "app/api/decision_offers.py": 2,
  "app/api/design_systems.py": 1,
- "app/api/desktop_artifacts.py": 5,
+ "app/api/desktop_artifacts.py": 3,
  "app/api/directory_sync_report.py": 5,
  "app/api/entity_builder.py": 1,
  "app/api/graph.py": 7,
