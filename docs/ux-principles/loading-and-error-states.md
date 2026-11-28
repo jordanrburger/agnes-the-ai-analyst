@@ -1,6 +1,6 @@
 # loading-and-error-states
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** While data loads, a page or a part of it shows the shared skeleton in its place; when it fails to load, it says so in words with a Try again that loads it again — never a blank area, a raw error string or a spinner of its own.
 
