@@ -28,6 +28,7 @@ import {
   type AdoptionWindow,
 } from './api'
 import { formatNumber, formatUsd as dollars } from '../../patterns/numberFormat'
+import { loadFailureReason } from '../../api/errorMessages'
 
 const PEOPLE = { one: 'person', other: 'people' }
 const SKILLS = { one: 'skill', other: 'skills' }
@@ -145,7 +146,7 @@ function SkillsTable({
         loading: 'Loading skills…',
         empty: 'No skill usage in this window.',
         nothingFound: 'No skills match.',
-        failed: "Couldn't load the skills.",
+        failed: `Couldn't load the skills. ${loadFailureReason(query.error)}`,
       }}
       onRetry={() => void query.refetch()}
     />
@@ -251,7 +252,7 @@ function UsersTable({
         loading: 'Loading users…',
         empty: 'No activity in this window.',
         nothingFound: 'No users match.',
-        failed: "Couldn't load the users.",
+        failed: `Couldn't load the users. ${loadFailureReason(query.error)}`,
       }}
       onRetry={() => void query.refetch()}
     />

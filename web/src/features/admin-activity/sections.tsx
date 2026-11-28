@@ -38,6 +38,7 @@ import {
   type FilterKey,
 } from './api'
 import { formatPercent } from '../../patterns/numberFormat'
+import { loadFailureReason } from '../../api/errorMessages'
 
 const EVENTS = { one: 'event', other: 'events' }
 const LIVE_INTERVAL = 30_000
@@ -315,7 +316,7 @@ function EventsTable({
           loading: 'Loading activity…',
           empty: 'No activity in this window.',
           nothingFound: 'No activity matches these filters.',
-          failed: "Couldn't load the activity.",
+          failed: `Couldn't load the activity. ${loadFailureReason(query.error)}`,
         }}
         onRetry={() => void query.refetch()}
       />

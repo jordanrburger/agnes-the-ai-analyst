@@ -29,6 +29,7 @@ import {
   type AdoptionUserKpis,
 } from './api'
 import { pluralWord } from '../../patterns/pluralize'
+import { loadFailureReason } from '../../api/errorMessages'
 
 const TOP = 10
 const SKILLS = { one: 'skill', other: 'skills' }
@@ -167,7 +168,7 @@ function RankTable({
         loading: `Loading ${kind}…`,
         empty: `No ${kind} in this window.`,
         nothingFound: `No ${kind} match.`,
-        failed: `Couldn't load the ${kind}.`,
+        failed: `Couldn't load the ${kind}. ${loadFailureReason(query.error)}`,
       }}
       onRetry={() => void query.refetch()}
     />

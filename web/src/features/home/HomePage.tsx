@@ -2,7 +2,6 @@ import { Button, Collapsible } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
-import { errorDetail } from '../../api/errors'
 import { LoadFailed, Note, PageSkeleton } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import { AgentSetup } from './AgentSetup'
@@ -14,6 +13,7 @@ import { Hero, type SupportPart } from './Hero'
 import { OsProvider, SectionHead } from './parts'
 import { StatusFrame } from './StatusFrame'
 import { Surfaces } from './Surfaces'
+import { loadFailureReason } from '../../api/errorMessages'
 
 export interface HomePageProps {
   client: HomeApi
@@ -161,7 +161,7 @@ function OffboardStrip({ client, onDone }: { client: HomeApi; onDone: () => void
       await client.setOnboarded(false, 'self_unmark')
       onDone()
     } catch (err) {
-      setError(`Couldn't reset your setup: ${errorDetail(err)}. Try again.`)
+      setError(`Couldn't reset your setup. ${loadFailureReason(err)}`)
       setBusy(false)
     }
   }

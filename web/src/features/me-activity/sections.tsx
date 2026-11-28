@@ -193,6 +193,7 @@ function RhythmChart({
         <LoadFailed
           what={`the daily ${RHYTHM_LABELS[metric].toLowerCase()}`}
           query={{ refetch: refetchSummary }}
+          reason="The daily breakdown didn't load with the rest of your activity."
         />
       )
     return (

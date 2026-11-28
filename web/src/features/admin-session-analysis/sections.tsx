@@ -489,7 +489,11 @@ function hierarchySections(summary: Summary, ctx: PageContext): DetailSection[] 
           onOpen={ctx.onOpenNode}
         />
       ) : ctx.taxonomy.isError ? (
-        <LoadFailed what="the Conversation Taxonomy" query={ctx.taxonomy} />
+        <LoadFailed
+          what="what changed"
+          query={ctx.taxonomy}
+          reason="The Conversation Taxonomy didn't load."
+        />
       ) : (
         <StateView state="loading" message="Loading what changed…" />
       ),

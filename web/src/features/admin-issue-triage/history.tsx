@@ -29,6 +29,7 @@ import type {
 } from './api'
 import { reportCell, responderName } from './sections'
 import { pluralize } from '../../patterns/pluralize'
+import { loadFailureReason } from '../../api/errorMessages'
 
 const HISTORY_DAYS = 30
 
@@ -232,7 +233,7 @@ function MovesTable({ query, filtered }: { query: HistoryResult; filtered: boole
           loading: 'Loading moves…',
           empty: 'No report moved in this period.',
           nothingFound: 'No move matches these filters.',
-          failed: "Couldn't load the responder history.",
+          failed: `Couldn't load the responder history. ${loadFailureReason(query.error)}`,
         }}
         onRetry={() => void query.refetch()}
       />

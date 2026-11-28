@@ -17,10 +17,6 @@ export interface LoadFailedProps {
   size?: 'page' | 'inline'
 }
 
-function sentenceStart(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1)
-}
-
 function failedMessage(what: string, error: unknown, reason?: string): string {
   return `Couldn't load ${what}. ${reason ?? loadFailureReason(error)}`
 }
@@ -40,7 +36,7 @@ export function LoadFailed({ what, query, reason, notFound, asRow, size }: LoadF
         {notFound ?? (
           <StateView
             state="not_found"
-            message={`${sentenceStart(what)} doesn't exist or was deleted.`}
+            message={`Couldn't find ${what}. It may have been deleted.`}
             asRow={asRow}
             size={size}
           />
