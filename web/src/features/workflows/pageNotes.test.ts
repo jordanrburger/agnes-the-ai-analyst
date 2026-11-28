@@ -66,6 +66,29 @@ describe('page notes', () => {
     expect(redChecks(checks).map((check) => check.code)).toEqual(['workflow_paused', 'no_steps'])
   })
 
+  it('lists a problem several steps share once, naming every step', () => {
+    const missing = (step: string) =>
+      ({
+        code: 'agent_missing',
+        status: 'red',
+        kind: 'local',
+        message: 'Finance agent is set to an agent that does not exist',
+        path: `do.${step}.agent`,
+        fix_text: 'Use an agent that exists',
+        steps: step === 'brief' ? [{ id: 'brief', label: 'Brief' }] : [],
+      }) as WorkflowCheck
+    const rows = redChecks([
+      missing('margin'),
+      missing('brief'),
+      missing('draft_prices'),
+      { ...missing('margin'), code: 'data_table_missing', message: 'ax is not a table' },
+    ])
+    expect(rows.map((row) => row.code)).toEqual(['agent_missing', 'data_table_missing'])
+    expect(redCheckTitle(rows[0]!)).toBe(
+      'Margin, Brief, Draft prices: Finance agent is set to an agent that does not exist',
+    )
+  })
+
   it('asks the designer about the failed run in words, then for a fix', () => {
     expect(
       failedRunAsk(

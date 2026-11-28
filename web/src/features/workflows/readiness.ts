@@ -37,6 +37,44 @@ export function fixHref(link: string | null | undefined, here: string): string |
   return `${here}${rest ? `?${rest}` : ''}${target.hash}`
 }
 
+const STEP_OF_PATH = /^do\.([A-Za-z0-9_]+)(?:\.|$)/
+
+type StepRef = NonNullable<WorkflowCheck['steps']>[number]
+
+function stepLabel(name: string): string {
+  const words = name.replace(/[-_]+/g, ' ').trim()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+function stepsOf(check: WorkflowCheck): StepRef[] {
+  if (check.steps && check.steps.length > 0) return [...check.steps]
+  const name = STEP_OF_PATH.exec(check.path ?? '')?.[1]
+  return name ? [{ id: name, label: stepLabel(name) }] : []
+}
+
+export function groupChecks(checks: readonly WorkflowCheck[]): WorkflowCheck[] {
+  const groups = new Map<string, WorkflowCheck[]>()
+  for (const check of checks) {
+    const key = [
+      check.status,
+      check.kind,
+      check.code,
+      check.message,
+      check.fix_text ?? '',
+      check.fix_link ?? '',
+    ].join('\u0000')
+    groups.set(key, [...(groups.get(key) ?? []), check])
+  }
+  return [...groups.values()].map((members) => {
+    const [first, ...rest] = members
+    if (rest.length === 0) return first!
+    const steps = new Map<string, StepRef>()
+    for (const member of members)
+      for (const step of stepsOf(member)) if (!steps.has(step.id)) steps.set(step.id, step)
+    return { ...first!, steps: [...steps.values()] }
+  })
+}
+
 export function isDisclosureRow(check: WorkflowCheck): boolean {
   return check.code === 'disclosure_unacknowledged'
 }
@@ -58,6 +96,11 @@ export function isBlocking(check: WorkflowCheck): boolean {
 
 export function checksNeedAttention(count: number): string {
   return pluralize(count, 'check needs attention', 'checks need attention')
+}
+
+export function blockingProblems(report: WorkflowReadiness | undefined): number {
+  if (!report || report.blocking_count <= 0) return 0
+  return groupChecks(report.checks.filter(isBlocking)).length || report.blocking_count
 }
 
 export interface ReadinessBanner {
@@ -83,7 +126,7 @@ export function readinessBanner(
   if (report.blocking_count > 0)
     return {
       tone: hasRed ? 'danger' : 'warn',
-      body: `${checksNeedAttention(report.blocking_count)} for version ${version}. Activating waits for them.`,
+      body: `${checksNeedAttention(blockingProblems(report))} for version ${version}. Activating waits for them.`,
     }
   if (report.readiness_state === 'needs_attention')
     return {

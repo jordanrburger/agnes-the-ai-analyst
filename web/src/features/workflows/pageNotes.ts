@@ -1,6 +1,6 @@
 import type { NoteAction, NoteItem } from '../../patterns'
 import { pluralize, pluralWord } from '../../patterns/pluralize'
-import { isDisclosureRow } from './readiness'
+import { groupChecks, isDisclosureRow } from './readiness'
 import type { RunFailure } from './runs'
 import type { WorkflowCheck, WorkflowRun } from './types'
 
@@ -84,11 +84,13 @@ export function redChecks(
   checks: readonly WorkflowCheck[] | undefined,
   pauseShown = false,
 ): WorkflowCheck[] {
-  return (checks ?? []).filter(
-    (check) =>
-      check.status === 'red' &&
-      !isDisclosureRow(check) &&
-      !(pauseShown && check.code === PAUSED_CHECK),
+  return groupChecks(
+    (checks ?? []).filter(
+      (check) =>
+        check.status === 'red' &&
+        !isDisclosureRow(check) &&
+        !(pauseShown && check.code === PAUSED_CHECK),
+    ),
   )
 }
 
