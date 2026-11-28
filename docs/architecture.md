@@ -1741,7 +1741,10 @@ unpaused and keeps the container it had. A VM replacement takes every
 container with it, so nothing survives it to keep the old bridge; an in-place
 upgrade restarts compose services only, so an app still running (or paused)
 there stays on `agnes-apps` until something recreates it (AGN-001 /
-TEAG-138).
+TEAG-138). Such a container does not use `dataapps-egress-proxy`, so neither
+its host rules nor `EGRESS_ALLOW_PORTS` apply to it. A job runs in a container
+of its own, created for each run on `agnes-dataapps-internal`, so it always
+goes through the proxy.
 
 The host firewall below predates that and still applies to `agnes-apps`, where
 those older containers live. On a cloud VM their reach includes the instance
