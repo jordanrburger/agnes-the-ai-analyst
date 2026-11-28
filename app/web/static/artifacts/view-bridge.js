@@ -389,7 +389,7 @@
     for (var i = 0; i < parent.children.length; i++) {
       var el = parent.children[i];
       var style = window.getComputedStyle(el);
-      if (style.display === "none" || style.position === "fixed" || agnesOwned(el)) { continue; }
+      if (style.display === "none" || style.position === "fixed" || style.position === "absolute" || agnesOwned(el)) { continue; }
       var edge = style.display === "contents" ?
         (depth < 32 ? highestEdge(el, depth + 1) : 0) :
         el.getBoundingClientRect().top - px(style.marginTop);
@@ -484,7 +484,7 @@
   var READER_MS = 1500;
   var readerAt = 0;
   ["touchstart", "pointerdown", "keydown", "click"].forEach(function (name) {
-    window.addEventListener(name, function () { readerAt = Date.now(); }, { capture: true, passive: true });
+    window.addEventListener(name, function (event) { if (event.isTrusted) { readerAt = Date.now(); } }, { capture: true, passive: true });
   });
 
   function reportFit() {
