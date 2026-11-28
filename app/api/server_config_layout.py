@@ -1027,6 +1027,15 @@ FIELDS: dict[str, _Field] = {
         "deletes them, once the Background job retention switch is on. Queued and running jobs and "
         "agent runs stay. 0 keeps them forever.",
     },
+    "retention.extraction_runs_days": {
+        "label": "Keep extraction run details for",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long to keep the detail of every extraction run before the hourly cleanup replaces it with "
+        "one summary row per day. The newest runs of each source stay. 0 keeps everything.",
+    },
     "retention.web_journeys_days": {
         "label": "Keep chat timing samples for",
         "area": "privacy",
@@ -3963,15 +3972,6 @@ FIELDS: dict[str, _Field] = {
         "unmarked so the ones that need attention stand out. Off by default.",
         "control": "toggle",
     },
-    "features.mutation_success_toast": {
-        "label": "Confirm actions with a success message",
-        "area": "look",
-        "group": "Navigation & home",
-        "tier": "advanced",
-        "help": "An action whose success the page declares (saving a session annotation, starting a cache "
-        "warmup) confirms with a short success message. Off by default.",
-        "control": "toggle",
-    },
     "features.keboola_precision_notice": {
         "label": "Mark partitioned Keboola tables whose numbers lose precision",
         "area": "data",
@@ -5984,6 +5984,15 @@ FIELDS: dict[str, _Field] = {
         "display_scale": 1073741824,
         "help": "Most data one preview on BigQuery may process, estimated before it runs. "
         "Default 10 GiB; 0 removes the cap.",
+    },
+    "features.request_read_memo": {
+        "label": "Remember repeated reads in a request",
+        "area": "server",
+        "group": "Server",
+        "tier": "advanced",
+        "help": "Pages that load many pieces at once read each repeated row from the database once per "
+        "request. Turn off only if a page ever shows data that is out of date. On by default.",
+        "control": "toggle",
     },
     "features.admin_server_resources": {
         "label": "Show server resources to admins",

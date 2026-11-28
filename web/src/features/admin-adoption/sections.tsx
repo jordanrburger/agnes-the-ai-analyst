@@ -1,7 +1,6 @@
 import { AppLink } from '../../patterns/AppLink'
 import { PersonAvatar } from '../../patterns/PersonAvatar'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   IndexBody,
@@ -29,7 +28,6 @@ import {
 } from './api'
 import { formatNumber, formatUsd as dollars } from '../../patterns/numberFormat'
 
-const SEARCH_DELAY_MS = 250
 const PEOPLE = { one: 'person', other: 'people' }
 const SKILLS = { one: 'skill', other: 'skills' }
 const TOP_SKILLS = 10
@@ -45,15 +43,6 @@ export function formatUsd(value: number | null): string {
   if (value === 0) return '$0.00'
   if (value < 0.01) return '<$0.01'
   return dollars(value)
-}
-
-function useDebounced(value: string, delay: number): string {
-  const [debounced, setDebounced] = useState(value)
-  useEffect(() => {
-    const timer = setTimeout(() => setDebounced(value), delay)
-    return () => clearTimeout(timer)
-  }, [value, delay])
-  return debounced
 }
 
 function kpiTiles(kpis: AdoptionKpis): KpiTile[] {
@@ -234,7 +223,7 @@ function UsersTable({
   window: AdoptionWindow
   term: string
 }) {
-  const q = useDebounced(term.trim(), SEARCH_DELAY_MS)
+  const q = term.trim()
   const query = useQuery({
     queryKey: ['admin-adoption', 'top-users', window, q],
     queryFn: () => adoptionApi(api).topUsers(window, q),
@@ -282,12 +271,14 @@ export interface AdoptionContext {
   onWindowChange: (window: AdoptionWindow) => void
   term: string
   setTerm: (term: string) => void
+  committedTerm: string
   skillTerm: string
   setSkillTerm: (term: string) => void
 }
 
 export function adoptionSections(kpis: AdoptionKpis, context: AdoptionContext): DetailSection[] {
-  const { api, window, onWindowChange, term, setTerm, skillTerm, setSkillTerm } = context
+  const { api, window, onWindowChange, term, setTerm, committedTerm, skillTerm, setSkillTerm } =
+    context
   return [
     {
       id: 'overview',
@@ -326,7 +317,7 @@ export function adoptionSections(kpis: AdoptionKpis, context: AdoptionContext): 
         kpis.active_users > 0 || term ? (
           <ListSearch count={kpis.active_users} noun={PEOPLE} value={term} onChange={setTerm} />
         ) : undefined,
-      body: <UsersTable api={api} window={window} term={term} />,
+      body: <UsersTable api={api} window={window} term={committedTerm} />,
     },
   ]
 }

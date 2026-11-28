@@ -1694,8 +1694,15 @@ An entry may also carry `"reader_filters": ["country"]` and
   same arguments, under the same reader credential, reaches the upstream once and
   each entry gets its own copy of the answer; every entry still runs its own
   admission, gate, budget reservation, redaction and audit row. A call that fails,
-  answers with an error or is over the size limit is not shared, nor is any page
-  of a cursor-paged fetch. One refresh keeps at most `max_fetch_run_bytes` of
+  answers with an error or is over the size limit is not shared. A cursor-paged
+  fetch is shared as a whole: when several entries declare the same fetch (same
+  source, tool, resolved arguments, paging and extraction), the first walks the
+  pages and records each raw answer, and the others replay that walk page by
+  page through their own checks. A walk is kept only when it finished complete;
+  a follower whose call for a page differs from the recorded one (another
+  credential, another byte allowance) walks the whole fetch again from page one
+  with its own cursors, so a cursor is never sent upstream by an entry that did
+  not receive it. One refresh keeps at most `max_fetch_run_bytes` of
   shared answers, each charged seven times its size; an answer that does not
   fit still reaches the calls already waiting for it but is not kept, and once
   the store is full new calls go to the upstream unshared. An input built
@@ -5464,7 +5471,13 @@ link**; the created thread and reply carry `url`. A link grants no access.
   token, no read, no visit, no cursors). Every view frame also carries the
   presenter, which starts only when the viewer asks, and the frame bridge
   (`/_static/view-bridge.js`, see *The viewer's frame bridge* under *Security
-  model*). A view frame never follows the artifact. A `view` code
+  model*). A view frame never follows the artifact. The viewer adds `scheme=light` or `scheme=dark`,
+  the app's theme for that person (the early frame in `_artifact_open_frame.html` adds it from the page's
+  resolved `data-theme`, and the artifact page's compare dialog adds it too). Every version and Page embed with a known `scheme`, not only an inert preview,
+  loads `/_static/preview-scheme.js` first, which pins the document's `prefers-color-scheme` to it, so the
+  canvas follows the app's theme rather than the operating system's. The scheme is not part of a frame's
+  key: a theme change applies the next time the artifact opens, so switching it never mints another code or
+  records another read. A `view` code
   can also be minted for one Page (`page_id`) and opened at
   `/p/{s}/pages/{id}/v/{n}/embed?c=<code>&view=1`: the same helper (whose
   passage selections then name the Page), presenter, bridge and channel, the

@@ -58,6 +58,7 @@ frozen post-A3, so a NEW entry never carries a DuckDB backend without one).
 from __future__ import annotations
 
 import os
+import sys
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
@@ -1797,7 +1798,15 @@ def _build(key: str) -> Any:
         raise KeyError(f"no '{backend}' repository registered for '{key}' (known: {sorted(entry)})")
     module_path, class_name = entry[backend]
     klass = getattr(import_module(module_path), class_name)
-    return klass(_ARG_PROVIDERS[backend]())
+    repo = klass(_ARG_PROVIDERS[backend]())
+    if backend == DUCKDB:
+        system = getattr(sys.modules.get("src.db"), "_system_db_conn", None)
+        if system is not None:
+            try:
+                repo._memo_backing = system
+            except AttributeError:
+                pass
+    return repo
 
 
 # ---------------------------------------------------------------------------

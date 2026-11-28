@@ -1,4 +1,3 @@
-import { Link } from '@keboola/design'
 import { RefreshCwIcon } from '@keboola/design/icons'
 import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -12,6 +11,8 @@ import { SessionFileRow } from './SessionFileRow'
 import { deliverablesFirst, fileErrorMessage, type FileRef } from './sessionFiles'
 import type { LibrarySaves } from './useLibrarySaves'
 import type { SessionFilesState } from './useSessionFiles'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 const UNSUPPORTED =
   "Files for this conversation live in the engine's sandbox, and the engine connected to this instance doesn't expose them yet. Ask the assistant to include the content in its reply, or ask your operator about an engine upgrade."
@@ -72,8 +73,11 @@ export const SessionFilesPanel = ({
         subtitle={
           <>
             Files this conversation produced — deliverables first. Open one to preview it, download
-            a copy, or save it to your <Link href="/library">Library</Link> so it outlives the
-            session.
+            a copy, or save it to your{' '}
+            <AppLink href="/library" className={TEXT_LINK}>
+              Library
+            </AppLink>{' '}
+            so it outlives the session.
           </>
         }
         bar={{

@@ -107,6 +107,12 @@ export interface ArtifactDetailSearch {
   space_limit?: string
   space_q?: string
   q?: string
+  decisions_q?: string
+  pages_q?: string
+  space_items_q?: string
+  related_q?: string
+  references_q?: string
+  referenced_by_q?: string
 }
 
 type Prompt = 'rename' | 'password' | null
@@ -482,6 +488,7 @@ export function useArtifactDetailPage(
   })
 
   const editor = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (pageId?: string) => client.openEditor(artifactId, pageId),
     onSuccess: (copy) => {
       window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
@@ -569,10 +576,14 @@ export function useArtifactDetailPage(
         />
       ) : null
       if (artifact.status === 'trashed') return viewTabs
-      const offerBanner =
-        !context.is_owner && artifact.ownership_transfer?.status === 'pending' ? (
-          <OfferBanner api={api} artifactId={artifactId} offer={artifact.ownership_transfer} />
-        ) : null
+      const transfer = artifact.ownership_transfer
+      const offerBanner = (
+        <OfferBanner
+          api={api}
+          artifactId={artifactId}
+          offer={!context.is_owner && transfer?.status === 'pending' ? transfer : null}
+        />
+      )
       const expires = artifact.expires_at ? Date.parse(artifact.expires_at) : NaN
       const remaining = expires - Date.now()
       const reminder = (artifact.effective_expiry_reminder_days ?? 0) * 86400000

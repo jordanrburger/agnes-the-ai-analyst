@@ -75,7 +75,7 @@ export function NewAppDialog({
               }) as unknown as CreateAppBody,
         }),
       ),
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     onSuccess: () => onCreated(slug),
   })
 

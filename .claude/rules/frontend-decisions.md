@@ -448,7 +448,7 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D67: How does a mutation say that it worked?
 
-**Answer:** It declares it. `meta: { success: 'What happened.' }` on `useMutation` makes the query client show that sentence as a success toast; `meta: { success: { inPlace: true } }` says the page itself shows the result; a success toast in the mutation's own `onSuccess` also counts. There is no generic success toast. The declared toasts reach instances through the rollout switch `mutation_success_toast`. `web/src/patterns/ux-mutation-feedback.test.ts` fails a mutation that declares none of these; mutations written before it are `debt` in `web/ux-exemptions.json`, a list that only shrinks.
+**Answer:** It declares it. `meta: { success: 'What happened.' }` on `useMutation` makes the query client show that sentence as a success toast; `meta: { success: { inPlace: true } }` says the page itself shows the result; a success toast in the mutation's own `onSuccess` also counts. There is no generic success toast. `web/src/patterns/ux-mutation-feedback.test.ts` fails a mutation that declares none of these; its `debt` list in `web/ux-exemptions.json` is empty and its ceiling is 0.
 **Why:** Failure already reached the person through the query client, but success had no check, so an action could finish with no sign that it did; a generic "Saved" would say nothing about what happened.
 **Source:** TEAG-1301 (frontend lead call, 2026-11-04), `web/src/api/queryClient.ts`
 

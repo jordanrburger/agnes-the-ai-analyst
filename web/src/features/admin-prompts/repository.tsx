@@ -27,6 +27,7 @@ import {
 import { DialogShell } from '../../patterns/DialogShell'
 import { SectionCard } from '../../patterns/SectionCard'
 import { RepositoryDialog } from './RepositoryDialog'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const REPO_KEY = ['admin-prompts', 'repository'] as const
 const AGENTS_KEY = ['admin-prompts', 'agent-bindings'] as const
@@ -80,7 +81,7 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
   const [bindPath, setBindPath] = useState<string | null>(null)
   const [synced, setSynced] = useState<RepositorySync | null>(null)
   const [busy, setBusy] = useState(false)
-  const [search, setSearch] = useState('')
+  const { term: search, setTerm: setSearch } = useUrlSearchTerm()
 
   const refresh = async () => {
     await Promise.all([

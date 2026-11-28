@@ -1563,6 +1563,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="request_read_memo",
+        purpose="kill",
+        config_keys=("features", "request_read_memo"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Per-request read memo for GET and HEAD requests: the artifact, version, person, group and "
+            "sign-in settings rows a request reads several times hit the database once, and any write in "
+            "the request makes the next read go to the database again. ON by default. Off: every read "
+            "goes to the database, as before the memo; a kill switch in case a request ever shows a stale "
+            "row. Read at the start of every request, so a save applies to the next request."
+        ),
+    ),
+    Switch(
         name="guardrails",
         purpose="kill",
         config_keys=("guardrails", "enabled"),
@@ -2456,24 +2474,6 @@ SWITCHES: tuple[Switch, ...] = (
             "reloads; Cancel, Save and the other buttons in its footer close it as before. Off: "
             "dialogs and side panels close at once. Form pages and builders ask before leaving "
             "either way."
-        ),
-    ),
-    Switch(
-        name="mutation_success_toast",
-        purpose="rollout",
-        issue=6532,
-        introduced="2026-11-04",
-        config_keys=("features", "mutation_success_toast"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "An action whose success the page declares (saving or removing a session annotation, "
-            "saving or deleting a saved session view, starting a cache warmup) confirms with a "
-            "short success message. Off: those actions finish without a message, as before."
         ),
     ),
     Switch(

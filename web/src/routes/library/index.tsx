@@ -11,6 +11,7 @@ import {
   validateSearch as classicValidateSearch,
 } from '../../features/library-classic/state'
 import { pluginsDestinationOn } from '../../features/library-classic/switch'
+import { clearWhenChanged } from '../../patterns/listState'
 
 type RouteSearch = Record<string, string | 1 | undefined>
 
@@ -23,6 +24,7 @@ const SEARCH_KEYS = new Set<string>([
   'sel',
   'entity',
   'map',
+  'map_q',
   'doc',
   'open',
   'new',
@@ -45,6 +47,7 @@ function validateRouteSearch(raw: Record<string, unknown>): RouteSearch {
 }
 
 export const Route = createFileRoute('/library/')({
+  search: { middlewares: [clearWhenChanged('map', ['map_q'])] },
   validateSearch: validateRouteSearch,
   component: LibraryRoute,
 })

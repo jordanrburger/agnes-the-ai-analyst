@@ -47,6 +47,7 @@ import { ApiError, errorDetail } from '../../api/errors'
 import { toast } from '../../patterns/toast'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { formatNumber } from '../../patterns/numberFormat'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 export const RECORD_VIEWS = ['sessions', 'tokens', 'queries', 'sync'] as const
 export type RecordView = (typeof RECORD_VIEWS)[number]
@@ -1082,14 +1083,16 @@ function SearchableRows<T>({
   rowKey,
   searchText,
   noun,
+  param,
 }: {
   rows: T[]
   columns: Column<T>[]
   rowKey: (row: T) => string
   searchText: (row: T) => string[]
   noun: { one: string; other: string }
+  param: string
 }) {
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm(param)
   const shown = rows.filter((row) => matchesAllTerms(searchText(row), term))
   return (
     <>
@@ -1138,6 +1141,7 @@ function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
           </Note>
         ) : (
           <SearchableRows
+            param="skills_q"
             columns={skillColumns}
             rows={skills.top_skills}
             rowKey={(row) => row.skill}
@@ -1172,6 +1176,7 @@ function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
               empty="No new or updated skills in any week of this period."
             />
             <SearchableRows
+              param="contributors_q"
               columns={contributorColumns}
               rows={skills.contributors.map((row, position) => ({ ...row, position }))}
               rowKey={(row) => String(row.position)}

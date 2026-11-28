@@ -755,16 +755,16 @@ def test_the_entries_of_one_refresh_share_its_calls_and_no_other_refresh_does(
     assert run_dispatch.active() is None
 
 
-CURSOR = {"paging": {"cursor_arg": "after", "next_cursor_path": "next"}, "max_pages": 2}
+CURSOR = {"paging": {"cursor_arg": "after", "next_cursor_path": "next", "has_more_path": "more"}, "max_pages": 3}
 
 
 @pytest.mark.parametrize(
-    ("paging", "run_bytes", "upstream_calls"),
-    [({}, None, 1), (CURSOR, None, 2), ({}, 60, 2)],
-    ids=["shared", "cursor_paged_unshared", "past_the_byte_budget_unshared"],
+    ("paging", "run_bytes", "pages", "upstream_calls"),
+    [({}, None, 1, 1), (CURSOR, None, 3, 3), ({}, 60, 1, 2)],
+    ids=["shared", "cursor_paged_shared", "past_the_byte_budget_unshared"],
 )
 def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_audits_each_entry(
-    svc, repos, live, joined, registry, runner, monkeypatch, paging, run_bytes, upstream_calls
+    svc, repos, live, joined, registry, runner, monkeypatch, paging, run_bytes, pages, upstream_calls
 ):
     from app import instance_config
     from app.services import passthrough_call
@@ -778,10 +778,12 @@ def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_aud
     sent: list = []
     charged: list = []
     audited: list = []
-    answer = json.dumps({"items": [{"id": 900001}], "next": None})
 
     async def call_tool_async(source, tool_name, arguments=None, **kwargs):
         sent.append((tool_name, kwargs["caller_user_id"]))
+        page = int(str((arguments or {}).get("after") or "c1")[1:])
+        more = page < pages
+        answer = json.dumps({"items": [{"id": 900000 + page}], "next": f"c{page + 1}" if more else None, "more": more})
         return ToolCallResult(text=answer, data=json.loads(answer), is_error=False, response_bytes=len(answer))
 
     def gate(tool_id, arguments, ctx, *, consume_rate_limit):
@@ -803,8 +805,9 @@ def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_aud
     results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
     assert results["big"]["rows"] == results["other"]["rows"] == [[1]]
     assert sent == [("search_issues", VIEWER["id"])] * upstream_calls
-    assert len(charged) == 2 and audited == ["t-search_issues"] * 2
-    assert [call["inputs"]["issues"].rows for call in runner.calls] == [((900001,),)] * 2
+    assert len(charged) == 2 * pages and audited == ["t-search_issues"] * (2 * pages)
+    rows = tuple((900000 + page,) for page in range(1, pages + 1))
+    assert [call["inputs"]["issues"].rows for call in runner.calls] == [rows] * 2
 
 
 def test_plain_sql_entries_run_while_the_certified_entries_fetch(

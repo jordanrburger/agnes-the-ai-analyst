@@ -1,4 +1,4 @@
-import { Button, Link, Tooltip } from '@keboola/design'
+import { Button, Tooltip } from '@keboola/design'
 import { BookmarkPlus, Download, Eye, FileText, LibraryBig } from '@keboola/design/icons'
 import { ChatCaption, ChatThingList, type ChatThingTone } from '../../patterns/ChatBlocks'
 import { pluralize } from '../../patterns/pluralize'
@@ -6,6 +6,8 @@ import { formatBytes } from '../catalog-common/format'
 import type { SessionFile } from './api'
 import { downloadFile, type FileRef, withoutHelperScripts } from './sessionFiles'
 import type { LibrarySaves } from './useLibrarySaves'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 export interface FileChipsContext {
   chatId: string
@@ -92,9 +94,15 @@ export const FileChips = ({
             {saved?.status === 'saved' ? (
               <Tooltip tooltip="In Library" placement="top" triggerAsChild>
                 <Button variant="invisible" size="icon-xs" asChild>
-                  <Link href={saved.url} aria-label={`${file.name} in Library`}>
+                  <AppLink
+                    href={saved.url}
+                    external
+                    externalMark={false}
+                    aria-label={`${file.name} in Library`}
+                    className={TEXT_LINK}
+                  >
                     <LibraryBig aria-hidden />
-                  </Link>
+                  </AppLink>
                 </Button>
               </Tooltip>
             ) : (

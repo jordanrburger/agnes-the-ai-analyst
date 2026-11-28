@@ -145,6 +145,7 @@ export function RunsTab({
   }
   const older = loaded && loaded.key === newestKey ? loaded : null
   const loadOlder = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: async ({ before }: { before: string; key: string }) => {
       const token = generation.current
       return { page: await client.runs(id, before, query), token }

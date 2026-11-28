@@ -2,9 +2,10 @@
   (() => {
     if (window.top !== window || document.prerendering) return;
     try {
-      const { path, identity, artifact, plain, frame, csrf_token } = {{ spa_artifact_open }};
+      const { path, settings, identity, artifact, plain, frame, csrf_token } = {{ spa_artifact_open }};
       const url = new URL(path, location.origin);
       if (url.origin !== location.origin) return;
+      const headers = { Accept: 'application/json', 'X-CSRF-Token': csrf_token };
       const raw = location.hash.slice(1);
       let key = raw;
       try { key = decodeURIComponent(raw); } catch (_) {}
@@ -17,7 +18,7 @@
         credentials: 'include',
         cache: 'no-store',
         redirect: 'error',
-        headers: { Accept: 'application/json', 'X-CSRF-Token': csrf_token },
+        headers,
       }).catch(() => null);
       window.__agnesArtifactOpen = {
         artifact,
@@ -29,6 +30,16 @@
         hash: raw ? `#${raw}` : '',
       };
       window.addEventListener('pagehide', () => { delete window.__agnesArtifactOpen; }, { once: true });
+      const settingsUrl = settings ? new URL(settings, location.origin) : null;
+      if (settingsUrl && settingsUrl.origin === location.origin) {
+        window.__agnesArtifactSettings = {
+          identity,
+          url: settingsUrl.href,
+          at: Date.now(),
+          response: fetch(settingsUrl, { credentials: 'include', cache: 'no-store', redirect: 'error', headers }).catch(() => null),
+        };
+        window.addEventListener('pagehide', () => { delete window.__agnesArtifactSettings; }, { once: true });
+      }
     } catch (_) {}
   })();
 </script>

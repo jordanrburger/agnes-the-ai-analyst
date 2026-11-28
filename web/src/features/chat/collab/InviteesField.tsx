@@ -1,4 +1,4 @@
-import { Button, Label } from '@keboola/design'
+import { Button, FormGroup, Label } from '@keboola/design'
 import { useCallback } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { unwrap } from '../../../api/errors'
@@ -10,12 +10,14 @@ export const InviteesField = ({
   id,
   people,
   busy,
+  error,
   onChange,
 }: {
   api: ApiClient
   id: string
   people: readonly PersonOption[]
   busy: boolean
+  error?: string
   onChange: (people: PersonOption[]) => void
 }) => {
   const search = useCallback(
@@ -27,7 +29,7 @@ export const InviteesField = ({
     [api],
   )
   return (
-    <div className="tw:flex tw:flex-col tw:gap-2">
+    <FormGroup state={error ? 'error' : 'default'} className="tw:flex tw:flex-col tw:gap-2">
       <Label htmlFor={id}>People to invite</Label>
       <PersonPicker
         id={id}
@@ -62,6 +64,7 @@ export const InviteesField = ({
           ))}
         </ul>
       )}
-    </div>
+      {error && <FormGroup.Error role="alert">{error}</FormGroup.Error>}
+    </FormGroup>
   )
 }

@@ -336,6 +336,18 @@ class ArtifactViewerContext(_Out):
     status_bars: ArtifactViewerStatusBars | None = Field(
         default=None, description="The instance's status-bar settings, read on every request."
     )
+    has_pages: bool = Field(
+        default=False,
+        description="It has a published subpage besides its home page that is not in the trash; false when trashed or when knowledge spaces are off.",
+    )
+    is_space: bool = Field(default=False, description="It is a Space; false when trashed.")
+    knowledge_spaces_enabled: bool = Field(
+        default=False, description="The artifact_knowledge_spaces switch is on; false when trashed."
+    )
+    space_reader_enabled: bool = Field(
+        default=False,
+        description="The Space reader is on (artifact_knowledge_spaces and artifact_space_reader); false when trashed.",
+    )
 
 
 class ArtifactReachText(_Out):

@@ -22,7 +22,7 @@ import {
   emptyText,
   guestDiscussionNote,
 } from './comments'
-import { humanError } from '../../api/errorMessages'
+import { humanError, placeErrors } from '../../api/errorMessages'
 
 const FILTERS: { value: CommentFilter; label: string }[] = [
   { value: 'open', label: 'Open' },
@@ -96,7 +96,7 @@ export function CommentsSection({
       setConfirm(null)
       refresh()
     },
-    onError: (error) => setProblem(`Could not update the comment: ${error.message}`),
+    onError: (error) => setProblem(`Could not update the comment: ${humanError(error)}`),
   })
   const post = useMutation({
     mutationFn: () =>
@@ -105,6 +105,7 @@ export function CommentsSection({
         ...(title.trim() ? { title: title.trim() } : {}),
         ...(head ? { version: head } : {}),
       }),
+    meta: { errorShownInline: true },
     onSuccess: () => {
       toast.success('Comment posted')
       setTitle('')
@@ -112,8 +113,8 @@ export function CommentsSection({
       setFilter('open')
       refresh()
     },
-    onError: (error) => setProblem(`Could not post the comment: ${error.message}`),
   })
+  const posted = placeErrors(post.error, { title: [], body: ['too_large'] })
   const images = useCommentImages({
     artifactId,
     csrfToken,
@@ -227,10 +228,15 @@ export function CommentsSection({
           {problem}
         </Note>
       )}
+      {posted.rest && (
+        <Note tone="danger" role="alert">
+          Could not post the comment: {posted.rest}
+        </Note>
+      )}
       {data?.may_comment && (
         <div className="tw:flex tw:flex-col tw:gap-2" {...(imagesEnabled ? images.form : {})}>
           <p className="tw:m-0 tw:font-semibold">Write a document comment</p>
-          <FormGroup>
+          <FormGroup state={posted.at('title') ? 'error' : 'default'}>
             <Label htmlFor={ids.title}>Title (optional)</Label>
             <TextInput
               id={ids.title}
@@ -239,8 +245,11 @@ export function CommentsSection({
               placeholder="Positioning — round 1"
               onValueChange={setTitle}
             />
+            {posted.at('title') && (
+              <FormGroup.Error role="alert">{posted.at('title')}</FormGroup.Error>
+            )}
           </FormGroup>
-          <FormGroup>
+          <FormGroup state={posted.at('body') ? 'error' : 'default'}>
             <Label htmlFor={ids.body}>Comment (Markdown)</Label>
             <Textarea
               id={ids.body}
@@ -252,6 +261,9 @@ export function CommentsSection({
             {head && <FormGroup.Help>About v{head} (the current version).</FormGroup.Help>}
             {guestDiscussionNote(data?.guest_visibility) && (
               <FormGroup.Help>{guestDiscussionNote(data?.guest_visibility)}</FormGroup.Help>
+            )}
+            {posted.at('body') && (
+              <FormGroup.Error role="alert">{posted.at('body')}</FormGroup.Error>
             )}
             {images.problem && <FormGroup.Error role="alert">{images.problem}</FormGroup.Error>}
           </FormGroup>

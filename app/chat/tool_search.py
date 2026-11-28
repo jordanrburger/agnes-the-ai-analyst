@@ -191,6 +191,14 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
         prefixes=("documentation_",),
     ),
     ToolGroup(
+        id="away",
+        sentence=(
+            "For who is away and when, today or in a period such as next week (the Absences People imports), there is "
+            "a dedicated tool: find it with tool search."
+        ),
+        names=frozenset({"directory_search"}),
+    ),
+    ToolGroup(
         id="people",
         sentence=(
             "For people and colleagues (the directory, who handles what, capabilities, your Sharing Rules) there are dedicated "

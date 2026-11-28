@@ -30348,9 +30348,13 @@ export interface components {
             } | null;
             contract?: string | null;
             created_at: string;
+            destination_titles?: {
+                [key: string]: string;
+            } | null;
             evidence_digest: string;
             expires_at: string;
             id: string;
+            markdown_fields?: string[];
             origins?: components["schemas"]["FieldOriginOut"][] | null;
             owner_routed: boolean;
             payload_hash: string;
@@ -30377,9 +30381,13 @@ export interface components {
             } | null;
             contract?: string | null;
             created_at: string;
+            destination_titles?: {
+                [key: string]: string;
+            } | null;
             evidence_digest: string;
             expires_at: string;
             id: string;
+            markdown_fields?: string[];
             origins?: components["schemas"]["FieldOriginOut"][] | null;
             owner_routed: boolean;
             payload_hash: string;
@@ -32289,8 +32297,11 @@ export interface components {
             content_system?: components["schemas"]["ArtifactHeadSystem"] | null;
             design_system?: components["schemas"]["ArtifactHeadSystem"] | null;
             edit?: components["schemas"]["ArtifactEditEntry"] | null;
+            has_pages: boolean;
             is_admin: boolean;
             is_brain: boolean;
+            is_space: boolean;
+            knowledge_spaces_enabled: boolean;
             last_read?: components["schemas"]["ArtifactLastRead"] | null;
             level: string;
             may_start_chat: boolean;
@@ -32298,6 +32309,7 @@ export interface components {
             numbers: boolean;
             owner_name?: string | null;
             sharing?: components["schemas"]["ArtifactViewerSharing"] | null;
+            space_reader_enabled: boolean;
             status_bars?: components["schemas"]["ArtifactViewerStatusBars"] | null;
         };
         ArtifactViewerSharing: {

@@ -40,6 +40,7 @@ import {
   takeSnapshot,
 } from './earlyFrame'
 import { accessRequestHref, embedSrc, pageFrameKey, readingFrameKey } from './embed'
+import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import { GuestsDialog } from './GuestsDialog'
 import { READING_FRAME_SANDBOX, readerOrigin } from './frames'
 import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
@@ -145,6 +146,7 @@ import { offerItems } from './offer'
 import { WithShareOwnership } from '../share-dialog/useShareOwnership'
 import type { NoteItem } from '../../patterns'
 import { ReadingNow, cursorItems, usePresence } from './presence'
+import { usePageScroll } from './usePageScroll'
 import {
   AGNES_PANEL,
   agnesWasOpen,
@@ -302,6 +304,7 @@ export function useArtifactViewer(
   const narrow = useNarrow('(max-width: 767px)')
   const queryClient = useQueryClient()
   const [early] = useState(() => (enabled ? matchEarlyFrame(id, window.location) : null))
+  const scheme = useMotionEnv().dark ? 'dark' : 'light'
   const [adopted, setAdopted] = useState<HTMLIFrameElement | null>(null)
   const prepared = useMemo(
     () =>
@@ -346,43 +349,42 @@ export function useArtifactViewer(
     staleTime: 60_000,
   })
   const redesigned = spaceContext.data?.settings_redesign_enabled === true
-  const spacesOn =
-    !!spaceContext.data?.knowledge_spaces_enabled && !!spaceContext.data?.space_reader_enabled
+  const viewerFlags = viewer && typeof viewer.has_pages === 'boolean' ? viewer : undefined
+  const pageFlags = spaceContext.data ?? viewerFlags
+  const flagsKnown = spaceContext.isSuccess || !!viewerFlags
+  const flagsPending = spaceContext.isPending && !viewerFlags
+  const spacesOn = !!pageFlags?.knowledge_spaces_enabled && !!pageFlags?.space_reader_enabled
   const trail = useSpaceTrail(api, id, data?.share_id, search, spacesOn)
-  const spaceHome = useSpaceHome(api, id, spacesOn && !!spaceContext.data?.is_space)
+  const spaceHome = useSpaceHome(api, id, spacesOn && !!pageFlags?.is_space)
   const navigationOff =
     !at(viewer?.level, 'manage') &&
     (trail.steps.length > 0
       ? trail.steps[0]!.navigation === false
-      : !!spaceContext.data?.is_space && spaceHome.data?.navigation_enabled === false)
+      : !!pageFlags?.is_space && spaceHome.data?.navigation_enabled === false)
   const steps = navigationOff ? [] : trail.steps
   const appearsIn = useQuery({
     queryKey: ['artifact-detail', id, 'spaces'],
     queryFn: () => artifactDetailApi(api).spaces(id),
     enabled:
-      afterSecond &&
-      spacesOn &&
-      !navigationOff &&
-      trail.steps.length === 0 &&
-      !spaceContext.data?.is_space,
+      afterSecond && spacesOn && !navigationOff && trail.steps.length === 0 && !pageFlags?.is_space,
     staleTime: 60_000,
   })
   const contentsKnown =
     !early ||
-    (spaceContext.isSuccess &&
-      (spaceContext.data.has_pages ||
+    (flagsKnown &&
+      (!!pageFlags?.has_pages ||
         !spacesOn ||
         trail.steps.length > 0 ||
-        (spaceContext.data.is_space
+        (pageFlags?.is_space
           ? at(viewer?.level, 'manage') || spaceHome.isSuccess
           : appearsIn.isSuccess)))
   const readContents =
     !trail.pending &&
-    (!!spaceContext.data?.has_pages ||
+    (!!pageFlags?.has_pages ||
       (spacesOn &&
         !navigationOff &&
         (trail.steps.length > 0 ||
-          !!spaceContext.data?.is_space ||
+          !!pageFlags?.is_space ||
           (appearsIn.data?.data.length ?? 0) > 0)))
   const hasContents = contentsKnown ? readContents : early!.contents
   const [contentsChoice, setContentsChoice] = useState<boolean | null>(() => {
@@ -1221,7 +1223,7 @@ export function useArtifactViewer(
     )
       autoPresent.current = { slide: null }
   }, [data, presentable, askedPage])
-  const pagesWanted = !!spaceContext.data?.has_pages || !!askedPage
+  const pagesWanted = !!pageFlags?.has_pages || !!askedPage
   const pageList = useQuery({
     ...pagesQuery(api, id),
     enabled: enabled && pagesWanted,
@@ -1250,6 +1252,17 @@ export function useArtifactViewer(
   const [sourceSid, setSourceSid] = useState<string | null>(null)
   const [bpMarks, setBpMarks] = useState<{ marks: BpMark[]; edge: number | null } | null>(null)
   const scrollFeed = useMemo(() => new ScrollFeed(), [])
+  const pageScroll = usePageScroll({
+    eligible:
+      !presenting && !comparing && (narrow || (panel === null && !(contentsOpen && hasContents))),
+    holding: presenting,
+    onOffset: (y) => {
+      scrolled.current = y
+      scrollFeed.set(0)
+    },
+  })
+  const pageScrollOn = useRef(pageScroll.active)
+  pageScrollOn.current = pageScroll.active
   const sourceCard = useSourceCard(api, id, brainArtifact ? sourceSid : null, showing, head)
   const brainSentences = useBrainSentences(api, brainArtifact, showing, head)
   const bpSentencesRef = useRef<BpSentence[] | null>(null)
@@ -1293,10 +1306,15 @@ export function useArtifactViewer(
     translatedFrom: (t: { id: string }) => translated[t.id] ?? null,
     api,
     id: enabled && afterFirst ? id : '',
-    imagesEnabled: !!spaceContext.data?.knowledge_spaces_enabled,
+    imagesEnabled: !!pageFlags?.knowledge_spaces_enabled,
     pages: pageTitles,
+    allPages: flagsPending
+      ? undefined
+      : pageList.isSuccess
+        ? Object.keys(pageTitles).length > 0
+        : !!pageFlags?.has_pages,
     pagesPending:
-      (!askedPage && !trashed && !artifact.isError && spaceContext.isPending) ||
+      (!askedPage && !trashed && !artifact.isError && flagsPending) ||
       (pagesWanted && pageList.isPending),
     onOpenPage: data?.url
       ? (pageId: string) =>
@@ -1455,7 +1473,7 @@ export function useArtifactViewer(
       ...frameExtraRef.current,
     })
     if (scrollTo.current !== null) {
-      postToFrame({ type: 'pub-scroll-to', y: scrollTo.current })
+      pageScroll.restore(scrollTo.current, frameRef.current)
       scrollTo.current = null
     }
     if (pendingReveal.current) {
@@ -1534,6 +1552,7 @@ export function useArtifactViewer(
       } else if (msg.type === 'pub-edit-tip-shown') {
         setTipShown(true)
       } else if (msg.type === 'pub-scroll') {
+        if (pageScrollOn.current) return
         const y = Number(msg.y)
         scrolled.current = Number.isFinite(y) && y > 0 ? y : 0
         scrollFeed.set(scrolled.current)
@@ -1723,12 +1742,29 @@ export function useArtifactViewer(
       ? (slideOf(Number(anchor.split('=')[1] ?? '1')) ?? 1)
       : null
     const section = anchor && !thread && !slide && SECTION_RE.test(anchor) ? anchor : null
-    if (presentingRef.current && !slide) leavePresenting()
+    const listedPage = request.page
+      ? (pageList.data ?? []).find((p) => p.id === request.page)
+      : undefined
+    const wantedPage = request.page
+      ? (request.pageVersion ?? listedPage?.head_version ?? null)
+      : null
+    const inShown =
+      request.share === data.share_id &&
+      (request.page
+        ? onPage &&
+          shownPageRef.current === request.page &&
+          wantedPage !== null &&
+          wantedPage === pageVersion
+        : !onPage && (request.version ?? head) === showing)
+    if (presentingRef.current && !slide) {
+      if (inShown && !thread) pageScroll.forgetResume()
+      leavePresenting()
+    }
     if (request.share !== data.share_id) {
       const path = trail.pending ? [] : trail.steps.map((step) => step.shareId)
       const spaces = spaceTrailFor(
         path,
-        { shareId: data.share_id, isSpace: !!spaceContext.data?.is_space },
+        { shareId: data.share_id, isSpace: !!pageFlags?.is_space },
         request.share,
       )
       setNavigating(true)
@@ -1755,14 +1791,7 @@ export function useArtifactViewer(
       window.history.replaceState(window.history.state, '', `${pathname}${query}#${section}`)
     }
     if (request.page) {
-      const listed = (pageList.data ?? []).find((p) => p.id === request.page)
-      const wanted = request.pageVersion ?? listed?.head_version ?? null
-      if (
-        onPage &&
-        shownPageRef.current === request.page &&
-        wanted !== null &&
-        wanted === pageVersion
-      ) {
+      if (inShown) {
         inPlace()
         return
       }
@@ -1781,8 +1810,7 @@ export function useArtifactViewer(
         .finally(() => setNavigating(false))
       return
     }
-    const wanted = request.version ?? head
-    if (!onPage && wanted === showing) {
+    if (inShown) {
       inPlace()
       return
     }
@@ -2055,7 +2083,7 @@ export function useArtifactViewer(
                       : null
                   }
                   artifactId={id}
-                  imagesEnabled={!!spaceContext.data?.knowledge_spaces_enabled}
+                  imagesEnabled={!!pageFlags?.knowledge_spaces_enabled}
                   owner={manage ? null : (viewer?.owner_name ?? '')}
                 />
               )
@@ -2226,7 +2254,7 @@ export function useArtifactViewer(
         ? {
             label: 'Contents',
             body:
-              !contentsKnown && !spaceContext.isSuccess ? (
+              !contentsKnown && !flagsKnown ? (
                 <StateView state="loading" message="Loading the contents…" />
               ) : (
                 <Contents
@@ -2235,7 +2263,7 @@ export function useArtifactViewer(
                   title={a.title || 'Untitled artifact'}
                   url={a.url}
                   shareId={a.share_id}
-                  isSpace={!navigationOff && !!spaceContext.data?.is_space}
+                  isSpace={!navigationOff && !!pageFlags?.is_space}
                   trail={steps}
                   pageId={search.page}
                   changed={changedList.data ? isChanged : undefined}
@@ -2245,6 +2273,7 @@ export function useArtifactViewer(
           }
         : null,
     leadingOpen: contentsOpen,
+    pageScroll: pageScroll.active,
     onLeadingChange: setContentsOpen,
     presenting,
     onPresentingChange: (next: boolean) => {
@@ -2276,7 +2305,7 @@ export function useArtifactViewer(
           : onPage
             ? [...trail.crumbs, { label: a.title || 'Untitled artifact', href: homeHref() }]
             : trail.crumbs,
-      lead: <Lead space={!!spaceContext.data?.is_space} />,
+      lead: <Lead space={!!pageFlags?.is_space} />,
       title: onPage
         ? (viewedPage?.title ?? (pageMissing ? 'Page not found' : ''))
         : a.title || 'Untitled artifact',
@@ -2305,7 +2334,7 @@ export function useArtifactViewer(
             publicLinks={bootstrap.artifacts?.public_links !== false}
             instanceName={bootstrap.instance.name}
             designFallback={designFallback}
-            space={!!spaceContext.data?.is_space}
+            space={!!pageFlags?.is_space}
             data={
               <DataMark
                 state={live.state}
@@ -2478,14 +2507,14 @@ export function useArtifactViewer(
                 }
               : undefined,
           space: spacesOn
-            ? { isSpace: !!spaceContext.data?.is_space, open: () => setSettings('pd-space') }
+            ? { isSpace: !!pageFlags?.is_space, open: () => setSettings('pd-space') }
             : undefined,
           copy,
           watch: () => setWatching(true),
           rename: () => setDialog({ kind: 'rename' }),
           versions: () => setSettings('pd-versions'),
           status:
-            narrow && !spaceContext.data?.is_space && (a.status === 'draft' || a.status === 'final')
+            narrow && !pageFlags?.is_space && (a.status === 'draft' || a.status === 'final')
               ? at(a.viewer?.level, 'manage')
                 ? {
                     label: a.status === 'final' ? 'Status: Final' : 'Status: Draft',
@@ -2610,7 +2639,8 @@ export function useArtifactViewer(
             <ArtifactFrame
               key={viewedPage.id}
               sandbox={READING_FRAME_SANDBOX}
-              onFrame={frameFor.page}
+              onFrame={pageScroll.track(frameFor.page)}
+              fitHeight={pageScroll.height}
               bare
               title={`${viewedPage.title || 'Untitled page'}, a page of ${a.title || 'Untitled artifact'}`}
               seed={`${a.id}:${viewedPage.id}`}
@@ -2626,6 +2656,7 @@ export function useArtifactViewer(
                   reading: true,
                   utm: campaign,
                   lang,
+                  scheme,
                   hash: documentHash(window.location.hash),
                 })
               }
@@ -2734,13 +2765,14 @@ export function useArtifactViewer(
         ) : (
           <ArtifactFrame
             sandbox={READING_FRAME_SANDBOX}
-            onFrame={frameFor.reading}
             bare
             title={`${a.title || 'Untitled artifact'}, version ${showing}`}
             seed={a.id}
             openHref={a.url ? withLanguage(a.url, lang) : a.url}
             accessHref={accessRequestHref(a.url)}
             loadKey={readingKey}
+            onFrame={pageScroll.track(frameFor.reading)}
+            fitHeight={pageScroll.height}
             prepared={readingKey === preparedKey ? prepared : null}
             overlay={
               brainArtifact && bpMarks ? (
@@ -2766,6 +2798,7 @@ export function useArtifactViewer(
                   reading: true,
                   utm: campaign,
                   lang,
+                  scheme,
                   hash: documentHash(window.location.hash),
                   onTicket: (value) => setTicket({ key: `${showing}`, value }),
                 },

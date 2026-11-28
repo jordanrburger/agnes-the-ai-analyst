@@ -8840,6 +8840,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "save applies at the next run without a restart."
             ),
         },
+        "extraction_runs_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": (
+                "How many days to keep the detail of every extraction run (SharePoint crawls and their shards) "
+                "before the hourly extraction-runs-prune job deletes it and keeps one summary row per day, "
+                "connection, status and phase (runs, files, tokens, estimated cost). The newest runs of each "
+                "connection are always kept. 0 = keep everything. Read fresh on every run, so a save applies at "
+                "the next run without a restart."
+            ),
+        },
         "web_journeys_days": {
             "kind": "int",
             "default": 90,
@@ -12417,6 +12428,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "keeps serving whatever was already recorded."
             ),
         },
+        "request_read_memo": {
+            "kind": "bool",
+            "default": _flag_default("features", "request_read_memo", True),
+            "hint": (
+                "Per-request read memo for GET and HEAD requests. ON (default): rows a request "
+                "reads several times hit the database once, and a write in the same request makes "
+                "the next read go to the database again. OFF: every read goes to the database — "
+                "a kill switch in case a request ever shows a stale row. Read at the start of "
+                "every request."
+            ),
+        },
         "onboarding_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "onboarding_enabled", True),
@@ -12631,14 +12653,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Admin -> Apps shows app states with the shared status marks; a running app stays "
                 "unmarked. OFF: the coloured state badges."
-            ),
-        },
-        "mutation_success_toast": {
-            "kind": "bool",
-            "default": _flag_default("features", "mutation_success_toast", False),
-            "hint": (
-                "An action whose success the page declares (saving a session annotation, starting a "
-                "cache warmup) confirms with a short success message. OFF: no message, as before."
             ),
         },
         "keboola_precision_notice": {

@@ -11,7 +11,7 @@ import {
   type OverflowMenuItem,
 } from '../../../../patterns'
 import { StateView } from '../../../../patterns/StateView'
-import { toast } from '../../../../patterns/toast'
+import { flashToast, toast } from '../../../../patterns/toast'
 import { copyText, publishedText } from '../../../../patterns/useCopy'
 import { FilePreviewDialog } from '../../../../features/chat/FilePreviewDialog'
 import { ShareDialog } from '../../../../features/share-dialog/ShareDialog'
@@ -89,6 +89,7 @@ function FileRoute() {
         ? collections.remove(file.collection_id)
         : client.remove(file.collection_id, file.id),
     onSuccess: (_data, file) => {
+      flashToast(file.collection_single ? 'Collection deleted.' : 'File deleted.')
       window.location.assign(
         file.collection_single
           ? '/library'

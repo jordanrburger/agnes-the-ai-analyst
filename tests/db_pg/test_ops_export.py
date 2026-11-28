@@ -807,6 +807,39 @@ def test_graph_onboarding_dates_each_step_of_a_source_kind_and_counts_admin_chan
     }
 
 
+def test_the_extraction_runs_export_counts_pruned_runs_through_the_daily_summary(env):
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.repositories import extraction_runs_repo
+
+    engine = get_engine()
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM extraction_run_days"))
+        conn.execute(sa.text("DELETE FROM extraction_runs"))
+        for index, age in enumerate((60, 60, 59, 58, 2)):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO extraction_runs (id, connection_id, status, phase, started_at) "
+                    "VALUES (:id, 'c1', :status, 'ingest', now() - make_interval(days => :age))"
+                ),
+                {"id": f"r{index}", "status": "failed" if index == 1 else "done", "age": age},
+            )
+
+    def exported():
+        with engine.connect() as conn:
+            return conn.execute(sa.text("SELECT COALESCE(SUM(runs), 0) FROM ops_extraction_runs_daily")).scalar()
+
+    before = exported()
+    pruned = extraction_runs_repo().prune_history_batch(
+        "c1", before=datetime.now(UTC) - timedelta(days=30), keep=[], limit=100
+    )
+    with engine.connect() as conn:
+        detail = conn.execute(sa.text("SELECT count(*) FROM extraction_runs")).scalar()
+
+    assert (before, pruned, detail, exported()) == (5, 4, 1, 5)
+
+
 _ONTOLOGY_DOCUMENT = {
     "version": "0.1.0",
     "semantic_model": [

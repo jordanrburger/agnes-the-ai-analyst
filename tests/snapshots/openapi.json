@@ -13083,6 +13083,21 @@
             "title": "Created At",
             "type": "string"
           },
+          "destination_titles": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The title of each destination in content.destination that is an artifact the reader can open, keyed like content.destination. A destination the reader cannot open has no entry; null when none has one.",
+            "title": "Destination Titles"
+          },
           "evidence_digest": {
             "title": "Evidence Digest",
             "type": "string"
@@ -13095,6 +13110,14 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "markdown_fields": {
+            "description": "The fields of content.payload.input that the action's contract declares as Markdown (artifact.update's markdown), so a client may show a rendered preview of them beside the exact text.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Markdown Fields",
+            "type": "array"
           },
           "origins": {
             "anyOf": [
@@ -13280,6 +13303,21 @@
             "title": "Created At",
             "type": "string"
           },
+          "destination_titles": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The title of each destination in content.destination that is an artifact the reader can open, keyed like content.destination. A destination the reader cannot open has no entry; null when none has one.",
+            "title": "Destination Titles"
+          },
           "evidence_digest": {
             "title": "Evidence Digest",
             "type": "string"
@@ -13292,6 +13330,14 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "markdown_fields": {
+            "description": "The fields of content.payload.input that the action's contract declares as Markdown (artifact.update's markdown), so a client may show a rendered preview of them beside the exact text.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Markdown Fields",
+            "type": "array"
           },
           "origins": {
             "anyOf": [
@@ -28457,6 +28503,12 @@
             ],
             "description": "How the caller edits it with the web editor switch on; null when they cannot edit it from the web."
           },
+          "has_pages": {
+            "default": false,
+            "description": "It has a published subpage besides its home page that is not in the trash; false when trashed or when knowledge spaces are off.",
+            "title": "Has Pages",
+            "type": "boolean"
+          },
           "is_admin": {
             "title": "Is Admin",
             "type": "boolean"
@@ -28465,6 +28517,18 @@
             "default": false,
             "description": "Agnes Brain publishes it (a Brain Space or Brain Page) and the brain_pages switch is on: a Brain Page carries Suggested changes for people who may decide them and a source note beside each sentence, and readers can suggest text.",
             "title": "Is Brain",
+            "type": "boolean"
+          },
+          "is_space": {
+            "default": false,
+            "description": "It is a Space; false when trashed.",
+            "title": "Is Space",
+            "type": "boolean"
+          },
+          "knowledge_spaces_enabled": {
+            "default": false,
+            "description": "The artifact_knowledge_spaces switch is on; false when trashed.",
+            "title": "Knowledge Spaces Enabled",
             "type": "boolean"
           },
           "last_read": {
@@ -28530,6 +28594,12 @@
               }
             ],
             "description": "Who can open it, for the bar's sharing mark; null when it could not be read."
+          },
+          "space_reader_enabled": {
+            "default": false,
+            "description": "The Space reader is on (artifact_knowledge_spaces and artifact_space_reader); false when trashed.",
+            "title": "Space Reader Enabled",
+            "type": "boolean"
           },
           "status_bars": {
             "anyOf": [

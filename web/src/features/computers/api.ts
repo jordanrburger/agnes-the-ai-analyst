@@ -120,7 +120,7 @@ export function useHand() {
   })
   const give = useMutation({
     mutationFn: (computer: Pick<Computer, 'id'>) => computersApi.handBack(computer.id),
-    meta: { success: 'Handed back. The agent carries on' },
+    meta: { success: 'Screen handed back.' },
     onSuccess: settle,
   })
   return { take, give }

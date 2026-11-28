@@ -59,6 +59,9 @@ said. You need:
    channel, email or person is involved.
 5. **Outputs.** What leaves the process and where it goes. A destination is
    always named in advance; it is never decided by an agent while running.
+   The `note` of `artifact.update` is the new version's note: a short fixed
+   text such as `note: Weekly brief`. A step's output goes in `markdown`,
+   never in `note`; a note over 200 characters is cut short.
 6. **Approvals.** For each outside write: none, an agent, a person, or both.
    Ask the user; do not choose `none` for them on anything that reaches other
    people unless they say so. A person's OK is the approval on the write itself
@@ -135,6 +138,8 @@ YAML or JSON. Keep it small.
   to start from a form: flat shorthand fields only, and nobody in `by` may also be a
   `person(...)` approver), `bindings`, `do` (ordered `{name: body}` steps; names are unique and
   become references like `$read.output`).
+- Bind an agent by its slug, never by its id: `{agent: default}` for the owner's
+  default agent, `{agent: <slug>}` for another of their agents.
 - Step kinds: `agent` (a named agent works on a `task` with read-only `tools`
   and a typed `output_schema`), `call` (one action from the contract list with
   `input` and, for writes, an explicit `approval`), `human`, `workflow`, `by`

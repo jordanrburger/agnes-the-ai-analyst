@@ -44,10 +44,37 @@ describe('action labels', () => {
     )
   })
 
-  it('shows the plain label with the contract id on a secondary line', () => {
+  it('leads with what happens and where, naming the artifact by its title', () => {
+    show(
+      { artifact: 'art-1', markdown: 'x', note: 'Staged by the brief' },
+      { destination_titles: { artifact: 'Staged list prices' } },
+    )
+    expect(screen.getByText(/^Publishes a new version/).textContent).toBe(
+      'Publishes a new version of the artifact Staged list prices, with the note “Staged by the brief”.',
+    )
+    expect(screen.getByText('Staged list prices', { selector: 'strong' })).toBeInTheDocument()
+    expect(screen.getByTitle('art-1').textContent).toBe('Staged list prices')
+    expect(screen.queryByText('art-1')).toBeNull()
+    expect(screen.queryByText('artifact.update')).toBeNull()
+    expect(screen.getByText(/^Asked/).textContent).toMatch(/· expires .+ · sent exactly as shown$/)
+  })
+
+  it('names a row only when it sends exactly the destination it names', () => {
+    show(
+      { artifact: 'art-2', markdown: 'x' },
+      { destination_titles: { artifact: 'Staged list prices' } },
+    )
+    expect(screen.getByText('art-2')).toBeInTheDocument()
+    expect(screen.queryByTitle('art-1')).toBeNull()
+    expect(screen.getAllByText('Staged list prices')).toHaveLength(1)
+  })
+
+  it('keeps the id on hover when the reader cannot open the artifact', () => {
     show({ markdown: 'x' })
-    expect(screen.getByText('Update an artifact')).toBeInTheDocument()
-    expect(screen.getByText('artifact.update')).toBeInTheDocument()
+    expect(screen.getByText(/^Publishes a new version/).textContent).toBe(
+      'Publishes a new version of an artifact you can’t open.',
+    )
+    expect(screen.getByText('an artifact you can’t open')).toHaveAttribute('title', 'art-1')
   })
 })
 
@@ -97,9 +124,45 @@ describe('exactly what is sent', () => {
     expect(region('Full action (JSON)').textContent).toContain('"markdown": "hello"')
   })
 
-  it('keeps the raw destination visible', () => {
-    show({ markdown: 'x' })
-    expect(screen.getByText('art-1', { selector: 'span' })).toBeInTheDocument()
+  it('keeps the raw destination visible for an action without a lead sentence', () => {
+    show({}, {
+      contract: 'slack.post_message',
+      content: {
+        destination: { channel: '#c' },
+        payload: { contract: 'slack.post_message', input: { text: 'hi' } },
+        evidence: {},
+      },
+    } as unknown as Partial<WorkflowApproval>)
+    expect(screen.getByText('#c', { selector: 'span' })).toBeInTheDocument()
+  })
+})
+
+describe('a field the contract declares as Markdown', () => {
+  const declared = { markdown_fields: ['markdown'] } as Partial<WorkflowApproval>
+
+  it('shows a rendered preview first and the exact text one click away', () => {
+    const text = '# Staged prices\n\n**Rule:** list = cost ÷ 0.7576'
+    show({ markdown: text, note: 'n' }, declared)
+    expect(screen.getByText('Staged prices', { selector: 'strong' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Markdown' })).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: 'Exact text' }))
+    expect(region('Markdown').textContent).toBe(text)
+  })
+
+  it('renders HTML in the preview as text, never as markup', () => {
+    const { container } = show(
+      { markdown: '<table><tr><td>1</td></tr></table>', note: 'n' },
+      declared,
+    )
+    expect(container.querySelector('table')).toBeNull()
+    expect(container.textContent).toContain('<table><tr><td>1</td></tr></table>')
+  })
+
+  it('keeps the invisible-characters warning above either view', () => {
+    show({ markdown: 'pay\u202E 100' }, declared)
+    expect(screen.getAllByText('Contains invisible characters').length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('radio', { name: 'Exact text' }))
+    expect(screen.getAllByText('Contains invisible characters').length).toBeGreaterThan(0)
   })
 })
 

@@ -2638,7 +2638,7 @@ The check, without a model, that everything an activated Workflow depends on exi
 _Avoid_: Health check, preflight
 
 **Disclosure Acknowledgement**:
-The owner's confirmation, when activating a Workflow, that data its steps read may reach one place it writes to (a Slack channel, an artifact, an email recipient). There is one per destination, listing by readable name every table, Collection, web page or other source whose data may land there, and it covers exactly those sources: a source added to that destination later needs a new one. It is recorded as one entry per source and destination, which a write checks before it runs. Shown as "Where data goes" in the activation dialog.
+The owner's confirmation, when activating a Workflow, that data its steps read may reach one place it writes to (a Slack channel, an artifact, an email recipient). There is one per destination, listing by readable name every table, Collection, web page or other source whose data may land there, and it covers exactly those sources: a source added to that destination later needs a new one. It is recorded as one entry per source and destination, which a write checks before it runs. Shown as "Where data goes" in the activation dialog: one summary of the sources and of the places their data may reach, with who can open each place, and one confirmation that gives the acknowledgement for every destination at once.
 _Avoid_: Disclosure pair (for what the owner ticks), consent
 
 **Run Card**:

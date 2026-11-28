@@ -3037,6 +3037,12 @@ def _run_ops_export(payload: dict) -> dict:
     )
 
 
+def _run_extraction_runs_prune(payload: dict) -> dict:
+    from app.worker.kinds_extraction_runs_prune import run_extraction_runs_prune
+
+    return run_extraction_runs_prune(payload)
+
+
 def _run_jobs_prune(payload: dict) -> dict:
     from app.worker.kinds_jobs_prune import run_jobs_prune
 
@@ -4023,6 +4029,15 @@ def register_all_kinds() -> None:
             handler=_run_ops_export,
             lane=LIGHT_LANE,
             lease_seconds=RUN_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="extraction-runs-prune",
+            handler=_run_extraction_runs_prune,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
         )
     )

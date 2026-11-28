@@ -351,6 +351,7 @@ export function InboxPage({
     [queryClient],
   )
   const markRead = useMutation({
+    meta: { success: { inPlace: true } },
     mutationKey: INBOX_MUTATION,
     mutationFn: (item: NotificationItem) => client.markRead(item.id),
     onMutate: (item) => {
@@ -401,6 +402,7 @@ export function InboxPage({
     })
   }, [queryClient, refreshNotifications])
   const openPage = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: async ({ item, href }: { item: NotificationItem; href: string }) => {
       if (!item.read_at) await client.markRead(item.id)
       return href

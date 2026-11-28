@@ -56,6 +56,7 @@ import {
   type SourceRecord,
 } from './knowledge'
 import type { FacetParam } from './state'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const FACET_OF_TYPE: Record<string, FacetParam> = {
   client: 'client',
@@ -215,8 +216,6 @@ interface ExplorerArgs {
   onViewChange: (view: KnowledgeMapView) => void
 }
 
-const SEARCH_DELAY_MS = 220
-
 interface TrailStep {
   id: string
   name: string
@@ -267,15 +266,6 @@ function useTrail(entityId: string | undefined, name: string | undefined) {
   }
 }
 
-function useDebounced(value: string, delay: number) {
-  const [settled, setSettled] = useState(value)
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSettled(value), delay)
-    return () => window.clearTimeout(timer)
-  }, [value, delay])
-  return settled
-}
-
 function copyLink(href: string, name: string) {
   return copyText(href, {
     copied: `Link to ${name} copied`,
@@ -320,8 +310,8 @@ export function KnowledgeExplorer({
     onBack(steps)
   }
 
-  const [query, setQuery] = useState('')
-  const term = useDebounced(query.trim(), SEARCH_DELAY_MS)
+  const { term: query, setTerm: setQuery, committed } = useUrlSearchTerm('map_q')
+  const term = committed.trim()
   const found = useQuery({
     queryKey: KNOWLEDGE_KEYS.search(term),
     queryFn: () => knowledge.client.search(term),

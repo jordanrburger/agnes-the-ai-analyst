@@ -223,7 +223,8 @@ def test_readiness_names_an_agent_that_may_not_use_its_step_tool(monkeypatch, ag
     from src.workflows import rights
 
     monkeypatch.setattr(
-        "src.repositories.agents_repo", lambda: types.SimpleNamespace(get_by_slug=lambda owner, slug: agent)
+        "src.repositories.agents_repo",
+        lambda: types.SimpleNamespace(get_by_slug=lambda owner, slug, **_: agent, get_by_id=lambda ref, **_: None),
     )
     monkeypatch.setattr(mcp_policy, "agent_tool_policy", lambda agent_id: policy)
     found = rights.agent_tool_gap("u1", "reader", "t_list")

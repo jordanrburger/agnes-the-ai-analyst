@@ -61,6 +61,7 @@ export function EventWebhookSection({ api, show }: { api: ApiClient; show: Workf
   const fail = (error: unknown) => setProblem(workflowError(error))
 
   const save = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: () => client.setEventWebhook(id, url.trim()),
     onSuccess: (result) => {
       closeEditor()
@@ -70,6 +71,7 @@ export function EventWebhookSection({ api, show }: { api: ApiClient; show: Workf
     onError: fail,
   })
   const rotate = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: () => client.rotateEventWebhookSecret(id),
     onSuccess: (result) => {
       setRotating(false)

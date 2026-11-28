@@ -1,4 +1,4 @@
-import { Badge, Button, Link, Tooltip } from '@keboola/design'
+import { Badge, Button, Tooltip } from '@keboola/design'
 import { useState } from 'react'
 import { AppLink } from '../../patterns/AppLink'
 import { httpHref } from './artifactTarget'
@@ -11,6 +11,7 @@ import {
   STRIP_VISIBLE,
 } from './artifactStrip'
 import type { ConversationArtifact } from './model'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 export interface StripDock {
   can: (item: ConversationArtifact) => boolean
@@ -23,9 +24,9 @@ const Row = ({ item, dock }: { item: ConversationArtifact; dock: StripDock | nul
   return (
     <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-1.5">
       {href ? (
-        <Link href={href} target="_blank" rel="noopener">
+        <AppLink href={href} external className={TEXT_LINK}>
           {rowTitle(item)}
-        </Link>
+        </AppLink>
       ) : (
         <span className="tw:font-medium">{rowTitle(item)}</span>
       )}
