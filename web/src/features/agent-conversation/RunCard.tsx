@@ -65,7 +65,7 @@ function Source({ item, now, onOpen }: { item: RunCardItem; now: number; onOpen:
   )
 }
 
-function SplitMeta({ word, children }: { word: string; children: ReactNode }) {
+function SplitMeta({ word, children }: { word: ReactNode; children: ReactNode }) {
   return (
     <p className="run-card__meta run-card__meta--split">
       <span>{word}</span>
@@ -197,10 +197,7 @@ function Question({ card, on, api }: { card: RunCardData; on: RunCardHandlers; a
   const oneClick = useCardFix(api, item)
   const asked = (item.error && item.error.text) || item.summary || ''
   return (
-    <Note
-      tone="warn"
-      actions={card.covered ? undefined : questionActions(item, on, card.live, oneClick)}
-    >
+    <Note tone="warn" actions={questionActions(item, on, card.live, oneClick)}>
       <div className="run-card__note">
         <SplitMeta word={STATUS_WORDS['needs-you']}>
           <Source item={item} now={card.now} onOpen={() => on.onDetails(item.run_id)} />
@@ -225,7 +222,6 @@ function failedActions(card: RunCardData, on: RunCardHandlers, oneClick: CardFix
   if (last.schedule_id && last.schedule_name && card.live && !fix && !card.busy)
     actions.push({ label: 'Run again', onClick: () => on.onRunAgain(last) })
   const toggle = { label: card.expanded ? 'Hide the runs' : 'Show the runs', onClick: on.onToggle }
-  if (card.covered) return card.items.length > 1 ? [toggle] : []
   if (card.items.length > 1) actions.push(toggle)
   return actions
 }
@@ -359,11 +355,7 @@ function Live({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
   return (
     <Note
       tone="warn"
-      actions={
-        canStop && !card.covered
-          ? [{ label: 'Stop', onClick: () => setConfirming(true) }]
-          : undefined
-      }
+      actions={canStop ? [{ label: 'Stop', onClick: () => setConfirming(true) }] : undefined}
     >
       <div className="run-card__note">
         <Meta word={STATUS_WORDS.stuck} rest={ran} />
@@ -400,6 +392,42 @@ function Quiet({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
   )
 }
 
+function Covered({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
+  const last = card.items[card.items.length - 1]!
+  const tone = card.type === 'question' ? 'needs-you' : card.type === 'live' ? 'stuck' : 'failed'
+  if (card.type === 'failed' && card.items.length > 1)
+    return (
+      <Line kind="covered">
+        <Button
+          variant="invisible"
+          size="small"
+          className="run-card__toggle"
+          aria-expanded={card.expanded}
+          onClick={on.onToggle}
+        >
+          <StatusMark tone="failed" bare />
+          {` ${failedWord(card.items, card.now)} · ${last.schedule_name || 'Scheduled run'}`}
+        </Button>
+        {card.expanded ? (
+          <Runs items={card.items} now={card.now} withSchedule={false} onDetails={on.onDetails} />
+        ) : null}
+      </Line>
+    )
+  return (
+    <Line kind="covered">
+      <SplitMeta
+        word={
+          <>
+            <StatusMark tone={tone} bare /> {STATUS_WORDS[tone]}
+          </>
+        }
+      >
+        <Source item={last} now={card.now} onOpen={() => on.onDetails(last.run_id)} />
+      </SplitMeta>
+    </Line>
+  )
+}
+
 function RunCardBody({
   card,
   on,
@@ -412,6 +440,13 @@ function RunCardBody({
   reveal?: boolean
 }) {
   if (card.items.length === 0) return null
+  if (
+    card.covered &&
+    (card.type === 'question' ||
+      card.type === 'failed' ||
+      (card.type === 'live' && liveStuck(card.items[0]!, card.now)))
+  )
+    return <Covered card={card} on={on} />
   switch (card.type) {
     case 'findings':
       return <Findings card={card} on={on} reveal={reveal} />
