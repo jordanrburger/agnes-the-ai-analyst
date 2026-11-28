@@ -36,7 +36,7 @@ export function RowMenuAction({
       onOpenChange={rowMenu.setOpen}
       trigger={
         <IconButton
-          variant="secondary"
+          variant="invisible"
           size="icon"
           label={label}
           tooltip="More actions"

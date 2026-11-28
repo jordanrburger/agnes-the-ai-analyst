@@ -1867,6 +1867,7 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
 .run-card__meta--split {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   margin-inline-start: -16px;
   clip-path: inset(-24px -24px -24px 12px);
 }
