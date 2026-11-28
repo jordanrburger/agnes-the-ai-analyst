@@ -1742,7 +1742,10 @@ export function useArtifactViewer(
       ? (slideOf(Number(anchor.split('=')[1] ?? '1')) ?? 1)
       : null
     const section = anchor && !thread && !slide && SECTION_RE.test(anchor) ? anchor : null
-    if (presentingRef.current && !slide) leavePresenting()
+    if (presentingRef.current && !slide) {
+      pageScroll.forgetResume()
+      leavePresenting()
+    }
     if (request.share !== data.share_id) {
       const path = trail.pending ? [] : trail.steps.map((step) => step.shareId)
       const spaces = spaceTrailFor(

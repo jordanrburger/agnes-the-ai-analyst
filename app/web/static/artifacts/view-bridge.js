@@ -522,7 +522,7 @@
       if (el.parentElement !== document.body && el.parentElement !== document.documentElement) { continue; }
       if (window.getComputedStyle(el).position !== "fixed") { continue; }
       var rect = el.getBoundingClientRect();
-      var shift = rect.top + rect.height / 2 < height / 2 ? fitView.top : fitView.bottom - height;
+      var shift = rect.top + rect.height / 2 < height / 2 ? Math.max(0, fitView.top) : Math.min(0, fitView.bottom - height);
       var base = el.style.transform;
       pinned.push({ el: el, base: base });
       el.style.transform = (base ? base + " " : "") + "translateY(" + Math.round(shift) + "px)";

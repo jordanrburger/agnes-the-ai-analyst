@@ -25,6 +25,7 @@ export interface PageScroll {
   height: number | null
   track: (inner: FrameRef) => FrameRef
   restore: (y: number, target: HTMLIFrameElement | null) => void
+  forgetResume: () => void
 }
 
 function reducedMotion(): boolean {
@@ -75,7 +76,7 @@ export function usePageScroll({
   onOffsetRef.current = onOffset
   const lastY = useRef(0)
   const resume = useRef<number | null>(null)
-  const resumeAt = useRef<number | null>(null)
+  const resumeAt = useRef<{ y: number; held: boolean } | null>(null)
   const resumedAt = useRef(0)
   const holdingRef = useRef(holding)
   holdingRef.current = holding
@@ -176,7 +177,7 @@ export function usePageScroll({
     const resumed = resume.current
     resume.current = null
     const y = resumed ?? (start > 0 ? start : (fresh ?? 0))
-    resumeAt.current = resumed
+    resumeAt.current = y > 0 ? { y, held: resumed !== null } : null
     const view = viewportOf(frame)
     const top = scrollTarget(view, { top: y, bottom: y, block: 'start', smooth: false }) ?? 0
     window.scrollTo({ top: y > 0 ? top : 0, behavior: 'instant' })
@@ -204,14 +205,15 @@ export function usePageScroll({
 
   const height = active && report ? report.height : null
   useLayoutEffect(() => {
-    const target = resumeAt.current
-    if (target === null || height === null || !frame || height < target) return
+    const waiting = resumeAt.current
+    if (waiting === null || height === null || !frame || height < waiting.y) return
     resumeAt.current = null
+    const target = waiting.y
     let tries = RESUME_TRIES
     let pending = 0
     const apply = () => {
       pending = 0
-      resumedAt.current = Date.now()
+      if (waiting.held) resumedAt.current = Date.now()
       const top =
         scrollTarget(viewportOf(frame), {
           top: target,
@@ -246,5 +248,10 @@ export function usePageScroll({
     [frame],
   )
 
-  return { active, height, track, restore }
+  const forgetResume = useCallback(() => {
+    resume.current = null
+    resumeAt.current = null
+  }, [])
+
+  return { active, height, track, restore, forgetResume }
 }
