@@ -394,6 +394,8 @@ describe('CatalogTableDetail — Preview data', () => {
     await screen.findByRole('heading', { name: 'orders' })
     handlers.set('GET /api/v2/sample/tbl1', () => json({ detail: { code: 7 } }, 500))
     fireEvent.click(screen.getByRole('button', { name: 'Preview data' }))
-    expect(await screen.findByText(/Couldn't load the sample\. Something went wrong on the server\./)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Couldn't load the sample\. Something went wrong on the server\./),
+    ).toBeInTheDocument()
   })
 })
