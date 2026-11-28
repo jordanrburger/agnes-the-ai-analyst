@@ -45,18 +45,20 @@ const INLINE_WITH_IMAGES: MarkdownComponents = Object.fromEntries(
 export interface ProseInlineProps {
   source: string
   sameOriginImages?: boolean
+  fill?: boolean
 }
 
-export function ProseInline({ source, sameOriginImages = false }: ProseInlineProps) {
+export function ProseInline({ source, sameOriginImages = false, fill = false }: ProseInlineProps) {
+  const className = [
+    'prose-view__inline-body',
+    sameOriginImages ? 'prose-view__inline-body--images' : null,
+    fill ? 'prose-view__inline-body--fill' : null,
+  ]
+    .filter(Boolean)
+    .join(' ')
   return (
     <TooltipProvider>
-      <div
-        className={
-          sameOriginImages
-            ? 'prose-view__inline-body prose-view__inline-body--images'
-            : 'prose-view__inline-body'
-        }
-      >
+      <div className={className}>
         <Markdown components={sameOriginImages ? INLINE_WITH_IMAGES : INLINE_COMPONENTS}>
           {source}
         </Markdown>
