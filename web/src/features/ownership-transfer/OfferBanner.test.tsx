@@ -52,7 +52,7 @@ describe('OfferBanner', () => {
       </Providers>,
     )
     await user.click(screen.getByRole('button', { name: 'Decline' }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Decline' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull())
     rerender(
       <Providers>
         <OfferBanner api={currentApi()} artifactId="art_7" offer={{ ...OFFER, id: 'tr_2' }} />
