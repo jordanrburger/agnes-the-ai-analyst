@@ -1,6 +1,7 @@
-import { Button, Link } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { AppLink, Note } from '../../patterns'
 import type { PageContext } from './api'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 export interface ReachCardProps {
   reach: PageContext['reach']
@@ -46,9 +47,12 @@ export function ReachCard({
         <p className={KEY}>Live data</p>
         <p className="tw:m-0">{reach.data.text}</p>
         {isPageAdmin && reach.data.account_id && (
-          <Link href={`/admin/users/${encodeURIComponent(reach.data.account_id)}`}>
+          <AppLink
+            href={`/admin/users/${encodeURIComponent(reach.data.account_id)}`}
+            className={TEXT_LINK}
+          >
             {reach.data.account_name ?? reach.data.account_id}
-          </Link>
+          </AppLink>
         )}
         {canChangeData && <AppLink href="#pd-data">Change data</AppLink>}
       </div>

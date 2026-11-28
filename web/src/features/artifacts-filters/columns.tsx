@@ -414,21 +414,15 @@ function TitleLine({
       ? serviceAppFlag(row)
       : []
   const opens = opensInNewTab(row, ctx)
-  const link = opens
-    ? {
-        href: opens,
-        target: '_blank',
-        rel: 'noopener noreferrer',
-        onClick: toggleWhileSelecting(row, ctx),
-      }
-    : {
-        href: inAgnesHref(row, ctx) ?? ctx.detailsHref(row),
-        onClick: toggleWhileSelecting(row, ctx),
-      }
+  const link = {
+    href: opens || (inAgnesHref(row, ctx) ?? ctx.detailsHref(row)),
+    external: Boolean(opens),
+    onClick: toggleWhileSelecting(row, ctx),
+  }
   return (
     <div className={`tw:flex tw:min-w-0 tw:gap-2 ${wrap ? 'tw:items-start' : 'tw:items-center'}`}>
       {lead}
-      <a
+      <AppLink
         {...link}
         data-row-title={row.id}
         data-card-title=""
@@ -442,8 +436,7 @@ function TitleLine({
         title={row.title || undefined}
       >
         {row.title || 'Untitled artifact'}
-        {opens && <span className="tw:sr-only"> (opens in a new tab)</span>}
-      </a>
+      </AppLink>
 
       {status && <span className="tw:flex tw:shrink-0 tw:items-center">{status}</span>}
       {flags.length > 0 && (

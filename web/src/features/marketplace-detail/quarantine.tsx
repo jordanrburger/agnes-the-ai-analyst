@@ -215,7 +215,7 @@ export function quarantineNote(viewer: FleaViewer | null): ReactNode {
         ]
       : []),
     ...(hasContentIssues(sub)
-      ? [{ label: 'See submission examples', href: '/store/examples', target: '_blank' }]
+      ? [{ label: 'See submission examples', href: '/store/examples' }]
       : []),
     ...(viewer.is_admin && sub
       ? [
