@@ -21,6 +21,7 @@ FIRST_PARTY_SERVERS = frozenset({"agnes", "agnes-foundation", "host"})
 _CRITICAL_TOOLS = frozenset(
     {"agent_delete", "delete_agent", "agents_delete", "ExitPlanMode", "data_app_agent_access_set"}
 )
+_OUTBOUND_MAIL_TOOLS = frozenset({"send_message", "forward", "reply", "create_filter"})
 _PASSWORD_TOOL = "artifact_password"
 _FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 _SHARING_TEXT = re.compile(r"share|sharing|visibility|everyone|\bpublic\b|--group|--audience|--access", re.IGNORECASE)
@@ -179,7 +180,7 @@ def _file_text(args: dict) -> str:
 def is_critical(tool: Any, arguments: dict | None, command: Any = None) -> bool:
     name = bare_name(tool)
     args = arguments if isinstance(arguments, dict) else None
-    if name in _CRITICAL_TOOLS:
+    if name in _CRITICAL_TOOLS or name in _OUTBOUND_MAIL_TOOLS:
         return True
     if name == _PASSWORD_TOOL:
         return args is None or _truthy(args.get("clear"))
