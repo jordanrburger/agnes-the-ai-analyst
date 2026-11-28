@@ -48,9 +48,8 @@ export function readingFrameKey(
   compareFrom: number | null,
   tick: number,
   lang: string | null,
-  scheme = '',
 ): string {
-  return `${version}:${compareFrom ?? ''}:${tick}:${lang ?? ''}:${scheme}`
+  return `${version}:${compareFrom ?? ''}:${tick}:${lang ?? ''}`
 }
 
 export function pageFrameKey(
@@ -58,9 +57,8 @@ export function pageFrameKey(
   version: number,
   tick: number,
   lang: string | null,
-  scheme = '',
 ): string {
-  return `${pageId}:${version}:${tick}:${lang ?? ''}:${scheme}`
+  return `${pageId}:${version}:${tick}:${lang ?? ''}`
 }
 
 export function accessRequestHref(url: string | null | undefined): string | null {

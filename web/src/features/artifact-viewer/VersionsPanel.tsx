@@ -457,7 +457,7 @@ export function CompareView({
                   seed={`${ctx.id}-${n}`}
                   openHref={ctx.url ? `${ctx.url}/v/${n}` : null}
                   accessHref={accessRequestHref(ctx.url)}
-                  loadKey={`${n}:${i === 0 ? b : a}:${scheme}`}
+                  loadKey={`${n}:${i === 0 ? b : a}`}
                   load={async () => {
                     const src = await embedSrc(
                       ctx.api,

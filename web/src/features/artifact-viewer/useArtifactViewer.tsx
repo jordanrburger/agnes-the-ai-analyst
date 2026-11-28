@@ -2130,9 +2130,8 @@ export function useArtifactViewer(
           highlight ? (changes?.compare?.from ?? null) : null,
           reloadTick,
           lang,
-          scheme,
         )
-  const preparedKey = early ? readingFrameKey(early.version, null, 0, early.lang, scheme) : null
+  const preparedKey = early ? readingFrameKey(early.version, null, 0, early.lang) : null
   useEffect(() => {
     setSourceSid(null)
   }, [showing])
@@ -2626,7 +2625,7 @@ export function useArtifactViewer(
                 lang,
               )}
               accessHref={accessRequestHref(a.url)}
-              loadKey={pageFrameKey(viewedPage.id, pageVersion, reloadTick, lang, scheme)}
+              loadKey={pageFrameKey(viewedPage.id, pageVersion, reloadTick, lang)}
               load={() =>
                 embedSrc(api, { id: a.id, url: a.url }, pageVersion, null, {
                   pageId: viewedPage.id,
