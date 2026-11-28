@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
-import { AppLink, ListRow, Timestamp, relativeAgo } from '../../patterns'
+import { AppLink, ListRow, LoadFailed, Timestamp, relativeAgo } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
 import { LandingList, LandingSection, LandingSkeletonRows } from '../../patterns/LandingPage'
@@ -443,7 +443,8 @@ function DecisionDetails({ api, requestId }: { api: ApiClient; requestId: string
     queryFn: () => decisionRequestsApi(api).detail(requestId),
   })
   if (request.isPending) return <LandingSkeletonRows rows={2} />
-  if (request.isError || !request.data) return null
+  if (request.isError) return <LoadFailed what="this request" query={request} />
+  if (!request.data) return null
   const row = request.data
   return (
     <div className="tw:flex tw:flex-col tw:gap-8 tw:pt-4">

@@ -85,8 +85,9 @@ export function ShareRequestDecisions({
   const openedFor = useRef('')
   useEffect(() => {
     if (!targetId || !inventory.data || templates === null || openedFor.current === targetId) return
-    openedFor.current = targetId
     const target = items.find((item) => requestId(item) === targetId)
+    if (!target && inventory.data.pending_total === null) return
+    openedFor.current = targetId
     if (target) openItem(target)
     else toast('That request was already decided or withdrawn.')
   }, [targetId, inventory.data, templates, items, openItem])

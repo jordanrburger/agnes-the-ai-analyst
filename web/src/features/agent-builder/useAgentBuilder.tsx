@@ -318,7 +318,11 @@ export function useAgentBuilder(
         kind: 'failed',
         error: failure,
         refetch: () =>
-          Promise.all([context.refetch(), loaded.refetch(), ...(openId ? [row.refetch()] : [])]),
+          Promise.all([
+            ...(context.isError ? [context.refetch()] : []),
+            ...(openId && loaded.isError ? [loaded.refetch()] : []),
+            ...(openId && row.isError ? [row.refetch()] : []),
+          ]),
       }
     : agent &&
         context.data &&
