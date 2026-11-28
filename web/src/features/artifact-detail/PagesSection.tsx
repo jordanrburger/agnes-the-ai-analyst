@@ -445,7 +445,7 @@ export function PagesSection({
     spaceReaderHref(url, readerUrl, spacePath.at(-1), spacePath, viewHints)
   const cache = useQueryClient()
   const webEditor = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.web_editor === true
-  const { term: search, setTerm: setSearch } = useUrlSearchTerm('pages_q', searchInUrl)
+  const { term: search, setTerm: setSearch } = useUrlSearchTerm('pages_q', { enabled: searchInUrl })
   const [draft, setDraft] = useState<Draft | null>(null)
   const [removing, setRemoving] = useState<SpacePage | null>(null)
   const editPage = useMutation({

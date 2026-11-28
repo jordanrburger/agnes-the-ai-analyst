@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { Badge, Button, Checkbox, FormGroup, Label, TextInput, Textarea } from '@keboola/design'
 import { ListSearch, LongList, Note, StateView, matchesAllTerms } from '../../patterns'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
@@ -273,7 +272,7 @@ function ToolsSection({
   SourceFormProps,
   'draft' | 'tools' | 'onToolsChange' | 'checking' | 'checkError' | 'onCheck' | 'pending'
 >) {
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm('tools_q')
   const enabled = tools.filter((tool) => tool.enabled).length
   const summary = draft.introspected
     ? `${enabled} of ${tools.length} enabled`

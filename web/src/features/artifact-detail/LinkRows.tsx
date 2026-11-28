@@ -17,7 +17,7 @@ export function LinkRows({
   param: string
 }) {
   const { term, setTerm } = useUrlSearchTerm(param)
-  const searchable = rows.length > QUICK_FILTER_THRESHOLD
+  const searchable = rows.length > QUICK_FILTER_THRESHOLD || term !== ''
   const shown = searchable ? rows.filter((row) => matchesAllTerms([row.title], term)) : rows
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">

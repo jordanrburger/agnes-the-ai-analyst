@@ -68,7 +68,7 @@ export function ServerSection({
         {servers.every((server) => !server.listerToolId) && (
           <Note tone="neutral">None of your connected servers can list apps.</Note>
         )}
-        {servers.length > 6 && (
+        {(servers.length > 6 || term !== '') && (
           <ListSearch count={servers.length} noun={NOUN} value={term} onChange={setTerm} />
         )}
         {visible.length === 0 ? (

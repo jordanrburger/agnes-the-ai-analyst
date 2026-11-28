@@ -48,7 +48,7 @@ export function GroupMembers({
     queryFn: () => client.members(group.id),
     enabled: !group.is_everyone,
   })
-  const { term, setTerm } = useUrlSearchTerm('members_q')
+  const { term, setTerm } = useUrlSearchTerm('members_q', { pin: { open: group.id } })
   const [adding, setAdding] = useState<{ email: string; invite: boolean } | null>(null)
   const [removing, setRemoving] = useState<GroupMember | null>(null)
   const [outside, setOutside] = useState<{ email: string; message: string } | null>(null)
@@ -216,7 +216,7 @@ export function GroupMembers({
           people in that directory; what this group can use is still yours to set below.
         </Note>
       )}
-      {rows.length > 6 && (
+      {(rows.length > 6 || term !== '') && (
         <ListSearch
           count={rows.length}
           noun={{ one: 'member', other: 'members' }}

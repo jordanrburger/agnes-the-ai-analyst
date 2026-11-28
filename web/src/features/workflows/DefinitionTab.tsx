@@ -156,7 +156,7 @@ export function DefinitionTab({
       term,
     ),
   )
-  const filterable = versions.length > QUICK_FILTER_THRESHOLD || nextBefore !== null
+  const filterable = versions.length > QUICK_FILTER_THRESHOLD || nextBefore !== null || typed !== ''
   const startEditing = () => {
     if (shown === null || current.yaml === undefined) return
     setSaved(null)

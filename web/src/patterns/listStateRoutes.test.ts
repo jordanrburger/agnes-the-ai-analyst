@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createApiClient } from '../api/client'
 import type { Bootstrap } from '../bootstrap'
 import { windowTabs } from '../features/improvement/loop-columns'
+import { nextSearch as nextLibrarySearch } from '../features/library/state'
 import { createAppRouter } from '../router'
 
 const BOOTSTRAP: Bootstrap = {
@@ -94,5 +95,16 @@ describe('the health window tabs carry both searches', () => {
       (tab) => tab.href,
     )
     for (const href of hrefs) expect(href).toMatch(/q=a.*proposals_q=b/)
+  })
+})
+
+describe('the Library explorer keeps its search through the page search rebuild', () => {
+  it('keeps map_q when an entity or claim opens', () => {
+    expect(nextLibrarySearch({ map: 'open', map_q: 'acme', entity: 'e-1', doc: 'c-1' })).toEqual({
+      map: 'open',
+      map_q: 'acme',
+      entity: 'e-1',
+      doc: 'c-1',
+    })
   })
 })

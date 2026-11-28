@@ -33,7 +33,7 @@ export const PEOPLE_PARAM = 'people_q'
 
 export function usePeopleSearch() {
   const inline = useContext(InlineSidePanelContext)
-  return { ...useUrlSearchTerm(PEOPLE_PARAM, inline), inline }
+  return { ...useUrlSearchTerm(PEOPLE_PARAM, { enabled: inline }), inline }
 }
 
 /** The people in the requested group: the whole list for a small one, search and a
@@ -61,17 +61,16 @@ export function Members({
   const view = memberView(query.data, item.row.owner_id ?? null)
   if (view.ordered.length === 0) return <div className="rv-mem__note">No one is in this group.</div>
   const big = view.ordered.length > SMALL_GROUP
+  const searchable = big || search !== ''
   const term = search.trim().toLowerCase()
-  const list = !big
-    ? view.ordered
-    : term
-      ? view.ordered.filter((m) => `${m.name ?? ''} ${m.email}`.toLowerCase().includes(term))
-      : all
-        ? view.ordered
-        : view.ordered.slice(0, MEMBER_PEEK)
+  const list = term
+    ? view.ordered.filter((m) => `${m.name ?? ''} ${m.email}`.toLowerCase().includes(term))
+    : all || !big
+      ? view.ordered
+      : view.ordered.slice(0, MEMBER_PEEK)
   return (
     <div className="rv-mem">
-      {big && (
+      {searchable && (
         <TextInput
           prefix={<Search aria-hidden />}
           value={search}
@@ -85,7 +84,7 @@ export function Members({
           <MemberRow key={m.user_id} member={m} owner={m.user_id === item.row.owner_id} />
         ))}
       </ul>
-      {big && list.length === 0 && <div className="rv-mem__note">No one matches.</div>}
+      {searchable && list.length === 0 && <div className="rv-mem__note">No one matches.</div>}
       {big && (
         <div className="rv-mem__more">
           {!all && !term ? (

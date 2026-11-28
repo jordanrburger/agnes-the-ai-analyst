@@ -1621,10 +1621,6 @@
       "kind": "not-a-page",
       "reason": "A search inside a picker, dialog, popover or side panel that ends when the choice is made; not a page list."
     },
-    "features/mcp-source-builder/SourceForm.tsx": {
-      "kind": "not-a-page",
-      "reason": "The server's tool list exists only after Check connection; after a reload it is gone until checked again, so its filter stays local. The Groups list keeps its term in ?groups_q=."
-    },
     "features/mcp-sources/ConnectSteps.tsx": {
       "kind": "not-a-page",
       "reason": "Filters groups in the \"Who gets it?\" step inside the source catalog side panel on Admin → MCP sources; the term ends with the panel."

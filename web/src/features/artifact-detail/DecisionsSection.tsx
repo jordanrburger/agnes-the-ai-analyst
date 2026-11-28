@@ -170,7 +170,7 @@ export function DecisionsSection({
         >
           {(visible, state) => (
             <div className="tw:flex tw:flex-col">
-              {data.data.length > QUICK_FILTER_THRESHOLD && (
+              {(data.data.length > QUICK_FILTER_THRESHOLD || term !== '') && (
                 <ListSearch
                   count={data.data.length}
                   noun={{ one: 'decision', other: 'decisions' }}

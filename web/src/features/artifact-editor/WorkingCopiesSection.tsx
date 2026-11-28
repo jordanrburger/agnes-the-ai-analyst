@@ -111,7 +111,7 @@ export function WorkingCopiesSection({
   const queryClient = useQueryClient()
   const [asking, setAsking] = useState<WorkingCopySummary | null>(null)
   const [showAll, setShowAll] = useState(false)
-  const { term, setTerm, committed } = useUrlSearchTerm('copies_q', !compact)
+  const { term, setTerm, committed } = useUrlSearchTerm('copies_q', { enabled: !compact })
   const [expanded, setExpanded] = useState(committed !== '')
   const list = useMyWorkingCopies(client)
   const remove = useMutation({
@@ -138,7 +138,7 @@ export function WorkingCopiesSection({
   const shown = showAll || filtering ? rows : rows.slice(0, VISIBLE)
   const listBody = (
     <div id="working-copies-list" hidden={!expanded && !compact} style={{ padding: '4px 0 6px' }}>
-      {(all.length > QUICK_FILTER_THRESHOLD || list.hasNextPage) && (
+      {(all.length > QUICK_FILTER_THRESHOLD || list.hasNextPage || term !== '') && (
         <div className="tw:m-0 tw:mb-2">
           <ListSearch
             count={all.length}

@@ -1,5 +1,5 @@
 import { useRouter, useRouterState } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FacetSelection } from './facets'
 import { stringifySearch } from '../searchParams'
 
@@ -58,8 +58,17 @@ export function useListState(
   return { term, setTerm, selection, setSelection }
 }
 
-export function useUrlSearchTerm(param = 'q', enabled = true) {
+export interface UrlSearchTermOptions {
+  enabled?: boolean
+  pin?: Record<string, string | undefined>
+}
+
+export function useUrlSearchTerm(param = 'q', { enabled = true, pin }: UrlSearchTermOptions = {}) {
   const router = useRouter()
+  const latestPin = useRef(pin)
+  useEffect(() => {
+    latestPin.current = pin
+  })
   const routed = useRouterState({
     select: (state) =>
       enabled ? (state.location.search as Record<string, unknown>)[param] : undefined,
@@ -77,11 +86,16 @@ export function useUrlSearchTerm(param = 'q', enabled = true) {
       const { pathname, search: current, hash } = router.state.location
       const next: Record<string, unknown> = { ...current }
       if (patch.q === undefined) delete next[param]
-      else next[param] = patch.q
+      else {
+        next[param] = patch.q
+        for (const [key, value] of Object.entries(latestPin.current ?? {}))
+          if (value !== undefined) next[key] = value
+      }
       void router.navigate({
         href: `${pathname}${stringifySearch(next)}${hash ? `#${hash}` : ''}`,
         replace: true,
         resetScroll: false,
+        ignoreBlocker: true,
       })
     },
     [router, param],
