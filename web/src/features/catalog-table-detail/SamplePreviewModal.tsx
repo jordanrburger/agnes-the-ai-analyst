@@ -87,7 +87,17 @@ function PreviewBody({ state, onRetry }: { state: PreviewState; onRetry: () => v
           }
         />
       )
-    if (isForbiddenError(state.error)) return <StateView state="blocked" message={reason} />
+    if (isForbiddenError(state.error))
+      return (
+        <StateView
+          state="blocked"
+          message={
+            state.error instanceof ApiError
+              ? errorText(state.error.body, "You don't have access to the sample.")
+              : "You don't have access to the sample."
+          }
+        />
+      )
     return (
       <StateView
         state="failed"
