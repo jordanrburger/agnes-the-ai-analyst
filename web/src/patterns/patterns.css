@@ -8,6 +8,12 @@
    tokens yet, so gaps/padding below are literal pixels, matching the rest
    of the codebase. */
 
+.timestamp:focus-visible {
+  border-radius: var(--ds-radius-sm);
+  outline: var(--ds-focus-outline);
+  outline-offset: 2px;
+}
+
 .timestamp-tooltip[data-state='closed'] {
   display: none;
 }
@@ -6079,6 +6085,34 @@ button.resource-chip:active {
   gap: 10px;
 }
 
+.skeleton-text {
+  display: flex;
+  max-width: 100%;
+  height: 1lh;
+  align-items: center;
+}
+
+.skeleton-text > .skeleton-text__fill {
+  width: 100%;
+}
+
+.skeleton-shape {
+  display: block;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--ds-radius-md);
+}
+
+.skeleton-shape[data-round] {
+  border-radius: var(--ds-radius-pill);
+}
+
+.skeleton-shape > .skeleton-shape__fill {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
 .state-skeleton {
   padding: 14px 0;
 }
@@ -7757,6 +7791,12 @@ button.resource-chip:active {
   overflow-wrap: anywhere;
 }
 
+.list-row__text[data-clamp='line'] > :is(.list-row__title, .list-row__sub) {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .list-row__byline {
   min-width: 0;
   overflow: hidden;
@@ -8845,7 +8885,7 @@ tr:hover .row-hover-reveal,
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 640px), (max-height: 479px) and (pointer: coarse) {
   .dialog-shell--large {
     top: 0;
     left: 0;

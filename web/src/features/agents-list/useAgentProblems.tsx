@@ -57,11 +57,15 @@ export interface AgentProblemsInput {
   onSeeRun: (runId: string | undefined, scheduleId?: string) => void
   onStop: (runId: string) => void
   onDismissed?: () => void
+  shownRuns?: ReadonlySet<string>
 }
+
+const problemRunOf = (s: ScheduleRow): string | undefined =>
+  s.attention_run_ids?.[0] ?? s.last_run?.id
 
 export function useAgentProblems({
   agent,
-  schedules,
+  schedules: allSchedules,
   isAdmin,
   client,
   scheduleClient,
@@ -73,7 +77,14 @@ export function useAgentProblems({
   onSeeRun,
   onStop,
   onDismissed,
+  shownRuns,
 }: AgentProblemsInput) {
+  const schedules = shownRuns?.size
+    ? allSchedules.filter((s) => {
+        const run = problemRunOf(s)
+        return !run || !shownRuns.has(run)
+      })
+    : allSchedules
   const slug = agent.slug ?? ''
   const recipient = isRecipient(agent)
   const canEdit = agent.editable && !recipient

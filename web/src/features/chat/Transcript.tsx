@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { ChatThinking, chatColumn } from '../../patterns'
+import { ChatThinking, chatReading } from '../../patterns'
 import { JumpToLatest } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { activityLabel, activityMoment } from './activityLabel'
@@ -418,7 +418,7 @@ export const Transcript = ({
         aria-busy={revalidating || hidden > 0}
         inert={revalidating}
       >
-        <div className="tw:mx-auto tw:flex tw:flex-col tw:gap-6" style={chatColumn}>
+        <div className="tw:mx-auto tw:flex tw:flex-col tw:gap-6" style={chatReading}>
           {topNotice && <NoticeRow notice={topNotice} onContinue={null} onRetry={null} />}
           {shown.map((item, offset) => (
             <Fragment key={itemKey(item)}>

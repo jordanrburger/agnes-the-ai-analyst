@@ -37,6 +37,7 @@ export interface OverflowMenuProps {
   tooltip?: string
   items: OverflowMenuItem[]
   variant?: 'secondary' | 'invisible'
+  size?: 'icon' | 'icon-sm'
   trigger?: ReactNode
   align?: 'start' | 'end'
   open?: boolean
@@ -368,6 +369,7 @@ export function OverflowMenu({
   tooltip,
   items,
   variant = 'secondary',
+  size = 'icon',
   trigger,
   align = 'end',
   open: openProp,
@@ -388,7 +390,7 @@ export function OverflowMenu({
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenu.Trigger asChild>
         {trigger ?? (
-          <IconButton variant={variant} size="icon" label={label} tooltip={tooltip}>
+          <IconButton variant={variant} size={size} label={label} tooltip={tooltip}>
             <EllipsisIcon aria-hidden size={16} />
           </IconButton>
         )}

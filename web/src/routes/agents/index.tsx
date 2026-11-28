@@ -38,13 +38,18 @@ import { stopOffText } from '../../features/agents-list/runStop'
 import { ConversationPane, preloadAgentChat } from '../../features/agents-list/ConversationPane'
 import { canChangeLook, useAgentLook } from '../../features/agents-list/AgentLookDialog'
 import { UnavailableAgentPane } from '../../features/agents-list/UnavailableAgentPane'
+import {
+  ConversationSkeleton,
+  headerMetaFor,
+  PanelSkeleton,
+} from '../../features/agents-list/skeletons'
 import { usePaintGate } from '../../features/agents-list/usePaintGate'
 import { useRailHold } from '../../features/agents-list/useRailHold'
 import { useRailOpensHere } from '../../features/agents-list/useRailOpensHere'
 import { useRailAgentCount } from '../../features/agents-list/useRailAgentCount'
 import { AgentPanel } from '../../features/agent-conversation/AgentPanel'
 import type { PanelConversation, PanelFileAction } from '../../features/agent-conversation/model'
-import { useAgentPanel } from '../../features/agent-conversation/useAgentPanel'
+import { useAgentPanel, useHistoryStep } from '../../features/agent-conversation/useAgentPanel'
 import { compactPanelApi } from '../../features/agent-panel-compact/api'
 import { CompactAgentPanel } from '../../features/agent-panel-compact/CompactAgentPanel'
 import { canAddConnection } from '../../features/chat-connections/access'
@@ -965,7 +970,7 @@ function AgentsRoute() {
   >(null)
   const [fileAction, setFileAction] = useState<{ n: number; request: PanelFileAction } | null>(null)
   const [connectionPick, setConnectionPick] = useState(0)
-  const [connectableAgent, setConnectableAgent] = useState<string | null>(null)
+  const [connectable, setConnectable] = useState<ReadonlyMap<string, boolean>>(() => new Map())
   const panelConversation =
     openAgent &&
     shownConversation?.agentId === openAgent.id &&
@@ -978,6 +983,12 @@ function AgentsRoute() {
       : undefined
   const [shownRun, setShownRun] = useState<{ id: string; n: number } | null>(null)
   const [detail, setDetail] = useState<{ agentId: string; runId: string } | null>(null)
+  const closeDetail = useCallback(() => setDetail(null), [])
+  useHistoryStep(
+    '__agentRunDetail',
+    !agentPanel.docked && agentPanel.open && detail !== null,
+    closeDetail,
+  )
   useEffect(() => {
     setShownRun((current) =>
       !search.run ? null : current?.id === search.run ? current : { id: search.run, n: 0 },
@@ -1160,6 +1171,9 @@ function AgentsRoute() {
       : view === 'scheduled'
         ? schedulesState !== 'ready' || nextRuns.active.length + nextRuns.paused.length === 0
         : arranged.length === 0)
+  const listHeld =
+    listState === 'loading' ||
+    (listState === 'ready' && simpleList && (agnesPending || ownerSchedules.isPending))
   const landingOn =
     !narrow &&
     view !== 'templates' &&
@@ -1359,7 +1373,7 @@ function AgentsRoute() {
       agnes={defaultAgent}
       agents={simpleRows.filter((a) => !a.is_default)}
       openId={openAgent?.id ?? openId}
-      state={listState}
+      state={listHeld ? 'loading' : listState}
       notices={notices}
       term={search.q ?? ''}
       onTerm={(q) => setSearch({ q: q || undefined })}
@@ -1550,7 +1564,9 @@ function AgentsRoute() {
           agent: openAgent,
           schedules: schedulesByAgent.get(openAgent.id) ?? NO_SCHEDULES,
           topicsVersion,
+          schedulesReady: !ownerSchedules.isPending,
         }}
+        coldStart={!historyPainted}
         onHistoryPainted={onHistoryPainted}
         question={search.ask}
         fullScreen={narrow}
@@ -1565,8 +1581,10 @@ function AgentsRoute() {
         fileAction={fileAction}
         connectionPick={connectionPick}
         onConnectionAvailable={(available) =>
-          setConnectableAgent((current) =>
-            available ? openAgent.id : current === openAgent.id ? null : current,
+          setConnectable((current) =>
+            current.get(openAgent.id) === available
+              ? current
+              : new Map(current).set(openAgent.id, available),
           )
         }
         onConnectionsChanged={() =>
@@ -1607,6 +1625,10 @@ function AgentsRoute() {
         onMarkHandled={acks.mark}
       />
     )
+  ) : !search.open && !narrow && !templatesView && (listHeld || landingOn) ? (
+    <div className="agent-detail agents-conversation" data-pane="conversation">
+      <ConversationSkeleton meta={headerMetaFor(null)} />
+    </div>
   ) : search.open &&
     index.isPending &&
     bootstrap.user.can_chat === true &&
@@ -1619,6 +1641,7 @@ function AgentsRoute() {
       agentId={search.open}
       agentName=""
       onHistoryPainted={onHistoryPainted}
+      coldStart={!historyPainted}
       sessionId={search.session}
       question={search.ask}
       fullScreen={narrow}
@@ -1643,7 +1666,7 @@ function AgentsRoute() {
     agentStatus(openAgent).key !== 'paused'
   const addConnection =
     conversationOpen &&
-    connectableAgent === openAgent.id &&
+    (connectable.get(openAgent.id) ?? true) &&
     connectionMarks &&
     canAddConnection(openAgent)
       ? () => {
@@ -1659,6 +1682,7 @@ function AgentsRoute() {
         brand={brand}
         schedules={schedulesByAgent.get(openAgent.id) ?? []}
         schedulesRunsAvailable={ownerSchedules.data?.runs_available ?? false}
+        schedulesReady={!ownerSchedules.isPending}
         scheduleClient={scheduleClient}
         onSchedulesChanged={() => {
           void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
@@ -1715,14 +1739,22 @@ function AgentsRoute() {
       />
     ) : null
 
+  const asideClass = compactPanel
+    ? 'agents-pane__aside agents-pane__aside--compact'
+    : 'agents-pane__aside'
+  const panelPending =
+    agentPanel.docked &&
+    !templatesView &&
+    !search.schedule &&
+    !search.drawer &&
+    (openAgent === null || !paintGate) &&
+    (listHeld || landingOn || (Boolean(search.open) && index.isPending))
   const dockedPanel =
     conversationOpen && agentPanel.docked ? (
-      <div
-        className={
-          compactPanel ? 'agents-pane__aside agents-pane__aside--compact' : 'agents-pane__aside'
-        }
-      >
-        {panel('docked')}
+      <div className={asideClass}>{panel('docked') ?? <PanelSkeleton />}</div>
+    ) : panelPending ? (
+      <div className={asideClass}>
+        <PanelSkeleton />
       </div>
     ) : undefined
 

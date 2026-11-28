@@ -1,13 +1,12 @@
 import { StarIcon } from '@keboola/design/icons'
 import type { MouseEvent } from 'react'
-import { OverflowMenu, type OverflowMenuItem } from '../../patterns'
+import type { OverflowMenuItem } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { ListRow } from '../../patterns/ListRow'
-import { StatusMark } from '../../patterns/StatusMark'
 import { agentListHref } from './AgentRow'
-import { needsYouMark } from './activity'
-import { agentStatus, faceState, type AgentIndexRow } from './model'
-import { useRowMenu } from './useRowMenu'
+import { agentStatus, faceState, rowStatus, type AgentIndexRow } from './model'
+import { AgentStatusSlot, RowMenuAction } from './SimpleAgentRow'
+import { ROW_MENU_KEYS, useRowMenu } from './useRowMenu'
 
 const plainClick = (e: MouseEvent) =>
   !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
@@ -27,8 +26,8 @@ export function AgnesRow({
   menu: OverflowMenuItem[]
   onOpen: (agent: AgentIndexRow) => void
 }) {
-  const mark = needsYouMark(agent)
   const rowMenu = useRowMenu(menu)
+  const hasMenu = rowMenu.items.length > 0
   return (
     <div className="agents-simple__agnes">
       <ListRow
@@ -36,19 +35,11 @@ export function AgnesRow({
         size="hero"
         selected={open}
         unread={unread}
-        action={
-          rowMenu.items.length > 0 ? (
-            <OverflowMenu
-              label={`More for ${brand}`}
-              tooltip="More actions"
-              items={rowMenu.items}
-              open={rowMenu.open}
-              onOpenChange={rowMenu.setOpen}
-            />
-          ) : undefined
-        }
+        action={hasMenu ? <RowMenuAction name={brand} rowMenu={rowMenu} /> : undefined}
         actionReveal="hover"
+        aria-keyshortcuts={hasMenu ? ROW_MENU_KEYS : undefined}
         onContextMenu={rowMenu.onContextMenu}
+        onKeyDown={rowMenu.onKeyDown}
         data-agent-row={agent.id}
         mark={
           <span className="agents-simple__agnes-face">
@@ -65,7 +56,7 @@ export function AgnesRow({
         }
         title={brand}
         sub="Your default agent"
-        trailing={mark ? <StatusMark tone={mark.tone} label={mark.label} compact /> : undefined}
+        trailing={rowStatus(agent) ? <AgentStatusSlot agent={agent} /> : undefined}
         onClick={(e: MouseEvent<HTMLAnchorElement>) => {
           if (!plainClick(e)) return
           e.preventDefault()

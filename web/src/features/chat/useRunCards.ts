@@ -32,6 +32,7 @@ export interface RunCards {
   views: RunCardView[]
   detail: Pick<RunCardView, 'card' | 'handlers'> | null
   showRun: (runId: string) => void
+  settled: boolean
 }
 
 const stopMessage = (error: unknown): { kind: 'info' | 'error'; text: string } => {
@@ -408,5 +409,5 @@ export const useRunCards = ({
       }
     : null
 
-  return { views, detail, showRun }
+  return { views, detail, showRun, settled: agentRef === null || query.status !== 'pending' }
 }

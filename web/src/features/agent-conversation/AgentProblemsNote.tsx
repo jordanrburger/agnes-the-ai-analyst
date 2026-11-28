@@ -14,11 +14,13 @@ function Problems({
   admin,
   host,
   agent,
+  shownRuns,
 }: {
   api: ApiClient
   admin: boolean
   host: AgentConversationHost
   agent: AgentIndexRow
+  shownRuns?: ReadonlySet<string>
 }) {
   const client = useMemo(() => agentsListApi(api), [api])
   const scheduleClient = useMemo(() => agentSchedulesApi(api), [api])
@@ -44,6 +46,7 @@ function Problems({
       else host.onPanel(true)
     },
     onStop: setStopping,
+    shownRuns,
   })
   if (items.length === 0) return null
   return (
@@ -67,9 +70,17 @@ function Problems({
   )
 }
 
-export function AgentProblemsNote({ api, admin }: { api: ApiClient; admin: boolean }) {
+export function AgentProblemsNote({
+  api,
+  admin,
+  shownRuns,
+}: {
+  api: ApiClient
+  admin: boolean
+  shownRuns?: ReadonlySet<string>
+}) {
   const host = useAgentConversationHost()
   const agent = host?.agent ?? null
   if (!host || !agent || isRecipient(agent)) return null
-  return <Problems api={api} admin={admin} host={host} agent={agent} />
+  return <Problems api={api} admin={admin} host={host} agent={agent} shownRuns={shownRuns} />
 }
