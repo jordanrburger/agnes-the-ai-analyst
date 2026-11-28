@@ -421,15 +421,11 @@ export function useWorkflowControls(
       <ConfirmAction
         open={activating}
         title={`${targetLabel}?`}
-        body={
-          dialogLoading
-            ? undefined
-            : activationHeadline({
-                returning,
-                instance: show?.instance === true,
-                target: targetDefinition,
-              })
-        }
+        body={activationHeadline({
+          returning,
+          instance: show?.instance === true,
+          target: targetDefinition,
+        })}
         confirmLabel={targetLabel}
         busyLabel="Activating…"
         busy={activate.isPending}
@@ -463,7 +459,8 @@ export function useWorkflowControls(
         {(shownBlockers.length > 0 ||
           problem !== undefined ||
           needsRecheck ||
-          recheckError !== undefined) && (
+          recheckError !== undefined ||
+          readinessFailedHere) && (
           <div>
             <Button
               type="button"
