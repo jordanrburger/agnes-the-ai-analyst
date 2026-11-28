@@ -93,7 +93,7 @@ describe('decision action dialog', () => {
       json({ detail: { code: 'not_active' } }, 409),
     )
     await act('Reaffirm')
-    await expectFormLevel(screen.getByLabelText('Next review by'))
+    await expectFormLevel()
   })
 
   it('keeps a pending save guarded when the dialog is cancelled and reopened', async () => {

@@ -105,6 +105,6 @@ describe('agent share decline dialog', () => {
       json({ detail: 'invalid_decision: must be one of approve, reject' }, 400),
     )
     await decline('Too broad')
-    await expectFormLevel(screen.getByLabelText(/^Reason \(optional\)/))
+    await expectFormLevel()
   })
 })

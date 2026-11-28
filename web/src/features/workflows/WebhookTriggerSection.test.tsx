@@ -60,6 +60,6 @@ describe('WebhookTriggerSection turn-on form', () => {
       json({ detail: { error: 'vault_key_not_configured', message: 'set AGNES_VAULT_KEY' } }, 409),
     )
     await turnOn()
-    await expectFormLevel(screen.getByLabelText('Most calls an hour (1 to 10,000)'))
+    await expectFormLevel()
   })
 })

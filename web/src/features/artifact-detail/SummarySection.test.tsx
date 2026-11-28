@@ -90,7 +90,7 @@ describe('SummarySection tags form', () => {
     await user.click(screen.getByRole('button', { name: 'Add summary' }))
     await user.type(screen.getByLabelText('Summary'), 'Q3 by region.')
     await user.click(screen.getByRole('button', { name: 'Save summary' }))
-    await expectFormLevel(screen.getByLabelText('Tags'))
+    await expectFormLevel()
     expect(alertsAt(screen.getByLabelText('Summary'))).toEqual([])
   })
 })

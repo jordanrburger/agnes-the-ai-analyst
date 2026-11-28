@@ -69,6 +69,6 @@ describe('CommentsSection document comment form', () => {
       json({ detail: { error: 'too_many_requests' } }, 429),
     )
     await post('Round 1')
-    await expectFormLevel(screen.getByLabelText('Title (optional)'))
+    await expectFormLevel()
   })
 })

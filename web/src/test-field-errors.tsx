@@ -72,12 +72,12 @@ export async function expectAtField(control: HTMLElement) {
   if (alert) readable(alert)
 }
 
-export async function expectFormLevel(control: HTMLElement) {
+export async function expectFormLevel() {
   const alert = await waitFor(() => {
     const found = screen.queryAllByRole('alert').find((el) => !isUnderAnyField(el))
     expect(found).toBeDefined()
     return found
   })
   if (alert) readable(alert)
-  expect(alertsAt(control)).toEqual([])
+  expect(screen.queryAllByRole('alert').filter(isUnderAnyField)).toEqual([])
 }

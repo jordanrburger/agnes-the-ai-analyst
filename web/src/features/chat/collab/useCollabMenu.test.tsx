@@ -79,7 +79,7 @@ describe('Make collaborative dialog', () => {
       json({ detail: { code: 'conversation_already_promoted' } }, 409),
     )
     await start()
-    await expectFormLevel(screen.getByLabelText('Title'))
+    await expectFormLevel()
     expect(scrolled).not.toHaveBeenCalled()
   })
 })
