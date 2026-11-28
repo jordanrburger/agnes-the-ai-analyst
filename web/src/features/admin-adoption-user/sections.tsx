@@ -5,6 +5,7 @@ import {
   IndexBody,
   KpiTiles,
   ListSearch,
+  LoadFailed,
   Note,
   StateView,
   matchesAllTerms,
@@ -103,7 +104,7 @@ function Trends({ api, userId }: { api: ApiClient; userId: string }) {
     queryFn: () => adoptionUserApi(api, userId).series(),
   })
   if (query.isPending) return <StateView state="loading" message="Loading trends…" />
-  if (query.isError) return <StateView state="failed" message="Failed to load trends." />
+  if (query.isError) return <LoadFailed what="the trends" query={query} />
   return <KpiTiles label="Daily trends" tiles={trendTiles(query.data)} columns={3} />
 }
 
@@ -166,8 +167,9 @@ function RankTable({
         loading: `Loading ${kind}…`,
         empty: `No ${kind} in this window.`,
         nothingFound: `No ${kind} match.`,
-        failed: `Failed to load ${kind}.`,
+        failed: `Couldn't load the ${kind}.`,
       }}
+      onRetry={() => void query.refetch()}
     />
   )
 }

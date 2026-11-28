@@ -6,13 +6,13 @@ import {
   DebouncedSearchInput,
   matchesAllTerms,
   QUICK_FILTER_THRESHOLD,
+  LoadFailed,
   Note,
   StateView,
   type CollapsibleListItem,
 } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { workflowsApi } from './api'
-import { workflowError } from './errors'
 import { RUNS_KEY, TASKS_CAP, TASKS_KEY } from './keys'
 import { humanise } from './taskAnswer'
 import { TaskAnswerForm } from './TaskAnswerForm'
@@ -39,8 +39,8 @@ export function TasksSection({ api, show }: { api: ApiClient; show: WorkflowShow
     if (query.data && query.data.length >= TASKS_CAP) setCapped(true)
   }, [query.data])
 
-  if (query.isPending) return null
-  if (query.isError) return <StateView state="failed" message={workflowError(query.error)} />
+  if (query.isPending) return <StateView state="loading" message="Loading questions…" />
+  if (query.isError) return <LoadFailed what="the questions" query={query} />
 
   const shown = serverQuery
     ? query.data

@@ -1,8 +1,9 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { AppLink } from '../../patterns/AppLink'
 import { StatusMark } from '../../patterns/StatusMark'
 import { Badge, ToggleGroup } from '@keboola/design'
 import { useEffect, useState, type ReactNode } from 'react'
-import { StateView } from '../../patterns'
+import { LoadFailed, StateView } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { safeHttpUrl, syncScheduleFacts } from './format'
 import type { Marketplace, Plugin } from './types'
@@ -133,12 +134,22 @@ export function DetailsSheetBody({
   useEffect(() => {
     setFacts(syncScheduleFacts(marketplace))
   }, [marketplace])
+  const queryClient = useQueryClient()
+  const pluginsKey = ['marketplaces', marketplace.id, 'plugins']
 
   if (loading) {
-    return <StateView state="loading" message="Loading…" />
+    return <StateView state="loading" message="Loading the plugins…" />
   }
   if (error) {
-    return <StateView state="failed" message={`Failed to load plugins: ${error}`} />
+    return (
+      <LoadFailed
+        what="the plugins"
+        query={{
+          error: queryClient.getQueryState(pluginsKey)?.error,
+          refetch: () => queryClient.refetchQueries({ queryKey: pluginsKey }),
+        }}
+      />
+    )
   }
   return (
     <>

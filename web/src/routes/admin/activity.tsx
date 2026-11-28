@@ -100,7 +100,6 @@ function AdminActivityRoute() {
           api,
           filters,
           live,
-          kpisFailed: kpis.isError,
           health: health.data?.sentence,
           setFilters,
           hrefFor: (patch) => hrefFor(search, patch),

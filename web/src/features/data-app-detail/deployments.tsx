@@ -13,7 +13,7 @@ import { Check, Pencil, ShieldOff, StickyNote, Undo2 } from '@keboola/design/ico
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
-import { humanError } from '../../api/errorMessages'
+import { humanError, loadFailureReason } from '../../api/errorMessages'
 import {
   AppLink,
   CodeBlock,
@@ -22,6 +22,7 @@ import {
   FactList,
   IconButton,
   IndexBody,
+  LoadFailed,
   Note,
   StateView,
   Timestamp,
@@ -528,7 +529,7 @@ function DeploymentDetailDialog({
       {detail.isPending ? (
         <StateView state="loading" message="Loading deployment…" />
       ) : detail.isError || !data ? (
-        <StateView state="failed" message={humanError(detail.error)} />
+        <LoadFailed what="this deployment" query={detail} />
       ) : (
         <DeploymentDetailBody detail={data} app={app} canChat={canChat} shaOf={shaOf} />
       )}
@@ -648,9 +649,14 @@ export function DeploymentsSection({
         columns={columns}
         rows={rows}
         rowKey={(d) => d.id}
-        state={list.isPending ? 'loading' : 'ready'}
+        state={list.isPending ? 'loading' : list.isError && !list.data ? 'failed' : 'ready'}
         tableClassName="ds-table"
-        messages={{ loading: 'Loading…', empty: 'No deployments yet.' }}
+        messages={{
+          loading: 'Loading…',
+          empty: 'No deployments yet.',
+          failed: `Couldn't load the deployments. ${loadFailureReason(list.error)}`,
+        }}
+        onRetry={() => void list.refetch()}
         view="table"
       />
       {detailId && (

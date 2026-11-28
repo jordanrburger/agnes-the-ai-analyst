@@ -1,7 +1,7 @@
 import { useLocation, useRouteContext } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '../../patterns/toast'
-import { Note, StateView } from '../../patterns'
+import { LoadFailed, Note, StateView } from '../../patterns'
 import { adminAgentsApi } from '../admin-agents/api'
 import type { ShareDecision } from '../admin-agents/types'
 import { useAgentInventory, useShareRequests, type ShareRequestFilter } from './api'
@@ -14,7 +14,6 @@ import {
 } from './requests'
 import { TemplateRequestReview } from './TemplateShareRequests'
 import { useRequestReview } from './useRequestReview'
-import { humanError } from '../../api/errorMessages'
 
 function setLinkHash(hash: string) {
   const { pathname, search } = window.location
@@ -106,11 +105,15 @@ export function ShareRequestDecisions({
   if (inventory.isPending) {
     body = <StateView state="loading" message="Loading requests…" />
   } else if (inventory.isError) {
-    body = <StateView state="failed" message={`Failed to load: ${humanError(inventory.error)}`} />
+    body = <LoadFailed what="the share requests" query={inventory} />
   } else if (unreadable) {
     body = (
-      <Note tone="warn" id="adm-req-unreadable">
-        Agent share requests couldn’t be loaded, so they aren’t shown. Reload to try again.
+      <Note
+        tone="warn"
+        id="adm-req-unreadable"
+        actions={[{ label: 'Try again', onClick: () => void inventory.refetch() }]}
+      >
+        Agent share requests couldn’t be loaded, so they aren’t shown.
       </Note>
     )
   } else if (items.length === 0) {

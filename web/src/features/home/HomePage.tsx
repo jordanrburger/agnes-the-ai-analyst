@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { errorDetail } from '../../api/errors'
-import { Note, PageSkeleton, StateView } from '../../patterns'
+import { LoadFailed, Note, PageSkeleton, StateView } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import { AgentSetup } from './AgentSetup'
 import { ConnectSection } from './ConnectSection'
@@ -31,8 +31,7 @@ export interface HomePageProps {
 export function HomePage(props: HomePageProps) {
   const page = useQuery({ queryKey: ['home', 'page'], queryFn: () => props.client.page() })
   if (page.isPending) return <PageSkeleton kind="detail" label="Loading your home page…" />
-  if (page.isError)
-    return <StateView state="failed" message="Couldn't load your home page. Reload to try again." />
+  if (page.isError) return <LoadFailed what="your home page" query={page} size="page" />
   return <HomeView {...props} data={page.data} />
 }
 
@@ -175,7 +174,11 @@ function OffboardStrip({ client, onDone }: { client: HomeApi; onDone: () => void
         Setting up another machine? <AppLink href="/home#cli">The install guide</AppLink> has the
         login step. Wiped this workspace and need the full setup view back?
       </Note>
-      {error ? <StateView state="failed" message={error} /> : null}
+      {error ? (
+        <Note tone="neutral" icon="danger" role="alert" action={{ label: 'Try again', onClick: offboard }}>
+          {error}
+        </Note>
+      ) : null}
     </div>
   )
 }

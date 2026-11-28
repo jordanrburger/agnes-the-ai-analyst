@@ -4,6 +4,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { toast } from '../../patterns/toast'
 import {
   ConfirmAction,
+  LoadFailed,
   StateView,
   type FacetSelection,
   type OverflowMenuItem,
@@ -174,7 +175,7 @@ export function RunsTab({
           return (
             <div className="agent-panel-run">
               {detailRun.isError ? (
-                <StateView state="failed" message="That run could not be loaded." />
+                <LoadFailed what="this run" query={detailRun} />
               ) : (
                 <StateView state="loading" message="Loading run…" />
               )}
@@ -237,7 +238,13 @@ export function RunsTab({
       hasMore={Boolean(history.hasNextPage)}
       fetchingMore={history.isFetchingNextPage}
       onMore={() => void history.fetchNextPage()}
-      state={history.isPending ? 'loading' : history.isError ? 'error' : 'ready'}
+      state={history.isPending ? 'loading' : 'ready'}
+      failed={history.isError && !history.isFetchNextPageError ? history : undefined}
+      failedMore={
+        history.isFetchNextPageError
+          ? { error: history.error, refetch: () => history.fetchNextPage() }
+          : undefined
+      }
     />
   )
   if (recipient) {

@@ -11,7 +11,16 @@ import {
   TextInput,
 } from '@keboola/design'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { CopyValue, ListSearch, LongList, StateView, matchesAllTerms } from '../../patterns'
+import { useQueryClient } from '@tanstack/react-query'
+import {
+  CopyValue,
+  ListSearch,
+  LoadFailed,
+  LongList,
+  StateView,
+  matchesAllTerms,
+} from '../../patterns'
+import { GROUPS_QUERY_KEY } from './CatalogPanel'
 import { McpIcon } from './McpIcon'
 import { endpointParams, paramErrors, resolveEndpoint } from './catalog'
 import { TUNING_HINT } from './connectCopy'
@@ -195,12 +204,16 @@ export function EnableStep({
   onAllowWritesChange,
 }: EnableStepProps) {
   const [term, setTerm] = useState('')
+  const queryClient = useQueryClient()
   if (isPending) return <StateView state="loading" message="Loading groups…" />
   if (failed) {
     return (
-      <StateView
-        state="failed"
-        message="Couldn't load groups. You can enable it from the source's page instead."
+      <LoadFailed
+        what="the groups"
+        query={{
+          error: queryClient.getQueryState(GROUPS_QUERY_KEY)?.error,
+          refetch: () => queryClient.refetchQueries({ queryKey: GROUPS_QUERY_KEY }),
+        }}
       />
     )
   }

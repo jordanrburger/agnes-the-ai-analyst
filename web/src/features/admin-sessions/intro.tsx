@@ -1,4 +1,12 @@
-import { KpiTiles, Note, StateView, TimeRange, type KpiTile } from '../../patterns'
+import {
+  KpiTiles,
+  LoadFailed,
+  Note,
+  StateView,
+  TimeRange,
+  type FailedQuery,
+  type KpiTile,
+} from '../../patterns'
 import type { SessionKpis, SessionSearch, SessionsFilters } from './api'
 import { WINDOWS, fmtCost, fmtDuration, fmtN, fmtTokens, narrative, searchNote } from './format'
 import { formatPercent } from '../../patterns/numberFormat'
@@ -65,7 +73,7 @@ export function SessionsIntro({
 }: {
   filters: SessionsFilters
   kpis: SessionKpis | undefined
-  kpisFailed: boolean
+  kpisFailed: FailedQuery | undefined
   search: SessionSearch | null
   onWindow: (minutes: number) => void
 }) {
@@ -84,7 +92,7 @@ export function SessionsIntro({
         onChange={(v) => onWindow(Number(v))}
       />
       {kpisFailed ? (
-        <StateView state="failed" message="Could not load the session totals." />
+        <LoadFailed what="the session totals" query={kpisFailed} />
       ) : kpis ? (
         <>
           <KpiTiles label="Session totals" tiles={tiles(kpis)} columns={3} />
@@ -101,7 +109,7 @@ export function SessionsIntro({
           )}
         </>
       ) : (
-        <StateView state="loading" message="Loading session totals" />
+        <StateView state="loading" message="Loading session totals…" />
       )}
       {search && (
         <Note tone={search.search.complete ? 'neutral' : 'warn'}>{searchNote(search)}</Note>

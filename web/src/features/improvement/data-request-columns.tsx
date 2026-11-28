@@ -1,8 +1,10 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { Button } from '@keboola/design'
 import {
   AppLink,
   FactList,
   ListRow,
+  LoadFailed,
   LongList,
   matchesAllTerms,
   QUICK_FILTER_THRESHOLD,
@@ -161,6 +163,12 @@ function WhereItLives({ detail }: { detail: DataRequestDetail | 'loading' | 'fai
 }
 
 function Reports({ detail }: { detail: DataRequestDetail | 'loading' | 'failed' }) {
+  const queryClient = useQueryClient()
+  const retry = () =>
+    queryClient.refetchQueries({
+      queryKey: ['improvement', 'data-requests', 'detail'],
+      type: 'active',
+    })
   return (
     <SidePanelSection
       title="Reports"
@@ -169,10 +177,7 @@ function Reports({ detail }: { detail: DataRequestDetail | 'loading' | 'failed' 
       {detail === 'loading' ? (
         <StateView state="loading" message="Loading reports" />
       ) : detail === 'failed' ? (
-        <StateView
-          state="failed"
-          message="Could not load the reports. Reload the page to try again."
-        />
+        <LoadFailed what="the reports" query={{ refetch: retry }} />
       ) : detail.request_reports.length === 0 ? (
         <StateView state="empty" message="No reports." />
       ) : (

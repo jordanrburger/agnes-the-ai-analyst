@@ -6,6 +6,7 @@ import {
   ConfirmAction,
   Note,
   RowActions,
+  LoadFailed,
   StateView,
   Timestamp,
   formatTimestamp,
@@ -178,10 +179,7 @@ function QueryPart<T>({
   children: (data: T) => ReactNode
 }) {
   if (query.isPending) return <StateView state="loading" message={`Loading ${what}…`} />
-  if (query.isError)
-    return (
-      <StateView state="failed" message={`${what} could not be loaded. Reload to try again.`} />
-    )
+  if (query.isError) return <LoadFailed what={what} query={query} />
   return <>{children(query.data)}</>
 }
 
@@ -265,7 +263,7 @@ export function PhoneBody({
   return (
     <div>
       <h3>Verified numbers</h3>
-      <QueryPart query={numbers} what="Verified numbers">
+      <QueryPart query={numbers} what="your verified numbers">
         {(list) =>
           list.length === 0 ? (
             <StateView state="empty" message="No verified numbers yet." />
@@ -298,7 +296,7 @@ export function PhoneBody({
       </QueryPart>
       <AddNumber api={api} brand={brand} onDone={() => void refresh(profileKeys.phoneNumbers)} />
       <h3>Recent calls</h3>
-      <QueryPart query={calls} what="Recent calls">
+      <QueryPart query={calls} what="your recent calls">
         {(list) =>
           list.length === 0 ? (
             <StateView state="empty" message="No phone calls yet." />
@@ -355,7 +353,7 @@ export function PhoneBody({
         },
         profile.preferred_language ?? '',
       )}
-      <QueryPart query={pin} what="Phone PIN">
+      <QueryPart query={pin} what="your phone PIN">
         {(pinState) => (
           <>
             {form.body(

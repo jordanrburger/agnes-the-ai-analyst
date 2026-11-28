@@ -8,6 +8,8 @@ import { ApiError } from '../../api/errors'
 import type { components } from '../../api/schema'
 import { FactList, PersonAvatar, Timestamp, ViewerPage, type Fact } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
+import { stateAction } from '../../patterns/IndexBody'
+import { loadFailureReason } from '../../api/errorMessages'
 import { artifactAccessApi, KEYS } from './api'
 import { CUT_LINK_HINT } from './cutLink'
 
@@ -303,7 +305,8 @@ export function AccessRequestPage({ client, share, email, brand }: AccessRequest
         size="page"
         titleAs="h1"
         title="Request access"
-        message="Could not load this page. Try again."
+        message={`Couldn't load this page. ${loadFailureReason(query.error)}`}
+        action={stateAction('failed', undefined, undefined, () => void query.refetch())}
       />
     )
   }

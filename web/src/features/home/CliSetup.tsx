@@ -113,7 +113,16 @@ export function CliSetup({
               <Code>agnes onboard</Code> finishes.
             </Note>
           </div>
-          {markError ? <StateView state="failed" message={markError} /> : null}
+          {markError ? (
+            <Note
+              tone="neutral"
+              icon="danger"
+              role="alert"
+              action={{ label: 'Try again', onClick: () => void mark() }}
+            >
+              {markError}
+            </Note>
+          ) : null}
           <ConfirmAction
             open={confirmClose}
             title="Mark yourself as onboarded?"

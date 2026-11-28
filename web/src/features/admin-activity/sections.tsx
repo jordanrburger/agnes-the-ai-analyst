@@ -10,9 +10,9 @@ import {
   IndexBody,
   KpiTiles,
   ListSearch,
+  LoadFailed,
   LoadMore,
   SidePanel,
-  StateView,
   TimeRange,
   Timestamp,
   useFacetMenu,
@@ -166,28 +166,19 @@ function kpiTiles(kpis: ActivityKpis, filters: ActivityFilters, hrefFor: HrefFor
 
 function KpiOverview({
   kpis,
-  failed,
   filters,
   hrefFor,
 }: {
-  kpis: ActivityKpis | undefined
-  failed: boolean
+  kpis: ActivityKpis
   filters: ActivityFilters
   hrefFor: HrefFor
 }) {
-  if (kpis) {
-    return (
-      <KpiTiles
-        label="Activity in the selected window"
-        tiles={kpiTiles(kpis, filters, hrefFor)}
-        columns={4}
-      />
-    )
-  }
-  return failed ? (
-    <StateView state="failed" message="Failed to load activity metrics." />
-  ) : (
-    <StateView state="loading" message="Loading activity metrics…" />
+  return (
+    <KpiTiles
+      label="Activity in the selected window"
+      tiles={kpiTiles(kpis, filters, hrefFor)}
+      columns={4}
+    />
   )
 }
 
@@ -304,7 +295,7 @@ function EventsTable({
   const state =
     query.isPending || query.isPlaceholderData
       ? 'loading'
-      : query.isError
+      : query.isError && !query.isFetchNextPageError
         ? 'failed'
         : rows.length > 0
           ? 'ready'
@@ -324,10 +315,17 @@ function EventsTable({
           loading: 'Loading activity…',
           empty: 'No activity in this window.',
           nothingFound: 'No activity matches these filters.',
-          failed: 'Failed to load activity.',
+          failed: "Couldn't load the activity.",
         }}
+        onRetry={() => void query.refetch()}
       />
-      {rows.length > 0 && (
+      {query.isFetchNextPageError && (
+        <LoadFailed
+          what="more events"
+          query={{ error: query.error, refetch: () => query.fetchNextPage() }}
+        />
+      )}
+      {rows.length > 0 && !query.isFetchNextPageError && (
         <LoadMore
           hasMore={query.hasNextPage}
           busy={query.isFetchingNextPage}
@@ -432,7 +430,6 @@ export interface ActivityContext {
   api: ApiClient
   filters: ActivityFilters
   live: boolean
-  kpisFailed: boolean
   health: string | undefined
   setFilters: SetFilters
   hrefFor: HrefFor
@@ -440,11 +437,8 @@ export interface ActivityContext {
   setTerm: (term: string) => void
 }
 
-export function activitySections(
-  kpis: ActivityKpis | undefined,
-  context: ActivityContext,
-): DetailSection[] {
-  const { api, filters, live, kpisFailed, health, setFilters, hrefFor, term, setTerm } = context
+export function activitySections(kpis: ActivityKpis, context: ActivityContext): DetailSection[] {
+  const { api, filters, live, health, setFilters, hrefFor, term, setTerm } = context
   return [
     {
       id: 'overview',
@@ -458,7 +452,7 @@ export function activitySections(
           onChange={(window) => setFilters({ window })}
         />
       ),
-      body: <KpiOverview kpis={kpis} failed={kpisFailed} filters={filters} hrefFor={hrefFor} />,
+      body: <KpiOverview kpis={kpis} filters={filters} hrefFor={hrefFor} />,
     },
     {
       id: 'events',

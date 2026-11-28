@@ -1262,7 +1262,7 @@ export function useArtifactDetailPage(
             <VersionsSection
               versions={versions.data?.data}
               loading={versions.isPending}
-              failed={versions.isError ? versions.error.message : null}
+              failed={versions.isError ? versions : null}
               head={head}
               readers={versions.data?.reader_version}
               canManage={can.manage && (!context.settings_redesign_enabled || !can.trashed)}
