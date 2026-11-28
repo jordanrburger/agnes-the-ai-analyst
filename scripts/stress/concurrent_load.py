@@ -38,9 +38,11 @@ file with one token per line. A state file minted for another host is refused.
 
 def tls_context() -> ssl.SSLContext:
     cafile, capath = os.environ.get("SSL_CERT_FILE"), os.environ.get("SSL_CERT_DIR")
-    if not cafile and not capath:
-        cafile = certifi.where()
-    return ssl.create_default_context(cafile=cafile, capath=capath)
+    if cafile:
+        return ssl.create_default_context(cafile=cafile)
+    if capath:
+        return ssl.create_default_context(capath=capath)
+    return ssl.create_default_context(cafile=certifi.where())
 
 
 def _origin(url: str) -> str:
