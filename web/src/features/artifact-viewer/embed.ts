@@ -13,6 +13,7 @@ export async function embedSrc(
     onTicket?: (ticket: string | null) => void
     utm?: readonly (readonly [string, string])[]
     lang?: string | null
+    scheme?: 'light' | 'dark'
   } = {},
 ): Promise<string | null> {
   if (!artifact.url) return null
@@ -34,6 +35,7 @@ export async function embedSrc(
   if (opts.reading) params.set('view', '1')
   if (opts.reading) for (const [name, value] of opts.utm ?? []) params.set(name, value)
   if (opts.reading && validLanguage(opts.lang)) params.set('lang', opts.lang)
+  if (opts.scheme) params.set('scheme', opts.scheme)
   const hash = opts.hash ?? ''
   if (opts.pageId)
     return `${base}/pages/${encodeURIComponent(opts.pageId)}/v/${version}/embed?${params.toString()}${hash}`
@@ -46,8 +48,9 @@ export function readingFrameKey(
   compareFrom: number | null,
   tick: number,
   lang: string | null,
+  scheme = '',
 ): string {
-  return `${version}:${compareFrom ?? ''}:${tick}:${lang ?? ''}`
+  return `${version}:${compareFrom ?? ''}:${tick}:${lang ?? ''}:${scheme}`
 }
 
 export function pageFrameKey(
@@ -55,8 +58,9 @@ export function pageFrameKey(
   version: number,
   tick: number,
   lang: string | null,
+  scheme = '',
 ): string {
-  return `${pageId}:${version}:${tick}:${lang ?? ''}`
+  return `${pageId}:${version}:${tick}:${lang ?? ''}:${scheme}`
 }
 
 export function accessRequestHref(url: string | null | undefined): string | null {

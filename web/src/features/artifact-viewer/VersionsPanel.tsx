@@ -19,6 +19,7 @@ import {
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { accessRequestHref, embedSrc } from './embed'
+import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import { VIEWER_KEYS, type VersionRow } from './api'
 import { versionWhen } from './bar'
 import { pluralize } from '../../patterns/pluralize'
@@ -223,6 +224,7 @@ export function CompareView({
 }) {
   const fromId = useId()
   const toId = useId()
+  const scheme = useMotionEnv().dark ? 'dark' : 'light'
   const [from, setFrom] = useState(pair.from)
   const [to, setTo] = useState(pair.to)
   const [tab, setTab] = useState<'side' | 'source'>('side')
@@ -455,13 +457,14 @@ export function CompareView({
                   seed={`${ctx.id}-${n}`}
                   openHref={ctx.url ? `${ctx.url}/v/${n}` : null}
                   accessHref={accessRequestHref(ctx.url)}
-                  loadKey={`${n}:${i === 0 ? b : a}`}
+                  loadKey={`${n}:${i === 0 ? b : a}:${scheme}`}
                   load={async () => {
                     const src = await embedSrc(
                       ctx.api,
                       { id: ctx.id, url: ctx.url },
                       n,
                       i === 0 ? b : a,
+                      { scheme },
                     )
                     return src ? `${src}&pill=0` : src
                   }}
