@@ -115,7 +115,7 @@ const ApprovalBody = ({ view }: { view: ApprovalView }) => {
           {view.texts.map(([name, text]) => (
             <div key={name} className="tw:flex tw:flex-col tw:gap-1">
               <span className="tw:text-sm tw:font-medium">{humanize(name)}</span>
-              <div className="tw:max-h-72 tw:overflow-y-auto tw:rounded-md tw:bg-muted tw:p-3 tw:text-sm">
+              <div className="tw:max-h-64 tw:overflow-y-auto tw:rounded-md tw:bg-muted tw:p-3 tw:text-sm">
                 <ProseInline source={text} fill />
               </div>
             </div>
