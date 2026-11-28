@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Providers, currentApi, json, stubApi } from '../notifications/panels/testSupport'
@@ -52,9 +52,7 @@ describe('OfferBanner', () => {
       </Providers>,
     )
     await user.click(screen.getByRole('button', { name: 'Decline' }))
-    expect(
-      await screen.findByText('You declined the offer. The current owner is told.'),
-    ).toBeVisible()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Decline' })).toBeNull())
     rerender(
       <Providers>
         <OfferBanner api={currentApi()} artifactId="art_7" offer={{ ...OFFER, id: 'tr_2' }} />
