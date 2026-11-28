@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { DialogShell } from './DialogShell'
 import { StateView } from './StateView'
 
@@ -41,6 +41,12 @@ export function ConfirmAction({
   error,
   loading,
 }: ConfirmActionProps) {
+  const cancel = useRef<HTMLButtonElement>(null)
+  const wasLoading = useRef(Boolean(loading))
+  useEffect(() => {
+    if (wasLoading.current && !loading && open && !initialFocusId) cancel.current?.focus()
+    wasLoading.current = Boolean(loading)
+  }, [loading, open, initialFocusId])
   return (
     <DialogShell
       open={open}
@@ -52,7 +58,7 @@ export function ConfirmAction({
       actions={
         loading ? null : (
           <>
-            <Button type="button" variant="invisible" onClick={onCancel}>
+            <Button ref={cancel} type="button" variant="invisible" onClick={onCancel}>
               {cancelLabel}
             </Button>
             <Button

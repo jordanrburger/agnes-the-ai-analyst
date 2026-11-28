@@ -421,11 +421,15 @@ export function useWorkflowControls(
       <ConfirmAction
         open={activating}
         title={`${targetLabel}?`}
-        body={activationHeadline({
-          returning,
-          instance: show?.instance === true,
-          target: targetDefinition,
-        })}
+        body={
+          dialogLoading
+            ? undefined
+            : activationHeadline({
+                returning,
+                instance: show?.instance === true,
+                target: targetDefinition,
+              })
+        }
         confirmLabel={targetLabel}
         busyLabel="Activating…"
         busy={activate.isPending}
