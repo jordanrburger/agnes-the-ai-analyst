@@ -77,7 +77,10 @@
   document.addEventListener("agnes:fit-view", function (event) {
     var was = fitted;
     fitted = !!event.detail;
-    if (was && !fitted) { nudge(); }
+    if (was && !fitted) {
+      nudges = Math.min(nudges, MAX_NUDGES - 1);
+      nudge();
+    }
   });
 
   if (document.readyState === "complete") { nudge(); }

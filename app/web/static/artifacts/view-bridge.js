@@ -483,6 +483,15 @@
     fitFrame = window.requestAnimationFrame ? window.requestAnimationFrame(reportFit) : window.setTimeout(reportFit, 16);
   }
 
+  var fitSoonTimer = null;
+  function fitSoon() {
+    if (fitSoonTimer !== null) { return; }
+    fitSoonTimer = window.setTimeout(function () {
+      fitSoonTimer = null;
+      scheduleFit();
+    }, 150);
+  }
+
   function rescanSoon() {
     if (fitUnsafe || fitScanTimer !== null) { return; }
     fitScanTimer = window.setTimeout(function () {
@@ -510,7 +519,8 @@
         if (fitView) { attempt(rebaseChrome); }
       }).observe(document.documentElement, { childList: true, subtree: true });
     }
-    new MutationObserver(scheduleFit).observe(document.documentElement, { attributes: true, subtree: true });
+    new MutationObserver(fitSoon).observe(document.documentElement,
+      { attributes: true, subtree: true, attributeFilter: ["open", "hidden", "class", "style"] });
     ["load", "toggle", "transitionend", "animationend"].forEach(function (name) {
       document.addEventListener(name, scheduleFit, true);
     });
