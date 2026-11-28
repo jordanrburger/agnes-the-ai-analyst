@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
 from src.corporate_memory.scope import ORGANISATIONAL_KINDS, MemoryReader, Scope
-from src.models.improvement_proposals import ImprovementProposalEvidence
+from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
 from src.models.knowledge import MemoryDomain
 from src.models.memory_items import (
     MemoryItem,
@@ -52,6 +52,22 @@ _STALE_CANDIDATES = sa.text(
     "ORDER BY i.updated_at, i.id LIMIT :limit"
 )
 _STILL_STALE = sa.text(f"SELECT 1 FROM memory_items i WHERE i.id = :item_id AND {_STALE_WHERE}")
+_WITHOUT_CHECKS_WHERE = (
+    "i.status = 'active' AND i.scope_kind IN ('all', 'group') "
+    "AND NOT EXISTS (SELECT 1 FROM memory_checks c WHERE c.item_id = i.id AND c.status = 'active') "
+    "AND NOT EXISTS (SELECT 1 FROM memory_check_evaluations e WHERE e.item_id = i.id AND e.trigger = 'recheck' "
+    "AND e.item_revision = i.current_revision AND e.reason = :not_drafted)"
+)
+_WITHOUT_CHECKS_ORDER = " ORDER BY i.updated_at, i.id LIMIT :limit"
+_WITHOUT_CHECKS = sa.text(
+    "SELECT i.id, i.current_revision AS revision, i.updated_at FROM memory_items i "
+    f"WHERE {_WITHOUT_CHECKS_WHERE}{_WITHOUT_CHECKS_ORDER}"
+)
+_WITHOUT_CHECKS_AFTER = sa.text(
+    "SELECT i.id, i.current_revision AS revision, i.updated_at FROM memory_items i "
+    f"WHERE {_WITHOUT_CHECKS_WHERE} AND (i.updated_at, i.id) > (CAST(:after_at AS timestamptz), :after_id)"
+    f"{_WITHOUT_CHECKS_ORDER}"
+)
 
 
 @dataclass(frozen=True)
@@ -345,6 +361,26 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as own:
             return [{**r._mapping, "domain_ids": list(r.domain_ids or [])} for r in own.execute(stmt)]
 
+    def revision_proposals(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, list[str]]:
+        wanted = list(dict.fromkeys(item_ids))
+        found: dict[str, list[str]] = {item_id: [] for item_id in wanted}
+        if not wanted:
+            return found
+        revisions = self._revisions
+        stmt = (
+            sa.select(revisions.c.item_id, revisions.c.proposal_id)
+            .where(
+                revisions.c.item_id.in_(wanted),
+                revisions.c.proposal_id.is_not(None),
+                reader.revision_clause(revisions),
+            )
+            .order_by(revisions.c.item_id, revisions.c.revision)
+        )
+        with self._engine.connect() as conn:
+            for item_id, proposal_id in conn.execute(stmt):
+                found[item_id].append(proposal_id)
+        return found
+
     def active_ids_from_proposals(self, proposal_ids: Sequence[str], *, conn: Connection, reader: MemoryReader) -> list[str]:
         wanted = list(dict.fromkeys(proposal_ids))
         if not wanted:
@@ -528,6 +564,51 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as conn:
             return self._rows(conn, stmt)
 
+    def teachers(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, frozenset[str]]:
+        wanted = list(dict.fromkeys(item_ids))
+        if not wanted:
+            return {}
+        revisions = self._revisions
+        proposals = ImprovementProposal.__table__
+        evidence = ImprovementProposalEvidence.__table__
+        found: dict[str, set[str]] = {}
+        by_proposal: dict[str, set[str]] = {}
+        with self._engine.connect() as conn:
+            admitted = {
+                str(r[0])
+                for r in conn.execute(
+                    sa.select(self._items.c.id).where(self._items.c.id.in_(wanted), reader.item_clause(self._items))
+                )
+            }
+            if not admitted:
+                return {}
+            rows = conn.execute(
+                sa.select(revisions.c.item_id, revisions.c.created_by, revisions.c.proposal_id).where(
+                    revisions.c.item_id.in_(sorted(admitted))
+                )
+            )
+            for item_id, created_by, proposal_id in rows:
+                if created_by:
+                    found.setdefault(str(item_id), set()).add(str(created_by))
+                if proposal_id:
+                    by_proposal.setdefault(str(proposal_id), set()).add(str(item_id))
+            if by_proposal:
+                ids = sorted(by_proposal)
+                people = conn.execute(
+                    sa.union(
+                        sa.select(proposals.c.id, proposals.c.created_by.label("user_id")).where(
+                            proposals.c.id.in_(ids), proposals.c.created_by.is_not(None)
+                        ),
+                        sa.select(evidence.c.proposal_id, evidence.c.user_id).where(
+                            evidence.c.proposal_id.in_(ids), evidence.c.user_id.is_not(None)
+                        ),
+                    )
+                )
+                for proposal_id, user_id in people:
+                    for item_id in by_proposal.get(str(proposal_id), ()):
+                        found.setdefault(item_id, set()).add(str(user_id))
+        return {item_id: frozenset(people) for item_id, people in found.items()}
+
     def support_counts(self, item_ids: Sequence[str], *, reader: MemoryReader) -> dict[str, int]:
         wanted = list(dict.fromkeys(item_ids))
         if not wanted:
@@ -548,13 +629,13 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as conn:
             return {item_id: int(count) for item_id, count in conn.execute(stmt)}
 
-    def request_recheck(self, item_ids: Sequence[str]) -> int:
+    def request_recheck(self, item_ids: Sequence[str], *, conn: Connection | None = None) -> int:
         wanted = list(dict.fromkeys(item_ids))
         if not wanted:
             return 0
         items = self._items
-        with self._engine.begin() as conn:
-            return conn.execute(
+        with self._conn(conn) as c:
+            return c.execute(
                 sa.update(items)
                 .where(items.c.id.in_(wanted), items.c.status == ITEM_ACTIVE)
                 .values(recheck_requested_at=sa.func.now())
@@ -596,6 +677,23 @@ class MemoryItemsPgRepository:
         reader.require_organisation()
         cutoff = now - timedelta(days=stale_after_days)
         return conn.execute(_STILL_STALE, {"item_id": item_id, "cutoff": cutoff}).first() is not None
+
+    def without_checks(
+        self,
+        *,
+        not_drafted_reason: str,
+        limit: int,
+        after: tuple[datetime, str] | None = None,
+        reader: MemoryReader,
+    ) -> list[dict]:
+        reader.require_organisation()
+        params: dict[str, Any] = {"not_drafted": not_drafted_reason, "limit": limit}
+        stmt = _WITHOUT_CHECKS
+        if after is not None:
+            stmt = _WITHOUT_CHECKS_AFTER
+            params.update(after_at=after[0], after_id=after[1])
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt, params)]
 
     def stale_candidates(self, *, stale_after_days: int, limit: int, now: datetime, reader: MemoryReader) -> list[dict]:
         reader.require_organisation()

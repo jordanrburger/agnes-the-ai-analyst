@@ -1,8 +1,6 @@
 import { approvalView } from './approvalView'
 import type { ApprovalCard, DecisionCard, MessagePart, ToolPart } from './model'
 
-export const TIMED_OUT_LABEL = 'Expired'
-export const TIMED_OUT_MESSAGE = 'Not done. The request expired.'
 export const ASK_AGAIN_LABEL = 'Try again'
 export const ASK_AGAIN_WAITS = 'Available once the current answer is finished'
 
@@ -12,6 +10,9 @@ export interface TimedOutApproval {
 }
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1)
+
+export const timedOutCopy = (title: string) =>
+  `Not done: ${lowerFirst(title)}. The request expired before anyone answered it.`
 
 export const askAgainMessage = (title: string) =>
   `Please try again now: ${lowerFirst(title)}. The earlier request expired before I could answer, so show me a new approval card.`

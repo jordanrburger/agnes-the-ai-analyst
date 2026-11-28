@@ -120,6 +120,82 @@ describe('MintTokenDialog for SharePoint site registration', () => {
   })
 })
 
+describe('MintTokenDialog for a directory import', () => {
+  function directoryDialog(sources: string[]) {
+    const onSubmit = vi.fn()
+    render(
+      <MintTokenDialog
+        account={ACCOUNT}
+        busy={false}
+        error={null}
+        minted={null}
+        accountsV2
+        directorySources={{ sources, failed: false }}
+        onCancel={() => {}}
+        onSubmit={onSubmit}
+      />,
+    )
+    return onSubmit
+  }
+
+  async function pickDirectoryKind() {
+    await userEvent.type(await screen.findByLabelText('Token name'), 'nightly brain')
+    await userEvent.click(screen.getByLabelText('Kind'))
+    await userEvent.click(await screen.findByRole('option', { name: 'Directory import' }))
+  }
+
+  it('mints for an imported source or a new one, never a reserved name', async () => {
+    const onSubmit = directoryDialog(['hr', 'brain'])
+    await pickDirectoryKind()
+    await userEvent.click(screen.getByRole('button', { name: 'Mint token' }))
+    expect(onSubmit).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByLabelText('Directory source'))
+    await userEvent.click(await screen.findByRole('option', { name: 'brain' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Mint token' }))
+    expect(onSubmit).toHaveBeenLastCalledWith({
+      kind: 'directory_import',
+      name: 'nightly brain',
+      source: 'brain',
+      expiresInDays: null,
+    })
+    await userEvent.clear(screen.getByLabelText('Directory source'))
+    await userEvent.type(screen.getByLabelText('Directory source'), 'admin')
+    await userEvent.click(await screen.findByRole('option', { name: /New source/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Mint token' }))
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(screen.getByText(/keeps “admin”/)).toBeInTheDocument()
+    await userEvent.clear(screen.getByLabelText('Directory source'))
+    await userEvent.type(screen.getByLabelText('Directory source'), 'okta')
+    await userEvent.click(await screen.findByRole('option', { name: /New source “okta”/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Mint token' }))
+    expect(onSubmit).toHaveBeenLastCalledWith({
+      kind: 'directory_import',
+      name: 'nightly brain',
+      source: 'okta',
+      expiresInDays: null,
+    })
+  })
+
+  it('is not offered while service accounts v2 is off', async () => {
+    const onSubmit = vi.fn()
+    render(
+      <MintTokenDialog
+        account={ACCOUNT}
+        busy={false}
+        error={null}
+        minted={null}
+        accountsV2={false}
+        directorySources={{ sources: ['hr'], failed: false }}
+        onCancel={() => {}}
+        onSubmit={onSubmit}
+      />,
+    )
+    await userEvent.click(await screen.findByLabelText('Kind'))
+    await screen.findByRole('option', { name: /Session telemetry/ })
+    expect(screen.queryByRole('option', { name: 'Directory import' })).not.toBeInTheDocument()
+  })
+})
+
 describe('CreateServiceAccountDialog', () => {
   it('creates the account without its own group when the box is unticked', async () => {
     const onSubmit = vi.fn()

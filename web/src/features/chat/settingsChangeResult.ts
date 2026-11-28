@@ -7,7 +7,9 @@ const TOOLS = new Set([
   'agent_settings_update',
   'agent_settings_undo',
   'my_settings_update',
+  'my_settings_undo',
   'my_schedule_set',
+  'my_schedule_delete',
 ])
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -31,3 +33,12 @@ export const settingsChangeIdsOf = (markdown: string): string[] =>
       .map((line) => line.trim())
       .filter((line) => /^[0-9a-f-]{36}$/i.test(line)),
   )
+
+export const withdrawnChangeOf = (part: ToolPart): string | null => {
+  if (part.state !== 'output-available' || part.result === undefined) return null
+  if (!SERVERS.some((prefix) => part.tool.startsWith(prefix))) return null
+  if (bareName(part.tool) !== 'agent_settings_withdraw') return null
+  const out: JsonValue = unwrapped(part.result)
+  if (!isRecord(out) || out.status !== 'withdrawn') return null
+  return typeof out.id === 'string' && out.id ? out.id : null
+}

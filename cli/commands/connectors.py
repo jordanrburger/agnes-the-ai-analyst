@@ -34,7 +34,7 @@ def list_connectors(
         body = api_get_json("/api/connectors/manifest")
     except V2ClientError as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     if json_out:
         typer.echo(json.dumps(body, indent=2))
         return
@@ -65,7 +65,7 @@ def show_connector(
         body = api_get_json(f"/api/connectors/{slug}/prompt")
     except V2ClientError as e:
         typer.echo(str(e), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     if json_out:
         typer.echo(json.dumps(body, indent=2))
         return

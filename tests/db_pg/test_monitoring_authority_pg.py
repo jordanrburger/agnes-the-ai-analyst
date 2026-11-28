@@ -21,7 +21,6 @@ def _configure_monitoring(*, enabled=True):
     config["features"]["inprocess_llm_runtime_enabled"] = False
     config["features"]["home_usage_numbers"] = True
     config["features"]["home_semantic_metric_numbers"] = True
-    config.setdefault("chat", {})["foundation_mcp_enabled"] = False
     overlay.parent.mkdir(parents=True, exist_ok=True)
     overlay.write_text(yaml.safe_dump(config))
 
@@ -719,3 +718,93 @@ def test_removed_or_invalid_artifact_queries_leave_other_metric_inputs_available
         artifacts_object_store().put_bytes(
             version["queries_key"], raw, hashlib.md5(raw, usedforsecurity=False).hexdigest()
         )
+
+
+def test_a_check_refreshes_a_shared_report_whose_snapshot_went_stale(state_backend, seeded_app_both):
+    if state_backend != "pg":
+        pytest.skip("Postgres-only monitoring")
+    from app.instance_config import reset_cache
+    from app.secrets import _state_dir
+    from src.artifacts.live_data import live_data_service
+    from src.monitoring.authority import provision_default_evaluator, resolve_authority
+    from src.monitoring.sources import build_inputs, refresh_shared_sources
+    from src.repositories import artifacts_repo, monitoring_repo, resource_grants_repo, user_groups_repo
+
+    _configure_monitoring()
+    overlay = _state_dir() / "instance.yaml"
+    config = yaml.safe_load(overlay.read_text())
+    config["artifacts"] = {
+        "enabled": True,
+        "host": "artifacts.example.com",
+        "object_store": {"backend": "local", "root": str(seeded_app_both["data_dir"] / "artifact-blobs")},
+    }
+    overlay.write_text(yaml.safe_dump(config))
+    reset_cache()
+    client = seeded_app_both["client"]
+    auth = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
+    created = client.post(
+        "/api/artifacts",
+        headers=auth,
+        json={
+            "title": "Shared report",
+            "markdown": "# Report",
+            "queries": [{"name": "revenue", "sql": "SELECT 100.25 AS revenue, 'EUR' AS unit"}],
+        },
+    )
+    assert created.status_code == 201, created.text
+    aid = created.json()["id"]
+    admins = user_groups_repo().get_by_name("Admin")["id"]
+    resource_grants_repo().ensure_grant(admins, "artifact", aid)
+    account = client.post(
+        "/api/admin/service-accounts", headers=auth, json={"name": "Report data", "slug": "report-data"}
+    )
+    assert account.status_code == 201, account.text
+    audience = client.put(
+        f"/api/admin/service-accounts/{account.json()['id']}/artifact-audience",
+        headers=auth,
+        json={"group_ids": [admins]},
+    )
+    assert audience.status_code == 200, audience.text
+    configured = client.put(
+        f"/api/artifacts/{aid}/data-settings",
+        headers=auth,
+        json={"data_mode": "shared", "data_identity_user_id": account.json()["id"]},
+    )
+    assert configured.status_code == 200, configured.text
+    live_data_service().refresh_shared(artifacts_repo().get(aid), actor_user_id="admin1")
+    with monitoring_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_data_snapshots SET refreshed_at = now() - interval '3 days', "
+                "last_attempt_at = now() - interval '3 days' WHERE artifact_id = :id"
+            ),
+            {"id": aid},
+        )
+    provision_default_evaluator("admin1")
+    repo = monitoring_repo()
+    row = repo.save_set("admin1", {"name": "Shared report numbers", "scope": "personal"})
+    repo.save_indicator(
+        row["id"], {"name": "Gone", "source": {"kind": "artifact", "artifact_id": aid, "query_name": "gone"}}
+    )
+    indicator = repo.save_indicator(
+        row["id"], {"name": "Revenue", "source": {"kind": "artifact", "artifact_id": aid, "query_name": "revenue"}}
+    )
+    row = repo.get_set(row["id"])
+    principal, proof, _agent = resolve_authority(row)
+    before = next(
+        o for o in build_inputs(row, principal, proof)["observations"] if o["indicator_id"] == indicator["id"]
+    )
+    assert before["status"] == "stale"
+    generations = live_data_service().data_repo.latest_generation
+
+    stale_generation = generations(aid)
+    refresh_shared_sources(row, principal)
+
+    principal, proof, _agent = resolve_authority(row)
+    after = next(o for o in build_inputs(row, principal, proof)["observations"] if o["indicator_id"] == indicator["id"])
+    assert after["status"] == "ready" and after["value"] == 100.25 and after["unit"] == "EUR"
+    fresh_generation = generations(aid)
+    assert fresh_generation > stale_generation
+
+    refresh_shared_sources(row, principal)
+    assert generations(aid) == fresh_generation

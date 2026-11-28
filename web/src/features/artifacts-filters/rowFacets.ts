@@ -1,6 +1,7 @@
 import type { Facet, FacetMatch } from '../../patterns/facets'
 import type { ArtifactRowData } from './types'
 import { APP, APP_STATES, HOSTING, PAGE, SPACE, appStateWord, hostingOf, kindOf } from './appRows'
+import { HOSTING_LABEL, hostingWord } from '../data-apps-index/state'
 import { accessShort, ownerName } from './columns'
 import {
   DRAFT,
@@ -35,7 +36,7 @@ export function editedBuckets(iso: string | null | undefined, now: Date): string
   return out
 }
 
-const ACCESS = ['Private', 'Selected', 'Everyone', 'Public link'] as const
+const ACCESS = ['Private', 'People and groups', 'Everyone', 'Public link'] as const
 const COMMENTS = ['Has open comments', 'No open comments'] as const
 
 export type RowFacet = Facet<ArtifactRowData> & { key: FacetKey }
@@ -82,8 +83,9 @@ export function rowFacets(
     },
     {
       key: 'hosting',
-      label: 'Hosting',
+      label: HOSTING_LABEL,
       values: (row) => (row.app ? [hostingOf(row.app)] : []),
+      display: hostingWord,
       order: HOSTING,
     },
     {

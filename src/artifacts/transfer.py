@@ -42,7 +42,7 @@ COMMENTS_NAME = "Comments.md"
 DECISIONS_NAME = "Decisions.md"
 SCOPES = ("history", "current")
 KNOWN_CAPABILITIES: frozenset[str] = frozenset(
-    {"properties", "assets", "page_tree", "original_dates", "origin", "next_version"}
+    {"properties", "assets", "page_tree", "original_dates", "origin", "next_version", "open_as"}
 )
 ASSET_ROOT = "assets"
 ASSET_EXTENSIONS = {
@@ -231,6 +231,7 @@ class RevisionEntry(_Model):
             return validate_properties(value) or {}
         except InvalidContent as exc:
             raise ValueError(str(exc)) from exc
+
     cover_sha256: str | None = None
     design_system_ref: str | None = None
     design_system_ref_state: str | None = None
@@ -365,6 +366,7 @@ class ArtifactEntry(_Model):
     summary: str | None = None
     keywords: list[str] | None = None
     presentation: str
+    open_as: str = "viewer"
     comments_open: bool
     comments_visible: bool
     reader_menu: bool
@@ -390,6 +392,8 @@ class ArtifactEntry(_Model):
         data = _drop_none(handler(self), (*DATE_FIELDS, "next_version"))
         if isinstance(data, dict) and data.get("origin") == "person":
             data.pop("origin", None)
+        if isinstance(data, dict) and data.get("open_as") == "viewer":
+            data.pop("open_as", None)
         return data
 
 
@@ -1019,8 +1023,15 @@ def _check_original_dates(manifest: Manifest) -> None:
 
 
 def _check_origin(manifest: Manifest) -> None:
+    if manifest.artifact.origin == "brain":
+        raise ArtifactError("origin_not_allowed", 403, "An archive cannot create a Brain page.")
     if (manifest.artifact.origin != "person") != ("origin" in manifest.required_capabilities):
         raise _inconsistent("the archive's origin does not match its declared origin capability")
+
+
+def _check_open_as(manifest: Manifest) -> None:
+    if (manifest.artifact.open_as != "viewer") != ("open_as" in manifest.required_capabilities):
+        raise _inconsistent("the archive's open_as does not match its declared open_as capability")
 
 
 def check_consistency(manifest: Manifest) -> None:
@@ -1053,6 +1064,7 @@ def check_consistency(manifest: Manifest) -> None:
     _check_page_tree(manifest, pages, numbers)
     _check_original_dates(manifest)
     _check_origin(manifest)
+    _check_open_as(manifest)
     for revision in manifest.revisions:
         base = f"{HISTORY_ROOT}/{revision.page_id}/v{revision.number:06d}"
         files = revision.files

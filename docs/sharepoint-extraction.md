@@ -459,7 +459,11 @@ spot-check shows pseudonyms, not names.
   dropped. A webhook dispatch does not touch `config.extraction.last_run_at`, so
   it never pushes the scheduled sweep back. The `webhook.sharepoint_received`
   audit row records `subscription_ids`, `resources`, `change_types`, the
-  `decision` (`in_scope`, `out_of_scope` or `unknown`), its `reasons` and `cursor_held`.
+  `decision` (`in_scope`, `out_of_scope`, `unknown` or `unmanaged_drive`), its `reasons` and `cursor_held`;
+  an `unmanaged_drive` row carries `drive_ids` instead of `reasons` and `cursor_held`.
+  On a connection in document mode that already has a managed drive, a notification for a drive that has no first
+  load yet queues no crawl at all: it is recorded as `unmanaged_drive` with the drive ids, because a crawl of the
+  whole connection to load one library is what stalls the drives that are already in sync.
 
 ### Keeping a site current
 
@@ -873,7 +877,10 @@ failure (a conversion crash, a transient download error), including ones
 already given up on after repeated attempts — replayed by `POST
 …/connections/{id}/extract` with `{"retry_failed": true}`
 (`agnes admin sharepoint extract <connection_id> --retry-failed`) BEFORE
-the run's ordinary incremental delta walk. The source card's **Not
+the run's ordinary incremental delta walk. A SharePoint content-delta run
+(document mode) stops that replay after `extraction.retry_replay_budget_s`
+(900 s by default) and reads the feed; the next replay starts with the
+files tried longest ago. The source card's **Not
 indexed** panel shows one action per non-zero category (`Retry failed`,
 `Retry with OCR`); its own **Run now ▾** popover offers `Retry files that
 failed (N)`/`Retry files that came back empty (N)` as checkboxes
@@ -1027,8 +1034,11 @@ delete fails its shard rather than advancing past an unconfirmed delete.
 Cancellation (`57014`) and lock-timeout (`55P03`) errors are not in the
 transient family above, so they are not retried within the run. Waiting for
 a pooled connection happens before a transaction begins, so it is bounded
-by the pool's own checkout timeout (30 s by default), not by this setting. The bound
-is a per-call context (`src.db_pg.bounded_statements`), so no other
+by the pool's own checkout timeout (30 s by default), not by this setting. The
+bound is a cap on each statement, not a deadline for the whole document: time
+an item spends outside the database (converting, embedding a large document's
+chunks) does not shrink the time its later statements are allowed. It is a
+per-call context (`src.db_pg.capped_statements`), so no other
 Postgres caller in the process is affected. On the DuckDB app-state backend
 it has no effect.
 
@@ -1117,8 +1127,8 @@ retry-empty, a sharded crawl's parent, streamed passes and folder reindexes.
   `interrupted_reason: spend_cap`, manual triggers answer `409
   facts_spend_cap_reached` and streamed enqueues skip; nothing restarts by
   itself. If the ledger cannot be read, or the amount is not a usable number, the pass stops with
-  `spend_cap_unreadable`. On with no amount caps nothing, and
-  `facts_spend_cap.status` says `no_cap_set`. It can overshoot by the calls in
+  `spend_cap_unreadable`. With no amount set the cap is 50 US dollars a day; an
+  amount of 0 caps nothing, and `facts_spend_cap.status` says `no_cap_set`. It can overshoot by the calls in
   flight, and batch results count only once collected, so the document limit is
   what bounds a batch pass.
 
@@ -1144,8 +1154,7 @@ one that means an operator should intervene.
 One call per document caps a document's facts at what fits in one reply
 (16,000 output tokens). A price list of a few hundred rows needs more than
 that, so the reply is cut off or the model stops early, and most rows
-produce no facts. The `extraction_facts_table_parts` switch (off by
-default) reads such a table in parts:
+produce no facts. Extraction reads such a table in parts:
 
 - A markdown table with more than `extraction.facts.table_part_rows` rows
   (default 50), or more than `extraction.facts.table_part_chars` characters
@@ -1233,6 +1242,104 @@ The rule is part of the system prompt, so it applies with an admin prompt
 override too, and switching it changes the prompt fingerprint: new and
 changed documents get it, and documents already done are read again only by
 a run an admin starts. The switch is read on every pass.
+
+#### The revised table row rule
+
+With the rule above on, Test B's two builds still lost 709 table facts. The
+cached replies showed why: the ontology there has two relationship types
+between a product and a material, one for the adopted material and one for
+a material trialled and not adopted. A `| Product | Material |` header names
+neither, and "never fall back to the closest type" left the model no
+sanctioned choice. It emitted no edge on 108 and 121 sheets, every one of them
+without trial wording, and typed every row as the not-adopted type on others.
+
+The `extraction_facts_table_row_edges` switch (off by default,
+`extraction.facts.table_row_edges_enabled`) replaces that rule with a revised
+one, whether or not `extraction_facts_table_relationships` is on:
+
+- A column header that names only the kind of entity its column holds fits
+  every relationship type between those entity types.
+- A relationship type that records something negative, ended, trialled,
+  rejected, former, replaced, proposed, alternative, competing or compared is
+  used for a row only when the row, its header or the document's own words
+  about that row say exactly that.
+- Setting those aside, when exactly one relationship type joins the row's
+  entity types, the row states it. When two or more remain, such as a
+  project's lead and a project's members, and the header does not choose,
+  the model emits no edge, as before.
+
+Off, the prompt and its fingerprint are byte-identical to before.
+
+#### Short table replies asked again
+
+A table part whose reply was not empty but covered 1 of its 50 rows was never
+asked again, and a table too short to split had no check at all. The
+`extraction_facts_table_reask` switch (off by default,
+`extraction.facts.table_reask_enabled`)
+widens the empty-part retry:
+
+- A table can state a fact when its header names, by the ontology's own type
+  and attribute names, the source and target entity types of a relationship
+  type, or an entity type and one of its attributes. Other tables are never
+  the reason for a re-ask.
+- A row is tied when one kept fact names two of its cells, as the coverage
+  manifest measures it, so an entity with its attribute value ties a row as
+  an edge does.
+- A part whose reply ties under half the rows of those tables (and at least
+  two rows) is asked once more, with a note saying how many rows yielded
+  facts. A document whose tables fit in one part is checked the same way: its
+  first call is the same message with the same cache key, and nothing more
+  is sent unless the check fires. A document long enough for the empty reply
+  guard keeps that guard instead.
+- At most `extraction.facts.table_reask_max_per_document` (default 2) parts
+  of a document and `extraction.facts.table_reask_max_per_run` (default 200)
+  parts of a pass are asked again, and every call counts toward the pass's
+  own spend limits. The run report counts `table_parts_reasked` and
+  `table_reasks_capped`.
+
+The read-only coverage replay estimates the re-ask rate of a corpus before
+the switch is turned on: `python -m scripts.eval.coverage_check replay
+--table-reask` adds a `table_reask_dry_run` block to its summary.
+
+### Attribute types and allowed values
+
+The ontology block of the prompt used to list a type's attributes by name
+only (`attrs: priority, channel, resolution`), so attributes that differ
+only in their allowed values looked alike to the model. With the
+`extraction_facts_attribute_detail` switch on (off by default,
+`extraction.facts.attribute_detail_enabled`, read on every pass), each
+attribute gets its own line with its type, its allowed values and its
+description:
+
+```
+  - ticket: A support request
+      attrs:
+        - priority (string; one of: low | medium | high | urgent): Priority set by the support desk
+        - channel (string; one of: email | phone | chat | portal)
+```
+
+- The type is the attribute's datatype, or the ontology's own type name when
+  it has no datatype equivalent. The allowed values are the attribute's
+  `enum`, or the list its `vocab: <name>` names under the ontology's
+  `controlled_vocabularies` (the importer copies that list onto the
+  attribute). The description is the attribute's own `description`, which
+  the importer now keeps.
+- A vocabulary shown at an attribute leaves the "conventions and rules"
+  block, so its values are not sent twice; a vocabulary no attribute names
+  stays there.
+- A relationship type's attributes get the same lines under it. An
+  attribute the ontology marks `list: true` reads `tags (list of string, as
+  a JSON array)`, which asks the model for a JSON array.
+- The builder's dry run uses the same per-attribute line.
+- At ingest each attribute value outside its allowed values is kept and
+  counted under `facts_off_vocabulary` in the run report, keyed
+  `Type.attribute`; a JSON-array value is counted element by element.
+  Matching ignores case and surrounding whitespace.
+
+Switching it changes the prompt fingerprint. New and changed documents get
+the new prompt; documents already done are read again only by a run an
+admin starts. With the switch off the prompt and its fingerprint are the
+same as before, byte for byte.
 
 ### Coverage manifest
 
@@ -1393,8 +1500,7 @@ The model sometimes answers a long, dense document with the `NODES` and
 the document done with no facts, is cached for every later pass at the same
 version, and, because ingest replaces a document's claims, deletes the facts
 an earlier pass found on every copy of the document. The
-`extraction_facts_empty_reply_guard` switch (off by default) treats it as a
-failure instead:
+extraction treats it as a failure instead:
 
 - A reply whose facts name nothing beyond the document's own node, on a
   document of at least `extraction.facts.empty_reply_min_chars` characters
@@ -1860,6 +1966,14 @@ have (`for_client:acme`, which ingest would otherwise create as a node of
 type `for_client`) is dropped and counted as `facts_dropped_off_ontology`
 in the pass report. The extraction prompt already asks for this; the check
 makes it hold when the model ignores it.
+
+A node whose id prefix
+spells its own type with other separators or case
+(`product-category:rain-shell` on a `product_category` node) is kept: its
+id is rewritten to `product_category:rain-shell` before the check, the
+reply's edges to the old id follow it, and the pass report counts the
+rewritten ids as `facts_ids_canonicalised`. A node whose type is not an
+ontology type, or whose prefix is a different word, is still dropped.
 
 ## Parent folder suggestion
 

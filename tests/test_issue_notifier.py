@@ -75,16 +75,17 @@ def test_issue_reporting_page_available_requires_switch_and_postgres(monkeypatch
 
 
 def test_report_link_survives_a_report_with_no_screenshot(monkeypatch):
-    """The link follows the screenshot line's base rule, not a second one.
-
-    ``base`` is never empty (``_public_base_url`` falls back to the request's
-    own base URL when ``server.public_url`` is unset), which is why the
-    screenshot line emits unconditionally — but the screenshot itself is
-    optional, and the link must not inherit that.
-    """
     monkeypatch.setattr(n, "_issue_reporting_page_available", lambda: True)
     text = n.build_text(_row(screenshot_path=None), public_base_url="https://agnes.example.com")
     assert "https://agnes.example.com/admin/issues?report=42" in text
+
+
+def test_no_relative_links_without_a_public_url():
+    text = n.build_text(_row(screenshot_path="x.png"), public_base_url="")
+    card = n.build_google_chat_message(_row(screenshot_path="x.png"), public_base_url="")
+    assert "/screenshot" not in text
+    assert "agnes admin issue show 42" in text
+    assert "buttonList" not in str(card)
 
 
 def test_no_screenshot_line_without_screenshot():

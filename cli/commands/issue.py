@@ -100,9 +100,9 @@ def _display_ref(ref: str) -> str:
 def _doctor_client_section() -> dict:
     """The client half of `agnes doctor` (never the admin-only server half —
     that one calls out to the server and can carry another user's data)."""
-    from cli.commands.doctor import _build_bundle
+    from cli.commands.doctor import attachable_client_section
 
-    return _build_bundle()["client"]
+    return attachable_client_section()
 
 
 def _age(iso_ts: str | None) -> str:
@@ -223,10 +223,13 @@ def report(
 def list_issues(
     status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
     limit: int = typer.Option(50, "--limit", help="Max rows to show"),
+    search: str | None = typer.Option(
+        None, "--search", help="Only reports whose title or message holds every word, or #N"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Your own issue reports, most recently active first."""
-    resp = issue_status_filter.get(api_get, _MINE_PATH, status, limit)
+    resp = issue_status_filter.get(api_get, _MINE_PATH, status, limit, search)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -236,7 +239,11 @@ def list_issues(
 
     rows = body.get("data", [])
     if not rows:
-        typer.echo('No issues yet. Report one with: agnes issue report "<what is wrong>"')
+        typer.echo(
+            "No reports match the search."
+            if search
+            else 'No issues yet. Report one with: agnes issue report "<what is wrong>"'
+        )
         return
 
     # TICKET and CATEGORY are both blank until the support tracker has the
@@ -328,14 +335,17 @@ def escalate(
 def list_assigned(
     status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
     limit: int = typer.Option(100, "--limit", help="Max rows to show"),
+    search: str | None = typer.Option(
+        None, "--search", help="Only reports whose title, message or reporter holds every word, or #N"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Issue reports assigned to your teams, most recently active first."""
-    _list_queue(_ASSIGNED_PATH, status, limit, as_json, "Nothing is assigned to your teams.")
+    _list_queue(_ASSIGNED_PATH, status, limit, as_json, "Nothing is assigned to your teams.", search)
 
 
-def _list_queue(path: str, status: str, limit: int, as_json: bool, empty: str) -> None:
-    resp = issue_status_filter.get(api_get, path, status, limit)
+def _list_queue(path: str, status: str, limit: int, as_json: bool, empty: str, search: str | None = None) -> None:
+    resp = issue_status_filter.get(api_get, path, status, limit, search)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -344,7 +354,7 @@ def _list_queue(path: str, status: str, limit: int, as_json: bool, empty: str) -
         return
     rows = body.get("data", [])
     if not rows:
-        typer.echo(empty)
+        typer.echo("No reports match the search." if search else empty)
         return
     teamed = any(r.get("responder") for r in rows)
     team_head = f"{'TEAM':<18}" if teamed else ""
@@ -464,10 +474,13 @@ def mark_duplicate(
 def list_shared(
     status: str = typer.Option(issue_status_filter.DEFAULT, "--status", help=issue_status_filter.HELP),
     limit: int = typer.Option(50, "--limit", help="Max rows to show"),
+    search: str | None = typer.Option(
+        None, "--search", help="Only reports whose title, message or reporter email holds every word, or #N"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Issue reports you take part in as a participant, most recently active first."""
-    _list_queue(_SHARED_PATH, status, limit, as_json, "Nobody has added you to a report yet.")
+    _list_queue(_SHARED_PATH, status, limit, as_json, "Nobody has added you to a report yet.", search)
 
 
 participants_app = typer.Typer(help="Participants in an issue report besides the reporter.", no_args_is_help=True)
@@ -490,7 +503,7 @@ def list_participants(
         typer.echo(json.dumps(block, indent=2, default=str))
         return
     if block is None:
-        typer.echo("Participants are off on this instance.")
+        typer.echo("Participants are not available on this server.")
         return
     people = block.get("people") or []
     if not people:

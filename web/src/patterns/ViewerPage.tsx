@@ -16,6 +16,7 @@ import type { OverflowMenuItem } from './OverflowMenu'
 import { PageSkeleton } from './PageSkeleton'
 import { RecordBar } from './RecordBar'
 import { SidePanel } from './SidePanel'
+import { useNarrow } from './useNarrow'
 import './ViewerPage.css'
 
 export interface ViewerPanel {
@@ -66,7 +67,7 @@ export interface ViewerPageProps<T> {
   onPresentingChange?: (presenting: boolean) => void
   presentNotes?: (entity: T) => ReactNode
   onPresentKey?: (key: string) => void
-  presentMode?: 'full' | 'inline'
+  presentMode?: 'full' | 'window'
   loading: ReactNode
   failed?: ReactNode
   notFound: ReactNode
@@ -108,7 +109,7 @@ function usePresenting(
     }
     let entered = false
     const onFullscreen = () => {
-      if (document.fullscreenElement) entered = true
+      if (document.fullscreenElement === node) entered = true
       else if (entered) exit.current()
     }
     document.addEventListener('keydown', onKeyDown)
@@ -184,12 +185,13 @@ export interface ViewerResize {
 
 const STAGE_MIN = 360
 
-function fit(width: Width, handle: HTMLElement, next: number): number {
+function fit(width: Width, handle: HTMLElement, next: number): number | null {
   const panel = handle.parentElement
   const shown = panel?.getBoundingClientRect().width ?? 0
   const stage = panel?.parentElement?.querySelector('.viewer-page__stage')?.getBoundingClientRect()
   const room = stage && stage.width > 0 ? shown + stage.width - STAGE_MIN : Infinity
-  return clamp(width, Math.min(next, Math.max(width.min, room)))
+  if (room < width.min) return null
+  return clamp(width, Math.min(next, room))
 }
 
 function useWidth(width: Width): ViewerResize {
@@ -201,14 +203,17 @@ function useWidth(width: Width): ViewerResize {
     },
     [],
   )
-  const commit = (handle: HTMLElement, next: number) => {
-    const value = fit(width, handle, next)
+  const save = (value: number) => {
     setPx(value)
     try {
       window.localStorage.setItem(width.key, String(value))
     } catch {
       return
     }
+  }
+  const commit = (handle: HTMLElement, next: number) => {
+    const value = fit(width, handle, next)
+    if (value !== null) save(value)
   }
   const shownWidth = (handle: HTMLElement) =>
     Math.round(handle.parentElement?.getBoundingClientRect().width || px)
@@ -222,12 +227,14 @@ function useWidth(width: Width): ViewerResize {
   }
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!drag.current) return
-    drag.current.last = fit(
+    const next = fit(
       width,
       event.currentTarget,
       drag.current.px + (event.clientX - drag.current.x) * width.grows,
     )
-    setPx(drag.current.last)
+    if (next === null) return
+    drag.current.last = next
+    setPx(next)
   }
   const end = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!drag.current) return
@@ -269,16 +276,17 @@ function useWidth(width: Width): ViewerResize {
         onPointerCancel={end}
         onLostPointerCapture={end}
         onKeyDown={onKeyDown}
-        onDoubleClick={(event) => commit(event.currentTarget, width.start)}
+        onDoubleClick={(event) => save(fit(width, event.currentTarget, width.start) ?? width.start)}
       />
     ),
   }
 }
 
 function PresentHint({ onExit }: { onExit: () => void }) {
+  const touch = useNarrow('(pointer: coarse)')
   return (
     <div className="viewer-page__present-hint">
-      <span>Esc to leave</span>
+      <span>{touch ? 'Exit' : 'Esc to leave'}</span>
       <IconButton label="Leave presentation" variant="invisible" size="icon" onClick={onExit}>
         <X aria-hidden size={16} />
       </IconButton>
@@ -434,9 +442,9 @@ export function ViewerPage<T>({
           className="viewer-page__stage"
           data-presenting={present ? presentMode : undefined}
           tabIndex={present ? -1 : undefined}
-          role={full ? 'dialog' : undefined}
-          aria-modal={full || undefined}
-          aria-label={full ? head.title : undefined}
+          role={present ? 'dialog' : undefined}
+          aria-modal={present || undefined}
+          aria-label={present ? head.title : undefined}
         >
           {present
             ? presented && <div className="viewer-page__banners">{presented}</div>
@@ -477,21 +485,25 @@ export function ViewerPage<T>({
                 onPanelChange(null)
               }}
               title={active.label}
-              tabs={{
-                label: 'Side panel',
-                value: active.value,
-                onChange: (value) => onPanelChange(value),
-                items: tabs.map((t) => ({
-                  value: t.value,
-                  label: t.count ? (
-                    <>
-                      {t.label} <span className="viewer-page__tab-count">{t.count}</span>
-                    </>
-                  ) : (
-                    t.label
-                  ),
-                })),
-              }}
+              tabs={
+                tabs.length > 1
+                  ? {
+                      label: 'Side panel',
+                      value: active.value,
+                      onChange: (value) => onPanelChange(value),
+                      items: tabs.map((t) => ({
+                        value: t.value,
+                        label: t.count ? (
+                          <>
+                            {t.label} <span className="viewer-page__tab-count">{t.count}</span>
+                          </>
+                        ) : (
+                          t.label
+                        ),
+                      })),
+                    }
+                  : undefined
+              }
               footer={active.footer}
             >
               {active.body}
@@ -521,7 +533,13 @@ export function ViewerLeadPanel({
       aria-label={label}
       style={resize ? ({ '--viewer-lead-width': `${resize.px}px` } as CSSProperties) : undefined}
     >
-      <SidePanel docked open onOpenChange={(open) => !open && onClose()} title={label}>
+      <SidePanel
+        docked
+        open
+        closable={false}
+        onOpenChange={(open) => !open && onClose()}
+        title={label}
+      >
         {children}
       </SidePanel>
       {resize?.handle(`Resize ${label}`)}

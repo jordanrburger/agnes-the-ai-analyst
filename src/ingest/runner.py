@@ -18,14 +18,17 @@ from src.ingest.collection_lock import (
     collection_ingest_lock,
     ensure_master_views,
 )
+from src.ingest.document import SourceDocument, embed_chunks, extract_document
+from src.ingest.embeddings import embedding_dimension
+from src.ingest.formats import TABULAR_EXTS
+from src.ingest.pages import pdf_page_starts, stored_source_name
 from src.ingest.spreadsheet import TEXT_COLUMNS_NOTE
 from src.ingest.tabular import EmptyExtraction, TabularIngest, UnsupportedTabular, ingest_tabular_detailed
-from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, ScannedPdf, UnsupportedDocument, extract_text
+from src.ingest.text_extract import _PLAIN_EXTS, ExtractResult, ScannedPdf, UnsupportedDocument
 from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
 
 logger = logging.getLogger(__name__)
 
-TABULAR_EXTS = {"csv", "tsv", "parquet", "json", "jsonl", "xlsx", "xlsm", "xls"}
 # Only formats the vision API (src/ingest/vision._EXT_MEDIA) can actually read.
 # tif/tiff/bmp would route to vision but always return None → stuck 'pending'
 # with a misleading reason, so they fall through to the text path and get an
@@ -60,7 +63,6 @@ def _image_pending_detail(result) -> dict:
 _VIEW_UNAVAILABLE = "table_view_unavailable"
 _REINGEST_REQUESTED = "reingest requested"
 _PASSING_VIEW_ERRORS = frozenset({"analytics_db_unavailable", "rebuild_failed"})
-EMBED_SLICE_SIZE = 32
 _STOPPED_DETAIL = {"tier": 1, "reason": "ingest stopped because the collection was deleted; reingest the file"}
 
 
@@ -86,19 +88,6 @@ def _live_corpus_id(file_id: str) -> str:
         if corpus_id == previous:
             raise IngestTargetGone(file_id)
         previous = corpus_id
-
-
-def _embed_while_live(file_id: str, texts: list[str]) -> list | None:
-    from src.ingest.embeddings import embed_texts
-
-    vectors: list = []
-    for start in range(0, len(texts), EMBED_SLICE_SIZE):
-        _live_corpus_id(file_id)
-        part = embed_texts(texts[start : start + EMBED_SLICE_SIZE])
-        if part is None:
-            return None
-        vectors.extend(part)
-    return vectors
 
 
 def mark_reingest_requested(file_id: str, previous_detail: dict | None) -> dict:
@@ -166,6 +155,15 @@ def _text_columns_note(loaded: TabularIngest) -> str:
     )
 
 
+def _ingest_error_detail(exc: Exception) -> dict[str, object]:
+    from src.db_pg import exceeded_statement_bound
+
+    detail: dict[str, object] = {"reason": f"ingest_error: {exc}"}
+    if exceeded_statement_bound(exc):
+        detail["database_bound"] = True
+    return detail
+
+
 def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]:
     """Chunk ``source`` (ExtractResult or str), embed best-effort, store.
 
@@ -177,6 +175,11 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     chunks_repo = corpus_chunks_repo()
     current = corpus_files_repo().get(file_id) or {}
     corpus_id = current.get("corpus_id") or corpus_id
+    pages = [c.page for c in chunks]
+    if not any(page is not None for page in pages):
+        previous = chunks_repo.list_chunk_pages(file_id)
+        if [(p["ordinal"], p["text"]) for p in previous] == [(c.ordinal, c.text) for c in chunks]:
+            pages = [p["page"] for p in previous]
     chunks_repo.delete_for_file(file_id)
     rows = [
         {
@@ -185,13 +188,14 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
             "ordinal": c.ordinal,
             "text": c.text,
             "section_path": c.section_path,
+            "page": page,
         }
-        for c in chunks
+        for c, page in zip(chunks, pages)
     ]
     embedded = False
     try:
-        vectors = _embed_while_live(file_id, [str(r["text"]) for r in rows]) if rows else None
-        if vectors is not None and len(vectors) == len(rows):
+        vectors = embed_chunks(chunks, lambda: _live_corpus_id(file_id))
+        if vectors is not None:
             for r, v in zip(rows, vectors):
                 r["embedding"] = v
             embedded = True
@@ -200,8 +204,11 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
     except Exception:  # pragma: no cover - model runtime issues
         logger.warning("embedding failed for file_id=%s — storing without vectors", file_id)
     corpus_id = _live_corpus_id(file_id)
+    dim = embedding_dimension()
     for r in rows:
         r["corpus_id"] = corpus_id
+        if len(r.get("embedding") or ()) not in (0, dim):
+            del r["embedding"]
     n = chunks_repo.add_many(rows)
     return n, embedded
 
@@ -262,7 +269,7 @@ def _transcribe_scanned_pdf(storage_path: str, filename: str) -> ExtractResult:
         raise ScanOcrFailed(f"scan OCR failed: {exc}") from exc
     if not text.strip():
         raise ScanOcrFailed("scan OCR read no text on the pages")
-    return ExtractResult(full_text=text)
+    return ExtractResult(full_text=text, page_starts=pdf_page_starts(text))
 
 
 def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count: int = 0) -> str:
@@ -400,16 +407,20 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         # `_strip_html`), so a mismatched `preloaded_text` there is ignored
         # rather than risking un-transformed content reaching storage.
         scan_ocr_used = False
-        if preloaded_text is not None and (ext in _PLAIN_EXTS or ext == ""):
-            result: ExtractResult | str = ExtractResult(full_text=preloaded_text, image_count=image_count)
-        else:
-            try:
-                result = extract_text(storage_path, file_type)
-            except ScannedPdf:
-                if not _upload_scan_ocr_enabled():
-                    raise
-                result = _transcribe_scanned_pdf(storage_path, filename)
-                scan_ocr_used = True
+        source_document = SourceDocument(
+            name=stored_source_name(filename, row.get("path")),
+            file_type=file_type,
+            path=storage_path,
+            text=preloaded_text if ext in _PLAIN_EXTS or ext == "" else None,
+            image_count=image_count,
+        )
+        try:
+            result: ExtractResult | str = extract_document(source_document)
+        except ScannedPdf:
+            if not _upload_scan_ocr_enabled():
+                raise
+            result = _transcribe_scanned_pdf(storage_path, filename)
+            scan_ocr_used = True
         # 0 for every non-office reader (plain text, HTML, .eml, .epub, PDF)
         # — none of them can ever embed a picture markitdown drops; see
         # `ExtractResult.image_count`'s docstring for why this is the one
@@ -472,5 +483,5 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         return "needs_review"
     except Exception as exc:  # pragma: no cover - defensive
         logger.exception("ingest_file failed file_id=%s", file_id)
-        cf_repo.set_status(file_id, status="rejected", detail={"reason": f"ingest_error: {exc}"})
+        cf_repo.set_status(file_id, status="rejected", detail=_ingest_error_detail(exc))
         return "rejected"

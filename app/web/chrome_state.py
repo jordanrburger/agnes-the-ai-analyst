@@ -1,5 +1,7 @@
 import json as _json
 import logging
+from collections.abc import Mapping
+from typing import Any
 
 import duckdb
 import jinja2
@@ -58,6 +60,18 @@ def admin_nav_holder_entries(ctx) -> list[dict]:
 def admin_nav_visible_sections(ctx) -> list[dict]:
     rights = admin_nav_rights(admin_nav_user(ctx))
     return visible_sections(lambda flag: rights[flag] if flag in rights else bool(ctx.get(flag)))
+
+
+def with_waiting_decisions(ctx: Mapping[str, Any]) -> Mapping[str, Any]:
+    if ctx.get("needs_you") is not None:
+        return ctx
+    try:
+        from app.services.admin_dashboard import resolve_waiting_decisions
+
+        return {**ctx, "needs_you": resolve_waiting_decisions()}
+    except Exception:
+        logger.warning("rail: waiting decisions unavailable", exc_info=True)
+        return {**ctx, "needs_you": []}
 
 
 @jinja2.pass_context
@@ -139,6 +153,16 @@ def agent_panel_nav_enabled() -> bool:
         return False
 
 
+def people_nav_enabled() -> bool:
+    try:
+        from src.people.switch import people_enabled
+
+        return people_enabled()
+    except Exception:
+        logger.warning("people visibility could not be resolved", exc_info=True)
+        return False
+
+
 def computers_nav_enabled() -> bool:
     try:
         from src.computers.config import enabled
@@ -151,6 +175,7 @@ def computers_nav_enabled() -> bool:
 
 def rail_capabilities(user: dict | None) -> dict[str, bool]:
     return {
+        "can_people": people_nav_enabled(),
         "can_computers": computers_nav_enabled(),
         "can_agent_panel": agent_panel_nav_enabled(),
         "can_agent_conversations": bool(agent_conversations_nav_enabled(user)),

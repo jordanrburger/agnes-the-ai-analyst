@@ -146,8 +146,6 @@ export const KEY_ERRORS: Record<string, string> = {
     "This server can't store keys yet. Ask whoever runs it to set AGNES_VAULT_KEY.",
   llm_model_routing_disabled:
     "Route AI calls by task is off, so named providers can't be changed. Turn it on and save first.",
-  chat_llm_gateway_disabled:
-    "Chat through your LLM gateway is off, so the gateway's key can't be changed. Turn it on and save first.",
 }
 
 function testFailure(err: unknown, service: string): string {
@@ -359,8 +357,8 @@ export function serverConfigApi(api: ApiClient) {
             `Restart of ${cooling.join(', ')} was requested less than 2 minutes ago, before your latest save. Try again in a couple of minutes.`,
           )
         return servingRestarts
-          ? 'Restarting. Agnes is back in about a minute; this page reconnects by itself.'
-          : 'Restart requested. Agnes picks up the saved changes in about a minute.'
+          ? 'Restarting. Processes restart one at a time, each back in about a minute; this page reconnects by itself.'
+          : 'Restart requested. Processes restart one at a time and pick up the saved changes as each comes back.'
       } catch (err) {
         if (err instanceof ApiError)
           throw new Error(messageOf(err.detail, err.message), { cause: err })

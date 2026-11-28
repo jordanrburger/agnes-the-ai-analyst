@@ -59,8 +59,17 @@ from datetime import UTC, datetime
 from typing import Any
 
 from src.repositories import resource_grants_repo, semantic_model_repo
-from src.semantic.document_validation import validate_document
-from src.semantic.projection import ProjectionReport, _agnes_payload, project_document
+from src.semantic.document_validation import TRANSLATOR_VERSION, validate_document
+from src.semantic.projection import (
+    ProjectionReport,
+    _agnes_payload,
+    dropped_models,
+    model_keys,
+    models_outside,
+    project_document,
+    prune_dropped_tables,
+)
+from src.semantic.projection import prune_model as prune_projected_model
 from src.semantic.prune_notice import notify_prune_skipped, resolve_prune_skipped
 from src.semantic.scope_projection import effective_scope_documents, orphan_pruned
 
@@ -97,6 +106,8 @@ class ImportReport:
     #: `invalid` alone answers only half of it.
     detached_excluded: bool = False
     prune_skipped: str | None = None
+    models_skipped: list[str] = field(default_factory=list)
+    models_detached: int = 0
 
 
 def _content_hash(text: str) -> str:
@@ -357,12 +368,63 @@ def prune_orphan_model_grants(source: str, source_ref: str | None) -> None:
             grants.delete_by_resource("semantic_model", model_id)
 
 
+def stamp_translator_version(model_id: str) -> None:
+    semantic_model_repo().stamp_translator_version(model_id, TRANSLATOR_VERSION)
+
+
+def retranslate_stale() -> int:
+    repo = semantic_model_repo()
+    rewritten = 0
+    for row in repo.list_stale_translator(TRANSLATOR_VERSION):
+        try:
+            if _retranslate_row(repo, row):
+                rewritten += 1
+        except Exception:
+            logger.exception(
+                "Semantic retranslate: model %s could not be re-read; it keeps its stored form.", row["id"]
+            )
+    return rewritten
+
+
+def _retranslate_row(repo: Any, row: dict[str, Any]) -> bool:
+    if row.get("sync_mode") == "detached":
+        return False
+    result = validate_document(row["document"], accept_all_versions=True)
+    if not result.ok or result.parsed is None:
+        logger.warning("Semantic retranslate: model %s no longer validates; it keeps its stored form.", row["id"])
+        return False
+    current = repo.get(row["id"])
+    if current is None or current.get("content_hash") != row["content_hash"] or current.get("sync_mode") == "detached":
+        return False
+    repo.update_document(
+        row["id"],
+        name=row["name"],
+        description=_model_description(result.parsed),
+        document=row["document"],
+        document_json=result.parsed,
+        spec_version=result.spec_version,
+        content_hash=row["content_hash"],
+        status="valid",
+        validation_errors=None,
+        validated_at=datetime.now(UTC),
+    )
+    projected = effective_scope_documents([(row["id"], result.parsed)], reconcile=False)
+    merged = {"semantic_model": [m for doc in projected for m in (doc.get("semantic_model") or [])]}
+    project_document(merged, source=row["source"], source_ref=row.get("source_ref"), partial=True)
+    stamp_translator_version(row["id"])
+    return True
+
+
 def import_documents(source: dict, documents: list[str]) -> ImportReport:
     report = ImportReport()
     repo = semantic_model_repo()
     src_name = source["source"]
     src_ref = source.get("source_ref")
     safe_prune = bool(source.get("safe_prune"))
+    report.models_skipped = sorted(name for name in source.get("models_skipped") or [] if name)
+    filtered_out = bool(source.get("models_skipped"))
+    filter_changed = filtered_out or bool(source.get("filter_changed"))
+    projection_safe_prune = safe_prune and not source.get("definitions_filtered")
 
     # One scoped read for the whole batch rather than a per-document lookup:
     # `semantic_model_repo().get_by_slug` is not scoped by source, so two
@@ -378,6 +440,14 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
         # be called unchanged and never written to the origin being imported.
         existing_rows = [m for m in existing_rows if not m.get("source_ref")]
     existing_by_slug = {m["slug"]: m for m in existing_rows}
+    holds_detached = any(m.get("sync_mode") == "detached" for m in existing_rows)
+    detached_keys = {
+        key
+        for m in existing_rows
+        if m.get("sync_mode") == "detached" and isinstance(m.get("document_json"), dict)
+        for key in model_keys(m["document_json"])
+    }
+    replaced: list[tuple[dict, dict]] = []
 
     keep_slugs: list[str] = []
     valid_documents: list[dict[str, Any]] = []
@@ -440,7 +510,7 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
             if content_hash != existing.get("source_content_hash"):
                 repo.update_source_content_hash(existing["id"], content_hash)
             if status == "valid":
-                report.models_unchanged += 1
+                report.models_detached += 1
                 report.detached_excluded = True
             continue
 
@@ -448,7 +518,11 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
             valid_documents.append(document_json)  # type: ignore[arg-type]
             valid_model_ids.append("/".join([src_name, src_ref or "_", slug_key]))
 
-        if existing is not None and existing.get("content_hash") == content_hash:
+        if (
+            existing is not None
+            and existing.get("content_hash") == content_hash
+            and existing.get("translator_version", TRANSLATOR_VERSION) >= TRANSLATOR_VERSION
+        ):
             if status == "valid":
                 report.models_unchanged += 1
             continue
@@ -470,8 +544,11 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
             validation_errors=errors,
             validated_at=datetime.now(UTC),
         )
+        stamp_translator_version(model_id)
         if status == "valid":
             report.models_written += 1
+            if existing is not None and isinstance(existing.get("document_json"), dict):
+                replaced.append((existing["document_json"], document_json))  # type: ignore[arg-type]
 
     # F3: a detached row's slug not in `keep_slugs` means the source stopped
     # sending it this run — track that as "missing", never delete it
@@ -479,6 +556,8 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
     # that comes back after being missing gets the marker cleared.
     for existing in existing_rows:
         if existing.get("sync_mode") != "detached":
+            continue
+        if _model_name(existing.get("document_json")) in report.models_skipped:
             continue
         if existing["slug"] in keep_slugs:
             if existing.get("source_missing_since") is not None:
@@ -495,7 +574,7 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
             src_ref,
             len(report.invalid),
         )
-    elif safe_prune and not keep_slugs and existing_rows:
+    elif safe_prune and not keep_slugs and existing_rows and not filtered_out:
         report.prune_skipped = "The source returned no valid documents."
         # Full-wipe guard, the document-level twin of ``project_document``'s
         # own (see the module docstring): this run carried no valid document
@@ -510,8 +589,26 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
             len(existing_rows),
         )
     else:
+        dropped = [
+            m["document_json"]
+            for m in existing_rows
+            if m.get("sync_mode") != "detached"
+            and m["slug"] not in keep_slugs
+            and isinstance(m.get("document_json"), dict)
+        ]
         report.models_pruned = repo.delete_missing(source=src_name, source_ref=src_ref, keep_slugs=keep_slugs)
         prune_orphan_model_grants(src_name, src_ref)
+        if filter_changed or holds_detached:
+            for document in dropped:
+                owned = models_outside(document, detached_keys)
+                if owned:
+                    prune_projected_model({"semantic_model": owned}, source=src_name, source_ref=src_ref)
+        if filter_changed:
+            for previous, current in replaced:
+                gone = models_outside({"semantic_model": dropped_models(previous, current)}, detached_keys)
+                if gone:
+                    prune_projected_model({"semantic_model": gone}, source=src_name, source_ref=src_ref)
+                prune_dropped_tables(previous, current, source=src_name, source_ref=src_ref)
 
     if report.prune_skipped:
         notify_prune_skipped(src_name, src_ref, reason=report.prune_skipped, name=source.get("name"))
@@ -521,7 +618,12 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
 
     if valid_documents:
         projected = effective_scope_documents(list(zip(valid_model_ids, valid_documents)), reconcile=True)
-        merged = {"semantic_model": [m for doc in projected for m in (doc.get("semantic_model") or [])]}
+        merged = {
+            "semantic_model": models_outside(
+                {"semantic_model": [m for doc in projected for m in (doc.get("semantic_model") or [])]},
+                detached_keys,
+            )
+        }
         report.projection = project_document(
             merged,
             source=src_name,
@@ -532,8 +634,8 @@ def import_documents(source: dict, documents: list[str]) -> ImportReport:
             # full-scope prune would delete the absent model's own rows —
             # for a detached model, precisely the locally-edited projection
             # this sync just took care not to overwrite.
-            partial=bool(report.invalid) or report.detached_excluded,
-            safe_prune=safe_prune,
+            partial=bool(report.invalid) or report.detached_excluded or holds_detached,
+            safe_prune=projection_safe_prune,
         )
 
     if not report.prune_skipped:

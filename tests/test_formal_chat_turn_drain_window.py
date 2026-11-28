@@ -1,17 +1,14 @@
-"""Formal-model replays: the turn is queued before its stdin write, not after.
+"""Formal-model replay: the turn is queued before its stdin write, not after.
 
 ``ChatManager._deliver_local_user_message`` writes the ``user_msg`` and awaits
 ``stdin.drain()``, which yields under write back-pressure (a large message to
 a docker/native runner). The runner can start - even finish - the turn inside
-that window. ``formal/chat_turn/ChatTurn.tla`` found two traces when the turn
-was only recorded in ``LiveSession.turns_undone`` after the drain:
-
-* ``StreamsEnd``: the runner finishes turn 1 before the late append, so its
-  ``done`` pops nothing; turn 1 stays as a stale head, turn 2's ``done`` is
-  labelled turn 1, and turn 2's agent-session stream skips it and hangs.
-* ``OneDelegationPerTurn``: turn 1 delegates inside the window, then the late
-  append sees an empty queue and resets the per-turn budget, so turn 1 can
-  delegate again.
+that window. ``formal/chat_turn/ChatTurn.tla`` found a trace when the turn
+was only recorded in ``LiveSession.turns_undone`` after the drain
+(``NoFinishedTurnQueued`` / ``StreamsEnd``): the runner finishes turn 1 before
+the late append, so its ``done`` pops nothing; turn 1 stays as a stale head,
+turn 2's ``done`` is labelled turn 1, and turn 2's agent-session stream skips
+it and hangs.
 
 Real ``ChatManager`` code; only the sandbox is faked, with a stdin whose
 ``drain()`` blocks on an event the test controls.
@@ -105,20 +102,6 @@ async def _send_with_blocked_drain(mgr, sid, handle, text) -> asyncio.Task:
     return task
 
 
-async def _delegation_reason(mgr: ChatManager, chat_id: str) -> str:
-    try:
-        result = await mgr.handle_delegation(
-            chat_id, target_slug="other-agent", message="help", caller_user_id="u1", caller_email="u@x"
-        )
-    except Exception as exc:  # noqa: BLE001 - past the guards, whatever it is
-        return f"passed_guards ({type(exc).__name__})"
-    return (
-        result["reason"]
-        if result["reason"] in ("depth_exceeded", "already_delegated_this_turn")
-        else f"passed_guards ({result['reason']})"
-    )
-
-
 def test_a_turn_the_runner_finishes_during_the_drain_does_not_stay_the_executing_turn(tmp_path, monkeypatch):
     mgr, provider = _manager(tmp_path, monkeypatch)
 
@@ -148,28 +131,3 @@ def test_a_turn_the_runner_finishes_during_the_drain_does_not_stay_the_executing
     undone_after_1, turn_2, done_labels = asyncio.run(_run())
     assert undone_after_1 == [], f"turn 1 finished but is still queued as executing: {undone_after_1}"
     assert done_labels[-1] == turn_2, f"turn 2's done was labelled {done_labels[-1]}, not {turn_2}"
-
-
-def test_a_turn_that_delegates_during_the_drain_does_not_get_a_second_delegation(tmp_path, monkeypatch):
-    mgr, provider = _manager(tmp_path, monkeypatch)
-
-    async def _run():
-        s = await mgr.create_session(user_email="u@x", surface=Surface.API)
-        await mgr.attach(s.id, FakeWS())
-        handle = provider.spawned[0]
-
-        # The runner starts turn 1 and it delegates while drain() still waits.
-        send_1 = await _send_with_blocked_drain(mgr, s.id, handle, "question 1")
-        first = await _delegation_reason(mgr, s.id)
-        handle.drain_gate.set()
-        await send_1
-        # Still turn 1 (no done yet): its second request must be refused.
-        second = await _delegation_reason(mgr, s.id)
-        await mgr.kill(s.id, reason="test_done")
-        return first, second
-
-    first, second = asyncio.run(_run())
-    assert first.startswith("passed_guards"), first
-    assert second == "already_delegated_this_turn", (
-        f"turn 1 got a second delegation ({second}): the late queue append reset its budget"
-    )

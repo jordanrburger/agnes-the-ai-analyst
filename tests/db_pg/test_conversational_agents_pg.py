@@ -205,26 +205,13 @@ def test_resume_after_the_profile_was_written_keeps_the_owners_edits(creation_wo
     )
 
 
-@pytest.mark.parametrize("kind", ["delegated", "co-session", "scheduled", "no-turn", "api"])
+@pytest.mark.parametrize("kind", ["delegated", "scheduled", "no-turn", "api"])
 def test_unattended_or_shared_turn_cannot_create_agent(creation_world, kind):
     from src.repositories import agent_runs_repo, chat_session_repo
 
     world = creation_world
     extra = {"delegated_from": "parent-chat"} if kind == "delegated" else {}
     session = _live_turn(world, surface="api" if kind == "api" else "web", **extra)
-    if kind == "co-session":
-        import sqlalchemy as sa
-
-        from src.db_pg import get_engine
-        from src.repositories import chat_session_participants_repo
-
-        with get_engine().begin() as conn:
-            conn.execute(sa.text("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = :id"), {"id": session.id})
-        participants = chat_session_participants_repo()
-        participants.add_session_participant(session_id=session.id, user_email=OWNER, user_id="owner1", role="owner")
-        participants.add_session_participant(
-            session_id=session.id, user_email="grantee@test.com", user_id="grantee1", role="driver"
-        )
     if kind == "scheduled":
         agent_runs_repo().open_run(
             id="scheduled-run",
@@ -508,3 +495,56 @@ def test_a_greeting_leads_the_open_check_and_a_settled_agent_asks_nothing(creati
 
     _agent, asked = opened(key="check-open", name="Check Open", greeting=greeting)
     assert len(asked) == 1 and asked[0].startswith(greeting) and "check with you before acting" in asked[0]
+
+
+@pytest.mark.parametrize("choice", ["writes", "outside", "deletes", "every_step"])
+def test_check_before_settles_the_check_at_creation(creation_world, choice):
+    from src.agent_chat_setup.check_before import check_before_line, check_before_of
+    from src.repositories import agents_repo, chat_message_repo
+
+    greeting = "Hi, I am your invoice helper."
+    made = _create(
+        creation_world,
+        _live_turn(creation_world),
+        key=f"check-{choice}",
+        instructions="Check invoices.\n\nBefore acting, check with me: before every step: show me the plan first.",
+        check_before=choice,
+        greeting=greeting,
+    )
+    assert made.status_code == 201, made.text
+    agent = agents_repo().get_by_id(made.json()["agent_id"])
+    assert agent["system_prompt"] == f"Check invoices.\n\n{check_before_line(choice)}"
+    assert check_before_of(agent["system_prompt"]) == choice
+    messages = chat_message_repo().list_recent_messages(made.json()["conversation_id"])
+    assert [m.content for m in messages] == [greeting]
+
+
+def test_unknown_check_before_is_refused_and_absent_keeps_the_question(creation_world):
+    from src.repositories import chat_message_repo
+
+    refused = _create(creation_world, _live_turn(creation_world), key="check-bad", check_before="never")
+    assert refused.status_code == 422 and refused.json()["detail"]["code"] == "invalid_check_before"
+
+    asked = _create(creation_world, _live_turn(creation_world), key="check-absent", check_before="  ")
+    assert asked.status_code == 201, asked.text
+    messages = chat_message_repo().list_recent_messages(asked.json()["conversation_id"])
+    assert len(messages) == 1 and "check with you before acting" in messages[0].content
+
+
+def test_check_before_keeps_the_template_job(creation_world):
+    from src.agent_chat_setup.check_before import check_before_line, with_check_before_removed
+    from src.repositories import agents_repo
+
+    made = _create(
+        creation_world,
+        _live_turn(creation_world),
+        key="template-check",
+        name="Sql Helper",
+        instructions=None,
+        template_entity_id="builtin:sql-helper",
+        check_before="deletes",
+    )
+    assert made.status_code == 201, made.text
+    prompt = agents_repo().get_by_id(made.json()["agent_id"])["system_prompt"]
+    assert prompt.endswith(check_before_line("deletes"))
+    assert with_check_before_removed(prompt).strip()

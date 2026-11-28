@@ -352,12 +352,14 @@ def parse_template(sql: str) -> ParsedTemplate:
     return ParsedTemplate(sql, spans, tree, names, tree.args.get("order") is not None)
 
 
-def check_declarations(parsed: ParsedTemplate, specs: list[ParamSpec]) -> None:
+def check_declarations(
+    parsed: ParsedTemplate, specs: list[ParamSpec], input_bindings: frozenset[str] = frozenset()
+) -> None:
     declared = {s.name for s in specs}
     undeclared = [n for n in parsed.names if n not in declared]
     if undeclared:
         raise CertifiedQueryError("undeclared_parameter", f"undeclared parameter: {', '.join(undeclared)}")
-    unused = sorted(declared - set(parsed.names))
+    unused = sorted(declared - set(parsed.names) - input_bindings)
     if unused:
         raise CertifiedQueryError("unused_parameter", f"declared but unused parameter: {', '.join(unused)}")
 
@@ -412,9 +414,9 @@ def resolve_values(specs: list[ParamSpec], values: Any) -> dict[str, Any]:
     return resolved
 
 
-def bind(sql: str, specs: list[ParamSpec], values: Any) -> BoundQuery:
+def bind(sql: str, specs: list[ParamSpec], values: Any, input_bindings: frozenset[str] = frozenset()) -> BoundQuery:
     parsed = parse_template(sql)
-    check_declarations(parsed, specs)
+    check_declarations(parsed, specs, input_bindings)
     resolved = resolve_values(specs, values)
     replacements = {name: _replacement(resolved[name]) for name in parsed.names}
     pieces: list[str] = []
@@ -437,12 +439,35 @@ def bind(sql: str, specs: list[ParamSpec], values: Any) -> BoundQuery:
     return BoundQuery(bound_sql, {k: _json_value(v) for k, v in resolved.items()})
 
 
-def definition_snapshot(canonical_sql: str, specs: list[ParamSpec], metric_id: str | None) -> dict[str, Any]:
-    return {
+def definition_snapshot(
+    canonical_sql: str,
+    specs: list[ParamSpec],
+    metric_id: str | None,
+    inputs: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    snapshot: dict[str, Any] = {
         "canon": CANON_VERSION,
         "sql": canonical_sql,
         "parameters": [s.as_dict() for s in sorted(specs, key=lambda s: s.name)],
         "metric_id": metric_id,
+    }
+    if inputs:
+        snapshot["inputs"] = sorted(inputs, key=lambda i: i["name"])
+    return snapshot
+
+
+def part_hashes(definition: dict[str, Any]) -> dict[str, str]:
+    parts = {
+        "sql": definition.get("sql"),
+        "parameters": definition.get("parameters") or [],
+        "inputs": definition.get("inputs") or [],
+        "metric": definition.get("metric_id"),
+    }
+    return {
+        name: hashlib.sha256(
+            json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+        ).hexdigest()
+        for name, value in parts.items()
     }
 
 

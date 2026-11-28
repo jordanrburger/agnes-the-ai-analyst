@@ -17,6 +17,7 @@ wrappers exist to provide.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import json
 import logging
@@ -937,7 +938,13 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
 
         ingestor = crawler._Ingestor.__new__(crawler._Ingestor)
         ingestor._sources_repo = type(
-            "R", (), {"resolve": staticmethod(lambda *a, **kw: None), "get": staticmethod(lambda *a: None)}
+            "R",
+            (),
+            {
+                "resolve": staticmethod(lambda *a, **kw: None),
+                "get": staticmethod(lambda *a: None),
+                "document_write_lock": staticmethod(lambda *a, **kw: contextlib.nullcontext(None)),
+            },
         )()
 
         with pytest.raises(RuntimeError, match="ingest_error: NUL byte"):
@@ -975,6 +982,9 @@ class TestIngestorRejectedRaisesInsteadOfStranding:
         synced: list[tuple[str, str | None]] = []
 
         class _Sources:
+            def document_write_lock(self, *a, **kw):
+                return contextlib.nullcontext(None)
+
             def resolve(self, *a, **kw):
                 return None
 
@@ -7185,6 +7195,7 @@ class TestFactsStreaming:
         rather than silently skipping at the readiness check."""
         monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: True)
         monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_surface_enabled", lambda: True)
+        monkeypatch.setattr("connectors.sharepoint.facts_gate.facts_waiting_for_ontology", lambda: False)
 
     def _two_page_two_file_crawl(self, monkeypatch) -> None:
         """Two delta pages, one new file each — two page boundaries for
@@ -10703,6 +10714,7 @@ class TestShardFactsStreamingCollapse:
     def _enable_facts_switches(self, monkeypatch) -> None:
         monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_extraction_enabled", lambda: True)
         monkeypatch.setattr("connectors.sharepoint.facts_extraction.facts_surface_enabled", lambda: True)
+        monkeypatch.setattr("connectors.sharepoint.facts_gate.facts_waiting_for_ontology", lambda: False)
 
     def test_k_children_streaming_collapse_onto_one_deduped_facts_job(self, crawl_env, monkeypatch):
         """Each shard child streams on its OWN counters
@@ -11041,6 +11053,9 @@ class TestIngestorDatabaseBound:
         def __init__(self) -> None:
             self.seen: list[int | None] = []
 
+        def document_write_lock(self, *a, **kw):
+            return contextlib.nullcontext(None)
+
         def resolve(self, collection_id, stable_id):
             from src import db_pg
 
@@ -11061,7 +11076,26 @@ class TestIngestorDatabaseBound:
         assert ingestor.delete("c", "graph:1") is False
 
         assert len(sources.seen) == 2
-        assert all(v is not None and 6000 < v <= 7000 for v in sources.seen)
+        assert sources.seen == [7000, 7000]
+
+    def test_time_an_item_spends_outside_the_database_does_not_shrink_the_bound(self, monkeypatch):
+        from src import db_pg
+
+        clock = {"now": 1000.0}
+        monkeypatch.setattr(db_pg.time, "monotonic", lambda: clock["now"])
+        monkeypatch.setattr(crawler, "_item_timeout_seconds", lambda: 7)
+        ingestor, sources = self._ingestor()
+        resolve = sources.resolve
+
+        def resolve_after_a_long_embedding(collection_id, stable_id):
+            clock["now"] += 500
+            return resolve(collection_id, stable_id)
+
+        sources.resolve = resolve_after_a_long_embedding
+
+        assert ingestor.delete("c", "graph:1") is False
+
+        assert sources.seen == [7000]
 
     def test_ingest_runs_under_the_item_bound(self, monkeypatch):
         from src import db_pg, file_storage
@@ -11081,20 +11115,31 @@ class TestIngestorDatabaseBound:
                 collection_id="c", stable_id="graph:1", path="p", filename="f.md", markdown="x", source_sha256="0" * 64
             )
 
-        assert len(seen) == 1 and seen[0] is not None and 8000 < seen[0] <= 9000
+        assert seen == [9000]
 
-    def test_a_database_wait_past_the_bound_is_retried_every_run_and_never_doomed(self, crawl_env, monkeypatch):
+    @pytest.mark.parametrize("rejected_by_ingest_file", [False, True])
+    def test_a_database_wait_past_the_bound_is_retried_every_run_and_never_doomed(
+        self, crawl_env, monkeypatch, rejected_by_ingest_file
+    ):
         import sqlalchemy as sa
+
+        from connectors.sharepoint import failure_class
 
         class _Cancelled(Exception):
             sqlstate = "57014"
 
         outcome = {"fail": True}
 
+        def cancelled() -> Exception:
+            if rejected_by_ingest_file:
+                reason = "ingest_error: (psycopg.errors.QueryCanceled) canceling statement due to statement timeout"
+                return failure_class.IngestRejected("Book.md", {"reason": reason, "database_bound": True})
+            return sa.exc.OperationalError("UPDATE corpus_files", {}, _Cancelled("canceling statement"))
+
         class _BlockedIngestor(FakeIngestor):
             def ingest(self, **kwargs):
                 if outcome["fail"]:
-                    raise sa.exc.OperationalError("UPDATE corpus_files", {}, _Cancelled("canceling statement"))
+                    raise cancelled()
                 return super().ingest(**kwargs)
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -11482,3 +11527,214 @@ class TestListingReconcileOwnership:
 
         assert report["reconciled_deleted"] == 0
         assert "graph:gone" in FakeIngestor._collection_of
+
+
+LABEL_ID = "11111111-2222-3333-4444-555555555555"
+EXCLUDED_BODY = {"labels": [{"sensitivityLabelId": LABEL_ID, "assignmentMethod": "standard"}]}
+UNLABELLED_BODY = {"labels": []}
+
+
+class FakeLabelObservations:
+    def __init__(self) -> None:
+        self.rows: List[Dict[str, Any]] = []
+
+    def record(self, row: Dict[str, Any]) -> None:
+        self.rows.append(row)
+
+
+class LabelGraph:
+    def __init__(self, monkeypatch, items: List[Dict[str, Any]]) -> None:
+        self.page = {"value": items, "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"}
+        self.label_response = (200, UNLABELLED_BODY)
+        self.requests: List[httpx.Request] = []
+        self.seen = _install_graph(monkeypatch, self._handle)
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if request.url.path.endswith("/extractSensitivityLabels"):
+            return httpx.Response(self.label_response[0], json=self.label_response[1])
+        if str(request.url).endswith("/content"):
+            return _content_response()
+        return httpx.Response(200, json=self.page)
+
+    def next_page(self, items: List[Dict[str, Any]]) -> None:
+        self.page = {"value": items, "@odata.deltaLink": f"{DRIVE_DELTA}?t=2"}
+
+    def calls(self, suffix: str) -> int:
+        return sum(1 for request in self.requests if request.url.path.endswith(suffix))
+
+
+class TestSensitivityLabelFilter:
+    @pytest.fixture
+    def label_env(self, crawl_env, monkeypatch):
+        import yaml
+
+        from app.instance_config import reset_cache
+        from app.secrets import _state_dir
+        from connectors.sharepoint import purview_labels
+
+        observations = FakeLabelObservations()
+        monkeypatch.setattr("src.repositories.sharepoint_label_observations_repo", lambda: observations)
+        monkeypatch.setattr(purview_labels, "use_pg", lambda: True)
+
+        async def no_sleep(_seconds: float) -> None:
+            return None
+
+        monkeypatch.setattr(crawler, "_sleep", no_sleep)
+
+        def configure(mode: str, **extra: Any) -> None:
+            overlay = _state_dir() / "instance.yaml"
+            overlay.parent.mkdir(parents=True, exist_ok=True)
+            label_filter = {"mode": mode, "excluded_label_ids": [LABEL_ID.upper()], **extra}
+            overlay.write_text(yaml.safe_dump({"sharepoint": {"label_filter": label_filter}}))
+            reset_cache()
+
+        yield configure, observations
+        reset_cache()
+
+    @pytest.mark.parametrize(
+        "mode, downloaded, skipped, decision",
+        [("off", True, 0, None), ("audit", True, 0, "audit_only"), ("enforce", False, 1, "skip_label")],
+    )
+    def test_a_changed_file_that_gained_an_excluded_label(
+        self, label_env, crawl_env, monkeypatch, mode, downloaded, skipped, decision
+    ):
+        configure, observations = label_env
+        graph = LabelGraph(monkeypatch, [_file_item()])
+        graph.label_response = (200, EXCLUDED_BODY)
+        connection = _connection([_drive_scope()])
+        _run(connection, monkeypatch)
+        assert "graph:item1" in FakeIngestor._collection_of
+        graph.requests.clear()
+
+        configure(mode)
+        graph.next_page([_file_item(ctag="ctag-2")])
+        report = _run(connection, monkeypatch)
+
+        label_calls = graph.requests
+        assert (graph.calls("/extractSensitivityLabels") > 0) == (mode != "off")
+        assert all(r.method == "POST" and r.content == b"" for r in label_calls if "Labels" in r.url.path)
+        assert (graph.calls("/content") > 0) is downloaded
+        assert report["label_skips"] == skipped
+        assert ("graph:item1" not in FakeIngestor._collection_of) is (mode == "enforce")
+        assert [row["decision"] for row in observations.rows] == ([decision] if decision else [])
+        if mode == "enforce":
+            row = report["skipped_items"][0]
+            assert (row["reason_type"], row["path"], row["item_id"]) == ("sensitivity_label", None, "item1")
+            assert observations.rows[0]["purged"] is True
+            assert "graph:item1" not in _state(crawl_env)["ctags"]
+
+    def test_the_audit_read_cap_stops_reading_but_not_crawling(self, label_env, crawl_env, monkeypatch):
+        configure, observations = label_env
+        configure("audit", max_reads_per_run=1)
+        graph = LabelGraph(monkeypatch, [_file_item("a"), _file_item("b")])
+
+        report = _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert graph.calls("/extractSensitivityLabels") == 1
+        assert graph.calls("/content") == 2
+        assert report["label_reads"] == 1
+        assert set(FakeIngestor._collection_of) == {"graph:a", "graph:b"}
+
+    def test_a_connection_outside_the_filter_is_not_read(self, label_env, crawl_env, monkeypatch):
+        configure, observations = label_env
+        configure("enforce", connection_ids=["other"])
+        graph = LabelGraph(monkeypatch, [_file_item()])
+        graph.label_response = (200, EXCLUDED_BODY)
+
+        _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert graph.calls("/extractSensitivityLabels") == 0
+        assert "graph:item1" in FakeIngestor._collection_of
+
+    @pytest.mark.parametrize(
+        "recovered, stored",
+        [(EXCLUDED_BODY, False), (UNLABELLED_BODY, True)],
+        ids=["excluded-label-found", "no-label-found"],
+    )
+    def test_enforce_holds_a_file_back_until_its_label_is_read(
+        self, label_env, crawl_env, monkeypatch, recovered, stored
+    ):
+        configure, observations = label_env
+        configure("enforce")
+        graph = LabelGraph(monkeypatch, [_file_item()])
+        graph.label_response = (500, {"error": {"code": "generalException"}})
+        connection = _connection([_drive_scope()])
+
+        first = _run(connection, monkeypatch)
+
+        assert graph.calls("/content") == 0
+        assert "graph:item1" not in FakeIngestor._collection_of
+        assert first["label_skips"] == 1
+        assert first["skipped_items"][0]["reason_type"] == "label_unread"
+        assert observations.rows[-1]["decision"] == "skip_unread"
+        assert "graph:item1" in _state(crawl_env)["failed_items"]
+
+        graph.label_response = (200, recovered)
+        graph.next_page([])
+        _run(connection, monkeypatch)
+
+        assert ("graph:item1" in FakeIngestor._collection_of) is stored
+        assert (graph.calls("/content") > 0) is stored
+        assert "graph:item1" not in _state(crawl_env).get("failed_items", {})
+
+    def test_a_failing_purge_does_not_abort_the_crawl_and_is_retried(self, label_env, crawl_env, monkeypatch):
+        configure, observations = label_env
+        graph = LabelGraph(monkeypatch, [_file_item("a"), _file_item("b")])
+        graph.label_response = (200, EXCLUDED_BODY)
+        connection = _connection([_drive_scope()])
+        _run(connection, monkeypatch)
+        configure("enforce")
+        graph.next_page([_file_item("a", ctag="ctag-2"), _file_item("b", ctag="ctag-2")])
+
+        working_delete = FakeIngestor.delete
+        broken = {"on": True}
+
+        def failing_delete(self, collection_id, stable_id):
+            if broken["on"]:
+                raise RuntimeError("database unavailable")
+            return working_delete(self, collection_id, stable_id)
+
+        monkeypatch.setattr(FakeIngestor, "delete", failing_delete)
+        report = _run(connection, monkeypatch)
+
+        assert report["label_skips"] == 2
+        assert [row["purged"] for row in observations.rows] == [False, False]
+        assert not {"graph:a", "graph:b"} & set(_state(crawl_env)["ctags"])
+        assert set(_state(crawl_env)["failed_items"]) == {"graph:a", "graph:b"}
+        assert graph.calls("/content") == 2
+
+        broken["on"] = False
+        graph.next_page([])
+        _run(connection, monkeypatch)
+
+        assert not {"graph:a", "graph:b"} & set(FakeIngestor._collection_of)
+        assert not _state(crawl_env).get("failed_items")
+        assert [row["purged"] for row in observations.rows[2:]] == [True, True]
+        assert graph.calls("/content") == 2
+
+    def test_an_unreadable_encrypted_file_is_skipped_and_purged_when_asked(self, label_env, crawl_env, monkeypatch):
+        configure, observations = label_env
+        graph = LabelGraph(monkeypatch, [_file_item()])
+        connection = _connection([_drive_scope()])
+        _run(connection, monkeypatch)
+        configure("enforce", on_unreadable="skip")
+        graph.label_response = (415, {"error": {"code": "notSupported"}})
+        graph.next_page([_file_item(ctag="ctag-2")])
+
+        report = _run(connection, monkeypatch)
+
+        assert report["label_skips"] == 1
+        assert "graph:item1" not in FakeIngestor._collection_of
+        assert (observations.rows[-1]["decision"], observations.rows[-1]["purged"]) == ("skip_unreadable", True)
+
+    def test_a_new_labelled_file_has_nothing_to_purge(self, label_env, crawl_env, monkeypatch):
+        configure, observations = label_env
+        configure("enforce")
+        graph = LabelGraph(monkeypatch, [_file_item()])
+        graph.label_response = (200, EXCLUDED_BODY)
+
+        _run(_connection([_drive_scope()]), monkeypatch)
+
+        assert graph.calls("/content") == 0
+        assert (observations.rows[0]["decision"], observations.rows[0]["purged"]) == ("skip_label", False)

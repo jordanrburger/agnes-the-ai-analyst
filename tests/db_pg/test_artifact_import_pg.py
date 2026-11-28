@@ -46,7 +46,9 @@ def _knowledge(monkeypatch, on: bool = True) -> None:
 
     real = switches.switch_value
     monkeypatch.setattr(
-        switches, "switch_value", lambda name: on if name == "artifact_knowledge_spaces" else real(name)
+        switches,
+        "switch_value",
+        lambda name: on if name == "artifact_knowledge_spaces" else True if name == "artifact_viewer" else real(name),
     )
 
 
@@ -210,7 +212,7 @@ def _make_source(c, tok) -> dict:
     assert c.delete(f"/api/artifacts/{aid}/pages/{old['id']}", headers=tok).status_code == 204
     settings = c.patch(
         f"/api/artifacts/{aid}",
-        json={"comments_open": False, "reader_menu_hidden": ["copy_link"], "status": "final"},
+        json={"comments_open": False, "reader_menu_hidden": ["copy_link"], "status": "final", "open_as": "full_page"},
         headers=tok,
     )
     assert settings.status_code == 200, settings.text
@@ -248,6 +250,7 @@ def test_round_trip_keeps_bytes_version_numbers_head_statuses_and_original_names
     assert (art["head_mode"], art["head_version"], art["status"], art["comments_open"]) == ("pinned", 3, "final", False)
     assert art["reader_menu_hidden"] == ["copy_link"] and art["title"] == "Plan" and art["owner_user_id"] == "admin1"
     assert art["live_cursors"] is False
+    assert art["open_as"] == "full_page"
 
     old = {r["number"]: r for r in _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=source["id"])}
     now = {r["number"]: r for r in _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=new)}
@@ -291,7 +294,9 @@ def test_round_trip_keeps_bytes_version_numbers_head_statuses_and_original_names
     assert first["decided_by_name"] == "CEO" and first["recorded_by"] == "admin1"
     assert first["imported_recorder_name"] == "Analyst"
 
-    pages = {r["title"]: r for r in _sql("SELECT * FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new)}
+    pages = {
+        r["title"]: r for r in _sql("SELECT * FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new)
+    }
     assert set(pages) == {"Appendix", "Old"} and pages["Appendix"]["id"] != source["page"]
     assert pages["Appendix"]["head_version"] == 2 and pages["Appendix"]["trashed_at"] is None
     assert pages["Old"]["trashed_at"] is not None
@@ -834,7 +839,6 @@ def test_links_to_the_source_instance_do_not_become_local_edges_and_are_reported
     assert report["source_instance_links"] == [f"http://testserver/artifacts/{local}"]
 
 
-
 def _plain_archive(c, tok, markdown: str = "# One") -> bytes:
     return _export(c, tok, c.post("/api/artifacts", json={"markdown": markdown}, headers=tok).json()["id"])
 
@@ -903,7 +907,9 @@ def test_an_import_resumed_from_a_renumbered_start_keeps_renumbering_without_a_c
     aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
     two = c.post(f"/api/artifacts/{aid}/versions", json={"markdown": "# Two", "base_version": 1}, headers=tok)
     assert two.status_code == 201, two.text
-    assert c.post(f"/api/artifacts/{aid}/comments", json={"body": "On two", "version": 2}, headers=tok).status_code == 201
+    assert (
+        c.post(f"/api/artifacts/{aid}/comments", json={"body": "On two", "version": 2}, headers=tok).status_code == 201
+    )
     new = _post(c, tok, _export(c, tok, aid)).json()["artifact_id"]
     svc = _service()
     with svc.repo.engine.begin() as conn:
@@ -1265,7 +1271,6 @@ def test_stale_import_temp_files_are_swept_but_locked_and_fresh_ones_stay(tmp_pa
     assert not old.exists() and locked.exists() and fresh.exists()
 
 
-
 def test_a_stalled_first_upload_cannot_fail_an_import_a_retry_already_repaired(
     state_backend, seeded_app_both, monkeypatch, fake_store
 ):
@@ -1366,7 +1371,9 @@ def test_static_assets_used_by_page_versions_are_checked_too(state_backend, seed
     _knowledge(monkeypatch)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     aid = c.post("/api/artifacts", json={"markdown": "# Home"}, headers=tok).json()["id"]
-    assert c.post(f"/api/artifacts/{aid}/pages", json={"title": "P", "markdown": "# Page"}, headers=tok).status_code == 201
+    assert (
+        c.post(f"/api/artifacts/{aid}/pages", json={"title": "P", "markdown": "# Page"}, headers=tok).status_code == 201
+    )
     archive = _export(c, tok, aid)
     payload = b'<html><script src="/_static/page-only-on-source.js"></script></html>'
 
@@ -1390,10 +1397,7 @@ def test_the_import_routes_win_over_the_artifact_id_routes(state_backend, seeded
     assert c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["import_state"] == "importing"
 
 
-
-def test_a_pending_review_without_a_job_gets_its_job_on_finalizer_retry(
-    state_backend, seeded_app_both, monkeypatch
-):
+def test_a_pending_review_without_a_job_gets_its_job_on_finalizer_retry(state_backend, seeded_app_both, monkeypatch):
     _pg(state_backend)
     _knowledge(monkeypatch)
     import src.repositories as repositories
@@ -1499,7 +1503,6 @@ def test_the_foreign_scan_stops_at_the_cap_and_at_the_ceiling(monkeypatch):
     assert len(parsed) == 50
 
 
-
 def test_queries_that_would_validate_here_also_stay_inert(state_backend, seeded_app_both, monkeypatch, fake_store):
     _pg(state_backend)
     _knowledge(monkeypatch)
@@ -1535,7 +1538,9 @@ def test_a_slow_download_renews_the_lease_and_the_sweep_leaves_the_import_alone(
     def slow(key, chunk_size=1 << 20):
         for part in real_iter(key, 64):
             remaining.append(
-                float(_one("SELECT extract(epoch FROM import_lease_until - now()) FROM artifacts WHERE id = :id", id=new))
+                float(
+                    _one("SELECT extract(epoch FROM import_lease_until - now()) FROM artifacts WHERE id = :id", id=new)
+                )
             )
             _sql("UPDATE artifacts SET import_lease_until = now() + interval '5 seconds' WHERE id = :id", id=new)
             yield part
@@ -1632,7 +1637,9 @@ def test_round_trip_of_an_html_only_home_and_collision_prone_page_titles(
     old = _sql("SELECT * FROM artifact_versions WHERE artifact_id = :id", id=aid)[0]
     assert version["source_type"] == "html" and version["source_key"] is None
     assert fake_store.objects[version["html_key"]] == fake_store.objects[old["html_key"]]
-    imported = sorted(r["title"] for r in _sql("SELECT title FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new))
+    imported = sorted(
+        r["title"] for r in _sql("SELECT title FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new)
+    )
     assert imported == sorted(titles)
 
 
@@ -1665,7 +1672,6 @@ def test_the_current_scope_imports_only_the_displayed_revisions(state_backend, s
     assert kept["Open remark"] == 3 and kept["Fixed remark"] == 0 and kept["Odd remark"] == 0
 
 
-
 def test_a_resumed_import_still_reports_every_unavailable_target(state_backend, seeded_app_both, monkeypatch):
     _pg(state_backend)
     _knowledge(monkeypatch)
@@ -1692,6 +1698,7 @@ def test_a_resumed_import_still_reports_every_unavailable_target(state_backend, 
     report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
     unavailable = {(i["kind"], i["revision"]) for i in report["unavailable_targets"]}
     assert unavailable == {("comment", 4), ("comment", 1), ("comment_addressed_in", 4)}
+
 
 def _page_archive(c, tok) -> tuple[bytes, str]:
     aid = c.post("/api/artifacts", json={"markdown": "# One"}, headers=tok).json()["id"]
@@ -1787,9 +1794,7 @@ def test_content_this_version_cannot_hold_is_refused_before_anything_is_written(
     assert set(fake_store.objects) == keys
 
 
-def test_imported_history_is_not_limited_by_the_destinations_new_write_cap(
-    state_backend, seeded_app_both, monkeypatch
-):
+def test_imported_history_is_not_limited_by_the_destinations_new_write_cap(state_backend, seeded_app_both, monkeypatch):
     _pg(state_backend)
     _knowledge(monkeypatch)
     from app import instance_config
@@ -1876,9 +1881,9 @@ def test_an_unedited_vault_zipped_again_by_hand_imports_and_an_edit_inside_it_is
     archive = _export(c, tok, aid)
     again = _repacked(archive, wrapper="My vault", junk=True, nfd=True)
     new = _import_now(c, tok, again)
-    assert [r["title"] for r in _sql("SELECT title FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new)] == [
-        "Caf\u00e9 \u2615 notes"
-    ]
+    assert [
+        r["title"] for r in _sql("SELECT title FROM artifact_pages WHERE artifact_id = :id AND kind = 'page'", id=new)
+    ] == ["Caf\u00e9 \u2615 notes"]
 
     source = zipfile.ZipFile(io.BytesIO(again))
     edited = io.BytesIO()
@@ -1927,7 +1932,10 @@ def test_the_report_counts_and_bounds_every_list_and_the_whole_report(state_back
     new = _import_now(c, tok, _rewrite(archive, _many_queries))
     report = c.get(f"/api/artifacts/imports/{new}", headers=tok).json()["report"]
     assert len(report["unresolved_queries"]) == 40
-    assert (report["unresolved_queries_total"], report["unresolved_queries_more"]) == (QUERY_VERSIONS, QUERY_VERSIONS - 40)
+    assert (report["unresolved_queries_total"], report["unresolved_queries_more"]) == (
+        QUERY_VERSIONS,
+        QUERY_VERSIONS - 40,
+    )
     assert report["omissions_total"] == 0 and report["omissions_more"] == 0
 
 

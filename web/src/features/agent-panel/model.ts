@@ -6,7 +6,6 @@ export const TAB_LABEL: Record<PanelTab, string> = {
   about: 'About',
   schedules: 'Schedules',
   instructions: 'Instructions',
-  handoffs: 'Handoffs',
 }
 
 export function relationLine(panel: AgentPanel): string {
@@ -34,8 +33,8 @@ export const DEFAULT_COMPUTER = ''
 const SOURCE_LINE: Record<AgentComputer['source'], string> = {
   own: 'It works on a computer of its own.',
   shared: 'It shares this computer with your other agents.',
-  owner_default: 'It works on your default computer until its first run creates its own.',
-  none: 'It has no computer yet. Start creates one of its own.',
+  owner_default: 'It works on your default computer, which your agents share.',
+  none: 'It has no computer yet.',
 }
 
 export const computerSourceLine = (answer: AgentComputer): string => SOURCE_LINE[answer.source]

@@ -79,8 +79,10 @@ def _load_trigger(
         conn.execute(
             sa.text(
                 "SELECT t.enabled, t.generation, t.armed_by, t.provider, t.rate_limit_per_hour, "
-                "t.max_concurrent_runs, w.owner_user_id, w.paused_at FROM workflow_triggers t "
+                "t.max_concurrent_runs, w.owner_user_id, w.paused_at, "
+                "(u.id IS NOT NULL AND u.active IS NOT FALSE) AS owner_active FROM workflow_triggers t "
                 "JOIN workflows w ON w.artifact_id = t.workflow_artifact_id "
+                "LEFT JOIN users u ON u.id = w.owner_user_id "
                 "WHERE t.workflow_artifact_id = :a"
             ),
             {"a": artifact_id},
@@ -286,7 +288,12 @@ class WorkflowTriggersPgRepository:
             if seen is not None:
                 return {"outcome": DUPLICATE, "run_id": seen[0]}
             active = _active_definition(conn, artifact_id)
-            if active is None or trigger["paused_at"] is not None or not declares_webhook(active["definition"]):
+            if (
+                active is None
+                or trigger["paused_at"] is not None
+                or not trigger["owner_active"]
+                or not declares_webhook(active["definition"])
+            ):
                 _record(conn, artifact_id, IGNORED, dedupe_key, size_bytes, None)
                 return {"outcome": IGNORED, "run_id": None}
             over = _over_limits(conn, artifact_id, trigger, size_bytes)
@@ -339,7 +346,7 @@ class WorkflowTriggersPgRepository:
                 return early
             active = _active_definition(conn, artifact_id)
             declared = jira_events.declared_event(active["definition"]) if active is not None else None
-            if active is None or declared is None or trigger["paused_at"] is not None:
+            if active is None or declared is None or trigger["paused_at"] is not None or not trigger["owner_active"]:
                 _record(conn, artifact_id, IGNORED, None, size_bytes, None)
                 return {"outcome": IGNORED, "run_id": None}
             if not jira_events.matches(declared, facts):

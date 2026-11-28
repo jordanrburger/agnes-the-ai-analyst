@@ -6,8 +6,8 @@ every pull request) and for humans. The project conventions live in
 [`CONTRIBUTING.md`](CONTRIBUTING.md); this file names the rules a review must
 check on every diff and what counts as a violation.
 
-Report every violation in sections 1-6 and 8-9 below as a **bug**, with the `file:line`
-of the added line (for section 9, cite the PR body's `Ticket` section).
+Report every violation in sections 1-6 and 8-11 below as a **bug**, with the `file:line`
+of the added line (for missing scenario evidence in section 6, cite the PR's validation section, and for section 9 its ticket section).
 Each one blocks the merge. Section 7 is advice: post it as a
 suggestion, never as a bug. For code findings, judge only lines the pull
 request adds or changes — never flag code the diff does not touch.
@@ -152,7 +152,16 @@ can open — `DATA_DIR`, `STATE_DIR`, `CONFIG_DIR`, `DATABASE_URL`,
 `AGNES_COORDINATION_BACKEND`, `AGNES_REDIS_URL`, `JWT_SECRET_KEY`,
 `SESSION_SECRET`, `AGNES_BOOTSTRAP_TOKEN` — when the PR description says why a
 new one cannot live in the store; an existing value keeping the sources it
-already has; environment reads in `cli/` (the analyst's laptop) and `tests/`.
+already has; environment reads in `cli/` (the analyst's laptop) and `tests/`;
+an input of the instance module's first-boot seed for a setting that already
+exists, when it is written into the `instance.yaml` overlay only while that
+file does not exist yet, adds no `.env` line, and its key is listed as
+`first-boot-seed` in
+[`docs/CONFIGURATION.md` → "Config ownership map"](docs/CONFIGURATION.md#config-ownership-map).
+Such an input gives a new instance its day-1 value and nothing else: no later
+apply can re-assert it, and the setting is changed afterwards the way it
+always was. An input that is written on every boot, or that introduces a
+setting, is still flagged.
 
 ## 4. Paved paths
 
@@ -167,6 +176,7 @@ code is not precedent
 | New app-state table or repository | `src/repositories/<name>_pg.py` registered `PG`-only + an Alembic revision + `src/db_pg.py` model | a DuckDB repository module, a `src/db.py` `_vN_to_v(N+1)` step |
 | A Postgres-only feature on the DuckDB backend | raise `RequiresPostgresBackend` (a typed `501`) | an unhandled `500` |
 | Gate an endpoint | a gate dependency from `app/auth/access.py` — `require_admin`, `require_admin_all_surface`, `require_resource_access(...)`, `require_collection_access(...)` — or an existing entity-authorizing dependency such as `require_session_principal` (`app/api/agent_sessions.py`) | a hand-written role or group check |
+| Apply an account, credential or access policy (password rules, account state at sign-in, credential surface, admin reach, owner-only operations, name validators) | the one shared policy function, called from every entry point (REST, web form, CLI, MCP, bulk and single route); `is_unrestricted_admin` / `admin_reach` with the user dict (`app/auth/access.py`, `app/auth/elevation.py`) for an admin bypass on a read path whose contract depends on the credential surface (`docs/RBAC.md` names the identity-only paths), and the resource's owner-aware helper for another person's private item | an inline `len(password) < N`, a hand-copied account-state check, `is_user_admin` as an admin bypass on a read path, a bulk route without the single route's validator |
 | Audit a surface | declare its posture in `src/audit_posture.py`; extra rows through `log_safe` (`src/audit_helpers.py`) with an action in `src/audit_events.py` `CATALOG` | `audit_repo().log()` outside the repository layer, an uncataloged action string |
 | Put an identifier into SQL | `quote_ident` (`src/sql_ident.py`) | an f-string `f'"{name}"'` |
 | Render markdown to HTML in the browser | `window.AgnesMarkdown.render` (`app/web/static/js/components/markdown_safe.js`) | `marked.parse` into `innerHTML`, a second sanitizer |
@@ -178,7 +188,7 @@ code is not precedent
 | A setting | `get_value(...)` (`app/instance_config.py`) inside the function, declared in `app/api/admin.py` `_KNOWN_FIELDS` | `os.environ`, a module-level constant, an `lru_cache` |
 | A secret | `system_secrets_repo().get("<feature>/<name>")` + a write-only admin endpoint | an environment variable, Secret Manager, `instance.yaml` |
 | An on/off/mode knob | a `Switch` in `app/switches.py` `SWITCHES` | a `get_value`/environment pair |
-| Gating a new feature | a rollout `Switch` (`purpose="rollout"`, `default=False`, `issue`, `introduced`) read with `switch_value` | a feature reachable with no switch, a `get_value` pair, a switch with no `issue` |
+| Staged enablement or an emergency off control for a feature | a `Switch` read with `switch_value` on every entry point: `purpose="rollout"` (`default=False`, `issue`, `introduced`) or `purpose="kill"` (default on) | a `get_value` pair, a rollout switch with no `issue`, a second switch for the same decision |
 | An MCP tool | `app/api/mcp/foundation_tools.py` + `FOUNDATION_TOOL_NAMES` | a tool added to one transport module |
 | A change to a page still on Jinja | extend `base_page.html` or `base_ds.html`, `--ds-*` tokens | `base.html`, a raw `#hex`, `var(--primary)`, a brand-new Jinja page (a new page is React, decision D1) |
 | A React SPA page (`web/`) | a `web/src/patterns/` archetype with its slots filled from the catalogue (`web/src/patterns/README.md`); a list toolbar of view tabs, search, one Filter menu and one Display menu (D22), on an `IndexPage` that supplies the frame, table, group rows, quiet row actions, details panel and dialogs (D31); header actions as at most one `secondaryAction`, the `primaryAction` (one New menu when several things can be created), then the ⋯ `menu` | a one-off layout component next to the route, a `@keboola/design` import in a route file, a feature-built filter bar, table frame, details drawer, dialog chrome or name cell (D31), an `IndexPage` sections list for kinds that share columns, a `Modal`/`Sheet`/`AlertModal`/`FullScreenModal` import in a feature or route, a new `bespoke.json` route, a `Select` used as a list filter, stat cards or a segmented control that pick records, a sort `Select` or clickable column headers, an action in the toolbar, a row of more than two visible header buttons or the free-form header `actions` slot, a new page stylesheet (decision D17), a new global file under `app/web/static/css\|js/` |
@@ -211,31 +221,44 @@ this rule. Rules: [`docs/c4/README.md`](docs/c4/README.md).
   those, as advisory;
 - `docs/c4/MODEL.md` and `docs/c4/DIAGRAMS.md`, which are generated.
 
-## 6. New features ship behind a rollout switch
+## 6. Verified feature delivery and operational switches
 
-**Rule.** A new feature (as `CLAUDE.md` defines it: something a user, admin or
-agent can newly see or use, or a changed behaviour of an existing capability;
-not a bug or security fix, copy, refactor, tooling, test or docs change, nor
-an additive low-risk improvement whose PR description says why it needs no
-switch) is gated by a `Switch` in `app/switches.py` with `purpose="rollout"`,
-`default=False`, an `issue` and an `introduced` date, and its code path is
-unreachable while the switch is off. When in doubt, it is a feature.
-Full text: [`CONTRIBUTING.md` → "New features ship behind a rollout switch"](CONTRIBUTING.md#new-features-ship-behind-a-rollout-switch).
+**Rule.** A behavior change is verified on the integrated candidate before it
+merges, and a verified feature ships enabled unless it needs a switch: a
+rollout switch for staged enablement, a default-on kill switch for a rapid
+shutdown independent of a deployment. A new outbound destination, a data
+export, a paid external call and a surface reachable without sign-in always
+have an operator off control. One task is one PR, review fixes included; a
+second PR needs the first one deployed and verified. Full text:
+[`CONTRIBUTING.md` → Dev workflow](CONTRIBUTING.md#dev-workflow) and
+[When a feature needs a rollout switch](CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch).
 
 **Flag:**
 
-- a new route, page record, CLI command, MCP tool, agent behaviour, integration
-  or user-visible background job whose code path is reachable with no rollout
-  switch, and no existing switch the PR names as its gate;
-- a new rollout switch that is `default=True` without `default_on_since`, or
-  that has no `issue` or no `introduced`;
-- a switch that gates the feature only in the UI while the API, CLI or MCP path
-  stays reachable.
+- a behavior change whose validation section does not show the requested
+  scenario run on this candidate on every surface its changelog fragment or user
+  docs name and against each existing reader of a state it adds: name the
+  unverified surface or reader and cite the validation section. A faithful local run is enough; ask for a test
+  deployment only for behavior that depends on the deployment environment;
+- a change that sends instance data to a new outbound destination, exports
+  data, adds a paid external call or opens a surface reachable without sign-in,
+  and that an operator cannot turn off without a deployment: no kill or
+  rollout switch on the path, and no configuration without which it does not
+  run. The fleet telemetry export is exempt (`CONTRIBUTING.md` → *Telemetry
+  export*);
+- a change that needs staged enablement or rapid independent shutdown and whose
+  control is missing or leaves an API, CLI, MCP, UI or background path
+  reachable;
+- a new rollout or kill switch with neither operational need, or a second
+  control for surfaces governed by the same rollout decision;
+- a new rollout switch that has no `issue` or no `introduced`, starts enabled,
+  or lacks its registry, documentation or sweep entry.
 
-**Do not flag:** a bug fix, security fix, copy change, refactor, CI or tooling
-change, test, documentation, or a performance change with no behaviour change;
-a PR that flips an existing switch to `default=True` or deletes a switch past
-its window, which is the lifecycle working as designed.
+**Do not flag:** missing scenario evidence on a change with no behavior to
+observe (documentation, a refactor, CI or tooling, tests); a permanent
+configuration switch for a durable per-instance setting, which section 4
+covers; a PR that flips an existing switch to `default=True` or deletes a
+switch past its window, which is the lifecycle working as designed.
 
 ## 7. Tests are the exception, not the default
 
@@ -329,3 +352,96 @@ Cite the PR body's `Ticket` section for these metadata findings. Judge the
 explanation using the available task and PR context; do not invent urgency
 or claim the agent skipped asking the user without evidence. An agent
 opening a PR through a bot account still follows this rule.
+
+## 10. No blocking work on the event loop
+
+**Rule.** On the asyncio event loop of a uvicorn server process (`app`, `api`,
+`gateway`, `worker`), a synchronous wait never runs, and CPU work that can take
+more than 10 ms on production-size input does not either; both are offloaded
+to a worker thread (or a subprocess for work that holds the GIL), and the PR
+description lists what moving it off the loop changes.
+Full text: [`CONTRIBUTING.md` → "Keep the event loop free"](CONTRIBUTING.md#keep-the-event-loop-free).
+
+**Flag** an added or changed line that runs on the loop — in an `async def`
+route, dependency, middleware, lifespan hook or background coroutine, without
+an offload — and:
+
+- waits synchronously, whatever the input size: calls DuckDB or Postgres (a
+  repository method included: the Postgres engine is synchronous), makes an
+  HTTP call through a synchronous client, waits on a subprocess, or acquires a
+  `threading.Lock` other threads hold;
+- does CPU work that can take more than 10 ms on the largest input production
+  can send it — building or serializing (`jsonable_encoder`, `json.dumps`,
+  `model_dump`, the OpenAPI schema), parsing, compressing or hashing (a request
+  body included: FastAPI decodes and validates body parameters on the loop
+  even for a `def` handler), a Python loop over data — when the PR gives no
+  measurement on production-size input showing it stays under 10 ms;
+- reads or writes a file;
+
+and also flag:
+
+- an offload to a thread of work that holds the GIL for more than 10 ms at a
+  stretch (a long `re` match over input the caller controls, a one-shot
+  `json.dumps` of a very large object: single native calls that the server's
+  1 ms GIL switch interval cannot interrupt), which still starves the loop;
+- an offload added without the PR description stating, for each guarantee the
+  loop gave that applies (atomicity between awaits, ordering, lock scope, where
+  a wait blocks, cancellation, context), how it holds after the move or what
+  replaces it when it is lost;
+- a `def` dependency that sets a `ContextVar` later code reads, or a sync
+  `yield` dependency that acquires a thread-affine resource before `yield` and
+  releases it after; a `def` WebSocket endpoint; a cheap handler that needs the
+  running loop (`asyncio.create_task`, loop-local state), or one that other
+  code awaits or passes to `asyncio.run`, moved to `def`; a
+  streamed response turned into a buffered one;
+- a body parameter replaced by a raw `Request`, or a model return replaced by
+  a returned `Response`, without the PR comparing the API contract before and
+  after as [`docs/event-loop.md`](docs/event-loop.md#how-to-offload) lists it (statuses and error envelopes, content types,
+  refusal order, response validation and filtering, headers, cookies, bodyless
+  statuses, the OpenAPI operation).
+
+**Do not flag:** CPU work that cannot reach 10 ms by construction (formatting
+a short string, a small dict already in memory, a page whose item count and
+per-item size are both capped small) or that the PR measured under 10 ms on
+production-size input; a synchronous wait or other
+blocking call in the body of a plain `def` HTTP route or dependency when
+FastAPI invokes it, since FastAPI runs it in the threadpool (a direct call from
+async code runs it on the loop and is judged like any other line; the GIL, context, response and on-loop
+serialization checks above still apply there); code that never runs on a
+uvicorn server loop (CLI, scheduler, a job body the worker runs in a
+subprocess, scripts, and connector code reached only that way; a connector
+helper a route awaits does run on the loop); a synchronous wait in a job body
+the worker runs in a thread (the GIL check above still applies to it); a line the diff does not add or change.
+
+## 11. Credentials, error bodies and untrusted sinks
+
+**Rule.** A derived credential records its parent and stops working when the
+parent is revoked, on every transport; a response carries no exception text;
+untrusted text reaches each sink only as the security playbook's section for
+that sink allows; a browser request that creates a session checks CSRF even
+when the visitor is signed out. Full text:
+[`security.md`](.claude/skills/agnes-conventions/references/security.md)
+sections 10 and 14-16. An existing documented contract that the security
+playbook keeps (an upstream MCP error passed through with caller-specific
+redaction, a raw export, the artifact reader's own forms) is not a violation.
+
+**Flag:**
+
+- a derived-credential mint with no stored parent, a parent-revocation check
+  in one transport instead of the one shared decision for that credential kind,
+  or a consumer that drops a check its kind needs (audience, resource binding,
+  expiry, one-time consumption; security.md section 14);
+- `detail=str(exc)` or a provider or database error returned to a caller;
+- untrusted text into a sink in a way its security.md section forbids (for
+  example a regex Markdown strip, a raw CLI cell, a new cookie scope shared with
+  a user-code host, a tool-output fence dropped before an agent reads it or
+  left in a field shown only to a person);
+- a main-origin browser request (form or JSON) that signs in, resets a
+  password, sets up or confirms an email link without `web_csrf_ok`, or an
+  email-link GET that signs in (OAuth and SSO callbacks are protected by their
+  `state` check; the artifact reader host keeps its own form checks);
+- an admin bypass on a read path through `is_user_admin` instead of
+  `is_unrestricted_admin` / `admin_reach` with the user dict (and the
+  owner-aware helper for another person's private item), or `admin_reach`
+  called with the user id where the read's contract depends on the credential
+  surface (`docs/RBAC.md` names the identity-only paths).

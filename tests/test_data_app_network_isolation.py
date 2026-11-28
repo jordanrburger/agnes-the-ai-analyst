@@ -189,10 +189,6 @@ class TestTheRunnerIsOffEveryAppBridge:
     def test_the_runner_is_not_on_the_legacy_apps_bridge(self):
         assert "agnes-apps" not in _networks_of("apps-runner")
 
-    def test_the_runner_keeps_the_sandbox_bridge(self):
-        """The sandbox gateway does reach each sandbox's envd by IP."""
-        assert "agnes-kai-sandbox" in _networks_of("apps-runner")
-
 
 class TestLegacyContainersAreProbed:
     """A container with no health block is probed by running the check inside

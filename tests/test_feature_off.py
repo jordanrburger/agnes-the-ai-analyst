@@ -72,3 +72,12 @@ def test_every_off_feature_names_a_switch_with_a_server_config_row() -> None:
     for guard, feature in off_module.FEATURES.items():
         assert off_module.setting_href(feature), guard
         assert guard in spa.GUARDS or guard == "wallet"
+
+
+@pytest.mark.usefixtures("switches_off")
+def test_the_admin_directory_page_names_the_directory_switch_when_it_is_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    off = _flags(tmp_path, monkeypatch, ADMIN_USER)["off"]["directory"]
+    assert off["name"] == "Directory"
+    assert off["setting_href"] == "/admin/server-config/privacy#setting-features-directory"

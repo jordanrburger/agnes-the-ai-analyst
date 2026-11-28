@@ -139,6 +139,86 @@ class WorkflowActivationsPgRepository:
         assert created is not None
         return created
 
+    def insert_test_snapshot_in(
+        self,
+        conn: Any,
+        *,
+        artifact_id: str,
+        version_number: int,
+        expected_digest: str,
+        started_by: str,
+        expected_epoch: int,
+        pins: dict[str, Any],
+        execution_snapshot: dict[str, Any],
+        disclosure: list[Any],
+    ) -> str:
+        from src.workflows.shared_agents import copy_problem
+
+        lock_workflow(conn, artifact_id)
+        workflow = (
+            conn.execute(
+                sa.text(
+                    "SELECT owner_user_id, authority_epoch, paused_at FROM workflows WHERE artifact_id = :id FOR SHARE"
+                ),
+                {"id": artifact_id},
+            )
+            .mappings()
+            .first()
+        )
+        if workflow is None:
+            raise ActivationConflict("no such workflow")
+        if workflow["paused_at"] is not None:
+            raise WorkflowPaused("the workflow is paused")
+        if int(workflow["authority_epoch"]) != expected_epoch:
+            raise EpochMismatch("the authority epoch moved since the readiness check")
+        for pinned in (pins or {}).get("consents") or []:
+            still = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM workflow_consents WHERE id = :id AND revoked_at IS NULL "
+                    "AND (expires_at IS NULL OR expires_at > clock_timestamp())"
+                ),
+                {"id": pinned["consent_id"]},
+            ).first()
+            if still is None:
+                raise ActivationConflict("a consent this version depends on has ended")
+        self._borrowed_consents_live(conn, pins)
+        for pinned in ((pins or {}).get("borrowed_agents") or {}).values():
+            if copy_problem(conn, pinned["agent_id"], pinned["copy_digest"], workflow["owner_user_id"]):
+                raise ActivationConflict(
+                    "this version uses an agent someone lent, and a lent agent is copied only when a version "
+                    "is activated; activate a version that uses it first"
+                )
+        digest = conn.execute(
+            sa.text("SELECT digest FROM workflow_versions WHERE artifact_id = :id AND version_number = :n"),
+            {"id": artifact_id, "n": version_number},
+        ).scalar()
+        if digest is None:
+            raise ActivationConflict("no such workflow version")
+        if digest != expected_digest:
+            raise PayloadConflict("the version's digest differs from the one that was checked")
+        snapshot_id = new_id("wfa")
+        conn.execute(
+            sa.text(
+                "INSERT INTO workflow_activations (id, artifact_id, version_number, definition_digest, "
+                "owner_user_id, activated_by, authority_epoch, state, pins, execution_snapshot, acknowledgements) "
+                "VALUES (:id, :artifact_id, :n, :digest, :owner, :by, :epoch, 'test', CAST(:pins AS jsonb), "
+                "CAST(:snapshot AS jsonb), CAST(:disclosure AS jsonb))"
+            ),
+            {
+                "id": snapshot_id,
+                "artifact_id": artifact_id,
+                "n": version_number,
+                "digest": expected_digest,
+                "owner": workflow["owner_user_id"],
+                "by": started_by,
+                "epoch": expected_epoch,
+                "pins": json.dumps(pins),
+                "snapshot": json.dumps(execution_snapshot),
+                "disclosure": json.dumps(disclosure),
+            },
+        )
+        return snapshot_id
+
     @staticmethod
     def _borrowed_consents_live(conn: Any, pins: dict[str, Any]) -> None:
         for pinned in ((pins or {}).get("borrowed_agents") or {}).values():
@@ -179,7 +259,7 @@ class WorkflowActivationsPgRepository:
                 sa.text(
                     "SELECT DISTINCT ON (version_number) id, version_number, activated_at, activated_by, note, state "
                     "FROM workflow_activations WHERE artifact_id = :id AND version_number = ANY(:numbers) "
-                    "ORDER BY version_number, activated_at DESC, id DESC"
+                    "AND state <> 'test' ORDER BY version_number, activated_at DESC, id DESC"
                 ),
                 {"id": artifact_id, "numbers": list(version_numbers)},
             ).mappings()
@@ -188,7 +268,10 @@ class WorkflowActivationsPgRepository:
     def list_for_artifact(self, artifact_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
-                sa.text("SELECT * FROM workflow_activations WHERE artifact_id = :id ORDER BY activated_at DESC"),
+                sa.text(
+                    "SELECT * FROM workflow_activations WHERE artifact_id = :id AND state <> 'test' "
+                    "ORDER BY activated_at DESC"
+                ),
                 {"id": artifact_id},
             ).mappings()
             return [dict(r) for r in rows]

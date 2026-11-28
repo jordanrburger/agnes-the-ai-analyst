@@ -16,6 +16,7 @@ from src.anonymization import redact_contact_details
 from src.corporate_memory.improvement_prompt import (
     DECISION_ACTIONS,
     DECISION_SCHEMA,
+    DECISION_SCHEMA_WITHOUT_DOMAINS,
     MAX_STATEMENT_WORDS,
     STATEMENT_FINDING,
     STATEMENT_KINDS,
@@ -28,7 +29,7 @@ from src.corporate_memory.retrieval import Candidate
 from src.corporate_memory.source_gaps import SOURCE_GAP
 from src.observability.llm_context import llm_context
 
-MAX_DECISION_TOKENS = 1500
+MAX_DECISION_TOKENS = 6000
 MAX_TITLE_CHARS = 120
 MAX_STATEMENT_CHARS = 1000
 _ITEM_ACTIONS = frozenset({"update", "retire", "resolve_conflict"})
@@ -145,6 +146,7 @@ def decide_signal(
     *,
     policy: str | None = None,
     timeout_s: float | None = None,
+    with_domains: bool = True,
 ) -> Decision:
     try:
         with llm_context(
@@ -153,11 +155,11 @@ def decide_signal(
             subject_id=f"{signal.get('source')}/{signal.get('thread_id')}#{signal.get('signal_ordinal')}",
         ):
             payload = extractor.extract_json(
-                prompt=build_decision_prompt(signal, ranked, domains),
+                prompt=build_decision_prompt(signal, ranked, domains, with_domains=with_domains),
                 max_tokens=MAX_DECISION_TOKENS,
-                json_schema=DECISION_SCHEMA,
+                json_schema=DECISION_SCHEMA if with_domains else DECISION_SCHEMA_WITHOUT_DOMAINS,
                 schema_name="memory_improvement",
-                system=system_prompt(policy),
+                system=system_prompt(policy, with_domains=with_domains),
                 timeout_s=timeout_s,
             )
     except PER_CALL_LLM_ERRORS:

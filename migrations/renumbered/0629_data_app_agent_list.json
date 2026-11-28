@@ -1,0 +1,9 @@
+{
+  "apply": [
+    "0627_directory_absences",
+    "0628_decision_idempotency",
+    "0629_notification_visibility",
+    "0630_corpus_files_name_trgm"
+  ],
+  "stamp": "0633_data_app_agent_list"
+}

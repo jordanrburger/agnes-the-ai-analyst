@@ -27,6 +27,7 @@ ORIGIN_DECISION_REVIEW = "decision_review"
 ORIGIN_MEMORY_CONFLICT = "memory_conflict"
 VIAS = ("web", "cli", "mcp", "chat")
 TEXT_FIELDS = frozenset({"context", "readings"})
+CONTEXT_MAX = 4000
 SCOPES = ("mine", "routed", "all")
 _FILE_RETRIES = 3
 
@@ -218,6 +219,7 @@ class DecisionRequestsPgRepository:
         reach_domain_ids: Iterable[str] | None = None,
         reach_domainless: bool = True,
         requester_unrestricted: bool = True,
+        passed_first: bool = False,
     ) -> list[dict[str, Any]]:
         t = self._t
         stmt = sa.select(t).where(t.c.status.in_(list(statuses)))
@@ -246,7 +248,10 @@ class DecisionRequestsPgRepository:
                 stmt = stmt.where(t.c.domain_id.in_(sorted(owned_domain_ids)))
             elif scope == "all" and owned_domain_ids is not None:
                 return []
-        stmt = stmt.order_by(t.c.requested_at.desc(), t.c.id).limit(limit).offset(offset)
+        order = [t.c.requested_at.desc(), t.c.id]
+        if scope == "routed" and passed_first:
+            order.insert(0, t.c.passed_at.is_(None))
+        stmt = stmt.order_by(*order).limit(limit).offset(offset)
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]
 
@@ -262,6 +267,32 @@ class DecisionRequestsPgRepository:
         with self._engine.begin() as conn:
             row = self._require(conn, request_id, OPEN)
             return self._update(conn, request_id, **values) if values else row
+
+    def hand_off(self, request_id: str, *, domain_id: str, user_id: str, reason: str) -> tuple[dict[str, Any], bool]:
+        with self._engine.begin() as conn:
+            request = self._require(conn, request_id, OPEN)
+            values: dict[str, Any] = {}
+            moved = request["domain_id"] is None
+            if moved:
+                if request["pending_decision_id"] is not None:
+                    raise RequestStateError("decision_pending")
+                values["domain_id"] = domain_id
+            elif request["domain_id"] != domain_id:
+                raise RequestStateError("request_routed_elsewhere")
+            context = request["context"] or ""
+            if reason not in context:
+                values["context"] = (f"{context}\n\n{reason}" if context else reason)[:CONTEXT_MAX]
+            if request["passed_at"] is None:
+                values.update(passed_by=user_id, passed_at=sa.func.now())
+            return (self._update(conn, request_id, **values) if values else request), moved
+
+    def passed_question_keys(self) -> set[str]:
+        t = self._t
+        stmt = sa.select(t.c.question_key).where(
+            t.c.status == OPEN, t.c.origin == ORIGIN_OPEN_QUESTION, t.c.passed_at.is_not(None)
+        )
+        with self._engine.connect() as conn:
+            return {str(k) for k in conn.execute(stmt).scalars()}
 
     def move(self, request_id: str, domain_id: str | None) -> dict[str, Any]:
         with self._engine.begin() as conn:

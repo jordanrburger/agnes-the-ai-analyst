@@ -8,9 +8,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.chat.manager import COMPUTER_FALLBACK_NOTICE, agnes_server_url
+from app.chat import routing
+from app.chat.manager import ComputerStartFailed, SessionComputersDisabled, agnes_server_url
 from app.chat.types import Surface
 from app.chat.workspace_prompt import computer_rail
+from src.agent_action_policy import CONFINED_PROFILES
 from src.computers import service as computers_service
 from src.computers.errors import ComputerError
 from src.computers.runner_client import ComputersRunnerUnavailable
@@ -23,8 +25,8 @@ COMPUTER = {"id": "c1", "incus_name": "agnes-c-1", "status": "running", "owner_u
 @pytest.fixture
 def wired(manager, monkeypatch):  # noqa: F811
     monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
-    monkeypatch.setattr("app.auth.access.mint_co_session_jwt", lambda *a, **k: "tok")
     monkeypatch.setattr(computers_service, "computer_for_run", lambda agent, user_id: COMPUTER)
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: True)
 
     class Users:
         def get_by_email(self, email):
@@ -34,6 +36,7 @@ def wired(manager, monkeypatch):  # noqa: F811
     monkeypatch.setattr("src.repositories.users_repo", lambda: Users())
     audits = []
     monkeypatch.setattr("app.chat.manager.write_audit", lambda **kw: audits.append(kw))
+    monkeypatch.setattr("app.chat.manager.log_safe", lambda **kw: audits.append(kw))
     docker = FakeHandle()
     docker.sandbox_id = "docker-sbx"
     computer = FakeHandle()
@@ -63,9 +66,17 @@ async def _stop(mgr, s, task, *handles):
 
 def test_owner_session_uses_computer_when_assigned(wired):
     mgr, _, computer, audits = wired
+    starting = []
+
+    async def spawn(**kw):
+        starting.append(mgr.starting_on_computer(kw["env"]["AGNES_SESSION_ID"]))
+        return computer
+
+    mgr._computer_provider.spawn = AsyncMock(side_effect=spawn)
 
     async def run():
         s, task = await _start(mgr)
+        assert not mgr.starting_on_computer(s.id)
         live = mgr._live[s.id]
         assert live.provider_kind == "computer"
         assert mgr._provider_for_reference(live.handle.sandbox_id) is mgr._computer_provider
@@ -80,23 +91,11 @@ def test_owner_session_uses_computer_when_assigned(wired):
     assert kw["env"]["AGNES_SERVER"] == agnes_server_url()
     assert kw["argv"][:2] == ["python3", "/work/runner.py"]
     mgr._provider.spawn.assert_not_awaited()
+    assert starting == [True]
     texts = _stdin_user_texts(computer)
     assert texts[0].endswith("hello")
     assert texts[0].startswith(computer_rail(agnes_server_url()))
-    assert not [a for a in audits if a["action"] == "computer.fallback"]
-
-
-def test_codrive_session_uses_docker(wired):
-    mgr = wired[0]
-
-    async def run():
-        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-        sess = mgr._repo.get_session(s.id)
-        sess.is_co_session = True
-        return await mgr._spawn_in_computer(sess, __import__("pathlib").Path("/tmp"), {}, [], None)
-
-    assert asyncio.run(run()) is None
-    mgr._computer_provider.spawn.assert_not_awaited()
+    assert not [a for a in audits if a["action"] == "computer.start_failed"]
 
 
 def test_channel_seat_session_uses_docker(wired):
@@ -106,6 +105,20 @@ def test_channel_seat_session_uses_docker(wired):
         s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
         sess = mgr._repo.get_session(s.id)
         sess.channel_thread_id = "thread-1"
+        return await mgr._spawn_in_computer(sess, __import__("pathlib").Path("/tmp"), {}, [], None)
+
+    assert asyncio.run(run()) is None
+    mgr._computer_provider.spawn.assert_not_awaited()
+
+
+@pytest.mark.parametrize("profile", CONFINED_PROFILES)
+def test_confined_session_uses_docker(wired, profile):
+    mgr = wired[0]
+
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = mgr._repo.get_session(s.id)
+        sess.profile = profile
         return await mgr._spawn_in_computer(sess, __import__("pathlib").Path("/tmp"), {}, [], None)
 
     assert asyncio.run(run()) is None
@@ -126,36 +139,58 @@ def test_a_person_without_a_computer_uses_docker(wired, monkeypatch):
     mgr._provider.spawn.assert_awaited_once()
 
 
+def _spawn_on_computer(mgr):
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = mgr._repo.get_session(s.id)
+        return await mgr._spawn_in_computer(sess, __import__("pathlib").Path("/tmp"), {}, [], None)
+
+    return asyncio.run(run())
+
+
 @pytest.mark.parametrize(
-    "failure,reason",
+    "failure,reason,attempts",
     [
-        (ComputerError(503, "computer_not_ready", "not ready"), "computer_not_ready"),
-        (ComputersRunnerUnavailable("down"), "computers_runner_unavailable"),
+        (ComputerError(503, "computer_not_ready", "not ready"), "computer_not_ready", 1),
+        (ComputerError(409, "computer_capacity", "full"), "computer_capacity", 1),
+        (ComputersRunnerUnavailable("down"), "computers_runner_unavailable", 4),
     ],
 )
-def test_runner_unavailable_falls_back_with_notice_and_audit(wired, failure, reason):
-    mgr, docker, _, audits = wired
+def test_a_computer_that_cannot_start_fails_the_turn_instead_of_using_docker(
+    wired, monkeypatch, failure, reason, attempts
+):
+    mgr, _, _, audits = wired
+    monkeypatch.setattr("app.chat.manager._COMPUTER_RUNNER_RETRY_DELAYS", (0, 0, 0))
     mgr._computer_provider.spawn = AsyncMock(side_effect=failure)
 
-    async def run():
-        s, task = await _start(mgr)
-        assert mgr._live[s.id].provider_kind == "docker"
-        await mgr.send_user_message(s.id, "hello")
-        first = list(_stdin_user_texts(docker))
-        await mgr.send_user_message(s.id, "again")
-        second = _stdin_user_texts(docker)
-        await _stop(mgr, s, task, docker)
-        return first, second
+    with pytest.raises(ComputerStartFailed) as raised:
+        _spawn_on_computer(mgr)
 
-    first, second = asyncio.run(run())
-    mgr._provider.spawn.assert_awaited_once()
-    assert first[0].startswith(COMPUTER_FALLBACK_NOTICE)
-    assert first[0].endswith("hello")
-    assert second[1] == "again"
-    fallbacks = [a for a in audits if a["action"] == "computer.fallback"]
-    assert len(fallbacks) == 1
-    assert fallbacks[0]["details"]["computer_id"] == "c1"
-    assert fallbacks[0]["details"]["reason"] == reason
+    assert raised.value.reason == reason
+    assert str(raised.value) == computers_service.start_failure_message(reason)
+    assert mgr._computer_provider.spawn.await_count == attempts
+    mgr._provider.spawn.assert_not_awaited()
+    failed = [a for a in audits if a["action"] == "computer.start_failed"]
+    assert [(a["params"]["computer_id"], a["params"]["reason"]) for a in failed] == [("c1", reason)]
+
+
+def test_an_unreachable_runner_that_comes_back_starts_the_computer(wired, monkeypatch):
+    mgr, _, computer, audits = wired
+    monkeypatch.setattr("app.chat.manager._COMPUTER_RUNNER_RETRY_DELAYS", (0, 0, 0))
+    lookups = iter([ComputerError(503, "computers_runner_unavailable", "down"), COMPUTER])
+
+    def lookup(agent, user_id):
+        found = next(lookups)
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    monkeypatch.setattr(computers_service, "computer_for_run", lookup)
+    mgr._computer_provider.spawn = AsyncMock(side_effect=[ComputersRunnerUnavailable("down"), computer])
+
+    assert _spawn_on_computer(mgr) is computer
+    assert mgr._computer_provider.spawn.await_count == 2
+    assert audits == []
 
 
 def test_other_spawn_failures_do_not_fall_back(wired):
@@ -183,38 +218,29 @@ def test_without_a_computer_provider_everything_is_docker(manager):  # noqa: F81
     assert manager._provider_for_reference("computer:c1:s1") is manager._provider
 
 
-def test_a_resolver_error_falls_back_with_notice_and_audit(wired, monkeypatch):
-    mgr, docker, _, audits = wired
+@pytest.mark.parametrize(
+    "failure,reason",
+    [
+        (ComputerError(404, "computer_not_found", "gone"), "computer_not_found"),
+        (RuntimeError("database down"), "computer_lookup_failed"),
+    ],
+)
+def test_a_resolver_error_fails_the_turn(wired, monkeypatch, failure, reason):
+    mgr, _, _, audits = wired
 
     def refuse(agent, user_id):
-        raise ComputerError(404, "computer_not_found", "gone")
+        raise failure
 
     monkeypatch.setattr(computers_service, "computer_for_run", refuse)
 
-    async def run():
-        s, task = await _start(mgr)
-        notice = mgr._computer_notices.get(s.id)
-        await _stop(mgr, s, task, docker)
-        return notice
+    with pytest.raises(ComputerStartFailed) as raised:
+        _spawn_on_computer(mgr)
 
-    assert asyncio.run(run()) == COMPUTER_FALLBACK_NOTICE
+    assert raised.value.reason == reason
     mgr._computer_provider.spawn.assert_not_awaited()
-    fallbacks = [a for a in audits if a["action"] == "computer.fallback"]
-    assert [a["details"]["reason"] for a in fallbacks] == ["computer_not_found"]
-    assert fallbacks[0]["details"]["computer_id"] is None
-
-
-def test_a_killed_session_leaves_no_pending_notice(wired):
-    mgr, docker, _, _ = wired
-    mgr._computer_provider.spawn = AsyncMock(side_effect=ComputerError(503, "computer_not_ready", "x"))
-
-    async def run():
-        s, task = await _start(mgr)
-        assert s.id in mgr._computer_notices
-        await _stop(mgr, s, task, docker)
-        return s.id
-
-    assert asyncio.run(run()) not in mgr._computer_notices
+    mgr._provider.spawn.assert_not_awaited()
+    failed = [a for a in audits if a["action"] == "computer.start_failed"]
+    assert [(a["params"]["computer_id"], a["params"]["reason"]) for a in failed] == [(None, reason)]
 
 
 def _paused(sandbox_id, minutes):
@@ -342,7 +368,7 @@ def test_a_starting_computer_keeps_the_socket_told_until_the_attach_ends(monkeyp
         await asyncio.wait_for(task, 1)
 
     asyncio.run(run())
-    assert set(map(str, sent)) == {str({"type": "ready", "heartbeat": True})}
+    assert set(map(str, sent)) == {str({"type": "ready", "heartbeat": True, "computer_starting": True})}
 
 
 def test_a_computer_put_to_sleep_parks_its_conversation_so_the_next_message_starts_it_again(wired):
@@ -362,3 +388,100 @@ def test_a_computer_put_to_sleep_parks_its_conversation_so_the_next_message_star
         await _stop(mgr, s, task, computer)
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("in_flight", [False, True])
+def test_a_live_computer_session_refuses_messages_once_computers_are_off(wired, monkeypatch, in_flight):
+    mgr, docker, computer, _ = wired
+
+    async def run():
+        s, task = await _start(mgr)
+        mgr._live[s.id].turn_in_flight = in_flight
+        monkeypatch.setattr("src.computers.config.switch_value", lambda name: False)
+        with pytest.raises(SessionComputersDisabled) as exc:
+            await mgr.send_user_message(s.id, "after the switch")
+        assert exc.value.code == "computers_disabled"
+        mgr._computer_provider.pause.assert_not_awaited()
+        mgr._computer_provider.kill.assert_not_called()
+        mgr._computer_provider.destroy.assert_not_awaited()
+        mgr._computer_provider.spawn.assert_awaited_once()
+        mgr._provider.spawn.assert_not_awaited()
+        assert not any(t.endswith("after the switch") for t in _stdin_user_texts(computer))
+        await _stop(mgr, s, task, computer, docker)
+
+    asyncio.run(run())
+
+
+def test_a_row_only_computer_session_refuses_messages_once_computers_are_off(wired, monkeypatch):
+    mgr, _, _, _ = wired
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: False)
+    mgr._computer_provider.resume = AsyncMock()
+
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(s.id, sandbox_id="computer:c1:sess", runner_pid=42)
+        with pytest.raises(SessionComputersDisabled):
+            await mgr.send_user_message(s.id, "after the switch")
+        assert await mgr._resume_from_row(mgr._repo.get_session(s.id)) is None
+        return s.id
+
+    chat_id = asyncio.run(run())
+    mgr._computer_provider.resume.assert_not_awaited()
+    mgr._computer_provider.destroy.assert_not_awaited()
+    mgr._provider.spawn.assert_not_awaited()
+    assert mgr._repo.get_session(chat_id).sandbox_id == "computer:c1:sess"
+
+
+def test_a_forwarded_message_to_a_computer_conversation_is_refused_before_it_is_persisted(wired, monkeypatch):
+    from app.chat.manager import produce_inbound_user_message
+
+    mgr, _, _, _ = wired
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: False)
+
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(s.id, sandbox_id="computer:c1:sess", runner_pid=42)
+        before = len(mgr._repo.list_messages(s.id))
+        with pytest.raises(SessionComputersDisabled):
+            await produce_inbound_user_message(mgr._repo, mgr._config, s.id, "forwarded")
+        assert len(mgr._repo.list_messages(s.id)) == before
+
+    asyncio.run(run())
+
+
+def test_a_foreign_reconnect_to_a_computer_conversation_is_refused_without_a_takeover(wired, monkeypatch):
+    mgr, _, _, _ = wired
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: False)
+    takeover = AsyncMock()
+    monkeypatch.setattr(mgr, "_takeover_foreign_session", takeover)
+    monkeypatch.setattr("app.chat.routing.owner_of", lambda chat_id: "other-gateway")
+
+    async def run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(s.id, sandbox_id="computer:c1:sess", runner_pid=42)
+        with pytest.raises(SessionComputersDisabled):
+            await mgr._ensure_live_locked(s.id)
+
+    asyncio.run(run())
+    takeover.assert_not_awaited()
+
+
+def test_a_session_no_gateway_holds_is_paused_so_the_computer_is_not_busy(wired):
+    mgr, _docker, computer, _ = wired
+
+    async def go():
+        s, task = await _start(mgr)
+        mgr._computer_provider.running_session_ids = AsyncMock(return_value=[s.id, "chat_left_behind"])
+        mgr._computer_provider.stop_session = AsyncMock()
+        first = await mgr.pause_unowned_on_computer(COMPUTER, sightings=2)
+        second = await mgr.pause_unowned_on_computer(COMPUTER, sightings=2)
+        stopped = [call.args for call in mgr._computer_provider.stop_session.await_args_list]
+        lease = routing.owner_state("chat_left_behind")
+        await _stop(mgr, s, task, computer)
+        return first, second, stopped, lease
+
+    first, second, stopped, lease = asyncio.run(go())
+    assert first == []
+    assert second == ["chat_left_behind"]
+    assert stopped == [("agnes-c-1", "chat_left_behind")]
+    assert lease.resolved and lease.owner is None

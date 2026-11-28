@@ -22,7 +22,13 @@ def grant(
         return None
     if not isinstance(arguments, dict) or approval_level.is_critical(tool, arguments):
         return None
+    if not _own_chat(actor_email, agent_id):
+        return None
     return GRANT_KEY if approval_level.is_human_turn(actor_email, session_id, agent_id) else None
+
+
+def _own_chat(actor_email: str, agent_id: str | None) -> bool:
+    return not agent_id or approval_level.owns_agent(actor_email, agent_id)
 
 
 __all__ = ["GRANT_KEY", "SWITCH", "TOOLS", "enabled", "grant"]

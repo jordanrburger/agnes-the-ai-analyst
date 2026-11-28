@@ -32,20 +32,24 @@ from src.repositories.usage import (
     _ACTIVE_FROM_TOKEN_GROUPS,
     _ACTIVITY_BY_DAY,
     _ACTIVITY_ROLLUP,
+    _HOME_SESSIONS,
     _TOKEN_GROUPS,
     _activity_days,
     _activity_params,
     _activity_rows,
     _configured_bq_data_project,
+    _home_stats,
     _merge_frequency,
     _merge_top_tables,
     _registry_identity_keys,
+    _session_day_rows,
+    _sessions_series,
     _slow_actions_from_raw,
     _token_group_rows,
     _top_skill_row,
+    _until_end,
 )
 from src.repositories.usage_turns_pg import _TOKEN_COLUMNS, TURN_DAY_AGGREGATES
-from src.session_telemetry.folder import folder_counts
 
 logger = logging.getLogger(__name__)
 
@@ -279,6 +283,16 @@ def _insert_events(conn: sa.Connection, rows: list[dict], processor_version: int
     conn.execute(_INSERT_EVENT_SQL, params)
 
 
+_TELEMETRY_KPIS_SQL = """SELECT SUM(n) FILTER (WHERE by_tool = 0),
+       COUNT(username) FILTER (WHERE by_tool = 0),
+       COUNT(tool_name) FILTER (WHERE by_tool = 1),
+       SUM(errors) FILTER (WHERE by_tool = 0)
+FROM (SELECT GROUPING(username) AS by_tool, username, tool_name, COUNT(*) AS n,
+             COUNT(*) FILTER (WHERE is_error) AS errors
+      FROM usage_events WHERE {where}
+      GROUP BY GROUPING SETS ((username), (tool_name))) grouped"""
+
+
 class UsagePgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -358,6 +372,24 @@ class UsagePgRepository:
             for r in rows
         ]
 
+    def summary_mcp_clients(self, cutoff: datetime, limit: int = 20) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    """SELECT params->>'client' AS client,
+                              COUNT(*) AS n,
+                              COUNT(DISTINCT user_id) AS users,
+                              SUM(CASE WHEN result LIKE 'error%' THEN 1 ELSE 0 END) AS failed
+                       FROM audit_log
+                       WHERE timestamp >= :cutoff AND action = 'mcp.tool_call'
+                       GROUP BY params->>'client' ORDER BY n DESC, client LIMIT :lim"""
+                ),
+                {"cutoff": cutoff, "lim": limit},
+            ).fetchall()
+        return [
+            {"client": r[0] or None, "tool_calls": int(r[1]), "users": int(r[2]), "failed": int(r[3] or 0)} for r in rows
+        ]
+
     def summary_dau(self, start_date: date) -> dict[date, int]:
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -399,7 +431,7 @@ class UsagePgRepository:
             WHERE user_id IS NOT NULL {{user_filter}}
         ),
         windowed AS (
-            SELECT * FROM owned WHERE GREATEST(started_at, COALESCE(ended_at, started_at)) >= :since
+            SELECT * FROM owned WHERE GREATEST(started_at, COALESCE(ended_at, started_at)) >= :since {{until_filter}}
         ),
         turn_days AS (
             SELECT
@@ -466,7 +498,7 @@ class UsagePgRepository:
                     CAST((w.started_at AT TIME ZONE 'UTC') AS DATE),
                     LEAST(
                         CAST((GREATEST(w.started_at, COALESCE(w.ended_at, w.started_at)) AT TIME ZONE 'UTC') AS DATE),
-                        CAST(:today AS DATE)
+                        CAST(:until AS DATE)
                     )
                 ) AS end_day,
                 w.started_at >= :since AS in_window,
@@ -503,7 +535,7 @@ class UsagePgRepository:
                 CASE WHEN s.prompts_known THEN d.prompts ELSE 0 END AS prompts
             FROM turn_days d
             JOIN summaries s ON s.session = d.session AND s.has_turns
-            WHERE d.day >= CAST(:since_day AS DATE) AND d.day <= CAST(:today AS DATE)
+            WHERE d.day >= CAST(:since_day AS DATE) AND d.day <= CAST(:until AS DATE)
             UNION ALL
             SELECT
                 s.user_id,
@@ -544,25 +576,36 @@ class UsagePgRepository:
     """
 
     def _active_session_days(
-        self, since: datetime, user_id: str | None = None, *, user_ids: Sequence[str] | None = None
+        self,
+        since: datetime,
+        user_id: str | None = None,
+        *,
+        user_ids: Sequence[str] | None = None,
+        until: date | None = None,
     ) -> tuple[str, dict]:
-        params = _activity_params(since, user_id)
+        params = _activity_params(since, user_id, until)
         if user_ids is not None:
             params["user_ids"] = list(user_ids)
             user_filter = "AND user_id = ANY(CAST(:user_ids AS text[]))"
         else:
             user_filter = "" if user_id is None else "AND user_id = :user_id"
-        return self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter, active=_ACTIVE_FROM_TOKEN_GROUPS), params
+        until_filter = "" if until is None else "AND started_at < :until_end"
+        ctes = self._ACTIVE_SESSION_DAYS.format(
+            user_filter=user_filter, until_filter=until_filter, active=_ACTIVE_FROM_TOKEN_GROUPS
+        )
+        return ctes, params
 
     def _activity_read(self, sql: str, params: dict) -> Sequence:
         with self._engine.begin() as conn:
             conn.execute(sa.text("SET LOCAL jit = off"))
             return conn.execute(sa.text(sql), params).fetchall()
 
-    def activity_token_groups(self, since: datetime, user_ids: Sequence[str] | None = None) -> list[dict]:
+    def activity_token_groups(
+        self, since: datetime, user_ids: Sequence[str] | None = None, until: date | None = None
+    ) -> list[dict]:
         if user_ids is not None and not user_ids:
             return []
-        ctes, params = self._active_session_days(since, user_ids=user_ids)
+        ctes, params = self._active_session_days(since, user_ids=user_ids, until=until)
         return _token_group_rows(self._activity_read(f"WITH {ctes} {_TOKEN_GROUPS}", params))
 
     def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
@@ -771,16 +814,7 @@ class UsagePgRepository:
     def telemetry_kpis(self, filters: dict) -> dict:
         where_sql, params = self._events_where(filters)
         with self._engine.connect() as conn:
-            row = conn.execute(
-                sa.text(
-                    f"""SELECT COUNT(*),
-                              COUNT(DISTINCT username),
-                              COUNT(DISTINCT tool_name),
-                              SUM(CASE WHEN is_error THEN 1 ELSE 0 END)
-                       FROM usage_events WHERE {where_sql}"""
-                ),
-                params,
-            ).fetchone()
+            row = conn.execute(sa.text(_TELEMETRY_KPIS_SQL.format(where=where_sql)), params).fetchone()
         total, users, tools, errors = (int(x or 0) for x in row)
         return {"events_total": total, "distinct_users": users, "distinct_tools": tools, "errors": errors}
 
@@ -982,59 +1016,54 @@ class UsagePgRepository:
     # ------------------------------------------------------------------
 
     def home_stats(self, user_id: str, username: str, since: datetime) -> dict:
+        ctes, params = self._active_session_days(since, user_id)
+        rows = self._activity_read(
+            f"""
+            WITH {ctes},
+            home_rows AS (
+                SELECT
+                    session, basis, prompts, input_tokens, output_tokens, cache_read_tokens,
+                    cache_creation_tokens
+                FROM token_groups
+                WHERE basis <> 'turn' OR day > CAST(:since_day AS DATE)
+                UNION ALL
+                SELECT
+                    s.session,
+                    'turn',
+                    CASE WHEN s.prompts_known THEN u.prompts ELSE 0 END,
+                    u.input_tokens,
+                    u.output_tokens,
+                    u.cache_read_tokens,
+                    u.cache_creation_tokens
+                FROM summaries s
+                JOIN usage_turns u
+                    ON u.session_file = s.turn_key AND (u.user_id IS NULL OR u.user_id = s.user_id)
+                WHERE s.has_turns
+                    AND u.occurred_at >= :since
+                    AND CAST((u.occurred_at AT TIME ZONE 'UTC') AS DATE) = CAST(:since_day AS DATE)
+            ),
+            {_HOME_SESSIONS}
+            SELECT
+                h.session, cs.folder, h.counted, h.prompts, h.input_tokens, h.output_tokens,
+                h.cache_read_tokens, h.cache_creation_tokens
+            FROM home_sessions h
+            LEFT JOIN client_sessions cs ON cs.legacy_key = h.session
+            """,
+            params,
+        )
         with self._engine.connect() as conn:
-            sess = conn.execute(
+            cwds = conn.execute(
                 sa.text(
                     """
-                    SELECT
-                        COUNT(*) FILTER (WHERE s.counted)                          AS sessions,
-                        COALESCE(SUM(s.user_messages) FILTER (WHERE s.counted), 0) AS prompts,
-                        COALESCE(SUM(s.input_tokens) FILTER (WHERE s.counted), 0)  AS input_tokens,
-                        COALESCE(SUM(s.output_tokens) FILTER (WHERE s.counted), 0) AS output_tokens,
-                        COALESCE(SUM(s.cache_read_tokens) FILTER (WHERE s.counted), 0) AS cache_read,
-                        COALESCE(SUM(s.cache_creation_tokens) FILTER (WHERE s.counted), 0) AS cache_creation,
-                        ARRAY_AGG(s.session_file ORDER BY s.session_file)          AS files,
-                        ARRAY_AGG(cs.folder ORDER BY s.session_file)               AS folders,
-                        ARRAY_AGG(s.counted ORDER BY s.session_file)               AS counted
-                    FROM (
-                        SELECT *, started_at >= :since AS counted FROM usage_session_summary
-                        WHERE (user_id = :uid OR username = :uname)
-                          AND (started_at >= :since OR ended_at >= :since)
-                    ) s
-                    LEFT JOIN client_sessions cs ON cs.legacy_key = s.session_file
-                    """
-                ),
-                {"uid": user_id, "uname": username, "since": since},
-            ).one()
-            cwds = (
-                conn.execute(
-                    sa.text(
-                        """
                     SELECT DISTINCT session_file, cwd FROM usage_events
                     WHERE (user_id = :uid OR username = :uname)
                       AND cwd IS NOT NULL
                       AND occurred_at >= :since
                     """
-                    ),
-                    {"uid": user_id, "uname": username, "since": since},
-                )
-                .tuples()
-                .all()
-            )
-        sessions, prompts, input_t, output_t, cache_read, cache_creation = (int(x or 0) for x in sess[:6])
-        projects, covered = folder_counts(
-            zip(sess.files or [], sess.folders or [], sess.counted or [], strict=True), cwds
-        )
-        return {
-            "sessions": sessions,
-            "prompts": prompts,
-            "input_tokens": input_t,
-            "output_tokens": output_t,
-            "cache_read": cache_read,
-            "cache_creation": cache_creation,
-            "projects": projects,
-            "projects_covered": covered,
-        }
+                ),
+                {"uid": user_id, "uname": username, "since": since},
+            ).fetchall()
+        return _home_stats(rows, cwds)
 
     # ------------------------------------------------------------------
     # session summary aggregate reads (Postgres).
@@ -1873,7 +1902,8 @@ class UsagePgRepository:
                                COALESCE(SUM(user_messages), 0),
                                COALESCE(SUM({self._TOKEN_SUM}), 0),
                                COALESCE(SUM({_CALLS_SUM}), 0),
-                               COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0)
+                               COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0),
+                               COALESCE(SUM({self._TOKEN_SUM}) FILTER (WHERE user_id IS NULL), 0)
                           FROM usage_session_summary
                           WHERE CAST((started_at AT TIME ZONE 'UTC') AS DATE) >= :sd
                             AND {self.REAL_SESSION_PREDICATE}
@@ -1881,18 +1911,7 @@ class UsagePgRepository:
                 ),
                 {"sd": start_date},
             ).fetchall()
-        return {
-            r[0]: {
-                "active_seconds": int(r[1] or 0),
-                "wall_seconds": int(r[2] or 0),
-                "sessions": int(r[3] or 0),
-                "prompts": int(r[4] or 0),
-                "tokens": int(r[5] or 0),
-                "tool_calls": int(r[6] or 0),
-                "unattributed_prompts": int(r[7] or 0),
-            }
-            for r in rows
-        }
+        return _sessions_series(rows)
 
     def adoption_events_series(self, start_date: date) -> dict[date, dict]:
         with self._engine.connect() as conn:
@@ -1944,6 +1963,25 @@ class UsagePgRepository:
             }
             for r in rows
         ]
+
+    def adoption_session_days(self, since: datetime, until: date) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"""SELECT MAX(user_id), MAX(username), CAST((started_at AT TIME ZONE 'UTC') AS DATE) AS day,
+                               COUNT(*),
+                               COALESCE(SUM(user_messages), 0),
+                               COALESCE(SUM(input_tokens), 0),
+                               COALESCE(SUM(output_tokens), 0),
+                               COALESCE(SUM(cache_read_tokens), 0),
+                               COALESCE(SUM(cache_creation_tokens), 0)
+                          FROM usage_session_summary
+                          WHERE started_at >= :since AND started_at < :until_end AND {self.REAL_SESSION_PREDICATE}
+                          GROUP BY COALESCE(user_id, username), day"""
+                ),
+                {"since": since, "until_end": _until_end(until)},
+            ).fetchall()
+        return _session_day_rows(rows)
 
     def adoption_top_skills(self, since: datetime, limit: int = 10) -> list[dict]:
         with self._engine.connect() as conn:
@@ -2053,7 +2091,8 @@ class UsagePgRepository:
                                COALESCE(SUM(user_messages), 0),
                                COALESCE(SUM({self._TOKEN_SUM}), 0),
                                COALESCE(SUM({_CALLS_SUM}), 0),
-                               COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0)
+                               COALESCE(SUM(user_messages) FILTER (WHERE user_id IS NULL), 0),
+                               COALESCE(SUM({self._TOKEN_SUM}) FILTER (WHERE user_id IS NULL), 0)
                           FROM usage_session_summary
                           WHERE CAST((started_at AT TIME ZONE 'UTC') AS DATE) >= :sd
                             AND (user_id = :uid OR username = :uname)
@@ -2062,18 +2101,7 @@ class UsagePgRepository:
                 ),
                 {"sd": start_date, "uid": user_id, "uname": username},
             ).fetchall()
-        return {
-            r[0]: {
-                "active_seconds": int(r[1] or 0),
-                "wall_seconds": int(r[2] or 0),
-                "sessions": int(r[3] or 0),
-                "prompts": int(r[4] or 0),
-                "tokens": int(r[5] or 0),
-                "tool_calls": int(r[6] or 0),
-                "unattributed_prompts": int(r[7] or 0),
-            }
-            for r in rows
-        }
+        return _sessions_series(rows)
 
     def adoption_user_events_series(self, start_date: date, user_id: str, username: str) -> dict[date, dict]:
         with self._engine.connect() as conn:
@@ -2331,6 +2359,17 @@ class UsagePgRepository:
                 .all()
             )
         return [dict(row) for row in rows]
+
+    def session_files_for_owner(self, session_id: str, user_id: str) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT session_file FROM usage_session_summary "
+                    "WHERE session_id = :session_id AND user_id = :user_id ORDER BY session_file"
+                ),
+                {"session_id": session_id, "user_id": user_id},
+            ).all()
+        return [r[0] for r in rows]
 
     def session_ids_claimed_by_other_files(self, session_ids: Sequence[str], session_files: Sequence[str]) -> set[str]:
         ids = [i for i in dict.fromkeys(session_ids) if i]

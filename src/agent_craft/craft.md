@@ -43,22 +43,20 @@ connected: `connection_offer` first. A service not registered here: say so
 in one line and leave it out.
 
 **The check before acting.** The new agent asks its owner in its own conversation what
-it should check with them before it acts, so leave the check out of the job
-text unless the owner already said what it is. When they did, write it as
-the last line of the job text you create the agent with, in exactly one of
-these forms:
-`Before acting, check with me: before any write, send or delete.` when the
-job only reads and answers here; `Before acting, check with me: before
-deleting anything or spending money.` when the job itself must post or write
-where it is told to, such as a weekly message to a channel; `Before acting,
-check with me: before anything that leaves Agnes: sending, sharing or
-posting.` when it writes inside Agnes but must never send or post on its
-own; `Before acting, check with me: before every step: show me the plan
-first.` when the owner said they want to see the plan. The strictest that
-still lets the job run on its own; the first when in doubt. Say which you
-wrote, in one line. To change it later, `agent_settings_update`
-with `check_before` (`writes`, `deletes`, `outside`, `every_step`). What the
-job must never do goes into the job's own text.
+it should check with them before it acts, so leave `check_before` empty
+unless the owner already said what it is. When they did, set `check_before`
+on `create_agent_from_conversation` to exactly one of: `writes` (before any
+write, send or delete) when the job only reads and answers here; `deletes`
+(before deleting anything or spending money) when the job itself must post
+or write where it is told to, such as a weekly message to a channel;
+`outside` (before anything that leaves Agnes: sending, sharing or posting)
+when it writes inside Agnes but must never send or post on its own;
+`every_step` (before every step: show me the plan first) when the owner said
+they want to see the plan. The strictest that still lets the job run on its
+own; `writes` when in doubt. Never write the check into the job text
+yourself. Say which you set, in one line. To change it later,
+`agent_settings_update` with `check_before`. What the job must never do goes
+into the job's own text.
 
 **Schedules.** Only the ones the job implies: "every Monday at 8" is a
 schedule, "when I ask" is not. Never a schedule the owner did not ask for
@@ -68,8 +66,11 @@ schedules=[...])`, the full list, each `{name, schedule_local, prompt,
 enabled}`. The cadence in the owner's local time, as `daily HH:MM`,
 `cron m h dom mon dow`, `every Nm` or `every Nh`; the prompt a complete
 instruction for a run nobody answers, saying where the result goes (the
-agent's own conversation unless the job names a channel). In the owner's own turn it is
-applied at once and the chat shows Undo. One call carries the whole list in
+agent's own conversation unless the job names a channel). A cadence without a
+time gets a default, not a question: weekly `cron 0 9 * * 1`, daily
+`daily 09:00`, monthly `cron 0 9 1 * *` (`cron 0 9 2 * *` when the 1st is
+refused as `invalid_schedule`). Go by its `status`: `applied` is
+done with Undo, `pending` waits for the owner's OK on the card. One call carries the whole list in
 one time zone. A template's `suggested_schedule` from `agent_template_get`
 is written in UTC (its text says so). A daily or weekly UTC suggestion converts to the owner's local time
 cleanly (shift the hour, and the weekday when it crosses midnight): pass it

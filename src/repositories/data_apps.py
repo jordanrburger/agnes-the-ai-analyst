@@ -140,12 +140,14 @@ class DataAppsRepository:
         self,
         *,
         owner_user_id: str | None = None,
+        owner_user_ids: builtins.list[str] | None = None,
         state: str | None = None,
         include_drafts: bool = True,
         ids: builtins.list[str] | None = None,
         include_trashed: bool = False,
         trashed_only: bool = False,
         limit: int = 1000,
+        offset: int = 0,
     ) -> builtins.list[dict[str, Any]]:
         if trashed_only:
             return []
@@ -159,15 +161,20 @@ class DataAppsRepository:
         if owner_user_id is not None:
             clauses.append("owner_user_id = ?")
             params.append(owner_user_id)
+        if owner_user_ids is not None:
+            if not owner_user_ids:
+                return []
+            clauses.append(f"owner_user_id IN ({', '.join('?' for _ in owner_user_ids)})")
+            params.extend(owner_user_ids)
         if state is not None:
             clauses.append("state = ?")
             params.append(state)
         if not include_drafts:
             clauses.append("is_draft = FALSE")
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        params.append(limit)
+        params.extend([limit, offset])
         rows = self.conn.execute(
-            f"SELECT {self._SELECT} FROM data_apps {where} ORDER BY created_at DESC LIMIT ?", params
+            f"SELECT {self._SELECT} FROM data_apps {where} ORDER BY created_at DESC, id LIMIT ? OFFSET ?", params
         ).fetchall()
         return [dict(zip(self._COLS, r)) for r in rows]
 
@@ -455,6 +462,11 @@ class DataAppsRepository:
         from src.repository_errors import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("data_app.files_cache_ttl_s")
+
+    def set_stop_paused_after_s(self, slug: str, value: int | None) -> bool:
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("data_app.stop_paused_after_s")
 
     def set_data_package_ids(self, slug: str, ids: builtins.list[str]) -> bool:
         """``data_package_ids`` is a Postgres-only column (A3 ratchet —

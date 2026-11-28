@@ -1,5 +1,6 @@
 import { validUntilDate } from '../../artifact-detail/settings'
 import { Button } from '@keboola/design'
+import { Menu } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ApiClient } from '../../../api/client'
@@ -304,19 +305,51 @@ export function LifecycleSection({
   )
 }
 
+const OPENS_IN: { value: string; label: string }[] = [
+  { value: 'viewer', label: 'Inside Agnes' },
+  { value: 'full_page', label: 'Full page' },
+]
+
 const PRESENTATION: { value: Presentation; label: string }[] = [
   { value: 'off', label: 'Off' },
   { value: 'available', label: 'Available from the menu' },
   { value: 'start', label: 'Open as a presentation' },
 ]
 
+function openedAs(id: string, next: string) {
+  const standalone = document.documentElement.hasAttribute('data-standalone')
+  if ((next === 'full_page') === standalone) {
+    toast.success('Saved')
+    return
+  }
+  const href = `/artifacts/${encodeURIComponent(id)}${next === 'full_page' ? '?standalone=1' : ''}`
+  toast.success('Saved', {
+    action: { label: 'Open it that way now', onClick: () => window.location.assign(href) },
+  })
+}
+
+function ReaderMenuPreview() {
+  return (
+    <span className="tw:flex tw:flex-col tw:gap-2">
+      <span>A menu button in the corner of the document, for readers.</span>
+      <span
+        aria-hidden
+        className="tw:flex tw:w-fit tw:items-center tw:gap-3 tw:rounded-md tw:bg-muted tw:px-2 tw:py-1 tw:text-xs"
+      >
+        <Menu size={14} />
+        <span>Copy link · Comment · Versions · Present</span>
+      </span>
+    </span>
+  )
+}
+
 export function ReadersSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsContext }) {
   const save = useArtifactSave(api, id)
   const [saving, setSaving] = useState(false)
-  const apply = async (body: Record<string, unknown>) => {
+  const apply = async (body: Record<string, unknown>, onSaved?: () => void) => {
     setSaving(true)
     try {
-      await save(body)
+      await save(body, onSaved)
     } finally {
       setSaving(false)
     }
@@ -343,6 +376,14 @@ export function ReadersSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsC
     <SidePanelSection title="Reader view" description="What people see when they open it.">
       <SettingGroup>
         <SelectRow
+          label="Opens in"
+          description="Full page shows it without the Agnes sidebar, for apps and mockups that need the whole window. People can still comment, share and go back to Artifacts. Applies the next time someone opens it."
+          layout="stacked"
+          value={a.open_as === 'full_page' ? 'full_page' : 'viewer'}
+          items={OPENS_IN}
+          save={(next) => apply({ open_as: next }, () => openedAs(id, next))}
+        />
+        <SelectRow
           label="Presentation"
           description={presentationHelp}
           layout="stacked"
@@ -352,7 +393,7 @@ export function ReadersSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsC
         />
         <SwitchRow
           label="Show document menu"
-          description="A small menu on the document: copy link, comment, versions, present and more."
+          description={<ReaderMenuPreview />}
           checked={readerMenu}
           disabled={saving}
           save={(next) => apply(readersBody(a, ctx, { reader_menu: next }))}

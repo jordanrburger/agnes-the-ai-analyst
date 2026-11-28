@@ -15,7 +15,7 @@ from src.job_priority import PERSON_WAITING
 from src.repositories.copilot_background_runs_pg import BackgroundRunRefused
 
 logger = logging.getLogger(__name__)
-PARENT_PROTOCOL_VERSIONS = (2, 3, 4)
+PARENT_PROTOCOL_VERSIONS = (2, 3)
 
 
 def worker_model_policy(limits: dict[str, Any]) -> CopilotModelPolicy:
@@ -254,13 +254,13 @@ def start(
     return _receipt(binding, replayed=False)
 
 
-def hold_worker_root(binding: dict[str, Any]) -> Any:
+def hold_worker_root(binding: dict[str, Any], idle_timeout_ms: int = 60000) -> Any:
     from app.agent_execution_policy import get_execution_policy, load_effective_profile
     from app.chat.copilot_background_policy import background_run_budget_usd
     from app.chat.copilot_policy import background_parent_allowed
     from src.repositories import chat_session_repo
 
-    claim = repository().hold_root(binding)
+    claim = repository().hold_root(binding, idle_timeout_ms)
     try:
         current = claim.snapshot
         parent = chat_session_repo().get_session(current["parent_session_id"])
@@ -295,11 +295,11 @@ def hold_worker_root(binding: dict[str, Any]) -> Any:
         raise
 
 
-def hold_parent_root(session_id: str) -> Any:
+def hold_parent_root(session_id: str, idle_timeout_ms: int = 60000) -> Any:
     from app.agent_execution_policy import load_effective_profile
     from src.repositories import chat_session_repo
 
-    claim = repository().hold_parent_root(session_id)
+    claim = repository().hold_parent_root(session_id, idle_timeout_ms)
     try:
         parent = chat_session_repo().get_session(session_id)
         if parent is None:

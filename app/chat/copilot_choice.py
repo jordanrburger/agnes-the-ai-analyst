@@ -8,17 +8,14 @@ from app.chat.copilot_policy import OPENAI_RESPONSES_WIRE, SUPPORTED_MODELS, cop
 
 logger = logging.getLogger(__name__)
 
-SWITCH = "copilot_model_choice"
 CACHE_SECONDS = 300
 
 
 def enabled(config: Any = None) -> bool:
     try:
-        from app.switches import switch_value
-
-        return bool(switch_value(SWITCH)) and copilot_enabled(config)
+        return bool(copilot_enabled(config))
     except Exception:
-        logger.warning("could not read the %s switch, treating it as off", SWITCH, exc_info=True)
+        logger.warning("could not read the Copilot engine state, treating it as off", exc_info=True)
         return False
 
 

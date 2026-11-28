@@ -126,7 +126,97 @@ def test_open_from_the_artifact_page_lists_with_details(env, pg_engine):
     assert item["title"] == "Travel policy"
     assert item["web_url"] == f"/artifacts/{pub['id']}"
     assert item["reader_url"] == f"https://hub.agnes.example.com/p/{pub['share_id']}"
+    assert item["cover_source"] == "generated"
+    assert item["cover_url"].startswith(f"/api/artifacts/{pub['id']}/cover?h=")
+    assert item["content_kind"] == "document"
+    assert item["owner_user_id"] == OWNER_ID and item["changed_since_opened"] is False
     assert _list(env, "owner")["items"] == []
+
+
+def _age(pg_engine, artifact_id: str, *, opened_minutes: int, published_minutes: int) -> None:
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_recent_opens SET last_opened_at = now() - make_interval(mins => :m) "
+                "WHERE artifact_id = :a"
+            ),
+            {"a": artifact_id, "m": opened_minutes},
+        )
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_versions SET finalized_at = now() - make_interval(mins => :m) WHERE artifact_id = :a"
+            ),
+            {"a": artifact_id, "m": published_minutes},
+        )
+
+
+def test_only_a_change_by_someone_else_counts_as_updated_since_you_opened(env, pg_engine):
+    pub = _create(env)
+    env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=env["reader"])
+    _age(pg_engine, pub["id"], opened_minutes=10, published_minutes=20)
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is False
+    _age(pg_engine, pub["id"], opened_minutes=10, published_minutes=5)
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is True
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_versions SET author_user_id = :u WHERE artifact_id = :a"),
+            {"a": pub["id"], "u": READER_ID},
+        )
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is False
+    _age(pg_engine, pub["id"], opened_minutes=10, published_minutes=10)
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_versions SET author_user_id = :u WHERE artifact_id = :a"),
+            {"a": pub["id"], "u": OWNER_ID},
+        )
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is False
+
+
+def test_a_publication_behind_a_pin_is_not_an_update(env, pg_engine):
+    pub = _create(env)
+    c, owner = env["c"], env["owner"]
+    assert (
+        c.put(f"/api/artifacts/{pub['id']}/head", json={"mode": "pinned", "number": 1}, headers=owner).status_code
+        == 200
+    )
+    c.post(f"/api/artifacts/{pub['id']}/opened", headers=env["reader"])
+    r = c.post(
+        f"/api/artifacts/{pub['id']}/versions",
+        json={"markdown": "# Travel policy\n\nv2", "base_version": 1},
+        headers=owner,
+    )
+    assert r.status_code in (200, 201), r.text
+    _sql(
+        pg_engine,
+        "UPDATE artifact_recent_opens SET last_opened_at = now() - interval '10 minutes' WHERE artifact_id = :id",
+        id=pub["id"],
+    )
+    _sql(
+        pg_engine,
+        "UPDATE artifact_versions SET finalized_at = now() - interval '20 minutes' WHERE artifact_id = :id AND number = 1",
+        id=pub["id"],
+    )
+    _sql(
+        pg_engine,
+        "UPDATE artifact_versions SET finalized_at = now() - interval '5 minutes' WHERE artifact_id = :id AND number = 2",
+        id=pub["id"],
+    )
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is False
+    assert c.put(f"/api/artifacts/{pub['id']}/head", json={"mode": "latest"}, headers=owner).status_code == 200
+    assert _list(env, "reader")["items"][0]["changed_since_opened"] is True
+
+
+def test_a_captured_screenshot_is_the_recent_preview(env, pg_engine, monkeypatch):
+    from tests.db_pg.test_artifact_previews_pg import _render_next
+
+    monkeypatch.setattr("app.render.previews.kick", lambda: None)
+    pub = _create(env)
+    assert _render_next() == "rendered"
+    env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=env["reader"])
+    [item] = _list(env, "reader")["items"]
+    assert item["cover_source"] == "rendered"
+    image = env["c"].get(item["cover_url"], headers=env["reader"])
+    assert image.status_code == 200 and image.headers["content-type"] == "image/jpeg"
 
 
 def test_clear_wins_over_an_open_that_started_before_it(env, pg_engine):
@@ -261,7 +351,7 @@ def test_a_public_link_open_stays_accessible_until_the_link_rotates(env, pg_engi
     [item] = _list(env, "reader")["items"]
     assert item["accessible"] is True
     assert item["reader_url"] == f"https://hub.agnes.example.com/p/{pub['share_id']}"
-    assert "web_url" not in item and "owner_name" not in item
+    assert "web_url" not in item and "owner_name" not in item and "cover_url" not in item
     _sql(pg_engine, "UPDATE artifacts SET share_id = 'rotated123' WHERE id = :id", id=pub["id"])
     [item] = _list(env, "reader")["items"]
     assert item["accessible"] is False and "reader_url" not in item
@@ -663,6 +753,138 @@ def test_an_ordinary_stack_pat_is_refused(env, pg_engine):
         ("GET", SETTINGS, None),
     ):
         assert env["c"].request(method, path, json=body, headers=stack).status_code == 403, path
+
+
+def _login(user_id: str, email: str, *, scope: str = "cli-login", claims: dict | None = None) -> tuple[str, dict]:
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    token = create_access_token(
+        user_id=user_id, email=email, token_id=token_id, typ="pat", extra_claims={"scope": scope, **(claims or {})}
+    )
+    access_token_repo().create(
+        id=token_id,
+        user_id=user_id,
+        name="Agnes for iPhone",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface="stack",
+    )
+    return token_id, _auth(token)
+
+
+def test_the_persons_own_login_reads_the_list_and_changes_nothing(env, pg_engine):
+    from src.repositories import access_token_repo
+
+    pub = _create(env)
+    _record(READER_ID, pub["id"], datetime.now(UTC))
+    token_id, login = _login(READER_ID, "other@test.com")
+    r = env["c"].get(LIST, headers=login)
+    assert r.status_code == 200, r.text
+    assert r.headers["cache-control"] == "private, no-store"
+    assert [(i["artifact_id"], i["accessible"]) for i in r.json()["items"]] == [(pub["id"], True)]
+    for method, path, body in (
+        ("DELETE", LIST, None),
+        ("POST", REMOVE, {"artifact_id": pub["id"]}),
+        ("GET", SETTINGS, None),
+        ("PUT", SETTINGS, {"retention_days": 7}),
+    ):
+        assert env["c"].request(method, path, json=body, headers=login).status_code == 403, (method, path)
+    assert len(_rows(pg_engine, READER_ID)) == 1
+    env["switch"]["recent"] = False
+    off = env["c"].get(LIST, headers=login)
+    assert off.status_code == 404 and off.json()["detail"]["error"] == "recent_artifacts_disabled"
+    env["switch"]["recent"] = True
+    access_token_repo().revoke(token_id)
+    assert env["c"].get(LIST, headers=login).status_code == 401
+
+
+def test_an_admins_own_login_keeps_its_narrowed_surface(env, pg_engine):
+    hidden = _create(env, instance_audience="shared")
+    _record("admin1", hidden["id"], datetime.now(UTC), title="Seen before")
+    _token_id, login = _login("admin1", "admin@test.com")
+    [item] = env["c"].get(LIST, headers=login).json()["items"]
+    assert item["accessible"] is False and item["title_seen"] == "Seen before"
+
+
+@pytest.mark.parametrize(
+    ("scope", "claims"),
+    [
+        ("mcp-headless", None),
+        ("cowork", None),
+        ("general", None),
+        ("cli-login", {"scopes": ["issue-connector"]}),
+        ("cli-login", {"chat_session_id": "someone-elses-chat"}),
+    ],
+)
+def test_only_the_login_itself_reads_the_list(env, scope, claims):
+    _token_id, headers = _login(READER_ID, "other@test.com", scope=scope, claims=claims)
+    assert env["c"].get(LIST, headers=headers).status_code in (401, 403)
+
+
+def test_a_service_accounts_login_is_refused(env, pg_engine):
+    _sql(pg_engine, "UPDATE users SET kind = 'service' WHERE id = :id", id=READER_ID)
+    _token_id, login = _login(READER_ID, "other@test.com")
+    assert env["c"].get(LIST, headers=login).status_code == 403
+
+
+def test_the_persons_own_login_records_an_open(env, pg_engine):
+    pub = _create(env)
+    _token_id, login = _login(READER_ID, "other@test.com")
+    opened = f"/api/artifacts/{pub['id']}/opened"
+    assert env["c"].post(opened, headers={**login, "Sec-Purpose": "prefetch"}).status_code == 204
+    env["switch"]["recent"] = False
+    assert env["c"].post(opened, headers=login).status_code == 204
+    env["switch"]["recent"] = True
+    assert _rows(pg_engine, READER_ID) == []
+    assert env["c"].post(opened, headers=login).status_code == 204
+    assert [row["artifact_id"] for row in _rows(pg_engine, READER_ID)] == [pub["id"]]
+    hidden = _create(env, instance_audience="shared")
+    assert env["c"].post(f"/api/artifacts/{hidden['id']}/opened", headers=login).status_code == 404
+    assert len(_rows(pg_engine, READER_ID)) == 1
+
+
+@pytest.mark.parametrize(
+    ("scope", "claims"),
+    [
+        ("mcp-headless", None),
+        ("cowork", None),
+        ("general", None),
+        ("cli-login", {"scopes": ["issue-connector"]}),
+        ("cli-login", {"chat_session_id": "someone-elses-chat"}),
+    ],
+)
+def test_no_other_token_records_an_open(env, pg_engine, scope, claims):
+    pub = _create(env)
+    _token_id, headers = _login(READER_ID, "other@test.com", scope=scope, claims=claims)
+    assert env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=headers).status_code in (204, 401, 403)
+    assert _rows(pg_engine, READER_ID) == []
+
+
+def test_a_service_accounts_login_an_agent_and_view_as_record_no_open(env, pg_engine, monkeypatch):
+    from src.artifacts import recent_opens
+
+    pub = _create(env)
+    _sql(pg_engine, "UPDATE users SET kind = 'service' WHERE id = :id", id=READER_ID)
+    _token_id, login = _login(READER_ID, "other@test.com")
+    env["c"].post(f"/api/artifacts/{pub['id']}/opened", headers=login)
+    assert _rows(pg_engine, READER_ID) == []
+    person = {
+        "id": OWNER_ID,
+        "email": "analyst@test.com",
+        "token_type": "pat",
+        "credential_surface": "stack",
+        "pat_kind": "pat",
+        "pat_scope": "cli-login",
+    }
+    _token_id, own = _login(OWNER_ID, "analyst@test.com")
+    request = SimpleNamespace(headers={"authorization": own["Authorization"]}, cookies={}, state=SimpleNamespace())
+    assert recent_opens.open_qualifies(request, person) is True
+    for agent in ({"agent_id": "a1"}, {"pat_kind": "agent_pat"}, {"token_type": "agent_pat"}):
+        assert recent_opens.open_qualifies(request, {**person, **agent}) is False
+    monkeypatch.setattr("app.auth.view_as.active_ticket", lambda: SimpleNamespace(target_user_id=READER_ID))
+    assert recent_opens.open_qualifies(request, person) is False
 
 
 def test_the_agent_page_is_one_query_whatever_it_hides(env, pg_engine, as_principal, monkeypatch):

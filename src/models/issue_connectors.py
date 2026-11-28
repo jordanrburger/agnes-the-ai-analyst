@@ -100,6 +100,7 @@ class IssueConnectorLink(Base):
     role: Mapped[str] = mapped_column(String, nullable=False)
     thread_ref: Mapped[str] = mapped_column(String(512), nullable=False)
     reporter_external_user_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    thread_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

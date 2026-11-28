@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from src.workflows import human_tasks
 from src.workflows.engine.coordinator import Coordinator
 from src.workflows.engine.executors import ExecutorRegistry
-from src.workflows.errors import InvalidAnswer, NotEligible, TaskClosed
+from src.workflows.errors import IdempotencyConflict, InvalidAnswer, NotEligible, TaskClosed
 from src.workflows.locks import lock_root
 from tests.db_pg.test_artifacts_api_pg import _skip_unless_pg
 from tests.db_pg.test_workflows_engine_pg import (  # noqa: F401
@@ -140,9 +140,21 @@ def test_a_step_without_a_declared_answer_takes_one_text(svc):
     _tick(root)
     task = _task(root)
     assert human_tasks.list_pending(OTHER)[0]["answer_schema"]["required"] == ["answer"]
+    assert task["task_parts"] is None
     human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"answer": "Go ahead"})
     assert _tick(root).state == "succeeded"
     assert _steps(root)["ask"]["output"] == {"answer": "Go ahead"}
+
+
+def test_a_task_with_label_lines_keeps_its_passages_and_labelled_values(svc):
+    labelled = ASK.replace('task: "Is the plan fine?"', 'task: "Is the plan fine?\\n\\nChecker: $bindings.checker"')
+    _, activation = _save(svc, labelled)
+    root = _root(activation)
+    _tick(root)
+    parts = _task(root)["task_parts"]
+    assert parts[0] == {"text": "Is the plan fine?"}
+    assert parts[1]["label"] == "Checker" and "wf-other" in parts[1]["value"]
+    assert human_tasks.list_pending(OTHER)[0]["task_parts"] == parts
 
 
 def test_only_the_named_person_answers_and_a_bad_answer_leaves_the_task_open(svc):
@@ -156,10 +168,29 @@ def test_only_the_named_person_answers_and_a_bad_answer_leaves_the_task_open(svc
         with pytest.raises(InvalidAnswer):
             human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer=bad)
     assert _task(root)["state"] == "open"
-    human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "disagree"})
+    first = human_tasks.answer_task(
+        task_id=task["id"], user_id=OTHER, answer={"verdict": "disagree"}, idempotency_key="k-1"
+    )
+    resent = human_tasks.answer_task(
+        task_id=task["id"], user_id=OTHER, answer={"verdict": "disagree"}, idempotency_key="k-1"
+    )
+    assert (resent["state"], resent["answered_at"]) == ("answered", first["answered_at"])
+    with pytest.raises(IdempotencyConflict):
+        human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "agree"}, idempotency_key="k-1")
     with pytest.raises(TaskClosed):
         human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"verdict": "agree"})
     assert _task(root)["answer"] == {"verdict": "disagree"}
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE workflow_human_tasks SET state = 'cancelled', answered_at = NULL WHERE id = :id"),
+            {"id": task["id"]},
+        )
+    later = human_tasks.answer_task(
+        task_id=task["id"], user_id=OTHER, answer={"verdict": "disagree"}, idempotency_key="k-1"
+    )
+    assert later["state"] == "answered"
 
 
 def test_two_answers_at_once_let_exactly_one_win(svc, pg_engine):
@@ -249,6 +280,83 @@ def test_a_test_run_asks_the_person_who_started_it_and_never_the_named_person(sv
     assert task["assignee_user_id"] == OWNER
     assert _notices(OTHER) == []
     assert human_tasks.list_pending(OWNER)[0]["test_run"] is True
+
+
+STARTER_ASK = """
+workflow: starter-demo
+goal: "Whoever started the run answers"
+trigger: {manual: true}
+bindings:
+  desk: {person: wf-other}
+do:
+  - pick:
+      human: $run.starter
+      task: "Fox or Jetta?"
+      output_schema: {model: [fox, jetta]}
+  - after:
+      human: $bindings.desk
+      task: "Order it?"
+"""
+
+
+def _started(activation: dict, initiator: str | None, trigger_kind: str) -> str:
+    from src.repositories import workflow_runs_repo
+
+    run, _ = workflow_runs_repo().create_root_run(
+        activation_id=activation["id"], initiator_user_id=initiator, trigger_kind=trigger_kind, trigger_key=None
+    )
+    return run["id"]
+
+
+def test_a_step_for_whoever_started_the_run_asks_the_person_who_filled_in_the_form(svc):
+    _, activation = _save(svc, STARTER_ASK)
+    root = _started(activation, OTHER, "form")
+    assert not _tick(root).done
+    task = _task(root)
+    assert task["assignee_user_id"] == OTHER and task["step_name"] == "pick"
+    from src.repositories import workflow_runs_repo
+
+    assert workflow_runs_repo().get(root)["initiator_user_id"] == OTHER
+    human_tasks.answer_task(task_id=task["id"], user_id=OTHER, answer={"model": "fox"})
+    assert not _tick(root).done
+    assert _steps(root)["pick"]["output"] == {"model": "fox"}
+
+
+@pytest.mark.parametrize(
+    ("fallback", "expected"),
+    [(None, OWNER), ("$bindings.desk", OTHER)],
+)
+def test_a_run_nobody_started_goes_to_the_fallback_or_the_owner(svc, fallback, expected):
+    text = (
+        STARTER_ASK
+        if fallback is None
+        else STARTER_ASK.replace(
+            "      human: $run.starter\n", f"      human: $run.starter\n      fallback: {fallback}\n"
+        )
+    )
+    _, activation = _save(svc, text)
+    root = _started(activation, None, "schedule")
+    assert not _tick(root).done
+    assert _task(root)["assignee_user_id"] == expected
+
+
+def test_readiness_says_who_answers_a_run_nobody_started(svc):
+    from src.workflows.readiness import readiness
+
+    def said(text: str) -> str:
+        saved, _ = _save(svc, text, activate=False)
+        checks = [c for c in readiness(saved["artifact_id"], probe=False).checks if c.code == "human_starter"]
+        assert [c.path for c in checks] == ["do.pick.human"]
+        return checks[0].message
+
+    assert said(STARTER_ASK).endswith("goes to the owner wf-owner")
+    scheduled = STARTER_ASK.replace("trigger: {manual: true}", 'trigger: {schedule: "every 3h"}').replace(
+        "      human: $run.starter\n", "      human: $run.starter\n      fallback: $bindings.desk\n"
+    )
+    assert (
+        said(scheduled)
+        == "Pick asks whoever started the run; a schedule starts this workflow, so wf-other answers its live runs"
+    )
 
 
 def test_a_binding_that_names_nobody_fails_the_step_instead_of_waiting(svc):
@@ -429,3 +537,49 @@ def test_the_list_filters_by_every_word_of_step_or_question_ignoring_case_and_ac
     assert human_tasks.list_pending(OTHER, q="%") == []
     assert human_tasks.list_pending(OTHER, q="_") == []
     assert len(human_tasks.list_pending(OTHER, limit=1)) == 1
+
+
+ROLE_ASK = ASK.replace("checker: {person: wf-other}", 'checker: {role: "manager:wf-owner@example.com"}')
+
+
+def _own_manager(manager_email: str | None) -> None:
+    from src.db_pg import get_engine
+    from src.directory.derive import ensure_admin_source
+
+    with get_engine().begin() as conn:
+        ensure_admin_source(conn)
+        conn.execute(
+            sa.text(
+                "INSERT INTO user_org_attributes (email, source, manager_email, updated_at) "
+                "VALUES ('wf-owner@example.com', 'admin', :m, now()) "
+                "ON CONFLICT (email) DO UPDATE SET manager_email = :m"
+            ),
+            {"m": manager_email},
+        )
+
+
+def test_a_role_binding_asks_whoever_holds_the_role_and_the_run_records_whom(svc, monkeypatch):
+    monkeypatch.setattr("src.people.switch.people_enabled", lambda: True)
+    _own_manager("wf-other@example.com")
+    _, activation = _save(svc, ROLE_ASK)
+    root = _root(activation)
+    assert not _tick(root).done
+    task = _task(root)
+    assert task["assignee_user_id"] == OTHER
+    from src.repositories import audit_repo
+
+    logged, _ = audit_repo().query(action="workflow.role.resolve", limit=10)
+    assert [r["params"]["address"] for r in logged] == ["manager:wf-owner@example.com"]
+    assert logged[0]["params"]["person"] == "wf-other@example.com"
+
+
+def test_a_role_nobody_holds_fails_the_step_and_says_which_address(svc, monkeypatch):
+    monkeypatch.setattr("src.people.switch.people_enabled", lambda: True)
+    _own_manager("wf-other@example.com")
+    _, activation = _save(svc, ROLE_ASK)
+    _own_manager(None)
+    root = _root(activation)
+    _tick(root)
+    step = _steps(root)["ask"]
+    assert step["state"] == "failed"
+    assert "manager:wf-owner@example.com" in step["decision"]["error"]

@@ -9,7 +9,6 @@ from sqlalchemy.engine import Engine
 from src.repositories.workflow_approvals_pg import consume_in
 from src.repositories.workflow_engine_pg import (
     iteration_retiring_in,
-    require_rework_switch,
     settle_pending_in,
 )
 from src.workflows.errors import (
@@ -37,41 +36,22 @@ from src.workflows.locks import (
     share_chain_workflows,
 )
 
-_RESULT_STATES = {"accepted": "succeeded", "rejected": "failed", "unknown": "outcome_unknown"}
+_RESULT_STATES = {"accepted": "succeeded", "rejected": "failed", "unknown": "outcome_unknown", "not_sent": "failed"}
+_RECEIPT_STATES = {"not_sent": "rejected"}
 _RECONCILED_STATES = {"reconciled_accepted": "succeeded", "reconciled_not_sent": "failed"}
 _UNKEYED_ATTEMPTS = 1
-
-
-def rework_scoped_in(conn: Any, invocation_id: str, step_run_id: str) -> bool:
-    from src.workflows.approval_policy import uses_escalation
-    from src.workflows.rework import in_rework_branch
-    from src.workflows.validator import iter_steps
-
-    found = (
-        conn.execute(
-            sa.text(
-                "SELECT s.branch, s.step_path, v.definition FROM workflow_step_runs s "
-                "JOIN workflow_runs r ON r.id = s.run_id "
-                "JOIN workflow_activations a ON a.id = r.activation_id "
-                "JOIN workflow_versions v ON v.artifact_id = a.artifact_id AND v.version_number = a.version_number "
-                "WHERE s.id = :id"
-            ),
-            {"id": step_run_id},
-        )
-        .mappings()
-        .first()
-    )
-    if found is None:
-        return False
-    if in_rework_branch(found["branch"]):
-        return True
-    for name, body in iter_steps((found["definition"] or {}).get("do") or []):
-        if name == found["step_path"] and isinstance(body, dict) and uses_escalation(body.get("approval")):
-            return True
-    return False
+NOT_SENT_BACKOFF_SECONDS = (60, 300, 900)
+NOT_SENT_RETRIES = len(NOT_SENT_BACKOFF_SECONDS)
 
 
 _RETRYABLE_ATTEMPTS = 3
+
+
+def return_step_attempt_in(conn: Any, step_run_id: str) -> None:
+    conn.execute(
+        sa.text("UPDATE workflow_step_runs SET attempts = GREATEST(attempts - 1, 0) WHERE id = :id"),
+        {"id": step_run_id},
+    )
 
 
 def _lock_invocation_path(conn: Any, invocation_id: str) -> Any:
@@ -226,8 +206,6 @@ class WorkflowDispatchPgRepository:
                 raise DryRunWrite("a test run sends nothing")
             if inv["step_run_id"] is not None and iteration_retiring_in(conn, inv["step_run_id"]):
                 raise IterationRetired("the round of this invocation is being retired")
-            if inv["step_run_id"] is not None and rework_scoped_in(conn, inv["id"], inv["step_run_id"]):
-                require_rework_switch()
             if inv["state"] in ("claimed", "sent"):
                 raise AlreadyInFlight("an attempt of this invocation is already in flight")
             if inv["state"] == "succeeded":
@@ -236,19 +214,43 @@ class WorkflowDispatchPgRepository:
                 raise OutcomeUnknown("the outcome of this invocation is unknown; reconcile it first")
             if inv["state"] == "cancelled":
                 raise RunCancelled("this invocation was cancelled")
-            used = int(
+            counts = (
                 conn.execute(
-                    sa.text("SELECT COUNT(*) FROM workflow_attempts WHERE invocation_id = :id"), {"id": invocation_id}
-                ).scalar()
-                or 0
+                    sa.text(
+                        "SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE state = 'not_sent') AS not_sent "
+                        "FROM workflow_attempts WHERE invocation_id = :id"
+                    ),
+                    {"id": invocation_id},
+                )
+                .mappings()
+                .one()
             )
-            if used >= inv["max_attempts"]:
+            total = int(counts["total"] or 0)
+            used = total - int(counts["not_sent"] or 0)
+            if used >= inv["max_attempts"] or total - used > NOT_SENT_RETRIES:
                 raise AttemptsExhausted("no attempts are left for this invocation")
             from src.workflows.authority import claim_check
 
             claim_check(conn, inv)
             approval_link = None
-            if inv["approvals_required"]:
+            required = inv["approvals_required"]
+            if required:
+                required -= int(
+                    conn.execute(
+                        sa.text(
+                            "SELECT COUNT(*) FROM workflow_approvals h WHERE h.invocation_id = :id "
+                            "AND h.state = 'escalated' AND h.decision_code = 'handed_to_person' "
+                            "AND EXISTS (SELECT 1 FROM workflow_approvals n WHERE n.invocation_id = h.invocation_id "
+                            "AND n.stage = h.stage + 1 AND n.policy = 'person' AND n.escalated_from IS NULL "
+                            "AND n.payload_hash = h.payload_hash AND n.state IN ('approved', 'consumed')) "
+                            "AND NOT EXISTS (SELECT 1 FROM workflow_approvals s WHERE s.invocation_id = h.invocation_id "
+                            "AND s.stage = h.stage AND s.state IN ('approved', 'consumed'))"
+                        ),
+                        {"id": invocation_id},
+                    ).scalar()
+                    or 0
+                )
+            if required:
                 already = (
                     conn.execute(
                         sa.text(
@@ -260,7 +262,7 @@ class WorkflowDispatchPgRepository:
                     .scalars()
                     .all()
                 )
-                if used > 0 and len(already) == inv["approvals_required"]:
+                if total > 0 and len(already) == required:
                     approval_link = already[0]
                 else:
                     consumed = 0
@@ -276,7 +278,7 @@ class WorkflowDispatchPgRepository:
                             attempt_id=attempt_id,
                         ):
                             consumed += 1
-                    if consumed != inv["approvals_required"]:
+                    if consumed != required:
                         raise ApprovalNotValid("a valid, unused approval is required for every stage")
                     approval_link = approval_ids[0]
             conn.execute(
@@ -287,7 +289,7 @@ class WorkflowDispatchPgRepository:
                 {
                     "id": attempt_id,
                     "inv": invocation_id,
-                    "no": used + 1,
+                    "no": total + 1,
                     "epoch": gate["run_epoch"],
                     "approval": approval_link,
                     "worker": worker,
@@ -394,7 +396,7 @@ class WorkflowDispatchPgRepository:
                         "id": receipt_id,
                         "inv": attempt["invocation_id"],
                         "attempt": attempt_id,
-                        "state": outcome,
+                        "state": _RECEIPT_STATES.get(outcome, outcome),
                         "ref": provider_ref,
                         "digest": response_digest,
                     },
@@ -407,7 +409,7 @@ class WorkflowDispatchPgRepository:
                     "INSERT INTO workflow_receipt_events (receipt_id, seq, from_state, to_state) "
                     "VALUES (:id, 1, NULL, :state)"
                 ),
-                {"id": receipt_id, "state": outcome},
+                {"id": receipt_id, "state": _RECEIPT_STATES.get(outcome, outcome)},
             )
             conn.execute(
                 sa.text(
@@ -502,7 +504,8 @@ class WorkflowDispatchPgRepository:
                 conn.execute(
                     sa.text(
                         "UPDATE workflow_invocations SET max_attempts = GREATEST(1, "
-                        "(SELECT count(*) FROM workflow_attempts WHERE invocation_id = :id)) WHERE id = :id"
+                        "(SELECT count(*) FROM workflow_attempts WHERE invocation_id = :id AND state <> 'not_sent')) "
+                        "WHERE id = :id"
                     ),
                     {"id": receipt["invocation_id"]},
                 )

@@ -26,6 +26,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.api._display_name import DISPLAY_NAME_MAX_LEN
+from app.api._plain_name import plain_name
 from app.api.data_apps_identity import revoke_account_credentials
 from app.api.server_config_layout import setting_path
 from app.api.tokens import DEFAULT_PAT_TTL_DAYS, SELF_SERVICE_SCOPES, CreateTokenRequest, CreateTokenResponse, mint_pat
@@ -401,10 +403,8 @@ async def create_service_account(
     itself as the only member (`create_group: false` skips it; an existing
     group of that name answers `409 group_name_taken`). With it off, sending
     `purpose` or `owner_group_id` answers `409 service_accounts_v2_disabled`."""
-    name = payload.name.strip()
+    name = plain_name(payload.name, DISPLAY_NAME_MAX_LEN)
     slug = payload.slug.strip().lower()
-    if not name:
-        raise HTTPException(status_code=400, detail="name is required")
     if not _SLUG_RE.match(slug):
         raise HTTPException(
             status_code=400,
@@ -524,7 +524,7 @@ async def mint_service_account_token(
         action="token.create",
         resource=f"token:{result.id}",
         params={
-            "name": payload.name,
+            "name": result.name,
             "surface": payload.surface,
             "scope": payload.scope,
             "scopes": scopes,

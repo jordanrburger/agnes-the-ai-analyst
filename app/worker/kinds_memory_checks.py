@@ -2,16 +2,21 @@ from __future__ import annotations
 
 import hashlib
 import time
+from datetime import UTC, datetime, timedelta
 from collections.abc import Iterable, Mapping, Sequence
 
 from app.instance_config import get_memory_config
-from app.worker.registry import job_max_attempts
+from src.corporate_memory.autopilot import autopilot_on
+from src.session_analysis.skill_checks import checked_target_kinds
+from app.worker.registry import Deferred, job_max_attempts
 from src.repositories import jobs_repo
 from src.repository_errors import RequiresPostgresBackend
 
 KIND = "corporate-memory-check"
 CHECK_TICK_BUDGET_SECONDS = 780
 CHECK_REQUEST_PRIORITY = 10
+BUSY_WAIT = timedelta(seconds=30)
+BUSY_WAITS = 26
 
 
 def _require_postgres() -> None:
@@ -57,9 +62,11 @@ def enqueue_memory_checks(proposals: Sequence[Mapping]) -> dict | None:
     )
 
 
-def run_corporate_memory_checks(payload: dict) -> dict:
+def run_corporate_memory_checks(payload: dict) -> dict | Deferred:
     if get_memory_config() is None:
         return {"status": "skipped", "reason": "corporate_memory_v2 disabled"}
+    if autopilot_on() and not checked_target_kinds():
+        return {"status": "skipped", "reason": "brain_autopilot on"}
     try:
         _require_postgres()
     except RequiresPostgresBackend:
@@ -70,7 +77,7 @@ def run_corporate_memory_checks(payload: dict) -> dict:
     from app.auth.system_users import ensure_memory_check_runner_user
     from app.chat.check_executor import ChatTurnExecutor
     from app.worker.kinds_corporate_memory import _build_extractor
-    from src.corporate_memory.check_runner import run_checks
+    from src.corporate_memory.check_runner import RUN_IN_PROGRESS, run_checks
 
     runner = ensure_memory_check_runner_user()
     stats = run_checks(
@@ -80,4 +87,7 @@ def run_corporate_memory_checks(payload: dict) -> dict:
         catalog=_catalog(runner),
         proposal_ids=payload.get("proposal_ids"),
     )
+    waits = int(payload.get("busy_waits") or 0)
+    if stats == RUN_IN_PROGRESS and payload.get("proposal_ids") and waits < BUSY_WAITS:
+        return Deferred(datetime.now(UTC) + BUSY_WAIT, {**payload, "busy_waits": waits + 1})
     return {"status": "ok", **stats}

@@ -82,7 +82,15 @@ def mcp_client(seeded_app_fresh):
 
 
 @pytest.fixture
-def chat_token(seeded_app_fresh):
+def chat_session_id(seeded_app_fresh):
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    return chat_session_repo().create_session(user_email="analyst@test.com", surface=Surface.WEB).id
+
+
+@pytest.fixture
+def chat_token(seeded_app_fresh, chat_session_id):
     from app.auth.jwt import create_access_token
     from app.auth.mcp_oauth import NATIVE_SANDBOX_BROKER_CLIENT_ID
     from app.auth.public_url import mcp_issuer_url
@@ -94,7 +102,7 @@ def chat_token(seeded_app_fresh):
         expires_delta=timedelta(hours=1),
         token_id=uuid.uuid4().hex,
         typ="session",
-        extra_claims={"scope": "mcp-oauth", "chat_session_id": "chat-turn-probe"},
+        extra_claims={"scope": "mcp-oauth", "chat_session_id": chat_session_id},
     )
     oauth_clients_repo().save_access_token(
         token=token,
@@ -149,6 +157,25 @@ def test_initialize_stores_client_name_and_tool_call_carries_it(mcp_client, pat_
     assert params["client"] == "claude_code"
 
 
+def test_client_without_initialize_is_named_from_request_meta(mcp_client, pat_token, seeded_app_fresh, store, events):
+    meta = {"_meta": {"io.modelcontextprotocol/clientInfo": {"name": "claude-code", "version": "2.1.326"}}}
+    assert _rpc(mcp_client, pat_token, "tools/list", meta).status_code == 200
+    r = _rpc(mcp_client, pat_token, "tools/call", {"name": "probe_ok", "arguments": {}, **meta})
+    assert r.status_code == 200, r.text
+    key = f"pat:{hashlib.sha256(pat_token.encode()).hexdigest()}"
+    assert store[key]["client_name"] == "claude_code"
+    assert store[key]["client_version"] == "2.1.326"
+    (row,) = [e for e in events.rows if e["event"] == "tool.called"]
+    assert row["client_name"] == "claude_code"
+
+    summary = mcp_client.get(
+        "/api/admin/telemetry/summary",
+        headers={"Authorization": f"Bearer {seeded_app_fresh['admin_token']}"},
+    )
+    assert summary.status_code == 200, summary.text
+    assert {"client": "claude_code", "tool_calls": 1, "users": 1, "failed": 0} in summary.json()["mcp_clients"]
+
+
 def test_tool_error_payload_is_not_ok(mcp_client, pat_token, events):
     r = _rpc(mcp_client, pat_token, "tools/call", {"name": "probe_error", "arguments": {}})
     assert r.status_code == 200, r.text
@@ -172,15 +199,15 @@ def test_register_with_an_initialize_body_stores_nothing(mcp_client, store):
     assert store == {}
 
 
-def test_tool_call_from_chat_carries_the_executing_turn(mcp_client, chat_token, pat_token, events):
+def test_tool_call_from_chat_carries_the_executing_turn(mcp_client, chat_token, chat_session_id, pat_token, events):
     from app.chat.session_status import publish_executing_turn
 
     call = {"name": "probe_ok", "arguments": {}}
-    publish_executing_turn("chat-turn-probe", "turn-77")
+    publish_executing_turn(chat_session_id, "turn-77")
     try:
         assert _rpc(mcp_client, chat_token, "tools/call", call).status_code == 200
         assert _rpc(mcp_client, pat_token, "tools/call", call).status_code == 200
     finally:
-        publish_executing_turn("chat-turn-probe", None)
+        publish_executing_turn(chat_session_id, None)
     assert _rpc(mcp_client, chat_token, "tools/call", call).status_code == 200
     assert [e["attrs"]["turn_id"] for e in events.rows if e["event"] == "tool.called"] == ["turn-77", None, None]

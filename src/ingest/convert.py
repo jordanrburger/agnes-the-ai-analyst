@@ -1066,7 +1066,11 @@ def convert_to_markdown(
     # out of it — so the rescue chain would burn three subprocesses to reach
     # the same answer this line gives for free.
     if suffix in _OOXML_MUST_BE_ZIP_SUFFIXES and not zipfile.is_zipfile(path):
-        raise ConversionError(filename, f"not an OOXML archive — a '{suffix}' must be a zip package")
+        raise ConversionError(
+            filename,
+            f"not an OOXML archive — a '{suffix}' must be a zip package (the file is {_leading_bytes_kind(path)})",
+            error_class=ERROR_CLASS_MARKITDOWN_REJECT,
+        )
     if suffix in _OOXML_SUFFIXES and zipfile.is_zipfile(path):
         _refuse_oversized_ooxml(path, filename, suffix)
 
@@ -1744,8 +1748,10 @@ def _convert_pdf(path: Path, filename: str, *, source_path: str | None = None) -
             error_class=ERROR_CLASS_PDFIUM_ERROR,
         ) from exc
 
-    if len(structured) >= MIN_PDF_TEXT_CHARS:
+    text_chars = _text_char_count(structured)
+    if text_chars >= MIN_PDF_TEXT_CHARS:
         return structured, ENGINE_PYPDFIUM2
+    logger.info("PDF %s has no usable text layer (%d text chars)", filename, text_chars)
 
     # Near-empty means no usable text layer — a scan, or pure vector art.
     # OFF by default (`extraction.scan_ocr.enabled`, a COST switch: ~$0.2-0.5
@@ -1827,6 +1833,27 @@ def refuse_oversized_office_markup(path: Path, filename: str) -> None:
         _refuse_oversized_ooxml(path, filename, ".docx", _OPENDOCUMENT_BINARY_PART_MARKERS)
 
 
+_LEADING_BYTES_KINDS = (
+    (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "an OLE2 compound file"),
+    (b"PK\x03\x04", "a zip with no readable end"),
+    (b"%PDF-", "a PDF"),
+)
+
+
+def _leading_bytes_kind(path: Path) -> str:
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(8)
+    except OSError:
+        return "unreadable"
+    if not head:
+        return "empty"
+    for prefix, kind in _LEADING_BYTES_KINDS:
+        if head.startswith(prefix):
+            return kind
+    return "an unrecognised format"
+
+
 def _file_size(path: Path) -> int:
     """Best-effort file size in bytes — ``0`` on any ``OSError`` (a file the
     earlier ``path.is_file()`` check already proved exists ought never fail
@@ -1836,6 +1863,11 @@ def _file_size(path: Path) -> int:
         return path.stat().st_size
     except OSError:
         return 0
+
+
+def _text_char_count(markdown: str) -> int:
+    separator = PAGE_BREAK.strip()
+    return sum(len("".join(line.split())) for line in markdown.splitlines() if line.strip() != separator)
 
 
 def _normalize_newlines(text: str) -> str:

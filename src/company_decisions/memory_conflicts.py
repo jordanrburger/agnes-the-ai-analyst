@@ -37,7 +37,7 @@ def _readings(proposal: dict[str, Any], items: Sequence[dict[str, Any]]) -> list
         {
             "label": "The newer statement",
             "statement": _clip(payload.get("statement"), 1000),
-            "implies": "Corporate memory changes to say this.",
+            "implies": "Company memory changes to say this.",
         }
     ]
     for item in items[:MAX_ITEM_READINGS]:
@@ -58,6 +58,12 @@ def _context(count: int) -> str:
         f"receive the contradicted {noun} marked as disputed. Decide which statement holds: choosing the newer "
         "statement changes corporate memory, keeping what corporate memory says now rejects the change."
     )
+
+
+def autopilot() -> bool:
+    from src.company_decisions.open_items import autopilot as on
+
+    return on()
 
 
 def _row(proposal: dict[str, Any]) -> dict[str, Any] | None:
@@ -85,10 +91,10 @@ def _row(proposal: dict[str, Any]) -> dict[str, Any] | None:
     return {
         "id": new_request_id(),
         "question": _clip(f"Which is right about “{subject}”: corporate memory, or the newer statement?", 500),
-        "question_key": _question_key(proposal["id"]),
+        "question_key": question_key_for(proposal["id"]),
         "context": _context(len(items)),
         "readings": _readings(proposal, items),
-        "domain_id": request_domain(domain_sets),
+        "domain_id": None if autopilot() else request_domain(domain_sets),
         "origin": ORIGIN_MEMORY_CONFLICT,
         "origin_ref": proposal["id"],
         "requested_by": None,
@@ -108,7 +114,7 @@ def _fileable(proposal: dict[str, Any] | None) -> bool:
     )
 
 
-def _question_key(proposal_id: str) -> str:
+def question_key_for(proposal_id: str) -> str:
     from src.repositories import decision_requests_repo
 
     return decision_requests_repo().question_key(f"memory conflict {proposal_id}")
@@ -125,7 +131,7 @@ def file_for_proposal(proposal_id: str) -> dict[str, Any] | None:
         if not get_company_decisions_enabled():
             return None
         requests = decision_requests_repo()
-        already = requests.find_open_for_key(_question_key(proposal_id))
+        already = requests.find_open_for_key(question_key_for(proposal_id))
         if already is not None:
             return already
         proposals = improvement_proposals_repo()
@@ -142,6 +148,10 @@ def file_for_proposal(proposal_id: str) -> dict[str, Any] | None:
             filed, created, _voted = requests.file_open_within(conn, row)
         if created:
             request_notify.routed(filed, owners_for(filed["domain_id"]).user_ids, None)
+            if autopilot():
+                from src.brain_pages.sync import request_sync
+
+                request_sync()
         return filed
     except Exception:
         logger.exception("decision request for memory conflict %s could not be filed", proposal_id)

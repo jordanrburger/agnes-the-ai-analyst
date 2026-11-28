@@ -421,12 +421,18 @@ class _NoRefresh:
         return self._live.verification_detail(artifact, name, user, result_id)
 
     def refresh_viewer(
-        self, artifact: dict, *, viewer: dict, http_request: Any = None, include_fetches: bool = True
+        self,
+        artifact: dict,
+        *,
+        viewer: dict,
+        http_request: Any = None,
+        include_fetches: bool = True,
+        join_running: bool = True,
     ) -> dict:
         return {"results": {}}
 
 
-def _data_parity(user: Any, pub: dict) -> None:
+def _data_parity(user: Any, pub: dict, reader: Any) -> None:
     """A grantless reader admitted through a public link gets live data only
     when the reader host would give them a data token — the backing
     account's audience must cover the artifact (mirrors
@@ -437,7 +443,7 @@ def _data_parity(user: Any, pub: dict) -> None:
 
     if access.effective_level(user, pub) is not None:
         return
-    audience.require_audience(pub, status_code=403)
+    audience.require_audience(pub, reader=reader, status_code=403)
 
 
 def _order_by_keys(rows: list[Any], keys: tuple[str, ...]) -> tuple[list[list[Any]], list[str]]:
@@ -507,8 +513,10 @@ def _resolve_queries(
     from app.auth.session_binding import session_context
     from src.artifacts.agent_access import read_query
     from src.artifacts.live_data import live_data_service
+    from src.artifacts.session_readers import SessionReaders
     from src.source_access.refusals import SourceAccessRefusal
 
+    reader = (user, SessionReaders(session_id)) if session_id else user
     names = sel.query_names
     if not names:
         return [], []
@@ -524,7 +532,7 @@ def _resolve_queries(
     if (pub.get("data_mode") or "none") == "none":
         return [], [*dropped, *({"name": n, "reason": "data_disabled"} for n in names)]
     try:
-        _data_parity(user, pub)
+        _data_parity(user, pub, reader)
     except ArtifactError as exc:
         return [], [*dropped, *({"name": n, "reason": exc.code} for n in names)]
     # The level for the ref the companion was opened with (the CURRENT
@@ -548,6 +556,7 @@ def _resolve_queries(
                 hold_version=int(binding.version),
                 schedule_review=False,
                 http_request=session,
+                reader=reader,
             )
         except ArtifactError as exc:
             dropped.append({"name": name, "reason": exc.code})

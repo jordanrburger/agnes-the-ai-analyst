@@ -18,7 +18,7 @@ from tests.db_pg.test_workflows_pg import OWNER, _artifacts_env, _running_run, s
 
 pytestmark = pytest.mark.pg_only
 
-ON = {"agent_workflows", "workflow_web_reads"}
+ON = {"agent_workflows"}
 ATTEMPT = AttemptRef("inv", "att", 1, False)
 URL = "https://example.com/partners"
 
@@ -185,7 +185,7 @@ def test_a_web_read_is_pinned_authorized_fetched_and_chained_through_seeded_link
         assert forged.value.code == "url_not_from_fetch"
 
     served.clear()
-    state["on"].discard("workflow_web_reads")
+    state["on"].discard("agent_workflows")
     with pytest.raises(ActionBlocked):
         executor.send(ctx, plan, ATTEMPT)
     assert served == []

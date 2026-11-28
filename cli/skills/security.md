@@ -12,7 +12,7 @@ Every non-admin access requires an explicit grant. There is no `is_public` short
 ## Managing users
 
 ```bash
-agnes admin add-user user@company.com           # creates a non-admin user
+agnes admin add-user user@company.com           # creates a non-admin user; an address outside the instance's sign-in domains is refused, an admin confirms it on People in the web UI
 agnes admin list-users
 agnes admin remove-user <user-id>
 ```

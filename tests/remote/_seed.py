@@ -273,11 +273,6 @@ class Seeder:
             f"collection {suffix} ({collection_id})",
             self._delete_action(self.admin, f"/api/collections/{collection_id}"),
         )
-        if body.get("visibility") != "private":
-            raise SeedError(
-                f"collection {suffix} was created with visibility={body.get('visibility')!r}, not private; "
-                "library.auto_share_admin_uploads must be off for the RBAC expectations to hold"
-            )
         return collection_id
 
     def _upload(self, collection_id: str, files: dict[str, bytes]) -> dict[str, str]:

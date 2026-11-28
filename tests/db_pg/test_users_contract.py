@@ -311,6 +311,39 @@ def test_delete_removes_user_and_revokes_only_its_live_tokens(users_repo):
     assert tokens.get_by_id("t-other")["revoked_at"] is None
 
 
+def test_delete_revokes_oauth_grants_and_drops_stored_mcp_credentials(users_repo, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    repo, conn, backend = users_repo
+    if backend == "duckdb":
+        from src.repositories.mcp_user_oauth_tokens import MCPUserOAuthTokenRepository
+        from src.repositories.oauth_clients import OAuthClientsRepository
+
+        grants, stored = OAuthClientsRepository(conn), MCPUserOAuthTokenRepository(conn)
+    else:
+        from src.db_pg import get_engine
+        from src.repositories.mcp_user_oauth_tokens_pg import MCPUserOAuthTokenPgRepository
+        from src.repositories.oauth_clients_pg import OAuthClientsPgRepository
+
+        grants, stored = OAuthClientsPgRepository(get_engine()), MCPUserOAuthTokenPgRepository(get_engine())
+    _make_user(repo)
+    _make_user(repo, id="user-2", email="other@example.com")
+    for user_id in ("user-1", "user-2"):
+        grants.save_access_token(f"access-{user_id}", "client-1", [], None, subject=user_id)
+        grants.save_refresh_token(f"refresh-{user_id}", "client-1", [], subject=user_id)
+        stored.upsert("source-1", user_id, "upstream-access", "upstream-refresh")
+
+    repo.delete("user-1")
+
+    assert grants.get_access_token("access-user-1")["revoked_at"] is not None
+    assert grants.get_refresh_token("refresh-user-1")["revoked_at"] is not None
+    assert not stored.has("source-1", "user-1")
+    assert grants.get_access_token("access-user-2")["revoked_at"] is None
+    assert grants.get_refresh_token("refresh-user-2")["revoked_at"] is None
+    assert stored.has("source-1", "user-2")
+
+
 def test_set_and_get_by_slack_user_id(users_repo):
     """v71: the Slack identity binding round-trips identically on both engines
     (update(slack_user_id=...) + get_by_slack_user_id)."""
@@ -488,6 +521,33 @@ def test_consume_reset_token_matches_the_address_case_insensitively(users_repo):
     )
     assert won == "user-mixed"
     assert repo.get_by_id("user-mixed")["reset_token"] == "CONSUMED:abc"
+
+
+def test_an_admin_issued_reset_token_is_consumed_by_the_password_reset_cas(users_repo):
+    repo, _, _ = users_repo
+    now = datetime.now(timezone.utc)
+    _seed_reset_token(repo, created=now)
+    repo.issue_admin_reset_token("user-1", "atok", now)
+    assert repo.get_by_id("user-1")["reset_token"] != "rtok"
+    won = repo.consume_password_reset_token(
+        email="u@example.com",
+        token="atok",
+        cutoff=now - timedelta(hours=24),
+        consume_id="CONSUMED:abc",
+    )
+    assert won == "user-1"
+    row = repo.get_by_id("user-1")
+    assert row["reset_token"] == "CONSUMED:abc"
+    assert row.get("admin_reset_token") is None
+    assert (
+        repo.consume_password_reset_token(
+            email="u@example.com",
+            token="rtok",
+            cutoff=now - timedelta(hours=24),
+            consume_id="CONSUMED:def",
+        )
+        is None
+    )
 
 
 def test_consume_reset_token_wrong_token_loses(users_repo):
@@ -759,6 +819,30 @@ def test_list_by_email_ci_returns_every_colliding_row_oldest_first(users_repo):
     rows = repo.list_by_email_ci("DUP@example.COM")
     assert [r["id"] for r in rows] == ["user-old", "user-new"]
     assert repo.list_by_email_ci("nobody@example.com") == []
+
+
+def test_list_by_emails_ci_returns_the_rows_of_every_listed_address_oldest_first(users_repo):
+    repo, _, backend = users_repo
+    _make_user(repo, id="user-new", email="Dup@Example.com")
+    _make_user(repo, id="user-old", email="dup@example.com")
+    _make_user(repo, id="user-other", email="someone@example.com")
+    _make_user(repo, id="user-unlisted", email="unlisted@example.com")
+    _set_created_at(repo, backend, "user-old", datetime(2025, 1, 1, tzinfo=timezone.utc))
+    _set_created_at(repo, backend, "user-new", datetime(2026, 6, 1, tzinfo=timezone.utc))
+    rows = repo.list_by_emails_ci(["DUP@example.COM", " someone@example.com", "nobody@example.com"])
+    assert [r["id"] for r in rows if r["id"] != "user-other"] == ["user-old", "user-new"]
+    assert {r["id"] for r in rows} == {"user-old", "user-new", "user-other"}
+    assert repo.list_by_emails_ci([]) == []
+
+
+def test_active_person_emails_lists_distinct_active_people_only(users_repo):
+    repo, _, _backend = users_repo
+    _make_user(repo, id="user-a", email="A@Example.com")
+    _make_user(repo, id="user-b", email="b@example.com")
+    _make_user(repo, id="user-gone", email="gone@example.com")
+    repo.update("user-gone", active=False)
+    repo.update("user-b", deactivated_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
+    assert repo.active_person_emails() == ["a@example.com"]
 
 
 def test_get_by_email_ci_does_not_prefer_an_active_row(users_repo):
@@ -1298,3 +1382,20 @@ def test_search_recent_active_filter_applies_before_the_limit(users_repo):
     _make_user(repo, id="u-here", email="here@example.com", name="Ann Here")
     found = repo.search_recent(limit=1, search="ann", active=True)
     assert [u["id"] for u in found] == ["u-here"]
+
+
+def test_ensure_brain_user_is_idempotent_and_a_system_identity(users_repo, monkeypatch):
+    repo, _, _ = users_repo
+    import src.repositories as repositories
+    from app.auth.system_users import BRAIN_USER_EMAIL, BRAIN_USER_NAME, ensure_brain_user
+    from src.service_accounts import SYSTEM_IDENTITY_KIND
+
+    monkeypatch.setattr(repositories, "users_repo", lambda: repo)
+    first = ensure_brain_user()
+    second = ensure_brain_user()
+    assert first["id"] == second["id"]
+    assert second["email"] == BRAIN_USER_EMAIL == "brain@system.local"
+    assert second["name"] == BRAIN_USER_NAME == "Agnes Brain"
+    assert repo.get_by_email(BRAIN_USER_EMAIL)["id"] == first["id"]
+    if second.get("kind") is not None:
+        assert second["kind"] == SYSTEM_IDENTITY_KIND

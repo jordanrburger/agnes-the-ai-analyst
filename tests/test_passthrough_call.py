@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from datetime import date
+from datetime import UTC, date, datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -162,6 +162,33 @@ def test_a_tool_error_is_an_upstream_error(seeded_app, monkeypatch):
     assert outcome.reason == "tool_error"
 
 
+def test_audit_params_name_the_attributed_run_and_keep_artifact_and_plain_calls_unchanged(seeded_app, monkeypatch):
+    import json
+
+    from app.api.mcp_policy import caller_authority
+    from app.services.passthrough_call import PassthroughContext, RunAttribution, reader_context
+    from src.repositories import audit_repo
+
+    seed = _seed()
+    _connect(monkeypatch, seed["source_id"])
+    plain = PassthroughContext(authority=caller_authority(ANALYST))
+    run = reader_context(ANALYST, RunAttribution("certified_query:q1", "check", "a certified query"))
+    with _upstream(return_value=_result()):
+        for ctx in (plain, _ctx(), run):
+            assert _call(seed["tool_id"], ctx=ctx).kind == "ok"
+    rows, _ = audit_repo().query(action="mcp.passthrough_call", limit=3)
+    params = [r["params"] if isinstance(r["params"], dict) else json.loads(r["params"]) for r in rows]
+    base = {"tool_id": seed["tool_id"], "is_error": False, "credential": "user"}
+    assert sorted(params, key=json.dumps) == sorted(
+        [
+            base,
+            {**base, "artifact_id": "art1", "artifact_version": 3, "run_id": "run1"},
+            {**base, "via": "certified_query:q1", "run_kind": "check"},
+        ],
+        key=json.dumps,
+    )
+
+
 def test_a_missing_reader_credential_at_forward_needs_a_connection(seeded_app, monkeypatch):
     from connectors.mcp.client import ReaderCredentialRequired
 
@@ -189,6 +216,62 @@ def test_a_rejected_personal_sign_in_upstream_needs_a_connection(seeded_app, mon
     with _upstream(side_effect=failure):
         outcome = _call(seed["tool_id"])
     assert (outcome.kind, outcome.reason) == ("needs_connection", "upstream_auth_rejected")
+
+
+def test_a_probe_drops_the_retry_after_of_a_429_once_a_later_post_succeeds():
+    import httpx2
+
+    from connectors.mcp.client import _Probe
+
+    def answer(method: str, status: int, headers: dict[str, str] | None = None) -> httpx2.Response:
+        return httpx2.Response(status, headers=headers, request=httpx2.Request(method, "https://source.test/mcp"))
+
+    probe = _Probe()
+    asyncio.run(probe.on_response(answer("POST", 429, {"Retry-After": "7"})))
+    assert (probe.http_status, probe.retry_after) == (429, "7")
+    asyncio.run(probe.on_response(answer("GET", 200)))
+    assert probe.retry_after == "7"
+    asyncio.run(probe.on_response(answer("POST", 202)))
+    assert (probe.http_status, probe.retry_after) == (429, None)
+
+
+@pytest.mark.parametrize(
+    ("header", "retry_after"),
+    [
+        ("7", 7.0),
+        ("Wed, 21 Oct 2015 07:28:00 GMT", 0.0),
+        ("soon", None),
+        ("Mon, 1 Jan 99999999999999 00:00:00 GMT", None),
+        (None, None),
+    ],
+)
+def test_an_upstream_429_is_throttled_with_its_retry_after_and_still_a_502_on_rest(
+    seeded_app, monkeypatch, header, retry_after
+):
+    from app.api.mcp_passthrough import _rest_refusal
+    from src import mcp_source_health
+
+    seed = _seed()
+    _connect(monkeypatch, seed["source_id"])
+    failure = RuntimeError("429")
+    diag = mcp_source_health.diagnose(
+        failure, "call", http_status=429, retry_after=mcp_source_health.parse_retry_after(header)
+    )
+    setattr(failure, "mcp_diagnosis", diag)
+    with _upstream(side_effect=failure):
+        outcome = _call(seed["tool_id"])
+    assert (outcome.kind, outcome.reason, outcome.retry_after) == ("throttled", "upstream_rate_limited", retry_after)
+    refusal = _rest_refusal(outcome)
+    assert (refusal.status_code, refusal.headers) == (502, None)
+
+
+def test_a_retry_after_of_another_status_is_not_carried(seeded_app):
+    from src import mcp_source_health
+
+    diag = mcp_source_health.diagnose(RuntimeError("503"), "call", http_status=503, retry_after=9.0)
+    assert diag is not None and diag.retry_after is None
+    later = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
+    assert mcp_source_health.parse_retry_after("Thu, 01 Jan 2026 00:00:30 GMT", now=later) == 30.0
 
 
 def test_a_transport_failure_is_an_upstream_error(seeded_app, monkeypatch):

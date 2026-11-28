@@ -19,11 +19,7 @@ from src.computers import hand, service
 from src.computers.config import (
     browser_enabled,
     enabled,
-    logins_enabled,
-    screens_enabled,
     settings,
-    snapshots_enabled,
-    teach_enabled,
 )
 from src.computers.errors import ComputerError
 from src.computers.runner_client import ComputersRunnerUnavailable
@@ -34,6 +30,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["computers"])
 
 _caller = require_session_or_user_pat()
+_reader = require_session_or_user_pat(allow_stack_surface=True, stack_surface_login_token_only=True)
 
 ACTIVE_STATUSES = ("starting", "running")
 DEFAULT_FILES_PATH = "/home/agent"
@@ -59,6 +56,11 @@ class HoldStateOut(BaseModel):
     held: bool
     held_at: str | None = None
     hand_request: HandRequestOut | None = None
+    held_profile: str | None = Field(
+        default=None,
+        description="With the hold taken for an agent's hand request: the "
+        "browser profile of that agent (`agent-<id>` or `default`), whose browser tools wait; null otherwise.",
+    )
 
 
 class HandRequestBody(BaseModel):
@@ -115,11 +117,9 @@ class ComputerOut(BaseModel):
         description="Minutes without use after which the computer goes to sleep; null when it never sleeps.",
     )
     logins: bool = Field(
-        default=False, description="Saved logins are on for this computer (the `computer_logins` switch is on)."
+        default=False, description="Saved logins are on for this computer (the `computer_browser` switch is on)."
     )
-    snapshots: bool = Field(
-        default=False, description="Snapshots are on for this computer (the `computer_snapshots` switch is on)."
-    )
+    snapshots: bool = Field(default=False, description="Snapshots are on for this computer (always true).")
     held: bool = Field(
         default=False, description="The owner has taken control of the screen; the agent's browser waits."
     )
@@ -128,12 +128,18 @@ class ComputerOut(BaseModel):
         default=None, description="An agent on this computer asked its owner to take over, and why."
     )
     teach: TeachStateOut | None = Field(
-        default=None, description="Teach a task is on for this computer (the `computer_teach` switch) and its state."
+        default=None, description="Teach a task is on for this computer (the `computer_browser` switch) and its state."
+    )
+    held_screen: ScreenOut | None = Field(
+        default=None,
+        description="While the owner holds the computer for an agent's hand request, the screen of the agent that "
+        "asked, which is the one the owner works on; null when the hold is on the owner's own screen. Present only "
+        "with the `computer_browser` switch on and only on the single-computer read and the take-control answer.",
     )
     screens: list[ScreenOut] | None = Field(
         default=None,
         description="The agents' screens open on a running computer, besides the owner's own screen at `view_path`; "
-        "present only with the `computer_screens` switch on and only on the single-computer read.",
+        "present only with the `computer_browser` switch on and only on the single-computer read.",
     )
 
 
@@ -192,9 +198,9 @@ def require_computer_browser_enabled(user: Any = Depends(get_current_user)) -> N
         raise HTTPException(status_code=404, detail="computer_browser_disabled")
 
 
-def require_computer_snapshots_enabled(user: Any = Depends(get_current_user)) -> None:
-    if not snapshots_enabled():
-        raise HTTPException(status_code=404, detail="computer_snapshots_disabled")
+def require_computer_browser_on() -> None:
+    if not browser_enabled():
+        raise HTTPException(status_code=404, detail="computer_browser_disabled")
 
 
 class ComputerAgentsBody(BaseModel):
@@ -264,9 +270,9 @@ def _out(row: dict, ready: bool | None = False) -> ComputerOut:
         ready=ready,
         agents=_agents(row["id"]),
         allowed_sites=list(row.get("allowed_origins") or []) if browser_enabled() else [],
-        **({"browser": True, "logins": logins_enabled(), **hand.state(row)} if browser_enabled() else {}),
-        snapshots=snapshots_enabled(),
-        teach=_teach_state(row) if teach_enabled() else None,
+        **({"browser": True, "logins": True, **hand.state(row)} if browser_enabled() else {}),
+        snapshots=True,
+        teach=_teach_state(row) if browser_enabled() else None,
         sleeps_after_minutes=_sleeps_after(),
     )
 
@@ -286,11 +292,19 @@ def with_browser_ready(out: ComputerOut, row: dict) -> ComputerOut:
 
 def _with_screens(out: ComputerOut, row: dict) -> ComputerOut:
     with_browser_ready(out, row)
-    if not screens_enabled():
+    if not browser_enabled():
         return out
     from src.computers import screens
 
     out.screens = [ScreenOut(**item) for item in screens.screens_for(row)] if row.get("status") == "running" else []
+    return _with_held_screen(out, row)
+
+
+def _with_held_screen(out: ComputerOut, row: dict) -> ComputerOut:
+    if not browser_enabled() or not row.get("held_by_user_id"):
+        return out
+    item = hand.held_screen(row)
+    out.held_screen = ScreenOut(**item) if item else None
     return out
 
 
@@ -319,14 +333,15 @@ def _audit_admin_read(user: dict, what: str, computer: dict | None = None) -> No
 
 
 @router.get("/api/v1/computers", response_model=list[ComputerOut], dependencies=[Depends(require_computers_enabled)])
-def list_computers(user: dict = Depends(_caller)) -> list[ComputerOut]:
-    try:
-        with _mapped():
-            service.ensure_default(user["id"])
-    except HTTPException as exc:
-        if exc.status_code < 500:
-            raise
-        logger.warning("ensure_default for %s failed: %s", user["id"], exc.detail)
+def list_computers(user: dict = Depends(_reader)) -> list[ComputerOut]:
+    if user.get("credential_surface") in (None, "all"):
+        try:
+            with _mapped():
+                service.ensure_default(user["id"])
+        except HTTPException as exc:
+            if exc.status_code < 500:
+                raise
+            logger.warning("ensure_default for %s failed: %s", user["id"], exc.detail)
     return [_out(row) for row in computers_repo().list_for_owner(user["id"])]
 
 
@@ -348,7 +363,7 @@ def create_computer(body: ComputerCreate, request: Request, user: dict = Depends
     response_model=ComputerOut,
     dependencies=[Depends(require_computers_enabled)],
 )
-def get_computer(computer_id: str, user: dict = Depends(_caller)) -> ComputerOut:
+def get_computer(computer_id: str, user: dict = Depends(_reader)) -> ComputerOut:
     row = computers_repo().get(computer_id)
     if row is None:
         raise _not_found()
@@ -393,10 +408,10 @@ async def hibernate_computer(computer_id: str, user: dict = Depends(_caller)) ->
 @router.get(
     "/api/v1/computers/{computer_id}/snapshots",
     response_model=list[SnapshotOut],
-    dependencies=[Depends(require_computers_enabled), Depends(require_computer_snapshots_enabled)],
+    dependencies=[Depends(require_computers_enabled)],
 )
-def list_computer_snapshots(computer_id: str, user: dict = Depends(_caller)) -> list[SnapshotOut]:
-    """The snapshots of a computer you own, newest first, each with its `name` and `created_at`. `404 computer_snapshots_disabled` while the `computer_snapshots` switch is off."""
+def list_computer_snapshots(computer_id: str, user: dict = Depends(_reader)) -> list[SnapshotOut]:
+    """The snapshots of a computer you own, newest first, each with its `name` and `created_at`."""
     row = owned_computer(computer_id, user)
     with _mapped():
         return [SnapshotOut(**item) for item in service.list_snapshots(row)]
@@ -406,10 +421,10 @@ def list_computer_snapshots(computer_id: str, user: dict = Depends(_caller)) -> 
     "/api/v1/computers/{computer_id}/snapshots",
     response_model=SnapshotOut,
     status_code=201,
-    dependencies=[Depends(require_computers_enabled), Depends(require_computer_snapshots_enabled)],
+    dependencies=[Depends(require_computers_enabled)],
 )
 def take_computer_snapshot(computer_id: str, request: Request, user: dict = Depends(_caller)) -> SnapshotOut:
-    """Take a snapshot of a computer, named `snap-YYYYMMDD-HHMMSS` in UTC. The newest five are kept and older ones are deleted. Only the computer's owner, signed in as a person; `409 computer_absent` when the computer has no machine yet, `404 computer_snapshots_disabled` while the `computer_snapshots` switch is off. Audited as `computer.snapshot`."""
+    """Take a snapshot of a computer, named `snap-YYYYMMDD-HHMMSS` in UTC. The newest five are kept and older ones are deleted. Only the computer's owner, signed in as a person; `409 computer_absent` when the computer has no machine yet. Audited as `computer.snapshot`."""
     deny_non_human(user, request, what="Taking a snapshot of a computer")
     row = owned_computer(computer_id, user)
     with _mapped():
@@ -419,12 +434,12 @@ def take_computer_snapshot(computer_id: str, request: Request, user: dict = Depe
 @router.post(
     "/api/v1/computers/{computer_id}/snapshots/{name}/restore",
     response_model=ComputerOut,
-    dependencies=[Depends(require_computers_enabled), Depends(require_computer_snapshots_enabled)],
+    dependencies=[Depends(require_computers_enabled)],
 )
 async def restore_computer_snapshot(
     computer_id: str, name: str, request: Request, user: dict = Depends(_caller)
 ) -> ComputerOut:
-    """Put a computer back as a snapshot had it: the computer is stopped if it is running, restored, and left asleep (hibernated); start it to use it. Only the computer's owner, signed in as a person; `409 computer_busy` while a conversation has a turn in flight (idle conversations are ended first), `404 snapshot_not_found` (checked before any conversation is ended), `502 restore_incomplete` when the runner fails part way (the computer is left asleep; restore again), `404 computer_snapshots_disabled` while the `computer_snapshots` switch is off. Audited as `computer.snapshot_restore`."""
+    """Put a computer back as a snapshot had it: the computer is stopped if it is running, restored, and left asleep (hibernated); start it to use it. Only the computer's owner, signed in as a person; `409 computer_busy` while a conversation has a turn in flight (idle conversations are ended first), `404 snapshot_not_found` (checked before any conversation is ended), `502 restore_incomplete` when the runner fails part way (the computer is left asleep; restore again). Audited as `computer.snapshot_restore`."""
     deny_non_human(user, request, what="Restoring a computer snapshot")
     row = await asyncio.to_thread(owned_computer, computer_id, user)
     with _mapped():
@@ -507,7 +522,8 @@ def take_control(computer_id: str, request: Request, user: dict = Depends(_calle
     row = owned_computer(computer_id, user)
     if row["status"] != "running" and not row.get("held_by_user_id"):
         raise HTTPException(status_code=409, detail="computer_not_running")
-    return _out(hand.hold(row, user))
+    updated = hand.hold(row, user)
+    return _with_held_screen(_out(updated), updated)
 
 
 @router.post(
@@ -588,7 +604,8 @@ def request_hand(
 def hold_state(computer_id: str, request: Request, caller: Any = Depends(get_current_user)) -> HoldStateOut:
     """Whether the owner holds the computer's screen and whether an agent asked for the hand. Read by the agent's browser before each browser tool, and by the owner. Only the owner."""
     user, _ = _agent_side(request, caller)
-    return HoldStateOut(**hand.state(owned_computer(computer_id, user)))
+    row = owned_computer(computer_id, user)
+    return HoldStateOut(**hand.state(row), held_profile=hand.held_profile(row))
 
 
 @router.put(
@@ -613,7 +630,7 @@ def set_computer_sites(
     dependencies=[Depends(require_computers_enabled)],
 )
 def list_computer_files(
-    computer_id: str, path: str = Query(DEFAULT_FILES_PATH, max_length=1024), user: dict = Depends(_caller)
+    computer_id: str, path: str = Query(DEFAULT_FILES_PATH, max_length=1024), user: dict = Depends(_reader)
 ) -> list[FileEntryOut]:
     row = owned_computer(computer_id, user)
     try:
@@ -629,7 +646,7 @@ def list_computer_files(
     response_model=list[ServiceOut],
     dependencies=[Depends(require_computers_enabled)],
 )
-def list_computer_services(computer_id: str, user: dict = Depends(_caller)) -> list[ServiceOut]:
+def list_computer_services(computer_id: str, user: dict = Depends(_reader)) -> list[ServiceOut]:
     row = owned_computer(computer_id, user)
     with _mapped():
         return [ServiceOut(**item) for item in service.list_services(row)]

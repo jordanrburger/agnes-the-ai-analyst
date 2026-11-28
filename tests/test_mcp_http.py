@@ -103,9 +103,7 @@ class TestAuthMiddleware:
         assert _current_user_id.get() == ""
 
     def test_query_param_token_rejected_by_default(self, seeded_app):
-        """#1656 audit follow-up: the ?token= fallback is now OFF by default.
-
-        A request carrying ONLY ?token= must be refused exactly like a fully
+        """A request carrying ONLY ?token= must be refused exactly like a fully
         unauthenticated request — same 401 shape, same `no_token` reason as
         `test_no_token_returns_401` above — and the token must never be
         echoed back in the response.
@@ -115,169 +113,6 @@ class TestAuthMiddleware:
         assert r.status_code == 401
         assert r.json()["reason"] == "no_token", "must read exactly like a fully missing credential"
         assert tok not in r.text, "the token must never be echoed back"
-
-    def test_query_param_token_passes_through_when_explicitly_enabled(self, seeded_app, monkeypatch):
-        """Off by default (#1656) does not mean gone: the escape hatch still
-        works for an operator who explicitly opts back in."""
-        import asyncio
-
-        from app.api.mcp_http import _AuthMiddleware
-
-        monkeypatch.setenv("AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN", "true")
-
-        tok = seeded_app["analyst_token"]
-        reached = []
-
-        async def _inner_app(scope, receive, send):
-            reached.append(True)
-
-        middleware = _AuthMiddleware(_inner_app)
-        scope = {
-            "type": "http",
-            "method": "GET",
-            "path": "/api/mcp/sse",
-            "query_string": f"token={tok}".encode(),
-            "headers": [],
-        }
-        asyncio.run(middleware(scope, None, None))
-        assert reached, "?token= param did not reach inner app with the fallback explicitly enabled"
-
-    def test_query_param_token_still_yields_an_authorization_header(self, seeded_app, monkeypatch):
-        """Every foundation tool gets its credential from `headers_fn()`, and
-        the facts tools additionally resolve a caller out of it
-        (`_graph_caller`). Both would break for a `?token=`-authenticated SSE
-        session if the middleware left that path without an Authorization
-        header — so pin that it normalizes the query param into the same
-        `_current_token` the header path sets, which is what `_headers()`
-        synthesizes from (raised as a question in review on #1652).
-
-        Requires explicitly enabling the fallback now that it defaults to
-        off (#1656)."""
-        import asyncio
-
-        from app.api.mcp.foundation_tools import _graph_caller
-        from app.api.mcp_http import _AuthMiddleware, _headers
-
-        monkeypatch.setenv("AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN", "true")
-
-        tok = seeded_app["analyst_token"]
-        seen: dict = {}
-
-        async def _inner_app(scope, receive, send):
-            seen["headers"] = _headers()
-            seen["caller_id"] = (_graph_caller(_headers) or {}).get("id")
-
-        scope = {
-            "type": "http",
-            "method": "GET",
-            "path": "/api/mcp/sse",
-            "query_string": f"token={tok}".encode(),
-            "headers": [],
-        }
-        asyncio.run(_AuthMiddleware(_inner_app)(scope, None, None))
-
-        assert seen["headers"]["Authorization"] == f"Bearer {tok}"
-        assert seen["caller_id"] == "analyst1", "facts tools must authenticate a ?token= session"
-
-    def test_query_param_token_explicit_enable_warns_once(self, seeded_app, monkeypatch):
-        """Explicit enable => accepted, AND the CWE-598 warning fires exactly
-        once per process even across multiple requests (module-level latch).
-
-        `monkeypatch` reverts both the warned-flag and the patched logger
-        after the test, so this cannot leak the "already warned" state into
-        another test.
-        """
-        import asyncio
-
-        import app.api.mcp_http as mod
-
-        monkeypatch.setenv("AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN", "true")
-        monkeypatch.setattr(mod, "_query_param_token_warned", False)
-        warnings: list = []
-        monkeypatch.setattr(mod.logger, "warning", lambda *a, **k: warnings.append((a, k)))
-
-        tok = seeded_app["analyst_token"]
-        reached = []
-
-        async def _inner_app(scope, receive, send):
-            reached.append(True)
-
-        scope = {
-            "type": "http",
-            "method": "GET",
-            "path": "/api/mcp/sse",
-            "query_string": f"token={tok}".encode(),
-            "headers": [],
-        }
-        middleware = mod._AuthMiddleware(_inner_app)
-        asyncio.run(middleware(scope, None, None))
-        asyncio.run(middleware(scope, None, None))
-
-        assert len(reached) == 2, "?token= must be accepted on every request once explicitly enabled"
-        assert len(warnings) == 1, f"CWE-598 warning must fire exactly once per process, fired {len(warnings)}x"
-
-    def test_query_param_token_can_be_disabled(self, seeded_app, monkeypatch):
-        """`mcp.allow_query_param_token=false` keeps the fallback off (401).
-
-        F-3, 2026-08-05 audit / #1656 follow-up: a token in the query string
-        lands in every request log (CWE-598). Off is the default since the
-        #1656 follow-up; this pins that an explicit `false` — e.g. an
-        operator's saved config from before the flip — still rejects it.
-        """
-        import asyncio
-
-        from app.api.mcp_http import _AuthMiddleware
-
-        monkeypatch.setenv("AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN", "false")
-
-        tok = seeded_app["analyst_token"]
-        reached = []
-        sent = []
-
-        async def _inner_app(scope, receive, send):
-            reached.append(True)
-
-        async def _send(msg):
-            sent.append(msg)
-
-        middleware = _AuthMiddleware(_inner_app)
-        scope = {
-            "type": "http",
-            "method": "GET",
-            "path": "/api/mcp/sse",
-            "query_string": f"token={tok}".encode(),
-            "headers": [],
-        }
-        asyncio.run(middleware(scope, None, _send))
-
-        assert not reached, "?token= reached the inner app with the flag off"
-        assert any(m.get("type") == "http.response.start" and m.get("status") == 401 for m in sent)
-
-    def test_header_auth_still_works_with_query_param_disabled(self, seeded_app, monkeypatch):
-        """Turning the fallback off must not touch the Authorization header path."""
-        import asyncio
-
-        from app.api.mcp_http import _AuthMiddleware
-
-        monkeypatch.setenv("AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN", "false")
-
-        tok = seeded_app["analyst_token"]
-        reached = []
-
-        async def _inner_app(scope, receive, send):
-            reached.append(True)
-
-        middleware = _AuthMiddleware(_inner_app)
-        scope = {
-            "type": "http",
-            "method": "GET",
-            "path": "/api/mcp/sse",
-            "query_string": b"",
-            "headers": [(b"authorization", f"Bearer {tok}".encode())],
-        }
-        asyncio.run(middleware(scope, None, None))
-
-        assert reached, "header auth broke when the query-param fallback was disabled"
 
     def test_header_pat_still_works_on_both_transports_with_fallback_off(self, seeded_app):
         """Regression pin for cb1c4407b (PAT works on both HTTP transports):
@@ -538,6 +373,22 @@ class TestMarketplaceLifecycleTools:
         post_urls = [c[0][0] for c in mock_post.call_args_list]
         assert "/api/marketplace/curated/eng/reviewer/install" in post_urls[0]
         assert "/api/store/entities/ent_9/install" in post_urls[1]
+
+    def test_detail_with_a_wrong_id_names_the_accepted_forms(self):
+        import httpx
+
+        mod = _import_mod()
+        request = httpx.Request("GET", "http://agnes/api/marketplace/flea/skill:abc/detail")
+        missing = httpx.Response(404, json={"detail": "entity_not_found"}, request=request)
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=missing)
+            with pytest.raises(httpx.HTTPStatusError) as raised:
+                _run(mod.marketplace_detail("skill:abc"))
+
+        assert "entity_not_found" in str(raised.value)
+        assert "flea-<uuid>" in str(raised.value) and "<marketplace_id>/<plugin>" in str(raised.value)
 
 
 # ── server_info tool ────────────────────────────────────────────────────────────
@@ -1114,37 +965,6 @@ class TestSemanticModelGetPagination:
         assert "".join(p["document"] for p in pages) == doc
         # content_hash is always of the FULL document, not whatever page was returned.
         assert len({p["content_hash"] for p in pages}) == 1
-
-
-class TestSkillsToolBudget:
-    def _get(self, mod, resp_data):
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=_mock_resp(resp_data))
-            return _run(mod.skills())
-
-    def test_oversized_skill_bodies_are_shortened_with_disclosure(self):
-        from src.mcp_tooling import DEFAULT_SEARCH_MAX_CHARS, wire_size
-
-        mod = _import_mod()
-        resp = {
-            "skills": [
-                {
-                    "marketplace_id": "mkt",
-                    "plugin_name": f"plugin-{i}",
-                    "skill_name": f"skill-{i}",
-                    "name": f"Skill {i}",
-                    "description": "short",
-                    "invocation": None,
-                    "body": ("Do the thing. " * 400),
-                }
-                for i in range(15)
-            ]
-        }
-        out = self._get(mod, resp)
-        assert wire_size(out) <= DEFAULT_SEARCH_MAX_CHARS
-        assert out["truncated"] is True
-        assert "AGNES_MCP_SEARCH_MAX_CHARS" in out["truncated_note"]
 
 
 class TestDocumentationApiPagination:

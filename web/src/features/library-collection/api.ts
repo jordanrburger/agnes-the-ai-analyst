@@ -1,42 +1,15 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import { libraryApi } from '../library/api'
+import { searchDocuments, type SearchNarrowing } from '../library/DocumentHits'
 import type {
   CollectionFacts,
   CollectionFile,
   CollectionPage,
   CollectionSearch,
-  ContentHit,
-  ContentResults,
   FolderReindexQueued,
   FolderReindexStatus,
 } from './types'
-
-const asRecord = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === 'object' ? Object.fromEntries(Object.entries(value)) : {}
-
-const asText = (value: unknown): string | undefined =>
-  typeof value === 'string' && value !== '' ? value : undefined
-
-const toHit = (raw: unknown): ContentHit => {
-  const hit = asRecord(raw)
-  return {
-    fileId: asText(hit.file_id),
-    filename: asText(hit.filename) ?? 'Untitled file',
-    text: asText(hit.text) ?? '',
-    nameMatch: hit.matched_on === 'filename',
-  }
-}
-
-export const toContentResults = (raw: unknown): ContentResults => {
-  const data = asRecord(raw)
-  const results = Array.isArray(data.results) ? data.results : []
-  return {
-    hits: results.map(toHit),
-    hint: asText(data.hint),
-    lexicalOnly: data.retrieval === 'lexical_only',
-  }
-}
 
 const FOLDER_SCAN_PAGES = 40
 
@@ -102,15 +75,9 @@ export const collectionApi = (api: ApiClient) => ({
     )
   },
   upload: (id: string, files: File[], folder?: string) =>
-    libraryApi(api).uploadFiles(id, files, folder),
-  searchContents: async (corpusId: string, q: string): Promise<ContentResults> =>
-    toContentResults(
-      await unwrap(
-        api.GET('/api/collections/search', {
-          params: { query: { q, corpus_id: corpusId, k: 10 } },
-        }),
-      ),
-    ),
+    libraryApi(api).uploadFiles(id, files, folder, folder !== undefined),
+  searchDocuments: (corpusId: string, q: string, signal?: AbortSignal, narrow?: SearchNarrowing) =>
+    searchDocuments(api, q, corpusId, signal, narrow),
   startReindex: (
     id: string,
     target: { link: string } | { path: string },

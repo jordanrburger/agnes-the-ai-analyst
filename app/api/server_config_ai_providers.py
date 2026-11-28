@@ -12,7 +12,7 @@ from app.api.server_config_layout import FIELDS
 ProviderRole = Literal["main", "named", "chat"]
 KeyState = Literal["stored", "missing", "not_needed", "unknown"]
 UseKind = Literal["own_calls", "tier", "route", "cascade", "fallback", "chat", "chat_model"]
-ChatEngine = Literal["kai-agent", "claude-code", "copilot"]
+ChatEngine = Literal["claude-code", "copilot"]
 ModelBlock = Literal["providers_off", "runtime_off", "listed_twice", "provider_kind", "chat_no_claude_provider"]
 ChatMainBlock = Literal[
     "chat_main_provider_not_claude",
@@ -29,7 +29,6 @@ KIND_LABELS: dict[str, str] = {
 
 _KEYLESS_KINDS = frozenset({"vertex"})
 _ROUTING_LABEL = FIELDS["features.llm_model_routing_enabled"]["label"]
-_COPILOT_MODELS_LABEL = FIELDS["features.copilot_model_providers"]["label"]
 _RUNTIME_LABEL = FIELDS["features.inprocess_llm_runtime_enabled"]["label"]
 _CHAT_MODEL_SETTINGS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("conversation",), "Model for chat"),
@@ -59,6 +58,7 @@ class AiProviderRow(BaseModel):
     models: list[str]
     key: KeyState
     uses: list[AiProviderUse]
+    formats: list[Literal["openai", "anthropic"]] = []
 
 
 class ChatModelOption(BaseModel):
@@ -99,17 +99,17 @@ class ProviderSignals:
     main_key: bool
     chat_key: bool
     chat_keyless: bool
-    engine: ChatEngine = "kai-agent"
-    copilot_switch: bool = False
+    engine: ChatEngine = "claude-code"
     runtime: bool = False
     named_keys: Mapping[str, bool | None] = field(default_factory=dict)
     chat_follows_main: bool = False
     claude: bool = True
     claude_needed: bool = True
+    chat_gateway_provider: str = ""
 
     @property
     def copilot_models(self) -> bool:
-        return self.copilot_switch and self.routing
+        return self.routing
 
     @property
     def chat_copilot(self) -> bool:
@@ -146,10 +146,8 @@ def _chat_kind(config: Mapping[str, Any]) -> str:
 
 
 def chat_engine(chat: Mapping[str, Any]) -> ChatEngine:
-    from app.chat.config import _raw_str, _resolve_chat_provider
+    from app.chat.config import _raw_str
 
-    if _resolve_chat_provider(dict(chat)) != "docker":
-        return "kai-agent"
     return "copilot" if _raw_str(dict(chat), "harness", "claude-code") == "copilot" else "claude-code"
 
 
@@ -162,7 +160,6 @@ def read_signals(
     claude: bool = True,
     claude_needed: bool = True,
 ) -> ProviderSignals:
-    from app.switches import switch_value
     from connectors.llm.providers import named_providers, provider_status
     from connectors.llm.routing import routing_enabled
     from connectors.llm.runtime import runtime_enabled
@@ -173,14 +170,20 @@ def read_signals(
     chat_kind = _text(llm.get("provider")).lower() or "anthropic"
     chat_auth = _text(llm.get("auth")).lower() or "api_key"
     named_keys: dict[str, bool | None] = {}
-    if routing:
-        for name, provider in named_providers(_section(config, "ai")).items():
+    gateway_provider = ""
+    if chat_kind == "gateway":
+        from app.chat.llm_gateway import configured_provider, named_gateway_url
+
+        wanted = configured_provider(llm)
+        if wanted and named_gateway_url(wanted, _section(config, "ai")):
+            gateway_provider = wanted
+    for name, provider in named_providers(_section(config, "ai")).items():
+        if routing or name == gateway_provider:
             named_keys[name] = provider_status(provider)["key_set"]
     return ProviderSignals(
         routing=routing,
         chat_on=chat_on,
         engine=chat_engine(chat),
-        copilot_switch=bool(switch_value("copilot_model_providers")),
         runtime=runtime_enabled(),
         main_key=main_key,
         chat_key=chat_key,
@@ -189,7 +192,16 @@ def read_signals(
         chat_follows_main=_follows_main(config),
         claude=claude,
         claude_needed=claude_needed,
+        chat_gateway_provider=gateway_provider,
     )
+
+
+def _formats(provider: Any) -> list[Literal["openai", "anthropic"]]:
+    if provider.kind != "openai_compat":
+        return []
+    from app.chat.llm_gateway import ANTHROPIC_URL_KEY
+
+    return ["openai", "anthropic"] if _text(provider.settings.get(ANTHROPIC_URL_KEY)) else ["openai"]
 
 
 def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> list[AiProviderRow]:
@@ -200,7 +212,14 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
     ai = _section(config, "ai")
     main_kind = _text(ai.get("provider")).lower() or "anthropic"
     main_model = _text(ai.get("model"))
-    named = sorted(named_providers(ai).values(), key=lambda p: p.name) if signals.routing else []
+    named = sorted(
+        (
+            provider
+            for provider in named_providers(ai).values()
+            if signals.routing or provider.name == signals.chat_gateway_provider
+        ),
+        key=lambda p: p.name,
+    )
     owner = {model: provider.name for provider in named for model in provider.models}
 
     main = AiProviderRow(
@@ -226,6 +245,7 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
             if provider.kind in _KEYLESS_KINDS
             else ("unknown" if known is None else ("stored" if known else "missing")),
             uses=[],
+            formats=_formats(provider),
         )
 
     def row_for(model: str) -> AiProviderRow:
@@ -267,9 +287,14 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
     if signals.chat_on:
         chat_kind = _chat_kind(config)
         chat_use = AiProviderUse(kind="chat", label="Chat's Claude calls")
+        claude_free = not signals.claude and not signals.claude_needed
         if signals.chat_follows_main:
             chat_row = main
-            add_use(main, chat_use)
+            if not claude_free:
+                add_use(main, chat_use)
+        elif f"named:{signals.chat_gateway_provider}" in rows:
+            chat_row = rows[f"named:{signals.chat_gateway_provider}"]
+            add_use(chat_row, chat_use)
         else:
             chat_row = AiProviderRow(
                 id="chat",
@@ -280,7 +305,7 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
                 key="not_needed"
                 if signals.chat_keyless or not (signals.chat_key or signals.claude_needed)
                 else ("stored" if signals.chat_key else "missing"),
-                uses=[chat_use],
+                uses=[] if claude_free else [chat_use],
             )
         if signals.chat_copilot:
             served = provider_models(dict(ai)) if signals.routing else {}
@@ -296,11 +321,11 @@ def ai_provider_rows(config: Mapping[str, Any], signals: ProviderSignals) -> lis
                 use = AiProviderUse(kind="chat_model", label=label, setting=setting)
                 if model in served:
                     add_use(rows[f"named:{served[model].provider}"], use)
-                else:
+                elif not claude_free:
                     if model not in chat_row.models:
                         chat_row.models.append(model)
                     add_use(chat_row, use)
-        if not signals.chat_follows_main:
+        if chat_row.role == "chat" and not claude_free:
             rows["chat"] = chat_row
     return list(rows.values())
 
@@ -337,12 +362,7 @@ def _quoted(labels: list[str]) -> str:
 
 def _block_reason(block: str | None, signals: ProviderSignals) -> str | None:
     if block == "providers_off":
-        off = [
-            label
-            for on, label in ((signals.copilot_switch, _COPILOT_MODELS_LABEL), (signals.routing, _ROUTING_LABEL))
-            if not on
-        ]
-        return f"Turn on {_quoted(off)} under Advanced settings first."
+        return f"Turn on {_quoted([_ROUTING_LABEL])} under Advanced settings first."
     if block == "runtime_off":
         return f"Turn on {_quoted([_RUNTIME_LABEL])} under Advanced settings first."
     return None
@@ -352,6 +372,23 @@ def _no_claude() -> tuple[ModelBlock, str]:
     from app.chat.llm_main import NO_CLAUDE, refusal_message
 
     return cast(ModelBlock, NO_CLAUDE), refusal_message(NO_CLAUDE, "")
+
+
+def claude_model_refusal(model: str | None) -> str | None:
+    from app.chat.copilot_policy import SUPPORTED_MODELS
+    from app.chat.llm_main import switch_on
+    from app.instance_config import load_instance_config
+
+    pinned = (model or "").strip()
+    if not pinned or pinned not in SUPPORTED_MODELS or not switch_on():
+        return None
+    from app.api.server_config_overview import _chat_enabled, _claude_credential
+
+    merged = load_instance_config()
+    enabled, cfg = _chat_enabled(merged)
+    if not enabled or chat_engine(_section(merged, "chat")) != "copilot" or _claude_credential(cfg):
+        return None
+    return _no_claude()[1]
 
 
 def chat_models(config: Mapping[str, Any], signals: ProviderSignals) -> ChatModels:

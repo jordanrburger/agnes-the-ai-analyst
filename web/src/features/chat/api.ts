@@ -2,7 +2,6 @@ import { z } from 'zod'
 import type { ApiClient } from '../../api/client'
 import { ApiError, errorDetail } from '../../api/errors'
 import type { components } from '../../api/schema'
-import { handoffsApi } from '../agent-handoffs/api'
 import type { UploadRow } from './attachments'
 import type { BadAnswerReason } from './badAnswer'
 import type { Citation, CitationOutcome } from './citation'
@@ -24,6 +23,12 @@ export type PublishBody = Omit<components['schemas']['PublishSessionFileBody'], 
 export type RailConversation = components['schemas']['RailConversationOut']
 export type MemoryRow = components['schemas']['MemoryRow']
 export type JourneySample = components['schemas']['WebJourneySampleIn']
+
+export type AdminChangeView = components['schemas']['AdminChangeView']
+export type AdminChangeDecision = components['schemas']['AdminChangeDecisionResponse']
+export type OutsideContent = components['schemas']['OutsideContentState']
+export type OutsideContentCleared = components['schemas']['OutsideContentCleared']
+export type BubbleReactions = components['schemas']['BubbleReactions']
 
 export interface HistoryPage {
   messages: HistoryMessage[]
@@ -59,6 +64,11 @@ const PickerAgentSchema = z.object({
 })
 
 const AgentToolsSchema = z.object({ tools_unavailable: z.array(z.unknown()).nullish() })
+
+export const unavailableToolCount = (agent: unknown): number => {
+  const parsed = AgentToolsSchema.safeParse(agent)
+  return parsed.success ? (parsed.data.tools_unavailable ?? []).length : 0
+}
 
 const PickerSchema = z.union([
   z.object({ data: z.array(PickerAgentSchema) }),
@@ -112,7 +122,6 @@ export const readsNewestFirst = (row: SessionRow | undefined) =>
 export const chatApi = (api: ApiClient) => {
   const path = (chatId: string) => ({ chat_id: chatId })
   return {
-    handoffs: handoffsApi(api),
     messages: async (chatId: string, newestFirst = false): Promise<HistoryPage> =>
       pageOf(
         await call(
@@ -124,6 +133,42 @@ export const chatApi = (api: ApiClient) => {
           }),
         ),
       ),
+    adminChanges: async (chatId: string): Promise<AdminChangeView[]> =>
+      (
+        await call(
+          api.GET('/api/chat/sessions/{chat_id}/admin-changes', { params: { path: path(chatId) } }),
+        )
+      ).changes,
+    decideAdminChange: (
+      id: string,
+      decision: 'run' | 'decline',
+      digest: string,
+    ): Promise<AdminChangeDecision> =>
+      call(
+        api.POST('/api/chat/admin-changes/{change_id}/decision', {
+          params: { path: { change_id: id } },
+          body: { decision, digest },
+        }),
+      ),
+    outsideContent: (chatId: string): Promise<OutsideContent> =>
+      call(
+        api.GET('/api/chat/sessions/{chat_id}/outside-content', { params: { path: path(chatId) } }),
+      ),
+    clearOutsideContent: (chatId: string, seenUpTo?: string): Promise<OutsideContentCleared> =>
+      call(
+        api.POST('/api/chat/sessions/{chat_id}/outside-content/clear', {
+          params: { path: path(chatId) },
+          body: seenUpTo ? { seen_up_to: seenUpTo } : {},
+        }),
+      ),
+    myAdminChanges: async (before?: string): Promise<AdminChangeView[]> =>
+      (
+        await call(
+          api.GET('/api/me/admin-changes', {
+            params: { query: before ? { before } : {} },
+          }),
+        )
+      ).changes,
     older: async (chatId: string, cursor: string): Promise<HistoryPage> =>
       pageOf(
         await call(
@@ -196,6 +241,25 @@ export const chatApi = (api: ApiClient) => {
           },
         }),
       ),
+    createDataAppAsk: (
+      slug: string,
+      tab: string | null,
+      question?: string,
+    ): Promise<CreatedSession> =>
+      call(
+        api.POST('/api/chat/sessions', {
+          body: {
+            surface: 'web',
+            memory_off: false,
+            profile: 'data-app-ask',
+            profile_context: {
+              data_app_slug: slug,
+              ...(tab ? { tab_id: tab } : {}),
+              ...(question ? { question: question.slice(0, 2000) } : {}),
+            },
+          },
+        }),
+      ),
     createWorkflowDesigner: (artifact: string): Promise<CreatedSession> =>
       call(
         api.POST('/api/chat/sessions', {
@@ -223,6 +287,22 @@ export const chatApi = (api: ApiClient) => {
           body: { surface: 'web', memory_off: false, action_preview },
         }),
       ),
+    appAskSessions: async (slug: string): Promise<SessionRow[]> => {
+      const body = await call(
+        api.GET('/api/chat/sessions', {
+          params: { query: { profile: 'data-app-ask', subject: slug } },
+        }),
+      )
+      return Array.isArray(body) ? body : body.sessions
+    },
+    appAskSession: async (slug: string, chat: string): Promise<SessionRow | null> => {
+      const body = await call(
+        api.GET('/api/chat/sessions', {
+          params: { query: { profile: 'data-app-ask', subject: slug, chat } },
+        }),
+      )
+      return (Array.isArray(body) ? body : body.sessions)[0] ?? null
+    },
     discussSessions: async (artifact: string): Promise<SessionRow[]> => {
       const body = await call(
         api.GET('/api/chat/sessions', {
@@ -275,6 +355,12 @@ export const chatApi = (api: ApiClient) => {
           },
         }),
       ),
+    followUp: async (chatId: string): Promise<string | null> =>
+      (
+        await call(
+          api.GET('/api/chat/sessions/{chat_id}/follow-up', { params: { path: path(chatId) } }),
+        )
+      ).suggestion ?? null,
     prepare: async (chatId: string): Promise<void> => {
       await call(
         api.POST('/api/chat/sessions/{chat_id}/prepare', { params: { path: path(chatId) } }),
@@ -295,6 +381,24 @@ export const chatApi = (api: ApiClient) => {
             verdict,
             ...(comment ? { comment } : {}),
             ...(reasons.length > 0 ? { reasons: [...reasons] } : {}),
+          },
+        }),
+      )
+    },
+    reactions: (chatId: string): Promise<BubbleReactions> =>
+      call(api.GET('/api/chat/sessions/{chat_id}/reactions', { params: { path: path(chatId) } })),
+    setReaction: async (
+      chatId: string,
+      reaction: { turnId: string; anchor: string; emoji: string | null; excerpt: string },
+    ): Promise<void> => {
+      await call(
+        api.PUT('/api/chat/sessions/{chat_id}/reactions', {
+          params: { path: path(chatId) },
+          body: {
+            turn_id: reaction.turnId,
+            anchor: reaction.anchor,
+            emoji: reaction.emoji,
+            excerpt: reaction.excerpt,
           },
         }),
       )
@@ -531,13 +635,6 @@ export const chatApi = (api: ApiClient) => {
       const parsed = PickerSchema.safeParse(body)
       if (!parsed.success) return []
       return Array.isArray(parsed.data) ? parsed.data : parsed.data.data
-    },
-    unavailableToolCount: async (agentId: string): Promise<number> => {
-      const body: unknown = await call(
-        api.GET('/api/v1/agents/{agent_id}', { params: { path: { agent_id: agentId } } }),
-      )
-      const parsed = AgentToolsSchema.safeParse(body)
-      return parsed.success ? (parsed.data.tools_unavailable ?? []).length : 0
     },
     journeys: async (samples: JourneySample[], keepalive = false): Promise<number> => {
       const { response } = await api.POST('/api/telemetry/web-journeys', {

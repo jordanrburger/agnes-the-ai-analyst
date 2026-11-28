@@ -16,9 +16,7 @@ Internal frame -> AG-UI event mapping:
 - ``tool_call``         -> ``TOOL_CALL_START`` (name, args)
 - ``tool_result``       -> ``TOOL_CALL_END`` (result)
 - ``done``              -> ``RUN_FINISHED``
-- ``error``             -> ``RUN_ERROR`` (message, + code per the code/kind
-  rule, + ``request_id``/``card_state`` when the error is about one card,
-  + ``retry_after_seconds`` when the runtime knows how long to wait)
+- ``error``             -> ``RUN_ERROR`` (message, + code per the code/kind rule)
 - ``approval_request``  -> ``APPROVAL_REQUEST``
 - ``approval_resolved`` -> ``APPROVAL_RESOLVED`` (the decision SUBMITTED for
   that card — see below)
@@ -29,13 +27,7 @@ Internal frame -> AG-UI event mapping:
 - anything else (incl. ``session_renamed``) -> dropped (``None``)
 
 ``APPROVAL_RESOLVED``/``QUESTION_RESOLVED`` mean the card is retired and this
-was the decision SUBMITTED for it — never that the runtime applied it. The
-embedded engine emits the resolution as soon as it claims the decision, ahead
-of the round trip that hands it over, precisely so a tool line can never
-complete on screen under a card that still has live buttons. If that hand-over
-then fails, a ``RUN_ERROR`` follows carrying the same ``request_id`` with
-``card_state: "delivery_failed"``: the card stays retired (re-answering it is
-not possible) and the client can show that the decision never landed.
+was the decision SUBMITTED for it — never that the runtime applied it.
 
 There is deliberately NO artifact event in this vocabulary, on this stream or
 any other. Sandbox artifacts are harvested by a detached task AFTER the turn's
@@ -129,6 +121,8 @@ def frame_to_agui(frame: dict[str, Any]) -> dict[str, Any] | None:
         # resolution's `reason` is: a client tells a plan card from a
         # command card by this field's PRESENCE, and a `plan: null` on
         # every ordinary approval would make that check meaningless.
+        if frame.get("command_cut"):
+            request["command_cut"] = True
         if frame.get("plan"):
             request["plan"] = frame.get("plan")
         if frame.get("tool_use_id"):
@@ -186,30 +180,12 @@ def frame_to_agui(frame: dict[str, Any]) -> dict[str, Any] | None:
     if ftype == "done":
         return {"type": "RUN_FINISHED"}
     if ftype == "error":
-        # `code` rule (spec Decision 9): `code` when it is a non-empty string,
-        # else `kind` when it is a non-empty string, else absent. Internal
-        # categories (`engine_approval_failed`, `stream_overflow`, ...) are
-        # forwarded UNMAPPED and documented as unstable/informational —
-        # clients tolerate unknown codes and never infer execution state from
-        # one.
         run_error: dict[str, Any] = {"type": "RUN_ERROR", "message": frame.get("message")}
         code = frame.get("code")
         if not (isinstance(code, str) and code):
             code = frame.get("kind")
         if isinstance(code, str) and code:
             run_error["code"] = code
-        # An error ABOUT a specific card carries it (`engine_approval_failed`
-        # — the decision never reached the engine). Forwarded so a client can
-        # mark that card as undelivered instead of guessing which one the
-        # error was about; absent on every other error (Devin review round 7).
-        request_id = frame.get("request_id")
-        card_state = frame.get("card_state")
-        if isinstance(request_id, str) and request_id and isinstance(card_state, str) and card_state:
-            run_error["request_id"] = request_id
-            run_error["card_state"] = card_state
-        retry_after = frame.get("retry_after_seconds")
-        if isinstance(retry_after, int) and not isinstance(retry_after, bool) and retry_after > 0:
-            run_error["retry_after_seconds"] = retry_after
         return run_error
     if ftype == "cancelled":
         return {"type": "RUN_ERROR", "message": "cancelled", "code": "cancelled"}

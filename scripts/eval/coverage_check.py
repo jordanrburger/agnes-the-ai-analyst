@@ -55,7 +55,9 @@ def ontology_models(ontology_text: str) -> list[dict[str, Any]]:
     from scripts.ontology.import_ontology import translate_ontology
     from src.semantic.document_validation import validate_document
 
-    ontology = yaml.safe_load(ontology_text)
+    from src.facts.ontology_attrs import resolve_vocabulary_refs
+
+    ontology, _, _ = resolve_vocabulary_refs(yaml.safe_load(ontology_text))
     draft = {
         "name": ontology.get("name") or "ontology",
         "node_types": jsonb_order(ontology.get("node_types") or {}),
@@ -87,8 +89,15 @@ def load_inputs(lock_path: Path, *, table_relationships: bool) -> Inputs:
     if origin != "builtin":
         raise SecondPassRefused(f"the extraction prompt in force is the {origin} one; a second pass uses the default")
     table_relationships = table_relationships or bool(lock.raw.get("extraction_table_relationships"))
+    row_edges = bool(lock.raw.get("extraction_table_row_edges"))
     models = ontology_models(build.ontology_text)
-    system = build_system_prompt(prompt, render_ontology(models), table_relationships=table_relationships)
+    system = (
+        build_system_prompt(
+            prompt, render_ontology(models), table_relationships=table_relationships, table_row_edges=True
+        )
+        if row_edges
+        else build_system_prompt(prompt, render_ontology(models), table_relationships=table_relationships)
+    )
     return Inputs(lock, fixture, build, models, system, model, table_part_limits(lock))
 
 
@@ -341,7 +350,8 @@ def _row(result: Any) -> dict[str, Any]:
 
 
 def run_paid(inputs: Inputs, results: list[Any], second: Any, args: argparse.Namespace) -> dict[str, Any]:
-    from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary
+    from connectors.sharepoint.facts_ontology import ontology_vocabulary
+    from scripts.eval.company_build import CANONICAL_ID_PREFIX_KEY, ontology_gate
     from scripts.eval.company_build import write_build
 
     before = [_row(result) for result in results]
@@ -350,7 +360,9 @@ def run_paid(inputs: Inputs, results: list[Any], second: Any, args: argparse.Nam
     with ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as pool:
         states = list(pool.map(lambda result: second.run(extractor, result, sender=checkpoints.send), results))
     vocabulary = ontology_vocabulary(inputs.models)
-    off_ontology = sum(drop_off_ontology(result, vocabulary) for result in results)
+    canonical_ids = bool(inputs.build.manifest.get(CANONICAL_ID_PREFIX_KEY, False))
+    gated = [ontology_gate(result, vocabulary, canonical_ids) for result in results]
+    off_ontology = sum(dropped for _, dropped in gated)
     after = [_row(result) for result in results]
     write_build(
         args.out / BUILD_DIR,
@@ -375,6 +387,7 @@ def run_paid(inputs: Inputs, results: list[Any], second: Any, args: argparse.Nam
         "documents_by_status": dict(sorted(by_status.items())),
         "units_unsent": sum(len(s.get("unsent") or ()) for s in states),
         "off_ontology_dropped": off_ontology,
+        **({"ids_canonicalised": sum(count for count, _ in gated)} if canonical_ids else {}),
         "usage": dict(usage),
         **totals,
         "score": compare(inputs.fixture, before, after),
@@ -425,6 +438,7 @@ def second_pass_command(args: argparse.Namespace) -> int:
 REPLAY_SUMMARY_FILE = "replay.json"
 REPLAY_DOCUMENTS_FILE = "replay_documents.jsonl"
 REPLAY_MODEL = "claude-haiku-5-5"
+REASK_OUTPUT_TOKENS_PER_ROW = 80
 TOP_LAYOUTS = 10
 PER_DOCUMENTS = 100_000
 
@@ -792,7 +806,9 @@ class StoredReader:
             "SELECT e.key AS file_id, s.connection_id, e.value ->> 'status' AS status, "
             "e.value ->> 'extracted_sha' AS extracted_sha, e.value ->> 'at' AS at "
             "FROM sharepoint_connection_state s, jsonb_each(s.payload -> 'docs') e "
-            "WHERE s.kind LIKE 'facts%' AND jsonb_typeof(s.payload -> 'docs') = 'object'",
+            "WHERE s.kind LIKE 'facts%' AND jsonb_typeof(s.payload -> 'docs') = 'object' "
+            "UNION ALL SELECT d.doc_key, d.connection_id, d.entry ->> 'status', d.entry ->> 'extracted_sha', "
+            "d.entry ->> 'at' FROM sharepoint_facts_docs d",
             {},
         )
         return {
@@ -871,13 +887,15 @@ def replay_setup(reader: Any, args: argparse.Namespace) -> ReplaySetup:
         else:
             models = reader.ontology_models()
         prompt, relationships = facts_prompt.DEFAULT_EXTRACTION_PROMPT, bool(args.table_relationships)
+        attribute_detail = False
         if args.dsn == "app":
             enabled = getattr(facts_prompt, "table_relationships_enabled", None)
             prompt, relationships = (
                 facts_prompt.resolve_extraction_prompt()[0],
                 relationships or bool(enabled and enabled()),
             )
-        ontology = render_ontology(models)
+            attribute_detail = facts_prompt.attribute_detail_enabled()
+        ontology = render_ontology(models, attribute_detail=attribute_detail)
         system = (
             build_system_prompt(prompt, ontology, table_relationships=True)
             if relationships
@@ -921,8 +939,74 @@ def profile_documents(chunks_of: Mapping[str, Sequence[str]], setup: ReplaySetup
     return out
 
 
+def reask_decision(
+    text: str,
+    nodes: Sequence[Mapping[str, Any]],
+    edges: Sequence[Mapping[str, Any]],
+    shape: Any,
+    *,
+    limits: tuple[int, int],
+    max_per_document: int,
+) -> dict[str, Any]:
+    from connectors.sharepoint.facts_extraction import _approx_tokens
+    from connectors.sharepoint.facts_table_parts import split_table_parts
+    from connectors.sharepoint.facts_table_reask import eligible_tables, shortfall
+
+    texts = split_table_parts(text, max_rows=limits[0], max_chars=limits[1])
+    candidates = [part for part in texts if eligible_tables(part, shape)]
+    gaps = [(part, shortfall(part, nodes, edges, shape)) for part in candidates]
+    short = [(part, gap) for part, gap in gaps if gap is not None]
+    asked = short[:max_per_document]
+    return {
+        "reask_parts": len(texts),
+        "reask_eligible_parts": len(candidates),
+        "reask_short_parts": len(short),
+        "reask_calls": len(asked),
+        "reask_capped": len(short) - len(asked),
+        "reask_rows": sum(gap.rows for _, gap in asked),
+        "reask_rows_tied": sum(gap.tied for _, gap in asked),
+        "reask_sent_tokens": sum(_approx_tokens(part, tabular=True) for part, _ in asked),
+    }
+
+
+def reask_summary(records: Sequence[Mapping[str, Any]], model: str, system_prompt_tokens: int) -> dict[str, Any]:
+    from src.llm_pricing import call_cost_usd
+
+    measured = [r["reask"] for r in records if "reask" in r]
+    calls = sum(int(r["reask_calls"]) for r in measured)
+    first_calls = sum(int(r["reask_parts"]) for r in measured)
+    input_tokens = calls * system_prompt_tokens + sum(int(r["reask_sent_tokens"]) for r in measured)
+    output_tokens = sum(
+        REASK_OUTPUT_TOKENS_PER_ROW * (int(r["reask_rows"]) - int(r["reask_rows_tied"])) for r in measured
+    )
+    return {
+        "documents": len(measured),
+        "documents_with_eligible_table": sum(1 for r in measured if r["reask_eligible_parts"]),
+        "documents_reasked": sum(1 for r in measured if r["reask_calls"]),
+        "first_calls": first_calls,
+        "reask_calls": calls,
+        "reask_calls_per_first_call": round(calls / first_calls, 4) if first_calls else None,
+        "reask_capped_per_document": sum(int(r["reask_capped"]) for r in measured),
+        "eligible_parts": sum(int(r["reask_eligible_parts"]) for r in measured),
+        "short_parts": sum(int(r["reask_short_parts"]) for r in measured),
+        "input_tokens": input_tokens,
+        "output_tokens_assumed": output_tokens,
+        "output_tokens_per_untied_row_assumed": REASK_OUTPUT_TOKENS_PER_ROW,
+        "usd": round(call_cost_usd(model=model, input_tokens=input_tokens, output_tokens=output_tokens), 4),
+        "usd_batch": round(
+            call_cost_usd(model=model, input_tokens=input_tokens, output_tokens=output_tokens, batch=True), 4
+        ),
+    }
+
+
 def replay_document(
-    stored: StoredDocument, aliases: Mapping[str, str], setup: ReplaySetup, second: Any, *, offsets: bool
+    stored: StoredDocument,
+    aliases: Mapping[str, str],
+    setup: ReplaySetup,
+    second: Any,
+    *,
+    offsets: bool,
+    reask: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     from connectors.sharepoint import facts_coverage as coverage
     from connectors.sharepoint.facts_extraction import _approx_tokens, _DocResult, _Work
@@ -944,6 +1028,15 @@ def replay_document(
         offsets=offsets,
         headers=quoted_headers(text, [*nodes, *edges]),
     )
+    if reask is not None:
+        record["reask"] = reask_decision(
+            text,
+            nodes,
+            edges,
+            reask["shape"],
+            limits=reask["limits"],
+            max_per_document=reask["max_per_document"],
+        )
     if second is None or not manifest["flags"]:
         return record, None
     work = _Work(
@@ -1051,6 +1144,15 @@ def replay_command(args: argparse.Namespace) -> int:
 
     reader = StoredReader(args.dsn, timeout_ms=args.statement_timeout_ms, max_scan_rows=args.max_scan_rows)
     setup = replay_setup(reader, args)
+    reask = None
+    if args.table_reask:
+        from connectors.sharepoint.facts_table_reask import table_shape
+
+        reask = {
+            "shape": table_shape(setup.models),
+            "limits": (args.table_part_rows, args.table_part_chars),
+            "max_per_document": args.reask_max_per_document,
+        }
     second = (
         None
         if args.no_second_pass
@@ -1116,7 +1218,7 @@ def replay_command(args: argparse.Namespace) -> int:
                     without_text += 1
                     continue
                 record, usage = replay_document(
-                    stored, reader.aliases_for(stored.file_id), setup, second, offsets=offsets
+                    stored, reader.aliases_for(stored.file_id), setup, second, offsets=offsets, reask=reask
                 )
                 records.append(record)
                 if usage is not None:
@@ -1151,6 +1253,10 @@ def replay_command(args: argparse.Namespace) -> int:
     }
     if second is not None:
         summary["second_pass_dry_run"] = second_pass_estimate(usages, len(records), setup.model)
+    if reask is not None:
+        from connectors.sharepoint.facts_extraction import _approx_tokens
+
+        summary["table_reask_dry_run"] = reask_summary(records, setup.model, _approx_tokens(setup.system_prompt))
     if args.compare_lock:
         reference = extraction_time_manifests(args.compare_lock, {str(r["doc_id"]) for r in records})
         summary["compare"] = compare_replay(records, reference)
@@ -1361,6 +1467,7 @@ def flags_show(args: argparse.Namespace) -> int:
 
 BUNDLED = (
     "connectors/sharepoint/facts_coverage.py",
+    "connectors/sharepoint/facts_table_reask.py",
     "connectors/sharepoint/facts_second_pass.py",
     "scripts/eval/coverage_check.py",
 )
@@ -1424,6 +1531,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     replay.add_argument("--lock", type=Path)
     replay.add_argument("--compare-lock", type=Path)
     replay.add_argument("--table-relationships", action="store_true")
+    replay.add_argument("--table-reask", action="store_true")
+    replay.add_argument("--table-part-rows", type=int, default=50)
+    replay.add_argument("--table-part-chars", type=int, default=10_000)
+    replay.add_argument("--reask-max-per-document", type=int, default=2)
     replay.add_argument("--no-second-pass", action="store_true")
     replay.add_argument("--offsets", action="store_true")
     runner = commands.add_parser("runner", help="print a self-contained replay script to pipe into an app container")

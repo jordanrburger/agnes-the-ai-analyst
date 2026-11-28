@@ -70,6 +70,8 @@ def _build_json_columns() -> frozenset[tuple[str, str]]:
 
 _JSON_COLUMNS: frozenset[tuple[str, str]] = _build_json_columns()
 
+RETIRED_DUCKDB_COLUMNS: frozenset[tuple[str, str]] = frozenset({("chat_sessions", "is_co_session")})
+
 
 # ---------------------------------------------------------------------------
 # Internal helpers
@@ -188,7 +190,7 @@ def _substitute_default(value: Any, default: Any, *, column_name: str = "") -> A
     """
     if value is not None:
         return value
-    from datetime import date, datetime, timezone
+    from datetime import datetime, timezone
 
     from sqlalchemy.schema import DefaultClause
 
@@ -197,7 +199,7 @@ def _substitute_default(value: Any, default: Any, *, column_name: str = "") -> A
     if "CURRENT_TIMESTAMP" in sql or "NOW()" in sql:
         return datetime.now(timezone.utc)
     if "CURRENT_DATE" in sql:
-        return date.today()
+        return datetime.now(timezone.utc).date()
     literal = _STRING_LITERAL_DEFAULT.fullmatch(raw.strip())
     if literal:
         return literal.group(1).replace("''", "'")
@@ -357,7 +359,7 @@ class GenericCopyTask:
 
         _pg_table = _Base.metadata.tables.get(self.target_table)
         _pg_cols = {c.name for c in _pg_table.columns} if _pg_table is not None else set()
-        _duck_only = [c for c in columns if c not in _pg_cols]
+        _duck_only = [c for c in columns if c not in _pg_cols and (self.table_name, c) not in RETIRED_DUCKDB_COLUMNS]
         for _col in _duck_only:
             try:
                 _non_null = duck_conn.execute(
@@ -628,7 +630,34 @@ class CorpusChunksCopyTask(GenericCopyTask):
         return considered
 
 
+@dataclass
+class RecomputedTableSkipTask(GenericCopyTask):
+    def run(
+        self,
+        duck_conn: duckdb.DuckDBPyConnection,
+        pg_engine: Engine,
+        *,
+        dry_run: bool = False,
+    ) -> int:
+        log.info("migrate %s: skipped, its rows are recomputed on the target", self.table_name)
+        return 0
+
+    def validate(
+        self,
+        duck_conn: duckdb.DuckDBPyConnection,
+        pg_engine: Engine,
+    ) -> Dict[str, Any]:
+        return {
+            "table": self.target_table,
+            "not_copied": True,
+            "reason": "recomputed on the target",
+        }
+
+
+NOT_COPIED_TABLES = frozenset({"table_profiles"})
+
 EXPLICIT_TASKS: Dict[str, GenericCopyTask] = {
+    "table_profiles": RecomputedTableSkipTask(table_name="table_profiles", pk_columns=["table_id"]),
     "corpus_chunks": CorpusChunksCopyTask(table_name="corpus_chunks", pk_columns=["id"]),
     "resource_grants": GenericCopyTask(
         table_name="resource_grants",

@@ -77,13 +77,13 @@ function UsageReport({ usage }: { usage: DataAppUsage }) {
         empty="No opens recorded in this period."
       />
       {paths.length > 0 && (
-        <section aria-label="Opens per page" style={{ display: 'grid', gap: 8 }}>
+        <section aria-label="Opens per page" className="tw:grid tw:gap-2">
           <h3 className="tw:m-0 tw:text-sm tw:font-semibold">Pages</h3>
           <PagesList paths={paths} />
         </section>
       )}
       {viewers.length > 0 && (
-        <section aria-label="Who opened the app" style={{ display: 'grid', gap: 8 }}>
+        <section aria-label="Who opened the app" className="tw:grid tw:gap-2">
           <h3 className="tw:m-0 tw:text-sm tw:font-semibold">Who opened it</h3>
           <FactList facts={viewers} />
         </section>
@@ -150,7 +150,7 @@ export function UsageSection({
   )
 
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
+    <div className="tw:grid tw:gap-4">
       {form.body(
         {
           id: 'usage',

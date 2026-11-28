@@ -116,7 +116,14 @@ class WebhookTriggerOut(BaseModel):
     accepted_24h: int = 0
     ignored_24h: int = 0
     rate_limited_24h: int = 0
-    rejected_24h: int = 0
+    rejected_24h: int = Field(
+        default=0,
+        description=(
+            "Signed calls turned away because too many runs were open, or because the call used an old address "
+            "(the start was turned on again or its secret replaced since). Calls with a wrong signature or an old "
+            "timestamp are not counted here; the audit log records them as workflow_trigger.rejected."
+        ),
+    )
     last_delivery_at: datetime | None = None
 
 
@@ -431,9 +438,9 @@ async def _admit_signed(
             if exc.reason == "stale_timestamp"
             else "signature verification failed"
         )
-        raise _refuse(401, exc.reason, message)
-    except (core.InvalidPayload, RecursionError):
-        raise _refuse(400, "invalid_payload", "body must be a non-empty JSON object")
+        raise _refuse(401, exc.reason, message) from exc
+    except (core.InvalidPayload, RecursionError) as err:
+        raise _refuse(400, "invalid_payload", "body must be a non-empty JSON object") from err
 
     problem = payload_problem(delivery.payload)
     if problem is not None:
@@ -462,18 +469,18 @@ async def _admit_jira(
 ) -> dict[str, Any]:
     try:
         jira_events.verify_signature(secret_value, request.headers, body)
-    except jira_events.BadSignature:
+    except jira_events.BadSignature as err:
         _audit_reject(request, artifact_id, "jira", "bad_signature")
-        raise _refuse(401, "bad_signature", "signature verification failed")
+        raise _refuse(401, "bad_signature", "signature verification failed") from err
     try:
         payload = jira_events.parse_body(body)
-    except jira_events.InvalidEvent:
-        raise _refuse(400, "invalid_payload", "body must be a non-empty JSON object")
+    except jira_events.InvalidEvent as err:
+        raise _refuse(400, "invalid_payload", "body must be a non-empty JSON object") from err
     try:
         jira_events.check_timestamp(payload, now=time.time())
-    except jira_events.StaleTimestamp:
+    except jira_events.StaleTimestamp as err:
         _audit_reject(request, artifact_id, "jira", "stale_timestamp")
-        raise _refuse(401, "stale_timestamp", "timestamp outside the accepted window")
+        raise _refuse(401, "stale_timestamp", "timestamp outside the accepted window") from err
     problem = jira_events.value_problem(payload)
     if problem is not None:
         raise _refuse(400, "invalid_payload", f"the body has {problem}")
@@ -481,7 +488,7 @@ async def _admit_jira(
         event = jira_events.facts(payload)
         event_input = jira_events.projection(payload, event) if event.event == jira_events.ISSUE_CREATED_EVENT else {}
     except jira_events.InvalidEvent as exc:
-        raise _refuse(400, "invalid_payload", str(exc))
+        raise _refuse(400, "invalid_payload", str(exc)) from exc
     try:
         return await run_in_threadpool(
             lambda: repo.admit_jira(

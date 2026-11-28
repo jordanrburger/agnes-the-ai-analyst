@@ -199,6 +199,7 @@ def test_resume_reports_container_resume(runner_client):
         headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
         json={"spec": _spec(tmp), "config_json": {}},
     )
+    fake.by_name["agnes-dataapp-s"].status = "paused"
 
     calls = []
     api.report_event = lambda action, params: calls.append((action, params))

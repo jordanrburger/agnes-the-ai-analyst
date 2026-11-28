@@ -20,6 +20,7 @@ from typing import Any, Dict, Iterable, List, Optional
 from uuid import uuid4
 
 import duckdb
+from src.request_memo import ends_memoized_reads
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +80,7 @@ class UserGroupsRepository:
         ).fetchall()
         return [r[0] for r in rows]
 
+    @ends_memoized_reads
     def create(
         self,
         name: str,
@@ -94,6 +96,7 @@ class UserGroupsRepository:
         )
         return self.get(group_id)  # type: ignore[return-value]
 
+    @ends_memoized_reads
     def create_if_absent(
         self,
         name: str,
@@ -105,8 +108,9 @@ class UserGroupsRepository:
     ) -> str | None:
         from src.repositories import RequiresPostgresBackend
 
-        raise RequiresPostgresBackend("maintainer_ops")
+        raise RequiresPostgresBackend("create_if_absent")
 
+    @ends_memoized_reads
     def ensure(
         self,
         name: str,
@@ -130,6 +134,7 @@ class UserGroupsRepository:
             created_by=created_by,
         )
 
+    @ends_memoized_reads
     def ensure_system(self, name: str, description: str) -> Dict[str, Any]:
         """Idempotently ensure a system group exists.
 
@@ -147,6 +152,7 @@ class UserGroupsRepository:
             return existing  # type: ignore[return-value]
         return self.create(name=name, description=description, is_system=True)
 
+    @ends_memoized_reads
     def ensure_system_strict(self, name: str, description: str) -> Optional[Dict[str, Any]]:
         existing = self.get_by_name(name)
         if existing is None:
@@ -156,6 +162,7 @@ class UserGroupsRepository:
         logger.error("system group %r not seeded: a non-system group already holds the name", name)
         return None
 
+    @ends_memoized_reads
     def update(
         self,
         group_id: str,
@@ -261,6 +268,7 @@ class UserGroupsRepository:
         for m in member_rows:
             members_repo.add_member(m["id"], group_id, source=m.get("source"), added_by=m.get("added_by"))
 
+    @ends_memoized_reads
     def delete(self, group_id: str) -> None:
         existing = self.get(group_id)
         if existing and existing.get("is_system"):

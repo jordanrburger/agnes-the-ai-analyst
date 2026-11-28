@@ -1,3 +1,4 @@
+import json
 import re
 
 from cli.main import app
@@ -69,13 +70,26 @@ def test_identities_passes_filters(monkeypatch):
 
     def fake(path, **kw):
         seen.update(path=path, params=kw.get("params"))
-        return _Resp(200, {"identities": []})
+        return _Resp(200, {"identities": [], "total": 0, "next_cursor": None})
 
     monkeypatch.setattr(mod, "api_get", fake)
-    r = runner.invoke(app, ["admin", "telemetry", "identities", "--unassigned", "--limit", "5", "--json"])
+    r = runner.invoke(
+        app,
+        [
+            "admin",
+            "telemetry",
+            "identities",
+            "--unassigned",
+            "--with-unassigned-sessions",
+            "--limit",
+            "5",
+            "--cursor",
+            "c1",
+        ],
+    )
     assert r.exit_code == 0 and seen == {
         "path": "/api/admin/telemetry/identities",
-        "params": {"unassigned": True, "limit": 5},
+        "params": {"unassigned": True, "limit": 5, "with_unassigned_sessions": True, "cursor": "c1"},
     }
 
 
@@ -83,12 +97,37 @@ def test_identities_text(monkeypatch):
     import cli.commands.admin_usage as mod
 
     rows = [
-        {"id": "i1", "kind": "email", "value": "a@b.c", "user_email": None, "sessions": 2},
+        {"id": "i1", "kind": "email", "value": "a@b.c", "user_email": None, "sessions": 2, "unassigned_sessions": 1},
         {"id": "i2", "kind": "host", "value": "h", "user_email": "anna@example.com", "sessions": 0},
     ]
-    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(200, {"identities": rows}))
+    body = {"identities": rows, "total": 7, "next_cursor": "c2"}
+    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(200, body))
     out = _plain(runner.invoke(app, ["admin", "telemetry", "identities"]).output)
-    assert "unassigned" in out and "anna@example.com" in out and "(2 sessions)" in out
+    assert "unassigned" in out and "anna@example.com" in out and "(2 sessions, 1 unassigned)" in out
+    assert "(0 sessions)" in out and "2 shown, 7 match; next page: --cursor c2" in out
+    assert out.rstrip().endswith("source: server")
+    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(200, {"identities": rows}))
+    r = runner.invoke(app, ["admin", "telemetry", "identities", "--all"])
+    assert r.exit_code == 1 and "identity paging" in _plain(r.output)
+
+
+def test_identities_all_follows_the_cursor(monkeypatch):
+    import cli.commands.admin_usage as mod
+
+    pages = {
+        None: {"identities": [{"id": "i1"}], "total": 2, "next_cursor": "c1"},
+        "c1": {"identities": [{"id": "i2"}], "total": 2, "next_cursor": None},
+    }
+    seen = []
+
+    def fake(path, **kw):
+        seen.append(kw["params"].get("cursor"))
+        return _Resp(200, pages[kw["params"].get("cursor")])
+
+    monkeypatch.setattr(mod, "api_get", fake)
+    r = runner.invoke(app, ["admin", "telemetry", "identities", "--all", "--json"])
+    assert r.exit_code == 0 and seen == [None, "c1"]
+    assert [row["id"] for row in json.loads(r.stdout)] == ["i1", "i2"] and "2 shown, 2 match" in r.stderr
 
 
 def test_assign_and_unassign(monkeypatch):

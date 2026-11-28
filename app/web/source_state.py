@@ -620,12 +620,10 @@ def crawl_liveness_status(run: dict) -> str:
     stored = str(run.get("status") or "running")
     if stored != "running":
         return stored
-    from app.api.admin_extraction import _age_s, _stall_after_s
+    from app.api.admin_extraction import _age_s
+    from connectors.sharepoint.run_liveness import is_stalled
 
-    stale_s = _age_s(run.get("checkpoint_at"))
-    if stale_s is not None and stale_s > _stall_after_s():
-        return "stalled"
-    return "running"
+    return "stalled" if is_stalled(_age_s(run.get("checkpoint_at"))) else "running"
 
 
 def sharepoint_pipeline_cell(

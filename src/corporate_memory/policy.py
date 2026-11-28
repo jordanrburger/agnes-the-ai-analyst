@@ -4,6 +4,7 @@ from typing import Any
 
 from src.corporate_memory.check_scoring import got_worse
 from src.corporate_memory.scope import ALL, widens
+from src.repositories.improvement_proposals_pg import PASSED_TO_OWNERS_KEY
 
 AUTO_ACTIONS = frozenset({"create", "update"})
 OWNER_ACTIONS = frozenset({"resolve_conflict", "update"})
@@ -100,8 +101,9 @@ def counted_support(proposal: dict[str, Any]) -> int:
     from src.corporate_memory.knowledge_scope import team_hint_scope_on
 
     support = int(proposal.get("support_distinct_users") or 0)
-    team = {tuple(pair) for pair in (proposal.get("payload") or {}).get(TEAM_EVIDENCE_KEY) or []}
-    if not team or not team_hint_scope_on():
+    payload = proposal.get("payload") or {}
+    team = {tuple(pair) for pair in payload.get(TEAM_EVIDENCE_KEY) or []}
+    if not team or not team_hint_scope_on() or str(payload.get("scope") or ALL) != ALL:
         return support
     people = {
         str(e["user_id"])
@@ -129,6 +131,8 @@ def policy_decision(
         return "review"
     payload = proposal.get("payload") or {}
     if payload.get("admin_only") is True:
+        return "review"
+    if payload.get(PASSED_TO_OWNERS_KEY):
         return "review"
     if payload.get(DEFINED_TERMS_KEY):
         return "review"
@@ -168,8 +172,6 @@ def settles_unproven(config: dict[str, Any] | None) -> bool:
     return bool(config and config.get("approval_policy") == "auto" and config.get("settle_unproven"))
 
 
-def fair_scoring(config: dict[str, Any] | None) -> bool:
-    return bool(config and config.get("check_fair_scoring"))
 
 
 def redrafts_unproven(proposal: dict[str, Any], config: dict[str, Any] | None) -> bool:

@@ -147,6 +147,7 @@ def test_guest_frame_is_the_document_framed_by_the_reader_host_only(guest):
         "guest-reader.js",
         "guest-reader.css",
         "guest-frame.js",
+        "guest-drafts.js",
         "guest-theme.js",
         "style-custom.css",
         "design-tokens.css",
@@ -313,3 +314,39 @@ def test_a_signed_in_reader_still_sees_an_authors_email(hosts, viewer_switch, na
     thread = reader.get(f"/p/{SHARE}/comments").json()["threads"][0]
     assert thread["author_name"] == NAMELESS_EMAIL
     assert thread["mentions"] == [{"name": NAMELESS_EMAIL}]
+
+
+def test_an_anonymous_reader_gets_no_drafts_even_with_form_responses_on(guest, reader_state):
+    reader_state["artifact"]["form_responses"] = True
+    body = guest.get(f"/p/{SHARE}", headers=TAB).text
+    assert 'class="gr-bar"' in body
+    assert "data-draft-reader" not in body
+    assert 'id="gr-draft"' not in body
+    assert "guest-drafts.js" not in body
+
+
+def _attribute_query(body: str, pattern: str) -> tuple[str, list[tuple[str, str]]]:
+    import html
+    import re
+    from urllib.parse import parse_qsl, urlsplit
+
+    match = re.search(pattern, body)
+    assert match is not None
+    parts = urlsplit(html.unescape(match.group(1)))
+    return parts.path, parse_qsl(parts.query)
+
+
+def test_the_link_language_reaches_the_guest_frame_and_the_sign_in(guest):
+    body = guest.get(f"/p/{SHARE}?utm_source=news&lang=pt-BR", headers=TAB).text
+    frame_path, frame_query = _attribute_query(body, r'<iframe[^>]* src="([^"]+)"')
+    assert frame_path == f"/p/{SHARE}/guest/frame"
+    assert frame_query == [("v", "1"), ("latest", "1"), ("utm_source", "news"), ("lang", "pt-BR")]
+    assert _attribute_query(body, r'href="([^"]+)">Sign in</a>') == (f"/p/{SHARE}/signin", [("lang", "pt-BR")])
+
+
+@pytest.mark.parametrize("query", ["lang=en&lang=cs", "lang=en%22%3E%3Cx", "lang=e", "lang="])
+def test_a_repeated_or_malformed_language_stays_off_the_guest_frame(guest, query):
+    body = guest.get(f"/p/{SHARE}?{query}", headers=TAB).text
+    _path, frame_query = _attribute_query(body, r'<iframe[^>]* src="([^"]+)"')
+    assert "lang" not in dict(frame_query)
+    assert _attribute_query(body, r'href="([^"]+)">Sign in</a>') == (f"/p/{SHARE}/signin", [])

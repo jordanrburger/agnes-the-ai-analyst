@@ -14,7 +14,7 @@ access](/documentation/admin-access).
 ## Start at the admin overview
 
 Open the [admin overview](/admin). It shows what needs your attention now,
-such as failing syncs, items waiting for review, and the corporate memory
+such as failing syncs, items waiting for review, and the company memory
 queues: proposals to review, conflicts, open questions and source gaps. Each
 count opens the queue it counts, and **Checks that couldn't run** opens Review
 filtered to the proposals whose checks errored. It also has a setup
@@ -38,7 +38,9 @@ no group is invisible to analysts.
 
 Open [Data sources](/admin/data-sources) and choose **+ Add source**. A
 guided flow walks you through four steps: connect, choose tables, bundle
-and share. You can stop after any step and come back later.
+and share. You can stop after any step and come back later. A connection's
+name is plain text of at most 200 characters: line breaks, tabs and
+invisible formatting characters are refused.
 
 If the button is disabled, the page shows a **Vault key not configured**
 notice. Source credentials are stored encrypted, so whoever runs the server
@@ -53,7 +55,7 @@ The flow offers:
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
 | SharePoint | Documents become Library collections, one per site, library or folder you pick. What to ask IT for, which folders to connect, the read model and the first crawl: [Admin guide: connecting SharePoint](/documentation/admin-sharepoint) |
-| Claude Enterprise | Per-person token usage and activity from the Claude Enterprise Analytics API, with a data package where each person sees only their own rows. Only offered once **Claude Enterprise usage sync** is switched on in [Instance settings](/admin/server-config). Setup, the row rule and what the tables hold: [Admin guide: Claude Enterprise usage](/documentation/admin-claude-enterprise-usage) |
+| Claude Enterprise | Per-person token usage and activity from the Claude Enterprise Analytics API, with a data package where each person sees only their own rows. Setup, the row rule and what the tables hold: [Admin guide: Claude Enterprise usage](/documentation/admin-claude-enterprise-usage) |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Instance settings](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector. Upload the file in the [Library](/library) (**Add**, **Upload files**) or from **CSV / files** in **Add data**. A CSV or Excel file becomes a table you can add to a data package |
 
@@ -86,8 +88,8 @@ managed and synced, and appear in analysts' catalogs. That keeps sync time,
 storage and the catalog under control.
 
 Synced copies are stored as files on the instance's data disk. There is no
-per-table or per-source quota: the limit is the free space on that disk. When
-the `admin_server_resources` switch is on, the [admin dashboard](/admin) shows
+per-table or per-source quota: the limit is the free space on that disk. Unless
+the `admin_server_resources` switch is turned off, the [admin dashboard](/admin) shows
 a **Server resources** card with the data disk (used and free), the size of the
 synced copies per source, memory and CPU. The disk is graded the way the
 disk guard grades it, against its free-space floor:
@@ -105,24 +107,28 @@ three kinds of table:
   a copy on a schedule, and analysts can copy it to their laptops with
   `agnes pull`.
 - **Live** (query mode `remote`): every query goes straight to the source
-  and nothing is copied. This suits very large tables.
+  and nothing is copied. This suits very large tables. On Tables a live
+  table reads "Live" in the Sync column, with no sync time, row count or
+  size, because nothing is stored. If its last sync failed or was skipped,
+  that status shows in place of "Live". A live Keboola table
+  is read in full before each query runs, so one with more than the **Largest
+  Live Keboola table that can be queried** setting (800,000 rows by default,
+  `data_source.keboola.remote_max_rows`, 0 turns it off) is refused with a
+  pointer to materialized registration; register such a table as
+  materialized with a date window instead.
 - **Server only**: a synced table that can be queried but is never copied
   to laptops. A row or column access policy can only be attached to a live
   or server-only table.
 
 A Keboola **Whole table (Storage API export)** (`materialized`) is exported
-by Keboola to parquet on every sync, which stays fast for tables of tens of
+by Keboola and written to a local parquet file each time it is refreshed, which stays fast for tables of tens of
 millions of rows; the Add source flow and the Register panel pick it by
 default. **Direct extract
 (extension)** (`local`) is for incremental, partitioned and filtered tables; a
 plain full refresh there reads the table row by row through the DuckDB Keboola
 extension, so registering a large table that way returns a warning. The row
 count that triggers it is the `Warn when a large Keboola table is registered as
-Direct extract` setting on [Instance settings](/admin/server-config). With the
-`Read Keboola Direct extract tables through the Storage API export` setting on,
-a Direct extract full refresh uses the export as well, so there is no warning,
-and a full-refresh table with a bucket and no row filters registered through the
-API or `agnes admin register-table` without a query mode becomes a Whole table.
+Direct extract` setting on [Instance settings](/admin/server-config); 0 turns the warning off.
 
 The day settings of an incremental or partitioned table have ranges: the
 incremental window from 0 days, the first-sync history from 1 to 36500 days
@@ -147,14 +153,16 @@ to remove it, delete the file from its collection and the table goes with it.
 
 When a sync takes too long or uses too much memory, for example after you
 registered a very large table, open [Sync](/admin/sync) and choose **Cancel
-sync** while it shows **Syncing**. From a terminal, `agnes admin sync-cancel`
-does the same. The server notices the cancel within about two minutes with the
+sync**, which the page shows while a sync is queued or running. From a
+terminal, `agnes admin sync-cancel JOB_ID` cancels that one sync; without a
+job id it cancels every queued or running sync. The server notices the cancel within about two minutes with the
 default settings; a run that finishes before then is kept. A Keboola extraction
 is then stopped; a materialized query, custom connector or table profile that
 is already running finishes first, and the rest of the run is skipped. Tables
 the run had not reached keep the data of their last finished sync, and the
 stopped extraction's temporary database, download folders and half-written
-table files are removed. One exception: when a sync of every table
+table files are removed (if another sync already holds the extract at that
+moment, that sync clears the temporary database instead). One exception: when a sync of every table
 on an instance with several Keboola connections is cancelled after the first
 connection finished, the tables of the later connections are missing from the
 catalog until the next sync brings them back, as after a sync that timed out.
@@ -166,9 +174,6 @@ server is the exception: it runs whenever any table in the `local` query mode
 is due, so stop it in its own configuration. Switching a large table to the
 `materialized` query mode with a narrower query makes each sync smaller, but
 it still runs on its own schedule.
-
-The **Cancel sync** action needs the `Cancel a running data sync` setting on
-[Instance settings](/admin/server-config).
 
 ### Retire a table that another one replaces
 
@@ -224,6 +229,28 @@ package like any other table, and shows as **Server only**: members query it on
 the server and `agnes pull` does not copy it. The app writes the table, so check
 the package again after the app's owner changes the app's tables.
 
+### Quality reports from your own tool (technical)
+
+If you measure package quality with a tool of your own (dbt tests, a data
+catalog's score, a script), it can show its result on each package page. The
+tool sends one `quality-report/v1` JSON document per package to
+`PUT /api/admin/data-packages/{id}/quality-report` with an admin token, or
+`agnes admin data-package quality-report-set <package> --file report.json`.
+{{ brand }} stores the newest document (one measured earlier than the stored
+one is refused) and shows it; it never computes or changes a score. Every
+label and sentence comes from your tool and is shown as plain text, links only
+when they start with `https://`, and table entries count only for tables that
+are in the package. `agnes admin data-package quality-report-delete <package>`
+removes a report. Readers see reports only while **Quality reports on data
+packages** is on in [Instance settings](/admin/server-config) (off by
+default): you can send reports first, check what was stored with
+`GET /api/admin/data-packages/{id}` (its `quality_report`), and turn the
+setting on when you are ready. The document's fields are listed in the
+[API reference](/documentation/api); a component's `share` is a percentage
+from 0 to 100 (`60` means 60%), and a value outside that range is refused. Reports are stored in Postgres, so on an
+instance on the DuckDB app-state backend sending or removing a report answers
+501 and package details carry no report.
+
 ### Recipes
 
 A recipe is a ready-made, multi-table SQL query that analysts copy or adapt
@@ -263,6 +290,16 @@ sign-in, with no password to set, when SSO applies to their address, when Google
 or Microsoft sign-in is on and their domain is on the instance's allowed list,
 or when password sign-in is off. Otherwise, it asks them to set a password.
 
+When the instance has a list of sign-in domains and the address is outside it,
+[People](/admin/users) asks you to confirm before the account is created, and
+says how that person will be able to sign in. Only an admin signed in to the web
+confirms it: `agnes admin add-user`, a personal access token and an agent
+acting for you are refused and pointed here, so nobody outside your
+organization gets an account without a person deciding it. Activating a
+deactivated account outside those domains works the same way: you do it on
+People, and `agnes admin activate` is refused. An instance with no sign-in
+domains set asks for no confirmation.
+
 People on those domains who have no password cannot give themselves one: **First
 Time? Sign Up** takes them to sign-in, and **Forgot Password?** sends them no link.
 Anyone who already has a password keeps it. If Google or Microsoft refuses someone
@@ -272,8 +309,19 @@ account managed through Google groups or an address that SSO applies to, so fix
 their access at the identity provider instead. A reset link you sent before this
 change has to be sent again.
 
+A reset link you send stays valid for 24 hours or until it is used, and it
+cancels any earlier reset or sign-in link for that person. On an
+instance that keeps its state in Postgres, a reset someone asks for with
+**Forgot Password?** sends a link of its own and does not cancel yours; the
+first of the two links the person uses sets the password and cancels the other.
+
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
+
+Who reports to whom and which unit each person is in come from the directory,
+an import an admin loads from the HR system and refreshes by hand. It describes
+the organization and grants nothing. How to import it, check it and keep it
+current: [Admin guide: the directory](/documentation/admin-directory).
 
 ## 6. Add metrics and definitions
 
@@ -297,12 +345,29 @@ compute anything, so this step pays off quickly.
   **Remove token** deletes it. This needs the setting "Store semantic source
   git tokens in the vault" to be on. Changing the repository's host or
   deleting the source removes the token.
+- **Choosing what a source syncs.** When you add a source, **Preview models**
+  lists the models it would import without importing anything; **Edit** on a
+  source's row shows the same list for a source you already have. Untick a
+  model to stop syncing it, or open **Choose what to keep** to leave out
+  tables, columns, metrics, relationships or glossary terms of a model you
+  keep. Leaving out a table also leaves out the relationships that join it and
+  the metrics that read it, and the list shows them. Turn off **Also sync
+  models added upstream later** to sync only the models you ticked. What you
+  leave out is removed on the next sync and stays out, and the sync result
+  names the models it left out. The same form sets how often the scheduled
+  sync runs: every hour, every 6 hours (the default), every 12 hours, every
+  day, every week, or only when you click **Sync now** (then signing in with
+  Keboola does not sync it either). Leaving out every table of a model leaves
+  out the model. From the command line:
+  `agnes admin semantic source preview <id>` and `agnes admin semantic source
+  update <id> --exclude <model> --exclude-object <model>:dataset:<table>
+  --interval 24`.
 - **Semantic layer health.** [Semantic layer](/admin/semantic-layer) shows
   how complete and healthy the definitions are, for example which sources
   are still missing metrics or a glossary, and whether any sync failed. Tables
   the auto-draft sweep cannot read are covered in [Admin guide: tables the
   auto-draft sweep cannot read](/documentation/admin-semantic-drafter).
-- **What analysts see.** [Definitions](/semantic-layer) is the page
+- **What analysts see.** [Semantic layer](/semantic-layer) is the page
   everyone uses to read metrics, glossary terms and models.
 
 ### Importing metric definitions from YAML (technical)
@@ -395,7 +460,12 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   tools to people. **+ Connect an MCP server** opens a builder: describe the
   server in the conversation on the left and it fills in the configuration on
   the right, which you can also edit by hand — **Connection**,
-  **Authentication**, **Tools** and **Access**. **Check connection** reads the
+  **Authentication**, **Tools** and **Access**. Name a service from the
+  catalog ("connect Notion") or paste its address and the builder fills in the
+  transport, address, sign-in method and name from the catalog without asking.
+  A service that signs each person in needs no check: choose the groups under
+  **Access** (everyone when none) and register it, and people connect
+  themselves. **Check connection** reads the
   tools the server offers; read-only tools arrive on, tools that write or are
   not marked arrive off. Groups you add get the read-only tools you turned on;
   tools that write stay admin-only until you allow them per tool on the source
@@ -418,20 +488,51 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   registered automatically, you land on the source page to enter it by hand.
   Google's own MCP servers (Gmail, Google Calendar, Google Chat, Google
   Drive, Google Docs and Google Sheets) cannot register a client
-  automatically, so when Google sign-in is configured
-  Agnes signs people in with the instance's Google sign-in app instead and
-  requests the scopes the server publishes. Before anyone connects, add the
-  redirect URL shown on **Sign-in ready** to that app's authorized redirect
-  URIs in Google Cloud, and enable the service's MCP API in the same project.
-  Without Google sign-in you enter a client from your own Google Cloud
-  project by hand, with the scopes filled in.
-  To let groups use a server without choosing its tools first, give it
-  **Member Access** with `agnes admin mcp source member-access set <source>
-  --group <group id>` (or `--group everyone` for every person): people in those
-  groups see it under Settings › Connections
-  and can sign in straight away, and the first person to connect makes its
-  tools available to everyone in the groups. Tools that change data are
-  included only with `--allow-writes`.
+  automatically and accept only a Google OAuth client marked **Use this
+  client for an AI-powered agent**, so you enter one by hand, with the
+  endpoints and the scopes the server publishes filled in. In Google Cloud,
+  create a Web application client with that option on, separate from the
+  client people sign in to Agnes with, add the redirect URL shown in the form
+  to it, and enable the service's MCP API in the same project. One such
+  client can serve all of your Google MCP sources. A source that still uses
+  the instance's Google sign-in app says so on its page; enter a separate
+  client there with **Enter manually instead**, and people connect again.
+  **Connect an MCP server** also opens a catalog of known servers. Pick one
+  and press **Connect**: Agnes adds the source (asking first for any value
+  its address needs, such as an account name, and for a token if it uses one),
+  then **Enable** asks who gets it. The groups start as **Everyone** and
+  **Allow write tools** starts off, so people get the tools that only read.
+  When you press **Enable**, a server that uses a shared token or none is
+  read for its tools right away and the result says how many were found. A
+  server that signs each person in with OAuth says "Enabled for <groups>":
+  people connect from **My connections** with their own account, and its
+  tools appear when the first person signs in. Tools that change data are
+  included only if you turned on **Allow write tools**. To tune single tools,
+  open the source from the last step. The source's page shows **Member
+  Access**, the groups it is enabled for and whether writes are allowed, with
+  **Edit** to change them. From the command line, `agnes admin mcp source
+  member-access set <source> --group <group id>` (or `--group everyone`)
+  does the same, with `--allow-writes` for tools that change data.
+
+  Some catalog servers have an address that differs for each customer:
+  Salesforce (your My Domain, in a production or a developer org), Snowflake
+  (account, database, schema and server name) and Databricks on AWS (your
+  workspace). Their catalog card asks for those parts instead of a fixed
+  address, and each part must be a single name: no `https://`, slash, `?`, `#`,
+  `@` or spaces, and for a host part no dots. A source created this way shows
+  the catalog's name and logo like any other. Salesforce and Snowflake do not
+  register an OAuth client automatically: create the client in your own
+  Salesforce org (an External Client App) or Snowflake account (a security
+  integration) and enter it on the source page.
+
+  When a chat needs a service whose source takes a personal token, its card
+  asks the person for one. If you are an admin and the service can sign
+  people in with their own account (OAuth), the card also tells you so, with
+  **Set up sign-in**. The button opens the source to change, or another
+  source at the same address that already signs in with OAuth but still
+  needs its **Member Access**. People who are not admins, and admins who
+  paused Admin mode, don't see this.
+
   Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
   on its own page and in `agnes admin mcp source list` / `show`: whether the
   latest real call to it got through, how long ago that was, and the last
@@ -487,10 +588,30 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   a negative value is refused.
   To change a registered tool without registering it again,
   `agnes admin mcp tool update <tool_id>` takes `--mutating` or
-  `--no-mutating`, `--enabled` or `--disabled`, `--description` or `--description-file`, and
+  `--no-mutating`, `--read-only` or `--no-read-only`, `--enabled` or `--disabled`,
+  `--description` or `--description-file`, and
   `--input-schema`; only the fields you pass change, so the tool's grants and
   its stored schema stay as they are. The change is audited with the names of
-  the fields that changed.
+  the fields that changed. A workflow reads with a tool only once you mark it
+  `--no-mutating` or `--read-only` here, or on the source's page in
+  [MCP sources](/admin/mcp-sources): the **Access** column of **Registered
+  tools for this source** shows each passthrough tool as **Writes**,
+  **Read-only** (registered as read-only, usually from its server's own hint,
+  and not confirmed by an admin) or
+  **Marked read-only**, and **Mark read-only** and
+  **Remove read-only mark** in the tool's ⋯ menu set and take back your mark,
+  with Undo in the confirmation. The read-only flag a tool gets when it is registered
+  comes from the connected server and does not count. `--no-read-only` takes
+  your mark back without making the tool mutating, so it stays available to
+  everyone it is granted to. Chat on the `claude-code` and `copilot` harnesses
+  then asks for an approval again unless something else already allows the
+  call, and a workflow can no longer read with the tool: a workflow that was
+  activated while the tool was marked stops until you mark the tool again.
+  A tool that can
+  change data cannot be marked read-only. `agnes admin mcp tool list` shows
+  the mark in its `READ_ONLY` column. The mark needs the Postgres app-state
+  backend; on the legacy DuckDB backend the source's page says so and offers
+  no mark actions.
   A tool that returns a very large result can fill a chat's context. In
   [Instance settings](/admin/server-config), switch on **Shorten oversized MCP
   tool results** and set **Largest MCP tool result** (default 100,000
@@ -551,20 +672,28 @@ instance in the instance's configuration, not in the settings page.
 ### See and tidy every app
 
 [Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
-owns it, with its state (with **Show app states as status marks** on, a running
-app shows no mark and only apps that are deploying, sleeping, stopped or failed
-carry one), when it was last used, how often it was opened (for every
-hosted app when **Count opens of artifacts and apps** is on, otherwise only when
-its owner switched on usage tracking) and whose data it reads. When **Count opens
+owns it, in the same layout as [Apps](/apps): cards or a table, switched from
+**Display**, with the same quick look panel (select a card or press Space on it).
+Each app shows its state (running, deploying, sleeping, stopped, failed, linked
+or in trash), who owns it, how often it was opened (for every hosted app when
+**Count opens of artifacts and apps** is on, otherwise only when its owner
+switched on usage tracking), when it was last used with how many days it has been
+unused, and whose data it reads; the table has **Last used** and **Data identity**
+columns and the panel adds the number of collected tables and when and by whom an
+app was moved to trash. When **Count opens
 of artifacts and apps** is on, **Apps** in the Activity menu shows opens,
 different people and last opened for every app, for the window you pick at the top
-(today since midnight UTC, or the last 7, 30, 90 or 365 days). Search it by name, slug or owner, filter by owner
-or by opened and not opened, and order it from **Display**; it shows counts, not
-the names of the people. A row's menu has
+(today since midnight UTC, or the last 7, 30, 90 or 365 days). Search it by name, slug or owner, filter by state, where it runs, owner or
+type, and order it by days unused, name or owner from **Display**; it shows
+counts, not the names of the people. The menu on a card or row, and the menu in
+the quick look panel, have
 **Transfer ownership…**, which moves the app and its drafts to another person,
-and **Delete…**. Transferring revokes the app's credentials, so it must be
-redeployed, and an app that reads data as its owner needs your confirmation
-because afterwards it reads what the new owner can reach. Both the previous and
+and **Delete…**. Transferring revokes the app's credentials first, so it must be
+redeployed; an app that runs as a service account keeps running and only its
+drafts are stopped. If a credential cannot be revoked, the transfer is refused,
+the owner stays the same and the app may already be stopped; transfer again to
+finish. An app that reads data as its owner needs your confirmation, because
+afterwards it reads what the new owner can reach. Both the previous and
 the new owner get a notice in their Agnes inbox. When an app has collected
 tables, deleting it asks whether to delete them too; left unchecked, the tables
 stay in the catalog. **Remove unused apps** previews the apps nobody has used
@@ -572,6 +701,23 @@ for a number of days (90 by default) and deletes them only after you confirm,
 with the same choice for their tables. The same is available as
 `agnes admin apps usage|transfer|gc` and as MCP tools. A chat agent or an MCP connector cannot transfer ownership, of an app or anything else. These actions are for
 admins only; the "Can build apps" permission does not include them.
+
+### Service apps
+
+A service app (an app bound to a service account) is infrastructure, so you
+manage it here and not in your own [Apps](/apps): there it is listed only when
+it is shared with you or with everyone, like for anyone else, not because you
+are an admin. In [Apps](/admin/apps) **Filter → Type → Service app** lists
+every one, each row marked **Service app** and naming the account it runs as,
+with a link to the account. The account's page lists the same apps under
+**Apps running as this account**. `agnes admin apps usage --service` and the
+MCP tool `admin_data_apps_usage` with `service` list them too.
+
+From Admin, an app's name or **Open details** opens its page under Admin
+(`/admin/apps/<slug>`): the same page as everywhere else, with **Apps** lit in
+the admin menu and **Back** leading to Admin › Apps. A link to a service app
+that is not shared with you, such as one from a service workflow, opens there
+too.
 
 ## 8. Instance settings
 
@@ -583,6 +729,10 @@ now**. Secret values are masked; re-enter a secret to change it.
 A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
+
+The settings history lists changes that were saved. A request that was refused,
+for example one from a signed-in person who is not an admin, changed nothing and is not
+listed there; it stays in the [Audit log](/admin/activity) with its status.
 
 Use **Search settings** on the overview or inside an area to find settings by
 label, key prefix or related words. Search keeps letters and numbers from any
@@ -603,6 +753,8 @@ or script value, need an explicit danger confirmation. API clients must send
 the JSON boolean `confirm_danger: true` to `POST /api/admin/server-config`.
 Text such as `"yes"` or `"true"` and numbers such as `1` are rejected with
 HTTP 422 without saving.
+
+**Collections search word limit.** *Words of the any-word Collections pass* sets how many words of a long question the second, any-word pass of a Collections search uses when the all-words pass finds too little. It is 8 by default, which uses the first eight different words of the question. A lower number, at least 1 (a smaller one counts as 1), keeps the longest of the first 64 different words instead, which makes a long question cheaper to run on a very large corpus but ignores its shorter words in that pass. Common filler words are left out in both cases. It applies to every search that uses the Collections index, including the documents gathered for monitored indicators, takes effect on the next search and works on Postgres only.
 
 **Backup schedules.** On a VM deployed with the Terraform module, the nightly
 backup restores everything except the rows of the tables in
@@ -666,8 +818,9 @@ their own sign-in. It is off until you do two things in
 
 A listed tool is used only while it is a tool in passthrough mode (called
 live, not materialized into tables), enabled, and recorded
-as read-only on its source's page in [MCP sources](/admin/mcp-sources) (or
-with `agnes admin mcp tool update <tool_id> --no-mutating`), and only for an
+as not changing data (its **Access** on its source's page in
+[MCP sources](/admin/mcp-sources) is **Read-only** or **Marked read-only**, or
+set with `agnes admin mcp tool update <tool_id> --no-mutating`), and only for an
 enabled source where each person signs in with their own account. A tool that can change data is
 refused even for admins. Reports that already use a tool stop showing its
 numbers the next time they are opened after you remove it from the list,
@@ -709,7 +862,11 @@ the worker, the API or the gateway without host access. Use it after a
 change that needs a restart, or to free a job queue that a stuck job is
 holding: cancel that job's run first, then restart the worker. Each
 process shuts down the way a deploy stops it and is back within about a
-minute. You can restart only the workers that run one lane: `heavy` (data
+minute. When several processes run the same part, such as API replicas,
+they restart one at a time: the next one waits until the previous one
+is ready again, so the others keep answering and a restart of ten replicas
+takes about ten minutes. If a process is not back within five minutes, the
+next one restarts anyway. You can restart only the workers that run one lane: `heavy` (data
 syncs), `light` (scheduled maintenance), `agent` (background agent
 responses) or `extraction` (document extraction). On an instance that runs
 everything in one process, restarting
@@ -748,19 +905,6 @@ retries the identity lookup automatically; no restart is needed. Replacing
 the bot token also pauses mentions until Slack confirms the replacement
 bot's identity; a failed lookup does not reuse the previous bot's identity.
 Saving the same bot token again keeps the confirmed identity.
-
-When the Cloud chat provider is `kai-agent` and its engine secret is set,
-**Chat sandboxes — E2B API key** appears in the same page. Paste the E2B key
-there to store it in the secrets vault; it is never shown again. The key takes
-effect after the operator runs `sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply` on the server
-or at the next server boot. The apply restarts only the Kai engine and
-interrupts any turns running at that moment. The **E2B domain** field in the
-same panel picks which of the two E2B endpoints the key's team lives on,
-`e2b.dev` or `e2b-juliett.dev` (EU); "Not set here" keeps the deployment's
-setting. It takes effect the same way. The same settings are available as
-`agnes admin kai e2b-key status|set|clear` and `agnes admin kai e2b-domain
-set`. Storing the key or the domain requires the Postgres app-state backend; on a
-DuckDB-backed instance the save is refused with a message saying so.
 
 To send the instance's traces (model calls, agent turns) to your own
 OpenTelemetry collector, enter its address under **Trace export (OTLP)**
@@ -807,10 +951,15 @@ needs a region that serves it; the built-in Haiku default is Haiku 5.5, which
 `eu` serves. A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
-With the **vertex_request_labels** switch on, Vertex calls carry billing
-labels: `agnes_instance` (the instance's name) and, when the call has one,
-`agnes_workload` (chat, extraction, OCR and so on), which Google copies into
-the billing export. Chat models reached through Vertex's OpenAI-compatible
+Claude calls and Gemini generation calls on Vertex carry billing
+labels: `agnes_instance` (the instance's name: **Instance slug** under
+**AI → AI provider**, else the product events name, else the host of the
+public URL), `agnes_hostname` (the
+host of the public URL), when the call has one `agnes_workload` (chat,
+extraction, OCR and so on) and, on Google Cloud, `gcp_project_id` and
+`gcp_project_number` (the project the instance runs in), which Google copies
+into the billing export. An instance outside Google Cloud sends no `gcp_*`
+labels. Chat models reached through Vertex's OpenAI-compatible
 endpoint are not labelled. **AI → vertex → request_labels** adds your own fixed labels, such as
 a cost centre, or replaces `agnes_instance`. Keys and values use lowercase
 letters, digits, `_` and `-`; anything else is cleaned up. Keep the values few
@@ -845,17 +994,15 @@ size.
 Claude Haiku 5.5 (`claude-haiku-5-5`) is the built-in model for corporate
 memory, chat auto-titles, image transcription, scan OCR, anonymization, fact
 extraction, the store's security review and the AI key check, so enable Haiku
-5.5 in the project's Vertex Model Garden. Corporate memory uses it unless
-**Corporate memory → Memory model** names another model, and until it is
+5.5 in the project's Vertex Model Garden. Company memory uses it unless
+**Company memory → Memory model** names another model, and until it is
 enabled memory runs on the session analysis model and the server log says so.
 
 On Vertex AI the chat command line does its background work, such as reading a
-web page it fetched, on `claude-sonnet-4-5@20250929` unless told otherwise, and
-a project that has not enabled that model answers 404 to it. **Chat → Advanced
-settings → Model for chat background work on Vertex AI** names a model your
-project has enabled, for example `claude-haiku-5-5`, and applies to the
-next chat session. Turn on **Latest Haiku for chat background work on Vertex AI**
-in the same place to use the latest Haiku whenever that model is blank. It is
+web page it fetched, on the latest Haiku unless told otherwise, so enable Haiku
+in the project. **Chat → Advanced settings → Model for chat background work on
+Vertex AI** names another model your project has enabled, and applies to the
+next chat session; left blank, it uses the latest Haiku. It is
 separate from the model the chat answers with. An agent
 pinned to another model also needs this model listed in
 `chat.agent_api_utility_models`, or the call is refused.
@@ -863,44 +1010,63 @@ pinned to another model also needs this model listed in
 Chat can also run through an LLM gateway your organization runs, such as a
 LiteLLM proxy, so nothing goes to the AI company directly. Whoever runs the
 server first allows the gateway's address. Then, under **Chat → Advanced
-settings** in [Instance settings](/admin/server-config), turn on **Chat through
-your LLM gateway**, pick **Your LLM gateway** under **Where chat's model calls
-go**, enter the **LLM gateway address** and save (`agnes admin config apply`
+settings** in [Instance settings](/admin/server-config), pick **Your LLM
+gateway** under **Where chat's model calls go**, enter the **LLM gateway address** and save (`agnes admin config apply`
 sets the same `chat.llm.provider` and `chat.llm.gateway.base_url`). A gateway
 your instance does not use yet receives
 customer data, so {{ brand }} asks you to confirm it as a new subprocessor
 before it saves. Then add the gateway's key on the **Chat key** card under
 **Connections** in the Chat area, which shows a row for it as soon as the
 gateway is saved, or with `agnes admin ai-key set --chat-gateway`; the key is
-never shown again. Chat moves to the gateway when {{ brand }} restarts, so add
+never shown again. Chat moves to the gateway from its next message, so add
 the key first; from then on chats, their titles and **Test chat** go there,
 with the gateway's own key. The card reads **Uses your LLM gateway** once
-the switch, the address and the key are in place, and says what to do for each
-one that is missing. The gateway must answer to the Claude model names chat
-uses. With the switch off, chat on a gateway stops working rather than going to
-the AI company.
+the address and the key are in place, and says what to do for each one that is
+missing. The gateway must answer to the Claude model names chat uses.
+
+If your gateway also serves the other AI calls, add it once as a named provider
+instead (**Other compatible service**) and turn on **Also speaks the Anthropic
+format** with its Anthropic address, the part before `/v1/messages`. Its card
+then offers **Send chat's Claude calls here**, which sets chat to the gateway
+and uses that provider's own key, so there is no second address or key to keep.
+The action needs **Chat through your LLM gateway** on; chat moves from its
+next message. While chat uses the provider, you can't remove it or
+clear its Anthropic address until you send chat's Claude calls elsewhere.
 
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
-using is paused and kept, so the next message resumes it where it left off,
-but a paused sandbox still holds its memory. After **chat →
-kai_stop_paused_after_s** seconds paused (3600 by default, `0` to keep it
-paused), it is stopped instead: that releases its memory and keeps its files,
-and the chat's next message starts it again, which takes a second or so longer
-than resuming a paused one. **chat →
-kai_max_total_sandboxes** limits how many sandboxes one host keeps, running
-and paused together (20 by default, `0` for no limit). When a new chat needs
-one past the limit, the sandbox paused longest is removed first, together
-with the files its agent wrote; the conversation itself stays and continues
-in a fresh sandbox. A running sandbox is never removed, so when every one is
-in use the new chat is refused until one frees up. Lowering the limit takes
-effect within seconds. `agnes doctor` shows how many sandboxes the host is
-keeping against the limit. The limit applies to the `kai-agent` chat
-provider when its sandboxes run on the server itself.
+using is paused and kept, so the next message resumes it where it left off.
+**chat → paused_ttl_seconds** sets how long a paused sandbox is kept before it
+is removed (7 days by default); the conversation itself stays and continues in
+a fresh sandbox. **chat → docker_max_total_sandboxes** limits how many
+sandboxes one host keeps (10 by default). A running sandbox is never removed,
+so when every one is in use the new chat is refused until one frees up.
+The limit applies to the Docker chat provider, whose sandboxes run on the server itself.
 
 Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
 its feature is switched on.
+
+### Daily AI budget per person
+
+**Daily AI budget per person**, under Costs in [Instance settings](/admin/server-config),
+caps what one person may spend on AI in a UTC day, in US dollars. Their chat
+messages and the agent runs they start count toward the same budget; once it is
+spent, their next message is refused until midnight UTC. It is one amount for
+everyone, and a change applies after a restart.
+
+When one person needs more for a day, open their page from [People](/admin/users)
+and choose **Add extra budget** in **AI budget today**. The amount you give is
+added to the daily budget for the rest of the current UTC day, applies to their
+next message without a restart and ends at midnight UTC on its own. Giving an
+amount again the same day replaces the earlier one, and **Remove extra budget**
+(in the same dialog) takes it back. The section shows what they have spent today, the extra amount,
+who gave it and why. With super admin mode on, only a super admin changes the
+budget of a protected account. Every change is in the [Audit log](/admin/activity).
+
+From the command line (technical): `agnes admin user daily-budget show <email>`,
+`agnes admin user daily-budget set <email> 30 --reason "Month-end close"` and
+`agnes admin user daily-budget clear <email>`.
 
 ### AI providers in one list
 
@@ -922,8 +1088,8 @@ calls go to the main provider with its key, or in its Google Cloud project, and
 the chat key stays stored but is no longer used. After that, the main
 provider's card says it is used by {{ brand }}'s own AI calls and chat's Claude
 calls, and there is no separate card for chat. **Give chat its own provider…**
-on the main provider's card switches back to Anthropic with the chat key. Both
-apply after {{ brand }} restarts; use the banner at the top of the page. The
+on the main provider's card switches back to Anthropic with the chat key; add
+the chat key first if none is stored. Both apply from chat's next message. The
 action is unavailable, and says why, when the main provider can't run chat:
 it is not Anthropic or Google Cloud (Vertex AI), it has no key or project yet,
 or the server signs chat in to Anthropic in a way that can't use it. While chat
@@ -965,8 +1131,7 @@ Under the list, the area says which model does what:
 On the Copilot engine the rest of chat's model settings are in the **Chat
 models** group under **Advanced settings**: the model for agent runs, the
 three models **Automatic** picks from (for simple messages, harder work and
-the hardest work), the reasoning efforts, **Model choice in chat** with
-**Models people can choose**, and **Chat on models from other providers**.
+the hardest work), the reasoning efforts and **Models people can choose**.
 They moved there from **Server & operations**. Every picker offers only the models chat can run
 now. A model that needs a switch that is off shows greyed out with the switch
 to turn on, and a saved model that no provider serves any more stays shown as
@@ -974,8 +1139,8 @@ the current value until you pick another. The area's summary at the top names
 what {{ brand }}'s own work runs on and what chat runs on.
 
 Chat does not need a Claude provider on the Copilot engine. Connect an OpenAI
-or OpenAI-compatible provider as a named provider, turn on **Chat on models
-from other providers**, and pick its models for **Model for chat** and
+or OpenAI-compatible provider as a named provider, turn on **Route AI calls by
+task**, and pick its models for **Model for chat** and
 **Model for agent runs** (or leave either on **Automatic** and pick its models
 for the three models **Automatic** picks from). Chat then starts without an
 Anthropic key, and the **Chat key** card says no key is needed. While chat has
@@ -1046,7 +1211,7 @@ ignored:
   removed. A named provider your instance does not use yet receives customer
   data, so {{ brand }} asks you to confirm it as a new subprocessor before it
   saves. A gateway's address must also be allowed by whoever runs the server;
-  until it is, the save is refused. When **Chat on models from other providers** is on,
+  until it is, the save is refused. With **Route AI calls by task** on,
   an agent on the Copilot chat engine can also run on a model from an OpenAI
   or OpenAI-compatible named provider, or on a model that is not Claude from a
   Google Cloud (Vertex) one, which needs no key: set that model as the agent's
@@ -1142,8 +1307,8 @@ allow.
 
 The `agnes admin graph` commands for merging need a full admin credential, because
 they work on entities whatever collection they came from. The token `agnes login`
-creates isn't one, so these commands answer `403` with it. Run `agnes init --as-admin`
-or use a full-surface personal access token.
+creates isn't one, so these commands answer `403` with it. Run `agnes auth elevate`
+first, or use a full-surface personal access token.
 
 1. Build a list to review on the server (technical):
    `scripts/facts_merge_plan.py --out plan.json --csv plan.csv`. It only reads,
@@ -1207,10 +1372,27 @@ from forming in the first place:
   match is on the name, a different spelling of the name itself does not block
   the merge: the kept entity keeps its name and the other stays one of its
   names. A different value for any other attribute still turns the merge into a
-  review item. When matching entities cannot all be merged together, because
-  of their collections or a keep-apart, each one joins the first group, in
-  that same order, it can join with every member; the groups that result
-  become review items against each other.
+  review item. Entities with different values of the same Identifying
+  Attribute, such as two SKUs, are never merged, even when their names match.
+  An entity without that attribute that matches more than one of them, such as
+  a bare "Rain Shell" beside "Rain Shell RS-100" and "Rain Shell RS-200", is
+  merged with none of them. Both become review items. When matching entities
+  cannot all be merged together, because of their collections or a keep-apart,
+  each one joins the first group, in that same order, it can join with every
+  member; the groups that result become review items against each other.
+
+A third setting, **Match names that only start from a different word**, also
+off by default, adds one rule to both: a name of three or more words matches
+one that differs only in which word it starts from, such as "Grade-B Ripstop
+Polyester" and "Ripstop Polyester Grade-B", or "West Orchard Garden Store" and
+"Garden Store West Orchard". Swapped inner words ("Rubber Cork Grade-B" against
+"Cork Rubber Grade-B") never match, a name with a word made only of digits
+("ZX-1234-XL") never uses it, and a type whose ontology marks a person's name
+never uses it. Different values of an Identifying
+Attribute still turn the match into a review item. On its own it does nothing.
+A person-shaped name in a type that doesn't mark a person's name can match its
+own words turned around ("Ana Lucia Duarte" and "Duarte Ana Lucia"); mark the
+type's name `identity: person_name` in the ontology to stop it.
 
 Whether a match may join entities from different collections follows **Who can
 see a graph node**:
@@ -1256,15 +1438,18 @@ suggestions are listed in the order they build on each other: each counts only
 what the ones above it leave apart, and an attribute that joins nothing new is
 left out. A person name also says how many of its joins rest on initials alone.
 Each comes with
-a few example pairs it would join and how many of its joins would put together
-entities with different values of another identifier, such as two SKUs: a
-suggestion with any of those is probably wrong. Read the examples before you
+a few example pairs it would join and how many pairs it matches that hold
+different values of an identifier, such as two SKUs. The plan keeps those pairs
+apart, as the settings do, so they are not counted as joins. A suggestion with
+many of them is probably wrong. Read the examples before you
 mark one. Try a
 suggestion with the `--identity type.attribute=role` it prints, and mark it in
 the ontology once the plan looks right. Apply the plan as above, with
 `agnes admin graph merge --plan`. Add `--write-keys` once to record the names
 already in the graph, so the settings recognise them, and to keep together the
-names of every entity merged before; it merges nothing.
+names of every entity merged before; it merges nothing. With **Match names
+that only start from a different word** on, add `--word-order` to both, so the
+list, the suggestions and the recorded names include that rule.
 
 ## SharePoint
 
@@ -1353,7 +1538,7 @@ or unassigned.
 
 Normally a received batch is processed while the client waits, and when that
 is slow the client gives up and the batch is lost. With the `otlp_store_first`
-switch on in [Instance settings](/admin/server-config), {{ brand }} instead
+switch on (the default; [Instance settings](/admin/server-config)), {{ brand }} instead
 stores each batch first, answers the client at once and processes the batch
 within seconds in the background. The place where a batch waits is the
 telemetry inbox.
@@ -1379,7 +1564,7 @@ telemetry inbox.
 - Turning the switch off sends requests back to processing while the client
   waits; batches still in the inbox are processed anyway, so nothing is
   left behind.
-- With the `otlp_grouped_drain` switch also on, the background worker
+- With the `otlp_grouped_drain` switch also on (the default), the background worker
   processes up to 32 waiting batches at a time instead of one, so it keeps up
   with many more clients. The sessions it stores are the same; a group that
   fails is tried again or processed one batch at a time.
@@ -1389,7 +1574,7 @@ telemetry inbox.
 A person can run `agnes telemetry enable`, see it succeed, and still send
 nothing, for example when the helper that adds their token to Claude Code's
 requests cannot start on their machine. With the `quiet_telemetry` switch on
-in [Instance settings](/admin/server-config), the
+(the default; [Instance settings](/admin/server-config)), the
 [Telemetry](/admin/telemetry) page shows a **Telemetry gone quiet** section:
 everyone who holds a telemetry token minted before the quiet window, had a
 Claude Code or Codex session uploaded within it and from whom no telemetry
@@ -1405,12 +1590,17 @@ same. Use the list to ask, not to conclude.
 
 ### Is session telemetry arriving?
 
-With the `telemetry_health` switch on, the menu of the
+With the `telemetry_health` switch on (the default), the menu of the
 [Telemetry](/admin/telemetry) page opens **Telemetry health**: whether the
 receiver refused requests, how close it is to its limit, how far the usage
 reports are behind, and who is covered, for the last hour, 24 hours, 7 or 30
 days. It says what it cannot see and never claims that nothing was lost. See
 [Sending your Claude Code and Codex sessions](/documentation/session-telemetry).
+
+With the `telemetry_identity_assign` switch on, each identity under
+**Sessions without an account** has **Assign**: pick a person, or keep the
+suggested account, and its sessions move to them. Admins get an Inbox update
+when identities newly need an account.
 
 ### From the CLI (technical)
 
@@ -1420,11 +1610,18 @@ days. It says what it cannot see and never claims that nothing was lost. See
   waited, and failed batches by reason.
 - `agnes admin telemetry identities [--unassigned]`: the client
   identities seen through shared tokens. With the
+  `telemetry_identity_paging` switch on, each also shows how many of its
+  sessions are unassigned, `--with-unassigned-sessions` lists only the
+  identities that have some, most first, and the list ends with the total
+  and the `--cursor` for the next page (`--all` reads every page). With the
   `telemetry_identity_hints` switch on, each also shows a `hint`: the
   e-mails its sessions sent that matched no account.
-- `agnes admin telemetry claims <identity-id>`: what the identity's
-  telemetry from the last 7 days says about who sent it (needs the same
-  switch).
+- `agnes admin telemetry claims <identity-id>`: what the identity's stored
+  telemetry from the last 7 days says about who sent it, from the batches of
+  its latest 100 sessions (needs the same switch). When its database queries take too long the read stops with
+  an error; the limits are `session_telemetry.claims_statement_timeout_s`
+  (10 s) and `session_telemetry.claims_read_timeout_s` (20 s) in
+  `/admin/server-config`.
 - `agnes admin sessions list --identity <identity-id>`: that identity's
   sessions.
 - `agnes admin telemetry assign <identity-id> <e-mail or user id>` and
@@ -1437,9 +1634,27 @@ days. It says what it cannot see and never claims that nothing was lost. See
   in the section above (needs the `quiet_telemetry` switch).
 - `agnes admin telemetry health [--window 1h|24h|7d|30d] [--json]`: the same
   as the Telemetry health page (needs the `telemetry_health` switch).
+- `agnes admin telemetry worker-load [--window 15m|1h|6h|24h] [--limit N]
+  [--json]`: which routes use the server's CPU and how loaded each server
+  process is (needs the `worker_load_metrics` switch; see below).
 
 The same actions are in the admin API under `/api/admin/telemetry/ingest`,
-`/api/admin/telemetry/identities`, `/api/admin/telemetry/quiet` and `/api/admin/telemetry/health`.
+`/api/admin/telemetry/identities`, `/api/admin/telemetry/quiet`,
+`/api/admin/telemetry/health` and `/api/admin/telemetry/worker-load`.
+
+### What is the server busy with?
+
+When the server is slow and you need to know which requests cost it the most,
+turn on the `worker_load_metrics` switch in
+[Instance settings](/admin/server-config). From then on every server process
+records, once a minute, how many requests each route served, how long they
+took and how much processor time they used, how late its event loop ran, and
+how long requests waited for a database connection. It keeps seven days.
+`agnes admin telemetry worker-load` lists the routes by processor time and one
+line per server process; the `admin_telemetry_worker_load` tool returns the
+same. Nothing about who called or what was sent is stored, only route
+templates and numbers. Turn the switch off again when you are done: while it
+is off nothing is measured. It needs a Postgres-backed instance.
 
 ## After setup: keep an eye on things
 
@@ -1447,7 +1662,7 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   changes a user's setup. It is also where to look for what failed today.
   With super admin mode on, reading the audit log of everyone needs Audit log
   access, which only a super admin grants (see [Admin guide: people, groups and
-  access](/documentation/admin-access#super-admins-content-admins-and-the-two-rights)).
+  access](/documentation/admin-access#super-admins-content-admins-and-the-three-rights)).
   Queries on internal tables record the session and agent identifiers, the
   agent owner and caller, or the data-app viewer. Shared chat sessions record
   the session instead of naming one participant. Restricted sessions still
@@ -1464,6 +1679,10 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   such entries; the run's `tool_denials` count keeps the full number. Filter
   the action `chat.tool_denied` to count refusals per day, or run
   `agnes admin activity --action chat.tool_denied --since 24h`.
+- [Service workflows](/admin/service-workflows): the workflows that run for
+  the whole instance and the jobs {{ brand }} runs on its own schedule, with
+  each job's last run (point at it to see the last failure). A failing job also lands in your
+  Inbox (see [Admin guide: service workflows](/documentation/admin-instance-workflows#the-service-workflows-page)).
 - [Telemetry](/admin/telemetry): tool, skill and agent use, query activity
   and AI cost. Pick a time window, search the events, or narrow them by
   user, tool, source and event type; each filter shows how many events it
@@ -1473,6 +1692,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   shown as raw events; click a row to filter by it. Long results are paged,
   newest first, up to the first 50,000 events; narrow the filters to reach
   older ones. The Cost tile follows only the window and the user filter.
+  **MCP clients** counts the tool calls made over MCP in the window by the
+  client that made them (Claude Code, Cursor, a Claude connector), with how
+  many failed and how many people made them; a call recorded without a
+  client name shows as Unknown. The same counts:
+  `agnes admin telemetry mcp-clients`.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat
   transcripts, with cost and outcome, to review how people actually use
   {{ brand }}. The User, Model and Tag filters have a search box: type
@@ -1483,9 +1707,14 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   Its windows are calendar days in UTC: Today, the last 7 and the last 30.
   Tokens, cost and prompts are the ones each person sees on their own
   Activity page, counted on the day they happened (on an instance that keeps
-  its state in DuckDB, on the day the session started); sessions and hours
-  count sessions that started in the window. The trend charts count prompts
-  the same way, and everything else by the day a session started.
+  its state in DuckDB, on the day the session started), plus any of their
+  sessions recorded under their username without an account, which carry no
+  cost; sessions and hours count sessions that started in the window. The trend charts count prompts
+  and tokens the same way, and everything else by the day a session started.
+  For a range of up to 92 days, `agnes admin telemetry adoption-usage --since
+  YYYY-MM-DD --until YYYY-MM-DD` lists every person's tokens, prompts,
+  sessions and cost counted the same way (`--by day` for one row per person
+  and day).
   The Connector activity tile, column and trend count tool calls people make
   through Claude connectors, from a public address or a Claude web or desktop
   client. People who only use a connector appear in the user table with no
@@ -1495,13 +1724,47 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   Adoption page: their numbers count only sessions uploaded from their
   {{ brand }} workspace, not Codex or other folders (see
   [Session telemetry](/documentation/session-telemetry)).
+- [Artifacts](/admin/artifacts): how artifacts are used, exposed and
+  rendered, shown while Artifacts is on. Pick a window of 7, 30 or 90 days;
+  every number says what it counts and when it was read, and a gap says
+  "not measured" rather than 0. **Attention** lists what needs you (a stalled
+  preview queue, an unreachable artifact store, artifacts of deactivated
+  owners, public links without a password or with live data, failing
+  shared-data refreshes, viewer data held by the code review, failed
+  previews); the same conditions show in Needs fixing on the admin overview.
+  **Usage** shows totals (the same as `agnes admin artifacts usage`), recorded
+  version storage (stored artifact and page versions, not the whole bucket),
+  the owners by storage with their kind and state, and the publish surface
+  with its coverage. **Exposure** counts artifacts by who can open them and
+  lists those open outside the company, searchable by owner, email or
+  artifact id (and by title when you can read every artifact); **Turn off public link** ends one
+  link after you give a reason: the old link and its link words stop
+  working for everyone who has them, sharing with groups, people and guests
+  stays, and the owner gets your reason and can turn a new public link on. **Live data** shows data modes, data identities and the code
+  review. **Reading** shows reads, visits and what was never read; visits
+  are kept only as long as their retention. **Services** shows the preview
+  queue now and **Retry failed previews** (at most 500 at a time, with a
+  reason). You see owners, sizes and counts, never content; a title shows
+  only where Artifact handover would show it, everything else is "Hidden
+  artifact". The same numbers: `agnes admin artifacts overview --section usage`
+  and the `admin_artifacts_overview` tool.
+- [Data approvals](/admin/artifact-data-approvals): shown where **Live data
+  decided per person** is on. Everyone an admin allowed to see the live data of
+  one artifact although its service account may not serve them: the person, the
+  artifact, the service account and its tables, who allowed it and until when.
+  An approval that no longer holds says why, also one that a newer approval
+  replaced. A title shows only where you can open the artifact. Search by person or
+  filter by state. **Revoke…** takes one away; the
+  person keeps the document. Allow data in the artifact's Share dialog. The same
+  list: `agnes admin artifacts data-approvals` and the
+  `admin_artifacts_data_approvals` tool.
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
   with the proposed statement, where the evidence came from, who the
   knowledge reaches and its domain, the check result and the next step; opening a
   proposal shows each piece of evidence with the person and kind of source it
   came from (a chat links to its session transcript for people with Transcript access, which is audited), who decided it, and the checks with what each expects; its
-  [Corporate memory](/admin/improvement/items) tab is the approved knowledge
+  [Company memory](/admin/improvement/items) tab is the approved knowledge
   itself, with the conversations that used each item. The other tabs are
   conflicts between items, source gaps (data sources people found wrong or
   silent in conversation, which enter Review only when you promote one) and open
@@ -1523,10 +1786,10 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   were not grouped, also ones from another Conversation Topic; its panel lists
   them under Similar questions with **Merge** and **Merge all**, and nothing is
   merged until you choose to. When your organization has turned on **Route open
-  questions and source gaps to curators**, a question with no domain shows a
+  questions and source gaps to domain owners**, a question with no domain shows a
   **Suggested** domain, taken from the source gaps found in the same
   conversations or from the domain whose description and knowledge match its
-  wording. Only admins see a suggestion: the domain's curators see the question
+  wording. Only admins see a suggestion: the domain owners see the question
   once you confirm it, by picking it in the panel or by selecting rows and
   choosing **Confirm suggested domains**. Questions then sort by how many people asked, then how
   many conversations, then how long they have waited; a row marked **similar**
@@ -1534,20 +1797,23 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   takes the whole cluster; the panel lists the source gaps that would answer
   the question; and entries that only state that something is missing ("no
   definition exists for …") move to a **Not questions** view, out of the open
-  count and the curators' list. On the Source gaps tab, the **Status** filter
+  count and the domain owners' list. On the Source gaps tab, the **Status** filter
   shows Open, Resolved or Dismissed gaps, most people first. A gap that needs a
   fix at the source has **Resolve**, a knowledge gap keeps **Promote**, and
   every open gap can be dismissed, given a domain (**Set domain…**, or
   **Confirm suggested domains** for the selected gaps) or merged
   with the look-alike gaps it is marked **similar** to; a merge keeps one gap
-  with the people and conversations of all of them. The **Answers** column
+  with the people and conversations of all of them. With **Merge only source
+  gaps that are all alike** on, a group of similar gaps holds only gaps that
+  are each worded like every other one in it, so two unrelated gaps are never
+  marked similar because each looks like a third. The **Answers** column
   names the open questions the gap would answer. From the CLI: `agnes admin
   memory gaps list --status open|resolved|dismissed`, `domain <id> <domain>`,
   `confirm-domains <id>…` (also under `questions`),
   `merge <id> <id>…`, `resolve <id>` and `dismiss <id>`. With super admin mode on, all of this needs
   Transcript access: an admin without it sees the Open questions tab only when
   they curate a memory domain, and then reads that domain's questions without
-  their conversations and without these actions, as a curator does. An open
+  their conversations and without these actions, as a domain owner does. An open
   knowledge question keeps its history when
   {{ brand }} changes how it reads conversations and lists the Conversation
   Topics it keeps coming back in; `agnes admin memory questions show <id>`
@@ -1565,13 +1831,11 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   before each one's outcome was recorded, which together add up to the number
   found. It also lists the open memory proposals whose conversation evidence no stored
   signal backs any more; review them before you set the memory approval policy
-  to `auto` (`agnes admin memory pipeline`). Unless the `improvement_five_tabs`
-  switch is off, Improvement has five tabs instead: conflicts are a view of Review
+  to `auto` (`agnes admin memory pipeline`). Improvement has five tabs: conflicts are a view of Review
   (Filter → Action → Resolve conflict, which adds an Items involved column;
   settled ones are under Applied and Rejected), and Loop health and Impact are
   one [Health & impact](/admin/improvement/health) tab with an "Is it running"
-  and an "Is it helping" section under one 7, 14 or 30 day window. With **Honest numbers on Health & impact**
-  on under Corporate memory in [Instance settings](/admin/server-config), "Is it helping" counts the items
+  and an "Is it helping" section under one 7, 14 or 30 day window. "Is it helping" counts the items
   behind the conversations an item reached, so the two numbers agree; a Theme, Category or Topic shows its
   success rates only when both sides have at least 10 conversations, and counts otherwise. Where
   conversations an item reached succeeded at least 15 points less often than ones it didn't, a warning names
@@ -1579,6 +1843,21 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   must also hold inside its Topics, weighted by the conversations an item reached, so a place isn't flagged
   only because items reach its harder Topics more often. This is not a measure of effect,
   since who an item reaches isn't random, but it is where to look for an item that is wrong or out of date.
+  Both sides count only conversations a person
+  started that ran at least one turn. Scheduled, delegated and API runs and notification feeds are left
+  out, because they reach different items, or none, and succeed at different rates for reasons unrelated
+  to memory. The note under "Is it helping" says so.
+  With **Memory use report** on, `agnes admin memory use-report` shows, for each approved item, how many
+  conversations it was loaded into, how many searched for it and how many answers cited it, the context it
+  cost, and candidate misses: conversations where it may have applied but was neither loaded nor cited.
+  Candidates are a starting point to look at, not a confirmed count. Searched and cited are told apart only
+  in chat, and the searched, cited and candidate numbers need transcript access.
+  With **Memory use judge** on, a super admin can check those numbers with a model:
+  `agnes admin memory use-judge --max-usd 2` says how many calls a run would make and what they cost at most,
+  and adding `--confirm` starts it. The run stops before it would pass the cap, reads only each
+  conversation's summary and final answer, never a private conversation, and changes nothing in memory.
+  `agnes admin memory use-judge-result JOB_ID` shows, per item, how often it applied and was used when it
+  was loaded, and how many candidate misses the model confirmed.
   The reviewer table and the Approved number count what a person decided apart from what was approved or
   closed automatically. Memory domains are shared with groups on
   [Access](/admin/access) and created, renamed, deleted and restored with
@@ -1593,7 +1872,12 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   an estimate of the analysis cost. The page header shows how many sessions are waiting
   to be analyzed. Beside the success rate, **model opinion only** says how many
   verdicts rest on the model's reading alone, with no feedback, outcome or
-  recorded error behind them. A failed conversation in
+  recorded error behind them. With the `brain_use_metric` switch on, the
+  Overview tab also shows **Brain definitions**: of the conversations where a
+  metric, glossary entry or organisation memory item from the Brain applied,
+  the share where the answer used it without a problem, the task succeeded and
+  the person did not react negatively (**Used and accepted**), split by kind.
+  Only conversations analysed while the switch is on count. A failed conversation in
   which the assistant rightly withheld what was asked (someone's private
   information, a credential, or something your rules forbid) is a **Correct
   Refusal**: it leaves the success and failure rates, the Analyzed tile says how
@@ -1642,6 +1926,13 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   problem by itself. A run recorded as stopped, for example by a time or budget
   limit, counts as a technical failure whatever the model concluded. It costs no AI call and applies to conversations
   analysed from then on; a thumbs up or down still decides first.
+  An agent's task run (a handoff, or a scheduled task picking its work back up) hands its result to the
+  task's topic, so its own conversation often shows only the message that started it. When such a run
+  delivered its result, the model is shown that result as the run's last answer and judges the run by it;
+  a run that failed after delivering still counts as a failure. The result is read only once the topic has
+  been checked for sensitive content, and until then the run waits. Conversations analysed before this
+  change keep their verdict: their panel says the model was shown the conversation differently, and
+  **Re-extract now** analyses them again, one AI call each.
   `agnes admin session-analysis status` shows whether analysis is on, its
   model and schedule, and how many sessions are waiting, with how long the oldest
   has waited. A session waits once it has had no new event for 30 minutes. If
@@ -1650,12 +1941,12 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   It also shows how many changed sessions were skipped as unchanged in the
   last 7 days: a session that got new events but would send the model the
   same text as before is recorded without a new AI call, so it costs nothing.
-  Corporate Memory takes a chat conversation's Memory Signals once, and again
+  Company Memory takes a chat conversation's Memory Signals once, and again
   only when the conversation continues. After you re-analyse a conversation
-  that has not changed, its new Memory Signals stay out of Corporate Memory.
+  that has not changed, its new Memory Signals stay out of Company Memory.
   An admin with Transcript access can send them with
   `POST /api/admin/session-analysis/facets/chat/{thread_id}/capture`. It runs
-  the same capture Corporate Memory runs on its own and answers `stored`, or
+  the same capture Company Memory runs on its own and answers `stored`, or
   `unchanged` when nothing was written: the capture failed or ran out of time,
   or a newer capture of the conversation came first. Trying again is safe; a
   conversation that has continued since is refused. Memory Signals Corporate
@@ -1664,9 +1955,15 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
   Memory settings like any others, which can mean without anyone reviewing them
   first.
 - [Issue reports](/admin/issues): problems people reported, their
-  conversation, status and who holds each one. How reports reach your teams
-  or a support team, which settings to turn on and what to agree with your
-  operator are in
+  conversation, status and who holds each one. While session analysis is on,
+  {{ brand }} also files a report here when the same one of its own errors or
+  the same failing tool comes back across several people's conversations. An
+  action that changes something and was refused because nobody could approve
+  it is not filed: that refusal is how unattended runs are meant to behave.
+  Without a support tracker configured, these reports stay here; an issues
+  webhook, if one is set, still gets its short summary. How reports
+  reach your teams or a support team, which settings to turn on and what to
+  agree with your operator are in
   [Admin guide: setting up issue reporting](/documentation/admin-issue-reporting).
 - [Topic Findings](/admin/improvement/findings): while session analysis is on,
   {{ brand }} checks each Conversation Topic and Category once a day and
@@ -1720,7 +2017,7 @@ The same actions are in the admin API under `/api/admin/telemetry/ingest`,
 
 ### Hide weak search results
 
-By default, search returns the best few results even when none of them match: the weakest result of each source shows a score of 0.0, the strongest shows 1.0, and a question with no match in your documents still returns a full page. Turn on **Hide weak search results** under [Instance settings](/admin/server-config) (Knowledge & memory) to return only results that match. A document passage is kept when its match score on the query's content words reaches `knowledge.retrieval.min_lexical` (default 0.3; a passage with every query word once scores 0.5, so keep it below 0.5) or when its meaning is close enough (`knowledge.retrieval.min_cosine`, default 0.58). Question words such as "what" or "the" no longer count as a match, and each result shows its own score. A query that matches nothing now returns an empty result with the usual hint. Offline search on a laptop (`agnes search --local`) does not know this setting and keeps returning every candidate. Lower the two values if people miss documents they expect; raise them if unrelated results still show up. Changes apply on the next search.
+By default, search returns the best few results even when none of them match: the weakest result of each source shows a score of 0.0, the strongest shows 1.0, and a question with no match in your documents still returns a full page. Turn on **Hide weak search results** under [Instance settings](/admin/server-config) (Knowledge & memory) to return only results that match. A document passage is kept when its match score on the query's content words reaches `knowledge.retrieval.min_lexical` (default 0.3; a passage with every query word once scores 0.5, so keep it below 0.5) or when its meaning is close enough (`knowledge.retrieval.min_cosine`, default 0.5 with the bge-m3 model and 0.58 with bge-small). Question words such as "what" or "the" no longer count as a match, and each result shows its own score. A query that matches nothing now returns an empty result with the usual hint. Offline search on a laptop (`agnes search --local`) does not know this setting and keeps returning every candidate. Lower the two values if people miss documents they expect; raise them if unrelated results still show up. Changes apply on the next search.
 
 ### Memory search without embeddings
 
@@ -1740,7 +2037,8 @@ Taxonomy on [Session analysis](/admin/session-analysis):
   its Topics. Each row covers the window you chose: conversations, share of
   the placed conversations, success, the share of failures where the assistant answered badly rather
   than something breaking, and memory signals per conversation. It also shows
-  how success moved over the last four weeks. A rate shows its count, such as
+  how success moved week by week over the range you pick under **Success over
+  time** (the last four weeks unless you choose otherwise). A rate shows its count, such as
   "62% · 8 of 13". Below 10 conversations you see only the count, "3 of 8", and
   a trend counts only weeks with at least 10, otherwise it reads **Too few**.
   A Topic with no Category sits under **Not in a Category yet**, and its
@@ -1759,7 +2057,7 @@ Taxonomy on [Session analysis](/admin/session-analysis):
   were retired, and every admin edit, since the date you pick (a week ago by
   default).
 - Selecting a Theme, Category or Topic opens its detail: health, failure
-  types, memory signals and, with corporate memory on, success with and without a memory item (with counts; not a measure of effect, because who an item reaches isn't random and an item reaching a conversation doesn't mean it was used), all for the chosen window, then what it
+  types, memory signals and, with company memory on, success with and without a memory item (with counts; not a measure of effect, because who an item reaches isn't random and an item reaching a conversation doesn't mean it was used), all for the chosen window, then what it
   contains, its conversations count all time, its most typical
   conversations from all time with a link to its conversations in the chosen window, and its history. Its ⋯ menu renames,
   moves, merges or retires it. Each asks you to confirm and is recorded with
@@ -1769,6 +2067,45 @@ Taxonomy on [Session analysis](/admin/session-analysis):
 - On **Conversations**, filter by Theme, Category or Topic, by memory signal or
   by whether a memory item reached the conversation, and search the labels and
   summaries. Every word you type must appear.
+
+### Success since launch and snapshots
+
+**Success over time** on the Overview of
+[Session analysis](/admin/session-analysis) shows conversations, people and
+the success rate week by week. Pick **4 weeks**, **3 months**, **Since launch**
+or **All**. A week with fewer than 10 conversations is too few for a rate, so it
+is left out of the line, and the tile says how many weeks that was: two
+conversations in a week never read as a swing. Since launch starts on the
+**Launch date** under Session analysis in [Instance settings](/admin/server-config)
+(as YYYY-MM-DD), or at the first analysed conversation when it is empty. The
+same range sets the trend column of the Conversation Taxonomy.
+
+To keep a record of how adoption grew, for example at launch, after two months
+and after three, turn on **Save session analysis snapshots** under Session
+analysis in [Instance settings](/admin/server-config). **Snapshots** then
+appears below Success over time:
+
+- **Take snapshot** saves, as of now or of a day you pick, how many
+  conversations there were and how many people had them, and the success rate,
+  overall and by Theme, since the launch date and over the four weeks before.
+  It holds counts only: no names of people, no conversations and no summaries.
+- A snapshot of an earlier day is **back-dated**. It counts the conversations of
+  that time under the Themes that exist when you take it, and says so, because
+  the Themes themselves were discovered later.
+- **Compare…** puts two snapshots side by side: the change in conversations,
+  people and success rate, and each Theme as **New**, **Gone** or in both. A
+  Theme is followed by its identity, not its name: one renamed in between stays
+  one row under its later name, one merged into another or retired shows as
+  **Gone**, and one that was split off or discovered since shows as **New**.
+- Each snapshot's ⋯ menu exports it as Markdown, for a report, or as CSV, for a
+  spreadsheet.
+
+From the CLI: `agnes admin session-analysis history --range launch` shows the
+weeks, and `agnes admin session-analysis snapshots list`, `take --label
+"Two months in" [--as-of YYYY-MM-DD]`, `show <id>`, `compare <earlier> <later>`
+and `export <id> --format markdown|csv` work with snapshots. Admin agents read
+both through the `admin_session_analysis_history` tool; taking a snapshot is
+CLI and web only. Snapshots need an instance that keeps its state in Postgres.
 
 ### Curating the Conversation Taxonomy (technical)
 

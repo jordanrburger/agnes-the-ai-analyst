@@ -20,9 +20,11 @@ import { useUrlSearchTerm } from '../../patterns/listState'
 import { pluralize } from '../../patterns/pluralize'
 import { accessHref, membershipSourceLabel } from '../admin-user-detail/sections'
 import { jobRunMark } from '../data-app-detail/present'
+import { appDetailPage } from '../data-app-detail/paths'
 import { TOKEN_STATUS, computeStatus } from '../tokens/status'
 import type { TokenStatus } from '../tokens/types'
 import {
+  DIRECTORY_IMPORT_SCOPE_PREFIX,
   READ_DATA_SCOPE,
   SHAREPOINT_SITES_SCOPE,
   type AccountAppJob,
@@ -38,12 +40,14 @@ export function accountName(account: { name?: string | null; email: string }): s
 }
 
 export function boundAppHref(slug: string): string {
-  return `/apps/detail/${encodeURIComponent(slug)}`
+  return appDetailPage(slug, true)
 }
 
 export function scopeWords(scope: string): string {
   if (scope === READ_DATA_SCOPE) return 'Read data'
   if (scope.startsWith(SHAREPOINT_SITES_SCOPE)) return 'Register SharePoint sites'
+  if (scope.startsWith(DIRECTORY_IMPORT_SCOPE_PREFIX))
+    return `Refresh the directory source ${scope.slice(DIRECTORY_IMPORT_SCOPE_PREFIX.length)}`
   return scope
 }
 

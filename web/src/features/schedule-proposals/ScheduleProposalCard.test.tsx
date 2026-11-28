@@ -34,6 +34,8 @@ const row = (status: string, extra: Partial<ScheduleProposal> = {}): SchedulePro
   schedule_id: status === 'applied' ? 's1' : null,
   changed_fields: [],
   stale: false,
+  applied_in_turn: false,
+  undoable: false,
   created_at: '2026-10-29T08:00:00Z',
   expires_at: '2026-10-30T08:00:00Z',
   next_runs: [],
@@ -55,22 +57,32 @@ const renderCard = (status: string, extra: Partial<ScheduleProposal> = {}) => {
     current = row('applied', extra)
     return { proposal: current, schedule: null, applied: true }
   })
+  const undo = vi.fn(async () => {
+    current = row('undone', { ...extra, undoable: false })
+    return { proposal: current, schedule: null, undone: true }
+  })
   const client = {
     detail: async () => current,
     confirm,
     decline: vi.fn(),
+    undo,
   } as unknown as ScheduleProposalsClient
   render(
     <QueryClientProvider client={new QueryClient()}>
       <ScheduleProposalCard client={client} proposalId="p1" confirmUrl={null} />
     </QueryClientProvider>,
   )
-  return { confirm }
+  return { confirm, undo }
 }
 
 describe('scheduleProposalOf', () => {
   it('reads the proposal id when the card is on', () => {
     const out = { status: 'proposed', proposal_id: 'p1', confirm_in_chat: true, confirm_url: null }
+    expect(scheduleProposalOf(part(out))).toEqual({ id: 'p1', confirmUrl: null })
+  })
+
+  it('reads a change applied at once', () => {
+    const out = { status: 'applied', proposal_id: 'p1', confirm_in_chat: true, confirm_url: null }
     expect(scheduleProposalOf(part(out))).toEqual({ id: 'p1', confirmUrl: null })
   })
 
@@ -86,7 +98,7 @@ describe('ScheduleProposalCard', () => {
   it('creates the schedule from the card and then links to it', async () => {
     const { confirm } = renderCard('pending')
     await screen.findByText('Daily report')
-    fireEvent.click(screen.getAllByRole('button')[0] as HTMLElement)
+    fireEvent.click(screen.getAllByRole('button').at(-1) as HTMLElement)
     await waitFor(() => expect(confirm).toHaveBeenCalledWith('p1'))
     await waitFor(() => expect(screen.queryAllByRole('button')).toHaveLength(0))
     expect(screen.getByRole('link').getAttribute('href')).toContain('schedule=s1')
@@ -102,9 +114,9 @@ describe('ScheduleProposalCard', () => {
       before: terms('daily 09:00', 'Every day at 09:00'),
       after: terms('daily 08:16', 'Every day at 08:16'),
     })
-    await screen.findByText('Every day at 08:16')
-    expect(screen.getByText('Every day at 09:00')).toBeTruthy()
-    fireEvent.click(screen.getAllByRole('button')[0] as HTMLElement)
+    await screen.findByRole('img', { name: /^New: .* at 8:16/ })
+    expect(screen.getByRole('img', { name: /^Now: .* at 9:00/ })).toBeTruthy()
+    fireEvent.click(screen.getAllByRole('button').at(-1) as HTMLElement)
     await waitFor(() => expect(confirm).toHaveBeenCalled())
   })
 
@@ -117,6 +129,16 @@ describe('ScheduleProposalCard', () => {
     })
     await screen.findAllByText('Daily report')
     expect(screen.queryAllByRole('button')).toHaveLength(0)
+  })
+
+  it('shows a schedule created at once and undoes it', async () => {
+    const out = { status: 'applied', proposal_id: 'p1', confirm_in_chat: true, confirm_url: null }
+    expect(scheduleProposalOf(part(out))?.id).toBe('p1')
+    const { undo, confirm } = renderCard('applied', { applied_in_turn: true, undoable: true })
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(undo).toHaveBeenCalledWith('p1'))
+    await waitFor(() => expect(screen.queryAllByRole('button')).toHaveLength(0))
+    expect(confirm).not.toHaveBeenCalled()
   })
 
   it('offers nothing to press once declined', async () => {

@@ -442,9 +442,9 @@ def session_content_withheld(session_id: str | None) -> bool:
     if not session_id:
         return False
     try:
-        from src.source_access.session_audience import repository_touched
+        from src.source_access.session_audience import withheld_from_admins
 
-        return repository_touched(session_id)
+        return withheld_from_admins(session_id)
     except Exception:  # noqa: BLE001
         logger.warning("otel: could not read whether a session read a Personal Knowledge Repository; withholding")
         return True
@@ -1116,13 +1116,16 @@ STREAM_ERROR_MESSAGE_MAX_CHARS = 300
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
 
 
-def _bounded_stream_error_message(data: dict[str, Any]) -> str | None:
-    error = data.get("error")
-    message = error.get("message") if isinstance(error, dict) else None
+def bounded_error_message(message: object) -> str | None:
     if not isinstance(message, str):
         return None
     cleaned = _CONTROL_CHARS.sub(" ", message).strip()
     return cleaned[:STREAM_ERROR_MESSAGE_MAX_CHARS] or None
+
+
+def _bounded_stream_error_message(data: dict[str, Any]) -> str | None:
+    error = data.get("error")
+    return bounded_error_message(error.get("message") if isinstance(error, dict) else None)
 
 
 def _summarize_sse(body: bytes, *, capture_response_metadata: bool = False) -> dict[str, Any]:

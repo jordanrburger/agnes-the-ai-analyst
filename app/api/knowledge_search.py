@@ -202,6 +202,23 @@ def _open_route(result: dict, corpus_slugs: dict[str, str] | None = None) -> dic
     return {"path": _result_web_path(result, corpus_slugs)}
 
 
+def _add_page_urls(results: list[dict[str, Any]], user: Any) -> None:
+    from src.brain_pages.sync import enabled, page_urls_for_items
+
+    hits = [h for h in results if h.get("type") == "knowledge" and h.get("origin") == "organisation"]
+    if not hits or not enabled():
+        return
+    try:
+        urls = page_urls_for_items((str(h["id"]) for h in hits), user)
+    except Exception:
+        logger.warning("knowledge search: Brain page links unavailable", exc_info=True)
+        return
+    for hit in hits:
+        url = urls.get(str(hit["id"]))
+        if url:
+            hit["page_url"] = url
+
+
 def _accessible_plugins(user) -> list[dict[str, Any]]:
     """Marketplace plugins the caller may see, fail-closed.
 
@@ -212,7 +229,7 @@ def _accessible_plugins(user) -> list[dict[str, Any]]:
     instance-wide "does not exist" for every user-facing surface, grants
     notwithstanding.
 
-    A restricted principal (co-session or agent-session) gets its live
+    A restricted principal (agent-session) gets its live
     intersection, never its owner's set, like every other source here.
     """
     from src.marketplace_filter import plugin_hidden_on_this_instance
@@ -232,7 +249,7 @@ def _accessible_plugins(user) -> list[dict[str, Any]]:
         user_id = user.get("id")
         if not user_id:
             return []
-        if admin_reach(user_id, rolling_out=True):
+        if admin_reach(user_id):
             return _live(marketplace_plugins_repo().list_all())
         granted = set(resource_grants_repo().list_resource_ids_for_user(user_id, ResourceType.MARKETPLACE_PLUGIN.value))
         if not granted:
@@ -516,6 +533,8 @@ def knowledge_search(
         decision_hits=decision_hits,
         k=k,
     )
+    if memory_hits and not check_runner:
+        _add_page_urls(results, user)
     bearer = request.headers.get("authorization", "").lower().startswith("bearer ")
     analyst_thread = client_session_id if bearer else None
     usage_thread = (CHAT_SOURCE, chat_session_id) if chat_session_id else (ANALYST_SOURCE, analyst_thread)
@@ -666,8 +685,8 @@ def _caller_can_read_digest(user, digest_id: str) -> bool:
     ``require_resource_access(ResourceType.KNOWLEDGE_DIGEST, ...)`` gates the
     content endpoint below with, exposed as a plain boolean so the manifest
     builder can filter a whole list without raising per row. Admin
-    short-circuits via ``can_access``; ``SessionPrincipal`` co-session
-    callers route through ``can_access_session`` instead — the
+    short-circuits via ``can_access``; restricted principals
+    route through ``can_access_session`` instead — the
     ``_accessible_corpus_ids`` idiom (``app/api/collections.py``).
     """
     if isinstance(user, PRINCIPAL_TYPES):

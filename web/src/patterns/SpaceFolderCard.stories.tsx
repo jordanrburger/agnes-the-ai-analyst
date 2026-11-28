@@ -8,14 +8,13 @@ const meta = {
     docs: {
       description: {
         component:
-          'A Space as a folder-shaped tile: the pocket holds its first artifacts as named sheets, the frosted front carries its count, and its name sits in the caption under the tile like any artifact. Hovering lifts the sheets; an empty space shows a dashed sheet outline.',
+          'A Space as a folder-shaped tile: the pocket holds its first artifacts as named sheets, a plain front flap closes it, and its name and count sit in the caption under the tile like any artifact. Hovering lifts the sheets; an empty space shows a dashed sheet outline.',
       },
     },
   },
   decorators: [(Story) => <div style={{ width: 300 }}>{Story()}</div>],
   args: {
     seed: 'space',
-    label: <span>3 artifacts</span>,
   },
 } satisfies Meta<typeof SpaceFolderCard>
 

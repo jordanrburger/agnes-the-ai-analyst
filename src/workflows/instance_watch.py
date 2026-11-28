@@ -4,7 +4,14 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
-from src.workflows.errors import FEATURE_DISABLED, NOT_AUTHORIZED, RUN_TIME_LIMIT, WORKFLOW_PAUSED
+from src.workflows.errors import (
+    AUTHORITY_UNAVAILABLE,
+    FEATURE_DISABLED,
+    NOT_AUTHORIZED,
+    NOT_SENT,
+    RUN_TIME_LIMIT,
+    WORKFLOW_PAUSED,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +27,11 @@ TRANSIENT_CODES = frozenset(
         RUN_TIME_LIMIT,
         "upstream_unavailable",
         FEATURE_DISABLED,
+        "link_lookup_failed",
+        "start_check_failed",
+        "plan_changed",
+        AUTHORITY_UNAVAILABLE,
+        NOT_SENT,
     }
 )
 LASTING_CODES = frozenset(
@@ -30,6 +42,7 @@ LASTING_CODES = frozenset(
         "service_account_changed",
         "job_not_found",
         "job_params_changed",
+        "job_params_invalid",
         "app_not_runnable",
         "job_link_irreconcilable",
         "job_stop_unconfirmed",
@@ -38,13 +51,22 @@ LASTING_CODES = frozenset(
         "job_identity_changed",
         NOT_AUTHORIZED,
         "authority_revoked",
+        "job_has_schedule",
+        "invalid_input",
+        "disclosure_unverifiable",
+        "epoch_mismatch",
+        "owner_changed",
+        "contract_drift",
+        "contract_not_pinned",
+        "subject_inactive",
     }
 )
-IGNORED_CODES = frozenset({WORKFLOW_PAUSED})
+IGNORED_CODES = frozenset({WORKFLOW_PAUSED, "activation_inactive"})
 
 OUTAGE_SOURCE = "workflow"
 STALE_SOURCE = "workflow-stale"
 OUTAGE_KEY = "outage"
+PAUSED_KEY = "paused"
 STALE_KEY = "stale"
 DEFAULT_FRESHNESS_MINUTES = 60
 CANDIDATES_PER_SWEEP = 200
@@ -105,7 +127,7 @@ def sweep(now: datetime) -> int:
         try:
             paused += int(evaluate(artifact_id, owner, now)["paused_now"])
         except Exception:
-            logger.warning("instance workflow %s could not be checked", artifact_id, exc_info=True)
+            logger.warning("service workflow %s could not be checked", artifact_id, exc_info=True)
     return paused
 
 
@@ -125,7 +147,7 @@ def _audit_pause(artifact_id: str, state: dict[str, Any]) -> None:
         },
     )
     logger.warning(
-        "instance workflow %s paused after a %s error (%s)", artifact_id, classify(state.get("code")), state.get("code")
+        "service workflow %s paused after a %s error (%s)", artifact_id, classify(state.get("code")), state.get("code")
     )
 
 
@@ -133,9 +155,9 @@ def _outage(state: dict[str, Any]) -> Any:
     from app.services.service_problems import Problem
 
     event = state["event"]
-    detail = " ".join(str(state.get("error") or "").split())[:ERROR_CHARS] or None
+    detail = _detail(state)
     if state["paused_reason"] == "failure_threshold":
-        return Problem(OUTAGE_KEY, "Paused after an error; an admin resumes it once the cause is fixed", detail)
+        return Problem(PAUSED_KEY, "Paused after an error; an admin resumes it once the cause is fixed", detail)
     if event == "outcome_unknown":
         return Problem(OUTAGE_KEY, "Sent something whose result is not known; check it and settle the run", detail)
     if event in ("failed", "blocked") and classify(state.get("code")) == "transient":
@@ -143,21 +165,34 @@ def _outage(state: dict[str, Any]) -> Any:
     return None
 
 
+def _detail(state: dict[str, Any]) -> str | None:
+    error = " ".join(str(state.get("error") or "").split())
+    code = str(state.get("code") or "")
+    tail = f" Code for support: {code}." if code else ""
+    text = (error[: ERROR_CHARS - len(tail)] + tail).strip()
+    return text or None
+
+
 def _publish(artifact_id: str, state: dict[str, Any], now: datetime) -> None:
     event = state["event"]
-    if event in ("retired", "success"):
+    paused = state.get("paused_reason") == "failure_threshold"
+    if event == "retired" or (event == "success" and not paused):
         _report(OUTAGE_SOURCE, artifact_id, [], state)
         _report(STALE_SOURCE, artifact_id, [], state)
         return
     if event in ("failed", "blocked") and classify(state.get("code")) == "ignored":
         return
-    outage = _outage(state) if event != "none" else None
-    if outage is None and state["paused_reason"] == "failure_threshold" and not _outage_open(artifact_id):
+    outage = _outage(state) if event not in ("none", "success") else None
+    if outage is None and paused and PAUSED_KEY not in _open_keys(artifact_id):
         outage = _outage(state)
     if outage is not None:
         _report(OUTAGE_SOURCE, artifact_id, [outage], state)
-    if _outage_open(artifact_id) and now - state["fresh_since"] > freshness_limit():
+    if not _open_keys(artifact_id):
+        return
+    if now - state["fresh_since"] > freshness_limit():
         _report_escalation(artifact_id, state)
+    elif event == "success":
+        _report(STALE_SOURCE, artifact_id, [], state)
 
 
 def _report_escalation(artifact_id: str, state: dict[str, Any]) -> None:
@@ -168,22 +203,58 @@ def _report_escalation(artifact_id: str, state: dict[str, Any]) -> None:
     _report(STALE_SOURCE, artifact_id, [problem], state)
 
 
-def _outage_open(artifact_id: str) -> bool:
+def _open_keys(artifact_id: str) -> set[str]:
     from app.services.service_problems import EVENT_PREFIX, KIND
     from src.repositories import notifications_inbox_repo
 
     prefix = f"{EVENT_PREFIX}{OUTAGE_SOURCE}:{artifact_id}:"
-    return bool(notifications_inbox_repo().open_by_event_prefix(KIND, prefix))
+    return {
+        str(row["event_key"]).removeprefix(prefix)
+        for row in notifications_inbox_repo().open_by_event_prefix(KIND, prefix)
+    }
 
 
-def _report(source: str, artifact_id: str, problems: list[Any], state: dict[str, Any]) -> None:
+def report_job_failure(job_run_id: str, problems: list[Any]) -> bool:
+    from app.services.service_problems import Problem
+    from src.data_apps.jobs import INSTANCE_WORKFLOW_TRIGGER_PREFIX
+    from src.repositories import artifacts_repo, data_app_jobs_repo, workflow_runs_repo, workflow_watch_repo
+
+    owner = owner_id()
+    jobs = data_app_jobs_repo()
+    found = jobs.get_run_by_id(job_run_id)
+    job_run = jobs.get_run(str(found["app_id"]), str(found["job_name"]), job_run_id) if found else None
+    prefix = f"{INSTANCE_WORKFLOW_TRIGGER_PREFIX}{owner}:"
+    trigger = str((job_run or {}).get("triggered_by") or "")
+    if owner is None or not trigger.startswith(prefix):
+        return False
+    root = workflow_runs_repo().get(trigger.removeprefix(prefix))
+    if root is None or root["owner_user_id"] != owner:
+        return False
+    artifact_id = str(root["artifact_id"])
+    artifact = artifacts_repo().get(artifact_id) or {}
+    said = "; ".join(f"{p.title}: {p.body}" if p.body else p.title for p in problems)
+    problem = Problem(
+        OUTAGE_KEY,
+        "Its job reports a failure; the run has not ended yet",
+        " ".join(said.split())[:ERROR_CHARS] or None,
+    )
+    with workflow_watch_repo().evaluation_lock(artifact_id):
+        if _open_keys(artifact_id):
+            return False
+        _report(OUTAGE_SOURCE, artifact_id, [problem], {"title": artifact.get("title")}, complete=False)
+    return True
+
+
+def _report(
+    source: str, artifact_id: str, problems: list[Any], state: dict[str, Any], *, complete: bool = True
+) -> None:
     from app.services.service_problems import report_problems
 
     title = " ".join(str(state.get("title") or "workflow").split())[:120]
     report_problems(
         f"{source}:{artifact_id}",
         problems,
-        complete=True,
-        label=f"Instance workflow {title}",
-        url=f"/workflows/{artifact_id}",
+        complete=complete,
+        label=f"Service workflow {title}",
+        url=f"/admin/service-workflows/{artifact_id}",
     )

@@ -64,7 +64,7 @@ class WatchChannelCreate(BaseModel):
         max_length=w.MAX_INSTRUCTION_CHARS,
         description="agent channels: what the agent does with each digest of changes.",
     )
-    deliver_to: Literal["agnes", "telegram", "slack"] = Field(
+    deliver_to: Literal["agnes", "telegram", "slack", "google_chat"] = Field(
         default="agnes", description="agent channels: where the agent's answer reaches you."
     )
     digest_minutes: int = Field(
@@ -93,13 +93,21 @@ class WatchChannelUpdate(BaseModel):
         "in the same request (409 auth_header_reentry_required).",
     )
     instruction: str | None = Field(default=None, max_length=w.MAX_INSTRUCTION_CHARS)
-    deliver_to: Literal["agnes", "telegram", "slack"] | None = None
+    deliver_to: Literal["agnes", "telegram", "slack", "google_chat"] | None = None
     digest_minutes: int | None = Field(default=None, ge=0, le=w.MAX_DIGEST_MINUTES)
     active: bool | None = None
     is_default: bool | None = Field(default=None, description="true = make this your default channel.")
     auth_header: AuthHeaderIn | None = Field(
         default=None,
         description="url channels: omit to keep the header, an object to replace it, null to remove it.",
+    )
+
+
+class WatchUpdate(BaseModel):
+    events: list[_Event] = Field(
+        min_length=1,
+        description="Change kinds to deliver from now on — version, comment, read, expiry. Kinds the watch "
+        "already has stay allowed; adding read or expiry needs you to manage the artifact (owner or Editor).",
     )
 
 
@@ -142,7 +150,8 @@ def _person(user: Any) -> str:
 def list_watch_channels(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """Your channels, your default (``default_channel_id``), the surfaces an
     agent channel can deliver to right now (``surfaces``) and why one is not
-    (``surface_status``: ``ready`` / ``not_linked`` / ``not_configured``),
+    (``surface_status``: ``ready`` / ``not_linked`` / ``not_reachable`` /
+    ``not_configured``; ``google_chat`` only while Google Chat is on),
     and the per-user channel cap."""
     return w.list_channels(_person(user))
 
@@ -324,7 +333,7 @@ def list_watches(
 
     user, pub, level = ctx
     if all_users:
-        if not admin_reach(user, rolling_out=True):
+        if not admin_reach(user):
             raise HTTPException(status_code=403, detail={"error": "admin_only", "message": "?all=true is for admins"})
         rows = svc.list_all_watches(pub["id"])
         log_safe(
@@ -364,6 +373,36 @@ def create_watch(body: WatchCreate, ctx: Any = Depends(_require_read), svc: Any 
         action="artifact.watch.create",
         resource=pub["id"],
         params={"watch_id": row["id"], "channel_id": row["channel_id"], "events": row["events"]},
+    )
+    return row
+
+
+@router.patch(
+    "/api/artifacts/{artifact_id}/watches/{watch_id}",
+    response_model=ArtifactWatch,
+    response_model_exclude_unset=True,
+)
+def update_watch(
+    watch_id: str, body: WatchUpdate, ctx: Any = Depends(_require_read), svc: Any = Depends(_service)
+) -> dict:
+    """Change which kinds of change one of your watches delivers. The watch
+    keeps its id and anything already queued for its channel's next digest.
+    Kinds the watch already has stay allowed; a kind it gains passes the same
+    check as a new watch (read and expiry only while you can manage the
+    artifact)."""
+    user, pub, level = ctx
+    uid = _person(user)
+    try:
+        row = svc.update_watch(
+            actor=_actor(user, level=level), artifact_id=pub["id"], watch_id=watch_id, events=body.events
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    log_safe(
+        user_id=uid,
+        action="artifact.watch.update",
+        resource=pub["id"],
+        params={"watch_id": watch_id, "events": row["events"]},
     )
     return row
 

@@ -2,12 +2,15 @@ import { Button, Select } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { humanError } from '../../api/errorMessages'
-import { ListRow, ListSearch, Timestamp } from '../../patterns'
+import { ListRow, ListSearch } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
+import { ACCESS_REQUEST_CLOSED } from '../artifact-access/api'
 import { toast } from '../../patterns/toast'
 import type { LeadControls } from '../share-dialog/ShareDialog'
 import { KEYS, type AccessRequestItem, type ArtifactDetailApi } from './api'
+import { approveRefusal } from './requestOutcome'
+import { RequestRow } from './RequestRow'
 import { REQUEST_ROLES, requestRoleLabel } from './shareTargets'
 import type { SharingRole } from './sharing'
 
@@ -72,13 +75,17 @@ export function ShareRequests({
       .decideAccessRequest(id, decision, decision === 'approve' && quickShare ? level : undefined)
       .then(
         (result) => {
-          toast.success(
-            result.status === 'resolved'
-              ? `${name} already had access, so nothing was changed`
-              : decision === 'approve'
-                ? `Shared with ${name} as ${requestRoleLabel(result.granted_level ?? level)}`
-                : `Declined ${name}'s request`,
-          )
+          if (result === null) {
+            committed.current.delete(id)
+            toast.info(ACCESS_REQUEST_CLOSED)
+          } else
+            toast.success(
+              result.status === 'resolved'
+                ? `${name} already had access, so nothing was changed`
+                : decision === 'approve'
+                  ? `Approved. ${name} can open it as ${requestRoleLabel(result.granted_level ?? level)}`
+                  : `Declined ${name}'s request`,
+            )
           setHidden((current) => ({ ...current, [id]: true }))
           dropPhase(id)
           void queryClient.invalidateQueries({ queryKey: KEYS.accessRequests(artifactId) })
@@ -90,7 +97,7 @@ export function ShareRequests({
         (error: unknown) => {
           committed.current.delete(id)
           dropPhase(id)
-          toast.error(`Could not answer ${name}. ${humanError(error)} Try again.`)
+          toast.error(`Could not answer ${name}. ${humanError(error)}`)
           void queryClient.invalidateQueries({ queryKey: KEYS.accessRequests(artifactId) })
           finish(true)
         },
@@ -139,7 +146,7 @@ export function ShareRequests({
     controls?.begin()
     setPhases((current) => ({ ...current, [request.id]: { decision, level, sending: false } }))
     entry.dismiss = toast(
-      decision === 'approve' ? `Sharing with ${name}…` : `Declining ${name}'s request…`,
+      decision === 'approve' ? `Approving ${name}…` : `Declining ${name}'s request…`,
       '',
       {
         action: { label: 'Undo', onClick: () => undo(request.id) },
@@ -173,10 +180,6 @@ export function ShareRequests({
         style={{ color: 'var(--ds-text-secondary)' }}
       >
         Waiting for access · {formatNumber(pendingRows.length)}
-        <span className="tw:font-normal" style={{ color: 'var(--ds-text-muted)' }}>
-          {' '}
-          · Share and Decline apply right away
-        </span>
       </h3>
       {(pendingRows.length > QUICK_FILTER_THRESHOLD || term !== '') && (
         <ListSearch
@@ -199,7 +202,7 @@ export function ShareRequests({
                 title={name}
                 sub={
                   phase.decision === 'approve'
-                    ? `${requestRoleLabel(phase.level)} · Sharing…`
+                    ? `${requestRoleLabel(phase.level)} · Approving…`
                     : 'Declining…'
                 }
                 action={
@@ -209,7 +212,7 @@ export function ShareRequests({
                       size="small"
                       aria-label={
                         phase.decision === 'approve'
-                          ? `Undo sharing with ${name}`
+                          ? `Undo approving ${name}'s request`
                           : `Undo declining ${name}'s request`
                       }
                       onClick={() => undo(request.id)}
@@ -221,20 +224,11 @@ export function ShareRequests({
               />
             )
           return (
-            <ListRow
+            <RequestRow
               key={request.id}
-              interactive={false}
-              title={name}
-              sub={
-                <>
-                  {request.requester.name && request.requester.email
-                    ? `${request.requester.email} · `
-                    : ''}
-                  <Timestamp value={request.created_at} />
-                </>
-              }
-              note={request.message || undefined}
-              action={
+              request={request}
+              name={name}
+              actions={
                 <div className="tw:flex tw:items-center tw:gap-1">
                   {quickShare && (
                     <Select
@@ -261,10 +255,11 @@ export function ShareRequests({
                   <Button
                     variant="secondary"
                     size="small"
-                    aria-label={`Share with ${name}`}
+                    aria-label={`Approve ${name}'s request`}
+                    disabledReason={approveRefusal(request)}
                     onClick={() => answer(request, 'approve')}
                   >
-                    {quickShare ? 'Share' : 'Share as Reader'}
+                    Approve
                   </Button>
                 </div>
               }

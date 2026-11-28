@@ -252,3 +252,34 @@ def test_next_crawl_drops_cursors_a_running_crawl_restored(registration, monkeyp
     save_state(cid, stale)
     site_registration.sweep_purged_leftovers(cid)
     assert "b!drive-s-proj" not in (load_state(cid).get("delta_links") or {})
+
+
+def test_registrar_token_name_from_an_odd_connection_name_is_plain_and_bounded(registration):
+    from src.repositories import access_token_repo, source_connections_repo
+
+    client, admin = registration["client"], registration["admin"]
+    odd = client.post(
+        "/api/admin/source-connections",
+        json={"name": "sales", "source_type": "sharepoint", "config": {"tenant_id": "t", "client_id": "c"}},
+        headers=admin,
+    )
+    assert odd.status_code == 201, odd.text
+    cid = odd.json()["id"]
+    source_connections_repo().update(cid, name="sales\u202e\nteam" + "z" * 300)
+    named = client.put(
+        f"/api/admin/sharepoint/connections/{cid}/site-registration",
+        json={"service_account_ids": ["registrar-bot"], "group_ids": [registration["group_id"]]},
+        headers=admin,
+    )
+    assert named.status_code == 200, named.text
+
+    minted = client.post(
+        f"/api/admin/sharepoint/connections/{cid}/site-registration/tokens",
+        json={"service_account_id": "registrar-bot"},
+        headers=admin,
+    )
+
+    assert minted.status_code == 201, minted.text
+    name = access_token_repo().get_by_id(minted.json()["id"])["name"]
+    assert len(name) == 200
+    assert name.startswith("SharePoint site registration: sales team")

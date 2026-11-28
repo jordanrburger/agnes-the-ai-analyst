@@ -1,4 +1,5 @@
 import type { components } from '../../../api/schema'
+import { withSearch } from '../../../patterns/listState'
 import type { NoticeSearch } from '../notices/search'
 import { call, type ApiClient } from './client'
 
@@ -14,7 +15,7 @@ export type NoticeCursor = { before: string; id: string }
 export const noticesKeys = {
   all: ['wallet', 'notices'] as const,
   list: (filter: NoticeSearch) =>
-    ['wallet', 'notices', 'list', filter.kind ?? '', filter.status ?? ''] as const,
+    ['wallet', 'notices', 'list', filter.kind ?? '', filter.status ?? '', filter.q ?? ''] as const,
 }
 
 export function noticesApi(api: ApiClient) {
@@ -24,6 +25,7 @@ export function noticesApi(api: ApiClient) {
         limit: NOTICE_LIMIT,
         ...(filter.kind ? { kind: filter.kind } : {}),
         ...(filter.status ? { status: filter.status } : {}),
+        ...withSearch(filter.q),
         ...(cursor ? { before: cursor.before, before_id: cursor.id } : {}),
       }
       const body = await call(api.GET('/api/v1/wallet/notices', { params: { query } }))

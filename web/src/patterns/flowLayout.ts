@@ -1,9 +1,10 @@
 import type { ELK as ElkApi, ElkNode, LayoutOptions } from 'elkjs/lib/elk-api'
+import type { IdentityName } from './identityColors'
 import type { StatusTone } from './statusWords'
 
 export type FlowTone = 'trigger' | 'agent' | 'action' | 'person' | 'flow'
 
-export type FlowShape = 'card' | 'gate' | 'stack' | 'pill' | 'end' | 'group'
+export type FlowShape = 'card' | 'gate' | 'stack' | 'pill' | 'end' | 'group' | 'slot'
 
 export type FlowGlyph =
   | 'agent'
@@ -22,6 +23,16 @@ export type FlowGlyph =
   | 'artifact'
   | 'page'
   | 'locked'
+  | 'add'
+  | 'app'
+  | 'database'
+  | 'plug'
+  | 'globe'
+  | 'mail'
+  | 'phone'
+  | 'message'
+  | 'ticket'
+  | 'tasks'
 
 export interface FlowNodeSpec {
   id: string
@@ -31,15 +42,26 @@ export interface FlowNodeSpec {
   title: string
   kindLabel?: string
   detail?: string
+  note?: string
+  noteTarget?: string
   logo?: string
   parent?: string
   href?: string
   openable?: boolean
   branches?: boolean
+  scope?: 'branch' | 'decision'
+  unit?: string
   lane?: string
 }
 
 export interface FlowLane {
+  id: string
+  label: string
+  color?: IdentityName
+  glyph?: FlowGlyph
+}
+
+export interface FlowInsert {
   id: string
   label: string
 }
@@ -50,6 +72,7 @@ export interface FlowEdgeSpec {
   to: string
   label?: string
   title?: string
+  insert?: FlowInsert
 }
 
 export interface FlowStatus {
@@ -57,6 +80,11 @@ export interface FlowStatus {
   label: string
   finished?: boolean
   skipped?: boolean
+}
+
+export interface FlowProblem {
+  count: number
+  label: string
 }
 
 export interface Point {
@@ -72,31 +100,7 @@ export interface PlacedNode {
   height: number
   parent?: string
   group: boolean
-  anchor?: boolean
-  lane?: string
-}
-
-export interface PlacedLane {
-  id: string
-  label: string
-  y: number
-  height: number
-}
-
-export interface PlacedBracket {
-  group: string
-  x: number
-  y: number
-  width: number
-  height: number
-  head: boolean
-}
-
-export interface PlacedRail {
-  group: string
-  x: number
-  y1: number
-  y2: number
+  unit?: string
 }
 
 export interface PlacedEdge {
@@ -115,29 +119,71 @@ export interface FlowLayout {
   width: number
   height: number
   vertical: boolean
-  lanes?: PlacedLane[]
-  brackets?: PlacedBracket[]
-  rails?: PlacedRail[]
+  wrapped: boolean
 }
 
 export const NARROW_PX = 640
 export const SHRINK_TO_STACK = 0.72
 export const GROW_BACK_TO_ROW = 0.9
 export const MAX_FLOW_NODES = 402
-export const LANES_STACK_AT = 3
-export const LANES_STACK_BACK = 2.7
+export const SLOT_SIZE = 32
+export const WRAP_STEP = 64
+export const FIT_PADDING = 0.1
+export const MAX_FRAME = 1600
+const INSERT_CLEAR = 14
+const FOLD_MARGIN = 12
+const ROW_GAP = 48
+const JOG = 14
+const TRACK = 8
+const LABEL_TRACK = 26
+const FOLD_SLACK = 1.2
+const FOLD_EDGE = FOLD_MARGIN + JOG + TRACK
 
 const GROUP_PADDING = '[top=38,left=16,bottom=16,right=16]'
 const EMPTY_GROUP = { width: 200, height: 84 }
 
-export function nodeSize(spec: Pick<FlowNodeSpec, 'shape'>, narrow: boolean): [number, number] {
+export const CARD_TYPE = {
+  padY: 10,
+  border: 1,
+  gap: 1,
+  kindLine: 16,
+  titleLine: 18,
+  titleLines: 2,
+  detailLine: 16,
+} as const
+
+export function cardTypeVars(): Record<string, string> {
+  return {
+    '--flow-card-pad-y': `${CARD_TYPE.padY}px`,
+    '--flow-card-gap': `${CARD_TYPE.gap}px`,
+    '--flow-kind-line': `${CARD_TYPE.kindLine}px`,
+    '--flow-title-line': `${CARD_TYPE.titleLine}px`,
+    '--flow-detail-line': `${CARD_TYPE.detailLine}px`,
+  }
+}
+
+export function cardHeight(spec: Pick<FlowNodeSpec, 'kindLabel' | 'detail' | 'note'>): number {
+  const t = CARD_TYPE
+  const frame = 2 * (t.padY + t.border)
+  const kind = spec.kindLabel ? t.kindLine + t.gap : 0
+  const detail = spec.detail ? t.detailLine + t.gap : 0
+  const note = spec.note ? t.detailLine + t.gap : 0
+  return frame + t.titleLine * t.titleLines + kind + detail + note
+}
+
+export function nodeSize(
+  spec: Pick<FlowNodeSpec, 'shape' | 'kindLabel' | 'detail' | 'note'>,
+  narrow: boolean,
+): [number, number] {
   switch (spec.shape) {
     case 'pill':
       return [narrow ? 150 : 176, 38]
     case 'end':
       return [96, 38]
+    case 'slot':
+      return [SLOT_SIZE, SLOT_SIZE]
     default:
-      return [narrow ? 200 : 212, 74]
+      return [narrow ? 200 : 212, cardHeight(spec)]
   }
 }
 
@@ -154,16 +200,17 @@ export function nextVertical(
   current: boolean,
   availableWidth: number,
   rowWidth: number | null,
-  lanes = false,
+  wrap = false,
 ): boolean {
   if (availableWidth < NARROW_PX) return true
-  if (lanes) {
-    if (rowWidth === null || rowWidth <= 0) return false
-    return rowWidth > availableWidth * (current ? LANES_STACK_BACK : LANES_STACK_AT)
-  }
-  if (rowWidth === null || rowWidth <= 0) return false
+  if (wrap || rowWidth === null || rowWidth <= 0) return false
   const ratio = availableWidth / rowWidth
   return current ? ratio < GROW_BACK_TO_ROW : ratio < SHRINK_TO_STACK
+}
+
+export function wrapWidth(availableWidth: number): number {
+  const room = (availableWidth - 24) / (1 + FIT_PADDING)
+  return Math.max(WRAP_STEP, Math.floor(room / WRAP_STEP) * WRAP_STEP)
 }
 
 export function elkOptions(vertical: boolean, narrow: boolean): LayoutOptions {
@@ -171,10 +218,10 @@ export function elkOptions(vertical: boolean, narrow: boolean): LayoutOptions {
     'elk.algorithm': 'layered',
     'elk.direction': vertical ? 'DOWN' : 'RIGHT',
     'elk.edgeRouting': 'ORTHOGONAL',
-    'elk.layered.spacing.nodeNodeBetweenLayers': vertical ? '44' : '48',
+    'elk.layered.spacing.nodeNodeBetweenLayers': vertical ? '34' : '40',
     'elk.spacing.nodeNode': narrow ? '22' : '26',
     'elk.spacing.edgeLabel': '4',
-    'elk.layered.spacing.edgeNodeBetweenLayers': '18',
+    'elk.layered.spacing.edgeNodeBetweenLayers': '16',
     'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
     'elk.layered.nodePlacement.bk.fixedAlignment': 'BALANCED',
     'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
@@ -253,6 +300,7 @@ export function readElkResult(
   edges: readonly FlowEdgeSpec[],
   vertical: boolean,
   narrow: boolean,
+  wrapped = false,
 ): FlowLayout {
   const placed: PlacedNode[] = []
   const walk = (list: readonly ElkNode[], parent: string | undefined) => {
@@ -266,6 +314,7 @@ export function readElkResult(
         height: item.height ?? 0,
         parent,
         group: spec?.shape === 'group',
+        unit: spec?.unit,
       })
       if (item.children) walk(item.children, item.id)
     }
@@ -300,6 +349,7 @@ export function readElkResult(
     width: result.width ?? 0,
     height: result.height ?? 0,
     vertical,
+    wrapped,
   }
 }
 
@@ -320,40 +370,230 @@ export async function layoutFlow(
   edges: readonly FlowEdgeSpec[],
   vertical: boolean,
   narrow: boolean,
-  lanes?: readonly FlowLane[],
+  available?: number,
 ): Promise<FlowLayout> {
-  const result = await (await engine()).layout(buildElkGraph(nodes, edges, vertical, narrow))
-  const base = readElkResult(result, nodes, edges, vertical, narrow)
-  return lanes ? placeLanes(base, nodes, edges, lanes) : base
+  const elk = await engine()
+  const result = await elk.layout(buildElkGraph(nodes, edges, vertical, narrow))
+  const row = readElkResult(result, nodes, edges, vertical, narrow)
+  if (vertical || available === undefined) return row
+  const target = wrapWidth(available)
+  const folded = foldRows(row, target)
+  if (folded.width <= target * FOLD_SLACK) return folded
+  const tall = await elk.layout(buildElkGraph(nodes, edges, true, narrow))
+  const stacked = readElkResult(tall, nodes, edges, true, narrow)
+  return viewScale(stacked, available) > viewScale(folded, available) ? stacked : folded
 }
 
-export function layoutKey(
-  nodes: readonly FlowNodeSpec[],
-  edges: readonly FlowEdgeSpec[],
-  lanes: readonly FlowLane[] | undefined,
-): string {
+export function frameHeight(layout: FlowLayout, width: number, narrow: boolean): number {
+  const fit = Math.min(1, Math.max(width - 24, 1) / Math.max(layout.width, 1))
+  return Math.round(
+    narrow
+      ? Math.min(Math.max(240, layout.height * narrowZoom(width, layout.width) + 56), MAX_FRAME)
+      : Math.min(
+          Math.max(260, layout.height * fit + 64),
+          layout.vertical || layout.wrapped ? MAX_FRAME : 640,
+        ),
+  )
+}
+
+export function viewScale(layout: FlowLayout, width: number): number {
+  const pad = 1 + FIT_PADDING
+  return Math.min(
+    1,
+    width / (Math.max(layout.width, 1) * pad),
+    frameHeight(layout, width, false) / (Math.max(layout.height, 1) * pad),
+  )
+}
+
+interface Band {
+  left: number
+  right: number
+  top: number
+  bottom: number
+  dy: number
+}
+
+function columnsOf(roots: readonly PlacedNode[]): { right: number; ids: string[]; left: number }[] {
+  const columns: { left: number; right: number; ids: string[] }[] = []
+  for (const node of [...roots].sort((a, b) => a.x - b.x)) {
+    const last = columns[columns.length - 1]
+    if (last && node.x < last.right) {
+      last.right = Math.max(last.right, node.x + node.width)
+      last.ids.push(node.id)
+    } else columns.push({ left: node.x, right: node.x + node.width, ids: [node.id] })
+  }
+  return columns
+}
+
+type Column = { left: number; right: number; ids: string[] }
+
+function keepUnitsWhole(columns: Column[], roots: readonly PlacedNode[]): Column[] {
+  const unitOf = new Map(
+    roots.flatMap((node) => (node.unit ? [[node.id, node.unit] as const] : [])),
+  )
+  const reach = new Map<string, [number, number]>()
+  columns.forEach((column, index) => {
+    for (const id of column.ids) {
+      const unit = unitOf.get(id)
+      if (!unit) continue
+      const [lo, hi] = reach.get(unit) ?? [index, index]
+      reach.set(unit, [Math.min(lo, index), Math.max(hi, index)])
+    }
+  })
+  const out: Column[] = []
+  for (let i = 0; i < columns.length; i++) {
+    let end = i
+    for (let again = true; again;) {
+      again = false
+      for (const [lo, hi] of reach.values()) {
+        if (lo <= end && hi > end) {
+          end = hi
+          again = true
+        }
+      }
+    }
+    const group = columns.slice(i, end + 1)
+    out.push({
+      left: (columns[i] as Column).left,
+      right: Math.max(...group.map((column) => column.right)),
+      ids: group.flatMap((column) => column.ids),
+    })
+    i = end
+  }
+  return out
+}
+
+export function foldRows(row: FlowLayout, width: number): FlowLayout {
+  const roots = row.nodes.filter((node) => node.parent === undefined)
+  if (row.vertical || row.width <= width) return row
+  const room = width - 2 * FOLD_EDGE
+  const bands: Band[] = []
+  const bandOf = new Map<string, number>()
+  for (const column of keepUnitsWhole(columnsOf(roots), roots)) {
+    const current = bands[bands.length - 1]
+    if (current && column.right - current.left <= room) current.right = column.right
+    else
+      bands.push({
+        left: column.left,
+        right: column.right,
+        top: Infinity,
+        bottom: -Infinity,
+        dy: 0,
+      })
+    for (const id of column.ids) bandOf.set(id, bands.length - 1)
+  }
+  if (bands.length < 2) return row
+  const grow = (index: number, y1: number, y2: number) => {
+    const band = bands[index] as Band
+    band.top = Math.min(band.top, y1)
+    band.bottom = Math.max(band.bottom, y2)
+  }
+  for (const node of roots) grow(bandOf.get(node.id) as number, node.y, node.y + node.height)
+  const crossing = row.edges.filter((edge) => {
+    const a = bandOf.get(edge.from)
+    const b = bandOf.get(edge.to)
+    if (a === undefined || b === undefined || edge.points.length < 2) return false
+    if (a !== b) return true
+    for (const point of edge.points) grow(a, point.y, point.y)
+    return false
+  })
+  const gapsOf = (edge: PlacedEdge): number[] => {
+    const from = bandOf.get(edge.from) as number
+    const to = bandOf.get(edge.to) as number
+    return to > from + 1 ? [from, to - 1] : [Math.max(0, to - 1)]
+  }
+  const tracks = new Map<number, PlacedEdge[]>()
+  for (const edge of crossing)
+    for (const gap of gapsOf(edge)) tracks.set(gap, [...(tracks.get(gap) ?? []), edge])
+  const offset = new Map<string, number>()
+  const spread = new Map<number, number>()
+  for (const [gap, lane] of tracks) {
+    let at = 0
+    lane.forEach((edge, i) => {
+      if (i > 0) at += edge.label || lane[i - 1]?.label ? LABEL_TRACK : TRACK
+      offset.set(`${gap}:${edge.id}`, at)
+    })
+    spread.set(gap, at)
+  }
+  const gapHeight = (index: number) => ROW_GAP + (spread.get(index) ?? 0)
+  let cursor = FOLD_MARGIN
+  bands.forEach((band, index) => {
+    band.dy = cursor - band.top
+    cursor = band.bottom + band.dy + gapHeight(index)
+  })
+  const height = cursor - gapHeight(bands.length - 1) + FOLD_MARGIN
+  const shift = (index: number, point: Point): Point => {
+    const band = bands[index] as Band
+    return { x: point.x - band.left + FOLD_EDGE, y: point.y + band.dy }
+  }
+  const trackY = (gap: number, edge: PlacedEdge): number => {
+    const over = bands[gap] as Band
+    const middle = over.bottom + over.dy + gapHeight(gap) / 2
+    return middle - (spread.get(gap) ?? 0) / 2 + (offset.get(`${gap}:${edge.id}`) ?? 0)
+  }
+  const span = Math.max(...bands.map((band) => band.right - band.left))
+  const rails = crossing.filter((edge) => gapsOf(edge).length > 1)
+  const nodes = row.nodes.map((node) => {
+    const index = bandOf.get(node.id)
+    return index === undefined ? node : { ...node, ...shift(index, node) }
+  })
+  const edges = row.edges.map((edge): PlacedEdge => {
+    const a = bandOf.get(edge.from)
+    const b = bandOf.get(edge.to)
+    if (a === undefined || b === undefined || edge.points.length < 2) return edge
+    if (a === b) {
+      const points = edge.points.map((point) => shift(a, point))
+      return { ...edge, points, labelAt: edge.labelAt ? shift(a, edge.labelAt) : null }
+    }
+    const gaps = gapsOf(edge)
+    const last = gaps[gaps.length - 1] as number
+    const lane = tracks.get(last) as PlacedEdge[]
+    const y = trackY(last, edge)
+    const start = shift(a, edge.points[0] as Point)
+    const end = shift(b, edge.points[edge.points.length - 1] as Point)
+    const step = JOG + Math.min(lane.indexOf(edge), 1) * TRACK
+    const out = start.x + step
+    const into = end.x - step
+    const rail = FOLD_EDGE + span + JOG + rails.indexOf(edge) * TRACK
+    const from = gaps.length > 1 ? rail : out
+    const lead =
+      gaps.length > 1
+        ? [
+            { x: out, y: trackY(gaps[0] as number, edge) },
+            { x: rail, y: trackY(gaps[0] as number, edge) },
+            { x: rail, y },
+          ]
+        : [{ x: out, y }]
+    const points = [
+      start,
+      { x: out, y: start.y },
+      ...lead,
+      { x: into, y },
+      { x: into, y: end.y },
+      end,
+    ]
+    const labelled = lane.filter((other) => other.label)
+    const share = (labelled.indexOf(edge) + 1) / (labelled.length + 1)
+    const labelAt = { x: Math.min(from, into) + Math.abs(from - into) * share, y }
+    return { ...edge, points, labelAt: edge.label ? labelAt : null }
+  })
+  return { nodes, edges, width: span + 2 * FOLD_EDGE, height, vertical: false, wrapped: true }
+}
+
+export function layoutKey(nodes: readonly FlowNodeSpec[], edges: readonly FlowEdgeSpec[]): string {
   return [
     nodes
       .map(
         (n) =>
-          `${n.id}|${n.shape}|${n.glyph}|${n.parent ?? ''}|${n.lane ?? ''}|${n.branches ? 1 : 0}`,
+          `${n.id}|${n.shape}|${n.glyph}|${n.parent ?? ''}|${n.branches ? 1 : 0}|${n.scope ?? ''}|${n.unit ?? ''}|${nodeSize(n, false)[1]}`,
       )
       .join(';'),
     edges.map((e) => `${e.from}>${e.to}|${e.label ?? ''}`).join(';'),
-    (lanes ?? []).map((l) => `${l.id}=${l.label}`).join(','),
   ].join('#')
 }
 
 export function edgeTitles(edges: readonly FlowEdgeSpec[]): Map<string, string | undefined> {
   return new Map(edges.map((edge, index) => [`e${index}`, edge.title || edge.label]))
-}
-
-export function captionFor(kind: string | undefined, lane: string | undefined): string {
-  if (!lane) return kind ?? ''
-  if (!kind) return lane
-  const a = kind.toLowerCase()
-  const b = lane.toLowerCase()
-  return a === b || `${a}s` === b || `${b}s` === a ? kind : `${kind} · ${lane}`
 }
 
 export function orthogonal(points: readonly Point[], vertical: boolean): Point[] {
@@ -385,6 +625,37 @@ const longest = (segments: readonly Segment[]): Segment | undefined =>
     (top, s) => (!top || s.length > top.length ? s : top),
     undefined,
   )
+
+export function pointAlong(points: readonly Point[], fraction: number): Point {
+  const first = points[0]
+  if (!first) return { x: 0, y: 0 }
+  const lengths = points
+    .slice(1)
+    .map((p, i) => Math.hypot(p.x - (points[i] as Point).x, p.y - (points[i] as Point).y))
+  let left = lengths.reduce((sum, length) => sum + length, 0) * fraction
+  for (const [i, length] of lengths.entries()) {
+    const a = points[i] as Point
+    const b = points[i + 1] as Point
+    if (left <= length && length > 0) {
+      const t = left / length
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+    }
+    left -= length
+  }
+  return points[points.length - 1] as Point
+}
+
+export function insertPoint(
+  points: readonly Point[],
+  label?: { at: Point; text: string } | null,
+): Point {
+  const middle = pointAlong(points, 0.5)
+  if (!label) return middle
+  const reach = labelSize(label.text)[0] / 2 + INSERT_CLEAR
+  const clear = (p: Point) =>
+    Math.abs(p.x - label.at.x) > reach || Math.abs(p.y - label.at.y) > INSERT_CLEAR + 10
+  return [middle, pointAlong(points, 0.8), pointAlong(points, 0.2)].find(clear) ?? middle
+}
 
 export function labelOnPath(points: readonly Point[]): Point {
   const segments: Segment[] = []
@@ -434,6 +705,37 @@ export function marksStatus(status: FlowStatus): boolean {
   return !status.finished && !status.skipped
 }
 
+export function usedLanes(
+  nodes: readonly FlowNodeSpec[],
+  lanes: readonly FlowLane[] | undefined,
+): FlowLane[] {
+  const used = new Set(
+    nodes
+      .filter((spec) => spec.shape !== 'group' && spec.shape !== 'slot')
+      .map((spec) => spec.lane),
+  )
+  return (lanes ?? []).filter((lane) => used.has(lane.id))
+}
+
+export function readingOrder(nodes: readonly FlowNodeSpec[]): Map<string, number> {
+  const ids = new Set(nodes.map((spec) => spec.id))
+  const kids = new Map<string, FlowNodeSpec[]>()
+  for (const spec of nodes) {
+    const key = spec.parent !== undefined && ids.has(spec.parent) ? spec.parent : ''
+    kids.set(key, [...(kids.get(key) ?? []), spec])
+  }
+  const out = new Map<string, number>()
+  const visit = (key: string) => {
+    for (const spec of kids.get(key) ?? []) {
+      if (out.has(spec.id)) continue
+      out.set(spec.id, out.size)
+      visit(spec.id)
+    }
+  }
+  visit('')
+  return out
+}
+
 export function roundedPath(points: readonly Point[], radius = 10): string {
   const first = points[0]
   if (!first) return ''
@@ -472,819 +774,93 @@ export function absolutize(nodes: readonly PlacedNode[]): PlacedNode[] {
   })
 }
 
-export const LANE_LABEL_W = 116
-export const LANE_PAD = 14
-export const ANCHOR_SIZE = 10
-const LANE_TAIL = 28
-const LANE_SLOT = 12
-const LANE_TRACK = 12
-const LANE_GAP = 26
-const LANE_MIN_BAND = 92
-const LANE_PAD_TOP = 20
-const LANE_PAD_BOTTOM = 14
-const BRACKET_HEADER = 40
-const BRACKET_FOOT = 10
-const ROW_TRACK = 10
-const LABEL_MAX = 34
-const SPREAD_STEP = 24
-const STUB = 6
-const EXIT_RISE = 10
-const EXIT_CLEAR = 34
-
-interface Entry {
-  id: string
-  kind: 'card' | 'S' | 'J'
-  group?: string
-  w: number
-  h: number
-  oy: number
-  order: number
-  value: number
-  lane: number
+export interface Box {
   x: number
   y: number
-  topo: number
+  width: number
+  height: number
 }
 
-interface Link {
+export function handleAt(box: Box, out: boolean, vertical: boolean): Point {
+  if (vertical) return { x: box.x + box.width / 2, y: out ? box.y + box.height : box.y }
+  return { x: out ? box.x + box.width : box.x, y: box.y + box.height / 2 }
+}
+
+export interface DropZone {
   id: string
-  from: string
-  to: string
-  label?: string
-  title?: string
-  draw: boolean
-  back: boolean
+  edges: readonly string[]
+  lines: readonly (readonly Point[])[]
+  boxes: readonly Box[]
 }
 
-type Mode = 'same' | 'long' | 'back'
-
-interface Plan {
-  link: Link
-  mode: Mode
-  straight: boolean
-  ge: number
-  gb: number
-  row: number
-  sy: number
-  ty: number
-  ry: number
-  stubX: number
-  exit?: 'top' | 'bottom'
-  segE?: Seg
-  segB?: Seg
-}
-
-interface Seg {
-  gutter: number
-  a: number
-  b: number
-  track: number
-}
-
-const clipLabel = (text: string): string =>
-  text.length > LABEL_MAX ? `${text.slice(0, LABEL_MAX - 1).trimEnd()}…` : text
-
-function assignTracks(items: { a: number; b: number }[]): number[] {
-  const order = items
-    .map((_, i) => i)
-    .sort((p, q) => {
-      const x = items[p] as { a: number; b: number }
-      const y = items[q] as { a: number; b: number }
-      return x.a - y.a || x.b - y.b || p - q
-    })
-  const ends: number[] = []
-  const out: number[] = Array.from<number>({ length: items.length }).fill(0)
-  for (const index of order) {
-    const item = items[index] as { a: number; b: number }
-    let track = ends.findIndex((end) => end + 4 < item.a)
-    if (track < 0) {
-      track = ends.length
-      ends.push(item.b)
-    } else ends[track] = item.b
-    out[index] = track
-  }
-  return out
-}
-
-const dedupe = (points: Point[]): Point[] =>
-  points.filter(
-    (p, i) => i === 0 || p.x !== (points[i - 1] as Point).x || p.y !== (points[i - 1] as Point).y,
-  )
-
-export function occupiedLanes(
-  nodes: readonly FlowNodeSpec[],
-  lanes: readonly FlowLane[] | undefined,
-): Set<number> {
-  const used = new Set<number>()
-  if (!lanes) return used
-  const laneIndex = new Map(lanes.map((lane, i) => [lane.id, i]))
-  for (const spec of nodes) {
-    const i = spec.lane === undefined ? undefined : laneIndex.get(spec.lane)
-    if (i !== undefined && spec.shape !== 'group') used.add(i)
-  }
-  return used
-}
-
-export function placeLanes(
-  base: FlowLayout,
-  nodes: readonly FlowNodeSpec[],
+export function dropZones(
+  layout: FlowLayout,
   edges: readonly FlowEdgeSpec[],
-  lanes: readonly FlowLane[] | undefined,
-): FlowLayout {
-  if (!lanes || lanes.length === 0 || base.vertical) return base
-  const laneIndex = new Map(lanes.map((lane, i) => [lane.id, i]))
-  const used = occupiedLanes(nodes, lanes)
-  const occ = [...used].sort((a, b) => a - b)
-  if (occ.length < 2) return base
-  const occIndex = new Map(occ.map((laneDef, i) => [laneDef, i]))
-  const laneCount = occ.length
-  const mid = Math.floor((laneCount - 1) / 2)
-
-  const kids = new Map<string, string[]>()
-  for (const spec of nodes) {
-    if (spec.parent) kids.set(spec.parent, [...(kids.get(spec.parent) ?? []), spec.id])
+  allowed: ReadonlySet<string>,
+): DropZone[] {
+  const boxes = new Map(absolutize(layout.nodes).map((node) => [node.id, node]))
+  const zones = new Map<string, { edges: string[]; lines: (readonly Point[])[]; boxes: Box[] }>()
+  const zone = (id: string) => {
+    const found = zones.get(id) ?? { edges: [], lines: [], boxes: [] }
+    zones.set(id, found)
+    return found
   }
-  const specs = new Map(nodes.map((spec) => [spec.id, spec]))
-  const isGroup = (id: string) => specs.get(id)?.shape === 'group' && kids.has(id)
-  const entryOf = (id: string) => (isGroup(id) ? `S:${id}` : id)
-  const exitOf = (id: string) => (isGroup(id) ? `J:${id}` : id)
-  const abs = new Map(absolutize(base.nodes).map((n) => [n.id, n]))
-
-  const entries: Entry[] = []
-  const byId = new Map<string, Entry>()
-  const push = (entry: Entry) => {
-    entries.push(entry)
-    byId.set(entry.id, entry)
+  for (const id of allowed) {
+    const box = boxes.get(id)
+    if (box) zone(id).boxes.push(box)
   }
-  for (const spec of nodes) {
-    const blank = {
-      w: 0,
-      h: 0,
-      oy: 0,
-      order: entries.length,
-      value: 0,
-      lane: -1,
-      x: 0,
-      y: 0,
-      topo: 0,
-    }
-    if (isGroup(spec.id)) {
-      push({ ...blank, id: `S:${spec.id}`, kind: 'S', group: spec.id })
-      push({ ...blank, id: `J:${spec.id}`, kind: 'J', group: spec.id, order: entries.length })
-      continue
-    }
-    const placed = abs.get(spec.id)
-    const [dw, dh] = nodeSize(spec, false)
-    const laneDef = spec.lane === undefined ? undefined : laneIndex.get(spec.lane)
-    push({
-      ...blank,
-      id: spec.id,
-      kind: 'card',
-      w: placed?.width || dw,
-      h: placed?.height || dh,
-      oy: (placed?.y ?? 0) + (placed?.height ?? dh) / 2,
-      lane: laneDef === undefined ? -1 : (occIndex.get(laneDef) ?? -1),
-    })
-  }
-
-  const links: Link[] = []
-  edges.forEach((edge, index) => {
-    if (!byId.has(entryOf(edge.to)) || !byId.has(exitOf(edge.from))) return
-    links.push({
-      id: `e${index}`,
-      from: exitOf(edge.from),
-      to: entryOf(edge.to),
-      label: edge.label ? clipLabel(edge.label) : undefined,
-      title: edge.title || edge.label,
-      draw: true,
-      back: false,
-    })
+  layout.edges.forEach((edge, index) => {
+    const id = edges[index]?.insert?.id ?? edge.to
+    if (!allowed.has(id)) return
+    const from = boxes.get(edge.from)
+    const to = boxes.get(edge.to)
+    const line =
+      edge.points.length >= 2
+        ? edge.points
+        : from && to
+          ? [handleAt(from, true, layout.vertical), handleAt(to, false, layout.vertical)]
+          : null
+    const entry = zone(id)
+    entry.edges.push(edge.id)
+    if (line) entry.lines.push(line)
   })
+  return [...zones].map(([id, entry]) => ({ id, ...entry }))
+}
 
-  let outs = new Map<string, Link[]>()
-  let ins = new Map<string, Link[]>()
-  const index = () => {
-    outs = new Map()
-    ins = new Map()
-    for (const link of links) {
-      outs.set(link.from, [...(outs.get(link.from) ?? []), link])
-      ins.set(link.to, [...(ins.get(link.to) ?? []), link])
-    }
-  }
-  const sortTopologically = (): string[] => {
-    const post: string[] = []
-    const state = new Map<string, number>()
-    const visit = (id: string) => {
-      state.set(id, 1)
-      for (const link of outs.get(id) ?? []) {
-        if (link.back) continue
-        const seen = state.get(link.to)
-        if (seen === 1) link.back = true
-        else if (seen === undefined) visit(link.to)
-      }
-      state.set(id, 2)
-      post.push(id)
-    }
-    for (const entry of entries) if (!state.has(entry.id)) visit(entry.id)
-    return post.reverse()
-  }
-  index()
-  sortTopologically()
-  const hasEntry = (child: string) => links.some((l) => l.to === entryOf(child) && !l.back)
-  const hasExit = (child: string) => links.some((l) => l.from === exitOf(child) && !l.back)
-  for (const [group, children] of kids) {
-    if (!isGroup(group)) continue
-    for (const child of children) {
-      if (!hasEntry(child))
-        links.push({
-          id: `s:${group}:${child}`,
-          from: `S:${group}`,
-          to: entryOf(child),
-          draw: true,
-          back: false,
-        })
-      const tail = !hasExit(child) && specs.get(child)?.shape !== 'end'
-      links.push({
-        id: `j:${group}:${child}`,
-        from: exitOf(child),
-        to: `J:${group}`,
-        draw: tail,
-        back: false,
-      })
-    }
-  }
-  index()
-  const topo = sortTopologically()
-  topo.forEach((id, i) => {
-    ;(byId.get(id) as Entry).topo = i
-  })
-  const after = (entry: Entry) => (entry.kind === 'card' ? entry.value + 1 : entry.value)
-  for (const id of topo) {
-    const entry = byId.get(id) as Entry
-    let value = 0
-    for (const link of ins.get(id) ?? []) {
-      if (!link.back) value = Math.max(value, after(byId.get(link.from) as Entry))
-    }
-    entry.value = value
-  }
-  const cards = entries.filter((e) => e.kind === 'card')
+function segmentDistance(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const length = dx * dx + dy * dy
+  const t =
+    length === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length))
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+}
 
-  const memberCards = (group: string): Entry[] =>
-    (kids.get(group) ?? []).flatMap((child) =>
-      isGroup(child) ? memberCards(child) : [byId.get(child) as Entry],
-    )
-  for (const spec of nodes) {
-    if (!isGroup(spec.id)) continue
-    const members = memberCards(spec.id)
-    const first = Math.min(...members.filter((m) => m.lane >= 0).map((m) => m.lane))
-    if (Number.isFinite(first)) for (const m of members) if (m.lane < 0) m.lane = first
-  }
+function boxDistance(p: Point, box: Box): number {
+  const dx = Math.max(box.x - p.x, 0, p.x - (box.x + box.width))
+  const dy = Math.max(box.y - p.y, 0, p.y - (box.y + box.height))
+  return Math.hypot(dx, dy)
+}
 
-  const lanedCols = new Set(cards.filter((c) => c.lane >= 0).map((c) => c.value))
-  const scaled = new Map(
-    cards.map((c) => [c.id, c.lane < 0 && lanedCols.has(c.value) ? c.value + 0.5 : c.value]),
-  )
-  const distinct = [...new Set(scaled.values())].sort((a, b) => a - b)
-  const rank = (x: number) => distinct.filter((v) => v < x).length
-  for (const card of cards) card.value = rank(scaled.get(card.id) as number)
-  for (const entry of entries) if (entry.kind !== 'card') entry.value = rank(entry.value)
-  for (const id of topo) {
-    const entry = byId.get(id) as Entry
-    if (entry.kind !== 'J') continue
-    let value = 0
-    for (const link of ins.get(id) ?? []) {
-      if (!link.back) value = Math.max(value, after(byId.get(link.from) as Entry))
-    }
-    entry.value = value
-  }
-  const columns = Math.max(1, distinct.length)
-  const centralRow = cards.some((c) => c.lane < 0)
-    ? laneCount >= 2
-      ? Math.floor(laneCount / 2)
-      : 0
-    : -1
-  const neutralLane = centralRow - 0.5
-  const laneOfEntry = (e: Entry) => (e.lane >= 0 ? e.lane : neutralLane)
-
-  const descendants = (group: string): Entry[] =>
-    (kids.get(group) ?? []).flatMap((child) =>
-      isGroup(child) ? descendants(child) : [byId.get(child) as Entry],
-    )
-  const groups = nodes.filter((n) => isGroup(n.id)).map((n) => n.id)
-  const groupLanes = new Map<string, number[]>()
-  for (const group of groups) {
-    const set = [
-      ...new Set(
-        descendants(group)
-          .map((c) => c.lane)
-          .filter((l) => l >= 0),
+export function nearestDrop(
+  zones: readonly DropZone[],
+  point: Point,
+  reach: number,
+): string | null {
+  let best: string | null = null
+  let closest = reach
+  for (const zone of zones) {
+    const distances = [
+      ...zone.boxes.map((box) => boxDistance(point, box)),
+      ...zone.lines.flatMap((line) =>
+        line.slice(1).map((end, index) => segmentDistance(point, line[index] as Point, end)),
       ),
-    ].sort((a, b) => a - b)
-    groupLanes.set(group, set.length > 0 ? set : [mid])
-  }
-  for (const entry of entries) {
-    if (entry.kind !== 'card')
-      entry.lane = (groupLanes.get(entry.group as string) as number[])[0] as number
-  }
-
-  const planFor = (link: Link): Plan => {
-    const from = byId.get(link.from) as Entry
-    const to = byId.get(link.to) as Entry
-    const ge = after(from)
-    const gb = to.value
-    const mode: Mode = link.back || ge > gb ? 'back' : ge === gb ? 'same' : 'long'
-    const straight = mode === 'same' && (from.kind === 'S' || to.kind === 'J')
-    let row = 0
-    if (mode !== 'same') {
-      const fa = laneOfEntry(from)
-      const fb = laneOfEntry(to)
-      if (mode === 'back') row = laneCount
-      else row = fa > fb ? Math.ceil(fa) : Math.floor(fa) + 1
-    }
-    return { link, mode, straight, ge, gb, row, sy: 0, ty: 0, ry: 0, stubX: 0 }
-  }
-  const plans = links.filter((l) => l.draw).map(planFor)
-
-  const trackBound = Array.from<number>({ length: columns + 1 }).fill(0)
-  const labelW = Array.from<number>({ length: columns + 1 }).fill(0)
-  const labelled = Array.from<number>({ length: columns + 1 }).fill(0)
-  const rowCount = Array.from<number>({ length: laneCount + 1 }).fill(0)
-  for (const plan of plans) {
-    if (plan.mode === 'same') {
-      if (!plan.straight) trackBound[plan.ge] = (trackBound[plan.ge] as number) + 1
-    } else {
-      trackBound[plan.ge] = (trackBound[plan.ge] as number) + 1
-      trackBound[plan.gb] = (trackBound[plan.gb] as number) + 1
-      rowCount[plan.row] = (rowCount[plan.row] as number) + 1
-    }
-    if (plan.link.label) {
-      labelW[plan.ge] = Math.max(labelW[plan.ge] as number, labelSize(plan.link.label)[0])
-      labelled[plan.ge] = (labelled[plan.ge] as number) + 1
-    }
-  }
-  const stubW = labelled.map((count) => (count >= 2 ? STUB * count : 0))
-  const slotsJ = Array.from({ length: columns + 1 }, () => [] as Entry[])
-  const slotsS = Array.from({ length: columns + 1 }, () => [] as Entry[])
-  for (const entry of [...entries].sort((a, b) => a.topo - b.topo)) {
-    if (entry.kind === 'J') (slotsJ[entry.value] as Entry[]).push(entry)
-    if (entry.kind === 'S') (slotsS[entry.value] as Entry[]).push(entry)
-  }
-
-  const gutter = (g: number) =>
-    2 * LANE_PAD +
-    ((slotsJ[g] as Entry[]).length + (slotsS[g] as Entry[]).length) * LANE_SLOT +
-    (trackBound[g] as number) * LANE_TRACK +
-    (labelW[g] as number) +
-    (stubW[g] as number) +
-    (g === 0 ? LANE_LABEL_W : 0) +
-    (g === columns ? LANE_TAIL : 0)
-  const colW = Array.from<number>({ length: columns }).fill(0)
-  for (const card of cards) colW[card.value] = Math.max(colW[card.value] as number, card.w)
-  const gl = Array.from<number>({ length: columns + 1 }).fill(0)
-  const gr = Array.from<number>({ length: columns + 1 }).fill(0)
-  for (let g = 0; g <= columns; g++) {
-    gr[g] = (gl[g] as number) + gutter(g)
-    if (g < columns) gl[g + 1] = (gr[g] as number) + (colW[g] as number)
-  }
-  const width = gr[columns] as number
-  for (const card of cards) card.x = gr[card.value] as number
-  for (let g = 0; g <= columns; g++) {
-    ;(slotsJ[g] as Entry[]).forEach((e, i) => {
-      e.x = (gl[g] as number) + LANE_PAD + (i + 0.5) * LANE_SLOT
-    })
-    const list = slotsS[g] as Entry[]
-    list.forEach((e, i) => {
-      e.x = (gr[g] as number) - LANE_PAD - (list.length - i - 0.5) * LANE_SLOT
-    })
-  }
-
-  const zoneLeft = (g: number) =>
-    (gl[g] as number) + LANE_PAD + (slotsJ[g] as Entry[]).length * LANE_SLOT
-  const zoneRight = (g: number) =>
-    (gr[g] as number) - LANE_PAD - (slotsS[g] as Entry[]).length * LANE_SLOT
-  const stackHeight = (list: readonly Entry[]) =>
-    list.reduce((sum, c) => sum + c.h, 0) + LANE_GAP * Math.max(0, list.length - 1)
-  const neutralStacks = new Map<number, Entry[]>()
-  for (const card of [...cards].sort((p, q) => p.oy - q.oy || p.order - q.order)) {
-    if (card.lane < 0)
-      neutralStacks.set(card.value, [...(neutralStacks.get(card.value) ?? []), card])
-  }
-  const neutralH = Math.max(0, ...[...neutralStacks.values()].map(stackHeight))
-  const tracksPart = (r: number) =>
-    (rowCount[r] as number) > 0 ? 14 + ROW_TRACK * (rowCount[r] as number) : 14
-  const rowH = (r: number): number => {
-    const count = rowCount[r] as number
-    if (r === centralRow) return tracksPart(r) + 6 + neutralH + 14
-    if (r === 0) return 12
-    if (r === laneCount) return count > 0 ? 24 + ROW_TRACK * count : 14
-    return count > 0 ? 14 + ROW_TRACK * count : 28
-  }
-
-  interface Block {
-    entry?: Entry
-    group?: string
-    kids: Block[]
-    lo: number
-    hi: number
-    oy: number
-    order: number
-    h: number
-    rel: number
-    y: number
-  }
-  const topIds = nodes.filter((n) => !n.parent || !specs.has(n.parent)).map((n) => n.id)
-  const blocksIn = (lane: number, ids: readonly string[]): Block[] =>
-    ids.flatMap((id): Block[] => {
-      if (isGroup(id)) {
-        const sub = blocksIn(lane, kids.get(id) as string[])
-        if (sub.length === 0) return []
-        const lo = (byId.get(`S:${id}`) as Entry).value
-        const hi = Math.max(lo, (byId.get(`J:${id}`) as Entry).value - 1)
-        return [
-          {
-            group: id,
-            kids: sub,
-            lo,
-            hi,
-            oy: Math.min(...sub.map((b) => b.oy)),
-            order: Math.min(...sub.map((b) => b.order)),
-            h: 0,
-            rel: 0,
-            y: 0,
-          },
-        ]
-      }
-      const entry = byId.get(id)
-      if (!entry || entry.lane !== lane) return []
-      return [
-        {
-          entry,
-          kids: [],
-          lo: entry.value,
-          hi: entry.value,
-          oy: entry.oy,
-          order: entry.order,
-          h: entry.h,
-          rel: 0,
-          y: 0,
-        },
-      ]
-    })
-  const pack = (list: Block[]): number => {
-    const placed: Block[] = []
-    let end = 0
-    for (const block of [...list].sort((p, q) => p.oy - q.oy || p.order - q.order)) {
-      block.rel = Math.max(
-        0,
-        ...placed
-          .filter((p) => p.lo <= block.hi && block.lo <= p.hi)
-          .map((p) => p.rel + p.h + LANE_GAP),
-      )
-      placed.push(block)
-      end = Math.max(end, block.rel + block.h)
-    }
-    return end
-  }
-  const measure = (block: Block) => {
-    if (block.kids.length === 0) return
-    block.kids.forEach(measure)
-    block.h = BRACKET_HEADER + pack(block.kids) + BRACKET_FOOT
-  }
-  const place = (block: Block, y: number) => {
-    block.y = y
-    if (block.entry) block.entry.y = y
-    else for (const kid of block.kids) place(kid, y + BRACKET_HEADER + kid.rel)
-  }
-  const tops: Block[][] = []
-  const contentH = Array.from<number>({ length: laneCount }).fill(0)
-  for (let l = 0; l < laneCount; l++) {
-    const list = blocksIn(l, topIds)
-    list.forEach(measure)
-    contentH[l] = pack(list)
-    tops.push(list)
-  }
-  const rowTop = Array.from<number>({ length: laneCount + 1 }).fill(0)
-  const laneTop = Array.from<number>({ length: laneCount }).fill(0)
-  const bandH = Array.from<number>({ length: laneCount }).fill(0)
-  let cursor = 0
-  for (let l = 0; l < laneCount; l++) {
-    rowTop[l] = cursor
-    cursor += rowH(l)
-    laneTop[l] = cursor
-    bandH[l] = Math.max(LANE_MIN_BAND, LANE_PAD_TOP + (contentH[l] as number) + LANE_PAD_BOTTOM)
-    cursor += bandH[l] as number
-  }
-  rowTop[laneCount] = cursor
-  const height = cursor + rowH(laneCount)
-  interface Bracket {
-    group: string
-    lane: number
-    y1: number
-    y2: number
-  }
-  const brackets: Bracket[] = []
-  const collect = (block: Block, lane: number) => {
-    if (!block.group) return
-    brackets.push({ group: block.group, lane, y1: block.y, y2: block.y + block.h })
-    block.kids.forEach((kid) => collect(kid, lane))
-  }
-  tops.forEach((list, l) => {
-    const room = (bandH[l] as number) - LANE_PAD_TOP - LANE_PAD_BOTTOM
-    const origin = (laneTop[l] as number) + LANE_PAD_TOP + (room - (contentH[l] as number)) / 2
-    for (const block of list) {
-      place(block, origin + block.rel)
-      collect(block, l)
-    }
-  })
-  for (const list of neutralStacks.values()) {
-    let y = (rowTop[centralRow] as number) + tracksPart(centralRow) + 6
-    for (const card of list) {
-      card.y = y
-      y += card.h + LANE_GAP
-    }
-  }
-  for (const group of groups) {
-    const mine = brackets.filter((b) => b.group === group)
-    if (mine.length === 0) {
-      brackets.push({
-        group,
-        lane: mid,
-        y1: (laneTop[mid] as number) + 8,
-        y2: (laneTop[mid] as number) + LANE_MIN_BAND - 8,
-      })
-    }
-    const first = brackets.find((b) => b.group === group) as Bracket
-    const dotY = (first.y1 + first.y2) / 2
-    for (const id of [`S:${group}`, `J:${group}`]) (byId.get(id) as Entry).y = dotY
-  }
-
-  const startOf = (e: Entry): Point =>
-    e.kind === 'card' ? { x: e.x + e.w, y: e.y + e.h / 2 } : { x: e.x, y: e.y }
-  const endOf = (e: Entry): Point =>
-    e.kind === 'card' ? { x: e.x, y: e.y + e.h / 2 } : { x: e.x, y: e.y }
-  const bandOfRow = (r: number): [number, number] => [
-    rowTop[r] as number,
-    (rowTop[r] as number) + rowH(r),
-  ]
-  const segsByGutter = new Map<number, Seg[]>()
-  const addSeg = (gutterIndex: number, a: number, b: number): Seg => {
-    const seg = { gutter: gutterIndex, a: Math.min(a, b), b: Math.max(a, b), track: 0 }
-    segsByGutter.set(gutterIndex, [...(segsByGutter.get(gutterIndex) ?? []), seg])
-    return seg
-  }
-  const crowds = (source: Entry, from: number, to: number): boolean =>
-    entries.some(
-      (e) =>
-        e.kind === 'card' &&
-        e !== source &&
-        e.x < source.x + source.w &&
-        e.x + e.w > source.x &&
-        e.y < to &&
-        e.y + e.h > from,
-    )
-  const overBracket = (source: Entry, test: (b: Bracket) => boolean): boolean =>
-    brackets.some((b) => {
-      const xs = (byId.get(`S:${b.group}`) as Entry).x
-      const xj = (byId.get(`J:${b.group}`) as Entry).x
-      return xs < source.x + source.w && xj > source.x && test(b)
-    })
-  const freeAbove = (source: Entry): boolean => {
-    const top = source.y - EXIT_CLEAR
-    return (
-      !crowds(source, top, source.y) &&
-      !overBracket(
-        source,
-        (b) => (b.y1 > top && b.y1 < source.y) || (b.y1 < source.y && b.y1 + BRACKET_HEADER > top),
-      )
-    )
-  }
-  const freeBelow = (source: Entry): boolean => {
-    const base = source.y + source.h
-    return (
-      !crowds(source, base, base + EXIT_CLEAR) &&
-      !overBracket(source, (b) => b.y2 > base && b.y2 < base + EXIT_CLEAR)
-    )
-  }
-  const leaving = new Map<string, Plan[]>()
-  for (const plan of plans) {
-    const from = byId.get(plan.link.from) as Entry
-    const to = byId.get(plan.link.to) as Entry
-    plan.ty = endOf(to).y
-    plan.sy = from.kind === 'S' ? plan.ty : startOf(from).y
-    if (from.kind === 'card') leaving.set(from.id, [...(leaving.get(from.id) ?? []), plan])
-  }
-  for (const [id, list] of leaving) {
-    if (list.length < 2) continue
-    const source = byId.get(id) as Entry
-    const ordered = [...list].sort((p, q) => p.ty - q.ty)
-    const side = [...ordered]
-    if (specs.get(id)?.glyph === 'decision') {
-      const movable = ordered.filter((plan) => !plan.straight)
-      const first = movable[0]
-      const last = movable[movable.length - 1]
-      if (first && freeAbove(source)) {
-        first.exit = 'top'
-        first.sy = source.y - EXIT_RISE
-        side.splice(side.indexOf(first), 1)
-      }
-      if (last && last !== first && freeBelow(source)) {
-        last.exit = 'bottom'
-        last.sy = source.y + source.h + EXIT_RISE
-        side.splice(side.indexOf(last), 1)
-      }
-    }
-    const sideStep = Math.min(SPREAD_STEP, (source.h - 8) / Math.max(1, side.length - 1))
-    side.forEach((plan, i) => {
-      plan.sy = source.y + source.h / 2 + (i - (side.length - 1) / 2) * sideStep
-    })
-  }
-  for (const plan of plans) {
-    plan.ry = plan.sy
-    if (plan.straight) plan.ty = plan.sy
-  }
-  const byGutter = new Map<number, Plan[]>()
-  for (const plan of plans) {
-    if (plan.link.label && !plan.straight)
-      byGutter.set(plan.ge, [...(byGutter.get(plan.ge) ?? []), plan])
-  }
-  const slotGap = labelSize('x')[1] + 4
-  for (const list of byGutter.values()) {
-    const ordered = [...list].sort((p, q) => p.sy - q.sy || p.ty - q.ty)
-    let previous = Number.NEGATIVE_INFINITY
-    for (const plan of ordered) {
-      plan.ry = Math.max(plan.sy, previous + slotGap)
-      previous = plan.ry
-    }
-    const overflow = (ordered[ordered.length - 1] as Plan).ry - (height - slotGap / 2)
-    if (overflow > 0)
-      for (const plan of ordered) plan.ry = Math.max(slotGap / 2, plan.ry - overflow)
-    const jogged = ordered.filter((plan) => plan.ry !== plan.sy)
-    jogged.forEach((plan, i) => {
-      plan.stubX = zoneLeft(plan.ge) + 3 + i * STUB
-    })
-  }
-  for (const plan of plans) {
-    if (plan.straight) continue
-    if (plan.mode === 'same') {
-      if (plan.ry !== plan.ty) plan.segE = addSeg(plan.ge, plan.ry, plan.ty)
-      continue
-    }
-    const [top, bottom] = bandOfRow(plan.row)
-    const reach = (y: number) => (y <= top ? bottom : top)
-    plan.segE = addSeg(plan.ge, plan.ry, reach(plan.ry))
-    plan.segB = addSeg(plan.gb, plan.ty, reach(plan.ty))
-  }
-  const trackCount = Array.from<number>({ length: columns + 1 }).fill(0)
-  for (const [g, list] of segsByGutter) {
-    const result = assignTracks(list)
-    list.forEach((seg, i) => {
-      seg.track = result[i] as number
-    })
-    trackCount[g] = Math.max(0, ...result.map((t) => t + 1))
-  }
-  const trackX = (g: number, track: number): number => {
-    const count = Math.max(1, trackCount[g] as number)
-    return (
-      (zoneLeft(g) + (stubW[g] as number) + (labelW[g] as number) + zoneRight(g)) / 2 +
-      (track - (count - 1) / 2) * LANE_TRACK
-    )
-  }
-  const rowSegs = new Map<number, { a: number; b: number; plan: Plan }[]>()
-  for (const plan of plans) {
-    if (plan.mode === 'same' || !plan.segE || !plan.segB) continue
-    const xa = trackX(plan.ge, plan.segE.track)
-    const xb = trackX(plan.gb, plan.segB.track)
-    rowSegs.set(plan.row, [
-      ...(rowSegs.get(plan.row) ?? []),
-      { a: Math.min(xa, xb), b: Math.max(xa, xb), plan },
-    ])
-  }
-  const rowY = new Map<Plan, number>()
-  for (const [r, list] of rowSegs) {
-    const result = assignTracks(list)
-    list.forEach((item, i) => {
-      rowY.set(item.plan, (rowTop[r] as number) + 8 + (result[i] as number) * ROW_TRACK)
-    })
-  }
-
-  const placedEdges: PlacedEdge[] = plans.map((plan) => {
-    const from = byId.get(plan.link.from) as Entry
-    const to = byId.get(plan.link.to) as Entry
-    const s = startOf(from)
-    const e = endOf(to)
-    let points: Point[]
-    if (plan.straight) {
-      points =
-        from.kind === 'S'
-          ? [s, { x: s.x, y: plan.sy }, e]
-          : [{ x: s.x, y: plan.sy }, { x: e.x, y: plan.sy }, e]
-    } else {
-      const lead: Point[] = plan.exit
-        ? [
-            { x: from.x + from.w / 2, y: plan.exit === 'top' ? from.y : from.y + from.h },
-            { x: from.x + from.w / 2, y: plan.sy },
-            { x: s.x, y: plan.sy },
-          ]
-        : [{ x: s.x, y: plan.sy }]
-      if (plan.ry !== plan.sy)
-        lead.push({ x: plan.stubX, y: plan.sy }, { x: plan.stubX, y: plan.ry })
-      if (plan.mode === 'same') {
-        if (plan.segE) {
-          const tx = trackX(plan.ge, plan.segE.track)
-          points = [...lead, { x: tx, y: plan.ry }, { x: tx, y: e.y }, e]
-        } else points = [...lead, e]
-      } else {
-        const xa = trackX(plan.ge, (plan.segE as Seg).track)
-        const xb = trackX(plan.gb, (plan.segB as Seg).track)
-        const rowLine = rowY.get(plan) as number
-        points = [
-          ...lead,
-          { x: xa, y: plan.ry },
-          { x: xa, y: rowLine },
-          { x: xb, y: rowLine },
-          { x: xb, y: e.y },
-          e,
-        ]
-      }
-    }
-    points = dedupe(points)
-    const labelAt: Point | null = plan.link.label
-      ? {
-          x: zoneLeft(plan.ge) + (stubW[plan.ge] as number) + (labelW[plan.ge] as number) / 2,
-          y: plan.ry,
-        }
-      : null
-    return {
-      id: plan.link.id,
-      from: plan.link.from,
-      to: plan.link.to,
-      label: plan.link.label,
-      title: plan.link.title,
-      points,
-      labelAt,
-    }
-  })
-
-  const outNodes: PlacedNode[] = [
-    ...cards.map((card) => ({
-      id: card.id,
-      x: card.x,
-      y: card.y,
-      width: card.w,
-      height: card.h,
-      group: specs.get(card.id)?.shape === 'group',
-      lane: card.lane >= 0 ? lanes[occ[card.lane] as number]?.id : undefined,
-    })),
-    ...entries
-      .filter((e) => e.kind !== 'card')
-      .map((e) => ({
-        id: e.id,
-        x: e.x - ANCHOR_SIZE / 2,
-        y: e.y - ANCHOR_SIZE / 2,
-        width: ANCHOR_SIZE,
-        height: ANCHOR_SIZE,
-        group: false,
-        anchor: true,
-      })),
-  ]
-  const outBrackets: PlacedBracket[] = brackets.map((b) => {
-    const xs = (byId.get(`S:${b.group}`) as Entry).x
-    const xj = (byId.get(`J:${b.group}`) as Entry).x
-    const first = brackets.find((o) => o.group === b.group) === b
-    return {
-      group: b.group,
-      x: xs,
-      y: b.y1,
-      width: Math.max(8, xj - xs),
-      height: b.y2 - b.y1,
-      head: first,
-    }
-  })
-  const rails: PlacedRail[] = groups.flatMap((group) => {
-    const mine = brackets.filter((b) => b.group === group)
-    if (mine.length < 2) return []
-    const y1 = Math.min(...mine.map((b) => b.y1))
-    const y2 = Math.max(...mine.map((b) => b.y2))
-    return [
-      { group, x: (byId.get(`S:${group}`) as Entry).x, y1, y2 },
-      { group, x: (byId.get(`J:${group}`) as Entry).x, y1, y2 },
     ]
-  })
-  const placedLanes: PlacedLane[] = occ.map((laneDef, l) => {
-    const y =
-      l === centralRow ? (rowTop[l] as number) + rowH(l) : l === 0 ? 0 : (rowTop[l] as number)
-    const end = l === laneCount - 1 ? height : (rowTop[l + 1] as number)
-    const def = lanes[laneDef] as FlowLane
-    return { id: def.id, label: def.label, y, height: end - y }
-  })
-  return {
-    nodes: outNodes,
-    edges: placedEdges,
-    width,
-    height,
-    vertical: false,
-    lanes: placedLanes,
-    brackets: outBrackets,
-    rails,
+    for (const distance of distances) {
+      if (distance > closest || (best !== null && distance === closest)) continue
+      closest = distance
+      best = zone.id
+    }
   }
+  return best
 }

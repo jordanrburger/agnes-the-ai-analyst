@@ -1024,7 +1024,7 @@ deletes the template.
 
 #### Cadence editor
 
-- [x] Kind select (aria "How often"): Every day, Weekdays, Selected days, Monthly, Every few hours, Custom (cron) (decided: design-system `Select`) — `cadenceHtml`
+- [x] Kind select (aria "How often"): Every day, Weekdays, Selected days, Monthly, Every few hours, Custom (decided: design-system `Select`; the shared `CadenceEditor` pattern) — `cadenceHtml`
 - [x] Every few hours: "every [1–23] hour(s)" (decided: design-system `NumberInput`) — `cadenceHtml`
 - [x] Monthly: "on day [1–28]" (decided: design-system `NumberInput`) — `cadenceHtml`
 - [x] Time input "at [HH:MM] ({zone})", aria "Time of day, your time" (decided: design-system `TimeInput`) — `cadenceHtml`
@@ -1286,7 +1286,7 @@ deletes the template.
 
 - [x] "Approved ({n})" block listing every approved key (tool, whole source "All tools of {source}", Agnes tool) with source meta and "✓ Without asking" toggle (aria-label "Stop running {label} without asking") — `apprApprovedBlock`
 - [x] "Agnes tools" group with search "Search Agnes tools by name…" and live "{shown} of {total}" count; caret/focus kept while typing — `apprAgnesToolsHtml`, `refreshApprovalsSearch`
-- [x] Tools bucketed into collapsible areas Agents · Semantic layer & metrics · Issues · Library, store & skills · Stack · Other, meta "{n} tool(s) · {k} approved" (decided: design `Collapsible` per area) — `APPR_AREAS`, `apprAreaBlock`, `toggleApprArea`
+- [x] Tools bucketed into collapsible areas Agents · Semantic layer & metrics · Issues · Library, store & skills · Stack · Data apps · Other, meta "{n} tool(s) · {k} approved" (decided: design `Collapsible` per area) — `APPR_AREAS`, `apprAreaBlock`, `toggleApprArea`
 - [x] Area pages 10 at a time, "Show more ({n} left)"; focus lands on first revealed row — `showMoreApprArea`
 - [x] Search opens all matching areas; no match "Nothing matches “{query}”." — `apprAgnesToolsHtml`
 
@@ -1321,13 +1321,13 @@ deletes the template.
 
 ### Execution (`agents_autonomy.js`)
 
-- [x] Title "Execution"; note "where its runs execute and how they are bounded" (tools runtime on) or "how its runs are bounded"; sub "Runtime, sandbox image, extra network egress and per-run limits — always inside the bounds your admin sets." (or "Sandbox image, …") — `DEFS.execution`, `CONFIG.tools_runtime`
+- [x] Title "Execution"; note "where its runs execute and how they are bounded" (tools runtime on) or "how its runs are bounded"; sub "Runtime, sandbox image, extra network egress for workflow steps and per-run limits — always inside the bounds your admin sets." (or "Sandbox image, …") — `DEFS.execution`, `CONFIG.tools_runtime`
 - [x] Summary "…" / "Tools only" / "Customized" / "Defaults", suffix " · not saved" — `summaryOf('execution')`
 - [x] Loading "Loading execution settings…" — `executionBody`
 - [x] Runtime select "— unattended runs": "Sandbox (shell and files)" / "Tools only (no sandbox)" with hint per choice — `runtimeField`
 - [x] Tools runtime off but agent set to tools: read-only "Sandbox" + "It is set to tools only, which is off on this instance, so its unattended runs use a sandbox." — `runtimeField`
 - [x] Sandbox template select ("Default image" + admin-allowed), or read-only "Default image" + "Your admin has not allowed any other template." — `executionBody`
-- [x] Extra egress hosts "— kai engine only" chips ("e.g. api.github.com") with "Each host must match one your admin allows: {hosts}", or read-only "None" + "Your admin allows no extra egress." — `executionBody`
+- [x] Extra egress hosts "— workflow steps only" chips ("e.g. api.github.com") with "A workflow step of this agent may reach only these hosts. Each host must match one your admin allows: {hosts}", or read-only "None" + "Your admin allows no extra egress." — `executionBody`
 - [x] Numeric fields "Max turns per message", "Tool timeout" (seconds, hint varies with tools runtime), "Run budget" (USD, hint "Per session: a scheduled or triggered run is one session; a chat shares it across its messages."), each "— at most {ceiling}", placeholder "Instance default" — `executionBody`
 - [x] Admin-tightened warning "Your admin has tightened the bounds since this was saved. Runs get: {diffs}." — `effectiveHtml`
 - [x] Foot: "Not saved yet. Use Save at the top.", "Reset to defaults", "Revert" (disabled while busy); live-updated while typing — `execFootHtml`, `syncExecFoot`

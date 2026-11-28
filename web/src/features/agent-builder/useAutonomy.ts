@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { fetchAgentDetail } from '../agents-list/agentQueries'
 import { autonomyApi } from './autonomyApi'
 import {
   approvalGroups,
@@ -10,6 +11,7 @@ import {
   focusedTool,
   knownKeys,
   mutationError,
+  parseAgentFacts,
   sameSet,
   type AgentFacts,
   type ApprovalItem,
@@ -254,7 +256,7 @@ export function useAutonomy(
   const slug = target?.slug ?? ''
   const facts = useQuery({
     queryKey: autonomyKey(factsId, 'facts'),
-    queryFn: () => client.facts(factsId),
+    queryFn: async () => parseAgentFacts(await fetchAgentDetail(queryClient, api, factsId)),
     enabled: !!factsId,
   })
   const triggers = useQuery({
@@ -313,6 +315,7 @@ export function useAutonomy(
     (facts.data?.runReview ?? 'off') !== 'off'
 
   return {
+    api,
     client,
     target,
     facts,

@@ -6,7 +6,7 @@ import {
   isAbandonable,
   type ConnectState,
 } from './connectReducer'
-import type { CatalogEntry, DiscoveredTool, OAuthDiscoveryDetail } from './types'
+import type { CatalogEntry, OAuthDiscoveryDetail } from './types'
 
 const entry: CatalogEntry = {
   slug: 'fetch',
@@ -22,14 +22,8 @@ const entry: CatalogEntry = {
   connected_source_id: null,
   connected_enabled: null,
   verified_note: null,
+  endpoint_params: [],
 }
-
-const tool = (name: string, readOnly: boolean): DiscoveredTool => ({
-  name,
-  description: null,
-  inputSchema: null,
-  readOnly,
-})
 
 const detail: OAuthDiscoveryDetail = {
   message: 'Discovery failed.',
@@ -38,6 +32,7 @@ const detail: OAuthDiscoveryDetail = {
   issuer: 'https://auth.example.com',
   redirectUri: 'https://agnes.example.com/cb',
   scopes: '',
+  agentClient: false,
 }
 
 const state = (patch: Partial<ConnectState> = {}): ConnectState => ({
@@ -124,11 +119,17 @@ describe('connectReducer', () => {
     expect(next.errorLink).toEqual(link)
   })
 
-  it('curation turns on the read-only tools only', () => {
-    const tools = [tool('read', true), tool('write', false), tool('list', true)]
-    const next = connectReducer(state(), { type: 'curation', entry, tools })
-    expect(next.phase).toEqual({ kind: 'curation', entry, tools })
-    expect([...next.selectedTools]).toEqual(['read', 'list'])
+  it('enable opens the enable step', () => {
+    const next = connectReducer(state(), { type: 'enable', entry })
+    expect(next.phase).toEqual({ kind: 'enable', entry })
+  })
+
+  it('the default groups apply only until the admin chooses', () => {
+    const first = connectReducer(state(), { type: 'default-groups', ids: new Set(['all']) })
+    expect([...first.selectedGroups]).toEqual(['all'])
+    const chosen = connectReducer(first, { type: 'select-groups', ids: new Set(['eng']) })
+    const again = connectReducer(chosen, { type: 'default-groups', ids: new Set(['all']) })
+    expect([...again.selectedGroups]).toEqual(['eng'])
   })
 
   it('the result clears any error', () => {
@@ -136,19 +137,17 @@ describe('connectReducer', () => {
       type: 'result',
       entry,
       sourceId: 's1',
-      title: 'Fetch connected',
+      title: 'Fetch enabled',
       lines: ['Done'],
-      toolsRegistered: true,
-      accessGranted: false,
+      oauth: false,
     })
     expect(next.phase).toEqual({
       kind: 'result',
       entry,
       sourceId: 's1',
-      title: 'Fetch connected',
+      title: 'Fetch enabled',
       lines: ['Done'],
-      toolsRegistered: true,
-      accessGranted: false,
+      oauth: false,
     })
     expect(next.error).toBeNull()
   })
@@ -159,14 +158,14 @@ describe('connectReducer', () => {
         sourceId: 's1',
         busy: true,
         leaving: true,
-        selectedTools: new Set(['a']),
+        allowWrites: true,
         selectedGroups: new Set(['g']),
-        phase: { kind: 'grant', entry, registered: 1, skipped: [] },
+        phase: { kind: 'enable', entry },
       }),
       { type: 'reset' },
     )
     expect(next).toEqual(initialConnectState)
-    expect(next.selectedTools).not.toBe(initialConnectState.selectedTools)
+    expect(next.selectedGroups).not.toBe(initialConnectState.selectedGroups)
   })
 
   it('a held source is abandonable only while its form or manual OAuth step is open', () => {
@@ -177,25 +176,17 @@ describe('connectReducer', () => {
     expect(isAbandonable(state({ ...held, phase: { kind: 'oauth-manual', entry, detail } }))).toBe(
       true,
     )
-    expect(
-      isAbandonable(
-        state({ ...held, phase: { kind: 'oauth-done', entry, signInRedirectUri: null } }),
-      ),
-    ).toBe(false)
-    expect(isAbandonable(state({ ...held, phase: { kind: 'curation', entry, tools: [] } }))).toBe(
-      false,
-    )
+    expect(isAbandonable(state({ ...held, phase: { kind: 'enable', entry } }))).toBe(false)
     expect(isAbandonable(state({ phase: { kind: 'form', entry, failure: null } }))).toBe(false)
   })
 
   it('selections and leaving are set as given', () => {
-    const tools = new Set(['a'])
     const groups = new Set(['g'])
-    let next = connectReducer(state(), { type: 'select-tools', names: tools })
-    next = connectReducer(next, { type: 'select-groups', ids: groups })
+    let next = connectReducer(state(), { type: 'select-groups', ids: groups })
+    next = connectReducer(next, { type: 'allow-writes', on: true })
     next = connectReducer(next, { type: 'leaving', leaving: true })
     next = connectReducer(next, { type: 'hold', sourceId: 's9' })
-    expect(next.selectedTools).toBe(tools)
+    expect(next.allowWrites).toBe(true)
     expect(next.selectedGroups).toBe(groups)
     expect(next.leaving).toBe(true)
     expect(hasSource(next)).toBe(true)

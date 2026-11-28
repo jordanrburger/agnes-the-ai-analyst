@@ -78,6 +78,12 @@ def _stdio_server_fast_path() -> bool:
 if _stdio_server_fast_path():
     sys.exit(0)
 
+if sys.argv[1:] == ["hook", "open-items"]:
+    from cli.lib.open_items import run_stop_hook
+
+    run_stop_hook()
+    sys.exit(0)
+
 _prefer_http_proxy_over_unusable_socks()
 
 import typer
@@ -133,9 +139,11 @@ from cli.commands.design_system import design_system_app
 from cli.commands.diagnose import diagnose_app
 from cli.commands.disk_info import disk_info_app
 from cli.commands.desktop import desktop_app
+from cli.commands.capabilities import capabilities_app
 from cli.commands.directory import directory_app
 from cli.commands.docs import docs_app
 from cli.commands.groups import groups_app
+from cli.commands.help_records import help_records_app
 from cli.commands.knowledge_repo import knowledge_repo_app
 from cli.commands.memory_user import memory_app
 from cli.commands.doctor import doctor_app
@@ -148,11 +156,14 @@ from cli.commands.glossary import glossary_app
 from cli.commands.init import init_app
 from cli.commands.issue import issue_app
 from cli.commands.library import library_app
+from cli.commands.restrict_session import restrict_session_app
+from cli.commands.session_ratings import sessions_app
 from cli.commands.mark_private import mark_private_app
 from cli.commands.marketplace import marketplace_app
 from cli.commands.mcp import mcp_app
 from cli.commands.my_stack import my_stack_app
 from cli.commands.onboard import onboard_app
+from cli.commands.open_items import open_items_app
 from cli.commands.onboarded import onboarded_app
 from cli.commands.personal_agent import personal_agent_app
 from cli.commands.profile import profile_app
@@ -633,11 +644,14 @@ app.add_typer(graph_app, name="graph", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDG
 app.add_typer(graph_app, name="facts", hidden=True)
 app.add_typer(docs_app, name="docs", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(directory_app, name="directory", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(help_records_app, name="help-records", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(capabilities_app, name="capabilities", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(memory_app, name="memory", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(knowledge_repo_app, name="knowledge-repo", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(groups_app, name="groups", rich_help_panel=_PANEL_LIBRARY_STACK)
 app.add_typer(decision_app, name="decision", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(decision_request_app, name="decision-request", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(open_items_app, name="open-items", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(metrics_app, name="metrics", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(attachment_app, name="attachment", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(skills_app, name="skills", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
@@ -690,6 +704,8 @@ app.add_typer(data_apps_app, name="app", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(push_app, name="push", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
 app.add_typer(update_workspace_app, name="update-workspace", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
 app.add_typer(mark_private_app, name="mark-private", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
+app.add_typer(restrict_session_app, name="restrict-session", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
+app.add_typer(sessions_app, name="sessions", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
 app.add_typer(statusline_app, name="statusline", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
 app.add_typer(onboarded_app, name="onboarded", rich_help_panel=_PANEL_WORKSPACE_INTERNALS)
 

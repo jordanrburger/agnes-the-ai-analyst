@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-import yaml
+
 
 from scripts.bench_memory import agnes
 from scripts.bench_memory.cbb_agnes import Driver
@@ -41,9 +41,10 @@ from scripts.eval.checks import (
 from scripts.eval.company_build import PROVIDER_SCRIPTED, BuildRefused, require_built_graph, require_graph_on
 from scripts.eval.lock import Lock, load_lock, verify_lock
 from scripts.eval.spend import round_lock
+from scripts.eval.wide_company.layer import lock_cases
 from src.corporate_memory.check_expect import CheckExpect
 
-TIERS = ("narrow", "medium", "wide")
+TIERS = ("narrow", "medium", "wide", "layer")
 STACK_SCRIPTED = "scripted"
 STACK_PAID = "paid"
 PROFILE_KEYS = ("sandbox_template", "egress_allow", "max_turns", "tool_timeout_s", "run_budget_usd", "max_run_minutes")
@@ -74,6 +75,7 @@ class AnswerRequest:
     plan_only: bool = False
     command: str = ""
     arm: str = "A"
+    case_ids: tuple[str, ...] = ()
 
 
 def _stored_profile(driver: Driver, path: str, token: str) -> dict[str, Any]:
@@ -136,12 +138,17 @@ def set_exact_answers(driver: Driver, on: bool) -> None:
         )
 
 
-def wide_cases(lock_path: Path, tiers: Sequence[str]) -> list[Case]:
+def wide_cases(lock_path: Path, tiers: Sequence[str], case_ids: Sequence[str] = ()) -> list[Case]:
     unknown = sorted(set(tiers) - set(TIERS))
     if unknown or not tiers:
         raise CheckRefused(f"tiers must be some of {', '.join(TIERS)}, got {', '.join(tiers) or 'none'}")
     lock = load_lock(lock_path)
-    rows = yaml.safe_load(lock.file("cases").read_text(encoding="utf-8"))
+    rows = lock_cases(lock)
+    if case_ids:
+        missing = sorted(set(case_ids) - {str(r["id"]) for r in rows})
+        if missing:
+            raise CheckRefused(f"these cases aren't in the lock: {', '.join(missing)}")
+        rows = [r for r in rows if str(r["id"]) in case_ids]
     return [
         Case(
             id=str(row["id"]),
@@ -176,7 +183,7 @@ def run_answers(
     lock = load_lock(request.lock)
     verify_lock(lock)
     settings = settings_from(lock)
-    cases = wide_cases(request.lock, request.tiers)
+    cases = wide_cases(request.lock, request.tiers, request.case_ids)
     if not cases:
         raise CheckRefused(f"{lock.path.name} has no case in the tiers {', '.join(request.tiers)}")
     slots = [(case, run) for case in cases for run in range(1, request.runs + 1)]

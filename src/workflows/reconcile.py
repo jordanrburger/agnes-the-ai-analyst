@@ -13,7 +13,7 @@ OUTCOMES = {"accepted": "reconciled_accepted", "not_sent": "reconciled_not_sent"
 MAX_NOTE_CHARS = 500
 OPERATION = "resolve_outcome_unknown"
 
-Role = Literal["owner", "deputy", "lender"]
+Role = Literal["owner", "deputy", "instance_admin", "lender"]
 
 
 class ReconcileRefused(WorkflowError):
@@ -23,22 +23,25 @@ class ReconcileRefused(WorkflowError):
         self.status = status
 
 
-def role_for(user_id: str, artifact_id: str, invocation: dict[str, Any]) -> Role | None:
+def role_for(user_id: str, artifact_id: str, invocation: dict[str, Any], principal: Any = None) -> Role | None:
     try:
-        operator = operators.resolve_operator(user_id, artifact_id, OPERATION)
+        operator = operators.resolve_operator(user_id, artifact_id, OPERATION, principal=principal)
     except NotEligible:
         operator = None
     except WorkflowError:
         return None
     if operator is not None:
-        return "deputy" if operator.acting_as_deputy else "owner"
+        return operator.role
     if invocation.get("consent_id") and invocation.get("credential_subject_user_id") == user_id:
         return "lender"
     return None
 
 
-def can_reconcile(user_id: str, artifact_id: str, invocation: dict[str, Any]) -> bool:
-    return invocation.get("state") == "outcome_unknown" and role_for(user_id, artifact_id, invocation) is not None
+def can_reconcile(user_id: str, artifact_id: str, invocation: dict[str, Any], principal: Any = None) -> bool:
+    return (
+        invocation.get("state") == "outcome_unknown"
+        and role_for(user_id, artifact_id, invocation, principal) is not None
+    )
 
 
 def _refusal_for(user_id: str, run: dict[str, Any]) -> ReconcileRefused:
@@ -78,7 +81,7 @@ def _answer(
 
 
 def reconcile_invocation(
-    *, user_id: str, run_id: str, invocation_id: str, outcome: str, note: str | None
+    *, user_id: str, run_id: str, invocation_id: str, outcome: str, note: str | None, principal: Any = None
 ) -> dict[str, Any]:
     from src.repositories import artifacts_repo, workflow_authority_repo, workflow_dispatch_repo, workflow_runs_repo
 
@@ -98,7 +101,7 @@ def reconcile_invocation(
     artifact_id = run["artifact_id"]
     if artifacts_repo().get(artifact_id) is None:
         raise ReconcileRefused("invocation_not_found", "no such action in this run", 404)
-    role = role_for(user_id, artifact_id, invocation)
+    role = role_for(user_id, artifact_id, invocation, principal)
     if role is None:
         raise _refusal_for(user_id, run)
     root_run_id = run["root_run_id"]
@@ -107,7 +110,7 @@ def reconcile_invocation(
 
     def check_and_record(conn: Any, settled: dict[str, Any]) -> None:
         if role != "lender":
-            authority.actor_role_in(conn, artifact_id, user_id)
+            authority.actor_role_in(conn, artifact_id, user_id, instance_admin=role == "instance_admin")
         if role == "deputy":
             events.append(
                 authority.record_deputy_event_in(

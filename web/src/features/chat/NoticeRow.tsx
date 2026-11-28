@@ -2,6 +2,13 @@ import { Button, ChatNotice } from '@keboola/design'
 import { ChatInlineNotice } from '../../patterns'
 import type { ChatNotice as Notice } from './model'
 
+export const STOPPED_NOTICE_PREFIX = 'stopped-'
+
+export const STOPPED_TEXT = 'This answer was stopped.'
+
+export const isStoppedNotice = (notice: Notice) =>
+  notice.id.startsWith(STOPPED_NOTICE_PREFIX) || notice.text === STOPPED_TEXT
+
 export const NoticeRow = ({
   notice,
   onContinue,
@@ -13,12 +20,21 @@ export const NoticeRow = ({
   onRetry: (() => void) | null
   inline?: boolean
 }) => {
+  if (inline && isStoppedNotice(notice))
+    return (
+      <ChatInlineNotice
+        tone="stopped"
+        action={onRetry ? { label: 'Ask again', onClick: onRetry } : undefined}
+      >
+        Stopped
+      </ChatInlineNotice>
+    )
   const action = notice.action
     ? { label: notice.action.label, run: notice.action.run }
     : notice.resumable && onContinue
       ? { label: 'Continue', run: onContinue }
-      : notice.retry && onRetry
-        ? { label: 'Retry', run: onRetry }
+      : (notice.retry || notice.reask) && onRetry
+        ? { label: notice.resendId ? 'Send again' : 'Ask again', run: onRetry }
         : null
   if (inline)
     return (

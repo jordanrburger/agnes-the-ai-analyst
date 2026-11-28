@@ -31,6 +31,7 @@ class QueryRunner(Protocol):
         timeout_s: int,
         shared_identity: bool = False,
         http_request: Any = None,
+        inputs: Any = None,
     ) -> Any:  # pragma: no cover - protocol
         ...
 
@@ -55,6 +56,7 @@ class CatalogRunner:
         timeout_s: int,
         shared_identity: bool = False,
         http_request: Any = None,
+        inputs: Any = None,
     ):
         from app.api.query import run_catalog_query
 
@@ -65,4 +67,5 @@ class CatalogRunner:
             timeout_s=timeout_s,
             shared_identity=shared_identity,
             http_request=http_request,
+            inputs=inputs,
         )

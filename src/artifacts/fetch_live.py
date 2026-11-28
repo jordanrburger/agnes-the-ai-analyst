@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import logging
 import math
 import threading
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
@@ -76,7 +75,7 @@ def _tool_row(tools_repo: Any, source: dict | None, tool_name: str) -> dict | No
 
     if not isinstance(source, dict):
         return None
-    rows = [t for t in tools_repo.list_for_source(source["id"]) or [] if t.get("original_name") == tool_name]
+    rows = tools_repo.list_named(source["id"], tool_name) or []
     return next((t for t in rows if t.get("mode") == PASSTHROUGH), rows[0] if rows else None)
 
 
@@ -100,6 +99,17 @@ def credential_identity(source: dict | None, user_id: str) -> str | None:
     return _digest(material)
 
 
+def call_revision(fetch: Any, sources: Any, tools: Any, user_id: str | None) -> dict[str, Any]:
+    source = sources.get_by_name(fetch.source)
+    tool = _tool_row(tools, source, fetch.tool)
+    return {
+        "name": fetch.name,
+        "source": _row_revision(source, ("id", "enabled", "scope", "auth_method", "url", "updated_at")),
+        "tool": _row_revision(tool, ("tool_id", "enabled", "mutating", "mode", "updated_at")),
+        "credential": credential_identity(source, str(user_id)) if user_id else None,
+    }
+
+
 def binding(manifest: Any, user_id: str | None) -> str:
     try:
         from src.artifacts import mcp_fetch_admission
@@ -111,16 +121,8 @@ def binding(manifest: Any, user_id: str | None) -> str:
         tools = tool_registry_repo()
         parts: list[Any] = []
         for fetch in manifest.fetches:
-            source = sources.get_by_name(fetch.source)
-            tool = _tool_row(tools, source, fetch.tool)
             parts.append(
-                {
-                    "name": fetch.name,
-                    "allowed": fetch.tool_ref in allowed,
-                    "source": _row_revision(source, ("id", "enabled", "scope", "auth_method", "url", "updated_at")),
-                    "tool": _row_revision(tool, ("tool_id", "enabled", "mutating", "mode", "updated_at")),
-                    "credential": credential_identity(source, str(user_id)) if user_id else None,
-                }
+                {**call_revision(fetch, sources, tools, user_id), "allowed": fetch.tool_ref in allowed},
             )
         return _digest({"switch": on, "user": user_id, "fetches": parts})
     except Exception:
@@ -228,27 +230,6 @@ def _without_memo(fn: Callable[[], Any]) -> Any:
 
     with without_request_memo():
         return fn()
-
-
-def _run_async(coro: Coroutine[Any, Any, Any]) -> Any:
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return asyncio.run(coro)
-    box: dict[str, Any] = {}
-
-    def target() -> None:
-        try:
-            box["value"] = asyncio.run(coro)
-        except BaseException as exc:
-            box["error"] = exc
-
-    thread = threading.Thread(target=target, name="artifact-fetch-run")
-    thread.start()
-    thread.join()
-    if "error" in box:
-        raise box["error"]
-    return box["value"]
 
 
 def _json_cell(value: Any) -> Any:
@@ -507,11 +488,12 @@ def progress_for(live: Any, artifact: dict, manifest: Any, viewer: dict) -> dict
 
 def _execute(ctx: Context, lease: str | None = None) -> dict[str, dict]:
     from src.artifacts.mcp_fetch import run_fetches
+    from src.run_async import run_async
 
     ctx.progress = _recorder(ctx, lease)
     recorder = ctx.progress
     run = _without_memo(
-        lambda: _run_async(
+        lambda: run_async(
             run_fetches(
                 _fetch_dicts(ctx.manifest),
                 ctx.viewer,
@@ -522,6 +504,7 @@ def _execute(ctx: Context, lease: str | None = None) -> dict[str, dict]:
                 limits=ctx.live.limits,
                 clock=_clock,
                 progress=recorder.update if recorder is not None else None,
+                honour_retry_after=True,
             )
         )
     )
@@ -682,9 +665,14 @@ def _busy(ctx: Context) -> Batch:
 
 def _wait_for(cache: Any, lease: str, owner: str, deadline: float) -> None:
     done = threading.Event()
+
+    def finished(message: str) -> None:
+        if message == owner:
+            done.set()
+
     unsubscribe = None
     try:
-        unsubscribe = cache.subscribe(_done_channel(lease), lambda _message: done.set())
+        unsubscribe = cache.subscribe(_done_channel(lease), finished)
     except Exception:
         log.warning("artifacts: no completion channel for a fetch run; re-reading the lease", exc_info=True)
     try:
@@ -770,11 +758,11 @@ def connect_url(source_id: str | None) -> str | None:
 
 
 def reader_fields(result: dict) -> dict[str, Any]:
-    if result.get("over") != OVER_FETCHES:
+    if "completeness" not in result and result.get("over") != OVER_FETCHES:
         return {}
     completeness = result.get("completeness") if isinstance(result.get("completeness"), dict) else None
     out: dict[str, Any] = {
-        "over": OVER_FETCHES,
+        **({"over": OVER_FETCHES} if result.get("over") == OVER_FETCHES else {}),
         "complete": bool(completeness and completeness.get("complete")) and not result.get("error"),
         "completeness": completeness,
         "stale": bool(result.get("stale")),
@@ -882,5 +870,7 @@ def manifest_fetches(manifest: Any) -> list[dict[str, Any]]:
             entry["paging"] = dict(fetch.paging)
         if fetch.missing_rows_are_empty:
             entry["missing_rows_are_empty"] = True
+        if fetch.key_column is not None:
+            entry["key_column"] = fetch.key_column
         out.append(entry)
     return out

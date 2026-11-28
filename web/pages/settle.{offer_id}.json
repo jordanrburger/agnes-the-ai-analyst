@@ -1,0 +1,14 @@
+{
+  "path": "/settle/{offer_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Settle this",
+    "chrome": "app",
+    "guard": "company_decisions",
+    "admin": false,
+    "entity": "decision_offer"
+  }
+}

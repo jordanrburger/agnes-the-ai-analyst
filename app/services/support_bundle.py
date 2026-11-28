@@ -416,30 +416,6 @@ def _collect_support_mirror() -> dict:
     }
 
 
-def _collect_kai_sandboxes() -> dict:
-    import httpx
-
-    if not os.environ.get("KAI_SANDBOX_GATEWAY_KEY", "").strip():
-        return {"status": "info", "detail": "the local sandbox gateway is not configured on this instance"}
-    from app.chat.sandbox_runner_client import SandboxRunnerClient
-
-    try:
-        response = httpx.get(f"{SandboxRunnerClient().base_url}/e2b/readyz", timeout=3.0)
-        sandboxes = response.json()["sandboxes"]
-        running, paused, max_total = (int(sandboxes[k]) for k in ("running", "paused", "max_total"))
-        stopped = int(sandboxes.get("stopped", 0))
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
-        return {"status": "info", "detail": "the local sandbox gateway is not reachable from the app"}
-    at_cap = max_total > 0 and running + paused + stopped >= max_total
-    return {
-        "status": "warning" if at_cap else "ok",
-        "running": running,
-        "paused": paused,
-        "stopped": stopped,
-        "max_total": max_total,
-    }
-
-
 def _isolated(name: str, fn: Callable[[], dict]) -> dict:
     try:
         return fn()
@@ -464,6 +440,5 @@ def build_support_bundle() -> dict:
         "disk": _isolated("disk", _collect_disk),
         "process": _isolated("process", _collect_process),
         "support_mirror": _isolated("support_mirror", _collect_support_mirror),
-        "kai_sandboxes": _isolated("kai_sandboxes", _collect_kai_sandboxes),
         "secrets": _isolated("secrets", _collect_secrets),
     }

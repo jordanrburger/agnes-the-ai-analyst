@@ -50,12 +50,11 @@ Derived from the sync-map — surfaces that must change together go in ONE task:
    `ResourceTypeSpec` registration in `app/resource_types.py`. One task.
 4. **An endpoint + its CLI + MCP coverage** (per the sync-map's API-coverage row)
    — one task, so the three surfaces land together.
-5. **A feature and its rollout switch** — when the plan builds a new feature
-   (per `CONTRIBUTING.md` → *New features ship behind a rollout switch*), the task
-   that adds its `Switch` in `app/switches.py` and the `docs/feature-flags.md`
-   row comes first, and every task that adds a code path of the feature
-   depends on it. A plan that names no switch for a feature is returned with
-   that question in `notes`.
+5. **One operational control per rollout decision.** Plan the verified feature
+   as enabled by default. When staged enablement or rapid independent shutdown
+   is needed, name the shared control once and assign its registry and
+   documentation changes to one task. Every task that reads the control
+   depends on that task and reuses it on its surface.
 
 ## Merge magnets (implementers leave these to the integrator)
 

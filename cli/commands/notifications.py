@@ -69,6 +69,35 @@ def notifications_list(
     typer.echo("source: server")
 
 
+@notifications_app.command("show")
+def notifications_show(
+    notification_id: str = typer.Argument(..., help="The notification's id, as `agnes notifications list` prints it"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+) -> None:
+    """Show one of your notifications, read from the server."""
+    resp = api_get(f"/api/notifications/{encode_segment(notification_id)}")
+    if resp.status_code == 404:
+        typer.echo(f"No notification '{notification_id}' in your inbox. See `agnes notifications list`.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    item = resp.json()
+    if json:
+        typer.echo(json_lib.dumps({**item, "source": "server"}, indent=2, default=str))
+        return
+    typer.echo(f"{item['id']}  {str(item.get('created_at', ''))[:16]}  {item.get('title', '')}")
+    typer.echo(f"    {item.get('reason', '')}")
+    if item.get("body"):
+        typer.echo(f"    {item['body']}")
+    if item.get("url"):
+        typer.echo(f"    {item['url']}")
+    if item.get("deadline"):
+        typer.echo(f"    deadline {str(item['deadline'])[:16]}")
+    if item.get("resolved_at"):
+        typer.echo(f"    handled: {item.get('resolution') or 'yes'}")
+    typer.echo("source: server")
+
+
 @notifications_app.command("read")
 def notifications_read(
     notification_id: str = typer.Argument(None, help="The notification's id, as `agnes notifications list` prints it"),
@@ -161,15 +190,21 @@ def notifications_delete(
 
 @notifications_app.command("count")
 def notifications_count(
-    json: bool = typer.Option(False, "--json", help="Emit {count, needs_you, needs_you_new, updates_unread, source}"),
+    json: bool = typer.Option(
+        False,
+        "--json",
+        help="Emit {count, needs_you, needs_you_new, needs_you_badge, needs_fixing, updates_unread, source}",
+    ),
 ) -> None:
     """What the bell counts: work waiting on you, how much of it is new, and unread updates.
 
     ``count`` is every unread notification still waiting to be handled;
-    ``needs_you`` is the work still waiting on you, read or not, and
-    ``needs_you_new`` how much of it arrived or came back since you last ran
-    ``agnes notifications seen``; ``updates_unread`` counts unread items that
-    ask nothing of you. Server-only: the inbox is server app-state and is
+    ``needs_you`` is the work waiting on you by name, read or not, one per row,
+    and ``needs_you_new`` how many items of it arrived or came back since you last
+    ran ``agnes notifications seen``; ``needs_you_badge`` is the same without
+    roll-up rows; ``needs_fixing`` is shared admin work (admin queues, service
+    problems), one per queue, never part of ``needs_you``; ``updates_unread``
+    counts unread items that ask nothing of you. Server-only: the inbox is server app-state and is
     never pulled locally.
     """
     resp = api_get("/api/notifications/unread-count")
@@ -180,6 +215,8 @@ def notifications_count(
         typer.echo(json_lib.dumps({**data, "source": "server"}, indent=2))
         return
     typer.echo(f"Needs you: {data.get('needs_you', 0)} ({data.get('needs_you_new', 0)} new)")
+    if data.get("needs_fixing"):
+        typer.echo(f"Needs fixing (shared admin work, not counted above): {data['needs_fixing']}")
     typer.echo(f"Unread updates: {data.get('updates_unread', 0)}")
     typer.echo(f"Unread in total: {data.get('count', 0)}")
     typer.echo("source: server")

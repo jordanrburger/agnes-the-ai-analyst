@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -66,9 +66,10 @@ def _comment(**over):
 
 
 class _FakeResponse:
-    def __init__(self, status_code: int, payload=None):
+    def __init__(self, status_code: int, payload=None, headers=None):
         self.status_code = status_code
         self._payload = payload
+        self.headers = headers or {}
 
     def json(self):
         if self._payload is None:
@@ -238,6 +239,51 @@ def test_a_file_response_without_a_key_is_not_a_success(monkeypatch):
     assert not result.ok and result.permanent_error is None
 
 
+def test_every_op_carries_the_build_tag(monkeypatch, _stored):
+    monkeypatch.setenv("AGNES_BUILD_TAG", "stable-2026.11.8241")
+    calls: list[dict] = []
+
+    class _Recorder:
+        def post(self, url, **kwargs):
+            calls.append(kwargs)
+            return _FakeResponse(200, {"ok": True})
+
+    monkeypatch.setattr(sender, "_client", _Recorder)
+    _stored(_upload())
+
+    sender.post_changes({"contract_version": 1, "op": "changes"})
+    sender.post_file(_row())
+    sender.post_comment(_comment())
+    sender.post_comment_attachment(_upload())
+    sender.post_participant({"id": "isp_1", "issue_id": "iss_abc123", "action": "add", "email": "p@example.com"})
+    sender.post_rebind("iss_abc123", "SUP-1", 42)
+    sender.post_withdraw({"issue_id": "iss_abc123", "issue_number": 42, "external_key": "SUP-7"})
+    with contextlib.suppress(sender._FetchStopped):
+        sender._attachment_get({"issue_id": "iss_abc123", "external_attachment_id": "26872"}, None)
+
+    assert {call["json"]["op"] for call in calls} == {
+        "changes",
+        "file",
+        "comment",
+        "comment_attachment",
+        "participant",
+        "rebind",
+        "withdraw",
+        "attachment_get",
+    }
+    assert {call["headers"]["X-Agnes-Build"] for call in calls} == {"stable-2026.11.8241"}
+
+
+@pytest.mark.parametrize("tag", ["", "unknown"])
+def test_no_build_header_without_a_known_tag(monkeypatch, tag):
+    monkeypatch.setenv("AGNES_BUILD_TAG", tag)
+    sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True}))
+
+    sender.post_changes({"contract_version": 1, "op": "changes"})
+
+    assert "X-Agnes-Build" not in sent["headers"]
+
+
 # ---------------------------------------------------------------------------
 # Failure classification
 # ---------------------------------------------------------------------------
@@ -299,6 +345,52 @@ def test_a_transient_status_stays_in_the_queue(monkeypatch, status):
     result = sender.post_file(_row())
 
     assert not result.ok and result.permanent_error is None
+
+
+def test_a_429_is_a_rate_limit_not_a_wrong_url(monkeypatch, caplog):
+    _capture(monkeypatch, _FakeResponse(429, None, {"Retry-After": "120"}))
+
+    with caplog.at_level(logging.WARNING, logger=sender.logger.name):
+        result = sender.post_file(_row())
+
+    assert result.permanent_error is None and result.retry_after_seconds == 120
+    assert [r.levelno for r in caplog.records] == [logging.WARNING], "a rate limit is not a wrong URL"
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "expected"),
+    [(None, 60.0), (300.0, 300.0), (2000.0, None)],
+)
+def test_the_early_retry_waits_for_retry_after_up_to_the_interval(monkeypatch, retry_after, expected):
+    queued: list = []
+
+    class _Jobs:
+        def enqueue(self, kind, payload, **kw):
+            queued.append(kw["run_after"])
+
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: _Jobs())
+    monkeypatch.setattr(sender.support_config, "retry_interval_seconds", lambda: 900)
+    before = datetime.now(UTC)
+
+    sender._retry_soon(1, sender.SendResult(retry_after_seconds=retry_after))
+
+    if expected is None:
+        assert queued == [], "past the interval the periodic tick retries it no later"
+    else:
+        [run_after] = queued
+        assert expected <= (run_after - before).total_seconds() < expected + 5
+
+
+def test_retry_after_is_read_as_seconds_or_an_http_date():
+    from email.utils import format_datetime
+
+    in_five_minutes = format_datetime(datetime.now(UTC) + timedelta(minutes=5), usegmt=True)
+
+    assert sender._retry_after_seconds("90") == 90
+    assert 290 <= sender._retry_after_seconds(in_five_minutes) <= 300
+    assert sender._retry_after_seconds("soon") is None
+    assert sender._retry_after_seconds("\u00b2") is None
+    assert sender._retry_after_seconds(None) is None
 
 
 def test_a_transport_failure_stays_in_the_queue(monkeypatch):
@@ -510,7 +602,10 @@ class TestAnInstanceThatMirrorsNothingSaysSo:
             def get(self, issue_id):
                 return by_id.get(issue_id)
 
-            def mark_external_filed(self, issue_id, *, external_key):
+            def held_conversation(self, issue_id):
+                return None
+
+            def mark_external_filed(self, issue_id, *, external_key, in_description=()):
                 by_id[issue_id]["external_key"] = external_key
                 return True
 

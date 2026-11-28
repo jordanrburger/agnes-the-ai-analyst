@@ -16,8 +16,16 @@ from src.workflows import rework as rework_rules
 from src.workflows import shared_agents
 from src.workflows.actions.common import binding_value, digest_of
 from src.workflows.approval_policy import parse_policy, uses_escalation
+from src.workflows.contracts import markdown_inputs
 from src.workflows.engine.executors import ApprovalSpec, ApprovalState, EffectPlan, StepContext
-from src.workflows.errors import ApprovalClosed, NotEligible, PayloadConflict, ReasonRequired, WorkflowError
+from src.workflows.errors import (
+    ApprovalClosed,
+    IdempotencyConflict,
+    NotEligible,
+    PayloadConflict,
+    ReasonRequired,
+    WorkflowError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,13 +53,12 @@ APPROVER_POLICY_TEXT_ESCALATING = (
 )
 DEFAULT_APPROVAL_TTL_HOURS = 72
 DEFAULT_APPROVER_BUDGET_USD = 0.05
-APPROVER_MAX_TOKENS = 300
+APPROVER_MAX_TOKENS = 600
 APPROVER_TIMEOUT_SECONDS = 45
 APPROVER_FRAMING_TOKENS = 2000
 MAX_AGENT_POLICY_CHARS = 4000
 VERDICT_KEY = "workflow_approval"
 MAX_REASON_CHARS = 500
-MAX_NOTICE_TITLE_CHARS = 80
 MAX_NOTICE_STEP_CHARS = 120
 APPROVAL_KIND = "workflow_approval"
 APPROVAL_TARGET = "workflow_approval"
@@ -61,6 +68,7 @@ NOTICE_RESOLUTIONS = {
     "denied": "Rejected",
     "rejected": "Rejected",
     "cancelled": "Cancelled",
+    "escalated": "Handed to a person",
 }
 
 _VERDICT_SCHEMA = {
@@ -289,6 +297,7 @@ def model_verdict(action: dict[str, Any], agent: dict[str, Any]) -> Verdict:
         system=approver_system(agent, escalation),
         timeout_s=APPROVER_TIMEOUT_SECONDS,
         max_attempts=1,
+        disable_thinking=True,
     )
     usage = getattr(extractor, "last_usage", None)
     by_model = usage_by_model(extractor) or None
@@ -325,18 +334,11 @@ def notice_context(artifact_id: Any, step_name: Any) -> str | None:
     step = " ".join(leaf.replace("_", " ").split())[:MAX_NOTICE_STEP_CHARS]
     if not step or not artifact_id:
         return None
-    try:
-        from src.repositories import artifacts_repo
+    from src.workflows.notify import workflow_title
 
-        raw = (artifacts_repo().get(str(artifact_id)) or {}).get("title")
-    except Exception:
-        logger.warning("the title of workflow %s could not be read for a notice", artifact_id, exc_info=True)
-        return None
-    title = " ".join(raw.split()) if isinstance(raw, str) else ""
+    title = workflow_title(str(artifact_id))
     if not title:
         return None
-    if len(title) > MAX_NOTICE_TITLE_CHARS:
-        title = title[: MAX_NOTICE_TITLE_CHARS - 1] + "\u2026"
     return f"{title} \u00b7 step {step}"
 
 
@@ -469,9 +471,6 @@ class WorkflowApprovalGate:
             return ApprovalState("not_required")
         if not get_agent_workflows_works():
             return ApprovalState("pending", detail={"reason": "workflows are switched off"})
-        escalating = any(spec.escalate_person or spec.offer_escalation for spec in plan.approvals)
-        if escalating and not rework_rules.rework_enabled():
-            return ApprovalState("pending", detail={"reason": "workflow rework loops are switched off"})
         repo = workflow_approvals_repo()
         drift = self._approver_drift(ctx, invocation, plan, repo)
         if drift:
@@ -485,14 +484,19 @@ class WorkflowApprovalGate:
             try:
                 if row is None:
                     row = self._open(ctx, invocation, spec, stage, now)
-                if row["state"] == "pending" and row["policy"] == "agent" and row["expires_at"] > now:
+                if (
+                    row["state"] == "pending"
+                    and row["policy"] == "agent"
+                    and row["expires_at"] > now
+                    and not is_unavailable(row)
+                ):
                     row = self._ask_agent(ctx, row, action, now, spec)
-                    if escalating and not rework_rules.rework_enabled():
-                        return ApprovalState("pending", detail={"reason": "workflow rework loops are switched off"})
                     drift = self._approver_drift(ctx, invocation, plan, repo)
                     if drift:
                         return ApprovalState("pending", detail={"reason": drift})
                 if row["state"] == "escalated":
+                    if is_handed(row) and _next_is_person(plan.approvals, stage):
+                        continue
                     row = self._open_escalated(ctx, invocation, spec, stage, row, now)
             except _Refused as exc:
                 if exc.notify:
@@ -522,6 +526,9 @@ class WorkflowApprovalGate:
             if state == "pending":
                 if row["policy"] == "person":
                     notify_approvers(ctx, row)
+                unavailable = is_unavailable(row)
+                if unavailable:
+                    notify_unavailable(ctx, row)
                 return ApprovalState(
                     "pending",
                     approval_ids=tuple(ids),
@@ -531,6 +538,17 @@ class WorkflowApprovalGate:
                         "policy": row["policy"],
                         "expires_at": row["expires_at"].isoformat(),
                         "action": action,
+                        **(
+                            {
+                                "unavailable": True,
+                                "agent_name": approver_name(row),
+                                "reason": row.get("decision_reason"),
+                                "payload_hash": row["payload_hash"],
+                                "attempt": row.get("approver_agent_run_id"),
+                            }
+                            if unavailable
+                            else {}
+                        ),
                     },
                 )
             ids.append(row["id"])
@@ -554,7 +572,9 @@ class WorkflowApprovalGate:
             if spec.approver_binding:
                 assignee = person_user_id(ctx, spec.approver_binding)
                 if assignee is None:
-                    raise _Refused(f"the approver binding {spec.approver_binding!r} names nobody Agnes knows")
+                    raise _Refused(
+                        f"the approver binding {person_binding_label(ctx, spec.approver_binding)} names nobody Agnes knows"
+                    )
                 if assignee == ctx.initiator_user_id and assignee != ctx.owner_user_id:
                     raise _Refused("the person who started this run cannot approve its actions")
             else:
@@ -599,6 +619,9 @@ class WorkflowApprovalGate:
         agent_row: dict[str, Any],
         now: datetime,
     ) -> dict:
+        if is_handed(agent_row):
+            person = ApprovalSpec("person", spec.escalate_binding if spec.escalate_person else None)
+            return self._open(ctx, invocation, person, stage, now, escalated_from=agent_row["id"])
         if not spec.escalate_person:
             raise _Refused("the approver was not sure and no person is named to decide")
         person = ApprovalSpec("person", spec.escalate_binding)
@@ -669,8 +692,10 @@ class WorkflowApprovalGate:
         except UnsupportedApprover as exc:
             return Verdict(False, str(exc), unavailable=True), None, None, None
         model = max(models, key=_price_rank)
-        bound = approver_bound_usd(approver_system(agent, escalation), approver_prompt(action), model) * len(models)
-        if bound > approver_budget_usd():
+        system, prompt = approver_system(agent, escalation), approver_prompt(action)
+        bounds = [approver_bound_usd(system, prompt, name) for name in models]
+        bound = sum(bounds, Decimal(0))
+        if max(bounds) > approver_budget_usd():
             return (
                 Verdict(
                     False, "the action is too long for the approver to check within its cost limit", unavailable=True
@@ -751,6 +776,8 @@ class WorkflowApprovalGate:
         if no_person:
             verdict = Verdict(False, reason or "the approver was not sure", verdict.usage)
         try:
+            if verdict.unavailable and not verdict.allow and not verdict.escalate:
+                return repo.mark_unavailable(row["id"], agent_run_id=run_id, reason=reason or None)
             if verdict.escalate:
                 decided = repo.escalate(row["id"], agent_run_id=run_id, reason=reason, now=self._clock())
             else:
@@ -762,9 +789,7 @@ class WorkflowApprovalGate:
                     now=self._clock(),
                     agent_run_id=run_id,
                     reason=reason,
-                    code=rework_rules.CODE_NO_PERSON
-                    if no_person
-                    else (rework_rules.CODE_UNAVAILABLE if verdict.unavailable else None),
+                    code=rework_rules.CODE_NO_PERSON if no_person else None,
                 )
         except (ApprovalClosed, NotEligible):
             current = repo.get(row["id"])
@@ -781,6 +806,120 @@ class WorkflowApprovalGate:
                 url=run_notice_url({"artifact_id": ctx.artifact_id, "run_id": ctx.run_id}, str(decided["id"])),
             )
         return decided
+
+
+CODE_HANDED = "handed_to_person"
+UNAVAILABLE_ACTIONS = ("retry", "hand_to_person")
+
+
+def is_unavailable(row: Mapping[str, Any]) -> bool:
+    return (
+        row.get("policy") == "agent"
+        and row.get("state") == "pending"
+        and row.get("decision_code") == rework_rules.CODE_UNAVAILABLE
+    )
+
+
+def is_handed(row: Mapping[str, Any]) -> bool:
+    return row.get("state") == "escalated" and row.get("decision_code") == CODE_HANDED
+
+
+def _next_is_person(specs: Any, stage: int) -> bool:
+    return len(specs) > stage and specs[stage].policy == "person"
+
+
+def approver_name(row: Mapping[str, Any]) -> str | None:
+    from src.repositories import agents_repo
+
+    agent_id = row.get("approver_agent_id")
+    if not agent_id:
+        return None
+    try:
+        agent = agents_repo().get_by_id(str(agent_id), include_managed=True)
+    except Exception:
+        logger.warning("the approver agent %s could not be read", agent_id, exc_info=True)
+        return None
+    name = " ".join(str((agent or {}).get("name") or (agent or {}).get("slug") or "").split())
+    return name or None
+
+
+def unavailable_sentence(name: str | None) -> str:
+    who = f"The approving agent {name}" if name else "The approving agent"
+    return f"{who} could not answer because of an error."
+
+
+def notify_unavailable(ctx: StepContext, row: Mapping[str, Any]) -> None:
+    from app.notifications import inbox_envelope
+    from src.repositories import workflow_approvals_repo, workflow_authority_repo
+
+    try:
+        deputies = workflow_authority_repo().active_deputies(ctx.artifact_id, _now())
+    except Exception:
+        logger.warning("the deputies of %s could not be read for an approval notice", ctx.artifact_id, exc_info=True)
+        deputies = []
+    recipients = list(dict.fromkeys([ctx.owner_user_id, *(str(d["deputy_user_id"]) for d in deputies)]))
+    where = notice_context(ctx.artifact_id, ctx.step_name)
+    lead = f"{where}: " if where else ""
+    notice = inbox_envelope(
+        {
+            "kind": APPROVAL_KIND,
+            "title": unavailable_sentence(approver_name(row)),
+            "body": f"{lead}Nothing was sent. Try again, or hand the approval to a person.",
+            "url": approval_url(str(row["id"])),
+            "event_key": f"workflow-approval:{row['id']}:unavailable:{row.get('approver_agent_run_id') or ''}",
+            "target_type": APPROVAL_TARGET,
+            "target_id": str(row["id"]),
+        }
+    )
+    if notice is None:
+        return
+    try:
+        workflow_approvals_repo().sync_notices(str(row["id"]), recipients, notice, _now(), "No longer yours to answer")
+    except Exception:
+        logger.warning("the notices of workflow approval %s could not be updated", row["id"], exc_info=True)
+
+
+def answer_unavailable(*, approval_id: str, user_id: str, action: str, payload_hash: str) -> dict[str, Any]:
+    from src.repositories import workflow_approvals_repo, workflow_authority_repo
+    from src.workflows.operators import resolve_operator
+
+    if action not in UNAVAILABLE_ACTIONS:
+        raise WorkflowError(f"unknown answer {action!r}")
+    repo = workflow_approvals_repo()
+    row = repo.get(approval_id)
+    context = repo.context_for([approval_id]).get(approval_id) or {} if row is not None else {}
+    artifact_id = context.get("artifact_id")
+    if row is None or artifact_id is None:
+        raise ApprovalClosed("no such approval")
+    if row["payload_hash"] != payload_hash:
+        raise PayloadConflict("the content changed since you looked at it; open the approval again")
+    operator = resolve_operator(user_id, str(artifact_id), "answer_approval")
+    authority = workflow_authority_repo()
+    events: list[str] = []
+
+    def record(conn: Any, answered: dict[str, Any]) -> None:
+        if operator.acting_as_deputy:
+            authority.require_active_deputy_in(conn, str(artifact_id), user_id)
+            events.append(
+                authority.record_deputy_event_in(
+                    conn,
+                    artifact_id=str(artifact_id),
+                    deputy_user_id=user_id,
+                    action="answer_approval",
+                    run_id=context.get("run_id"),
+                    detail={"approval_id": approval_id, "answer": action},
+                )
+            )
+
+    if action == "retry":
+        answered = repo.retry_unavailable(approval_id, now=_now(), in_txn=record)
+        resolution = "Asked the approving agent again"
+    else:
+        answered = repo.hand_to_person(approval_id, user_id=user_id, now=_now(), in_txn=record)
+        resolution = "Handed to a person"
+    resolve_approval_notices([approval_id], resolution)
+    _wake(str(answered["root_run_id"]))
+    return answered
 
 
 def persisted_verdict(run: Mapping[str, Any] | None) -> Verdict | None:
@@ -801,10 +940,19 @@ def persisted_verdict(run: Mapping[str, Any] | None) -> Verdict | None:
     )
 
 
+def person_binding_label(ctx: StepContext, binding: str) -> str:
+    address = binding_value(ctx.bindings, binding, ("role",))
+    return f"{binding!r} ({address})" if address else repr(binding)
+
+
 def person_user_id(ctx: StepContext, binding: str) -> str | None:
     from src.repositories import users_repo
+    from src.workflows.role_bindings import role_holder_user_id
 
     value = binding_value(ctx.bindings, binding, ("person",))
+    role = binding_value(ctx.bindings, binding, ("role",))
+    if role is not None:
+        return role_holder_user_id(ctx, binding, role)
     if value is None:
         return None
     repo = users_repo()
@@ -841,8 +989,6 @@ def pin_problem(ctx: StepContext, plan: EffectPlan) -> str | None:
     from src.repositories import agents_repo
     from src.workflows.rights import agent_digest
 
-    if not rework_rules.rework_enabled():
-        return None
     pinned = ctx.execution_snapshot.get("approvers") or {}
     for spec in plan.approvals:
         pin = pinned.get(spec.approver_binding) if spec.policy == "agent" and spec.approver_binding else None
@@ -917,12 +1063,12 @@ def _loan_notice(ctx: StepContext, reason: str) -> None:
 
 
 def _agent_id(ctx: StepContext, binding: str) -> str | None:
-    from src.repositories import agents_repo
+    from src.workflows.rights import owned_agent
 
     value = binding_value(ctx.bindings, binding, ("agent",))
     if value is None:
         return None
-    agent = agents_repo().get_by_slug(ctx.owner_user_id, value)
+    agent = owned_agent(ctx.owner_user_id, value)
     return str(agent["id"]) if agent else None
 
 
@@ -979,6 +1125,10 @@ def item_view(
         if shown is not None
         else None,
         "origins": _origins_of(context, shown, definitions) if shown is not None else None,
+        "markdown_fields": markdown_inputs((context or {}).get("contract_name")),
+        "approver_unavailable": {"agent_name": approver_name(row), "reason": row.get("decision_reason")}
+        if is_unavailable(row)
+        else None,
     }
 
 
@@ -999,12 +1149,15 @@ def effective_state(row: Mapping[str, Any], now: datetime) -> str:
 
 
 def visible_to(row: Mapping[str, Any], context: Mapping[str, Any] | None, user_id: str, now: datetime) -> bool:
-    if row["policy"] != "person":
-        return False
-    if row["assignee_user_id"] is not None:
+    if row["policy"] == "agent":
+        if row.get("decision_code") not in (rework_rules.CODE_UNAVAILABLE, CODE_HANDED):
+            return False
+    elif row["assignee_user_id"] is not None:
         return str(row["assignee_user_id"]) == user_id
+    elif not row["owner_routed"]:
+        return False
     artifact_id = (context or {}).get("artifact_id")
-    if not row["owner_routed"] or artifact_id is None:
+    if artifact_id is None:
         return False
     from src.repositories import workflow_authority_repo, workflows_repo
 
@@ -1036,8 +1189,28 @@ def view_approval(approval_id: str, user_id: str) -> dict[str, Any]:
     return {**view, "state": state, "workflow_title": (artifact or {}).get("title")}
 
 
+def decision_fingerprint(*parts: Any) -> str:
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def replayed_decision(
+    row: dict[str, Any] | None, user_id: str, key: str | None, fingerprint: str, decided_by: str
+) -> dict[str, Any] | None:
+    if key is None or row is None or row.get("idempotency_key") != key or row.get(decided_by) != user_id:
+        return None
+    if row.get("idempotency_fingerprint") != fingerprint:
+        raise IdempotencyConflict("this Idempotency-Key was already used for a different answer")
+    return row
+
+
 def decide_by_person(
-    *, approval_id: str, user_id: str, approve: bool, payload_hash: str, reason: str | None = None
+    *,
+    approval_id: str,
+    user_id: str,
+    approve: bool,
+    payload_hash: str,
+    reason: str | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     from src.repositories import workflow_approvals_repo, workflow_authority_repo
 
@@ -1077,15 +1250,24 @@ def decide_by_person(
                 )
             )
 
-    decided = repo.decide(
-        approval_id,
-        approve=approve,
-        decided_by_user_id=user_id,
-        via="person",
-        now=_now(),
-        in_txn=record,
-        reason=cleaned or None,
-    )
+    fingerprint = decision_fingerprint(approve, payload_hash, cleaned or None)
+    try:
+        decided = repo.decide(
+            approval_id,
+            approve=approve,
+            decided_by_user_id=user_id,
+            via="person",
+            now=_now(),
+            in_txn=record,
+            reason=cleaned or None,
+            idempotency_key=idempotency_key,
+            idempotency_fingerprint=fingerprint,
+        )
+    except ApprovalClosed:
+        replay = replayed_decision(repo.get(approval_id), user_id, idempotency_key, fingerprint, "decided_by_user_id")
+        if replay is None:
+            raise
+        return {**replay, "state": "approved" if approve else "denied"}
     resolve_approval_notices([approval_id], "Approved" if approve else "Rejected")
     _wake(str(decided["root_run_id"]))
     if deputy and events:

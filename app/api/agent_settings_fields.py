@@ -92,6 +92,7 @@ class Ctx:
     request: Request | None
     reveals: list[dict[str, Any]] = field(default_factory=list)
     template: dict[str, Any] = field(default_factory=dict)
+    admin: bool = False
 
 
 @dataclass(frozen=True)
@@ -475,6 +476,13 @@ def _approval_plan(requested: Any, current: Any, agent: dict[str, Any]) -> str |
         return None
     if text not in APPROVAL_LEVELS:
         raise _refused("invalid_approval_level", f"the level is one of {', '.join(APPROVAL_LEVELS)} or default")
+    from app.chat import approval_level
+
+    if not approval_level.within_limit(text):
+        raise _refused(
+            "approval_level_above_instance_limit",
+            f"your admin allows at most {approval_level.instance_limit()} on this instance",
+        )
     return text
 
 
@@ -734,7 +742,6 @@ SETTINGS: dict[str, Setting] = {
         read=_artifact_read,
         plan=_artifact_plan,
         apply=_artifact_apply,
-        available=_voice_enabled,
         show=_artifact_show,
     ),
     "channels_allowed": Setting(

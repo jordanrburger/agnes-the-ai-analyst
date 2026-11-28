@@ -1,0 +1,235 @@
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from src.repository_errors import RequiresPostgresBackend
+from src.session_sensitivity.policy import SensitivityConfig, erase_delay
+
+logger = logging.getLogger(__name__)
+
+PURGE_PAGE = 200
+ANALYST_SOURCE = "analyst"
+CHAT_SOURCE = "chat"
+ERASED = "[removed: session analysis erased this conversation's content]"
+
+
+def retention_days() -> int:
+    from app.instance_config import get_session_sensitivity_config, get_session_sensitivity_hold_days
+    from src.repositories import session_classification_repo
+
+    days = get_session_sensitivity_hold_days()
+    if get_session_sensitivity_config() is not None:
+        return days
+    try:
+        return days if session_classification_repo().has_pending_not_saved() else 0
+    except RequiresPostgresBackend:
+        return 0
+
+
+def _running(last_event_at: datetime | None, quiet_minutes: int, now: datetime) -> bool:
+    return last_event_at is not None and last_event_at > now - timedelta(minutes=quiet_minutes)
+
+
+def redecide_stored(*, now: datetime | None = None) -> dict[str, int]:
+    from app.instance_config import get_session_sensitivity_config
+    from src.repositories import session_classification_repo
+    from src.session_sensitivity.builtin import aggregate, thresholds_digest
+    from src.session_sensitivity.policy import NORMAL, decide, missing_required, never_looser
+
+    result = {"checked": 0, "changed": 0}
+    config = get_session_sensitivity_config()
+    if config is None:
+        return result
+    try:
+        repo = session_classification_repo()
+    except RequiresPostgresBackend:
+        return result
+    now = now or datetime.now(UTC)
+    digest = thresholds_digest(config.builtin_categories)
+    erase_after = erase_delay(config)
+    held: list[tuple[str, str]] = []
+    after = None
+    while True:
+        rows = repo.scored_page(PURGE_PAGE, after)
+        for row in rows:
+            result["checked"] += 1
+            versions = row["versions"] or {}
+            if versions.get("thresholds") == digest:
+                continue
+            chunks = repo.chunk_details(row["source"], row["thread_id"])
+            rated = aggregate(
+                [(chunk["chars"], (chunk["details"] or {}).get("scores")) for chunk in chunks],
+                config.builtin_categories,
+            )
+            if rated is None or missing_required(rated, config.actions):
+                continue
+            decision = never_looser(
+                row["decision"],
+                decide(rated, config.actions),
+                running=_running(row["last_event_at"], config.quiet_minutes, now) or row["content_seen_at"] is None,
+            )
+            if repo.redecide(
+                row["source"],
+                row["thread_id"],
+                decision=decision,
+                was_decision=row["decision"],
+                was_rated_at=row["rated_at"],
+                erase_after=erase_after,
+                categories={name: {"score": value.score, "decision": value.decision} for name, value in rated.items()},
+                versions={**versions, "thresholds": digest},
+            ):
+                result["changed"] += int(decision != row["decision"])
+                if decision not in (NORMAL, row["decision"]):
+                    held.append((row["source"], row["thread_id"]))
+        if len(rows) < PURGE_PAGE:
+            break
+        after = (rows[-1]["source"], rows[-1]["thread_id"])
+    if held:
+        from src.session_purge import withdraw_held_signals
+
+        for source in dict.fromkeys(key[0] for key in held):
+            withdraw_held_signals([key[1] for key in held if key[0] == source], source)
+    return result
+
+
+def purge_not_saved(hold_days: int, *, now: datetime | None = None) -> dict[str, Any]:
+    from app.instance_config import get_session_sensitivity_config
+    from src.repositories import session_classification_repo
+
+    result: dict[str, Any] = {"purged": 0, "failed": [], "deferred": 0}
+    if hold_days <= 0:
+        return result
+    try:
+        repo = session_classification_repo()
+    except RequiresPostgresBackend:
+        return result
+    config = get_session_sensitivity_config() or SensitivityConfig(erase_hold_days=hold_days)
+    delay = erase_delay(config)
+    now = now or datetime.now(UTC)
+    after = None
+    while True:
+        rows = repo.due_for_purge(now, PURGE_PAGE, after)
+        for row in rows:
+            source, thread_id = row["source"], row["thread_id"]
+            erase = {ANALYST_SOURCE: _purge_one, CHAT_SOURCE: _erase_chat}.get(source)
+            if erase is None:
+                continue
+            with repo.erase_lock(source, thread_id):
+                current = repo.get(source, thread_id)
+                if not _still_due(current, now):
+                    continue
+                live = repo.latest_activity(source, thread_id)
+                if _resumed(repo, current, live, delay, now) or _running(live, config.quiet_minutes, now):
+                    result["deferred"] += 1
+                    continue
+                if erase(thread_id, current["user_id"], result["failed"]):
+                    repo.mark_purged(source, thread_id)
+                    repo.drop_provider_details(source, thread_id)
+                    result["purged"] += 1
+        if len(rows) < PURGE_PAGE:
+            return result
+        after = (rows[-1]["due_at"], rows[-1]["thread_id"])
+
+
+def _still_due(current: dict[str, Any] | None, now: datetime) -> bool:
+    if current is None or current.get("purged_at") is not None or current.get("user_id") is None:
+        return False
+    due = current.get("erase_due_at")
+    return (current.get("override_decision") or current.get("decision")) == "erase" and due is not None and due <= now
+
+
+def _resumed(repo: Any, current: dict[str, Any], live: datetime | None, delay: timedelta, now: datetime) -> bool:
+    baseline = current["content_seen_at"] or current["rated_at"] or current["classified_at"]
+    if live is None or baseline is None or live <= baseline:
+        return False
+    moved = live + delay
+    if moved <= now:
+        return False
+    if moved != current["erase_due_at"]:
+        repo.set_erase_due(current["source"], current["thread_id"], moved)
+    return True
+
+
+def _purge_one(thread_id: str, user_id: str, failed: list[str]) -> bool:
+    from src.repositories import client_sessions_repo
+    from src.session_purge import purge_session_analysis, purge_transcript_files
+
+    mark = client_sessions_repo().mark_private(thread_id, user_id)
+    if mark is None:
+        failed.append(thread_id)
+        return False
+    if mark.batches_since is not None:
+        from app.worker.kinds_private_batch_purge import enqueue_batch_purge
+
+        try:
+            enqueue_batch_purge(thread_id, user_id, mark.batches_since)
+        except Exception:
+            logger.warning("not_saved purge %s: could not queue the raw-batch purge", thread_id, exc_info=True)
+            failed.append(thread_id)
+            return False
+    analysis = purge_session_analysis([thread_id, *mark.legacy_keys])
+    files = purge_transcript_files(_uploaded_files(thread_id, user_id))
+    if analysis.failed or files.failed:
+        failed.append(thread_id)
+        return False
+    return True
+
+
+def _uploaded_files(thread_id: str, user_id: str) -> list[str]:
+    from src.repositories import usage_repo
+
+    return usage_repo().session_files_for_owner(thread_id, user_id)
+
+
+def _erase_chat(chat_id: str, user_id: str, failed: list[str]) -> bool:
+    from src.session_purge import CHAT_SOURCE as PURGE_CHAT
+    from src.session_purge import chat_transcript_name, purge_session_analysis, purge_transcript_files
+
+    try:
+        _erase_chat_content(chat_id)
+    except RequiresPostgresBackend:
+        failed.append(chat_id)
+        return False
+    except Exception:
+        logger.warning("chat erase %s: content could not be removed", chat_id, exc_info=True)
+        failed.append(chat_id)
+        return False
+    report = purge_session_analysis([chat_id], PURGE_CHAT)
+    report.add(purge_transcript_files([f"{user_id}/{chat_transcript_name(chat_id)}"]))
+    if report.failed:
+        failed.append(chat_id)
+        return False
+    return True
+
+
+def _erase_chat_content(chat_id: str) -> None:
+    from app.chat.workdir import UPLOAD_STORAGE_FLAT, remove_upload_storage
+    from src.repositories import (
+        agent_runs_repo,
+        chat_message_reactions_repo,
+        chat_session_repo,
+        chat_turn_outputs_repo,
+        chat_upload_conversions_repo,
+        chat_uploads_repo,
+        session_classification_repo,
+    )
+
+    session_classification_repo().erase_chat_messages(chat_id, ERASED)
+    chat_session_repo().set_title(chat_id, ERASED)
+    agent_runs_repo().scrub_sessions([chat_id])
+    chat_turn_outputs_repo().delete_for_session(chat_id)
+    chat_message_reactions_repo().delete_for_session(chat_id)
+    uploads = chat_uploads_repo()
+    for upload in uploads.owned_by_chat(chat_id):
+        email = str(upload["owner_email"])
+        if upload.get("storage") == UPLOAD_STORAGE_FLAT:
+            uploads.delete(owner_email=email, upload_id=str(upload["id"]))
+            if uploads.get_by_filename(email, str(upload["filename"])) is None:
+                remove_upload_storage(email, upload)
+        else:
+            remove_upload_storage(email, upload)
+            uploads.delete(owner_email=email, upload_id=str(upload["id"]))
+        chat_upload_conversions_repo().delete(str(upload["id"]))
+    chat_upload_conversions_repo().delete_for_chat(chat_id)

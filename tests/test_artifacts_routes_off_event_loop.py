@@ -40,13 +40,18 @@ _BODY_STREAMING_HANDLERS = {
     "/api/artifacts/{artifact_id}/comments/{thread_id}/images/{sha256}",
 }
 
+_THROTTLE_WAITING_HANDLERS = {
+    "/api/artifacts/by-code/{words}",
+}
+
 
 def test_main_origin_artifact_handlers_are_sync():
     offenders = [
         f"{route.path} {sorted(route.methods)}"
         for router in _routers()
         for route in router.routes
-        if inspect.iscoroutinefunction(getattr(route, "endpoint", None)) and route.path not in _BODY_STREAMING_HANDLERS
+        if inspect.iscoroutinefunction(getattr(route, "endpoint", None))
+        and route.path not in _BODY_STREAMING_HANDLERS | _THROTTLE_WAITING_HANDLERS
     ]
     assert offenders == []
 
@@ -72,6 +77,7 @@ def test_reader_host_async_handlers_are_only_the_body_readers():
         "data_filtered_run",
         "engagement_report",
         "presence_visibility",
+        "put_reader_draft",
         "reply",
         "upload_comment_image",
     ]
@@ -171,7 +177,6 @@ def test_publishing_a_chat_file_does_not_stall_the_event_loop(monkeypatch, tmp_p
     doc.write_text("# report")
     monkeypatch.setattr(chat_session_files, "_owned_session_or_404", lambda req, cid, user: user)
     monkeypatch.setattr(chat_session_files, "_chat_config", lambda req: None)
-    monkeypatch.setattr(chat_session_files, "_files_source", lambda cfg: "local")
     monkeypatch.setattr(chat_session_files, "_resolve_file_or_404", lambda email, cid, rel: doc)
     monkeypatch.setattr(chat_session_files, "log_safe", lambda **kw: None)
     monkeypatch.setattr(artifacts, "_service", lambda: _SlowPublish())

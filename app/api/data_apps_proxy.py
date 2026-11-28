@@ -88,7 +88,7 @@ from app.coordination.factory import coordination
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.data_apps import alerts as app_alerts
 from src.data_apps import files, files_service, files_store, usage
-from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable
+from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable, comes_back_on_wake
 from src.repositories import data_apps_repo
 from src.source_access.refusals import SourceAccessRefusal
 
@@ -449,6 +449,9 @@ async def _spawn_wake(fn, row: dict, slug: str, holder: str) -> None:
     task.add_done_callback(_WAKE_TASKS.discard)
 
 
+_REDEPLOY_ON_RESUME = frozenset({(404, "absent"), (409, "not_paused")})
+
+
 async def _trigger_wake(app_row: dict) -> None:
     """Wake a sleeping app — at most one in-flight runner-mutating
     operation per app at a time, enforced by the ``dataapp:op:{slug}``
@@ -503,23 +506,55 @@ async def _trigger_wake(app_row: dict) -> None:
         raise
     if app_row.get("sleep_mode") == "pause" and not renew_on_wake:
 
-        def _resume_and_release() -> None:
+        def _resume_and_release() -> bool:
+            gone = False
             try:
                 try:
                     _runner().resume(slug)
                 except (RunnerUnavailable, RunnerError) as exc:
+                    if isinstance(exc, RunnerError) and (exc.status_code, exc.detail) in _REDEPLOY_ON_RESUME:
+                        fresh = repo.get(app_row["id"])
+                        gone = fresh is not None and fresh["state"] == app_row["state"]
+                        return gone
                     detail = getattr(exc, "detail", None) or str(exc)
                     app_alerts.mark_error(repo, app_row["id"], detail, reason_code="resume_failed")
-                    return
+                    return False
                 repo.set_state(app_row["id"], "running")
+                return False
             finally:
-                release_op_lease(slug, holder)
+                if not gone:
+                    release_op_lease(slug, holder)
 
-        await run_in_threadpool(_resume_and_release)
-        return
+        if not await run_in_threadpool(_resume_and_release):
+            return
 
     repo.set_state(app_row["id"], "deploying", "waking")
     await _spawn_wake(_renew_or_resume if renew_on_wake else redeploy_current, app_row, slug, holder)
+
+
+def _claim_gone(app_id: str) -> dict | None:
+    repo = data_apps_repo()
+    fresh = repo.get(app_id)
+    if fresh is None or fresh["state"] != "running":
+        return None
+    repo.set_state(app_id, "deploying", "waking")
+    return fresh
+
+
+async def _restart_gone(app_row: dict) -> None:
+    slug = app_row["slug"]
+    acquired, holder = await run_in_threadpool(try_acquire_op_lease, slug)
+    if not acquired:
+        return
+    try:
+        fresh = await run_in_threadpool(_claim_gone, app_row["id"])
+    except Exception:
+        await run_in_threadpool(release_op_lease, slug, holder)
+        raise
+    if fresh is None:
+        await run_in_threadpool(release_op_lease, slug, holder)
+        return
+    await _spawn_wake(redeploy_current, fresh, slug, holder)
 
 
 def _renew_or_resume(row: dict) -> None:
@@ -643,16 +678,38 @@ def _readiness_poll_url(request: Request, slug: str) -> str:
     is configured, instead of relying on this function alone to prevent the
     loop.
     """
+    return f"{_agnes_origin(request) or ''}/api/data-apps/{slug}/readiness"
+
+
+def _agnes_origin(request: Request) -> str | None:
     if not request.scope.get("agnes_data_app_subdomain"):
-        return f"/api/data-apps/{slug}/readiness"
+        return ""
     from app.auth.public_url import pinned_public_base_url
     from app.instance_config import get_public_url
 
-    base = (get_public_url() or pinned_public_base_url() or "").rstrip("/")
-    return f"{base}/api/data-apps/{slug}/readiness" if base else f"/api/data-apps/{slug}/readiness"
+    return (get_public_url() or pinned_public_base_url() or "").rstrip("/") or None
 
 
-def _waking_response(request: Request, slug: str, accepts_json: bool, *, grace_seconds: int) -> Response:
+_WAKING_STYLESHEETS = ("css/design-tokens.css", "css/look-next.css", "css/color-scales.css", "css/color-roles.css")
+
+
+def _waking_stylesheets(origin: str | None) -> list[str]:
+    if origin is None:
+        return []
+    from app.web.static_assets import static_url
+
+    return [f"{origin}{static_url(path)}" for path in _WAKING_STYLESHEETS]
+
+
+async def _waking_response(
+    request: Request,
+    slug: str,
+    accepts_json: bool,
+    *,
+    grace_seconds: int,
+    app_name: str | None = None,
+    woke: bool = True,
+) -> Response:
     """The holding page (or its JSON equivalent).
 
     ``grace_seconds`` is the page's give-up horizon, decided by the caller
@@ -665,14 +722,25 @@ def _waking_response(request: Request, slug: str, accepts_json: bool, *, grace_s
     """
     if accepts_json:
         return JSONResponse({"status": "waking"}, status_code=503)
+    return await run_in_threadpool(_render_waking_page, request, slug, grace_seconds, app_name, woke)
+
+
+def _render_waking_page(request: Request, slug: str, grace_seconds: int, app_name: str | None, woke: bool) -> Response:
+    from app.instance_config import get_instance_theme
     from app.web.shell_templates import templates
 
+    origin = _agnes_origin(request)
     return templates.TemplateResponse(
         request,
         "data_app_waking.html",
         {
             "slug": slug,
-            "readiness_url": _readiness_poll_url(request, slug),
+            "app_name": app_name,
+            "woke": woke,
+            "app_page_url": None if origin is None else f"{origin}/apps/detail/{slug}",
+            "instance_theme": get_instance_theme(),
+            "stylesheets": _waking_stylesheets(origin),
+            "readiness_url": f"{origin or ''}/api/data-apps/{slug}/readiness",
             "start_grace_seconds": max(0, int(grace_seconds)),
             # The states this proxy would still serve from. The readiness
             # probe returns the row's `state` alongside `ready`, so handing
@@ -1085,7 +1153,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
             response = await _proxy(request, slug, path, viewer_headers)
             _record_open_if_tracked(request, row, user, via_preview, response, path)
             return response
-        except (httpx.ConnectError, httpx.ConnectTimeout):
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
             # A refused connection is not proof the app is broken, and this
             # is a latch: nothing clears `error` except a redeploy, because
             # the `state == "error"` branch below only reports the stored
@@ -1101,12 +1169,6 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
             # unreachable` to every caller, until an unrelated redeploy
             # happened to reset it.
             #
-            # So ask the runner what is actually true before latching. A
-            # container that is up but not yet listening is *starting*, and
-            # the honest answer is the same "waking" page a sleeping app
-            # gets. Only a container that is genuinely gone or stopped is an
-            # error worth remembering.
-            #
             # The "starting" verdict is TIME-BOUNDED. The runner's status
             # contract is `running | paused | stopped | absent`, so a live
             # container whose app process died or wedged without exiting
@@ -1116,19 +1178,34 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
             # Past the grace window a container that still is not listening
             # has stopped being "slow to boot" and become broken.
             try:
-                container = (await run_in_threadpool(_runner().status, slug)).get("container")
+                status = await run_in_threadpool(_runner().status, slug)
             except (RunnerUnavailable, RunnerError):
-                container = None  # runner itself is down — say nothing about the app
+                status = {}
+            container = status.get("container")
             if container == "paused":
                 # Paused is the pause-mode sleep state, not a fault: fall
                 # through to the sleeping branch's wake rather than recording
                 # an error the caller would have to redeploy away.
                 await _trigger_wake(row)
                 # Wake just triggered: the boot starts now, so the full window.
-                return _waking_response(request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS)
+                return await _waking_response(
+                    request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS, app_name=row.get("name")
+                )
             if container == "running" and _within_start_grace(row):
                 # Already booting when we got here — only the remainder is left.
-                return _waking_response(request, slug, accepts_json, grace_seconds=_remaining_start_grace(row))
+                return await _waking_response(
+                    request,
+                    slug,
+                    accepts_json,
+                    grace_seconds=_remaining_start_grace(row),
+                    app_name=row.get("name"),
+                    woke=False,
+                )
+            if comes_back_on_wake(status):
+                await _restart_gone(row)
+                return await _waking_response(
+                    request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS, app_name=row.get("name")
+                )
             if container is not None:
                 detail = _NOT_LISTENING_DETAIL if container == "running" else f"container {container}"
                 await run_in_threadpool(
@@ -1136,26 +1213,33 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
                         data_apps_repo(), row["id"], detail, reason_code="container_unreachable"
                     )
                 )
-            raise HTTPException(status_code=502, detail="container_unreachable")
+            raise HTTPException(status_code=502, detail="container_unreachable") from exc
 
     if state == "sleeping":
         await _trigger_wake(row)
         # Wake just triggered: the boot starts now, so the full window.
-        return _waking_response(request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS)
+        return await _waking_response(
+            request, slug, accepts_json, grace_seconds=_START_GRACE_SECONDS, app_name=row.get("name")
+        )
 
     if state == "deploying":
         # The deploy started before this page load; hand over what is left of
         # its window, not a fresh one per viewer.
-        return _waking_response(request, slug, accepts_json, grace_seconds=_remaining_start_grace(row))
+        return await _waking_response(
+            request,
+            slug,
+            accepts_json,
+            grace_seconds=_remaining_start_grace(row),
+            app_name=row.get("name"),
+            woke=row.get("state_detail") == "waking",
+        )
 
     if state in ("stopped", "created"):
         return _not_running_response(slug, state, accepts_json)
 
     if state == "error":
         if row.get("state_detail") == _NOT_LISTENING_DETAIL and _recheck_due(row["id"]):
-            recovered = await _serve_if_listening_again(
-                request, slug, path, row, user, via_preview, credential_claims
-            )
+            recovered = await _serve_if_listening_again(request, slug, path, row, user, via_preview, credential_claims)
             if recovered is not None:
                 return recovered
         return _error_response(row)
@@ -1186,6 +1270,9 @@ def _ws_resolve_caller(websocket: WebSocket, slug: str) -> tuple[dict | None, bo
     conn_cm = contextmanager(_get_db)
     with conn_cm() as conn:
         return _resolve_proxy_caller(websocket, slug, conn)
+
+
+_WS_MAX_MESSAGE_BYTES = 200 * 1024 * 1024
 
 
 @router.websocket("/apps/{slug}/{path:path}")
@@ -1243,21 +1330,20 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
         await websocket.close(code=4403, reason=refusal.reason)
         return
 
-    await websocket.accept()
-
     query = f"?{websocket.url.query}" if websocket.url.query else ""
     upstream_url = f"ws://agnes-dataapp-{slug}:8888/{path}{query}"
 
     import websockets
 
-    # No CALLER headers (incl. `Authorization`/`Cookie`) are forwarded to the
-    # upstream handshake at all — same credential-hygiene guarantee as the
-    # HTTP proxy's `_CREDENTIAL_HEADERS` strip, trivially satisfied here since
-    # this bridge never builds a header dict from `websocket.headers`. The
-    # ONLY headers added are the proxy's own viewer identity headers
-    # (`app/auth/data_app_viewer.py`), exactly as on the HTTP path.
     try:
-        async with websockets.connect(upstream_url, additional_headers=viewer_headers) as upstream:
+        async with websockets.connect(
+            upstream_url,
+            additional_headers=viewer_headers,
+            subprotocols=list(websocket.scope.get("subprotocols") or []) or None,
+            max_size=_WS_MAX_MESSAGE_BYTES,
+            max_queue=1,
+        ) as upstream:
+            await websocket.accept(subprotocol=upstream.subprotocol)
 
             async def client_to_upstream() -> None:
                 try:

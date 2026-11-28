@@ -94,6 +94,8 @@ export interface Viewer {
 
 export const OWNER: Viewer = { id: OWNER_ID, email: 'owner@example.com' }
 
+export let latestRouter: ReturnType<typeof createAppRouter> | null = null
+
 export function renderAt(
   path: string,
   overrides: Record<string, Handler> = {},
@@ -113,6 +115,8 @@ export function renderAt(
     routes: [
       { path: '/workflows', spa: true },
       { path: '/workflows/{artifact_id}', spa: true },
+      { path: '/admin/service-workflows', spa: true, chrome: 'admin' },
+      { path: '/admin/service-workflows/{artifact_id}', spa: true, chrome: 'admin' },
       { path: '/workflow-runs/{run_id}/settle', spa: true },
       { path: '/workflow-approvals/{approval_id}', spa: true },
     ],
@@ -123,5 +127,6 @@ export function renderAt(
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  latestRouter = router
   return Object.assign(rendered, { router })
 }

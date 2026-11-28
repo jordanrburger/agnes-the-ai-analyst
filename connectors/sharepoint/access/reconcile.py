@@ -89,13 +89,7 @@ def _apply(intent: EnqueueIntent) -> None:
 
 
 def _walk_live(row: dict[str, Any]) -> bool:
-    from app.worker.kinds_sharepoint_access import walk_idempotency_key
-    from src.repositories import jobs_repo
-
-    key = walk_idempotency_key(str(row["connection_id"]), str(row["drive_id"]))
-    return any(
-        j["idempotency_key"] == key for j in jobs_repo().list_by_idempotency_prefix(key, statuses=["queued", "running"])
-    )
+    return jobs.live_walk(str(row["connection_id"]), str(row["drive_id"])) is not None
 
 
 def run_dispatch() -> dict[str, Any]:

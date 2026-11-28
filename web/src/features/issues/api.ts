@@ -1,4 +1,5 @@
 import type { ApiClient } from '../../api/client'
+import { withSearch } from '../../patterns/listState'
 import { unwrap } from '../../api/errors'
 import type {
   IssueComment,
@@ -24,7 +25,6 @@ export interface IssueQueuePage {
   categorizes?: boolean | null
   mirrorGap: MirrorGap[]
   responderQueue: boolean
-  sharedWithMe: boolean
 }
 
 export interface IssueMutationResult {
@@ -37,41 +37,39 @@ function toPage(envelope: {
   categorizes?: boolean | null
   mirror_gap?: MirrorGap[] | null
   responder_queue?: boolean | null
-  shared_with_me?: boolean | null
 }): IssueQueuePage {
   return {
     rows: envelope.data,
     categorizes: envelope.categorizes,
     mirrorGap: envelope.mirror_gap ?? [],
     responderQueue: envelope.responder_queue === true,
-    sharedWithMe: envelope.shared_with_me === true,
   }
 }
 
 export function issuesApi(api: ApiClient) {
   return {
-    list: (status: IssueQueueStatus): Promise<IssueQueuePage> =>
+    list: (status: IssueQueueStatus, q?: string): Promise<IssueQueuePage> =>
       unwrap(
         api.GET('/api/admin/issues', {
-          params: { query: { status, limit: 200 } },
+          params: { query: { status, limit: 200, ...withSearch(q) } },
         }),
       ).then(toPage),
-    mine: (status: IssueQueueStatus): Promise<IssueQueuePage> =>
+    mine: (status: IssueQueueStatus, q?: string): Promise<IssueQueuePage> =>
       unwrap(
         api.GET('/api/issues/mine', {
-          params: { query: { status, limit: 200 } },
+          params: { query: { status, limit: 200, ...withSearch(q) } },
         }),
       ).then(toPage),
-    assigned: (status: IssueQueueStatus): Promise<IssueQueuePage> =>
+    assigned: (status: IssueQueueStatus, q?: string): Promise<IssueQueuePage> =>
       unwrap(
         api.GET('/api/issues/assigned', {
-          params: { query: { status, limit: 200 } },
+          params: { query: { status, limit: 200, ...withSearch(q) } },
         }),
       ).then(toPage),
-    shared: (status: IssueQueueStatus): Promise<IssueQueuePage> =>
+    shared: (status: IssueQueueStatus, q?: string): Promise<IssueQueuePage> =>
       unwrap(
         api.GET('/api/issues/shared', {
-          params: { query: { status, limit: 200 } },
+          params: { query: { status, limit: 200, ...withSearch(q) } },
         }),
       ).then(toPage),
     addParticipant: (id: string, email: string): Promise<IssueParticipantAdded> =>

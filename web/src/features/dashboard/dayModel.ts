@@ -53,7 +53,13 @@ export type DayItem =
       about?: Extract<ChatAbout, { kind: 'issue' }>
       mentions?: MeetingTime[]
     })
-  | (DayItemBase & { kind: 'agent'; at: string; agent: AgentIndexRow; urgent?: boolean })
+  | (DayItemBase & {
+      kind: 'agent'
+      at: string
+      agent: AgentIndexRow
+      urgent?: boolean
+      adminFix?: boolean
+    })
   | (DayItemBase & { kind: 'inbox'; at: string; item: InboxItem })
   | (DayItemBase & { kind: 'signal'; at: string; signal: AdminSignal })
 
@@ -275,6 +281,7 @@ export function agentGroup(summary: HomeSummary): DayGroup {
       action: row.action,
       source: AGNES_SOURCE,
       urgent: row.agent.failed || row.action.label === 'Reconnect',
+      adminFix: row.adminFix,
     })),
   }
 }
@@ -323,7 +330,7 @@ export function signalNeedItem(signal: AdminSignal): DayItem {
     signal,
     title: keepAcronyms(signal.failed ? `${signal.title}: couldn’t check` : signal.title),
     context: signal.blurb,
-    action: { label: 'Fix', href: signal.href || '/admin' },
+    action: { label: 'Review', href: signal.href || '/admin' },
     source: AGNES_SOURCE,
   }
 }
@@ -339,13 +346,20 @@ export interface NeedCounts {
   signal: number
 }
 
+export const isUpkeep = (item: DayItem) =>
+  item.kind === 'signal' || (item.kind === 'inbox' && !!item.item.upkeep)
+
 export function needsYouGroup(
   summary: HomeSummary,
 ): DayGroup & { counts: NeedCounts; agentsFailed?: boolean } {
   const agents = agentGroup(summary)
   const inbox = (summary.inbox ?? []).filter((item) => item.needs_you).map(inboxNeedItem)
   const signals = (summary.signals ?? []).filter((s) => s.failed || s.count > 0).map(signalNeedItem)
-  const counts = { agent: agents.items.length, inbox: inbox.length, signal: signals.length }
+  const counts = {
+    agent: agents.items.length,
+    inbox: inbox.filter((item) => !isUpkeep(item)).length,
+    signal: signals.length,
+  }
   const others = [...signals, ...inbox]
   const inboxLoading = summary.inbox === undefined
   if (agents.state === 'loading' || (inboxLoading && agents.state === 'ready'))
@@ -374,7 +388,6 @@ export function needsYouMore(
   return [
     { kind: 'agent' as const, where: 'on Agents', href: '/agents' },
     { kind: 'inbox' as const, where: 'in Inbox', href: '/inbox' },
-    { kind: 'signal' as const, where: 'in Admin', href: '/admin' },
   ]
     .filter(({ kind }) => left(kind) > 0)
     .map(({ kind, where, href }) => ({ label: `${left(kind)} more ${where}`, href }))

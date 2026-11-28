@@ -97,7 +97,9 @@ export const QuickApprovalFrame = ({
           testId="approval-change-request"
         />
       )}
-      <KeyHints align="start" hints={hints} />
+      <div className="chat-decision-hints">
+        <KeyHints align="start" hints={hints} />
+      </div>
     </div>
   )
 }

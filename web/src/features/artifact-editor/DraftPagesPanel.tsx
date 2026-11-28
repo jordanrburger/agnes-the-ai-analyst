@@ -119,7 +119,7 @@ export function DraftPagesPanel({
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div className="tw:flex tw:flex-col tw:gap-2">
       <ListRow
         title="Homepage"
         selected={currentId === rootId}

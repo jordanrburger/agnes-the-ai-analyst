@@ -1,0 +1,37 @@
+template:
+  title: Competitor page watch
+  department: Marketing
+  summary: Every day, reads a competitor's public pricing page, and when it changed, has an agent summarise the change and posts it after a person approves.
+definition:
+  workflow: competitor-page-watch
+  goal: "Marketing learns within a day when a competitor changes its public pricing page, and what changed"
+  trigger: {schedule: "every 24h"}
+  bindings:
+    analyst: {agent: your-market-analyst}
+    competitor: {web_domain: "competitor.example.com"}
+    owner: {person: owner@example.com}
+    channel: {slack_channel: "#your-marketing-channel"}
+    slack: {connection: "your-slack-connection"}
+  budget: {usd: 1}
+  do:
+    - page:
+        call: web.fetch
+        input: {domains: [$bindings.competitor], urls: ["https://competitor.example.com/pricing"]}
+    - changed:
+        by: $page.output.results
+        scope: workflow
+    - any_change:
+        switch:
+          - when: $changed.output.new
+            do:
+              - compare:
+                  agent: $bindings.analyst
+                  task: "Summarise the competitor's pricing page in five lines: plans, prices and anything that looks new."
+                  input: {page: $changed.output.new}
+                  output_schema: {summary: string}
+                  budget: {usd: 0.5, tokens: 40000, minutes: 5}
+              - post:
+                  call: slack.post_message
+                  input: {channel: $bindings.channel, text: "Competitor pricing page changed: $compare.output.summary"}
+                  approval: person($bindings.owner)
+          - default: end

@@ -1628,6 +1628,65 @@ class TestMultiModelSync:
         assert metric_repo().get("keboola_metastore/_/model-1/revenue") is not None
         assert metric_repo().get("keboola_metastore/_/model-2/orders_count") is not None
 
+    def test_a_model_the_source_leaves_out_is_pruned_and_stays_out(self, e2e_env):
+        from connectors.keboola.semantic_layer import LEGACY_CREDENTIALS_SOURCE_ID
+        from src.repositories import metric_repo, semantic_model_repo, semantic_source_repo
+
+        _register_keboola_table("in.c-example_source", "orders", "crm_orders")
+        models = [_model_item("model-1", "core"), _model_item("model-2", "shared")]
+        per_model = {
+            "model-1": {
+                "semantic-dataset": [_dataset_item(model_uuid="model-1")],
+                "semantic-metric": [_metric_item("revenue", 'SUM("amount")', "in.c-example_source.orders", "model-1")],
+            },
+            "model-2": {
+                "semantic-dataset": [_dataset_item(model_uuid="model-2")],
+                "semantic-metric": [_metric_item("orders_count", "COUNT(*)", "in.c-example_source.orders", "model-2")],
+            },
+        }
+        self._run(models, per_model)
+        assert {m["slug"] for m in semantic_model_repo().list_all(source="keboola_metastore")} == {"core", "shared"}
+
+        semantic_source_repo().create(
+            id=LEGACY_CREDENTIALS_SOURCE_ID,
+            kind="connection",
+            name="Keboola",
+            adapter="keboola_metastore",
+            config={"legacy_credentials": True, "exclude_models": ["shared"]},
+        )
+        for _ in range(2):
+            result = self._run(models, per_model)
+            assert result["status"] == "ok"
+            assert {m["slug"] for m in semantic_model_repo().list_all(source="keboola_metastore")} == {"core"}
+            assert metric_repo().get("keboola_metastore/_/model-1/revenue") is not None
+            assert metric_repo().get("keboola_metastore/_/model-2/orders_count") is None
+
+    def test_leaving_out_the_last_metric_removes_it(self, e2e_env):
+        from connectors.keboola.semantic_layer import LEGACY_CREDENTIALS_SOURCE_ID
+        from src.repositories import metric_repo, semantic_source_repo
+
+        _register_keboola_table("in.c-example_source", "orders", "crm_orders")
+        models = [_model_item("model-1", "core")]
+        per_model = {
+            "model-1": {
+                "semantic-dataset": [_dataset_item(model_uuid="model-1")],
+                "semantic-metric": [_metric_item("revenue", 'SUM("amount")', "in.c-example_source.orders", "model-1")],
+            },
+        }
+        self._run(models, per_model)
+        assert metric_repo().get("keboola_metastore/_/model-1/revenue") is not None
+
+        semantic_source_repo().create(
+            id=LEGACY_CREDENTIALS_SOURCE_ID,
+            kind="connection",
+            name="Keboola",
+            adapter="keboola_metastore",
+            config={"legacy_credentials": True, "exclude_objects": {"core": {"metrics": ["revenue"]}}},
+        )
+        assert self._run(models, per_model)["status"] == "ok"
+
+        assert metric_repo().get("keboola_metastore/_/model-1/revenue") is None
+
     def test_an_empty_metastore_does_not_wipe_the_stored_models(self, e2e_env):
         from src.repositories import metric_repo, semantic_model_repo
 

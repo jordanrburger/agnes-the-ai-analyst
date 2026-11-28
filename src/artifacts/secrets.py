@@ -110,6 +110,8 @@ FRAME_TICKET_TYPE = "artframe"
 FRAME_TICKET_TTL_SECONDS = 12 * 60 * 60
 WATCH_TOKEN_TYPE = "artwatch"
 WATCH_TOKEN_TTL_SECONDS = 24 * 60 * 60
+SIMILAR_TOKEN_TYPE = "artsimilar"
+SIMILAR_TOKEN_TTL_SECONDS = 60 * 60
 
 #: The host-binding claim. NOT the reserved ``aud``, deliberately: PyJWT
 #: validates ``aud`` automatically and the shared ``verify_token`` decodes
@@ -456,6 +458,22 @@ def read_presence_token(value: str) -> dict[str, Any] | None:
     return _payload(value, PRESENCE_TOKEN_TYPE)
 
 
+def mint_similar_token(artifact: dict, *, user_id: str, binding: dict[str, Any], ttl_s: int) -> str:
+    claims: dict[str, Any] = {
+        "art": str(artifact["id"]),
+        "shr": str(artifact["share_id"]),
+        "gen": int(artifact.get("share_generation") or 0),
+        "pep": int(artifact.get("password_epoch") or 0),
+        "usr": str(user_id),
+        "bnd": dict(binding),
+    }
+    return create_access_token("", "", timedelta(seconds=ttl_s), typ=SIMILAR_TOKEN_TYPE, extra_claims=claims)
+
+
+def read_similar_token(value: str) -> dict[str, Any] | None:
+    return _payload(value, SIMILAR_TOKEN_TYPE)
+
+
 def mint_presence_ticket(claims: dict[str, Any]) -> str:
     return create_access_token(
         "",
@@ -485,6 +503,21 @@ def mint_watch_token(
     return create_access_token(
         str(user_id or ""), "", timedelta(seconds=ttl_s), typ=WATCH_TOKEN_TYPE, extra_claims=claims
     )
+
+
+GUEST_WATCH_KIND = "g"
+
+
+def mint_guest_watch_token(artifact: dict, *, guest: dict[str, Any], ttl_s: int) -> str:
+    claims: dict[str, Any] = {
+        "art": str(artifact["id"]),
+        "shr": str(artifact["share_id"]),
+        "gen": int(artifact.get("share_generation") or 0),
+        "pep": int(artifact.get("password_epoch") or 0),
+        "knd": GUEST_WATCH_KIND,
+        "gst": dict(guest),
+    }
+    return create_access_token("", "", timedelta(seconds=ttl_s), typ=WATCH_TOKEN_TYPE, extra_claims=claims)
 
 
 def read_watch_token(value: str) -> dict[str, Any] | None:

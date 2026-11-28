@@ -10,6 +10,15 @@ from app.auth.jwt import create_access_token
 _BASE = "/api/notifications"
 
 
+def _db_ms() -> int:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        return int(conn.execute(sa.text("SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint")).scalar())
+
+
 def _h(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
@@ -84,6 +93,8 @@ def test_list_returns_only_the_callers_items_with_a_reason(env):
         "resolution",
         "resolved_by_you",
         "needs_you",
+        "upkeep",
+        "deadline",
     }
 
 
@@ -334,29 +345,38 @@ def test_the_bell_counts_say_what_waits_on_you_and_what_is_new(env):
     _add(env, env["analyst"], "artifact_access_request", "r1")
     _add(env, env["analyst"], "admin_queue", "q1")
     _add(env, env["analyst"], "artifact_mention", "m1")
-    assert c.get(f"{_BASE}/unread-count", headers=h).json() == {
+    before = _db_ms()
+    counts = c.get(f"{_BASE}/unread-count", headers=h).json()
+    after = _db_ms()
+    first = counts.pop("needs_you_new_as_of")
+    assert isinstance(first, int) and before <= first <= after
+    assert counts == {
         "count": 3,
-        "needs_you": 2,
-        "needs_you_new": 2,
+        "needs_you": 1,
+        "needs_you_new": 1,
+        "needs_you_badge": 1,
+        "needs_fixing": 1,
         "updates_unread": 1,
-    }
+        "agents_need_you": 0,
+    }, "the admin queue item is workspace upkeep: listed, counted apart"
     assert c.post(f"{_BASE}/seen", headers=h).status_code == 204
-    assert c.get(f"{_BASE}/unread-count", headers=h).json() == {
+    counts = c.get(f"{_BASE}/unread-count", headers=h).json()
+    assert counts.pop("needs_you_new_as_of") >= first
+    assert counts == {
         "count": 3,
-        "needs_you": 2,
+        "needs_you": 1,
         "needs_you_new": 0,
+        "needs_you_badge": 0,
+        "needs_fixing": 1,
         "updates_unread": 1,
+        "agents_need_you": 0,
     }
 
 
 @pytest.mark.pg_only
-@pytest.mark.parametrize("switch", ["home_dashboard", "agents_inbox_next"])
-def test_home_or_the_agents_inbox_gets_the_agent_count_and_only_cached_admin_checks(env, monkeypatch, switch):
-    from app import switches
+def test_the_unread_count_gets_the_agent_count_and_only_cached_admin_checks(env, monkeypatch):
     from app.services import admin_dashboard
 
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name == switch or real(name))
     monkeypatch.setattr(admin_dashboard, "_cache_value", None)
     monkeypatch.setattr(admin_dashboard, "resolve_needs_fixing", lambda **_: pytest.fail("poll ran the checks"))
     c, h = env["c"], env["analyst_h"]
@@ -544,3 +564,88 @@ def test_bulk_delete_needs_the_updates_section_and_read(env, params):
 def test_bulk_delete_refuses_read_false(env):
     resp = env["c"].delete(_BASE, params={"section": "updates", "read": "false"}, headers=env["analyst_h"])
     assert resp.status_code == 400
+
+
+def _expired_id(env, key: str) -> str:
+    import sqlalchemy as sa
+
+    with env["repo"].engine.connect() as conn:
+        return conn.execute(sa.text("SELECT id FROM notifications WHERE event_key = :k"), {"k": key}).scalar_one()
+
+
+@pytest.mark.pg_only
+def test_one_item_is_read_by_id_by_its_owner_only(env):
+    from datetime import UTC, datetime, timedelta
+
+    deadline = datetime.now(UTC) + timedelta(minutes=10)
+    env["repo"].add(
+        user_id=env["analyst"]["id"], kind="agent_question", title="Mine", event_key="one", expires_at=deadline
+    )
+    [listed] = env["c"].get(_BASE, headers=env["analyst_h"]).json()["items"]
+    got = env["c"].get(f"{_BASE}/{listed['id']}", headers=env["analyst_h"])
+    assert got.status_code == 200 and got.json() == listed
+    assert datetime.fromisoformat(got.json()["deadline"]) == deadline
+    assert env["c"].get(f"{_BASE}/{listed['id']}", headers=env["admin_h"]).status_code == 404
+    assert env["c"].get(f"{_BASE}/missing", headers=env["analyst_h"]).status_code == 404
+    env["repo"].add(
+        user_id=env["analyst"]["id"],
+        kind="agent_question",
+        title="Expired",
+        event_key="two",
+        expires_at=datetime.now(UTC) - timedelta(minutes=1),
+    )
+    expired = _expired_id(env, "two")
+    assert env["c"].get(f"{_BASE}/{expired}", headers=env["analyst_h"]).status_code == 404
+
+
+@pytest.mark.pg_only
+def test_a_monitoring_item_the_caller_can_no_longer_read_shows_no_stored_text(env):
+    env["repo"].add(
+        user_id=env["analyst"]["id"],
+        kind="monitoring_finding",
+        title="Secret revenue needs attention",
+        body="Secret finding",
+        event_key="finding",
+        target_type="monitoring_finding",
+        target_id="no-such-finding",
+    )
+    [listed] = env["repo"].list_for_user(env["analyst"]["id"])
+    got = env["c"].get(f"{_BASE}/{listed['id']}", headers=env["analyst_h"])
+    assert got.status_code == 200 and "Secret" not in got.text
+    assert got.json()["title"] == "A number needs attention" and got.json()["body"] is None
+
+
+@pytest.mark.pg_only
+def test_admin_queues_never_reach_the_badge_however_big(env):
+    import sqlalchemy as sa
+
+    from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS
+
+    queue = sorted(ROLLED_UP_QUEUE_KEYS)[0]
+    roll_up = {"kind": "admin_queue", "title": "T", "event_key": f"admin_queue:{queue}", "target_type": queue}
+
+    def counts() -> dict:
+        return env["c"].get(f"{_BASE}/unread-count", headers=env["admin_h"]).json()
+
+    env["repo"].upsert_rolling(user_id=env["admin"]["id"], rearm=True, **roll_up)
+    with env["repo"].engine.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO admin_queue_notification_state (queue_key, last_count) VALUES (:q, 648)"), {"q": queue}
+        )
+    _add(env, env["admin"], "artifact_access_request", "mine")
+    _add(
+        env,
+        env["admin"],
+        "admin_queue",
+        "admin_queue:agent_share_requests:r1",
+        target_type="agent_share_requests",
+        target_id="r1",
+    )
+    first = counts()
+    assert (first["needs_you"], first["needs_you_new"], first["needs_you_badge"]) == (1, 1, 1)
+    assert first["needs_fixing"] == 2, "a 648-item queue and a one-item queue: one row each"
+
+    assert env["c"].post(f"{_BASE}/seen", headers=env["admin_h"]).status_code == 204
+    env["repo"].upsert_rolling(user_id=env["admin"]["id"], rearm=True, **roll_up)
+    again = counts()
+    assert (again["needs_you"], again["needs_you_new"], again["needs_you_badge"]) == (1, 0, 0)

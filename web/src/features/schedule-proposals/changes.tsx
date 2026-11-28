@@ -71,31 +71,40 @@ function NextRuns({ row }: { row: ScheduleProposal }) {
   )
 }
 
-export function ProposalChanges({ row }: { row: ScheduleProposal }) {
+export function ProposalChanges({
+  row,
+  drawn = false,
+}: {
+  row: ScheduleProposal
+  drawn?: boolean
+}) {
   const action = actionOf(row)
   const target = row.before ?? row.after
   if (action === 'create' || !target) {
     return (
       <div className="tw:flex tw:flex-col tw:gap-2">
-        <p className="tw:m-0 tw:text-sm">
-          <span className="tw:font-semibold">{row.schedule_label ?? row.schedule}</span>
-          <span className="tw:text-muted-foreground"> · {row.timezone}</span>
-        </p>
+        {!drawn && (
+          <p className="tw:m-0 tw:text-sm">
+            <span className="tw:font-semibold">{row.schedule_label ?? row.schedule}</span>
+            <span className="tw:text-muted-foreground"> · {row.timezone}</span>
+          </p>
+        )}
         <PromptText prompt={row.prompt} />
-        <NextRuns row={row} />
+        {!drawn && <NextRuns row={row} />}
       </div>
     )
   }
   if (action === 'update' && row.before && row.after) {
     const before = row.before
     const after = row.after
+    const fields = row.changed_fields.filter((field) => !drawn || field !== 'schedule')
+    if (drawn && fields.length === 0) return null
     return (
       <div className="tw:flex tw:flex-col tw:gap-2">
-        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">Changing “{before.name}”</p>
-        {row.changed_fields.map((field) => (
+        {fields.map((field) => (
           <FieldChange key={field} field={field} before={before} after={after} />
         ))}
-        <NextRuns row={row} />
+        {!drawn && <NextRuns row={row} />}
       </div>
     )
   }

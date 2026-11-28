@@ -61,7 +61,7 @@ function CertifiedQueriesRoute() {
     <IndexPage
       tabs={<DefinitionsTabs active="certified" />}
       header={{
-        eyebrow: 'Definitions',
+        eyebrow: 'Semantic layer',
         title: 'Certified queries',
         subtitle:
           'Questions with a vetted SQL answer, who owns each one and whether its result is certified.',

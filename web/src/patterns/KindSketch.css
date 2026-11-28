@@ -111,12 +111,14 @@
 .kind-sketch__quote {
   display: grid;
   gap: 4px;
-  padding: 4px 0 4px 8px;
-  border-left: 3px solid var(--sketch-accent);
+  padding: 5px 7px;
+  border-radius: 4px;
+  background: var(--sketch-soft);
 }
 
 .kind-sketch__quote > .kind-sketch__line {
-  background: var(--sketch-soft);
+  background: var(--sketch-accent);
+  opacity: 0.4;
 }
 
 .kind-sketch__split {

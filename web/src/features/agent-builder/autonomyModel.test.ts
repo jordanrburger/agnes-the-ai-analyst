@@ -4,6 +4,7 @@ import {
   MESSAGES,
   approvalGroups,
   approvedEntries,
+  areaOf,
   blankTriggerForm,
   boundariesSummary,
   boundaryRows,
@@ -137,5 +138,12 @@ describe('partialSaveToast', () => {
     const failed = [{ key: 'execution', title: 'Execution' }]
     expect(partialSaveToast(failed, true)).toContain('Execution')
     expect(partialSaveToast(failed, true)).not.toBe(partialSaveToast(failed, false))
+  })
+})
+
+describe('areaOf', () => {
+  it('groups the data app tools in their own area', () => {
+    expect(areaOf('data_app_action_call')).toBe('Data apps')
+    expect(areaOf('agnes_data_app_preview')).toBe('Data apps')
   })
 })

@@ -109,6 +109,17 @@ def test_access_logs_hide_render_grants_and_embed_codes():
 
     assert "SECRETGRANT" not in line and "g={token}" in line and "view=1" in line
     assert "SECRETCODE" not in code
+    for path in (
+        "/p/shareR1/pages/ap_1/v/2/embed?c=SECRETCODE",
+        "/p/shareR1/pages/ap_1/v/2/embed/?x=1&c=SECRETCODE",
+        "/p/shareR1/p%61ges/ap_1/v/2/embed?c=SECRETCODE",
+        "/p/shareR1%2Fpages/ap_1/v/2/embed?%63=SECRETCODE",
+        "/p/shareR1/pages/ap_1/v/2/embed%3Fc%3DSECRETCODE",
+        "/w/wc_1/preview?c=SECRETCODE",
+        "/_handoff?c=SECRETCODE",
+    ):
+        assert "SECRETCODE" not in redact_secret_path(path), path
+    assert redact_secret_path("/p/shareR1/pages/ap_1?c=1") == "/p/shareR1/pages/ap_1?c=1"
 
 
 def test_the_browser_driver_redacts_grants_inside_error_text():

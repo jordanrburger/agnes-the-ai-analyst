@@ -1,5 +1,5 @@
 import type { PickerItem, PickerKind } from '../../patterns'
-import type { AccessOverview, GroupMember, OverviewGrant, OverviewGroup } from './api'
+import type { AccessOverview, GroupMember, OverviewGrant, OverviewGroup, UnitFields } from './api'
 import {
   buildSections,
   groupName,
@@ -20,6 +20,9 @@ const SYNC_LABEL: Record<string, string> = {
 }
 
 export const OWNED_TERM = 'Owned'
+export const DIRECTORY_TERM = 'Directory'
+
+export type AccessGroup = OverviewGroup & UnitFields
 
 const MEMBER_SOURCE: Record<string, string> = {
   admin: 'Added by an admin',
@@ -33,25 +36,43 @@ const MEMBER_SOURCE: Record<string, string> = {
   super_admin: 'Added by a super admin',
   cli_break_glass: 'Added on the server',
   auto: 'Everyone is a member',
+  directory: 'Follows the directory',
 }
 
-export function syncLabel(group: OverviewGroup): string | null {
+export type GroupOrigin = Partial<
+  Pick<OverviewGroup, 'is_google_managed' | 'created_by' | 'owner_id' | 'owner' | 'is_system'>
+> &
+  UnitFields
+
+export function syncLabel(group: GroupOrigin): string | null {
   if (group.is_google_managed) return SYNC_LABEL['system:google-sync'] ?? null
   return SYNC_LABEL[group.created_by ?? ''] ?? null
 }
 
-export function ownedLabel(group: OverviewGroup): string | null {
+export function ownedLabel(group: GroupOrigin): string | null {
   return group.owner_id ? `${OWNED_TERM} by ${group.owner || 'an admin'}` : null
 }
 
-export function listOriginLabel(group: OverviewGroup): string | null {
+function directoryLabel(group: GroupOrigin): string | null {
+  return group.unit_path && group.unit_path.length > 0 ? DIRECTORY_TERM : null
+}
+
+export function listOriginLabel(group: GroupOrigin): string | null {
   return (
-    syncLabel(group) ?? (group.owner_id ? OWNED_TERM : null) ?? (group.is_system ? 'System' : null)
+    directoryLabel(group) ??
+    syncLabel(group) ??
+    (group.owner_id ? OWNED_TERM : null) ??
+    (group.is_system ? 'System' : null)
   )
 }
 
-export function originLabel(group: OverviewGroup): string | null {
-  return syncLabel(group) ?? ownedLabel(group) ?? (group.is_system ? 'System' : null)
+export function originLabel(group: GroupOrigin): string | null {
+  return (
+    directoryLabel(group) ??
+    syncLabel(group) ??
+    ownedLabel(group) ??
+    (group.is_system ? 'System' : null)
+  )
 }
 
 export function isSynced(group: OverviewGroup): boolean {
@@ -62,8 +83,13 @@ export function canRename(group: OverviewGroup): boolean {
   return !group.is_system && !isSynced(group)
 }
 
-export function canEditMembers(group: OverviewGroup): boolean {
-  return !group.is_everyone && !isSynced(group) && !group.super_admin_only
+export function canEditMembers(group: AccessGroup): boolean {
+  return (
+    !group.is_everyone &&
+    !isSynced(group) &&
+    !group.super_admin_only &&
+    directoryLabel(group) === null
+  )
 }
 
 export function isAdminGroup(group: OverviewGroup): boolean {
@@ -203,7 +229,14 @@ export function pickerKinds(
           id: String(item.resource_id ?? ''),
           kind: resource.type_key,
           name: String(item.name ?? item.resource_id ?? ''),
-          meta: typeof block.name === 'string' && block.name ? block.name : undefined,
+          meta:
+            resource.type_key === 'agent' &&
+            typeof item.owner_email === 'string' &&
+            item.owner_email
+              ? item.owner_email
+              : typeof block.name === 'string' && block.name
+                ? block.name
+                : undefined,
           keywords: [item.slug, item.owner_email, item.resource_id].filter(Boolean).join(' '),
         }),
       ),

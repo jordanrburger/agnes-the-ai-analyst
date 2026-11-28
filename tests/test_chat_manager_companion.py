@@ -545,11 +545,6 @@ def test_a_continuation_from_a_non_owner_is_refused(manager, world):
     asyncio.run(_run())
 
 
-# ---------------------------------------------------------------------------
-# B4: no unattended auto-approvals; B2: no delegation
-# ---------------------------------------------------------------------------
-
-
 def test_standing_approvals_never_auto_allow_in_a_companion(manager, world, monkeypatch):
     from app.chat import tool_approvals
 
@@ -564,28 +559,6 @@ def test_standing_approvals_never_auto_allow_in_a_companion(manager, world, monk
         # ...and the same call auto-allows for an ordinary session.
         plain = _fake_live(manager, "chat_plain", FakeWS(), profile=None)
         assert await manager._auto_allow_if_approved(plain, frame, "appr-1") is True
-
-    asyncio.run(_run())
-
-
-def test_delegation_from_a_companion_is_refused_server_side(manager, world, monkeypatch):
-    import app.chat.manager as manager_mod
-
-    audits = []
-    monkeypatch.setattr(manager_mod, "write_audit", lambda **kw: audits.append(kw))
-    create = AsyncMock(side_effect=AssertionError("no child session may be created"))
-
-    async def _run():
-        s = await _companion_session(manager)
-        _fake_live(manager, s.id, FakeWS())
-        manager.create_session = create
-        result = await manager.handle_delegation(
-            s.id, target_slug="finance-explainer", message="do it", caller_user_id="u1", caller_email="u@x"
-        )
-        assert result["status"] == "denied" and result["reason"] == "companion_session"
-        assert create.await_count == 0
-        denied = [a for a in audits if a["action"] == "chat.delegation_denied"]
-        assert denied and denied[0]["details"]["reason"] == "companion_session"
 
     asyncio.run(_run())
 
@@ -748,11 +721,6 @@ def test_an_unchanged_pin_never_respawns(manager, world):
     asyncio.run(_run())
 
 
-# ---------------------------------------------------------------------------
-# Review round: forwarded continuations (1), kai pin refresh (3), resume (4)
-# ---------------------------------------------------------------------------
-
-
 async def _run_consumer_until(manager, live, publish, done):
     """Start the real inbound consumer for ``live``, publish one control entry
     the way a non-owning gateway does, and wait for ``done()``."""
@@ -806,6 +774,46 @@ def test_a_forwarded_approval_is_gated_at_the_owning_consumer(manager, world, de
     asyncio.run(_run())
 
 
+def test_the_owning_consumer_writes_only_the_first_of_two_forwarded_answers_and_replays_a_resend(manager, world):
+    from app.chat import inbound
+
+    async def _run():
+        s = await _companion_session(manager)
+        live = _fake_live(manager, s.id, FakeWS())
+        live.pending_approvals["appr-1"] = {"type": "approval_request", "request_id": "appr-1"}
+
+        published: list[int] = []
+
+        async def _publish():
+            for key in ("web", "phone", "web"):
+                await inbound.publish_control(
+                    s.id,
+                    "approval",
+                    extra={
+                        "request_id": "appr-1",
+                        "decision": "deny",
+                        "sender": OWNER["email"],
+                        "idempotency_key": key,
+                    },
+                )
+            await inbound.publish_control(
+                s.id,
+                "question",
+                extra={"request_id": "q-settle", "answers": None, "dismissed": True, "sender": OWNER["email"]},
+            )
+            published.append(await asyncio.to_thread(inbound.peek_seq, s.id))
+
+        await _run_consumer_until(
+            manager, live, _publish, lambda: bool(published) and live.inbound_last_seq >= published[0]
+        )
+        assert _approvals_written(live.handle) == [
+            {"type": "approval_decision", "request_id": "appr-1", "decision": "deny"}
+        ]
+        assert manager._card_answers._get((s.id, "approval", "appr-1")).key == "web"
+
+    asyncio.run(_run())
+
+
 @pytest.mark.parametrize(("dismissed", "lands"), [(False, False), (True, True)])
 def test_a_forwarded_question_answer_is_gated_at_the_owning_consumer(manager, world, dismissed, lands):
     from app.chat import inbound
@@ -836,49 +844,6 @@ def test_a_forwarded_question_answer_is_gated_at_the_owning_consumer(manager, wo
             assert written == [{"type": "question_answer", "request_id": "q-1", "dismissed": True}]
         else:
             assert written == [] and _denials(world)[-1]["params"]["stage"] == "continuation"
-
-    asyncio.run(_run())
-
-
-def test_on_the_kai_provider_a_pin_edit_refuses_the_turn_instead_of_pretending_to_refresh(manager, world):
-    """The kai-agent engine keeps its own SDK process; killing the local
-    handle restarts nothing upstream and the workspace tarball is only read
-    by a fresh process. So on that provider a pin whose instructions moved
-    since the session was created (the binding's stored fingerprint) is a
-    typed refusal — before persist — never a "refreshed" runner that still
-    carries the old instructions."""
-    manager._provider.provides_own_credentials = True
-
-    async def _run():
-        s = await _companion_session(manager)
-        ws = FakeWS()
-        live = _fake_live(manager, s.id, ws)
-        world["agents"] = _AgentsRepo([_agent(system_prompt="edited after creation"), DEFAULT_AGENT])
-        with pytest.raises(RuntimeError, match="companion_access_revoked"):
-            await manager.send_user_message(s.id, "hello", sender_email=OWNER["email"])
-        assert manager._repo.list_messages(s.id) == []
-        assert _user_msgs(live.handle) == []
-        assert manager._provider.spawn.await_count == 0
-        frames = [f for f in ws.sent if f.get("kind") == "companion_access"]
-        assert frames and "start a new conversation" in frames[0]["message"]
-        assert frames[0]["reason"] == "companion_persona_changed"
-        assert _denials(world)[-1]["params"]["reason"] == "companion_persona_changed"
-        # The stored binding is never rewritten to the new text: the refusal repeats.
-        assert manager._repo.get_session(s.id).profile_context == BINDING
-
-    asyncio.run(_run())
-
-
-def test_on_the_kai_provider_an_unchanged_pin_still_goes_through(manager, world):
-    manager._provider.provides_own_credentials = True
-
-    async def _run():
-        s = await _companion_session(manager)
-        live = _fake_live(manager, s.id, FakeWS())
-        live.companion_fingerprint = None
-        await manager.send_user_message(s.id, "first", sender_email=OWNER["email"])
-        await manager.send_user_message(s.id, "second", sender_email=OWNER["email"])
-        assert _user_msgs(live.handle) == ["first", "second"]
 
     asyncio.run(_run())
 
@@ -917,11 +882,6 @@ def test_resume_from_row_materializes_the_companion_persona(manager, world, pinn
     asyncio.run(_run())
 
 
-# ---------------------------------------------------------------------------
-# kai: the STORED pin fingerprint decides, so a gateway restart is not an edit
-# ---------------------------------------------------------------------------
-
-
 async def _restart_resume(manager, s):
     manager._repo.set_sandbox_ref(s.id, sandbox_id="sbx-1", runner_pid=42)
     assert manager._repo.confirm_runner_protocol(
@@ -929,50 +889,6 @@ async def _restart_resume(manager, s):
     )
     manager._provider.resume = AsyncMock(return_value=FakeHandle())
     return await manager._resume_from_row(manager._repo.get_session(s.id))
-
-
-def test_on_the_kai_provider_an_unchanged_pin_survives_a_gateway_restart(manager, world):
-    """`_resume_from_row` knows nothing of the persona the engine's process
-    runs on (the live fingerprint is ``""``); comparing THAT would refuse
-    every pinned companion forever after a restart. The binding stores the
-    fingerprint of the pin as of creation, and that is what kai compares."""
-    manager._provider.provides_own_credentials = True
-
-    async def _run():
-        s = await _companion_session(manager)
-        live = await _restart_resume(manager, s)
-        try:
-            assert live is not None and live.companion_fingerprint == ""
-            live.sinks.append(SinkEntry(participant_email=OWNER["email"], sink=FakeWS()))
-            await manager.send_user_message(s.id, "after restart", sender_email=OWNER["email"])
-            assert _user_msgs(live.handle) == ["after restart"]
-            assert _denials(world) == []
-        finally:
-            await manager.kill(s.id, reason="test_done")
-
-    asyncio.run(_run())
-
-
-def test_on_the_kai_provider_a_pin_edited_before_the_restart_is_refused(manager, world):
-    manager._provider.provides_own_credentials = True
-
-    async def _run():
-        s = await _companion_session(manager)
-        world["agents"] = _AgentsRepo([_agent(system_prompt="edited while the gateway was down"), DEFAULT_AGENT])
-        live = await _restart_resume(manager, s)
-        try:
-            assert live is not None
-            ws = FakeWS()
-            live.sinks.append(SinkEntry(participant_email=OWNER["email"], sink=ws))
-            with pytest.raises(RuntimeError, match="companion_access_revoked"):
-                await manager.send_user_message(s.id, "after restart", sender_email=OWNER["email"])
-            assert _user_msgs(live.handle) == []
-            assert _denials(world)[-1]["params"]["reason"] == "companion_persona_changed"
-            assert any(f.get("kind") == "companion_access" for f in ws.sent)
-        finally:
-            await manager.kill(s.id, reason="test_done")
-
-    asyncio.run(_run())
 
 
 def test_on_the_native_provider_the_live_fingerprint_still_drives_the_respawn(manager, world):
@@ -1010,7 +926,6 @@ def test_a_rejected_action_workspace_is_never_reattached(manager, tmp_path):
         agent_id="a1",
         profile="agent-action",
         profile_context={"agent_id": "a1"},
-        is_co_session=False,
         sandbox_id="sbx-1",
         runner_pid=42,
         relay_protocol_version=None,

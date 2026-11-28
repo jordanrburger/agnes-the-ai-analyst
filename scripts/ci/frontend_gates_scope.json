@@ -88,7 +88,6 @@
   "spec_pages": {
     "artifact-share-people.spec.ts": ["/artifacts/{artifact_id}"],
     "bulk-bar-clearance.spec.ts": ["/chats"],
-    "chat-flow.spec.ts": ["/chat"],
     "shared-globals.spec.ts": ["/admin/users", "/admin/adoption"],
     "data-packages-filters.spec.ts": ["/admin/data-packages"],
     "spa-portal-tokens.spec.ts": ["/admin/data-packages"],

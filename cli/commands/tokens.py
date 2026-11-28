@@ -110,13 +110,23 @@ def revoke(
         typer.echo(f"Failed to list tokens: {resp.text}", err=True)
         raise typer.Exit(1)
     rows = resp.json()
-    match = next(
-        (r for r in rows if r["id"] == ident or r["prefix"] == ident or r["name"] == ident),
-        None,
-    )
-    if not match:
-        typer.echo(f"No token matches {ident}", err=True)
+    matches = [r for r in rows if r["id"] == ident] or [r for r in rows if r["prefix"] == ident or r["name"] == ident]
+    live = [r for r in matches if not r.get("revoked_at")]
+    if not live:
+        if matches:
+            typer.echo(f"Every token matching {ident} is already revoked; nothing to revoke.", err=True)
+        else:
+            typer.echo(f"No token matches {ident}", err=True)
         raise typer.Exit(1)
+    if len(live) > 1:
+        typer.echo(f"{len(live)} tokens that are not revoked match {ident}; revoke one by its id:", err=True)
+        for r in live:
+            typer.echo(
+                f"  {r['id']}  {r['name']}  {r['prefix']}  created {r.get('created_at') or '-'}  {_status(r)}",
+                err=True,
+            )
+        raise typer.Exit(1)
+    match = live[0]
     del_resp = api_delete(f"/auth/tokens/{match['id']}")
     if del_resp.status_code != 204:
         typer.echo(f"Failed: {del_resp.text}", err=True)

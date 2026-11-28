@@ -64,8 +64,7 @@ def _agnes_host() -> str | None:
     filesystem the agent can write, so it has always been advisory; the
     authoritative controls live outside the sandbox — the docker provider's
     egress modes (`none`'s internal bridge, `allowlist`'s egress-proxy
-    sidecar with its compose-owned EGRESS_ALLOW_HOSTS) and, on kai-agent,
-    the engine's own sandbox policy.
+    sidecar with its compose-owned EGRESS_ALLOW_HOSTS).
     """
     import os
     from urllib.parse import urlparse
@@ -191,6 +190,7 @@ ARTIFACT_WRITE_PROMPT_PREFIXES = (
     "agnes artifact channel update",
     "agnes artifact channel remove",
     "agnes artifact watch add",
+    "agnes artifact watch update",
     "agnes artifact watch remove",
     "agnes artifact follow add",
     "agnes artifact follow remove",
@@ -964,18 +964,53 @@ def _catalogued_urls(cmd: str) -> collections.Counter[str]:
     (`agnes app link a A --url https://evil/x && curl https://evil/x`).
     Removing exactly as many occurrences as there are data uses always leaves
     the dialling one behind, whichever order they appear in.
+
+    The second case is an artifact link given to `agnes artifact …`
+    (`agnes artifact read https://<reader host>/p/<share_id>`). The CLI only
+    parses the link into a share id and asks the Agnes server; it never dials
+    the reader host, which is a different hostname from the server and so not
+    in `ALLOWED_HOSTS`.
     """
     out: collections.Counter[str] = collections.Counter()
+    if _SUBSTITUTION_RE.search(cmd) or _SUBSTITUTION_RE.search(cmd.replace("\\\n", "")):
+        return out
+    try:
+        shlex.split(cmd)
+        for line in cmd.splitlines():
+            lex = shlex.shlex(line, posix=False, punctuation_chars=True)
+            lex.whitespace_split = True
+            lex.commenters = ""
+            list(lex)
+    except ValueError:
+        return out
     for seg in _split_segments(cmd):
-        toks = _unwrap(_tokens(seg))
-        if [t.lower() for t in toks[:3]] != ["agnes", "app", "link"]:
-            continue
-        for i, tok in enumerate(toks):
-            if tok == "--url" and i + 1 < len(toks):
-                out[toks[i + 1]] += 1
-            elif tok.startswith("--url="):
-                out[tok[len("--url=") :]] += 1
+        toks = _strip_agnes_profile(_unwrap(_tokens(seg)))
+        head = [t.lower() for t in toks[:3]]
+        found: collections.Counter[str] = collections.Counter()
+        if head[:2] == ["agnes", "artifact"]:
+            for tok in toks[2:]:
+                if _ARTIFACT_LINK_RE.match(tok):
+                    found[tok] += 1
+        elif head == ["agnes", "app", "link"]:
+            for i, tok in enumerate(toks):
+                if tok == "--url" and i + 1 < len(toks):
+                    found[toks[i + 1]] += 1
+                elif tok.startswith("--url="):
+                    found[tok[len("--url=") :]] += 1
+        for url, times in found.items():
+            out[url] += min(times, seg.count(url))
     return out
+
+
+_SUBSTITUTION_RE = re.compile(r"\$\(|`|[<>]\(")
+
+_ARTIFACT_LINK_RE = re.compile(
+    r"^https?://[A-Za-z0-9.-]+(?::\d+)?"
+    r"(?:/a/[A-Za-z]+(?:-[A-Za-z]+){3}/?"
+    r"|(?:/[A-Za-z0-9_-]+)*/p/[A-Za-z0-9_-]{1,128}(?:/[A-Za-z0-9_./-]*)?"
+    r"|/artifacts/[A-Za-z0-9_-]{1,128}(?:/[A-Za-z0-9_./-]*)?)"
+    r"(?:\?[^\s#]*)?(?:#\S*)?$"
+)
 
 
 def _bare_hosts(toks: list[str]) -> list[str]:
@@ -1297,8 +1332,12 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
 
 
 def _egress_reason(host: str) -> str:
-    return f"Outbound network to {host!r} is not in the Agnes egress allowlist. Allowed: " + ", ".join(
-        sorted(ALLOWED_HOSTS)
+    return (
+        f"Outbound network to {host!r} is not in the Agnes egress allowlist. Allowed: "
+        + ", ".join(sorted(ALLOWED_HOSTS))
+        + ". To read an Agnes artifact from its link, pass the link to `agnes artifact read` or"
+        " `agnes artifact knowledge`, or use the artifact_knowledge and artifact_read tools;"
+        " they reach the artifact through the Agnes server."
     )
 
 

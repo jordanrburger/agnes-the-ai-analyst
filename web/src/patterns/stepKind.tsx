@@ -1,3 +1,4 @@
+import { TriangleAlert } from '@keboola/design/icons'
 import { AgnesIcon, type AgnesIconName } from './icons/AgnesIcon'
 import { KindGlyph } from './KindGlyph'
 
@@ -64,7 +65,6 @@ const BY_TOOL: Readonly<Record<string, StepKind>> = {
   LS: 'files',
   Task: 'agents',
   Agent: 'agents',
-  delegate_to_agent: 'agents',
   Skill: 'skills',
   paid_fetch: 'wallet',
   WebSearch: 'web',
@@ -143,13 +143,7 @@ const AGNES_DATA_COMMAND = /^\s*agnes\s+(catalog|schema|describe|query|snapshot|
 
 const CHAINED = /&&|\|\||[;|]/
 
-const AGNES_SERVERS = new Set([
-  'agnes',
-  'agnes-wallet',
-  'agnes-foundation',
-  'agnes-delegation',
-  'host',
-])
+const AGNES_SERVERS = new Set(['agnes', 'agnes-wallet', 'agnes-foundation', 'host'])
 
 const isDataCommand = (command: string) =>
   AGNES_DATA_COMMAND.test(command) &&
@@ -184,7 +178,8 @@ const AGNES: Partial<Record<StepKind, AgnesIconName>> = {
   connection: 'connection',
 }
 
-export function StepKindIcon({ kind }: { kind: StepKind }) {
+export function StepKindIcon({ kind, problem = false }: { kind: StepKind; problem?: boolean }) {
+  if (problem) return <TriangleAlert className="chat-step-problem" aria-hidden />
   if (kind === 'definitions') return <KindGlyph kind="definitions" />
   return <AgnesIcon name={AGNES[kind] ?? 'connection'} />
 }

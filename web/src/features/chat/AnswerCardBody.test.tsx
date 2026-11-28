@@ -20,7 +20,7 @@ const card: AnswerCardData = {
 
 const claims = [{ kind: 'table' as const, ref: 'crm_opportunities', verified: true }]
 
-const renderBody = (text: string, headline: string | null, onOpen = vi.fn()) => {
+const renderBody = (text: string, headline: string | null, onOpen = vi.fn(), tile = true) => {
   render(
     <TooltipProvider>
       <AnswerCardBody
@@ -30,6 +30,7 @@ const renderBody = (text: string, headline: string | null, onOpen = vi.fn()) => 
         claims={claims}
         citations={{ onOpen }}
         anchor="m1"
+        tile={tile}
       />
     </TooltipProvider>,
   )
@@ -52,10 +53,37 @@ describe('AnswerCardBody', () => {
     expect(within(basedOn).getByText(/without intercompany/)).toBeInTheDocument()
   })
 
+  it('keeps what the answer is based on but drops the number tile when a view shows the figures', () => {
+    renderBody(ANSWER, HEADLINE, vi.fn(), false)
+
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    expect(screen.getByText(/Revenue was/)).toBeInTheDocument()
+    const basedOn = screen.getByRole('region', { name: 'Based on' })
+    expect(within(basedOn).getByText(/EU only/)).toBeInTheDocument()
+  })
+
+  it('leaves what it is based on to the sources line in the new look', () => {
+    document.documentElement.dataset.look = 'next'
+    try {
+      renderBody(ANSWER, HEADLINE)
+      expect(within(screen.getByRole('article')).getByText('€4.82M')).toBeInTheDocument()
+      expect(screen.queryByRole('region', { name: 'Based on' })).not.toBeInTheDocument()
+    } finally {
+      delete document.documentElement.dataset.look
+    }
+  })
+
+  it('shows each change once, without repeating the arrow the chip draws', () => {
+    renderBody(ANSWER, HEADLINE)
+    const tile = within(screen.getByRole('article'))
+    expect(tile.getByText('6% vs Q2')).toBeInTheDocument()
+    expect(tile.queryByText(/↑/)).not.toBeInTheDocument()
+  })
+
   it('opens the claim a bullet cites and drops a citation with no claim', async () => {
     const onOpen = renderBody(ANSWER, HEADLINE)
 
-    await userEvent.click(screen.getByRole('link', { name: 'crm_opportunities' }))
+    await userEvent.click(screen.getByRole('link', { name: 'CRM opportunities' }))
 
     expect(onOpen).toHaveBeenCalledWith(claims[0], expect.any(String))
     expect(screen.getByText('Wholesale fell')).toBeInTheDocument()

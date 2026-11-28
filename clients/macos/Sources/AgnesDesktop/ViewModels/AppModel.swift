@@ -304,6 +304,8 @@ final class AppModel: ObservableObject {
   /// `LinkOpeningGuardTests`, which fails the suite if any test file
   /// references `NSWorkspace` directly rather than using this seam.
   private let linkOpener: (String?, String) -> Void
+  var artifactLinkRouter: (@MainActor (URL) -> Bool)?
+  var artifactsHomeRequested: (@MainActor () -> Void)?
 
   init(
     cli: any AgnesCLIProviding = AgnesCLIClient(),
@@ -466,10 +468,18 @@ final class AppModel: ObservableObject {
       pendingLibraryRowFallbackWebURL = webUrl
       selectedDestination = .library
     case .browser(let path):
+      if routesToReader(path, webUrl: webUrl) { return }
       linkOpener(webUrl, path)
     case .none:
       break
     }
+  }
+
+  private func routesToReader(_ path: String, webUrl: String?) -> Bool {
+    guard let router = artifactLinkRouter, let url = WebLinkOpener.url(webUrl: webUrl, path: path) else {
+      return false
+    }
+    return router(url)
   }
 
   /// The browser destination for a native hit the Library page cannot
@@ -568,6 +578,7 @@ final class AppModel: ObservableObject {
 
   func openInstancePath(_ path: String, webUrl: String?) {
     guard InboxRoute.isRelativeInstancePath(path) else { return }
+    if routesToReader(path, webUrl: webUrl) { return }
     linkOpener(webUrl, path)
   }
 

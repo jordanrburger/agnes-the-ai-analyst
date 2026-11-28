@@ -52,8 +52,12 @@ export function adminUsersApi(api: ApiClient) {
           },
         }),
       ),
-    invite: (body: { email: string; name: string; send_invite: boolean }): Promise<AdminUser> =>
-      unwrap(api.POST('/api/users', { body })),
+    invite: (body: {
+      email: string
+      name: string
+      send_invite: boolean
+      confirm_outside_domain: boolean
+    }): Promise<AdminUser> => unwrap(api.POST('/api/users', { body })),
     addMembership: (user_id: string, group_id: string, confirmOwned = false): Promise<unknown> =>
       unwrap(
         api.POST('/api/admin/users/{user_id}/memberships', {

@@ -1,7 +1,11 @@
 import type {
+  AdminChangeDoneFrame,
+  AdminChangeRequestFrame,
+  AdminChangeResolvedFrame,
   ApprovalRequestFrame,
   AssistantMessageFrame,
   ContextClearedFrame,
+  OutsideContentFrame,
   QuestionRequestFrame,
   ErrorFrame,
   JsonValue,
@@ -23,6 +27,9 @@ import {
   restartedCopy,
 } from './errorCopy'
 import type {
+  AdminChangeDecisionCard,
+  AdminChangeDoneItem,
+  AdminChangeOutcome,
   ApprovalCard,
   ApprovalDecision,
   ChatMessage,
@@ -84,6 +91,9 @@ type HistoryPart = NonNullable<HistoryMessage['parts']>[number]
 type StoredPart = Exclude<HistoryPart, { type: 'context_cleared' }>
 type FramePart = NonNullable<AssistantMessageFrame['parts']>[number]
 
+const SENDER_LIMIT_NACK =
+  /^(message_(too_long|empty)|daily_budget_exhausted|max_session_tokens_exhausted|rate_limit_exceeded)$/
+
 const INTERRUPTED_TOOL_RESULT =
   'Tool interrupted before a completion result was received; effects may have occurred.'
 
@@ -143,6 +153,7 @@ const APPROVAL_DECISIONS: readonly ApprovalDecision[] = [
   'timeout',
   'cancelled',
   'unattended',
+  'superseded',
 ]
 
 const asApproval = (value: string | null | undefined): ApprovalDecision | undefined =>
@@ -220,6 +231,7 @@ export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
     parts: [...calls, ...text, ...stored],
     createdAt: row.created_at ?? undefined,
     senderEmail: row.sender_email ?? undefined,
+    senderAgent: row.sender_agent ?? undefined,
     clientMsgId: row.client_msg_id ?? undefined,
     producerRunId: producerRunId(row),
     steering:
@@ -231,7 +243,6 @@ export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
     turnId: row.turn_id ?? undefined,
     ...(requestedStop(row) ? { stopRequested: true } : {}),
     agentQuestion: row.role === 'assistant' ? (row.agent_question ?? undefined) : undefined,
-    agentHandoff: row.role === 'assistant' ? (row.agent_handoff ?? undefined) : undefined,
     files: row.role === 'assistant' && row.files?.length ? row.files : undefined,
     sources: row.role === 'assistant' ? (row.sources ?? undefined) : undefined,
     standing:
@@ -281,7 +292,8 @@ const interruptionNotice = (row: HistoryMessage, brand: string): ChatNotice | nu
             : (row.content ?? '').trim()
               ? 'This answer was interrupted before it finished.'
               : `This answer was interrupted before ${brand} wrote anything — ask again to retry.`
-  return { id, tone: 'warn', text }
+  const reask = reason !== 'human_input_timeout' && reason !== 'turn_paused'
+  return { id, tone: 'warn', text, ...(reask ? { reask } : {}) }
 }
 
 const noticeItem = (notice: ChatNotice): TranscriptItem => ({ kind: 'notice', notice })
@@ -291,15 +303,25 @@ const isClearedRow = (row: HistoryMessage) =>
 
 const clearedItem = (cleared: ContextCleared): TranscriptItem => ({ kind: 'cleared', cleared })
 
+const clearReason = (row: HistoryMessage) =>
+  (row.parts ?? []).some(
+    (part) => part.type === 'context_cleared' && part.reason === 'length_limit',
+  )
+    ? ('length_limit' as const)
+    : undefined
+
 const historyItems = (row: HistoryMessage, brand: string): TranscriptItem[] => {
-  if (isClearedRow(row))
+  if (isClearedRow(row)) {
+    const reason = clearReason(row)
     return [
       clearedItem({
         id: row.id,
         createdAt: row.created_at ?? undefined,
         clientMsgId: row.client_msg_id ?? undefined,
+        ...(reason ? { reason } : {}),
       }),
     ]
+  }
   const message = historyToMessage(row)
   const note = row.role === 'assistant' ? interruptionNotice(row, brand) : null
   const contentIsFallback = (row.parts ?? []).length === 0
@@ -585,7 +607,7 @@ const decisionHost = (state: TranscriptState, toolUseId: string | undefined) =>
 const addDecision = (
   state: TranscriptState,
   card: DecisionCard,
-  frame: { id?: string | null; turn_id?: string | null },
+  frame: { id?: string | null; turn_id?: string | null; parked?: boolean | null },
   now: number,
 ): TranscriptState => {
   if (state.decisions[card.requestId]) return state
@@ -607,7 +629,7 @@ const addDecision = (
         )
   return {
     ...state,
-    turnInFlight: true,
+    turnInFlight: frame.parked === true && host !== -1 ? state.turnInFlight : true,
     activity: null,
     decisions: { ...state.decisions, [card.requestId]: card },
     activeTurnId: frame.turn_id ?? state.activeTurnId,
@@ -620,12 +642,240 @@ export const approvalCard = (frame: ApprovalRequestFrame): ApprovalCard => ({
   requestId: frame.request_id,
   tool: frame.tool === 'tool' ? '' : frame.tool,
   command: frame.command,
+  commandCut: frame.command_cut === true,
   plan: frame.plan ?? '',
   preview: frame.preview ?? undefined,
-  toolUseId: frame.tool_use_id ?? undefined,
+  toolUseId: frame.tool_use_id ?? frame.request_id,
   decision: null,
   sending: false,
   sessionAllowed: frame.allow_session !== false && !frame.plan,
+  alwaysAsks: frame.always_asks === true,
+  durable: frame.durable === true,
+})
+
+const asText = (value: unknown): string => (typeof value === 'string' ? value : '')
+
+const asCount = (value: unknown): number => (typeof value === 'number' ? value : 0)
+
+export const adminChangeCard = (frame: AdminChangeRequestFrame): AdminChangeDecisionCard => {
+  const preview: Record<string, unknown> = frame.preview ?? {}
+  const why = Array.isArray(preview.why) ? preview.why.filter((l) => typeof l === 'string') : []
+  const query = Array.isArray(preview.query)
+    ? preview.query.flatMap((pair): string[][] =>
+        Array.isArray(pair) ? [pair.map((part) => asText(part))] : [],
+      )
+    : []
+  return {
+    kind: 'admin_change',
+    requestId: frame.request_id,
+    digest: frame.digest ?? asText(preview.digest),
+    expiresAt: frame.expires_at ?? (asText(preview.expires_at) || undefined),
+    summary: asText(preview.summary),
+    category: asText(preview.category_label) || asText(preview.category),
+    askReason: why,
+    authority: asText(preview.authority),
+    askedBy: asText(preview.asked_by),
+    method: asText(preview.method),
+    path: asText(preview.path),
+    query,
+    body: typeof preview.body === 'string' ? preview.body : null,
+    bodyFields: asCount(preview.body_fields),
+    hiddenFields: asCount(preview.hidden_fields),
+    bodyTruncated: preview.body_truncated === true,
+    identicalRanAt: asText(preview.identical_ran_at) || undefined,
+    decision: null,
+    sending: false,
+  }
+}
+
+const ADMIN_OUTCOMES: ReadonlySet<string> = new Set([
+  'approved',
+  'executed',
+  'failed',
+  'declined',
+  'expired',
+])
+
+const asAdminOutcome = (value: string): AdminChangeOutcome | null =>
+  ADMIN_OUTCOMES.has(value) ? (value as AdminChangeOutcome) : null
+
+const turnHost = (items: readonly TranscriptItem[], turnId: string | null | undefined): number => {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i]
+    if (
+      item?.kind === 'message' &&
+      item.message.role === 'assistant' &&
+      item.message.turnId === turnId
+    )
+      return i
+  }
+  return -1
+}
+
+const addAdminChangeCard = (
+  state: TranscriptState,
+  card: AdminChangeDecisionCard,
+  frame: AdminChangeRequestFrame,
+  now: number,
+): TranscriptState => {
+  if (state.decisions[card.requestId]) return state
+  const part: MessagePart = { type: 'decision', requestId: card.requestId }
+  const open = openAssistantIndex(state.items)
+  const byTurn = frame.turn_id ? turnHost(state.items, frame.turn_id) : -1
+  const host = open !== -1 ? open : byTurn !== -1 ? byTurn : lastAnswerIndex(state.items)
+  const items =
+    host === -1
+      ? [
+          ...state.items,
+          messageItem({
+            id: `admin-change-${card.requestId}`,
+            role: 'assistant',
+            parts: [part],
+            turnId: frame.turn_id ?? undefined,
+            createdAt: new Date(now).toISOString(),
+          }),
+        ]
+      : state.items.map((item, i) =>
+          i === host && item.kind === 'message'
+            ? messageItem({ ...item.message, parts: [...item.message.parts, part] })
+            : item,
+        )
+  return { ...state, items, decisions: { ...state.decisions, [card.requestId]: card } }
+}
+
+const settleAdminChange = (
+  state: TranscriptState,
+  frame: AdminChangeResolvedFrame,
+): TranscriptState => {
+  const outcome = asAdminOutcome(frame.state)
+  if (!outcome) return state
+  return settleDecision(state, frame.request_id, (card) =>
+    card.kind === 'admin_change'
+      ? {
+          ...card,
+          decision: outcome,
+          resultStatus: frame.result_status ?? undefined,
+          stateReason: frame.state_reason ?? undefined,
+          sending: false,
+        }
+      : card,
+  )
+}
+
+const placeAdminDone = (
+  items: readonly TranscriptItem[],
+  done: AdminChangeDoneItem,
+): TranscriptItem[] => {
+  if (items.some((i) => i.kind === 'admin_change_done' && i.requestId === done.requestId))
+    return [...items]
+  const open = openAssistantIndex(items)
+  if (open !== -1) return [...items.slice(0, open), done, ...items.slice(open)]
+  const host = done.turnId ? turnHost(items, done.turnId) : -1
+  return host === -1
+    ? [...items, done]
+    : [...items.slice(0, host + 1), done, ...items.slice(host + 1)]
+}
+
+const addAdminDone = (state: TranscriptState, frame: AdminChangeDoneFrame): TranscriptState => ({
+  ...state,
+  items: placeAdminDone(state.items, {
+    kind: 'admin_change_done',
+    requestId: frame.request_id,
+    summary: frame.summary ?? '',
+    status: frame.status ?? null,
+    failed: frame.failed === true,
+    turnId: frame.turn_id ?? undefined,
+  }),
+})
+
+const keepAdminDone = (
+  previous: readonly TranscriptItem[],
+  items: TranscriptItem[],
+): TranscriptItem[] =>
+  previous.reduce<TranscriptItem[]>(
+    (out, item) => (item.kind === 'admin_change_done' ? placeAdminDone(out, item) : out),
+    items,
+  )
+
+interface StoredAdminChange {
+  request_id: string
+  state: string
+  state_reason?: string | null
+  category?: string | null
+  policy?: string | null
+  expires_at?: string | null
+  digest?: string | null
+  preview?: Record<string, unknown> | null
+  turn_id?: string | null
+  created_at?: string | null
+  result_status?: number | null
+}
+
+export const adminChangeFrames = (rows: readonly StoredAdminChange[]): ServerFrame[] =>
+  [...rows]
+    .sort((a, b) => (a.created_at ?? '').localeCompare(b.created_at ?? ''))
+    .flatMap((row): ServerFrame[] => {
+      if (row.policy === 'allow') {
+        return [
+          {
+            type: 'admin_change_done',
+            request_id: row.request_id,
+            summary: asText(row.preview?.summary),
+            category: row.category,
+            status: row.result_status,
+            failed: row.state === 'failed',
+            turn_id: row.turn_id,
+          },
+        ]
+      }
+      const request: ServerFrame = {
+        type: 'admin_change_request',
+        request_id: row.request_id,
+        digest: row.digest,
+        expires_at: row.expires_at,
+        preview: row.preview,
+        turn_id: row.turn_id,
+      }
+      return row.state === 'pending'
+        ? [request]
+        : [
+            request,
+            {
+              type: 'admin_change_resolved',
+              request_id: row.request_id,
+              state: row.state,
+              result_status: row.result_status,
+              state_reason: row.state_reason,
+              turn_id: row.turn_id,
+            },
+          ]
+    })
+
+export const outsideContentFrame = (stored: {
+  tainted: boolean
+  sources: readonly { kind: string; label: string; first_seen_at?: string | null }[]
+}): ServerFrame => ({
+  type: 'outside_content',
+  tainted: stored.tainted,
+  sources: stored.sources.map((s) => ({
+    source_kind: s.kind,
+    source_label: s.label,
+    first_seen_at: s.first_seen_at ?? null,
+  })),
+})
+
+const onOutsideContent = (state: TranscriptState, frame: OutsideContentFrame): TranscriptState => ({
+  ...state,
+  outsideContent: {
+    tainted: frame.tainted,
+    sources: (frame.sources ?? []).flatMap((source) => {
+      const kind = asText(source.source_kind)
+      const label = asText(source.source_label)
+      return kind || label
+        ? [{ kind, label, firstSeenAt: asText(source.first_seen_at) || undefined }]
+        : []
+    }),
+  },
 })
 
 export const questionSpecs = (frame: QuestionRequestFrame): QuestionSpec[] =>
@@ -662,11 +912,15 @@ const settleDecision = (
 }
 
 const cancelOpenDecisions = (state: TranscriptState): TranscriptState => {
-  const open = Object.values(state.decisions).filter((c) => c.decision === null)
+  const open = Object.values(state.decisions).filter(
+    (c) =>
+      c.kind !== 'admin_change' && c.decision === null && !(c.kind === 'approval' && c.durable),
+  )
   if (open.length === 0) return state
   const decisions = { ...state.decisions }
   let items = state.items
   for (const card of open) {
+    if (card.kind === 'admin_change') continue
     decisions[card.requestId] = { ...card, decision: 'cancelled', sending: false }
     if (card.kind === 'approval') items = withToolApproval(items, card.toolUseId, 'cancelled')
   }
@@ -802,14 +1056,32 @@ const knownMessage = (items: readonly TranscriptItem[], id: string | null | unde
 
 const onContextCleared = (state: TranscriptState, frame: ContextClearedFrame): TranscriptState => {
   const id = frame.message_id ?? frame.id ?? `cleared-${state.items.length}`
-  if (knownMessage(state.items, id)) return state
-  const items = frame.client_msg_id
-    ? mapMessages(
-        state.items,
-        (m) => m.role === 'user' && m.clientMsgId === frame.client_msg_id,
-        () => null,
-      )
-    : [...state.items]
+  if (frame.reason) {
+    if (knownMessage(state.items, id)) return state
+    const divider = clearedItem({
+      id,
+      createdAt: frame.created_at ?? undefined,
+      reason: frame.reason,
+    })
+    const sending = state.items.findIndex(
+      (item) =>
+        item.kind === 'message' && item.message.role === 'user' && !item.message.persistedId,
+    )
+    const items =
+      sending === -1
+        ? [...state.items, divider]
+        : [...state.items.slice(0, sending), divider, ...state.items.slice(sending)]
+    return { ...state, items }
+  }
+  const items = mapMessages(
+    state.items,
+    (m) =>
+      m.role === 'user' &&
+      ((!!frame.client_msg_id && m.clientMsgId === frame.client_msg_id) || m.persistedId === id),
+    () => null,
+  )
+  if (knownMessage(items, id))
+    return items.length === state.items.length ? state : { ...state, items }
   return endTurn(state, [
     ...closeOpenAssistant(items),
     clearedItem({
@@ -953,10 +1225,11 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       id: restarting ? RESTARTING_NOTICE_ID : `notice-${frame.id ?? frame.seq ?? now}`,
       tone: chatErrorTone(raw, kind),
       text,
-      details: chatErrorDetail(raw, kind) || undefined,
+      details: restarting ? undefined : chatErrorDetail(raw, kind) || undefined,
       resumable,
       retry,
       resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,
+      askAgainId: frame.client_msg_id && frame.persisted && retry ? frame.client_msg_id : undefined,
     },
   )
   return {
@@ -977,6 +1250,27 @@ const restartedItems = (items: readonly TranscriptItem[], brand: string): Transc
         })
       : it,
   )
+
+const ENDS_COMPUTER_START: ReadonlySet<ServerFrame['type']> = new Set([
+  'runner_ready',
+  'token',
+  'activity',
+  'tool_call',
+  'assistant_message',
+  'done',
+  'cancelled',
+  'error',
+])
+
+const withComputerStart = (state: TranscriptState, frame: ServerFrame): TranscriptState => {
+  const starting =
+    frame.type === 'ready'
+      ? frame.computer_starting === true && typeof frame.steering_supported !== 'boolean'
+      : state.computerStarting === true && !ENDS_COMPUTER_START.has(frame.type)
+  return starting === (state.computerStarting === true)
+    ? state
+    : { ...state, computerStarting: starting }
+}
 
 const onFrame = (
   state: TranscriptState,
@@ -1085,6 +1379,14 @@ const onFrame = (
         frame.tool_use_id ?? (card?.kind === 'approval' ? card.toolUseId : undefined)
       return { ...settled, items: withToolApproval(settled.items, toolUseId, decision) }
     }
+    case 'admin_change_request':
+      return addAdminChangeCard(state, adminChangeCard(frame), frame, now)
+    case 'admin_change_resolved':
+      return settleAdminChange(state, frame)
+    case 'admin_change_done':
+      return addAdminDone(state, frame)
+    case 'outside_content':
+      return onOutsideContent(state, frame)
     case 'question_request': {
       const questions = questionSpecs(frame)
       if (questions.length === 0) return state
@@ -1140,6 +1442,8 @@ const onFrame = (
           }),
         ],
       }
+    case 'approval_decision_refused':
+      return settleDecision(state, frame.request_id, (card) => ({ ...card, sending: false }))
     case 'question_answer_refused': {
       const reopened = settleDecision(state, frame.request_id, (card) => ({
         ...card,
@@ -1321,14 +1625,35 @@ const onFrame = (
     }
     case 'user_message_nack': {
       if (frame.reason === 'context_clear_refused') return state
-      const nacked = setDelivery(state.items, frame.client_msg_id, 'failed')
+      const explained = SENDER_LIMIT_NACK.test(frame.reason)
+      const nacked = explained
+        ? mapMessages(
+            state.items,
+            (m) =>
+              m.role === 'user' && !!frame.client_msg_id && m.clientMsgId === frame.client_msg_id,
+            () => null,
+          )
+        : setDelivery(state.items, frame.client_msg_id, 'failed')
       const items =
         frame.reason === 'agent_access'
           ? notice(
               { ...state, items: nacked },
               { id: `nack-${frame.client_msg_id ?? now}`, tone: 'warn', text: AGENT_ACCESS_COPY },
             )
-          : nacked
+          : explained
+            ? notice(
+                { ...state, items: nacked },
+                {
+                  id: `nack-${frame.client_msg_id ?? now}`,
+                  tone: 'warn',
+                  text:
+                    frame.reason === 'message_empty'
+                      ? chatErrorCopy(brand, frame.message ?? '', frame.reason)
+                      : `${chatErrorCopy(brand, frame.message ?? '', frame.reason)} Your message is back in the box.`,
+                  retry: false,
+                },
+              )
+            : nacked
       const answering = openAssistantIndex(items) !== -1
       return answering || hasSending({ ...state, items })
         ? { ...state, items }
@@ -1344,7 +1669,7 @@ const onFrame = (
           ((frame.client_msg_id && i.message.clientMsgId === frame.client_msg_id) ||
             (frame.message_id && i.message.persistedId === frame.message_id)),
       )
-      if (known) return state
+      if (known || knownMessage(state.items, frame.message_id)) return state
       return {
         ...state,
         items: [
@@ -1356,6 +1681,7 @@ const onFrame = (
             role: 'user',
             parts: [{ type: 'text', text: frame.content }],
             senderEmail: frame.sender_email ?? undefined,
+            senderAgent: frame.sender_agent ?? undefined,
             createdAt: new Date(now).toISOString(),
           }),
         ],
@@ -1368,6 +1694,9 @@ const onFrame = (
 
 const hasSending = (state: TranscriptState) =>
   state.items.some((i) => i.kind === 'message' && i.message.status === 'sending')
+
+export const answerStarted = (state: TranscriptState) =>
+  state.turnInFlight && state.computerStarting !== true && !hasSending(state)
 
 const withoutRestartNotice = (items: readonly TranscriptItem[]) =>
   items.filter((it) => !(it.kind === 'notice' && it.notice.id === RESTARTING_NOTICE_ID))
@@ -1386,12 +1715,16 @@ const keepUnsent = (
   const known = new Set(
     [...loaded, ...cleared].flatMap((m) => (m.clientMsgId ? [m.clientMsgId] : [])),
   )
+  const answered = new Set(
+    loaded.flatMap((m) => (m.role === 'assistant' && m.turnId ? [m.turnId] : [])),
+  )
   return items.filter(
     (i) =>
       i.kind === 'message' &&
       (i.message.status !== undefined ||
         (!i.message.persistedId && i.message.steering?.status === 'unconfirmed')) &&
-      !(i.message.clientMsgId && known.has(i.message.clientMsgId)),
+      !(i.message.clientMsgId && known.has(i.message.clientMsgId)) &&
+      !(i.message.role === 'assistant' && i.message.turnId && answered.has(i.message.turnId)),
   )
 }
 
@@ -1423,7 +1756,8 @@ const keepOlder = (
             ? i.message.persistedId !== undefined
             : i.kind === 'cleared'
               ? !clearedIds.has(i.cleared.id)
-              : i.notice.id.startsWith('interrupted-') || i.notice.id.startsWith('stopped-'),
+              : i.kind === 'notice' &&
+                (i.notice.id.startsWith('interrupted-') || i.notice.id.startsWith('stopped-')),
         )
 }
 
@@ -1701,13 +2035,16 @@ export const transcriptReducer = (
       return projectConfirmedStops({
         ...state,
         artifacts: artifactsFromHistory(action.messages) ?? state.artifacts,
-        items: rehomeDecisions(state.items, [
-          ...keepOlder(state.items, loaded, cleared),
-          ...carryStoppedNotices(state.items, withDecisions),
-          ...keepUnsent(state.items, loaded, cleared),
-          ...keepLiveAnswer(state.items, loaded),
-          ...keepRestartNotice(state.items),
-        ]),
+        items: keepAdminDone(
+          state.items,
+          rehomeDecisions(state.items, [
+            ...keepOlder(state.items, loaded, cleared),
+            ...carryStoppedNotices(state.items, withDecisions),
+            ...keepUnsent(state.items, loaded, cleared),
+            ...keepLiveAnswer(state.items, loaded),
+            ...keepRestartNotice(state.items),
+          ]),
+        ),
       })
     }
     case 'steer': {
@@ -1826,7 +2163,10 @@ export const transcriptReducer = (
       )
     }
     case 'frame': {
-      const next = onFrame(state, action.frame, action.now, action.brand)
+      const next = withComputerStart(
+        onFrame(state, action.frame, action.now, action.brand),
+        action.frame,
+      )
       if (action.frame.type === 'turn_state')
         return projectConfirmedStops(rememberStopProof(next, action.frame.turn_id, action.frame))
       return action.frame.type === 'assistant_message' ? projectConfirmedStops(next) : next

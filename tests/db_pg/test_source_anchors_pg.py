@@ -399,6 +399,7 @@ def test_admin_shortcut_needs_every_reader_to_answer_all(repo, super_admin_on):
 
 def test_admin_whose_artifact_reader_is_partial_sees_documents_and_readable_anchors_only(repo):
     corpus_id, file_id = _document_collection()
+    _grant_collection(corpus_id, READER)
     document_node = repo.create_node(type="client", natural_key="client:northwind", corpus_id=corpus_id)
     repo.add_claim(fact_id=document_node, corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="doc-sha", quote="doc")
     own = _evidence(repo, "artifact", _artifact(ADMIN, title="Mine"), name="Mine")
@@ -787,7 +788,7 @@ def test_narrowed_admin_credential_gets_no_all_answer_from_the_artifact_reader(r
 def test_paused_admin_gets_no_all_answer_from_the_artifact_reader(repo, monkeypatch):
     from src.source_anchors import read_kind
 
-    monkeypatch.setattr("app.auth.elevation.admin_bypass_paused", lambda _user_id: True)
+    monkeypatch.setattr("app.auth.elevation.elevation_paused", lambda _user_id: True)
     assert read_kind("artifact", _user(ADMIN, is_admin=True)) is not None
 
 
@@ -869,38 +870,6 @@ def test_shared_agent_run_by_a_non_owner_reaches_only_the_intersection(repo):
     assert read_kind("artifact", principal) == frozenset({in_intersection, published_for_caller})
     assert out_of_intersection not in (read_kind("artifact", principal) or frozenset())
     assert published_for_owner not in (read_kind("artifact", principal) or frozenset())
-
-
-def test_co_session_caller_reads_only_the_live_intersection(repo):
-    from app.auth.session_principal import SessionPrincipal
-    from src.source_anchors import read_kind
-
-    both = _artifact(READER, title="Both")
-    only_reader = _artifact(READER, title="Reader only")
-    trashed = _artifact(READER, title="Trashed")
-    with _engine().begin() as conn:
-        conn.execute(sa.text("UPDATE artifacts SET status = 'trashed' WHERE id = :id"), {"id": trashed})
-    principal = SessionPrincipal(
-        session_id="s1",
-        participant_user_ids=[READER, OWNER],
-        participant_emails=[f"{READER}@test.com", f"{OWNER}@test.com"],
-        intersection={"artifact": frozenset({both, trashed}), "table": frozenset({"t_both"})},
-    )
-    assert read_kind("artifact", principal) == frozenset({both})
-    tables = read_kind("table", principal)
-    assert tables is not None
-    assert "t_both" in tables
-    assert "t_other" not in tables
-
-    readable = _evidence(repo, "artifact", both, name="Both")
-    hidden = _evidence(repo, "artifact", only_reader, name="Reader only")
-    table = _evidence(repo, "table", "t_both", name="t_both")
-    other = _evidence(repo, "table", "t_other", name="t_other")
-    scope = read_scope_for_user(principal)
-    assert _visible(repo, scope, readable["node"])
-    assert _visible(repo, scope, table["node"])
-    assert not _visible(repo, scope, hidden["node"])
-    assert not _visible(repo, scope, other["node"])
 
 
 def test_channel_principal_reads_only_its_intersection(repo):

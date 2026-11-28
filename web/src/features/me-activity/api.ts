@@ -33,6 +33,13 @@ export function meActivityApi(api: ApiClient) {
           params: { query: { days, offset, limit: SESSIONS_PAGE } },
         }),
       ),
+    restrictSession: (sessionId: string, restricted: boolean) =>
+      unwrap(
+        api.PUT('/api/upload/restricted-sessions/{session_id}', {
+          params: { path: { session_id: sessionId } },
+          body: { restricted, source: 'analyst' },
+        }),
+      ),
     queries: (days: number, cursor: AuditCursor | null): Promise<SelfAudit> =>
       unwrap(
         api.GET('/api/me/stats/queries', {

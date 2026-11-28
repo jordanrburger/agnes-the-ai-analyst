@@ -428,27 +428,30 @@ def _mint_user_pat(user: dict, *, surface: str = "all", typ: str = "pat", extra_
     return jwt_token
 
 
+def _ensure_chat_session(session_id: str, email: str) -> None:
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    chat_session_repo().create_session(user_email=email, surface=Surface.WEB, session_id=session_id)
+
+
 def _runner_token(user: dict) -> dict:
     from app.auth.access import mint_session_jwt
 
+    _ensure_chat_session("chat-1", user["email"])
     return {"Authorization": f"Bearer {mint_session_jwt(user['email'], 'chat-1')}"}
 
 
 def _broker_chat_token(user: dict) -> dict:
     from app.auth.jwt import create_access_token
 
+    _ensure_chat_session("chat-1", user["email"])
     token = create_access_token(
         user_id=user["id"],
         email=user["email"],
         extra_claims={"scope": "chat", "chat_session_id": "chat-1"},
     )
     return {"Authorization": f"Bearer {token}"}
-
-
-def _co_session_token(user: dict) -> dict:
-    from app.auth.access import mint_co_session_jwt
-
-    return {"Authorization": f"Bearer {mint_co_session_jwt('chat-1')}"}
 
 
 def _agent_session_token(user: dict) -> dict:
@@ -488,7 +491,6 @@ def _storage_api_header(user: dict) -> dict:
     [
         _runner_token,
         _broker_chat_token,
-        _co_session_token,
         _agent_session_token,
         _mcp_oauth_token,
         _data_app_service_token,

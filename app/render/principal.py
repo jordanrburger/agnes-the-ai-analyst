@@ -65,13 +65,13 @@ def caller_key(user: Any) -> str:
 
 
 def supported(user: Any) -> bool:
-    from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal, SessionPrincipal
+    from app.auth.session_principal import PRINCIPAL_TYPES, AgentPrincipal
 
-    return not isinstance(user, PRINCIPAL_TYPES) or isinstance(user, (AgentPrincipal, SessionPrincipal))
+    return not isinstance(user, PRINCIPAL_TYPES) or isinstance(user, AgentPrincipal)
 
 
 def _current_intersection(original: Any) -> dict[str, frozenset[str]] | None:
-    from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
     if isinstance(original, AgentPrincipal):
         from src.agent_scope_intersection import resolve_caller_authority
@@ -81,18 +81,6 @@ def _current_intersection(original: Any) -> dict[str, frozenset[str]] | None:
         if agent is None or agent.get("deleted_at") is not None:
             return None
         return dict(resolve_caller_authority(original.agent_id, original.caller_user_id or original.owner_user_id))
-    if isinstance(original, SessionPrincipal):
-        from src.grant_intersection import compute_grant_intersection
-        from src.repositories import chat_session_participants_repo
-
-        live = [
-            p
-            for p in chat_session_participants_repo().get_session_participants(original.session_id)
-            if getattr(p, "left_at", None) is None
-        ]
-        if not live or {p.user_id for p in live} != set(original.participant_user_ids):
-            return None
-        return compute_grant_intersection([p.user_email for p in live])
     return None
 
 

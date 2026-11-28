@@ -17,11 +17,13 @@ import hashlib
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from collections.abc import Sequence
 from typing import Any
 
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMAuthError, LLMError, LLMModelNotFoundError, LLMQuotaExhaustedError
 from src.observability.llm_context import llm_context
+from src.session_analysis.brain_use import BrainDefinition, DefinitionUse, parse_uses, queries_after_lookup, render
 from src.session_analysis.deterministic import DeterministicFacets, compute_deterministic, is_probe
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import build_prompt, facet_schema, system_prompt
@@ -38,7 +40,8 @@ from src.session_analysis.record import (
 )
 from src.session_analysis.signals import PERSONAL_KIND, KnowledgeSignalRef, parse_knowledge_signals
 
-MAX_RESPONSE_TOKENS = 4800
+MAX_RESPONSE_TOKENS = 8000
+MIN_CALL_BUDGET_S = 30.0
 
 
 class FacetExtractionError(RuntimeError):
@@ -140,6 +143,7 @@ class Facets:
     prompt_version: int = PROMPT_VERSION
     knowledge_signals: tuple[KnowledgeSignalRef, ...] = ()
     is_probe: bool = False
+    brain_use: tuple[DefinitionUse, ...] | None = None
 
     def to_row(self) -> dict[str, Any]:
         """The flat storage shape. The single definition of the columns.
@@ -211,13 +215,25 @@ class Facets:
             "tool_call_count": rec.tool_call_count,
             "total_tokens": rec.total_tokens,
             "total_cost": rec.total_cost,
+            "brain_definitions": None if self.brain_use is None else [use.to_dict() for use in self.brain_use],
         }
 
 
 def rendered_prompt_hash(
-    record: ConversationRecord, *, knowledge_signals: bool, model: str, owner_source: str | None
+    record: ConversationRecord,
+    *,
+    knowledge_signals: bool,
+    model: str,
+    owner_source: str | None,
+    brain_definitions: Sequence[BrainDefinition] | None = None,
 ) -> str:
-    prompt = build_prompt(record, compute_deterministic(record), knowledge_signals=knowledge_signals)
+    definitions = tuple(brain_definitions or ())
+    prompt = build_prompt(
+        record,
+        compute_deterministic(record),
+        knowledge_signals=knowledge_signals,
+        brain_definitions=render(definitions, queries_after_lookup(record)) if definitions else "",
+    )
     return hashlib.sha256(f"{model}\n{owner_source or ''}\n{prompt}".encode()).hexdigest()[:32]
 
 
@@ -229,6 +245,7 @@ def extract_facets(
     timeout_s: float | None = None,
     knowledge_signals: bool = False,
     personal_signals: bool = False,
+    brain_definitions: Sequence[BrainDefinition] | None = None,
 ) -> Facets:
     """Deterministic facets, then one LLM call, then reconciliation.
 
@@ -243,8 +260,14 @@ def extract_facets(
     deterministic = compute_deterministic(record)
     if is_probe(record):
         return _probe_facets(record, deterministic, knowledge_signals=knowledge_signals)
+    definitions = tuple(brain_definitions or ())
+    brain_use = bool(definitions)
     prompt = build_prompt(
-        record, deterministic, knowledge_signals=knowledge_signals, personal_signals=personal_signals
+        record,
+        deterministic,
+        knowledge_signals=knowledge_signals,
+        personal_signals=personal_signals,
+        brain_definitions=render(definitions, queries_after_lookup(record)) if brain_use else "",
     )
 
     # Tag the ledger row this call will produce. `llm_context` is a
@@ -261,9 +284,13 @@ def extract_facets(
             payload = extractor.extract_json(
                 prompt=prompt,
                 max_tokens=MAX_RESPONSE_TOKENS,
-                json_schema=facet_schema(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
+                json_schema=facet_schema(
+                    knowledge_signals=knowledge_signals, personal_signals=personal_signals, brain_use=brain_use
+                ),
                 schema_name="conversation_facets",
-                system=system_prompt(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
+                system=system_prompt(
+                    knowledge_signals=knowledge_signals, personal_signals=personal_signals, brain_use=brain_use
+                ),
                 timeout_s=timeout_s,
             )
     except LLMError as exc:
@@ -288,7 +315,18 @@ def extract_facets(
             if knowledge_signals
             else ()
         ),
+        brain_use=_brain_use(payload, brain_definitions, definitions),
     )
+
+
+def _brain_use(
+    payload: dict, requested: Sequence[BrainDefinition] | None, definitions: tuple[BrainDefinition, ...]
+) -> tuple[DefinitionUse, ...] | None:
+    if requested is None:
+        return None
+    if not definitions:
+        return ()
+    return parse_uses(payload.get("brain_definitions"), definitions)
 
 
 PROBE_MODEL = "deterministic"

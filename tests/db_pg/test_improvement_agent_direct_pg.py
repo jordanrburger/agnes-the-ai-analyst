@@ -118,6 +118,70 @@ def test_a_direct_signal_becomes_a_proposal_and_is_consumed(store):
     assert row[0] == stats["proposal_ids"][0]
 
 
+def test_a_signal_withdrawn_after_its_claim_never_becomes_a_proposal(store):
+    signals, proposals = store
+    signal = _capture(signals, "n1")
+
+    class WithdrawsMidway(Scripted):
+        def extract_json(self, *args, **kwargs):
+            signals.withdraw_unconsumed([signal["id"]])
+            return super().extract_json(*args, **kwargs)
+
+    stats = _run(WithdrawsMidway(_create()), direct_only=True)
+    assert stats["proposal_ids"] == []
+    with signals._engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM improvement_proposals")).scalar() == 0
+    assert signals.claim_direct(limit=10, lease_seconds=60, max_attempts=3) == []
+
+
+def _two_knowledge_groups(monkeypatch, member: str) -> None:
+    from app import instance_config
+    from src.repositories import memory_domains_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    real_value = instance_config.get_value
+
+    def value(*keys, **kwargs):
+        if keys == ("corporate_memory_v2", "knowledge_groups"):
+            return ["Alpha", "Beta"]
+        return real_value(*keys, **kwargs)
+
+    monkeypatch.setattr(instance_config, "get_value", value)
+    for name, domain in (("Alpha", "md_alpha"), ("Beta", "md_beta")):
+        group = user_groups_repo().ensure(name)
+        memory_domains_repo().ensure_seed(domain_id=domain, slug=domain, name=domain)
+        resource_grants_repo().ensure_grant(group["id"], "memory_domain", domain)
+        user_group_members_repo().add_member(member, group["id"], source="admin")
+
+
+def test_a_withdrawn_signal_leaves_no_scope_hold_on_the_proposal_it_matches(store, monkeypatch):
+    from src.corporate_memory import improvement_agent
+    from src.corporate_memory.policy import SCOPE_HELD_KEY
+
+    signals, proposals = store
+    _capture(signals, "n1", user="u1", thread="s1")
+    [proposal_id] = _run(Scripted(_create()), direct_only=True)["proposal_ids"]
+    _two_knowledge_groups(monkeypatch, "both_user")
+    late = _capture(signals, "n2", user="both_user", thread="s2")
+    attach = improvement_agent._Run._attach
+
+    def withdrawn_first(self, target, signal):
+        if signal["id"] == late["id"]:
+            signals.withdraw_unconsumed([late["id"]])
+        return attach(self, target, signal)
+
+    monkeypatch.setattr(improvement_agent._Run, "_attach", withdrawn_first)
+    assert _run(Scripted(), direct_only=True)["proposal_ids"] == []
+    proposal = proposals.get(proposal_id, reader=MemoryReader.organisation())
+    assert SCOPE_HELD_KEY not in proposal["payload"]
+    assert [e["thread_id"] for e in proposal["evidence"]] == ["s1"]
+
+    _capture(signals, "n3", user="both_user", thread="s3")
+    _run(Scripted(), direct_only=True)
+    proposal = proposals.get(proposal_id, reader=MemoryReader.organisation())
+    assert proposal["payload"][SCOPE_HELD_KEY] is True
+    assert sorted(e["thread_id"] for e in proposal["evidence"]) == ["s1", "s3"]
+
+
 def test_two_facts_from_one_turn_become_two_proposals(store):
     signals, proposals = store
     _capture(signals, "n1", statement="Our fiscal year starts in July.")

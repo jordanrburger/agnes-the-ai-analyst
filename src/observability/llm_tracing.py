@@ -42,8 +42,9 @@ from contextlib import contextmanager
 from typing import Any
 
 from src.observability import otel as _otel
+from src.observability.content_policy import content_export_mode
 from src.observability.llm_context import current_llm_context
-from src.observability.llm_error_reason import exception_reason
+from src.observability.llm_error_reason import exception_message, exception_reason
 from src.observability.llm_ledger import record_call
 from src.observability.llm_record import build_record, usage_from_anthropic, usage_from_openai
 
@@ -201,12 +202,15 @@ def trace_generation(
     error_type: str | None = None
     http_status: int | None = None
     error_reason: str | None = None
+    error_message: str | None = None
     span = _otel.start_generation_span(provider=provider, model=model, context=context)
     try:
         yield capture
     except BaseException as exc:
         error_type = getattr(exc, "recorded_type", None) or type(exc).__name__
         http_status, error_reason = exception_reason(exc, error_type)
+        if content_export_mode(context.workload) == "full":
+            error_message = _otel.bounded_error_message(exception_message(exc))
         raise
     finally:
         latency_ms = int((time.monotonic() - started) * 1000)
@@ -255,6 +259,8 @@ def trace_generation(
         }
         if error_type is not None:
             fields["error_type"] = error_type
+            if error_message:
+                fields["error_message"] = error_message
         if context.user_id:
             fields["user_id"] = context.user_id
         try:

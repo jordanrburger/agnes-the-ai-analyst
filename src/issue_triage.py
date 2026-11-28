@@ -13,8 +13,6 @@ from connectors.llm.prompt_text import fenced, plain_text
 from src.models.issue_triage import DEFAULT_RESPONDER_ID, RESPONDER_KINDS
 
 SWITCH = "issue_triage"
-WITHDRAW_SWITCH = "issue_withdraw"
-RELINK_SWITCH = "issue_relink"
 RESPONDER_ID_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,63}\Z")
 MAX_RESPONDERS = 50
 MAX_NAME_CHARS = 120
@@ -27,6 +25,7 @@ REASON_REPORTER_ALONE = "the reporter is the only member of the picked group, so
 REASON_CLASSIFIER_FAILED = "triage failed"
 REASON_RESPONDER_GONE = "the chosen responder is gone"
 REASON_NO_RESPONDERS = "the rubric names no responder"
+REASON_TRACKER_REFUSED = "the support tracker would refuse it, so it goes to the coordinators"
 
 MOVE_TRIAGE = "triage"
 MOVE_UNSURE = "triage_unsure"
@@ -183,18 +182,6 @@ def triage_on() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(SWITCH))
-
-
-def withdraw_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(WITHDRAW_SWITCH))
-
-
-def relink_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(RELINK_SWITCH))
 
 
 def _text(raw: Mapping[str, Any], key: str, limit: int, *, where: str) -> str:
@@ -467,8 +454,8 @@ def triage_extractor() -> Any:
         return _extractor_cache[1]
 
 
-def _system(rubric: Rubric) -> str:
-    lines = [f"- `{r.id}`: {r.name}. Takes: {r.description}" for r in rubric.responders]
+def _system(responders: tuple[Responder, ...]) -> str:
+    lines = [f"- `{r.id}`: {r.name}. Takes: {r.description}" for r in responders]
     lines.append(f"- `{DEFAULT_RESPONDER_ID}`: the coordinators. Takes every report no other responder clearly takes.")
     return TRIAGE_SYSTEM + "\n".join(lines)
 
@@ -502,12 +489,14 @@ def _schema(ids: list[str]) -> dict[str, Any]:
     }
 
 
-def classify(report: Mapping[str, Any], rubric: Rubric) -> Decision:
-    if not rubric.responders:
-        return Decision(responder_id=DEFAULT_RESPONDER_ID, confidence=None, reason=REASON_NO_RESPONDERS)
+def classify(report: Mapping[str, Any], rubric: Rubric, *, offer_tracker: bool = True) -> Decision:
+    responders = tuple(r for r in rubric.responders if offer_tracker or r.kind != "support_tracker")
+    if not responders:
+        reason = REASON_TRACKER_REFUSED if rubric.responders else REASON_NO_RESPONDERS
+        return Decision(responder_id=DEFAULT_RESPONDER_ID, confidence=None, reason=reason)
     from src.observability.llm_context import llm_context
 
-    ids = [r.id for r in rubric.responders] + [DEFAULT_RESPONDER_ID]
+    ids = [r.id for r in responders] + [DEFAULT_RESPONDER_ID]
     extractor = triage_extractor()
     with llm_context(workload="issue_triage", purpose="issue_triage"):
         answer = extractor.extract_json(
@@ -515,7 +504,7 @@ def classify(report: Mapping[str, Any], rubric: Rubric) -> Decision:
             TRIAGE_MAX_TOKENS,
             _schema(ids),
             "issue_triage",
-            _system(rubric),
+            _system(responders),
             timeout_s=TRIAGE_TIMEOUT_S,
             max_attempts=1,
         )

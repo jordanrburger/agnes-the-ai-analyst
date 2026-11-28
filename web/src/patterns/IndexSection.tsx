@@ -1,6 +1,7 @@
 import { SectionTitle } from './RecordTitle'
 import { SearchInput, Skeleton } from '@keboola/design'
 import type { ReactNode } from 'react'
+import { DebouncedSearchInput } from './DebouncedSearchInput'
 import { useFacetMenu } from './FacetFilter'
 import { FacetChipRow, FacetMenuControl, type ListFacets } from './facetBar'
 import { applyFacets, appliedCount, countText } from './facets'
@@ -34,7 +35,7 @@ export interface IndexSectionProps<T> {
   filter?: { control: ReactNode; active: boolean; clear?: () => void }
   facets?: ListFacets<T>
   /** Filtered-count readout at the toolbar's end; `countText` from facets.ts. */
-  count?: { noun: string } | { text: ReactNode }
+  count?: { noun: string; plural?: string } | { text: ReactNode }
   /** Toolbar group aria-label, e.g. "Search and filter data packages". */
   toolbarLabel?: string
   /** Replaces the whole toolbar + body when the query returned no rows. */
@@ -115,12 +116,19 @@ export function IndexSection<T>({
     : term !== '' ||
       filter?.active === true ||
       (facets ? appliedCount(facets.selection) > 0 : false)
+  const fetchedFor = search?.server === true ? (search.fetchedFor ?? '') : ''
   const narrowedOnServer =
-    !shared && (filter?.active === true || (search?.server === true && term !== ''))
+    !shared &&
+    (filter?.active === true || (search?.server === true && (term !== '' || fetchedFor !== '')))
   const state = sectionState(query, rows, narrowed, narrowedOnServer)
   const showEmpty = state === 'empty' && empty !== undefined
   const loading = state === 'loading'
-  const showToolbar = !shared && (loading || state === 'ready' || state === 'nothing_found')
+  const showToolbar =
+    !shared &&
+    (loading ||
+      state === 'ready' ||
+      state === 'nothing_found' ||
+      (state === 'failed' && narrowedOnServer))
   const belowTable = state === 'nothing_found' && nothingFound !== undefined
   const clearable =
     !shared &&
@@ -145,6 +153,7 @@ export function IndexSection<T>({
         open: !folded,
         onToggle: () => setFolded(!folded),
         end: actions,
+        section: true,
       }
     : undefined
   const footerNode = belowTable ? (
@@ -188,17 +197,27 @@ export function IndexSection<T>({
               <div className="fbar" role="group" aria-label={toolbarLabel}>
                 {search && (
                   <div className="fbar__search" role="search">
-                    <SearchInput
-                      type="search"
-                      className="fbar__search-input"
-                      placeholder={search.placeholder}
-                      aria-label={search.label}
-                      autoComplete="off"
-                      value={search.value}
-                      disableDebounce
-                      allowClear
-                      onValueChange={search.onChange}
-                    />
+                    {search.server && search.debounce ? (
+                      <DebouncedSearchInput
+                        q={search.value}
+                        label={search.label}
+                        placeholder={search.placeholder ?? ''}
+                        maxLength={search.debounce.maxLength}
+                        onCommit={search.onChange}
+                      />
+                    ) : (
+                      <SearchInput
+                        type="search"
+                        className="fbar__search-input"
+                        placeholder={search.placeholder}
+                        aria-label={search.label}
+                        autoComplete="off"
+                        value={search.value}
+                        disableDebounce
+                        allowClear
+                        onValueChange={search.onChange}
+                      />
+                    )}
                   </div>
                 )}
                 {filter?.control}
@@ -214,7 +233,7 @@ export function IndexSection<T>({
                       <span className="fbar__count" role="status" aria-live="polite">
                         {'text' in count
                           ? count.text
-                          : countText(rows.length, all.length, count.noun)}
+                          : countText(rows.length, all.length, count.noun, count.plural)}
                       </span>
                     )}
                   </span>

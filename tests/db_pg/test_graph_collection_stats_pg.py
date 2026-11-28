@@ -74,6 +74,9 @@ def _seed_collection(*, collection_id: str, created_by: str) -> str:
             sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :slug, :name, :by)"),
             {"id": collection_id, "slug": collection_id, "name": collection_id, "by": created_by},
         )
+    from tests.db_pg.test_graph_audience import _share_with_an_empty_group
+
+    _share_with_an_empty_group(collection_id)
     return collection_id
 
 
@@ -1002,12 +1005,16 @@ def test_rebuild_collection_stats_scoped_to_one_collection(pg_env, repo):
     repo.add_claim(fact_id=fact_a, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="s", quote="A quote.")
     repo.add_claim(fact_id=fact_b, corpus_file_id="cf_b1", corpus_id=CORPUS_B, file_sha256="s", quote="B quote.")
 
-    _wipe_summary(pg_env)
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("DELETE FROM graph_collection_stats WHERE corpus_id = :c"), {"c": CORPUS_A})
+        conn.execute(
+            sa.text("UPDATE graph_collection_stats SET nodes_count = 99 WHERE corpus_id = :c"), {"c": CORPUS_B}
+        )
     result = repo.rebuild_collection_stats(corpus_ids=[CORPUS_A])
 
     assert result == {"collections_rebuilt": 1}
-    assert _stats_row(pg_env, CORPUS_A) is not None
-    assert _stats_row(pg_env, CORPUS_B) is None  # untouched — out of scope
+    assert (_stats_row(pg_env, CORPUS_A) or {}).get("nodes_count") == 1
+    assert (_stats_row(pg_env, CORPUS_B) or {}).get("nodes_count") == 99
 
 
 def test_rebuild_collection_stats_removes_stale_row_for_now_empty_collection(pg_env, repo):
@@ -1260,7 +1267,7 @@ def test_candidate_source_avoids_claims_seq_scan_at_scale(pg_env, repo):
         for i in range(n_collections):
             cid = f"perf_col_{i}"
             conn.execute(
-                sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :id, :id, 'uploader1')"),
+                sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:id, :id, :id, 'system')"),
                 {"id": cid},
             )
             fid = f"perf_file_{i}"
@@ -1358,7 +1365,7 @@ def test_dup_edges_leg_matches_pre_rewrite_query_and_avoids_double_subplan(pg_en
     with pg_env.begin() as conn:
         conn.execute(sa.text("INSERT INTO users (id, email, name) VALUES ('uploader1', 'u@test.com', 'U')"))
         conn.execute(
-            sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:c, :c, :c, 'uploader1')"),
+            sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES (:c, :c, :c, 'system')"),
             {"c": CORPUS_A},
         )
         conn.execute(
@@ -1469,3 +1476,148 @@ def test_dup_edges_leg_matches_pre_rewrite_query_and_avoids_double_subplan(pg_en
     new_subplans = [n for n in new_nodes if _is_visible_in_subplan(n)]
     assert old_subplans, f"expected the pre-rewrite OR to compile as hashed SubPlan(s): {old_nodes}"
     assert not new_subplans, f"the UNION-of-joins rewrite must not compile as a SubPlan: {new_nodes}"
+
+
+_DOCUMENT_TYPES = ["engagement", "industry"]
+
+
+def _document_reads(repo, scope) -> str:
+    nodes = repo.count_visible_nodes_by_type(scope)
+    reads = {
+        "facet_values": repo.facet_values(scope, types=_DOCUMENT_TYPES, limit_per_type=25),
+        "nodes_by_type": {t: n for t, n in nodes.items() if t in _DOCUMENT_TYPES},
+        "edges_by_type": repo.count_visible_edges_by_type(scope),
+        "nodes_for_collections": repo.count_visible_nodes_for_collections(scope, [CORPUS_A, CORPUS_B]),
+        "edges_for_collections": repo.count_visible_edges_for_collections(scope, [CORPUS_A, CORPUS_B]),
+        "facet_top_values": repo.facet_top_values_for_collections(scope, [CORPUS_A, CORPUS_B], types=_DOCUMENT_TYPES),
+        "facet_top_values_global": repo.facet_top_values_for_collections(scope, None, types=_DOCUMENT_TYPES),
+        "approximate_counts": repo.approximate_counts_for_collections([CORPUS_A, CORPUS_B]),
+        "search": sorted(s["id"] for s in repo.search(scope, type="engagement")["subjects"]),
+        "edges": len(repo.edges(scope, edge_type="works_in_industry")["edges"]),
+        "collection_totals": {c: repo.collection_graph_summary(scope, c)["total"] for c in (CORPUS_A, CORPUS_B)},
+    }
+    return json.dumps(reads, sort_keys=True, default=str)
+
+
+def _all_reads(repo) -> dict[str, str]:
+    readers = {
+        "non_admin": _scope(_dict_user("alice")),
+        "admin": _scope(_dict_user("perf-admin")),
+        "unrestricted": _UNRESTRICTED,
+    }
+    return {name: _document_reads(repo, scope) for name, scope in readers.items()}
+
+
+def _record_claim() -> None:
+    from src.repositories import graph_repo, source_anchors_repo, table_registry_repo
+
+    table_registry_repo().register(id="orders", name="orders")
+    anchors = source_anchors_repo()
+    anchor = anchors.ensure_source_anchor(kind="table", source_id="orders", name="orders", source_hash="h")
+    fact = anchors.ensure_source_node(
+        kind="table", source_id="orders", name="orders", corpus_file_id=anchor["corpus_file_id"]
+    )
+    graph_repo().add_claim(
+        fact_id=fact,
+        corpus_file_id=anchor["corpus_file_id"],
+        corpus_id=anchor["corpus_id"],
+        file_sha256="h",
+        quote="orders",
+    )
+
+
+def _document_claim(repo, *, file_id: str, key: str) -> None:
+    _seed_corpus_file(corpus_id=CORPUS_A, file_id=file_id)
+    fact = repo.create_node(type="engagement")
+    repo.add_alias(fact_id=fact, type="engagement", natural_key=f"engagement:{key}")
+    repo.add_claim(fact_id=fact, corpus_file_id=file_id, corpus_id=CORPUS_A, file_sha256="s", quote=f"{key} is active.")
+
+
+def _seed_unbuilt(pg_env, repo, how: str) -> None:
+    from tests.db_pg.test_source_anchors_pg import _write_config
+
+    _write_config(True)
+    _seed_reader_parity_fixture(pg_env, repo)
+    _wipe_summary(pg_env)
+    _admin_scope()
+    if how == "unbuilt_then_ingested":
+        _document_claim(repo, file_id="cf_a2", key="ingested-later")
+
+
+@pytest.mark.parametrize("how", ["emptied_by_hand", "unbuilt_then_ingested"])
+def test_a_first_record_claim_changes_no_read_while_stats_are_unbuilt(pg_env, repo, how):
+    _seed_unbuilt(pg_env, repo, how)
+    before = _all_reads(repo)
+
+    _record_claim()
+
+    assert _stats_row(pg_env, CORPUS_A) is None
+    assert _all_reads(repo) == before
+
+
+def test_a_scoped_rebuild_changes_no_read_while_stats_are_unbuilt(pg_env, repo):
+    _seed_unbuilt(pg_env, repo, "emptied_by_hand")
+    before = _all_reads(repo)
+
+    assert repo.rebuild_collection_stats(corpus_ids=[CORPUS_A]) == {"collections_rebuilt": 0}
+
+    assert _stats_row(pg_env, CORPUS_A) is None
+    assert _all_reads(repo) == before
+
+    assert repo.rebuild_collection_stats(corpus_ids=[CORPUS_A, CORPUS_B]) == {"collections_rebuilt": 2}
+    assert _stats_row(pg_env, CORPUS_A) is not None
+    assert _all_reads(repo) == before
+
+
+def test_after_a_rebuild_new_claims_keep_stats_current(pg_env, repo):
+    _seed_unbuilt(pg_env, repo, "emptied_by_hand")
+    _record_claim()
+    repo.rebuild_collection_stats()
+
+    _document_claim(repo, file_id="cf_a3", key="after-rebuild")
+
+    assert repo.collection_stats_consistency_check(CORPUS_A)["consistent"]
+    assert (_stats_row(pg_env, CORPUS_A) or {}).get("nodes_count") == 3
+    with_stats = _all_reads(repo)
+    _wipe_summary(pg_env)
+    assert _all_reads(repo) == with_stats
+
+
+def test_a_claim_written_during_a_bootstrap_rebuild_waits_for_it_and_is_counted(pg_env, repo, monkeypatch):
+    import threading
+
+    from src.repositories.graph_pg import GraphPgRepository
+    from src.sharepoint_access import collection_stats
+
+    _seed_unbuilt(pg_env, repo, "emptied_by_hand")
+    _seed_collection(collection_id="col_c", created_by="uploader1")
+    _seed_corpus_file(corpus_id="col_c", file_id="cf_c1")
+    fact = repo.create_node(type="engagement")
+    inserted = threading.Event()
+    original_skip = collection_stats.skip_bump
+    original_rebuild = GraphPgRepository._rebuild_one_collection_stats
+
+    def skip_after_signalling(conn, new_claim_id):
+        inserted.set()
+        return original_skip(conn, new_claim_id)
+
+    def write_claim():
+        repo.add_claim(fact_id=fact, corpus_file_id="cf_c1", corpus_id="col_c", file_sha256="s", quote="Late.")
+
+    writer = threading.Thread(target=write_claim)
+
+    def rebuild_while_a_claim_lands(self, conn, corpus_id):
+        if not writer.is_alive() and not inserted.is_set():
+            writer.start()
+            assert inserted.wait(timeout=10)
+        return original_rebuild(self, conn, corpus_id)
+
+    monkeypatch.setattr(collection_stats, "skip_bump", skip_after_signalling)
+    monkeypatch.setattr(GraphPgRepository, "_rebuild_one_collection_stats", rebuild_while_a_claim_lands)
+
+    assert repo.rebuild_collection_stats(corpus_ids=[CORPUS_A, CORPUS_B]) == {"collections_rebuilt": 2}
+    writer.join(timeout=30)
+
+    assert not writer.is_alive()
+    assert (_stats_row(pg_env, "col_c") or {}).get("claims_count") == 1
+    assert repo.collection_stats_consistency_check("col_c")["consistent"]

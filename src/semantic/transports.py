@@ -73,7 +73,8 @@ from src.marketplace import _redact, _run_git
 from src.repositories import semantic_source_repo
 from src.semantic.adapters import get_adapter
 from src.semantic.git_token import stored_token
-from src.semantic.importer import ImportReport, import_documents
+from src.semantic.importer import ImportReport, import_documents, retranslate_stale
+from src.semantic.model_filter import adapter_config, model_filter, split_documents
 
 logger = logging.getLogger(__name__)
 
@@ -104,8 +105,7 @@ def resolve_provenance(source: Dict[str, Any]) -> tuple[str, Optional[str]]:
         return default
     if not isinstance(override, dict):
         raise ValueError(
-            f"semantic source {source_id!r}: config.provenance must be an object, "
-            f"got {type(override).__name__}"
+            f"semantic source {source_id!r}: config.provenance must be an object, got {type(override).__name__}"
         )
 
     label = override.get("source")
@@ -263,7 +263,22 @@ def _clone(
     return dest
 
 
-def _documents_from_clone(root: Path, glob: str) -> List[str]:
+MAX_SOURCE_FILE_BYTES = 10_000_000
+
+
+def _read_text(path: Path) -> str:
+    if path.stat().st_size > MAX_SOURCE_FILE_BYTES:
+        raise RuntimeError(f"{path.name} is larger than {MAX_SOURCE_FILE_BYTES} bytes and cannot be read")
+    raw = path.read_bytes()
+    for encoding in ("utf-8-sig", "utf-16"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    raise RuntimeError(f"{path.name} is not readable as UTF-8 or UTF-16 text")
+
+
+def _files_from_clone(root: Path, glob: str) -> List[tuple[str, str]]:
     """Read every file the glob matches, dropping anything outside the clone.
 
     A cloned repository is untrusted input — whoever can push to it chooses the
@@ -272,25 +287,29 @@ def _documents_from_clone(root: Path, glob: str) -> List[str]:
     an absolute path elsewhere on the host reads as nothing at all.
     """
     root = root.resolve()
-    documents: List[str] = []
+    files: List[tuple[str, str]] = []
     for path in sorted(root.glob(glob)):
         resolved = path.resolve()
         if not resolved.is_relative_to(root):
             continue
         if not resolved.is_file():
             continue
-        documents.append(resolved.read_text())
-    return documents
+        files.append((resolved.relative_to(root).as_posix(), _read_text(resolved)))
+    return files
+
+
+def _documents_from_clone(root: Path, glob: str) -> List[str]:
+    return [text for _path, text in _files_from_clone(root, glob)]
 
 
 def load_documents(source: Dict[str, Any]) -> List[str]:
     """Fetch this source's payload and run it through its adapter."""
     kind = (source.get("kind") or "").strip()
-    config = source.get("config") or {}
+    config = adapter_config(source.get("config"))
     adapter = get_adapter(source.get("adapter") or "native")
 
     if kind == "upload":
-        payload: Dict[str, Any] = {"documents": list(config.get("documents") or [])}
+        payload: Dict[str, Any] = {"documents": list(config.get("documents") or []), "files": config.get("files")}
     elif kind == "git":
         # Before the temp dir, before the clone, before any egress: the
         # config is admin-writable and reaches here from REST, the CLI, the
@@ -306,7 +325,10 @@ def load_documents(source: Dict[str, Any]) -> List[str]:
                 dest=Path(tmp) / "clone",
                 vault_token=vault_token,
             )
-            payload = {"documents": _documents_from_clone(Path(root), config.get("glob") or _DEFAULT_GLOB)}
+            files = _files_from_clone(
+                Path(root), config.get("glob") or getattr(adapter, "default_glob", None) or _DEFAULT_GLOB
+            )
+            payload = {"documents": [text for _path, text in files], "files": files}
     elif kind == "connection":
         # The adapter owns the fetch for connection-backed sources; it gets the
         # connection config verbatim and returns documents.
@@ -331,7 +353,8 @@ def import_source(source_id: str) -> ImportReport:
         # malformed must fail without making an upstream call, and certainly
         # without importing anything under the wrong scope.
         src_name, src_ref = resolve_provenance(source)
-        documents = load_documents(source)
+        split = split_documents(load_documents(source), model_filter(source.get("config")))
+        retranslate_stale()
         report = import_documents(
             {
                 **source,
@@ -343,8 +366,11 @@ def import_source(source_id: str) -> ImportReport:
                 "source": src_name,
                 "source_ref": src_ref,
                 "safe_prune": bool((source.get("config") or {}).get("safe_prune")),
+                "models_skipped": split.skipped,
+                "filter_changed": split.changed,
+                "definitions_filtered": split.definitions_removed,
             },
-            documents,
+            split.kept,
         )
     except Exception as exc:
         repo.record_sync(source_id, status="error", error=str(exc))

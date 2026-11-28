@@ -1,0 +1,11 @@
+{
+  "apply": [
+    "0594_certified_query_inputs",
+    "0595_session_classification",
+    "0596_session_owner_restricted",
+    "0597_session_sensitivity_ratings",
+    "0598_session_classification_seen",
+    "0599_oauth_refresh_rotated_at"
+  ],
+  "stamp": "0600_business_owner_routing"
+}

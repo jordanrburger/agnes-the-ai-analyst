@@ -25,11 +25,12 @@ from __future__ import annotations
 def _make_repo(pg_engine, monkeypatch):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     import src.db_pg as db_pg
-    from src.models.sharepoint_state import SharepointConnectionState
+    from src.models.sharepoint_state import SharepointConnectionState, SharepointFactsDoc
 
     db_pg.dispose()
     engine = db_pg.get_engine()
     SharepointConnectionState.__table__.create(engine, checkfirst=True)
+    SharepointFactsDoc.__table__.create(engine, checkfirst=True)
 
     from src.repositories.sharepoint_state_pg import SharepointStatePgRepository
 

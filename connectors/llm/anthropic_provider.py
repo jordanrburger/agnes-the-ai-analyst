@@ -275,7 +275,7 @@ class AnthropicExtractor:
                             # The backoff itself would blow the caller's
                             # budget — stop now rather than sleep past it and
                             # fail the deadline check on the next attempt.
-                            raise last_exception
+                            raise last_exception  # noqa: B904
                     logger.warning(
                         "Transient error on attempt %d/%d for model %s, retrying in %ds: %s",
                         attempt,

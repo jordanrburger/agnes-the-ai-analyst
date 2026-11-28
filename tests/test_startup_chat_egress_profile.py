@@ -237,9 +237,6 @@ def test_the_upgrade_tick_keeps_the_proxy_running():
     # Appended once, and only for allowlist instances.
     assert body.count(f"--profile {PROFILE}") == 1
     assert GATE in body
-    # Every-tick down-retry, mirroring the kai-agent sidecar: the drift-gated
-    # recreate never fires on a no-change tick, so a proxy that exited on a
-    # quiet box would stay down until something unrelated changed.
     assert "--status running egress-proxy" in body
     # …and the gate is read AFTER the resolver is sourced, or it is undefined.
     assert body.index('. "$RESOLVER"') < body.index(f"PROFILE_ARGS+=( --profile {PROFILE} )")

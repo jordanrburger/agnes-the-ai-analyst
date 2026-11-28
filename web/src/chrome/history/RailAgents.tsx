@@ -8,6 +8,8 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react'
+import { useAfterFrame } from '../../afterFrame'
+import { rememberSessionHints } from '../../features/agents-list/sessionHints'
 import type { ApiClient } from '../../api/client'
 import { validationMessage } from '../../api/errorMessages'
 import { AppLink } from '../../patterns/AppLink'
@@ -15,7 +17,6 @@ import {
   agentEntries,
   agentHref,
   agentInitials,
-  AGENT_CHANNEL_LINE,
   channelLabel,
   channelsFlat,
   limitMessage,
@@ -191,9 +192,10 @@ export function RailAgents({
   activeSession,
   onActiveSession,
 }: RailAgentsProps) {
-  const { api } = useRouteContext({ from: '__root__' })
+  const { api, bootstrap } = useRouteContext({ from: '__root__' })
   const queryClient = useQueryClient()
   const router = useRouter()
+  const afterFirst = useAfterFrame(1)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [closedOpen, setClosedOpen] = useState<Set<string>>(() => new Set())
   const [newTopicOpen, setNewTopicOpen] = useState<Set<string>>(() => new Set())
@@ -208,18 +210,20 @@ export function RailAgents({
 
   const agents = useQuery({
     queryKey: RAIL_AGENTS_KEY,
-    enabled,
+    enabled: enabled && afterFirst,
     queryFn: async () => {
       const { data, response } = await api.GET('/api/v1/agent-conversations')
       if (!response.ok) return [] as AgentRow[]
-      return Array.isArray(data) ? data : []
+      const rows = Array.isArray(data) ? data : []
+      if (bootstrap.user.id) rememberSessionHints(bootstrap.user.id, rows)
+      return rows
     },
     refetchInterval: REFRESH_MS,
     meta: { errorShownInline: true },
   })
   const channels = useQuery({
     queryKey: CHANNELS_KEY,
-    enabled: enabled && channelsOn,
+    enabled: enabled && channelsOn && afterFirst,
     queryFn: async () => {
       const { data, response } = await api.GET('/api/v1/chat-channels/rail')
       return response.ok && Array.isArray(data?.data) ? data.data : ([] as ChannelGroup[])
@@ -229,7 +233,7 @@ export function RailAgents({
   })
   const agentOptions = useQuery({
     queryKey: AGENT_OPTIONS_KEY,
-    enabled: enabled && channelsOn,
+    enabled: enabled && channelsOn && afterFirst,
     queryFn: async () => {
       const { data, response } = await api.GET('/api/v1/chat-channels/agent-options')
       return new Set(response.ok && data ? data.data.map((agent) => agent.id) : [])
@@ -521,7 +525,6 @@ export function RailAgents({
   }
 
   const flat = channelsFlat(groups)
-  const agentChannels = flat.filter(({ channel }) => channel.agent_channel)
   const channelRow = ({ group, channel }: (typeof flat)[number]) => (
     <ChannelRow
       key={channel.id}
@@ -578,21 +581,7 @@ export function RailAgents({
             </AppLink>
           </div>
           <ul id="channel-list" className="cloud-chat-list" role="list" aria-label="Channels">
-            {flat.filter(({ channel }) => !channel.agent_channel).map(channelRow)}
-            {agentChannels.length ? (
-              <li className="rail-agent-channels">
-                <span className="rail-agent-channels-label" id="rail-agent-channels-label">
-                  Agent channels
-                </span>
-                <ul
-                  className="cloud-chat-list"
-                  role="list"
-                  aria-labelledby="rail-agent-channels-label"
-                >
-                  {agentChannels.map(channelRow)}
-                </ul>
-              </li>
-            ) : null}
+            {flat.map(channelRow)}
             {flat.length === 0 && !channelsLoaded ? <Skeleton /> : null}
             {flat.length === 0 && channelsLoaded ? (
               <li className="rail-channels-empty">No channels yet.</li>
@@ -935,8 +924,7 @@ function ChannelRow({
       data-channel-id={channel.id}
       className={[
         'rail-channel-row',
-        channel.agent_channel ? 'is-agent-channel' : '',
-        channel.mentioned || (channel.unread > 0 && !channel.agent_channel) ? 'is-unread' : '',
+        channel.mentioned || channel.unread > 0 ? 'is-unread' : '',
         active ? 'is-active' : '',
       ]
         .filter(Boolean)
@@ -955,18 +943,16 @@ function ChannelRow({
         </span>
         <span className="rail-channel-text">
           <span className="cloud-chat-list-label rail-channel-name">{channel.name}</span>
-          <span className="rail-channel-agent">
-            {channel.agent_channel ? AGENT_CHANNEL_LINE : `with ${group.agent_name}`}
-          </span>
+          <span className="rail-channel-agent">{`with ${group.agent_name}`}</span>
         </span>
-        {channel.sealed || (channel.blocked && !channel.agent_channel) ? (
+        {channel.sealed || channel.blocked ? (
           <span className="rail-channel-state">{channel.sealed ? 'hidden' : 'paused'}</span>
         ) : null}
         {channel.mentioned ? (
           <span className="rail-channel-mention" aria-hidden="true">
             @
           </span>
-        ) : channel.unread > 0 && !channel.agent_channel ? (
+        ) : channel.unread > 0 ? (
           <span className="rail-agent-unread-dot" aria-hidden="true" />
         ) : null}
       </AppLink>

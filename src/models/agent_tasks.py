@@ -22,7 +22,6 @@ class AgentTask(Base):
     state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'queued'"))
     origin_prompt: Mapped[str] = mapped_column(Text, nullable=False)
     resume_note: Mapped[str | None] = mapped_column(Text, nullable=True)
-    arrived_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     dispatch_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     next_attempt_at: Mapped[datetime] = mapped_column(
@@ -33,6 +32,7 @@ class AgentTask(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    outside_origin: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         CheckConstraint(

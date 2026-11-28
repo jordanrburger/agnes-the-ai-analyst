@@ -8,7 +8,8 @@ import { ApprovalConfirm, ApprovalDetail } from './ApprovalDecision'
 import { approvalTitle } from './approvalModel'
 import { workflowError } from './errors'
 import { APPROVALS_CAP, APPROVALS_KEY, RUNS_KEY } from './keys'
-import type { WorkflowShow } from './types'
+import { stepTitles } from './present'
+import type { Definition, WorkflowShow } from './types'
 import { useApprovalDecision } from './useApprovalDecision'
 
 export function ApprovalsTab({ api, show }: { api: ApiClient; show: WorkflowShow }) {
@@ -25,10 +26,11 @@ export function ApprovalsTab({ api, show }: { api: ApiClient; show: WorkflowShow
   if (query.isError) return <StateView state="failed" message={workflowError(query.error)} />
 
   const mine = query.data
+  const titles = stepTitles(show.version?.definition as Definition | null | undefined)
   const items: CollapsibleListItem[] = mine.map((approval, index) => ({
     id: approval.id,
-    summary: approvalTitle(approval.step, approval.contract),
-    detail: <ApprovalDetail approval={approval} onDecide={decision.choose} />,
+    summary: approvalTitle(approval.step, approval.contract, titles),
+    detail: <ApprovalDetail approval={approval} onDecide={decision.choose} titles={titles} />,
     defaultOpen: index === 0,
   }))
 
@@ -36,7 +38,7 @@ export function ApprovalsTab({ api, show }: { api: ApiClient; show: WorkflowShow
     <SectionCard
       id="workflow-approvals"
       title="Actions to approve"
-      description="Actions of this workflow that wait for your answer. Approving sends exactly what is shown."
+      description="Actions of this workflow that wait for your answer."
     >
       {items.length >= APPROVALS_CAP && (
         <Note tone="neutral" heading={`Showing the first ${APPROVALS_CAP}`}>

@@ -20,7 +20,6 @@ import httpx
 from src.net import ssrf_safe_client as guard
 
 FETCH = "web.fetch"
-SWITCH = "workflow_web_reads"
 SOURCE_KIND = "web"
 BINDING_KIND = "web_domain"
 POLICY_REVISION = 2
@@ -118,22 +117,8 @@ class _Failed(Exception):
         self.code = code
 
 
-def enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(SWITCH))
-
-
 def web_disclosure_pairs() -> frozenset[tuple[str, str]]:
-    if not enabled():
-        return frozenset()
-    from app.switches import switch_value
-    from src.workflows import contracts as contract_registry
-
-    destinations = {"artifact"}
-    if switch_value(contract_registry.EMAIL_SWITCH):
-        destinations.add("email")
-    return frozenset((SOURCE_KIND, destination) for destination in destinations)
+    return frozenset((SOURCE_KIND, destination) for destination in ("artifact", "email", "slack_channel"))
 
 
 def canonical_host(raw: Any, *, allow_unicode: bool) -> str | None:

@@ -2,25 +2,31 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from src.facts.match_keys import (
     IDENT,
     INITIAL_FORM,
     INITIAL_INDEX,
     NAME,
     PERSON,
+    WORDS,
     identity_from_mapping,
     identity_from_models,
     match_keys,
+    tokens,
 )
+from src.repositories.graph_resolution_pg import _merge_components
 
 IDENTITY = identity_from_mapping(
     {"product": {"sku": True}, "supplier": {"former_name": "alias"}, "person": {"name": "person_name"}}
 )
 
 
-def _values(natural_key: str, attrs: dict | None = None, kind: str = NAME) -> set[str]:
+def _values(natural_key: str, attrs: dict | None = None, kind: str = NAME, word_order: bool = False) -> set[str]:
     type_ = natural_key.split(":")[0]
-    return {k.value for k in match_keys(natural_key, type_, attrs, IDENTITY.get(type_)) if k.kind == kind}
+    keys = match_keys(natural_key, type_, attrs, IDENTITY.get(type_), word_order=word_order)
+    return {k.value for k in keys if k.kind == kind}
 
 
 def test_names_that_differ_only_in_legal_form_or_type_word_share_a_key():
@@ -46,6 +52,35 @@ def test_identifier_and_qualifier_and_stated_alias_keys():
         "supplier:ashgrove-leatherworks-partners"
     )
     assert not _values("customer:acme-ltd", {"customer_id": "c-1"}, kind=IDENT)
+
+
+def test_products_with_different_skus_never_share_a_node():
+    assert not _values("product:sku-strs-5562332", {"sku": "STRS-5562332"}) & _values(
+        "product:sku-tcrs-8060040", {"sku": "TCRS-8060040"}
+    )
+    first = _values("product:tarnside-rain-shell-rs-100", {"sku": "RS-100"})
+    second = _values("product:tarnside-rain-shell-rs-200", {"sku": "RS-200"})
+    assert first & second & _values("product:tarnside-rain-shell")
+    held = {
+        "a": {"sku": frozenset({"rs-100"})},
+        "b": {"sku": frozenset({"rs-200"})},
+        "a2": {"sku": frozenset({"rs-100"})},
+    }
+    components = _merge_components(["bare", "a", "b", "a2"], set(), {}, True, held)
+    assert sorted(map(sorted, components)) == [["a", "a2"], ["b"], ["bare"]]
+
+
+def test_names_whose_words_turn_around_share_a_word_order_key_and_other_orders_do_not():
+    rotated = _values("material:grade-b-ripstop-polyester", kind=WORDS, word_order=True)
+    assert rotated and rotated == _values("material:ripstop-polyester-grade-b", kind=WORDS, word_order=True)
+    assert not rotated & _values("material:ripstop-grade-b-polyester", kind=WORDS, word_order=True)
+    assert not _values("supplier:pacific-union", kind=WORDS, word_order=True)
+    assert not _values("person:ellis-morgan-hale", {"name": "Ellis Morgan Hale"}, kind=WORDS, word_order=True)
+    assert not _values("material:grade-b-ripstop-polyester", kind=WORDS)
+    assert not _values("material:grade-b-ripstop-polyester") & _values("material:ripstop-polyester-grade-b")
+    store = _values("store:west-orchard-garden-store", kind=WORDS, word_order=True)
+    assert store & _values("store:garden-store-west-orchard", kind=WORDS, word_order=True)
+    assert not _values("product:zx-1234-xl", kind=WORDS, word_order=True)
 
 
 def test_person_names_reorder_and_index_initials():
@@ -129,7 +164,7 @@ def test_suggestions_pick_the_role_that_closes_splits():
     )
 
     assert [(s["type"], s["attr"], s["role"], s["joins"]) for s in found] == [
-        ("person", "name", "person_name", 6),
+        ("person", "name", "person_name", 5),
         ("product", "sku", "identifier", 6),
         ("project", "project_code", "identifier", 5),
         ("supplier", "former_name", "alias", 5),
@@ -210,3 +245,63 @@ def test_a_suggestion_unlocked_by_another_follows_it_and_counts_initials_from_th
         identity_from_mapping({"person": {"legal_name": "person_name"}}),
     )
     assert [(s["attr"], s["initial_only_joins"]) for s in found] == [("name", 0)]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Petr Šimeček", ["petr", "simecek"]),
+        ("Gabriel García Márquez", ["gabriel", "garcia", "marquez"]),
+        ("Zürich GmbH", ["zurich", "gmbh"]),
+        ("Łukasz Østergaard", ["lukasz", "ostergaard"]),
+        ("Иван Петров", ["иван", "петров"]),
+        ("Андрей", ["андрей"]),
+        ("Ελένη Παπαδοπούλου", ["ελενη", "παπαδοπουλου"]),
+        ("王 小明", ["王", "小明"]),
+        ("王小明", ["王小明"]),
+        ("สวัสดี ครับ", ["สวัสดี", "ครับ"]),
+        ("O'Brien", ["o", "brien"]),
+        ("Jean-Luc Picard", ["jean", "luc", "picard"]),
+        ("AACH-5126001", ["aach", "5126001"]),
+    ],
+)
+def test_names_in_any_script_keep_their_letters_and_fold_accents_only_where_it_is_safe(name, expected):
+    assert tokens(name) == expected
+
+
+def test_an_accented_and_a_plain_spelling_share_a_key_and_distinct_names_no_longer_collide():
+    assert _values("person:dvořák-petr") == _values("person:dvorak-petr")
+    assert _values("supplier:müller-gmbh").isdisjoint(_values("supplier:möller-gmbh"))
+    assert _values("person:иван-петров")
+    assert _values("person:иван-петров").isdisjoint(_values("person:пётр-иванов"))
+
+
+def test_a_dense_script_name_needs_two_characters_for_a_key_where_latin_needs_three():
+    assert _values("supplier:王小")
+    assert not _values("supplier:王")
+    assert not _values("supplier:ab")
+    assert _values("supplier:abc")
+
+
+def test_identifiers_stay_letter_for_letter_while_names_fold_and_symbols_do_not_spell_tm():
+    ident = identity_from_mapping({"product": {"sku": True}})["product"]
+
+    def idents(sku: str) -> set[str]:
+        return {
+            k.value
+            for k in match_keys("product:widget", "product", {"sku": sku}, ident)
+            if k.kind == IDENT and "123" in k.value
+        }
+
+    assert idents("MØ-123").isdisjoint(idents("MO-123"))
+    assert idents("MO-123") == idents("mo-123")
+    assert _values("supplier:orchard-pack™") == _values("supplier:orchard-pack")
+    assert idents("AB™123").isdisjoint(idents("AB123"))
+
+
+def test_full_names_in_a_dense_script_are_never_read_as_initials():
+    keys = match_keys("person:欧-小明", "person", {}, IDENTITY["person"])
+    assert {k.kind for k in keys} == {NAME, PERSON}
+    assert _values("person:欧-小明", kind=INITIAL_INDEX) == set()
+    assert _values("person:欧-小明", kind=INITIAL_FORM) == set()
+    assert _values("person:欧阳-小明", kind=INITIAL_INDEX) == set()

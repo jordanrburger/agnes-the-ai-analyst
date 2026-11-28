@@ -11,7 +11,7 @@ import type { HomeApi, HomePage as HomeData } from './api'
 import { Explore, WhatsNew } from './Explore'
 import { FirstSession } from './FirstSession'
 import { Hero, type SupportPart } from './Hero'
-import { OsProvider } from './parts'
+import { OsProvider, SectionHead } from './parts'
 import { StatusFrame } from './StatusFrame'
 import { Surfaces } from './Surfaces'
 
@@ -24,6 +24,7 @@ export interface HomePageProps {
   support: SupportPart[]
   installed: boolean
   tool: string | null
+  connectPage: boolean
 }
 
 export function HomePage(props: HomePageProps) {
@@ -49,6 +50,7 @@ function HomeView({
   support,
   installed,
   tool,
+  connectPage,
 }: HomePageProps & { data: HomeData }) {
   const hash = useRouterState({ select: (state) => state.location.hash })
   const deepLinked = hash === 'connect' || hash === 'cli' || tool !== null
@@ -58,7 +60,9 @@ function HomeView({
     reload()
   }
 
-  const connect = (
+  const connect = connectPage ? (
+    <ConnectPointer brand={brand} />
+  ) : (
     <ConnectSection
       client={client}
       data={data}
@@ -126,6 +130,23 @@ function HomeView({
         {data.news_intro_html ? <WhatsNew html={data.news_intro_html} /> : null}
       </div>
     </OsProvider>
+  )
+}
+
+function ConnectPointer({ brand }: { brand: string }) {
+  return (
+    <section className="tw:flex tw:flex-col tw:gap-4">
+      <SectionHead
+        eyebrow="Set up"
+        title={`Use ${brand} in your AI tool`}
+        lede="Connect Claude or the tool you already use, or set up the terminal."
+      />
+      <div>
+        <Button asChild variant="secondary">
+          <AppLink href="/connect">Open setup</AppLink>
+        </Button>
+      </div>
+    </section>
   )
 }
 

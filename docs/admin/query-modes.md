@@ -70,10 +70,12 @@ An analyst querying a `server_only` table with plain `agnes query` gets their an
 The most common use case for `remote`. Data stays in BQ; analysts query on demand via the Agnes server's service account.
 
 **IAM:** the server's SA must have:
-- `roles/bigquery.dataViewer` on the dataset (read access)
 - `roles/bigquery.jobUser` on the *billing* project (run jobs)
+- `roles/bigquery.readSessionUser` on the *billing* project (read results through the Storage Read API)
+- `roles/bigquery.dataViewer` on the dataset (read access)
+- `roles/serviceusage.serviceUsageConsumer` on the *billing* project when the SA lacks `serviceusage.services.use` there (typically an SA created in another Google Cloud project); without it BigQuery rejects every query the SA runs there with `USER_PROJECT_DENIED` (Agnes usually reports `cross_project_forbidden`, HTTP 502)
 
-If `data_source.bigquery.billing_project == data_source.bigquery.project`, set the SA's `serviceusage.services.use` permission too — the BQ extension can otherwise 403 USER_PROJECT_DENIED on the first query. The instance health check (`agnes diagnose`) surfaces this as an `info`-tier entry on `bq_config`.
+Where each role goes, common errors and a `gcloud` example: [DATA_SOURCES.md → Service account roles](../DATA_SOURCES.md#service-account-roles).
 
 **Register via UI:** `/admin/tables` → "Add table" → Source type `bigquery` → Mode `remote` → fill `dataset` (your BQ dataset name) + `source_table` (the BQ table id within that dataset).
 
@@ -87,13 +89,13 @@ agnes admin register-table sales_2024 \
     --query-mode remote
 ```
 
-After registration, smoke-test the SA's access:
+After registration, smoke-test the SA's access on a table whose enforcement mode is `service` (a `passthrough` table reads as the person asking):
 
 ```bash
 agnes query --remote "SELECT COUNT(*) FROM sales_2024"
 ```
 
-A 403 here means the SA is missing `dataViewer` or `jobUser`; fix in IAM and re-test.
+This count can succeed without `readSessionUser` (the query falls back to the REST API), so it does not check that role. Two common BigQuery permission errors here: `Storage Read API permission denied` (missing `readSessionUser`) and `USER_PROJECT_DENIED` (missing `serviceUsageConsumer`). For any other denial, read the BigQuery error (and, when it is generic, the Google Cloud audit log); policy-tagged columns and views over other datasets need the extra grants described in DATA_SOURCES.md. Fix in IAM and re-test.
 
 **Cost guardrail:** `bq_max_scan_bytes` (default 5 GiB) refuses queries whose pre-execution scan estimate exceeds the cap. Configurable in `/admin/server-config`. When an analyst hits the cap, the response includes a hint to use `agnes snapshot create --where '<predicate>'` to materialise a scoped subset locally.
 
@@ -154,11 +156,13 @@ The export asks for parquet and falls back to CSV automatically on projects whos
 | Option | `query_mode` | What it stores |
 |---|---|---|
 | Whole table (Storage API export) | `materialized` | full export, no `source_query` |
-| Direct extract (extension) | `local` | the sync-strategy path (full refresh / incremental / partitioned) with `where_filters`; a plain full refresh reads through the DuckDB Keboola extension, or through the Storage API parquet export when the `keboola_export_full_refresh` switch is on |
+| Direct extract (extension) | `local` | the sync-strategy path (full refresh / incremental / partitioned) with `where_filters`; a plain full refresh reads through the DuckDB Keboola extension |
 | Filtered export (Storage API) | `materialized` | the JSON filter spec above, in `source_query` |
 | Live (remote) | `remote` | nothing syncs — see below |
 
-**`query_mode: remote` for Keboola** is supported via the `_remote_attach` mechanism (the orchestrator ATTACHes the Keboola DuckDB extension on demand, the same way it does for BQ) and registrable from both `/admin/tables` modals as **Live (remote)**, but it is **not in wide deployment use today** — expect rougher edges than the BigQuery remote path. `server_only` is rejected with it: a remote row has no server-stored parquet to withhold.
+**`query_mode: remote` for Keboola** is supported via the `_remote_attach` mechanism (the orchestrator ATTACHes the Keboola DuckDB extension on demand, the same way it does for BQ) and registrable from both `/admin/tables` modals as **Live (remote)**, but it is **not in wide deployment use today** — expect rougher edges than the BigQuery remote path. `server_only` is rejected with it: a remote row has no server-stored parquet to withhold. The remote view ends in `OFFSET 0`, which stops DuckDB pushing a `WHERE` down into the Keboola scan: the extension applied a pushed-down filter to the wrong column whenever the `SELECT` named fewer columns than the table has (0 rows with no error, or a type error), so Agnes reads the selected columns and filters them itself. The result is correct, but a filtered query on a large table reads the whole table first and can be slow; copy such a table once with `agnes snapshot create <name> --from-query "SELECT * FROM <table>"` (a plain `agnes snapshot create <table>` is refused for a Live Keboola table) when the table is small enough for the snapshot response cap (2 GiB by default; a larger result fails without saving a copy), or register it as `materialized`. An extract built before this change keeps its old view until the source next runs.
+
+**Row guard.** A Live Keboola table is read in full through the extension before the statement filters or aggregates, at about 8,000 rows per second after a fixed 15 to 20 s, so a statement on a table of about a million rows does not finish. `data_source.keboola.remote_max_rows` (default 800,000, `0` disables, read on every query, editable in `/admin/server-config`) refuses such a statement with `400 remote_scan_too_many_rows` (`rows`, `limit_rows`, `tables`, `suggestion`), the same on REST, the CLI and MCP. The row count comes from Keboola table metadata (`rowsCount`, cached for five minutes); when it is unknown the statement is not refused. A statement over one table that is only a projection with a literal `LIMIT` of at most 100,000 (no `WHERE`, `ORDER BY`, `DISTINCT`, join, aggregate, window, subquery or CTE) is not refused. Only tables the caller may access are considered, so the refusal never names or sizes a table the caller cannot read. The guard does not make queries on tables under the limit fast; register a large table as `materialized` with a date window (a table-id snapshot of a Live Keboola table is refused by `/api/v2/scan`, so it does not help). A statement is judged by the whole table size, so a narrower filter does not lift the refusal.
 
 ### Jira — `query_mode: local` only
 
@@ -166,7 +170,7 @@ Event-driven: webhooks update parquets incrementally. No `remote` or `materializ
 
 ## Worked examples
 
-**1. Big BigQuery fact table you query weekly:** `query_mode: remote`. SA needs `dataViewer` + `jobUser`. Analyst runs `agnes query` for one-off aggregates (the default `--scope auto` routes remote tables server-side automatically; `--remote` is the explicit shorthand) and `agnes snapshot create` for cross-week joins.
+**1. Big BigQuery fact table you query weekly:** `query_mode: remote`. SA needs the roles listed under BigQuery → IAM above. Analyst runs `agnes query` for one-off aggregates (the default `--scope auto` routes remote tables server-side automatically; `--remote` is the explicit shorthand) and `agnes snapshot create` for cross-week joins.
 
 **2. Daily Keboola dimension table:** `query_mode: local`. Synced once a day by the scheduler; analyst's `agnes pull` picks it up.
 

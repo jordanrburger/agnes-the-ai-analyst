@@ -9,6 +9,7 @@ import tempfile
 import uuid
 import zlib
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -160,24 +161,28 @@ async def _stream_to_temp_gunzip(file: UploadFile) -> tuple[tempfile.NamedTempor
                     status_code=413,
                     detail=f"File too large (max {MAX_UPLOAD_SIZE // 1024 // 1024}MB)",
                 )
+            if decomp.eof:
+                raise HTTPException(status_code=400, detail="invalid_gzip")
             buf = chunk
             while buf:
                 try:
                     out = decomp.decompress(buf, _MAX_DECOMP_STEP)
-                except zlib.error:
-                    raise HTTPException(status_code=400, detail="invalid_gzip")
+                except zlib.error as exc:
+                    raise HTTPException(status_code=400, detail="invalid_gzip") from exc
                 total += len(out)
                 if total > MAX_UPLOAD_SIZE:
                     raise HTTPException(
                         status_code=413,
                         detail=f"Decompressed content too large (max {MAX_UPLOAD_SIZE // 1024 // 1024}MB)",
                     )
+                if decomp.unused_data:
+                    raise HTTPException(status_code=400, detail="invalid_gzip")
                 tmp.write(out)
                 buf = decomp.unconsumed_tail
         try:
             out = decomp.flush()
-        except zlib.error:
-            raise HTTPException(status_code=400, detail="invalid_gzip")
+        except zlib.error as exc:
+            raise HTTPException(status_code=400, detail="invalid_gzip") from exc
         total += len(out)
         if total > MAX_UPLOAD_SIZE:
             raise HTTPException(
@@ -606,3 +611,70 @@ async def upload_audit_events(
         client_kind="cli",
     )
     return {"accepted": accepted, "rejected": rejected}
+
+
+class RestrictedSessionBody(BaseModel):
+    restricted: bool
+    source: Literal["analyst", "chat"] = "analyst"
+
+
+class RestrictedSessionResponse(BaseModel):
+    session_id: str
+    restricted: bool
+    source: Literal["analyst", "chat"] = "analyst"
+
+
+@router.put("/restricted-sessions/{session_id}", response_model=RestrictedSessionResponse)
+def mark_session_restricted(
+    session_id: str,
+    body: RestrictedSessionBody,
+    user: dict = Depends(get_current_user),
+) -> RestrictedSessionResponse:
+    """Restrict one of the caller's own analyst sessions or a chat they take part in, or remove that restriction.
+
+    A restricted session stays stored but only its participants and a super admin
+    can read it, and the analysis built from it leaves the shared aggregates. The
+    restriction only adds to the rating's decision: it never lowers a decision
+    a rating or a super admin made. ``source`` is ``analyst`` (default) or
+    ``chat``; a chat's restriction is add-only, so releasing one answers 409.
+    Answers 404 when the session is not the caller's own analyst
+    session or a chat the caller takes part in.
+    """
+    if not _SESSION_ID_RE.match(session_id):
+        raise HTTPException(status_code=400, detail="session_id must match [A-Za-z0-9_-]{1,150}")
+    from app.instance_config import get_session_sensitivity_config
+    from src.repositories import session_classification_repo
+
+    if get_session_sensitivity_config() is None:
+        raise HTTPException(status_code=404, detail={"error": "session_sensitivity_disabled"})
+    repo = session_classification_repo()
+    if body.source == "chat" and not body.restricted:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "chat_restriction_is_add_only",
+                "message": "A chat's restriction cannot be removed by a participant; only a super admin can change "
+                "its decision.",
+            },
+        )
+    if body.source == "chat":
+        from app.auth.session_sensitivity import chat_participant
+
+        changed = chat_participant(user, session_id) and repo.restrict_chat(session_id)
+    else:
+        changed = repo.set_owner_restricted("analyst", session_id, str(user["id"]), body.restricted)
+    if changed and body.restricted:
+        from src.session_purge import withdraw_held_signals
+
+        withdraw_held_signals([session_id], body.source)
+    log_safe(
+        user_id=user["id"],
+        action="session.restricted_by_owner",
+        resource=f"{body.source}/{session_id}",
+        params={"restricted": body.restricted},
+        result="success" if changed else "denied",
+        client_kind=client_kind_from_user(user),
+    )
+    if not changed:
+        raise HTTPException(status_code=404, detail={"error": "session_not_found"})
+    return RestrictedSessionResponse(session_id=session_id, restricted=body.restricted, source=body.source)

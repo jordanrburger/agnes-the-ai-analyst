@@ -173,6 +173,9 @@ What this means for work in *this* repo:
   side (its `platforms/` and `docs/architecture.md`) before changing them.
 - The fleet repository is private. An agent without access stops and asks for
   it rather than guessing how an instance is deployed.
+- A cross-repository check of what a running build supports reads a capability
+  the build reports through its API, never a build number, image tag or run id;
+  a check before deployment reads the candidate's release metadata.
 
 See also [`planning/configuration-surface-map.md`](planning/configuration-surface-map.md)
 §9 for where fleet configuration enters an instance.
@@ -228,9 +231,12 @@ startup script starts Redis as the coordination backend and the
   entry of `dev_instances`. The `dev_instances` type must declare it too (see
   above), and it takes effect on the next recreate of `agnes-dev`.
 - **Production in `agnes-infra-keboola`:** off.
-- **Fleet instances:** no instance field exists. The fleet calls the module
-  the same way for every instance and does not enable the extraction worker
-  (the fleet's `docs/architecture.md`), so no fleet instance runs these lanes.
+- **Fleet instances:** `extraction_worker = true` in the instance's
+  `instances/<slug>.tfvars` in `keboola/agnes-fleet`, with
+  `extraction_worker_mem_limit` sized against the VM's RAM. Absent, it is off
+  and the instance's crawls stay queued. It is a boot setting: the merge
+  replaces the VM and the data disk stays (the fleet's
+  `docs/runbooks/instance-settings.md`, section *The extraction lane*).
 
 How to check whether an instance serves the lane:
 

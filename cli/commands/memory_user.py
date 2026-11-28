@@ -299,6 +299,45 @@ def asks_not_me(ask_id: str = typer.Argument(..., help="Ask id"), as_json: bool 
     _ask_result(api_post(f"/api/memory/question-asks/{ask_id}/not-me"), "pass the question on", as_json)
 
 
+@memory_app.command("waiting")
+def waiting(as_json: bool = typer.Option(False, "--json")):
+    """List what waits on you as a curator or Decision Owner.
+
+    Questions you were asked, proposals you may decide and decision requests for your domains. Server only:
+    review assignments live on the server and are never pulled locally, so there is no --scope.
+    """
+    from cli.config import conversation_link
+
+    resp = api_get("/api/memory/owner-digest")
+    if resp.status_code != 200:
+        _ask_fail(resp, "list what waits on you")
+    data = resp.json()
+    if as_json:
+        typer.echo(_json.dumps({**data, "origin": "server"}, indent=2))
+        return
+    items = data.get("data") or []
+    if not items:
+        typer.echo("Nothing waits on you.")
+    for item in items:
+        mark = "passed on · " if item.get("passed_on") else ""
+        typer.echo(f"{mark}{item['title']} ({item['people']} asked) {conversation_link(item['url'], None) or ''}")
+    typer.echo("source: server")
+
+
+@asks_app.command("ask-owners")
+def asks_ask_owners(
+    ask_id: str = typer.Argument(..., help="Ask id"),
+    reason: str = typer.Option(..., "--reason", help="Why the Decision Owners should decide it (280 characters)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Ask the Decision Owners of the question's domain to decide it.
+
+    Only a curator of that domain can do this.
+    """
+    resp = api_post(f"/api/memory/question-asks/{ask_id}/decision-owners", json={"reason": reason})
+    _ask_result(resp, "ask the Decision Owners", as_json)
+
+
 @asks_app.command("dismiss")
 def asks_dismiss(
     ask_id: str = typer.Argument(..., help="Ask id"),
@@ -338,3 +377,36 @@ def search_conversations(
         f"[server] searched {int(data.get('searched_turns') or 0)} turns in "
         f"{int(data.get('searched_conversations') or 0)} conversations"
     )
+
+
+@memory_app.command("page")
+def page_read(
+    ref: str = typer.Argument("", help="A Brain page id or title; empty lists the pages you may read"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Read a Brain page (company memory written up per subject), or list them."""
+    resp = api_get("/api/brain-pages/read", params={"ref": ref})
+    if resp.status_code == 404:
+        typer.echo("Brain pages are not delivered to conversations on this instance.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        typer.echo(f"Failed to read the Brain page: {error_detail(resp)}", err=True)
+        raise typer.Exit(1)
+    data = resp.json()
+    if as_json:
+        typer.echo(_json.dumps(data, indent=2))
+        return
+    page = data.get("page")
+    if page:
+        if page.get("url"):
+            typer.echo(_plain(page["url"]))
+        typer.echo(str(page.get("text") or ""))
+        return
+    pages = data.get("pages") or []
+    if ref:
+        typer.echo(f"No Brain page matches {_plain(ref)!r}.", err=True)
+    if not pages:
+        typer.echo("You may read no Brain pages.")
+        return
+    for entry in pages:
+        typer.echo(f"{_plain(entry.get('id'))}  {_plain(entry.get('title'))}")

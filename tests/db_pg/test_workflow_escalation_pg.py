@@ -8,7 +8,7 @@ import pytest
 from src.workflows import approvals as A
 from src.workflows.actions.common import digest_of
 from src.workflows.engine.executors import ApprovalSpec
-from src.workflows.errors import ReasonRequired
+from src.workflows.errors import ReasonRequired, WorkflowError
 from tests.db_pg import test_workflow_actions_pg as action_tests
 from tests.db_pg.test_workflow_actions_pg import (
     CONTRACT,
@@ -30,11 +30,6 @@ _artifacts_env = action_tests._artifacts_env
 pytestmark = pytest.mark.pg_only
 
 PAYLOAD = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "hello"}}
-
-
-@pytest.fixture(autouse=True)
-def _rework_on(monkeypatch):
-    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
 
 
 def _spec(escalate: bool = True) -> ApprovalSpec:
@@ -100,25 +95,106 @@ def test_a_denial_keeps_the_approvers_reason_and_drives_a_repeat_while_a_failure
     assert state.detail["reason"] == "off topic" and state.detail["code"] is None and state.detail["approval_id"]
 
 
-def test_an_answer_that_fails_is_a_typed_unavailable_denial_not_model_text(running, switch_on):
+def test_an_approver_that_fails_keeps_its_stage_open_until_the_owner_tries_it_again(running, switch_on):
     _agent()
     invocation = _invocation(running, 1, PAYLOAD)
+    answers: list[object] = [RuntimeError("model down"), A.Verdict(True, "fine")]
 
-    def broken(action, agent):
-        raise RuntimeError("model down")
+    def flaky(action, agent):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
-    state = A.WorkflowApprovalGate(runner=broken).evaluate(
-        _ctx(running, bindings=_bindings(), budget=FakeBudget()), invocation, _plan(PAYLOAD, (_spec(),))
+    ctx = _ctx(running, bindings=_bindings(), budget=FakeBudget())
+    plan = _plan(PAYLOAD, (_spec(escalate=False),))
+    gate = A.WorkflowApprovalGate(runner=flaky)
+    state = gate.evaluate(ctx, invocation, plan)
+    assert state.status == "pending" and state.detail["unavailable"] is True
+    assert (state.detail["agent_name"], state.detail["reason"]) == (
+        "Approver",
+        "the approver could not answer: RuntimeError",
     )
-    assert state.status == "denied" and state.detail["code"] == "approver_unavailable"
+    (row,) = _rows(invocation)
+    assert (row["state"], row["decision_code"]) == ("pending", "approver_unavailable")
+    assert gate.evaluate(ctx, invocation, plan).status == "pending" and len(answers) == 1
+    [listed] = A.list_pending(OWNER)
+    assert listed["approver_unavailable"]["agent_name"] == "Approver"
+    with pytest.raises(WorkflowError):
+        A.answer_unavailable(approval_id=row["id"], user_id=THIRD, action="retry", payload_hash=row["payload_hash"])
+    A.answer_unavailable(approval_id=row["id"], user_id=OWNER, action="retry", payload_hash=row["payload_hash"])
+    ready = gate.evaluate(ctx, invocation, plan)
+    assert ready.status == "ready" and not answers
 
 
-def test_a_malformed_answer_is_unavailable(running, switch_on):
+def test_a_failed_agent_stage_handed_to_a_person_goes_to_the_next_person_stage(running, switch_on):
     _agent()
     invocation = _invocation(running, 1, PAYLOAD)
+    ctx = _ctx(running, bindings=_bindings(), budget=FakeBudget())
+    plan = _plan(PAYLOAD, (_spec(escalate=False), ApprovalSpec("person", "checker")))
     gate = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(False, "garbled", unavailable=True))
-    state = gate.evaluate(_ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, (_spec(),)))
-    assert state.status == "denied" and state.detail["code"] == "approver_unavailable"
+    assert gate.evaluate(ctx, invocation, plan).detail["unavailable"] is True
+    (agent_row,) = _rows(invocation)
+    A.answer_unavailable(
+        approval_id=agent_row["id"], user_id=OWNER, action="hand_to_person", payload_hash=agent_row["payload_hash"]
+    )
+    state = gate.evaluate(ctx, invocation, plan)
+    assert (state.status, state.detail["policy"], state.detail["stage"]) == ("pending", "person", 2)
+    handed, person = sorted(_rows(invocation), key=lambda r: r["created_at"])
+    assert (handed["state"], handed["decision_code"], handed["decided_by_user_id"]) == (
+        "escalated",
+        "handed_to_person",
+        OWNER,
+    )
+    assert person["assignee_user_id"] == THIRD and person["stage"] == 2
+
+
+def test_a_handed_stage_and_its_approved_successor_release_the_dispatch(running, switch_on, monkeypatch):
+    from src.repositories import workflow_approvals_repo, workflow_dispatch_repo
+
+    monkeypatch.setattr("src.workflows.authority.claim_check", lambda conn, inv: None)
+    monkeypatch.setattr("src.workflows.authority.claim_precheck", lambda inv: None)
+    _agent()
+    invocation = _invocation(running, 2, PAYLOAD)
+    ctx = _ctx(running, bindings=_bindings(), budget=FakeBudget())
+    plan = _plan(PAYLOAD, (_spec(escalate=False), ApprovalSpec("person", "checker")))
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(False, "garbled", unavailable=True))
+    gate.evaluate(ctx, invocation, plan)
+    (agent_row,) = _rows(invocation)
+    A.answer_unavailable(
+        approval_id=agent_row["id"], user_id=OWNER, action="hand_to_person", payload_hash=agent_row["payload_hash"]
+    )
+    gate.evaluate(ctx, invocation, plan)
+    person = next(r for r in _rows(invocation) if r["policy"] == "person")
+    workflow_approvals_repo().decide(
+        person["id"], approve=True, decided_by_user_id=THIRD, via="person", now=datetime.now(UTC)
+    )
+    ready = gate.evaluate(ctx, invocation, plan)
+    assert ready.status == "ready" and ready.approval_ids == (person["id"],)
+    attempt = workflow_dispatch_repo().claim_attempt(invocation["id"], worker="w1", approval_ids=ready.approval_ids)
+    assert attempt["approval_id"] == person["id"]
+    assert {r["id"]: r["state"] for r in _rows(invocation)}[person["id"]] == "consumed"
+
+
+def test_a_failed_only_agent_stage_handed_to_a_person_asks_the_owner(running, switch_on):
+    _agent()
+    invocation = _invocation(running, 1, PAYLOAD)
+    ctx = _ctx(running, bindings=_bindings(), budget=FakeBudget())
+    plan = _plan(PAYLOAD, (_spec(escalate=False),))
+    gate = A.WorkflowApprovalGate(runner=lambda action, agent: A.Verdict(False, "garbled", unavailable=True))
+    gate.evaluate(ctx, invocation, plan)
+    (agent_row,) = _rows(invocation)
+    A.answer_unavailable(
+        approval_id=agent_row["id"], user_id=OWNER, action="hand_to_person", payload_hash=agent_row["payload_hash"]
+    )
+    state = gate.evaluate(ctx, invocation, plan)
+    assert (state.status, state.detail["policy"], state.detail["stage"]) == ("pending", "person", 1)
+    person = next(r for r in _rows(invocation) if r["policy"] == "person")
+    assert person["owner_routed"] is True and person["escalated_from"] == agent_row["id"]
+    with pytest.raises(WorkflowError):
+        A.answer_unavailable(
+            approval_id=agent_row["id"], user_id=OWNER, action="retry", payload_hash=agent_row["payload_hash"]
+        )
 
 
 def test_not_sure_with_nobody_to_ask_is_a_typed_denial_and_never_a_repeat(running, switch_on):
@@ -136,16 +212,6 @@ def test_not_sure_with_nobody_to_ask_is_a_typed_denial_and_never_a_repeat(runnin
     assert "escalation_allowed" not in seen[0]
     assert state.status == "denied" and state.detail["code"] == "escalated_without_person"
     assert [r["policy"] for r in _rows(invocation)] == ["agent"]
-
-
-def test_the_switch_off_holds_an_or_person_stage(running, switch_on, monkeypatch):
-    _agent()
-    invocation = _invocation(running, 1, PAYLOAD)
-    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: False)
-    called: list[int] = []
-    gate = A.WorkflowApprovalGate(runner=lambda action, agent: called.append(1) or A.Verdict(True, "ok"))
-    state = gate.evaluate(_ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, (_spec(),)))
-    assert state.status == "pending" and not called and _rows(invocation) == []
 
 
 def _step_invocation(run: dict, branch: str) -> dict:
@@ -305,25 +371,6 @@ def test_a_changed_approver_blocks_the_gate_and_voids_what_it_stored_but_nobody_
     assert blocked.status == "pending" and "changed since the workflow was activated" in blocked.detail["reason"]
     assert [r["state"] for r in _rows(invocation)] == ["cancelled"]
     assert len(calls) == 1
-
-
-def test_a_switch_turned_off_while_the_approver_answers_holds_the_stage(running, switch_on, monkeypatch):
-    _agent()
-    invocation = _invocation(running, 1, PAYLOAD)
-
-    def allow_and_flip(action, agent):
-        monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: False)
-        return A.Verdict(True, "fine")
-
-    state = A.WorkflowApprovalGate(runner=allow_and_flip).evaluate(
-        _ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, (_spec(),))
-    )
-    assert state.status == "pending" and "switched off" in state.detail["reason"]
-    monkeypatch.setattr("src.workflows.rework.rework_enabled", lambda: True)
-    ready = A.WorkflowApprovalGate(runner=allow_and_flip).evaluate(
-        _ctx(running, bindings=_bindings()), invocation, _plan(PAYLOAD, (_spec(),))
-    )
-    assert ready.status == "ready"
 
 
 def test_the_pin_names_the_agent_and_a_different_agent_in_its_slot_is_drift(running, switch_on):

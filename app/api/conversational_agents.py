@@ -32,6 +32,8 @@ from app.auth.access import require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user, require_human_credential, require_session_token
 from app.auth.session_principal import AgentPrincipal
 from app.chat.agent_conversations import new_thread_session_id, require_conversations_enabled
+from src.agent_chat_setup.check_before import CHECK_BEFORE, with_check_before
+from src.agent_instruction_history import RevisionMeta
 from src.agent_chat_setup.names import generated_agent_name
 from src.agent_chat_setup.opening import seed_opening
 from src.agent_chat_setup.switch import require_enabled
@@ -75,12 +77,13 @@ class ConversationalAgentRequest(BaseModel):
     role: str | None = Field(default=None, max_length=1000)
     tone: str | None = Field(default=None, max_length=200)
     greeting: str | None = Field(default=None, max_length=1000)
+    check_before: str | None = Field(default=None, max_length=32)
     knowledge: list[str] = Field(default_factory=list, max_length=100)
     plugins: list[str] = Field(default_factory=list, max_length=100)
     connections: list[str] = Field(default_factory=list, max_length=100)
     template_entity_id: str | None = None
 
-    @field_validator("name", "instructions", "greeting")
+    @field_validator("name", "instructions", "greeting", "check_before")
     @classmethod
     def blank_is_unset(cls, value: str | None) -> str | None:
         stripped = (value or "").strip()
@@ -126,6 +129,28 @@ def _human_owner(principal: tuple[str, str, str]) -> tuple[dict[str, Any], dict[
     except HumanTurnRefused as exc:
         raise _err(exc.code, 403) from exc
     return user, witness
+
+
+def _require_known_check_before(body: ConversationalAgentRequest) -> None:
+    if body.check_before is not None and body.check_before not in CHECK_BEFORE:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_check_before",
+                "message": f"check_before is one of: {', '.join(CHECK_BEFORE)}.",
+            },
+        )
+
+
+def _with_requested_check(agent: dict[str, Any], check_before: str | None, owner_id: str) -> dict[str, Any]:
+    if check_before is None:
+        return agent
+    current = str(agent.get("system_prompt") or "")
+    wanted = with_check_before(current, check_before)
+    if wanted == current:
+        return agent
+    agents_repo().update(agent["id"], revision=RevisionMeta(by=owner_id), system_prompt=wanted)
+    return agents_repo().get_by_id(agent["id"]) or agent
 
 
 def _require_name_for_stated_purpose(body: ConversationalAgentRequest) -> None:
@@ -262,11 +287,15 @@ def create_from_conversation(
     `key` identifies this creation within that human message; an identical retry returns the same agent
     and main conversation. Changed terms under the same key return `409 idempotency_conflict`.
     Requested resources must be available to both the human and the current agent session.
-    `greeting` is the sentence the new agent opens its conversation with. When `instructions` already
-    say what to check before acting (their last line), the conversation opens with the greeting alone and
-    asks no setup questions; when only that check is open, the greeting leads the one question.
+    `greeting` is the sentence the new agent opens its conversation with. With `agent_opens_ready` on, the
+    conversation opens with the greeting alone (a default one when it is empty). Off, when `instructions`
+    already say what to check before acting (their last line), it opens with the greeting alone and asks
+    no setup questions; when only that check is open, the greeting leads the one question.
+    `check_before` (`writes`, `outside`, `deletes`, `every_step`) sets that check: it replaces any check
+    line in `instructions`; any other value answers `422 invalid_check_before`.
     No owner, scope modes, model policy, credentials, approvals or unattended permissions are accepted.
     """
+    _require_known_check_before(body)
     owner, witness = _human_owner(principal)
     owner_id = str(owner["id"])
     _validate_scope(owner_id, witness["agent_id"], authenticated, body.knowledge, body.plugins, body.connections)
@@ -341,7 +370,7 @@ def create_from_conversation(
         else:
             source_policy = _inherited_policy(witness["agent_id"], body.connections)
             payload = CreateAgentRequest(
-                **body.model_dump(exclude={"key", "name"}, exclude_unset=True),
+                **body.model_dump(exclude={"key", "name", "check_before"}, exclude_unset=True),
                 name=body.name or generated_agent_name(operation),
                 slug=slug,
                 status="draft",
@@ -359,6 +388,7 @@ def create_from_conversation(
                     owner_id, witness["agent_id"], authenticated, knowledge, plugins, connections
                 ),
             )
+        created = _with_requested_check(created, body.check_before, owner_id)
         _hold_lease(
             replay,
             key,

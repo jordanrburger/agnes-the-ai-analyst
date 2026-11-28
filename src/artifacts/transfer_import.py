@@ -73,6 +73,7 @@ MAX_UNSUPPORTED_SHOWN = 50
 UPLOAD_CHUNK = 1 << 20
 STATUSES = ("draft", "final", "trashed")
 PRESENTATIONS = ("off", "available", "start")
+OPEN_AS_MODES = ("viewer", "full_page")
 HEAD_MODES = ("latest", "pinned")
 SOURCE_TYPES = ("html", "markdown")
 SUMMARY_SOURCES = ("author", "llm")
@@ -416,6 +417,8 @@ def validate_importable(svc: Any, manifest: Manifest) -> None:
         raise ArchiveInvalid(f"unknown artifact status {art.status!r}", reason="unstorable", member="artifact.status")
     if art.presentation not in PRESENTATIONS:
         raise ArchiveInvalid("unknown presentation mode", reason="unstorable", member="artifact.presentation")
+    if art.open_as not in OPEN_AS_MODES:
+        raise ArchiveInvalid("unknown open_as mode", reason="unstorable", member="artifact.open_as")
     if home.head_mode is not None and home.head_mode not in HEAD_MODES:
         raise ArchiveInvalid("unknown head mode", reason="unstorable", member="pages[home].head_mode")
     _guard("artifact.reader_menu_hidden", normalize_reader_menu_hidden, list(art.reader_menu_hidden))
@@ -1518,6 +1521,7 @@ class _Replay:
                 form_responses=art.form_responses,
                 live_cursors=art.live_cursors,
                 presentation=art.presentation,
+                open_as=art.open_as,
                 head_mode=head_mode,
                 head_version=head_version,
             )
@@ -1662,6 +1666,9 @@ def run_finalize(artifact_id: str) -> dict[str, Any]:
     if row is None:
         return {"status": "skipped"}
     svc.store.delete_object(upload_key(artifact_id))
+    from src.artifacts import thumbs
+
+    thumbs.refresh(artifact_id)
     enqueue_index(artifact_id, strict=True)
     svc._request_code_review(artifact_id, strict=True)
     return {"status": "finalized"}

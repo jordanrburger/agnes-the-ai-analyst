@@ -144,6 +144,28 @@ still had not finished at 150 s. Search by a rare type for a wide caller took ab
 no difference: 88 s off, 87 s on. This may come from the invented shape, or it may be real. The
 Knowledge Graph Coordinator has been told.
 
+**Update (19 Nov, [TEAG-2225](https://linear.app/keboola/issue/TEAG-2225)).** It was real, and it had two causes. Both
+are fixed without a switch, because answers are unchanged.
+
+- **Search with an attribute filter.** The filter put every node of the type into the candidate set, with no
+  limit. Visibility then ran as an unhashed scan of the evidence for each candidate, and attributes were worked out
+  for every visible node before the filter applied. On main, admin did not finish in 600 s. The candidate set now
+  holds only nodes that have a readable claim carrying the filtered value. Evidence that comes only through an edge is
+  skipped, because a node passes a filter only on its own claims. A filtered search on the 183k-node type now
+  takes 0.6 to 2.8 s for every collection-mode reader and 0.4 to 3.0 s for every document-mode reader, at load
+  3 to 31. Two first reads after a long idle period took 7.7 s on main and the branch alike; run again, they took
+  0.5 to 3.9 s. Main timed out on 15 of 27 collection-mode and 11 of 24 document-mode reads, and took 4.3 to
+  19.6 s for the rest. Given 600 s, main still did not finish two of them. A reader who can read fewer than 1,000
+  claims keeps main's plan on a type with fewer than 10,000 nodes, because there main's plan is faster.
+- **Type-only search for a reader who sees little of the type.** The search checks the type's nodes one by one until
+  it has a page. In document mode, a reader holding 0 or 1 permission sets timed out on a 150k or 300k-node type.
+  When the reader can read at most about 50,000 claims, the search now checks only nodes that have a claim in a file
+  the reader can open. It builds that set from claims and bindings, never from the collection stats, so stale stats
+  cannot change it.
+
+The same reads on the 400-collection shape here were not re-timed. Its generator was not kept, so the fix was
+measured on the Knowledge Graph Coordinator's world with a 183k-node document type added.
+
 ### Reproducing
 
 The generator and scripts were throwaway, kept out of this repository, and the database was deleted

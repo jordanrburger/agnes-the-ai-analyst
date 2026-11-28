@@ -25,6 +25,7 @@ from src.artifacts.text_scan import SEPARATOR
 
 SWITCH = "artifact_content_and_design_separation"
 PREFIX = "txt:"
+TARGETS = ("version", "working_copy")
 MAX_KEY_CHARS = 200
 MAX_OUTLINE_LIMIT = 500
 NOTICE = (
@@ -156,12 +157,21 @@ def publish_token(key_sha256: str) -> str:
     return f"{PREFIX}{key_sha256}:{uuid.uuid4().hex}"
 
 
+def _default_note(planned: Planned) -> str:
+    from src.artifacts.version_notes import edit_note
+
+    changes = [{"old": old, "new": new} for old, new in planned.replacements]
+    if not changes:
+        changes = [{"old": "", "new": ""}] * int(planned.text_changes)
+    return edit_note(changes, 0, agnes=False)
+
+
 def _replacements(ops: list[dict[str, Any]]) -> list[Replacement]:
     return [Replacement(new=op["new"], old=op.get("old"), span=op.get("span")) for op in ops]
 
 
 def fresh_actor(actor: Any) -> Any:
-    from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal, ChannelAnswerPrincipal
 
     if not isinstance(actor, dict):
         return actor
@@ -171,14 +181,17 @@ def fresh_actor(actor: Any) -> Any:
         from src.agent_scope_intersection import resolve_caller_authority
 
         caller = principal.caller_user_id or principal.owner_user_id
-        fresh["principal"] = dataclasses.replace(
-            principal, intersection=resolve_caller_authority(principal.agent_id, caller)
-        )
-    elif isinstance(principal, SessionPrincipal):
-        from src.grant_intersection import compute_grant_intersection
+        authority = dict(resolve_caller_authority(principal.agent_id, caller))
+        if principal.channel_answer:
+            from src.source_access.channel_reach import narrow_to_channel
+
+            authority = narrow_to_channel(authority)
+        fresh["principal"] = dataclasses.replace(principal, intersection=authority)
+    elif isinstance(principal, ChannelAnswerPrincipal):
+        from src.source_access.channel_reach import mentioner_channel_reach
 
         fresh["principal"] = dataclasses.replace(
-            principal, intersection=compute_grant_intersection(list(principal.participant_emails))
+            principal, intersection=mentioner_channel_reach(principal.participant_user_ids)
         )
     return fresh
 
@@ -308,14 +321,18 @@ class ArtifactEditor:
         if row.get("source_type") != "html":
             raise _not_html()
         from src.artifacts.composed_publish import ComposedArtifacts
+        from src.artifacts.sections import COMPOSED_READING, HTML_COMPANION
+        from src.artifacts.span_sections import section_rows
 
         composed = ComposedArtifacts(self.artifacts)
         loaded = composed.load(artifact_id, version)
         if loaded is not None:
             self.artifacts.charge_export(artifact_id, self.artifacts._actor_key(actor), once_per=f"v{version}:outline")
-            return composed.outline(artifact_id, version, loaded, row.get("html_sha256"), cursor, limit)
+            rows = section_rows(self.artifacts, actor, artifact, version, COMPOSED_READING)
+            return composed.outline(artifact_id, version, loaded, row.get("html_sha256"), cursor, limit, rows)
         document, _ = self._load(row)
-        result = text_edit.outline(document, cursor, limit, version=version)
+        rows = section_rows(self.artifacts, actor, artifact, version, HTML_COMPANION)
+        result = text_edit.outline(document, cursor, limit, version=version, sections=rows)
         self.artifacts.charge_export(artifact_id, self.artifacts._actor_key(actor), once_per=f"v{version}:outline")
         return {"artifact_id": artifact_id, "version": version, "kind": "html", **result}
 
@@ -413,10 +430,15 @@ class ArtifactEditor:
         from_version: Any = None,
         note: Any = None,
         take: Any = None,
+        to: Any = "version",
+        chat_session_id: str | None = None,
+        turn_id: str | None = None,
     ) -> dict:
         from src.artifacts.composed_edit import validate_take
 
         require_enabled()
+        if to not in TARGETS:
+            raise _invalid(f"to must be one of {', '.join(TARGETS)}")
         clean_take = validate_take(take)
         clean, raw_key, clean_note, base, source = validate(
             ops, idempotency_key, note, base_version, from_version, allow_empty=clean_take is not None
@@ -424,6 +446,10 @@ class ArtifactEditor:
         artifact = self._target(actor, artifact_id)
         digest = request_digest(clean, base, source, clean_note, clean_take)
         key = key_digest(self.artifacts._actor_key(actor), self.artifacts._agent_id(actor), artifact_id, raw_key)
+        if to == "working_copy":
+            return self._edit_working_copy(
+                actor, artifact_id, base, source, clean, clean_take, key, digest, chat_session_id, turn_id
+            )
         replayed = self._replay(artifact_id, key, digest)
         if replayed is not None:
             return replayed
@@ -440,6 +466,36 @@ class ArtifactEditor:
         except Exception:
             self._settle(token)
             raise
+
+    def _edit_working_copy(
+        self,
+        actor: Any,
+        artifact_id: str,
+        base: int,
+        source: int,
+        ops: list[dict[str, Any]],
+        take: dict[str, int] | None,
+        key: str,
+        digest: str,
+        chat_session_id: str | None,
+        turn_id: str | None,
+    ) -> dict:
+        from src.artifacts.agnes_working_copy import AgnesWorkingCopies
+        from src.artifacts.html_working_copies import require_enabled as require_working_copies
+
+        require_working_copies()
+        if take is not None or source != base:
+            raise _invalid("A working copy is edited from its own current content; take and from_version do not apply")
+        return AgnesWorkingCopies(self.artifacts).apply(
+            actor=actor,
+            artifact_id=artifact_id,
+            base_version=base,
+            ops=ops,
+            key_sha256=key,
+            request_sha256=digest,
+            chat_session_id=chat_session_id,
+            turn_id=turn_id,
+        )
 
     def _settle(self, token: str) -> None:
         row = self.artifacts.repo.find_version_by_publish_token(token)
@@ -632,7 +688,7 @@ class ArtifactEditor:
             actor=actor,
             artifact_id=artifact_id,
             content=content,
-            note=note if note is not None else f"Text edit: {count} replacement{'' if count == 1 else 's'}",
+            note=note if note is not None else _default_note(planned),
             base_version=live,
             title=None,
             design_system_ref=None,

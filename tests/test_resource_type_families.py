@@ -48,6 +48,8 @@ EXPECTED: dict[ResourceType, ResourceFamily] = {
     ResourceType.DATA_APP_AUTHORING: ResourceFamily.CAPABILITY,
     ResourceType.TRANSCRIPT_ACCESS: ResourceFamily.CAPABILITY,
     ResourceType.AUDIT_LOG_ACCESS: ResourceFamily.CAPABILITY,
+    ResourceType.FULL_DATA_ACCESS: ResourceFamily.CAPABILITY,
+    ResourceType.DATA_PACKAGE_ACCESS_DECISION: ResourceFamily.CAPABILITY,
     ResourceType.CHAT: ResourceFamily.SURFACE,
     ResourceType.SLACK_CHANNEL: ResourceFamily.SURFACE,
     ResourceType.TEAMS_CHANNEL: ResourceFamily.SURFACE,

@@ -10,7 +10,7 @@ def test_default_disabled(tmp_path: Path):
     yaml.write_text("instance_name: test\n")
     cfg = load_chat_config(yaml)
     assert cfg.enabled is False
-    assert cfg.provider == "kai-agent"
+    assert cfg.provider == "docker"
     assert cfg.concurrency_per_user == 3
     assert cfg.idle_ttl_seconds == 1800
     assert cfg.per_tool_call_seconds == 90
@@ -19,26 +19,8 @@ def test_default_disabled(tmp_path: Path):
     # A budget of tokens billed over the conversation's life, not a context
     # window — the 200k default matched one and tripped mid-conversation.
     assert cfg.max_session_tokens == 2_000_000
-    assert cfg.sidecar_max_parts == 40
-    assert cfg.sidecar_continuation_streak_cap == 40
-    assert cfg.sidecar_progress_ttl_hours == 24
     assert not hasattr(cfg, "e2b_template_id")
     assert not hasattr(cfg, "e2b_kill_on_ws_disconnect")
-
-
-def test_sidecar_limits_are_overridable(tmp_path: Path):
-    yaml = tmp_path / "instance.yaml"
-    yaml.write_text(
-        "instance_name: test\n"
-        "chat:\n"
-        "  sidecar_max_parts: 10\n"
-        "  sidecar_continuation_streak_cap: 5\n"
-        "  sidecar_progress_ttl_hours: 2\n"
-    )
-    cfg = load_chat_config(yaml)
-    assert cfg.sidecar_max_parts == 10
-    assert cfg.sidecar_continuation_streak_cap == 5
-    assert cfg.sidecar_progress_ttl_hours == 2
 
 
 def test_enabled_with_overrides(tmp_path: Path):
@@ -146,7 +128,7 @@ def test_blank_string_keys_fall_back_to_their_defaults(tmp_path: Path):
         "  llm:\n    auth:\n    provider:\n    vertex:\n      project_id:\n      region:\n"
     )
     cfg = load_chat_config(y)
-    assert cfg.provider == "kai-agent"
+    assert cfg.provider == "docker"
     assert cfg.harness == "claude-code"
     assert cfg.docker_egress_mode == "none"
     assert cfg.on_detach == "pause"
@@ -229,7 +211,6 @@ def test_blank_numeric_and_bool_keys_fall_back_to_their_defaults(tmp_path: Path,
         "  docker_max_total_sandboxes:\n"
         "  concurrency_per_user:\n"
         "  detach_linger_seconds:\n"
-        "  bootstrap_marketplace:\n"
         "  rate_messages_per_hour: not-a-number\n"
     )
     cfg = load_chat_config(y)
@@ -239,7 +220,6 @@ def test_blank_numeric_and_bool_keys_fall_back_to_their_defaults(tmp_path: Path,
     assert cfg.concurrency_per_user == 3
     assert cfg.detach_linger_seconds == 60
     assert cfg.idle_grace_seconds == 60
-    assert cfg.bootstrap_marketplace is True  # blank yaml value → the (on) default
     assert cfg.rate_messages_per_hour == 100
     assert "rate_messages_per_hour" in caplog.text
 
@@ -600,35 +580,3 @@ def test_concurrency_cap_never_returns_a_boot_value_that_refuses_everyone(tmp_pa
     assert concurrency_cap(ChatConfig(concurrency_per_user=0)) == DEFAULT_CONCURRENCY_PER_USER
     assert concurrency_cap(ChatConfig(concurrency_per_user=-5)) == DEFAULT_CONCURRENCY_PER_USER
 
-
-@pytest.mark.parametrize(
-    "key,reader_name",
-    [
-        ("sidecar_max_parts", "sidecar_max_parts"),
-        ("sidecar_continuation_streak_cap", "sidecar_continuation_streak_cap"),
-        ("sidecar_progress_ttl_hours", "sidecar_progress_ttl_hours"),
-    ],
-)
-def test_sidecar_settings_read_an_admin_save_without_a_restart(tmp_path, monkeypatch, key, reader_name):
-    import app.chat.config as chat_config_module
-    from app.chat.config import ChatConfig
-
-    reader = getattr(chat_config_module, reader_name)
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    _write_overlay(tmp_path, f"chat:\n  {key}: 12\n")
-    _reset_instance_config_cache()
-
-    assert reader(ChatConfig(**{key: 3})) == 12
-
-    _write_overlay(tmp_path, f"chat:\n  {key}: 5\n")
-    assert reader(ChatConfig(**{key: 3})) == 5
-
-
-def test_kai_max_total_sandboxes_defaults_and_overrides(tmp_path: Path):
-    yaml = tmp_path / "instance.yaml"
-    yaml.write_text("instance_name: test\n")
-    assert load_chat_config(yaml).kai_max_total_sandboxes == 20
-    yaml.write_text("chat:\n  kai_max_total_sandboxes: 7\n")
-    assert load_chat_config(yaml).kai_max_total_sandboxes == 7
-    yaml.write_text("chat:\n  kai_max_total_sandboxes: 0\n")
-    assert load_chat_config(yaml).kai_max_total_sandboxes == 0

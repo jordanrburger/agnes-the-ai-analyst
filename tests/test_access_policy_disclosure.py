@@ -32,6 +32,13 @@ POLICY_SQL = "SELECT * EXCLUDE (secret) FROM orders WHERE list_contains($user_gr
 _click_app = get_command(_cli_app)
 
 
+def _set_access_requests_switch(monkeypatch, on: bool) -> None:
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: on if name == "package_access_requests" else real(name))
+
+
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
@@ -58,10 +65,197 @@ class TestRowScopePayload:
         payload = row_scope_payload(["orders", "invoices", "orders"])
         assert payload["policied_tables"] == ["orders", "invoices"]
 
+    def test_restricted_tables_are_carried_and_named_in_the_note(self):
+        restricted = [
+            {
+                "table": "orders",
+                "restricted_by": "policy",
+                "state": "no_access",
+                "request_access_packages": [{"slug": "sales", "name": "Sales", "url": "/catalog/p/sales"}],
+            }
+        ]
+        payload = row_scope_payload(["orders"], restricted=restricted)
+        assert payload["restricted_tables"] == restricted
+        assert "restricts 'orders' for you" in payload["note"]
+        assert "/catalog/p/sales" in payload["note"]
+
+    def test_no_access_table_carries_no_filtered_rows_disclosure(self):
+        def entry(table, state):
+            return {
+                "table": table,
+                "restricted_by": "policy",
+                "state": state,
+                "card": "none",
+                "request_access_packages": [],
+            }
+
+        blocked = row_scope_payload(["orders"], restricted=[entry("orders", "no_access")])["note"]
+        filtered = row_scope_payload(["orders"])["note"]
+        assert "slice" in filtered
+        assert "are filtered by an access policy" not in blocked
+        assert "not the whole table" not in blocked
+
+        mixed = row_scope_payload(
+            ["orders", "budgets"], restricted=[entry("orders", "no_access"), entry("budgets", "partial")]
+        )["note"]
+        assert "rows in 'budgets' are filtered by an access policy" in mixed
+        assert "'orders'" not in mixed.split("restricts")[0]
+
+    def test_note_names_each_table_by_the_card_the_client_shows(self):
+        def entry(table, card, urls):
+            return {
+                "table": table,
+                "restricted_by": "policy",
+                "state": "no_access",
+                "card": card,
+                "request_access_packages": [{"slug": "s", "name": "S", "url": u} for u in urls],
+            }
+
+        restricted = [
+            entry("orders", "request", ["/catalog/p/sales"]),
+            entry("budgets", "link", ["/catalog/p/finance"]),
+            entry("invoices", "none", []),
+        ]
+        note = row_scope_payload(["orders", "budgets", "invoices"], restricted=restricted)["note"]
+        assert "/catalog/p/sales" in note
+        assert "/catalog/p/finance" in note
+        link_only = row_scope_payload(["budgets"], restricted=restricted[1:2])["note"]
+        assert "/catalog/p/finance" in link_only
+        only_none = row_scope_payload(["invoices"], restricted=restricted[2:])["note"]
+        assert "/catalog" not in only_none
+
+    def test_restricted_entry_card_follows_packages_and_destination(self, monkeypatch):
+        from app.services import package_access_requests, restricted_tables
+
+        _set_access_requests_switch(monkeypatch, True)
+        monkeypatch.setattr(
+            restricted_tables, "table_restriction", lambda *a: {"state": "no_access", "hidden_columns": []}
+        )
+        monkeypatch.setattr(
+            restricted_tables,
+            "reader_packages_of_tables",
+            lambda user, ids, conn: {"orders": [{"slug": "sales", "name": "Sales"}]},
+        )
+        for mode, expected in (
+            ("url", {"orders": "request", "invoices": "none"}),
+            ("off", {"orders": "link", "invoices": "none"}),
+        ):
+            monkeypatch.setattr(package_access_requests, "destination", lambda mode=mode: mode)
+            got = restricted_tables.policy_restricted_tables(["orders", "invoices"], {"id": "u1"}, None)
+            assert {r["table"]: r["card"] for r in got} == expected
+
+
+class TestIdentityOnlyRowVerdict:
+    GROUP_POLICY = "SELECT * FROM orders WHERE list_contains($user_groups, 'finance')"
+
+    def test_group_policy_gives_no_rows_to_a_non_member(self):
+        from src.access_policy import identity_only_row_verdict
+
+        assert identity_only_row_verdict(self.GROUP_POLICY, {"user_groups": ["sales"]}) is False
+        assert identity_only_row_verdict(self.GROUP_POLICY, {"user_groups": []}) is False
+
+    def test_group_policy_gives_rows_to_a_member(self):
+        from src.access_policy import identity_only_row_verdict
+
+        assert identity_only_row_verdict(self.GROUP_POLICY, {"user_groups": ["finance"]}) is True
+
+    def test_policy_that_filters_by_data_is_undecidable(self):
+        from src.access_policy import identity_only_row_verdict
+
+        policy = "SELECT * FROM orders WHERE region = 'EU' AND list_contains($user_groups, 'finance')"
+        assert identity_only_row_verdict(policy, {"user_groups": []}) is None
+
 
 # ── cli.query_hints.row_scope_note / row_scope_note_from_header: the ONE
 # wording source `agnes query`, `agnes describe` and `agnes snapshot
 # create`/`refresh` all render through. ────────────────────────────────────
+
+
+class TestReaderMaskedColumns:
+    CASE_POLICY = (
+        "SELECT * EXCLUDE (email), CASE WHEN list_contains($user_groups, 'finance') THEN email "
+        "ELSE md5(email) END AS email, price * 2 AS double_price FROM orders"
+    )
+
+    def test_mask_applies_only_to_a_reader_the_case_does_not_unmask(self):
+        from src.access_policy_schema import reader_masked_columns
+
+        assert reader_masked_columns(self.CASE_POLICY, {"user_groups": ["sales"]}) == {"email"}
+        assert reader_masked_columns(self.CASE_POLICY, {"user_groups": ["finance"]}) == frozenset()
+
+    def test_identity_placeholders_unused_by_a_branch_are_not_bound(self):
+        from src.access_policy import identity_only_row_verdict
+        from src.access_policy_schema import reader_masked_columns
+
+        policy = (
+            "SELECT CASE WHEN $user_email = 'a@x.io' THEN email ELSE md5(email) END AS email "
+            "FROM orders WHERE list_contains($user_groups, 'finance')"
+        )
+        params = {"user_groups": ["finance"], "user_email": "b@x.io"}
+        assert identity_only_row_verdict(policy, params) is True
+        assert reader_masked_columns(policy, params) == {"email"}
+
+    def test_built_in_partial_masks_are_reported(self):
+        from src.access_policy_schema import reader_masked_columns
+
+        policy = (
+            'SELECT CASE WHEN "card" IS NULL THEN NULL WHEN LENGTH("card") <= 4 THEN \'****\' '
+            'ELSE CONCAT(\'****\', SUBSTRING("card", -4)) END AS "card" FROM orders'
+        )
+        assert reader_masked_columns(policy, {}) == {"card"}
+
+    def test_condition_that_reads_data_names_nothing(self):
+        from src.access_policy_schema import reader_masked_columns
+
+        policy = "SELECT CASE WHEN region = 'EU' THEN email ELSE NULL END AS email FROM orders"
+        assert reader_masked_columns(policy, {"user_groups": []}) == frozenset()
+
+
+class TestRestrictedMarkerSwitch:
+    def test_switch_off_keeps_only_the_minimal_no_access_marker(self, monkeypatch):
+        from app.services import restricted_tables
+
+        _set_access_requests_switch(monkeypatch, False)
+        states = {"orders": "no_access", "budgets": "partial"}
+        monkeypatch.setattr(
+            restricted_tables, "table_restriction", lambda tid, *a: {"state": states[tid], "hidden_columns": ["x"]}
+        )
+        got = restricted_tables.policy_restricted_tables(["orders", "budgets"], {"id": "u1"})
+        assert got == [{"table": "orders", "restricted_by": "policy", "state": "no_access"}]
+
+
+class TestRestrictedLine:
+    def test_line_carries_only_what_the_web_card_needs(self):
+        import json
+
+        from cli.query_hints import RESTRICTED_PREFIX, restricted_line
+
+        row_scope = {
+            "policied_tables": ["orders"],
+            "note": "n",
+            "restricted_tables": [
+                {
+                    "table": "orders",
+                    "restricted_by": "policy",
+                    "state": "no_access",
+                    "card": "request",
+                    "reason": "secret reason",
+                    "request_access_packages": [{"slug": "sales", "name": "Sales", "url": "https://x/p/sales"}],
+                }
+            ],
+        }
+        line = restricted_line(row_scope)
+        assert line.startswith(RESTRICTED_PREFIX)
+        assert json.loads(line[len(RESTRICTED_PREFIX) :]) == [
+            {
+                "table": "orders",
+                "state": "no_access",
+                "card": "request",
+                "packages": [{"slug": "sales", "name": "Sales"}],
+            }
+        ]
+        assert restricted_line({"policied_tables": ["orders"], "note": "n"}) is None
+        assert restricted_line(None) is None
 
 
 class TestRowScopeNoteHelper:
@@ -322,6 +516,93 @@ class TestV2SampleRowScope:
         r = c.get("/api/v2/sample/orders?n=10", headers=_auth(policied_orders["admin_token"]))
         assert r.status_code == 200, r.text
         assert r.json().get("row_scope") is None
+
+
+class TestV2SampleNoAccess:
+    NO_ROWS_POLICY = "SELECT * FROM orders WHERE list_contains($user_groups, 'finance')"
+    MASKED_POLICY = (
+        "SELECT * EXCLUDE (secret), CASE WHEN list_contains($user_groups, 'finance') THEN secret "
+        "ELSE md5(secret) END AS secret FROM orders WHERE list_contains($user_groups, 'TeamA')"
+    )
+
+    def _set_policy(self, sql):
+        from src.repositories import table_registry_repo
+
+        table_registry_repo().set_access_policy("orders", sql=sql, note="n", updated_by="admin")
+
+    def test_no_access_table_returns_the_restriction_instead_of_rows(self, policied_orders, monkeypatch):
+
+        _set_access_requests_switch(monkeypatch, True)
+        self._set_policy(self.NO_ROWS_POLICY)
+        c = policied_orders["client"]
+        r = c.get("/api/v2/sample/orders?n=10", headers=_auth(policied_orders["team_a_token"]))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["rows"] == []
+        assert [e["state"] for e in body["row_scope"]["restricted_tables"]] == ["no_access"]
+        assert "are filtered by an access policy" not in body["row_scope"]["note"]
+        assert body["row_scope"]["restricted_tables"][0]["card"] in ("request", "link")
+
+    def test_switch_off_keeps_the_restriction_without_a_package_claim(self, policied_orders, monkeypatch):
+        _set_access_requests_switch(monkeypatch, False)
+        self._set_policy(self.NO_ROWS_POLICY)
+        c = policied_orders["client"]
+        r = c.get("/api/v2/sample/orders?n=10", headers=_auth(policied_orders["team_a_token"]))
+        assert r.status_code == 200, r.text
+        scope = r.json()["row_scope"]
+        assert r.json()["rows"] == []
+        assert [e["state"] for e in scope["restricted_tables"]] == ["no_access"]
+        assert "card" not in scope["restricted_tables"][0]
+        assert "request_access_packages" not in scope["restricted_tables"][0]
+
+    def test_query_switch_off_reports_no_access_but_not_a_filtered_table(self, policied_orders, monkeypatch):
+        _set_access_requests_switch(monkeypatch, False)
+        c = policied_orders["client"]
+        self._set_policy(self.NO_ROWS_POLICY)
+        blocked = c.post(
+            "/api/query",
+            json={"sql": "SELECT COUNT(*) AS n FROM orders"},
+            headers=_auth(policied_orders["team_a_token"]),
+        )
+        assert blocked.status_code == 200, blocked.text
+        scope = blocked.json()["row_scope"]
+        entry = scope["restricted_tables"][0]
+        assert entry == {"table": "orders", "restricted_by": "policy", "state": "no_access"}
+        dry = c.post(
+            "/api/query",
+            json={"sql": "SELECT COUNT(*) AS n FROM orders", "dry_run": True},
+            headers=_auth(policied_orders["team_a_token"]),
+        )
+        assert dry.status_code == 200, dry.text
+        assert dry.json()["row_scope"]["restricted_tables"] == [entry]
+        self._set_policy("SELECT * FROM orders WHERE list_contains($user_groups, 'TeamA')")
+        filtered = c.post(
+            "/api/query",
+            json={"sql": "SELECT COUNT(*) AS n FROM orders"},
+            headers=_auth(policied_orders["team_a_token"]),
+        )
+        assert filtered.status_code == 200, filtered.text
+        assert "restricted_tables" not in filtered.json()["row_scope"]
+
+    def test_table_detail_omits_the_row_count_for_a_no_access_reader(self, policied_orders):
+        from src.repositories import sync_state_repo
+
+        sync_state_repo().update_sync("orders", rows=5, file_size_bytes=2048, hash="h")
+        self._set_policy(self.NO_ROWS_POLICY)
+        c = policied_orders["client"]
+        blocked = c.get("/api/catalog/tables/orders", headers=_auth(policied_orders["team_a_token"]))
+        assert blocked.status_code == 200, blocked.text
+        assert blocked.json()["rows"] is None and blocked.json()["size_bytes"] is None
+        assert blocked.json()["restriction"]["state"] == "no_access"
+        admin = c.get("/api/catalog/tables/orders", headers=_auth(policied_orders["admin_token"])).json()
+        assert admin["rows"] == 5 and admin["restriction"] is None
+
+    def test_partial_table_still_returns_its_rows(self, policied_orders):
+        self._set_policy(self.MASKED_POLICY)
+        c = policied_orders["client"]
+        r = c.get("/api/v2/sample/orders?n=10", headers=_auth(policied_orders["team_a_token"]))
+        assert r.status_code == 200, r.text
+        assert len(r.json()["rows"]) == 3
 
 
 # ── /api/v2/scan (Arrow -- header, no JSON body to carry the field) ────────

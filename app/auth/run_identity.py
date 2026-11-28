@@ -7,12 +7,10 @@ from typing import Any
 
 from app.auth.admin_gate import run_with_gate_state
 
-KAI_ENGINE = "kai_engine"
 DOCKER_BROKER = "docker_broker"
 NATIVE_FOUNDATION = "native_foundation"
 
 _GATE_CLOSED_BY_TRANSPORT = {
-    KAI_ENGINE: False,
     DOCKER_BROKER: True,
     NATIVE_FOUNDATION: True,
 }
@@ -21,6 +19,7 @@ _GATE_CLOSED_BY_TRANSPORT = {
 OWNER_DEACTIVATED = "agent_owner_deactivated"
 AGENT_PAUSED = "agent_paused"
 TASK_YIELDED = "task_yielded"
+RUN_REFUSAL_HEADER = "x-agnes-run-refusal"
 
 
 def agent_is_paused(agent_id: Any) -> bool:

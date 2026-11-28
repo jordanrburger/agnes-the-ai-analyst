@@ -152,7 +152,7 @@ def _fetch_verify(base_url: str, headers: Dict[str, str]) -> Dict[str, Any]:
         # The shared SSRF validator speaks HTTP (HTTPException); this module's
         # contract is KeboolaVerifyError-only. Translate the rejection without
         # weakening the gate itself.
-        raise KeboolaVerifyError("verify_failed", str(exc.detail))
+        raise KeboolaVerifyError("verify_failed", str(exc.detail)) from exc
     try:
         resp = httpx.get(
             f"{base_url}/v2/storage/tokens/verify",
@@ -161,7 +161,7 @@ def _fetch_verify(base_url: str, headers: Dict[str, str]) -> Dict[str, Any]:
         )
     except httpx.HTTPError as exc:
         logger.warning("Keboola verify call failed: %s", type(exc).__name__)
-        raise KeboolaVerifyError("verify_failed", "Could not reach the Keboola stack to verify the token")
+        raise KeboolaVerifyError("verify_failed", "Could not reach the Keboola stack to verify the token") from exc
     if resp.status_code in (400, 401, 403):
         raise KeboolaVerifyError("invalid_token", "Keboola rejected the token")
     if resp.status_code != 200:
@@ -169,8 +169,8 @@ def _fetch_verify(base_url: str, headers: Dict[str, str]) -> Dict[str, Any]:
         raise KeboolaVerifyError("verify_failed", f"Keboola verify returned HTTP {resp.status_code}")
     try:
         return resp.json()
-    except ValueError:  # json.JSONDecodeError is a ValueError subclass
-        raise KeboolaVerifyError("verify_failed", "Keboola verify returned a non-JSON response")
+    except ValueError as err:
+        raise KeboolaVerifyError("verify_failed", "Keboola verify returned a non-JSON response") from err
 
 
 def _identity_from_payload(payload: Dict[str, Any], *, source: str = "header") -> VerifiedKeboolaIdentity:

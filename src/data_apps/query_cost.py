@@ -17,12 +17,6 @@ DEFAULT_PERIOD = "last_7_days"
 MAX_USERS_LISTED = 50
 
 
-def enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("data_app_query_cost"))
-
-
 def _window(period: str, today: date) -> tuple[date, date]:
     back, forward = PERIODS[period]
     return today - timedelta(days=back), today + timedelta(days=forward)
@@ -30,6 +24,18 @@ def _window(period: str, today: date) -> tuple[date, date]:
 
 def _midnight(day: date) -> datetime:
     return datetime(day.year, day.month, day.day, tzinfo=UTC)
+
+
+def _created(row: Mapping[str, Any]) -> datetime | None:
+    value = row.get("created_at")
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
 def _named(user_id: str | None) -> dict[str, Any]:
@@ -50,7 +56,11 @@ def build_report(row: Mapping[str, Any], period: str) -> dict[str, Any]:
 
     today = datetime.now(UTC).date()
     first, end = _window(period, today)
-    entries = audit_repo().data_app_query_totals(row["slug"], _midnight(first), _midnight(end))
+    start = _midnight(first)
+    created = _created(row)
+    if created is not None and created > start:
+        start = created
+    entries = audit_repo().data_app_query_totals(row["slug"], start, _midnight(end))
 
     by_day: dict[date, dict[str, int]] = {}
     by_user: dict[str | None, dict[str, int]] = {}

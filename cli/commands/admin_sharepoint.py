@@ -136,6 +136,7 @@ from rich.text import Text
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put
 from cli.commands.admin_sharepoint_access import access_app, webhook_secret_app
+from cli.commands.admin_sharepoint_labels import labels_app
 from cli.lib.terminal_text import terminal_plain, terminal_row, terminal_text
 from cli.lib.user_input import decode_user_text
 from cli.query_hints import sharepoint_connection_not_found_hint
@@ -157,6 +158,7 @@ admin_sharepoint_app.add_typer(collections_app, name="collections", rich_help_pa
 admin_sharepoint_app.add_typer(acl_app, name="acl", rich_help_panel=_SECTION_PERMISSIONS)
 admin_sharepoint_app.add_typer(graph_app, name="facts", rich_help_panel=_SECTION_CRAWLS)
 admin_sharepoint_app.add_typer(access_app, name="access", rich_help_panel=_SECTION_PERMISSIONS)
+admin_sharepoint_app.add_typer(labels_app, name="labels", rich_help_panel=_SECTION_PERMISSIONS)
 admin_sharepoint_app.add_typer(webhook_secret_app, name="webhook-secret", rich_help_panel=_SECTION_SETTINGS)
 site_app = typer.Typer(help="Register, remove and list a connection's SharePoint sites by URL.")
 admin_sharepoint_app.add_typer(site_app, name="site", rich_help_panel=_SECTION_SETTINGS)
@@ -1829,6 +1831,8 @@ def _fmt_facts_backlog_suffix(facts: Dict[str, Any]) -> str:
     limit = facts.get("provider_limit")
     if limit:
         return f" · [bold yellow]paused: provider limit ({limit.get('provider')})[/bold yellow]"
+    if facts.get("facts_waiting_for_ontology"):
+        return " · [bold yellow]waiting for an ontology (build one at /admin/ontology)[/bold yellow]"
     n = facts.get("facts_pending_documents")
     if not n:
         return ""
@@ -1972,7 +1976,9 @@ def _print_fleet_table(body: Dict[str, Any], *, show_all: bool) -> None:
     rows = body.get("connections") or []
     totals = body.get("totals") or {}
     scope = "all connections" if show_all else "active"
-    table = Table(title=terminal_text(f"SharePoint extraction fleet ({len(rows)} {scope}, as of {body.get('as_of', '')})"))
+    table = Table(
+        title=terminal_text(f"SharePoint extraction fleet ({len(rows)} {scope}, as of {body.get('as_of', '')})")
+    )
     table.add_column("CONNECTION", style="bold")
     table.add_column("PHASE")
     table.add_column("FILES DONE/SEEN", justify="right")
@@ -2457,6 +2463,31 @@ def crawl_config(
             f"schedule: {resolved_schedule.get('value')} (source: {resolved_schedule.get('source')}) "
             f"— next run: {next_run or 'not scheduled'}"
         )
+
+
+@scope_app.command("load")
+def scope_load(
+    connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
+    scope_id: str = typer.Argument(..., help="source_scope_id of a folder or drive scope"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Load a scope on a never-walked library without crawling the connection.
+
+    Starts a permission walk of the scope's drive alone. When it finishes, the content delta lists that drive
+    once and ingests what the connection's scopes on it cover; other drives keep syncing meanwhile. Watch it with
+    `agnes admin sharepoint access status` and `agnes admin sharepoint runs`. A drive that is already walked is
+    reported and left alone. Needs document mode.
+    """
+    resp = api_post(f"/api/admin/sharepoint/connections/{connection_id}/scopes/load", json={"scope_id": scope_id})
+    if resp.status_code not in (200, 202):
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body))
+    elif body["status"] == "drive_already_managed":
+        typer.echo(f"drive {body['drive_id']} is already walked; nothing started")
+    else:
+        typer.echo(f"drive {body['drive_id']}: job {body['job_id']}{' (already queued)' if body['deduped'] else ''}")
 
 
 @scope_app.command("set-mode")

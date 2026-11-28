@@ -18,6 +18,7 @@ _VOID = frozenset(
     | {"track", "wbr"}
 )
 _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
+_HEADING_TAG = re.compile(r"<h[1-6][\t\n\f\r />]", re.IGNORECASE)
 _CLOSES_P = _HEADINGS | frozenset(
     {"address", "article", "aside", "blockquote", "center", "details", "dialog", "dir", "div", "dl", "dd", "dt"}
     | {"fieldset", "figcaption", "figure", "footer", "form", "header", "hgroup", "hr", "li", "listing", "main"}
@@ -91,6 +92,8 @@ class TextNode:
 class TextScan:
     nodes: list[TextNode]
     joined: str
+    headings: list[int] = field(default_factory=list)
+    uncounted_headings: bool = False
 
     def find(self, needle: str, cap: int | None = None) -> list[tuple[TextNode, int]]:
         found: list[tuple[TextNode, int]] = []
@@ -294,6 +297,8 @@ def scan_text(text: str) -> TextScan:
     template_marks: list[int] = []
     controls: list[str] = []
     elements: list[tuple[str, str, int]] = []
+    headings: list[int] = []
+    uncounted = False
     pending_break = False
 
     def emit(stop: int) -> None:
@@ -391,10 +396,16 @@ def scan_text(text: str) -> TextScan:
         if name in _REFUSED:
             raise NotConvertible(f"<{name}>")
         closed = text[end - 2 : end] == "/>"
+        if name in _HEADINGS and (
+            foreign or template or controls or any(open_name in _HEADINGS for open_name, _, _ in elements)
+        ):
+            uncounted = True
         if foreign and closed:
             continue
         if name in _SKIPPED:
             _, cursor = _skip_raw(text, name, end)
+            if name == "noscript" and _HEADING_TAG.search(text, end, cursor):
+                uncounted = True
             run = cursor
             continue
         if foreign:
@@ -410,7 +421,9 @@ def scan_text(text: str) -> TextScan:
         elif name in _FORM_CONTROLS and not closed:
             controls.append(name)
         _open(elements, name, attributes, lt)
+        if name in _HEADINGS and not template and not controls:
+            headings.append(lt)
         if name in _BREAKS:
             pending_break = True
     emit(len(text))
-    return TextScan(nodes, SEPARATOR.join(pieces))
+    return TextScan(nodes, SEPARATOR.join(pieces), headings, uncounted)

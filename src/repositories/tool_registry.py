@@ -52,6 +52,7 @@ class ToolRegistryRepository:
         enabled: bool = True,
         projection_map: Optional[Dict[str, str]] = None,
         read_only_hint: Optional[bool] = None,
+        admin_read_only: Optional[bool] = None,
     ) -> None:
         if mode not in _VALID_MODES:
             raise ValueError(f"invalid mode: {mode}; must be one of {_VALID_MODES}")
@@ -135,6 +136,13 @@ class ToolRegistryRepository:
         rows = self.conn.execute(
             "SELECT * FROM tool_registry WHERE source_id = ? ORDER BY exposed_name",
             [source_id],
+        ).fetchall()
+        return self._rows_to_dicts(rows)
+
+    def list_named(self, source_id: str, original_name: str) -> List[Dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM tool_registry WHERE source_id = ? AND original_name = ? ORDER BY exposed_name",
+            [source_id, original_name],
         ).fetchall()
         return self._rows_to_dicts(rows)
 
@@ -278,3 +286,14 @@ class ToolRegistryRepository:
             [tool_id, *group_ids],
         ).fetchone()
         return row is not None
+
+    def mutating_granted_tool_ids_for_groups(self, group_ids: List[str]) -> set:
+        if not group_ids:
+            return set()
+        placeholders = ",".join("?" * len(group_ids))
+        rows = self.conn.execute(
+            f"SELECT DISTINCT tool_id FROM tool_grants WHERE group_id IN ({placeholders}) "
+            "AND COALESCE(allow_mutating, FALSE) = TRUE",
+            list(group_ids),
+        ).fetchall()
+        return {r[0] for r in rows}

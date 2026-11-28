@@ -4,8 +4,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { sectionTabsFor } from '../../bootstrap'
 import { toast } from '../../patterns/toast'
-import { ConfirmAction, IndexPage, SectionTabs } from '../../patterns'
+import { ConfirmAction, IndexPage, pluralize, SectionTabs } from '../../patterns'
 import { CreateSourcePanel } from '../../features/semantic-sources/CreateSourcePanel'
+import { EditSourcePanel } from '../../features/semantic-sources/EditSourcePanel'
 import { SourceTokenPanel } from '../../features/semantic-sources/SourceTokenPanel'
 import { semanticSourcesApi } from '../../features/semantic-sources/api'
 import {
@@ -16,6 +17,7 @@ import {
 import type {
   CreateSemanticSourceRequest,
   SemanticSource,
+  UpdateSemanticSourceRequest,
 } from '../../features/semantic-sources/types'
 import { humanError } from '../../api/errorMessages'
 import { useUrlSearchTerm } from '../../patterns/listState'
@@ -50,9 +52,11 @@ function SemanticSourcesRoute() {
   const queryClient = useQueryClient()
   const [deleting, setDeleting] = useState<SemanticSource | null>(null)
   const [creating, setCreating] = useState(false)
+  const [editing, setEditing] = useState<SemanticSource | null>(null)
   const [tokenFor, setTokenFor] = useState<SemanticSource | null>(null)
   const [removingToken, setRemovingToken] = useState<SemanticSource | null>(null)
   const vaultToken = bootstrap.switches?.semantic_source_vault_token === true
+  const powerbiImport = bootstrap.switches?.semantic_ossie_0_3 === true
   const { term: filter, setTerm: setFilter } = useUrlSearchTerm()
   const [writing, setWriting] = useState<readonly string[]>([])
   const beginWrite = useCallback((target: string) => {
@@ -143,17 +147,37 @@ function SemanticSourcesRoute() {
     mutationFn: (s: SemanticSource) => client.sync(s.id),
     onSuccess: (report) => {
       const invalidCount = (report.invalid || []).length
-      toast(
-        `Synced — written ${report.models_written ?? 0}, unchanged ${report.models_unchanged ?? 0}` +
-          (invalidCount ? `, ${invalidCount} invalid` : ''),
-        invalidCount ? 'error' : 'success',
-      )
+      const parts = [
+        `written ${report.models_written ?? 0}`,
+        `unchanged ${report.models_unchanged ?? 0}`,
+        report.models_detached
+          ? `kept your edited version of ${pluralize(report.models_detached, 'model')}`
+          : '',
+        (report.models_pruned || []).length ? `removed ${(report.models_pruned || []).length}` : '',
+        (report.models_skipped || []).length
+          ? `left out ${(report.models_skipped || []).length}`
+          : '',
+        invalidCount ? `${invalidCount} invalid` : '',
+      ].filter(Boolean)
+      toast(`Synced — ${parts.join(', ')}`, invalidCount ? 'error' : 'success')
       return invalidate()
     },
     onError: (e: Error) => {
       toast('Sync failed: ' + humanError(e), 'error')
       return invalidate()
     },
+  })
+
+  const update = useMutation({
+    mutationFn: ({ id, body }: { id: string; body: UpdateSemanticSourceRequest }) =>
+      client.update(id, body),
+    onSuccess: (_result, { id }) => {
+      toast('Source saved. The next sync applies its model choices.', 'success')
+      setEditing(null)
+      void queryClient.invalidateQueries({ queryKey: ['semantic-source-preview', id] })
+      return invalidate()
+    },
+    onError: (e: Error) => toast('Could not save the source: ' + humanError(e), 'error'),
   })
 
   const remove = useMutation({
@@ -204,6 +228,7 @@ function SemanticSourcesRoute() {
             writing.includes(syncTarget(s.id)),
             writing.includes(toggleTarget(s.id)),
             vaultToken ? setTokenFor : undefined,
+            setEditing,
           ),
         pinnedActions: true,
         messages: {
@@ -229,8 +254,17 @@ function SemanticSourcesRoute() {
         onOpenChange={setCreating}
         busy={create.isPending}
         vaultToken={vaultToken}
+        powerbiImport={powerbiImport}
         onSubmit={(body, token) => create.mutate({ body, token })}
         onValidationError={(message) => toast(message, 'error')}
+        loadPreview={client.preview}
+      />
+      <EditSourcePanel
+        source={editing}
+        saving={update.isPending}
+        loadPreview={client.preview}
+        onClose={() => setEditing(null)}
+        onSave={(id, body) => update.mutate({ id, body })}
       />
       <SourceTokenPanel
         source={tokenFor}

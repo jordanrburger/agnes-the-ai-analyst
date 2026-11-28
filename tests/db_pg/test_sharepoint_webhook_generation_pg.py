@@ -158,7 +158,7 @@ def test_a_burst_of_notifications_queues_one_site_group_refresh_until_it_runs(wo
     assert [j["idempotency_key"] for j in queued_now] == [f"{site_key}:again"]
 
 
-def test_notification_for_a_legacy_drive_takes_the_old_path(world, monkeypatch):
+def test_notification_for_an_unwalked_drive_bumps_no_generation(world, monkeypatch):
     handled = []
 
     async def record(connection_id, verified):
@@ -172,6 +172,56 @@ def test_notification_for_a_legacy_drive_takes_the_old_path(world, monkeypatch):
     assert handled == [(world["conn_id"], ["sub-l"])]
     assert _kinds(world) == {"sp-delta": [], "sp-content-delta": [], "sp-membership-part": []}
     assert _requested_gen(world, "drive-legacy") == 0
+
+
+def _received_decisions(world) -> list[tuple[str, list[str]]]:
+    import json
+
+    from src.repositories import audit_repo
+
+    rows, _cursor = audit_repo().query(
+        action="webhook.sharepoint_received", resource=f"source_connection:{world['conn_id']}", limit=10
+    )
+    params = [json.loads(r["params"]) if isinstance(r["params"], str) else r["params"] for r in rows]
+    return [(p["decision"], p.get("drive_ids", [])) for p in params]
+
+
+def _crawl_jobs(world) -> list[str]:
+    from src.repositories import jobs_repo
+
+    return [j["payload_json"]["connection_id"] for j in jobs_repo().list(kind="corpus-extraction")]
+
+
+def test_notification_for_a_drive_without_a_first_load_queues_no_crawl_of_the_connection(world):
+    _mark_managed(world, "drive-managed")
+
+    assert _notify(world, "sub-l").status_code == 202
+
+    assert _crawl_jobs(world) == []
+    assert _received_decisions(world) == [("unmanaged_drive", ["drive-legacy"])]
+
+
+def test_notification_naming_no_known_drive_still_reaches_the_crawl_path_of_a_walked_connection(world):
+    _mark_managed(world, "drive-managed")
+
+    assert _notify(world, "sub-unknown").status_code == 202
+
+    assert _crawl_jobs(world) == [world["conn_id"]]
+    assert all(decision != "unmanaged_drive" for decision, _drives in _received_decisions(world))
+
+
+def test_a_failed_generation_dispatch_still_falls_back_to_the_crawl_path(world, monkeypatch):
+    _mark_managed(world, "drive-managed")
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("dispatch failed")
+
+    monkeypatch.setattr("app.api.sharepoint_webhooks.dispatch_generation", fail)
+
+    assert _notify(world, "sub-m").status_code == 202
+
+    assert _crawl_jobs(world) == [world["conn_id"]]
+    assert all(decision != "unmanaged_drive" for decision, _drives in _received_decisions(world))
 
 
 def test_a_managed_drives_legacy_subscription_is_recreated_once_with_security(world):

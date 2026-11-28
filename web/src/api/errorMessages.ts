@@ -1,5 +1,6 @@
 import { ApiError, rawDetail } from './errors'
 import { formatBytes as bytesText } from '../patterns/numberFormat'
+import { pluralize } from '../patterns/pluralize'
 
 type Info = Record<string, unknown>
 type Message = string | ((info: Info) => string)
@@ -40,14 +41,44 @@ export function filesUnavailableMessage(reason: unknown): string {
   )
 }
 
+export function audienceExceededMessage({ message, hint }: Info): string {
+  const reason =
+    typeof message === 'string' && message.trim()
+      ? message.trim()
+      : "The service account for this artifact's live data cannot serve everyone selected."
+  const nextStep =
+    typeof hint === 'string' && hint.trim()
+      ? hint.trim()
+      : "Remove the affected recipients or ask an admin to widen the service account's audience."
+  return `${reason}${/[.!?]$/.test(reason) ? '' : '.'} ${nextStep}`
+}
+
+function idleLimit(seconds: number): string | null {
+  if (!Number.isFinite(seconds) || seconds < 60) return null
+  const hours = seconds / 3600
+  return Number.isInteger(hours)
+    ? pluralize(hours, 'hour')
+    : pluralize(Math.floor(seconds / 60), 'minute')
+}
+
 const MESSAGES: Record<string, Message> = {
+  full_data_access_required:
+    'This needs Full data access, which only a super admin grants. Ask one of them if your work needs it.',
+  access_request_delivery_failed: 'The request could not be delivered. Try again in a few minutes.',
+  access_request_destination_invalid:
+    'The request form address is not set up correctly. Ask an admin to fix it.',
+  access_requests_off: 'Requesting access is not turned on for this instance.',
+  reason_too_long: 'The reason is too long. Keep it under 500 characters.',
+  tables_required: 'Pick at least one table to ask access for.',
+  tables_not_restricted: 'One of these tables is no longer restricted for you. Reload the page.',
   computers_disabled: 'Computers are not turned on for this instance. Ask an admin to enable them.',
   computers_runner_unavailable:
     'The host that runs computers is not reachable right now. Try again in a moment.',
   computer_not_ready: 'The computer is still starting. Try again in a moment.',
   computer_capacity:
-    'The host has no room to run another computer: every slot is in use. Hibernate a computer you do not need, or try again later.',
-  computer_limit_per_owner: 'You already have as many computers as allowed. Remove one first.',
+    'The host that runs computers is already running as many as it allows. Try again once one has gone to sleep, or ask an admin to raise the limit.',
+  computer_limit_per_owner:
+    'You have reached your computer limit. Your agents can share the computer you have, or an admin can raise the limit.',
   not_a_directory: 'That is not a folder on this computer. Pick a folder from the list.',
   computers_runner_error:
     'The host that runs computers refused that. Try again, and ask an admin if it keeps failing.',
@@ -68,8 +99,6 @@ const MESSAGES: Record<string, Message> = {
   already_saved: 'That recording is already saved as a draft skill in your Library.',
   test_in_progress: 'A test run is already going on this computer. Wait for it to finish.',
   computer_browser_disabled: 'Computer browsers are not turned on for this instance.',
-  computer_teach_disabled: 'Teaching a task is not turned on for this instance.',
-  computer_logins_disabled: 'Saved logins are not turned on for this instance.',
   login_exists: 'That username is already saved for that site.',
   login_not_found: 'That saved login no longer exists.',
   too_many_logins: 'This computer holds as many saved logins as allowed. Remove one first.',
@@ -97,7 +126,8 @@ const MESSAGES: Record<string, Message> = {
   external_url_requires_linked: 'An address can only be set on a linked app.',
   invalid_repo_mode: 'Choose whether the app is hosted by Agnes or linked.',
   nothing_to_update: 'There is nothing to save yet. Change something first.',
-  owner_cannot_author: 'The owner of an app does not need to be added as an author.',
+  owner_cannot_author:
+    "The app's owner is no longer allowed to build apps, so code cannot be pushed to this app. Ask an admin to add the owner to a group with Build apps in Access.",
   not_a_draft: 'This action only applies to a draft.',
   parent_is_draft: 'A draft cannot have its own drafts. Create the draft from the main app.',
   invalid_branch: 'That branch name cannot be used. Pick a simpler branch name.',
@@ -151,6 +181,19 @@ const MESSAGES: Record<string, Message> = {
   admin_required_for_app_size:
     'Only an admin can change the size of an app. Ask an admin to do it.',
   idle_timeout_range: 'Choose an idle time between 1 minute and 48 hours.',
+  idle_timeout_above_limit: (info) => {
+    const limit = idleLimit(Number(info.max_idle_timeout_s))
+    return limit
+      ? `Choose an idle time of ${limit} or less, or ask an admin to set a longer one.`
+      : 'That idle time is longer than owners can set. Ask an admin to set it.'
+  },
+  admin_required_for_pause: 'Only an admin can set pause mode. Ask an admin to do it.',
+  stop_paused_after_above_limit: (info) => {
+    const limit = idleLimit(Number(info.stop_paused_after_s))
+    return limit
+      ? `Choose ${limit} or less, or ask an admin to keep the app's memory longer.`
+      : "Only an admin can keep a paused app's memory that long. Ask an admin to set it."
+  },
   invalid_env_name: `Variable names ${NAME_RULES}.`,
   reserved_env_name: reservedName,
   env_value_too_large: 'That value is too long. A variable value can be at most 2 KiB.',
@@ -159,6 +202,8 @@ const MESSAGES: Record<string, Message> = {
   reserved_secret_name: reservedName,
   secret_value_too_large: 'That secret is too long. A secret value can be at most 8 KiB.',
   too_many_secrets: 'This app has reached its limit of 64 secrets. Remove one first.',
+  token_owner_contains_secret:
+    'This field holds the token itself. Type who owns the token, such as a team or a technical account.',
   secret_not_found: 'That secret no longer exists. Reload the page to see the current list.',
   secrets_unreadable:
     'The stored secrets could not be read. Ask an admin to check the key that protects secrets on this instance.',
@@ -182,6 +227,10 @@ const MESSAGES: Record<string, Message> = {
   prod_on_draft: 'A draft cannot be promoted or rolled back this way. Deploy it again instead.',
   broad_share_needs_confirmation:
     'This app is shared broadly, so this change needs your confirmation. Retry and confirm when asked.',
+  service_app_share_needs_confirmation:
+    'This app runs as a service account, so everyone it is shared with sees what that account can see. Retry and confirm when asked.',
+  service_app_share_admin_only:
+    'Only an admin shares an app that runs as a service account. Ask an admin to share it.',
   recipient_missing_package_grant:
     'Some people you share with have no access to the data this app uses. Grant them access first, or retry and confirm when asked.',
   data_app_files_unavailable: (info) => filesUnavailableMessage(info.reason),
@@ -248,6 +297,7 @@ const MESSAGES: Record<string, Message> = {
     "A mapping table cannot be read by this policy's data source. Check its source, query mode and enforcement mode before saving.",
   resource_not_found: 'That item no longer exists, or you no longer have access to it.',
   resource_not_shareable: 'This cannot be shared.',
+  audience_exceeded: audienceExceededMessage,
   group_not_shareable: 'You cannot share with that group. Pick another one.',
   unknown_user: 'No one with that email exists on this instance. Check the address.',
   invalid_level: 'Pick a valid access level.',
@@ -262,6 +312,18 @@ const MESSAGES: Record<string, Message> = {
   group_not_allowed: 'That group is too broad to hold edit rights. Pick a specific group.',
   draft_has_no_collaborators: 'Collaborators are set on the app itself, not on a draft.',
   forbidden: 'You do not have permission to do that. Ask the owner of the app or an admin.',
+  people_disabled: 'The People section is switched off on this instance.',
+  capability_name_taken: 'You already have a capability with this name.',
+  capability_name_invalid: 'Give it a name of 1 to 80 characters.',
+  capability_limit: 'You already have 50 capabilities. Retire one first.',
+  capability_holder_forbidden: 'You can only declare a capability for an agent you own.',
+  capability_not_found: 'This capability no longer exists. Reload the page to see what is current.',
+  capability_state_invalid:
+    'This capability has changed meanwhile. Reload the page to see what is current.',
+  capability_evidence_not_found: 'This question is no longer open.',
+  capability_evidence_decided: 'You already answered this. Reload the Inbox to see it.',
+  capability_evidence_choice_invalid:
+    'That capability can no longer be picked. Pick another one, or answer Yes without one.',
 }
 
 const CODE_SHAPE = /^[a-z][a-z0-9_]*$/

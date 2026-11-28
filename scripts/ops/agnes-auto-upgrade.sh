@@ -326,11 +326,10 @@ remove_superseded_images() {
     local -a configured_refs gc_refs
     env_snapshot="$(cat /opt/agnes/.env 2>/dev/null)" || return 0
     active_env="$(grep -v '^[[:space:]]*#' <<< "$env_snapshot" || true)"
-    [ -z "$(_env_snapshot_values 'KAI_SANDBOX_IMAGES' <<< "$active_env" | tr -d '{}[:space:]')" ] || return 0
     grep -qE '^[[:space:]]*(export[[:space:]]+)?[A-Z0-9_]+_IMAGES?[[:space:]]*:' <<< "$env_snapshot" && return 0
     configured="$(_env_snapshot_values '[A-Z0-9_]+_IMAGE' <<< "$env_snapshot" \
       && _snapshot_app_images <<< "$env_snapshot")" || return 0
-    gc_targets="$(_env_snapshot_values 'KAI_AGENT_IMAGE|DISPATCHER_IMAGE' <<< "$env_snapshot")" || return 0
+    gc_targets="$(_env_snapshot_values 'DISPATCHER_IMAGE' <<< "$env_snapshot")" || return 0
     mapfile -t configured_refs <<< "$IMAGE"$'\n'"$configured"
     mapfile -t gc_refs <<< "$IMAGE"$'\n'"$gc_targets"
     in_use="$(docker ps -a -q | xargs -r docker inspect -f '{{.Image}}')" || return 0
@@ -464,9 +463,9 @@ if provider is None:
 if not isinstance(provider, str):
     refuse("invalid")
 provider = provider.strip()
-if provider and provider not in {"docker", "kai-agent"}:
+if provider and provider != "docker":
     refuse("unsupported")
-print(provider or "kai-agent")
+print(provider or "none")
 PY
     ); then
         PROVIDER_ERROR="$CHAT_PROVIDER"
@@ -474,14 +473,14 @@ PY
     fi
 fi
 if [ -z "$PROVIDER_ERROR" ]; then
-    case "$CHAT_PROVIDER" in docker|kai-agent) ;; *) PROVIDER_ERROR=unsupported ;; esac
+    case "$CHAT_PROVIDER" in docker|none) ;; *) PROVIDER_ERROR=unsupported ;; esac
 fi
 if [ -n "$PROVIDER_ERROR" ]; then
     case "$PROVIDER_ERROR" in
         dependency) PROVIDER_ERROR="application image is missing the PyYAML dependency; restore the supported application image" ;;
         unreadable) PROVIDER_ERROR="writable instance.yaml is unreadable; verify the state mount and application-user read permissions" ;;
         invalid) PROVIDER_ERROR="writable instance.yaml is invalid; correct its YAML mapping and chat.provider string" ;;
-        unsupported) PROVIDER_ERROR="chat provider is unsupported; set the deployment pin or writable chat.provider to docker or kai-agent" ;;
+        unsupported) PROVIDER_ERROR="chat provider is unsupported; set the deployment pin or writable chat.provider to docker" ;;
         *) PROVIDER_ERROR="provider runtime could not start; verify the pinned application image, Docker daemon and read-only state mount" ;;
     esac
     send_rollout_alert "agnes-auto-upgrade: $PROVIDER_ERROR; keeping the running release"
@@ -555,14 +554,6 @@ publish_config_hash() {
     && mv -f "$CONFIG_HASH_FILE.new" "$CONFIG_HASH_FILE" \
     || logger -t agnes-auto-upgrade "WARN: could not write $CONFIG_HASH_FILE — /api/version keeps reporting the previous config_hash"
 }
-
-KAI_E2B_KEY_SYNC=/opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh
-if [ -n "$EXTRACT_CID" ]; then
-  mkdir -p "$(dirname "$KAI_E2B_KEY_SYNC")"
-  extract_host_artifact scripts/ops/agnes-kai-e2b-key-sync.sh "$KAI_E2B_KEY_SYNC" \
-    && chmod 0755 "$KAI_E2B_KEY_SYNC" \
-    || logger -t agnes-auto-upgrade "WARN: failed to refresh agnes-kai-e2b-key-sync.sh from $IMAGE -- keeping existing"
-fi
 
 COMPUTERS_HOST=/opt/agnes/scripts/ops/agnes-computers-host.sh
 if [ -n "$EXTRACT_CID" ]; then
@@ -790,10 +781,6 @@ fi
 if [ -f /opt/agnes/docker-compose.gcp-logging.yml ] && [ ! -f /opt/agnes/.gcp-logging-ok ]; then
   if agnes_gcp_logging_probe /opt/agnes "$IMAGE"; then
     logger -t agnes-auto-upgrade "Cloud Ops Agent is receiving on 127.0.0.1:24224 — arming the Cloud Logging overlay"
-    if [ -f /opt/agnes/docker-compose.kai-agent.yml ]; then
-      agnes_kai_overlay_adopt_gcp_logging /opt/agnes \
-        || logger -t agnes-auto-upgrade "WARN: kai-agent engine logs stay on the local json-file driver — could not add the Cloud Logging driver to docker-compose.kai-agent.yml"
-    fi
   else
     logger -t agnes-auto-upgrade "WARN: docker-compose.gcp-logging.yml is present but nothing is listening on 127.0.0.1:24224 (is the Cloud Ops Agent installed and running? it is installed by the boot startup script, so a VM that has not rebooted since enable_gcp_logging landed will not have it) — leaving the Cloud Logging overlay disabled rather than forwarding every line into a socket nobody reads"
   fi
@@ -851,11 +838,6 @@ esac
 # here would stop the sandbox runner on the next tick and 503 every chat
 # session on a VM whose chat was fine a moment earlier.
 [ "$CHAT_PROVIDER" = "docker" ] && APPS_PROFILE_WANTED=1
-# Third consumer: the kai-agent engine's local Docker sandbox backend. Its
-# E2B-compatible gateway lives in the same sidecar, and the startup script
-# writes the gateway key into .env only for that backend — so the key's
-# presence is the enablement signal, exactly like AGNES_DATA_APPS_ENABLED.
-[ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && APPS_PROFILE_WANTED=1
 # Guard the append: COMPOSE_PROFILES in .env is already folded into flags
 # above, so a VM carrying `apps` there would otherwise get it twice.
 if [ "$APPS_PROFILE_WANTED" = "1" ] && [[ " ${PROFILE_ARGS[*]-} " != *" apps "* ]]; then
@@ -927,19 +909,6 @@ if [ -n "$DATA_APPS_RUNTIME_IMAGE" ]; then
     esac
 fi
 
-# Same for the kai sandbox image (the engine's docker sandbox backend): not a
-# compose service either, so the pull above never sees it. The startup script
-# pre-pulls it at boot; pulling here too means a host whose boot-time pull
-# failed catches up on the next tick instead of on the first chat (inline,
-# inside the gateway's Docker call), and a KAI_SANDBOX_IMAGE bump that reached
-# .env lands without waiting for the first chat either. Gated on the gateway
-# key like the `apps` profile above; same best-effort posture.
-KAI_SANDBOX_IMAGE="$(_env_get KAI_SANDBOX_IMAGE)"
-if [ -n "$KAI_SANDBOX_IMAGE" ] && [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ]; then
-    docker pull "$KAI_SANDBOX_IMAGE" >/dev/null 2>&1 \
-      || logger -t agnes-auto-upgrade "WARN: could not pre-pull kai sandbox image $KAI_SANDBOX_IMAGE"
-fi
-
 METADATA_HARDEN=/opt/agnes/scripts/ops/agnes-metadata-harden.sh
 if [ -n "$EXTRACT_CID" ]; then
     mkdir -p "$(dirname "$METADATA_HARDEN")"
@@ -949,16 +918,6 @@ if [ -n "$EXTRACT_CID" ]; then
         logger -t agnes-auto-upgrade "WARN: failed to extract scripts/ops/agnes-metadata-harden.sh from $IMAGE — keeping existing $METADATA_HARDEN" \
           || echo "WARN: failed to extract scripts/ops/agnes-metadata-harden.sh from $IMAGE" >&2
     fi
-fi
-
-# Keep the kai sandbox bridge cut off from the cloud metadata server. The
-# startup script installs the DOCKER-USER rule at boot; the rule is bound to
-# the network's subnet, so a network recreated since (prune + compose up)
-# would sit unprotected until the next boot — re-applying the idempotent
-# helper here closes that window within one tick. Same gate as the pull.
-if [ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && [ -x /opt/agnes/scripts/ops/agnes-metadata-harden.sh ]; then
-    /opt/agnes/scripts/ops/agnes-metadata-harden.sh agnes-kai-sandbox "kai sandbox" >/dev/null 2>&1 \
-      || logger -t agnes-auto-upgrade "WARN: kai-sandbox metadata hardening helper failed"
 fi
 
 SANDBOX_NETWORKS="agnes-apps"
@@ -980,25 +939,6 @@ if [ -x "$METADATA_HARDEN" ]; then
               || printf '%s\n' "$METADATA_HARDEN_OUTPUT" >&2
         fi
     done
-fi
-
-# Retry the optional kai-agent engine on EVERY tick it is found down, not
-# only when drift is detected: an engine that failed at boot (bad image,
-# failed migrate) would otherwise stay down until something unrelated about
-# the machine changed, because the drift-gated recreate below never fires on
-# a no-change tick. Gated on the engine NOT already running — an
-# unconditional `up -d kai-agent` would re-run the one-shot migrator (its
-# service_completed_successfully dependency) every 5 minutes forever, a
-# needless container start + DB connection per tick on a healthy box.
-# Targeted at the engine service so this cannot recreate app services and
-# bypass the sync-defer guard below; compose brings the engine's own
-# dependencies (its postgres + one-shot migrate) with it. Tolerant, same
-# posture as the pull above.
-if [[ ":$COMPOSE_FILE:" == *":docker-compose.kai-agent.yml:"* ]]; then
-    if [ -z "$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ps -q --status running kai-agent 2>/dev/null)" ]; then
-        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d kai-agent >/dev/null 2>&1 \
-            || logger -t agnes-auto-upgrade "WARN: kai-agent engine sidecar failed to start; retrying next tick"
-    fi
 fi
 
 # The egress proxy gets the same every-tick down-retry, for a sharper reason:
@@ -1051,11 +991,9 @@ fi
 # deployments never define `worker`/`gateway` at all, so this always
 # prints nothing there — the one-shot recreate path below is unchanged.
 list_api_replicas() {
-    local services
-    services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null) || return 0
-    grep -qx worker <<<"$services" || return 0
-    grep -qx gateway <<<"$services" || return 0
-    grep -E '^api[0-9]+$' <<<"$services" | sort || true
+    grep -qx worker <<<"$RESOLVED_SERVICES" || return 0
+    grep -qx gateway <<<"$RESOLVED_SERVICES" || return 0
+    grep -E '^api[0-9]+$' <<<"$RESOLVED_SERVICES" | sort || true
 }
 
 # wait_for_readyz: polls /readyz INSIDE the replica's own container — api
@@ -1102,13 +1040,42 @@ recreate_role_split() {
 
     local svc
     for svc in "$@"; do
-        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps "$svc"
+        if ! docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps "$svc"; then
+            send_rollout_alert "agnes-auto-upgrade: ABORTED role-split rolling recreate — docker compose up -d --no-deps $svc exited non-zero. Remaining api replicas left on the previous image."
+            return 1
+        fi
         if ! wait_for_readyz "$svc"; then
             send_rollout_alert "agnes-auto-upgrade: ABORTED role-split rolling recreate — $svc did not report /readyz ready within ${READYZ_POLL_TIMEOUT}s. Remaining api replicas left on the previous image."
             return 1
         fi
         logger -t agnes-auto-upgrade "rolling recreate: $svc ready, proceeding"
     done
+    converge_proxy_alone || return 1
+}
+
+proxy_up_and_serving() {
+    docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-deps "$1" </dev/null || return 1
+    local waited=0
+    while :; do
+        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} exec -T "$1" wget -qO /dev/null -T 3 http://127.0.0.1:2019/config/ </dev/null 2>/dev/null && return 0
+        [ "$waited" -ge "$PROXY_READY_TIMEOUT" ] && return 1
+        sleep 1
+        waited=$((waited + 1))
+    done
+}
+
+PROXY_READY_TIMEOUT="${AGNES_AUTO_UPGRADE_PROXY_TIMEOUT:-20}"
+case "$PROXY_READY_TIMEOUT" in
+    ''|*[!0-9]*|?????*) PROXY_READY_TIMEOUT=20 ;;
+esac
+converge_proxy_alone() {
+    local proxy
+    while IFS= read -r proxy; do
+        proxy_up_and_serving "$proxy" && continue
+        proxy_up_and_serving "$proxy" && continue
+        send_rollout_alert "agnes-auto-upgrade: ABORTED role-split rollout — $proxy did not come back serving its configuration after two attempts once the api replicas were rolled; the remaining services were not converged."
+        return 1
+    done < <(grep -xE 'caddy|caddy-mtier' <<<"$RESOLVED_SERVICES" || true)
 }
 
 # sync_or_refresh_busy: populates the DEFER_REASON array (global) and
@@ -1124,14 +1091,12 @@ recreate_role_split() {
 # worse than interrupting a hypothetical sync.
 premigrate_new_image() {
     [ -n "$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ps -q 2>/dev/null | head -1)" ] || return 0
-    local services
-    services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null || true)
-    grep -qx migrate <<<"$services" || return 0
+    grep -qx migrate <<<"$RESOLVED_SERVICES" || return 0
     if [ "$(cat "$PREMIGRATE_FAILED_MARKER" 2>/dev/null || true)" = "$TAG_ID" ]; then
         echo "$(date): pre-migration of $IMAGE ($TAG_ID) failed on an earlier tick - holding the running stack until a new image arrives"
         return 1
     fi
-    if grep -qx postgres <<<"$services"; then
+    if grep -qx postgres <<<"$RESOLVED_SERVICES"; then
         docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d --no-recreate --wait postgres >/dev/null 2>&1 || true
     fi
     if (umask 077 && docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} run --rm --no-deps -T migrate >"$PREMIGRATE_LOG" 2>&1); then
@@ -1178,6 +1143,11 @@ sync_or_refresh_busy() {
 # environment `up`/`ps` below will use. Single-container deployments never
 # define `worker`/`gateway`, so API_REPLICAS is always empty there and the
 # one-shot recreate path is exercised unchanged.
+if ! RESOLVED_SERVICES=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null) \
+    && ! RESOLVED_SERVICES=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null); then
+    logger -t agnes-auto-upgrade "WARN: docker compose config --services failed twice; skipping this tick so the topology is not guessed"
+    exit 0
+fi
 API_REPLICAS=()
 while IFS= read -r _api_svc; do
     [ -n "$_api_svc" ] && API_REPLICAS+=("$_api_svc")
@@ -1189,11 +1159,11 @@ if [ "${#API_REPLICAS[@]}" -ge 1 ]; then
     # them is a valid drift reference; `worker` is never gated behind the
     # tls/gcplogs profile logic above, unlike `app` itself under mtier
     # (profiles: ["standalone"], never started there).
-    DRIFT_REF_SERVICES=(worker)
+    DRIFT_REF_SERVICES=(worker gateway "${API_REPLICAS[@]}")
 else
     ROLE_SPLIT=0
     DRIFT_REF_SERVICES=(app)
-    _services=$(docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} config --services 2>/dev/null || true)
+    _services=$RESOLVED_SERVICES
     if ! grep -qx app <<<"$_services" && grep -qx worker <<<"$_services"; then
         DRIFT_REF_SERVICES=()
         while IFS= read -r _ref_svc; do
@@ -1230,6 +1200,7 @@ CONFIG_MARKER=/opt/agnes/.agnes-config-applied
 # First-deferred-tick timestamp for the drift now pending (see the defer
 # guard below). Absent = nothing has been deferred since the last recreate.
 DEFER_MARKER=/opt/agnes/.agnes-upgrade-deferred-since
+ROLLOUT_MARKER=/opt/agnes/.agnes-rollout-pending
 PREMIGRATE_FAILED_MARKER=/opt/agnes/.agnes-premigrate-failed
 PREMIGRATE_LOG=/opt/agnes/.agnes-premigrate-failed.log
 if [ ! -f "$CONFIG_MARKER" ]; then
@@ -1243,10 +1214,14 @@ else
     publish_config_hash
 fi
 
-if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
+ROLLOUT_PENDING=0
+[ -f "$ROLLOUT_MARKER" ] && ROLLOUT_PENDING=1
+
+if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ] || [ "$ROLLOUT_PENDING" = "1" ]; then
     REASON=()
     [ "$IMAGE_DRIFT" = "1" ] && REASON+=("image drift")
     [ "$CONFIG_DRIFT" = "1" ] && REASON+=("config files")
+    [ "$ROLLOUT_PENDING" = "1" ] && REASON+=("unfinished rollout")
 
     # Sync-in-flight defer guard. ``docker compose up -d`` recreates the
     # uvicorn worker, which kills any in-flight extractor / materialized
@@ -1347,42 +1322,17 @@ if [ "$IMAGE_DRIFT" = "1" ] || [ "$CONFIG_DRIFT" = "1" ]; then
     # so the next tick re-detects the same pending drift and retries; the
     # remaining api replicas are left serving the previous image.
     if [ "$ROLE_SPLIT" = "1" ]; then
+        : > "$ROLLOUT_MARKER"
         if ! recreate_role_split "${API_REPLICAS[@]}"; then
             echo "$(date): role-split rolling recreate ABORTED (${REASON[*]}) — see logs/alert" >&2
             exit 1
         fi
-        # The rolling recreate touches only worker/gateway/api replicas, and
-        # the every-tick retry above only starts a DOWN engine — so on a VM
-        # that is both role-split and kai-agent-enabled, an engine image bump
-        # would otherwise never land via the tick. Recreate it tolerantly
-        # here; `up -d kai-agent` no-ops when nothing about it drifted.
-        if [[ ":$COMPOSE_FILE:" == *":docker-compose.kai-agent.yml:"* ]]; then
-            docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d kai-agent >/dev/null 2>&1 \
-                || logger -t agnes-auto-upgrade "WARN: kai-agent engine sidecar failed to recreate after the role-split rollout; next tick retries"
-        fi
-    elif [[ ":$COMPOSE_FILE:" == *":docker-compose.kai-agent.yml:"* ]]; then
-        # The optional kai-agent engine overlay (startup-script section 4c)
-        # must not gate the app's recreate: the engine's one-shot migrate is
-        # a hard start condition for the ENGINE service, and under `set -e`
-        # a broken engine image or failed migration would abort this tick
-        # right here — config marker never written, self-update below never
-        # runs. Mirror the startup script's split: base stack strictly with
-        # the overlay filtered out, then the full list tolerantly.
-        _kai_full_compose_file="$COMPOSE_FILE"
-        COMPOSE_FILE=$(printf '%s' "$COMPOSE_FILE" | tr ':' '\n' \
-            | grep -vx 'docker-compose.kai-agent.yml' | paste -sd: -)
-        export COMPOSE_FILE
-        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d ${SCALE_ARGS[@]+"${SCALE_ARGS[@]}"}
-        COMPOSE_FILE="$_kai_full_compose_file"
-        export COMPOSE_FILE
-        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d ${SCALE_ARGS[@]+"${SCALE_ARGS[@]}"} \
-            || logger -t agnes-auto-upgrade "WARN: kai-agent engine sidecar failed to start; base stack recreated — next tick retries"
-    else
-        docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d ${SCALE_ARGS[@]+"${SCALE_ARGS[@]}"}
     fi
+    docker compose ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} up -d ${SCALE_ARGS[@]+"${SCALE_ARGS[@]}"}
     # Record the config hash that is now in effect — config drift is
     # declared against this marker on subsequent ticks.
     printf '%s\n' "$CONFIG_AFTER" > "$CONFIG_MARKER"
+    rm -f "$ROLLOUT_MARKER"
     publish_config_hash
     # This drift is applied — the next deferral starts its own clock.
     rm -f "$DEFER_MARKER"

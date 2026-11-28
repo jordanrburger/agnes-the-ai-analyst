@@ -12,10 +12,9 @@ const channel = (id: string) =>
   }) as WatchChannel
 
 describe('quickPlan', () => {
-  it('says Agnes creates the watcher agent and makes it the default', () => {
+  it('plans a new Inbox channel when there is none', () => {
     const plan = quickPlan([], null, [], false)
     expect(plan.kind).toBe('new')
-    expect(plan.summary).toMatch(/Agnes creates this agent and makes it your default/)
   })
 
   it('says a reused agent becomes the default', () => {

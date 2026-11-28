@@ -7,6 +7,7 @@ from typing import Any
 from src.workflows import contracts as contract_registry
 from src.workflows import data_sources
 from src.workflows import definition_view as view
+from src.workflows import web_sources
 from src.workflows.actions.common import Destination
 from src.workflows.actions.errors import ActionBlocked
 from src.workflows.engine.executors import StepContext
@@ -108,6 +109,21 @@ def _reply_input(step_bodies: Mapping[str, Any], body: Mapping[str, Any]) -> dic
     return {"from": [*(given.get("to") or []), *(given.get("cc") or [])]}
 
 
+def agent_data_sources(body: Mapping[str, Any], bindings: Mapping[str, Any]) -> list[dict[str, Any]]:
+    data = body.get("data")
+    if not isinstance(data, Mapping):
+        return []
+    out: list[dict[str, Any]] = []
+    for table in data.get("tables") or []:
+        out.append({"kind": "agnes_table", "value": table if isinstance(table, str) else None})
+    for raw in data.get("collections") or []:
+        match = _REF.match(raw) if isinstance(raw, str) else None
+        bound = bindings.get(match.group(1)) if match is not None else None
+        value = bound.get("collection") if isinstance(bound, Mapping) else None
+        out.append({"kind": "collection", "value": value if isinstance(value, str) else None})
+    return out
+
+
 def read_sources_of(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
     raw_bindings = definition.get("bindings")
     bindings: Mapping[str, Any] = raw_bindings if isinstance(raw_bindings, Mapping) else {}
@@ -115,6 +131,11 @@ def read_sources_of(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
     step_bodies = dict(steps)
     out: list[dict[str, Any]] = []
     for _name, body in steps:
+        if "agent" in body:
+            hosts = (body.get("profile") or {}).get("egress_allow") if isinstance(body.get("profile"), dict) else None
+            for host in hosts if isinstance(hosts, list) else []:
+                out.append({"kind": web_sources.SOURCE_KIND, "value": host if isinstance(host, str) else None})
+            out.extend(agent_data_sources(body, bindings))
         names = [body.get("call") or body.get("action")] if ("call" in body or "action" in body) else []
         names += list(body.get("tools") or []) if isinstance(body.get("tools"), list) else []
         for tool in names:
@@ -124,7 +145,7 @@ def read_sources_of(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
                 continue
             if contract.effect != "read" or contract.source_label is None:
                 continue
-            if contract.name == data_sources.QUERY:
+            if contract.name in data_sources.SQL_CONTRACTS:
                 sql = (body.get("input") or {}).get("sql")
                 out.extend({"kind": src["kind"], "value": src["value"]} for src in data_sources.query_sources(sql))
                 continue
@@ -163,7 +184,7 @@ def enforce(ctx: StepContext, contract: contract_registry.ActionContract, destin
             "a nested workflow reads a source that cannot be identified, so what this destination may see is unknown",
             code="disclosure_blocked",
         )
-    targets = {(contract.audience_kind, d.value) for d in destinations}
+    targets = {(contract.audience_kind, d.disclosed_as) for d in destinations}
     acknowledged = acknowledged_keys(acknowledgements)
     for pair in result.disclosure.get("blocked", []):
         if _resolved_side(definition, pair.get("destination")) in targets:

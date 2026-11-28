@@ -5,9 +5,8 @@
   --folder-radius: var(--ds-radius-card);
   --folder-back: color-mix(in oklch, var(--sheet-tone) 22%, var(--ds-surface));
   --folder-back-deep: color-mix(in oklch, var(--sheet-tone) 30%, var(--ds-surface));
-  --folder-glass: color-mix(in oklch, var(--ds-surface) 72%, transparent);
-  --folder-glass-deep: color-mix(in oklch, var(--ds-surface) 86%, transparent);
-  --folder-sheen: color-mix(in srgb, white 70%, transparent);
+  --folder-front: color-mix(in oklch, var(--sheet-tone) 14%, var(--ds-surface));
+  --folder-front-deep: color-mix(in oklch, var(--sheet-tone) 19%, var(--ds-surface));
   --folder-edge: color-mix(in srgb, white 55%, transparent);
   --folder-tab-top: var(--folder-back);
   position: relative;
@@ -24,9 +23,8 @@
 :root[data-theme='dark'] .space-folder-card {
   --folder-back: color-mix(in oklch, var(--sheet-tone) 22%, var(--ds-surface));
   --folder-back-deep: color-mix(in oklch, var(--sheet-tone) 28%, var(--ds-surface));
-  --folder-glass: color-mix(in oklch, var(--ds-surface) 52%, transparent);
-  --folder-glass-deep: color-mix(in oklch, var(--ds-surface) 68%, transparent);
-  --folder-sheen: color-mix(in srgb, white 9%, transparent);
+  --folder-front: color-mix(in oklch, var(--sheet-tone) 26%, var(--ds-surface));
+  --folder-front-deep: color-mix(in oklch, var(--sheet-tone) 32%, var(--ds-surface));
   --folder-edge: color-mix(in srgb, white 14%, transparent);
   --folder-tab-top: color-mix(in oklch, var(--sheet-tone) 30%, var(--ds-surface));
 }
@@ -165,41 +163,25 @@
   bottom: 0;
   left: 0;
   z-index: 3;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  min-width: 0;
-  min-height: 36px;
+  height: 24%;
   border-radius: var(--folder-radius);
-  background:
-    linear-gradient(180deg, var(--folder-sheen) 0%, transparent 38%),
-    linear-gradient(180deg, var(--folder-glass) 0%, var(--folder-glass-deep) 100%);
+  background: linear-gradient(180deg, var(--folder-front) 0%, var(--folder-front-deep) 100%);
   box-shadow:
     inset 0 1px 0 var(--folder-edge),
-    inset 0 0 0 1px color-mix(in srgb, var(--folder-edge) 50%, transparent);
-  backdrop-filter: blur(14px) saturate(160%);
+    0 -6px 14px -10px color-mix(in srgb, black 35%, transparent);
 }
 
 .space-folder-card__front > .card-badges {
   bottom: calc(100% + 8px);
 }
 
-.space-folder-card__label {
-  padding: 9px 12px;
-  color: var(--ds-text-secondary);
-}
-
-.space-folder-card__label .artifact-card__where {
-  color: inherit;
-}
-
 .space-folder-card__select {
-  top: 0;
-  left: 4px;
+  top: 8px;
+  left: 8px;
 }
 
 .space-folder-card__actions {
-  top: calc(var(--folder-tab) + 8px);
+  top: 8px;
   right: 8px;
 }
 

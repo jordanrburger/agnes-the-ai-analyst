@@ -466,7 +466,9 @@ def _commit(
     return report, stats, site_group_entries
 
 
-async def run_walk_slice(connection_id: str, drive_id: str, *, budget_s: float | None = None) -> SliceOutcome:
+async def run_walk_slice(
+    connection_id: str, drive_id: str, *, budget_s: float | None = None, first_listing: bool = False
+) -> SliceOutcome:
     from src.repositories import sharepoint_acl_repo
 
     slice_started = time.monotonic()
@@ -483,6 +485,11 @@ async def run_walk_slice(connection_id: str, drive_id: str, *, budget_s: float |
             epoch, checkpoint = state
             if int(checkpoint.get("epoch", -1)) != epoch:
                 raise LeaseLost(f"walk checkpoint of drive {drive_id} belongs to epoch {checkpoint.get('epoch')}")
+        if first_listing:
+            from connectors.sharepoint.content_delta import first_listing_cursor
+            from src.repositories import sharepoint_drive_sync_repo
+
+            sharepoint_drive_sync_repo().prepare_first_listing(connection_id, drive_id, first_listing_cursor(drive_id))
         phase_at_start = checkpoint["phase"]
         try:
             ingested = repo.ingested_items(connection_collection_ids(config))

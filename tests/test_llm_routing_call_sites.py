@@ -119,6 +119,12 @@ def _standing_capture(_legacy):
     return _extractor()
 
 
+def _memory_use_judge(_legacy):
+    from src.corporate_memory.use_judge import _extractor
+
+    return _extractor()
+
+
 def _issue_triage(_legacy):
     import src.issue_triage as triage
 
@@ -131,6 +137,7 @@ LEGACY_CALL_SITES = [
     ("facets_service", _session, _facets_service, MODEL),
     ("taxonomy", _session, _taxonomy, MODEL),
     ("admin_reextract", _session, _admin_reextract, MODEL),
+    ("memory_use_judge", _session, _memory_use_judge, MODEL),
     ("memory", lambda m: {"corporate_memory_v2": {"model": m}}, _memory, "claude-haiku-5-5"),
     ("approvals", lambda m: {}, _approvals, MODEL),
     ("editor_assistant", lambda m: {"artifacts": {"editor_assistant": {"model": m}}}, _editor_assistant, MODEL),
@@ -304,7 +311,6 @@ def _llm_review_model(monkeypatch):
     verdict = llm_review._review_once(
         "payload",
         coverage={},
-        large=False,
         api_key="k",
         model=GUARDRAIL_MODEL,
         purpose="llm_review",
@@ -394,7 +400,6 @@ def _two_stage_review(tmp_path, second_error=None):
         return {"error": second_error, "blocked_by": [], "reviewed_by_model": model}
 
     with (
-        patch.object(llm_review, "review_gates_enabled", return_value=True),
         patch.object(llm_review, "build_review_payload", return_value=("p", {})),
         patch.object(llm_review, "_review_once", fake),
     ):

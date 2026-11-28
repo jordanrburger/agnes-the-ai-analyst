@@ -4,7 +4,6 @@ summary: What to create in your Microsoft tenant for the Teams bot, and where to
 section: For admins
 order: 30
 audience: admin
-requires: teams_bot
 ---
 
 The Teams bot lets people chat with {{ brand }} in a 1:1 conversation in
@@ -184,10 +183,14 @@ How answers work there:
   chat to start their own post.
 - In a group chat each person has their own conversation with the bot, and
   sending `new` (with the mention) starts it over.
-- The conversation runs with the access of the person who started it, and
-  everyone in the channel or chat reads the answers. Reads under a person's
-  own source identity are refused there, as in a Slack channel thread; ask in
-  a 1:1 chat for those.
+- The conversation reads only what the person who started it can read and
+  everyone on the instance can read (data granted to Everyone), and everyone
+  in the channel or chat reads the answers. Tables with a row policy and
+  SharePoint collections read by document permission are not used there, and
+  neither are reads under a person's own source identity; people ask in a 1:1
+  chat for those. Enabling a place means its members may read what everyone
+  on the instance reads, guests included. To make data usable in channels,
+  grant it to Everyone.
 - The bot never posts a link code in a channel or a group chat. A person who
   has not linked their account gets the link in a 1:1 chat; if Teams does not
   let the bot open one, the bot asks them in the thread to message it
@@ -197,17 +200,16 @@ How answers work there:
 
 **The bot does not answer at all.** Check, in order:
 
-1. The `teams_bot` switch is on.
-2. **Teams app ID**, **Teams tenant ID** and **Teams app type** in
+1. **Teams app ID**, **Teams tenant ID** and **Teams app type** in
    [Instance settings](/admin/server-config/integrations) match the app
    registration, and `agnes admin teams-secret status` shows an app password.
-3. The Azure Bot's messaging endpoint is the one the Teams card shows, and
+2. The Azure Bot's messaging endpoint is the one the Teams card shows, and
    Microsoft can reach it from the internet. On a deployment with separate
    replicas, it must reach a replica that runs chat; an API-only replica
    answers that chat is unavailable.
-4. {{ brand }} can reach `login.botframework.com`,
+3. {{ brand }} can reach `login.botframework.com`,
    `login.microsoftonline.com` and `smba.trafficmanager.net`.
-5. The person writes from the tenant the bot serves. Messages from another
+4. The person writes from the tenant the bot serves. Messages from another
    tenant are ignored.
 
 **"Your Teams account has no display name".** The bot looks up the person's

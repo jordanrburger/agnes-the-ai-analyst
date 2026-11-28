@@ -593,13 +593,13 @@ def test_html_without_a_markdown_source_stores_no_second_copy(svc, store):
 # -- settings, visibility, password, rotation ----------------------------
 
 
-@pytest.mark.parametrize("kind", ["agent", "co-session", "viewer"])
+@pytest.mark.parametrize("kind", ["agent", "viewer"])
 def test_a_restricted_principal_never_chooses_the_reminder_agent_even_as_owner(svc, monkeypatch, kind):
     """review 4113370452: the reminder agent later runs as the HUMAN owner, so
     only that person (or an admin) may set or change it. A restricted
     principal — even one at ``owner`` level on an artifact it published —
     gets ``403 agent_owner_only``; re-sending the stored value stays open."""
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
     from src.artifacts.service import ArtifactsService
 
     monkeypatch.setattr(ArtifactsService, "_resolve_reminder_agent", staticmethod(lambda owner, ref: f"agt-{ref}"))
@@ -613,9 +613,6 @@ def test_a_restricted_principal_never_chooses_the_reminder_agent_even_as_owner(s
             intersection={},
             caller_user_id="u1",
             caller_email="u1@example.com",
-        ),
-        "co-session": lambda: SessionPrincipal(
-            session_id="s2", participant_user_ids=["u1"], participant_emails=["u1@example.com"], intersection={}
         ),
         "viewer": lambda: DataAppViewerPrincipal(
             slug="app",
@@ -815,13 +812,13 @@ def test_an_agent_deleted_while_the_pin_is_written_leaves_no_stale_pin(svc, chat
     assert svc.repo.get(pub["id"])["chat_agent_id"] is None
 
 
-@pytest.mark.parametrize("kind", ["agent", "co-session", "viewer"])
+@pytest.mark.parametrize("kind", ["agent", "viewer"])
 def test_a_restricted_principal_never_pins_the_chat_agent(svc, chat_switch_on, agents, kind):
-    """Same rule as the reminder agent: an agent / co-session / data-app
+    """Same rule as the reminder agent: an agent / data-app
     viewer principal is not a person who owns agents, so it may neither set
     nor clear the pin — even at ``owner`` level. ``chat_enabled`` stays open
     to it like every other plain toggle."""
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 
     pub = _create(svc)
     principal = {
@@ -833,9 +830,6 @@ def test_a_restricted_principal_never_pins_the_chat_agent(svc, chat_switch_on, a
             intersection={},
             caller_user_id="u1",
             caller_email="u1@example.com",
-        ),
-        "co-session": lambda: SessionPrincipal(
-            session_id="s2", participant_user_ids=["u1"], participant_emails=["u1@example.com"], intersection={}
         ),
         "viewer": lambda: DataAppViewerPrincipal(
             slug="app",
@@ -1737,7 +1731,11 @@ def test_overlapping_publishes_each_inherit_their_own_base(svc, store, monkeypat
 def test_reader_urls_cover_the_five_reader_entry_points(svc):
     pub = _create(svc)
     base = f"https://{HOST}/p/{pub['share_id']}"
-    assert svc.reader_urls(pub) == {
+    from src.artifacts.service import share_url_for
+
+    urls = svc.reader_urls(pub)
+    assert urls.pop("share_url") == share_url_for(pub, svc.config)
+    assert urls == {
         "url": base,
         "raw_url": f"{base}/raw",
         "meta_url": f"{base}/meta",
@@ -1885,8 +1883,12 @@ class _FakeGrants:
     def __init__(self, rows: list[dict]) -> None:
         self.rows = rows
 
-    def list_all(self, resource_type=None, group_id=None):
-        return [r for r in self.rows if resource_type in (None, r.get("resource_type"))]
+    def list_all(self, resource_type=None, group_id=None, resource_id=None):
+        return [
+            r
+            for r in self.rows
+            if resource_type in (None, r.get("resource_type")) and resource_id in (None, r.get("resource_id"))
+        ]
 
 
 @pytest.fixture
@@ -2441,6 +2443,7 @@ def test_data_settings_changes_do_not_need_the_head_queries_when_no_identity_che
 def test_data_settings_default_to_off(svc):
     pub = _create(svc)
     assert svc.data_settings(pub["id"]) == {
+        "certified_locks": [],
         "data_mode": "none",
         "data_identity_user_id": None,
         "refresh_min_interval_s": 3600,
@@ -3569,7 +3572,8 @@ def _preview_page(svc, monkeypatch, page: dict, markdown: str):
     from app.api import artifacts_reader as reader
 
     row = {"id": "wc_1", "title": page["title"], "markdown": markdown, "artifact_id": page["id"]}
-    monkeypatch.setattr(reader, "_preview_code_row", lambda code, working_copy_id: row)
+    monkeypatch.setattr(reader, "_preview_ticket", lambda code, working_copy_id: ({}, {}))
+    monkeypatch.setattr(reader, "_preview_code_row", lambda redeemed, working_copy_id: row)
     monkeypatch.setattr(reader, "_service", lambda: svc)
     monkeypatch.setattr(reader, "main_origin", lambda: "https://agnes.example.com")
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: svc.repo)

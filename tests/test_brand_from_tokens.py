@@ -6,8 +6,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -68,11 +66,9 @@ def test_committed_default_brand_is_fresh(mod):
     )
 
 
-def test_check_flag_exits_zero_when_fresh():
-    proc = subprocess.run(
-        [sys.executable, str(SCRIPT), "--check"], capture_output=True, text=True, cwd=REPO, check=False
-    )
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+def test_check_flag_exits_zero_when_fresh(mod, capsys):
+    code = mod.main(["--check"])
+    assert code == 0, capsys.readouterr().err
 
 
 def test_the_last_declaration_wins_the_way_css_resolves_it(mod):

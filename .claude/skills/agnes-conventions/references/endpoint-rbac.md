@@ -19,18 +19,80 @@ genuinely self-service routes, or a documented `_EXEMPT` entry in
 - **`require_resource_access(ResourceType.X, "{path_param}")`**
   (`app/auth/access.py::require_resource_access`) — entity-scoped access. It's a FACTORY returning a
   dependency; the 2nd arg is a format string resolved against the route's
-  path params at request time; admins short-circuit. Examples:
-  `app/api/marketplace.py::curated_detail` (interpolated), `app/api/chat.py::require_chat_access` (fixed id).
+  path params at request time. Its admin short-circuit (`can_access`) is decided
+  on the user id: an elevated admin passes, a paused admin does not, and the
+  credential's surface is not looked at. Where a narrowed credential
+  (`surface='stack'`) or a view-as must not reach other people's data, the handler
+  adds the check through `is_unrestricted_admin` (`app/auth/access.py`, which asks
+  `app/auth/elevation.py::admin_reach` with the user dict: elevation and credential
+  surface), and for another person's private item through the resource's
+  owner-aware helper (`unrestricted_admin_reaches`), never `is_user_admin`
+  ([RBAC → Admin elevation consent gate](../../../../docs/RBAC.md#admin-elevation-consent-gate)).
+  When you change such a read, a listing or a derived-access path, run it with a
+  narrowed admin token: its own resource is served, a foreign private one is refused.
+  Examples: `app/api/marketplace.py::curated_detail` (interpolated), `app/api/chat.py::require_chat_access` (fixed id).
 
 ```python
 from app.auth.access import require_resource_access
 from app.resource_types import ResourceType
 
 @router.get("/{plugin_id}")
-async def detail(plugin_id: str,
+def detail(plugin_id: str,
     _u: dict = Depends(require_resource_access(ResourceType.MARKETPLACE_PLUGIN, "{plugin_id}"))):
     ...
 ```
+
+## Request and response models
+
+Defaults for new routes; an existing documented contract that differs stays,
+and a PR that adds a new exception names it.
+
+- A closed application-owned JSON request body is a pydantic model with
+  `extra='forbid'` (a model that keeps unknown keys so its handler can answer
+  with a domain-specific refusal, such as `ShareStopRequest`, stays
+  `extra='allow'`); every
+  free-text field has `max_length` and refuses the control and bidi characters
+  its content does not need (multiline text and SQL keep line breaks and tabs);
+  a shared password has a minimum length; an admin-writable config value has a
+  format validator. A provider's protocol envelope (a webhook delivery) keeps
+  its documented shape and its bounded parsing. An upload keeps its declared
+  wire format (multipart or a raw body) and is streamed with a size bound.
+  Its type is checked against its bytes (and its extension where it has one);
+  a declared type that passes the check may choose between overlapping text
+  formats.
+- A field is validated once, server-side, at its domain boundary: the single,
+  bulk, import and every other transport path that writes it call the same
+  validator with the same limits. A declared upload type is never trusted
+  without that check.
+- After the route-wide gates (authorization, feature switch, backend), an
+  operation that needs a live reference resolves it (404) before any state
+  check on it (409); a documented idempotent outcome (a replayed receipt, a delete of
+  an already-absent row) stays a success. A write and its preview share one
+  version check.
+- A write that returns the resource's ordinary representation uses the response
+  model and mapper of its read route; an operation-specific envelope (a one-time
+  secret on create or rotate) stays its own model.
+
+## `def` or `async def`
+
+An HTTP handler that does blocking work (reads app-state, touches files, or
+CPU work that can exceed 10 ms on production-size input) and needs nothing
+from the running loop is a plain `def`, which FastAPI runs in the
+threadpool; a step that holds the GIL past 10 ms in one native call (a long
+`re` match) goes to a subprocess instead. FastAPI still serializes an ordinary
+materialized return value on the loop, so a large one is encoded to its final bytes off the loop (a
+subprocess when one encoder call would hold the GIL past 10 ms) and returned
+as a `Response` of those bytes; measure it with gzip negotiated too, since the
+gzip middleware compresses an eligible body on the loop.
+Before converting an `async def` handler, check that no code awaits it
+directly. A cheap handler, one that awaits
+something, needs the running loop (`asyncio.create_task`), sets a `ContextVar`
+later code reads, or is a WebSocket endpoint stays `async def` and offloads
+every blocking or CPU-heavy step. Replacing a body parameter with a raw
+`Request` or a model return with a returned `Response` is an API contract
+change. `tests/test_event_loop_offload_guard.py` pins the auth dependencies
+and listed routes as `def`
+([`CONTRIBUTING.md` → "Keep the event loop free"](../../../../CONTRIBUTING.md#keep-the-event-loop-free), [`docs/event-loop.md`](../../../../docs/event-loop.md)).
 
 ## New resource type? (one file: `app/resource_types.py`)
 

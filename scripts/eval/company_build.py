@@ -7,7 +7,7 @@ import re
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -28,6 +28,9 @@ from src.llm_pricing import call_cost_usd
 BUILD_KEY = "build"
 ONTOLOGY_KEY = "ontology"
 TABLE_RELATIONSHIPS_KEY = "extraction_table_relationships"
+TABLE_ROW_EDGES_KEY = "extraction_table_row_edges"
+TABLE_REASK_KEY = "extraction_table_reask"
+CANONICAL_ID_PREFIX_KEY = "extraction_canonical_id_prefix"
 BUILD_DIR = "saved_build"
 ONTOLOGY_FILE = "ontology.yaml"
 EXTRACTED_FILE = "extracted.jsonl"
@@ -360,16 +363,52 @@ def build_settings(lock: Lock) -> tuple[str, str, dict[str, float]]:
     return str(lock.raw["extraction_model"]), str(lock.raw["ontology_model"]), estimate
 
 
-def table_relationships(lock: Lock) -> bool:
-    value = lock.raw.get(TABLE_RELATIONSHIPS_KEY, False)
+def _lock_flag(lock: Lock, key: str) -> bool:
+    value = lock.raw.get(key, False)
     if not isinstance(value, bool):
-        raise LockMismatch(f"{lock.path.name}: {TABLE_RELATIONSHIPS_KEY} must be true or false")
+        raise LockMismatch(f"{lock.path.name}: {key} must be true or false")
     return value
 
 
-def extraction_system_prompt(prompt_text: str, ontology_text: str, relationships: bool) -> str:
+def table_relationships(lock: Lock) -> bool:
+    return _lock_flag(lock, TABLE_RELATIONSHIPS_KEY)
+
+
+def table_row_edges(lock: Lock) -> bool:
+    return _lock_flag(lock, TABLE_ROW_EDGES_KEY)
+
+
+def table_reask(lock: Lock) -> bool:
+    return _lock_flag(lock, TABLE_REASK_KEY)
+
+
+def build_reask(models: Sequence[Mapping[str, Any]], enabled: bool) -> Any:
+    from connectors.sharepoint.facts_table_reask import ReaskBudget, TableReask, table_shape
+
+    return TableReask(shape=table_shape(models), budget=ReaskBudget()) if enabled else None
+
+
+def canonical_id_prefix(lock: Lock) -> bool:
+    return _lock_flag(lock, CANONICAL_ID_PREFIX_KEY)
+
+
+def ontology_gate(result: Any, vocabulary: tuple[set[str], set[str]], canonical_ids: bool) -> tuple[int, int]:
+    from connectors.sharepoint.facts_ontology import canonicalise_id_prefixes, drop_off_ontology
+
+    canonicalised = canonicalise_id_prefixes(result, vocabulary[0]) if canonical_ids else 0
+    return canonicalised, drop_off_ontology(result, vocabulary)
+
+
+def extraction_system_prompt(prompt_text: str, ontology_text: str, relationships: bool, row_edges: bool = False) -> str:
     from connectors.sharepoint.facts_extraction import build_system_prompt
 
+    if row_edges:
+        system = build_system_prompt(
+            prompt_text, ontology_text, table_relationships=relationships, table_row_edges=True
+        )
+        if system == build_system_prompt(prompt_text, ontology_text, table_relationships=relationships):
+            raise BuildRefused(f"the lock pins {TABLE_ROW_EDGES_KEY}, and turning it on leaves the prompt unchanged")
+        return system
     if not relationships:
         return build_system_prompt(prompt_text, ontology_text)
     try:
@@ -396,7 +435,7 @@ def table_part_limits(lock: Lock) -> tuple[int, int] | None:
     return rows, chars
 
 
-def document_work(document: Document, limits: tuple[int, int] | None) -> Any:
+def document_work(document: Document, limits: tuple[int, int] | None, reask: Any = None) -> Any:
     from connectors.sharepoint.facts_extraction import _Work, build_user_message
     from connectors.sharepoint.facts_table_parts import with_table_parts
 
@@ -413,11 +452,24 @@ def document_work(document: Document, limits: tuple[int, int] | None) -> Any:
         user_message=build_user_message(metadata, document.text),
         sent_chars=len(document.text),
     )
-    return with_table_parts(work, text=document.text, metadata=metadata, limits=limits)
+    return with_table_parts(work, text=document.text, metadata=metadata, limits=limits, reask=reask)
 
 
-def document_calls(documents: Iterable[Document], limits: tuple[int, int] | None) -> int:
-    return sum(max(1, len(document_work(d, limits).parts or ())) for d in documents)
+def reask_call_bound(enabled: bool) -> int:
+    from connectors.sharepoint.facts_table_reask import DEFAULT_MAX_PER_RUN
+
+    return DEFAULT_MAX_PER_RUN if enabled else 0
+
+
+def document_call_bound(work: Any, reask: Any = None) -> int:
+    calls = max(1, len(work.parts or ()))
+    if reask is not None and work.parts:
+        calls += min(len(work.parts), reask.budget.max_per_document)
+    return calls
+
+
+def document_calls(documents: Iterable[Document], limits: tuple[int, int] | None, reask: Any = None) -> int:
+    return sum(document_call_bound(document_work(d, limits, reask), reask) for d in documents)
 
 
 def reserve_calls(budget: Budget, kind: str, calls: int) -> float:
@@ -992,6 +1044,44 @@ def load_saved(
     return ingest_and_verify(driver, fixture, build, collections, log=log, source_status=source_status)
 
 
+@dataclass
+class Ingest:
+    written: int = 0
+    rejected: list[dict[str, Any]] = field(default_factory=list)
+    pruned: int = 0
+    pruned_rejections: list[dict[str, Any]] = field(default_factory=list)
+    resolution: dict[str, Counter[str]] = field(default_factory=lambda: defaultdict(Counter))
+
+
+def ingest_rows(
+    driver: Driver,
+    fixture: Fixture,
+    rows: Sequence[dict[str, Any]],
+    collections: Mapping[str, str],
+    *,
+    prune: bool = False,
+    source_status: bool = False,
+) -> Ingest:
+    documents = {d.id: d for d in fixture.documents}
+    ingest = Ingest()
+    for row in rows:
+        document = documents[str(row["doc_id"])]
+        report = ingest_document(driver, document, row, collections, source_status=source_status)
+        rejected = list(report.get("claims_rejected") or [])
+        if rejected and prune:
+            ingest.pruned_rejections += [
+                {"doc_id": row["doc_id"], "reason": r.get("reason"), "row": r.get("row")} for r in rejected
+            ]
+            ingest.pruned += prune_rejected(row, rejected)
+            add_resolution(ingest.resolution, report)
+            report = ingest_document(driver, document, row, collections, source_status=source_status)
+            rejected = list(report.get("claims_rejected") or [])
+        ingest.written += int(report.get("claims_written") or 0)
+        ingest.rejected += [dict(r) | {"doc_id": row["doc_id"]} for r in rejected]
+        add_resolution(ingest.resolution, report)
+    return ingest
+
+
 def ingest_and_verify(
     driver: Driver,
     fixture: Fixture,
@@ -1001,15 +1091,21 @@ def ingest_and_verify(
     log: Callable[[str], None] = print,
     source_status: bool = False,
 ) -> dict[str, Any]:
-    documents = {d.id: d for d in fixture.documents}
-    written = 0
-    rejected: list[dict[str, Any]] = []
-    resolution: dict[str, Counter[str]] = defaultdict(Counter)
-    for row in build.extracted:
-        report = ingest_document(driver, documents[str(row["doc_id"])], row, collections, source_status=source_status)
-        written += int(report.get("claims_written") or 0)
-        rejected += [dict(r) | {"doc_id": row["doc_id"]} for r in report.get("claims_rejected") or []]
-        add_resolution(resolution, report)
+    ingest = ingest_rows(driver, fixture, build.extracted, collections, source_status=source_status)
+    return verify_ingest(driver, fixture, build, ingest, log=log)
+
+
+def verify_ingest(
+    driver: Driver,
+    fixture: Fixture,
+    build: SavedBuild,
+    ingest: Ingest,
+    *,
+    log: Callable[[str], None] = print,
+) -> dict[str, Any]:
+    written = ingest.written
+    rejected = ingest.rejected
+    resolution = ingest.resolution
     resolved = {key: dict(sorted(counts.items())) for key, counts in sorted(resolution.items())}
     if resolved:
         log(f"build: resolution {json.dumps(resolved, sort_keys=True)}")
@@ -1106,8 +1202,13 @@ def _checkpoint(
     provider: str,
     document: Document,
     limits: tuple[int, int] | None = None,
+    *,
+    reask: bool = False,
+    canonical_ids: bool = False,
 ) -> Path:
     parts = "" if limits is None else f"\ntable_parts={limits[0]},{limits[1]}"
+    parts += "\ntable_reask=on" if reask else ""
+    parts += "\ncanonical_id_prefix=on" if canonical_ids else ""
     key = hashlib.sha256(f"{system_prompt}\n{model}\n{provider}{parts}".encode()).hexdigest()[:16]
     return cache_dir / "build" / key / f"{document.id}-{document.sha256[:12]}.json"
 
@@ -1201,6 +1302,13 @@ def empty_parts(work: Any) -> list[int]:
     return [p.part.position for p in work.parts or () if p.part and getattr(p.part, "empty", False)]
 
 
+def reasked_parts(work: Any) -> tuple[int, int]:
+    parts = [p.part for p in work.parts or () if p.part]
+    return sum(1 for p in parts if getattr(p, "reasked", False)), sum(
+        1 for p in parts if getattr(p, "reask_capped", False)
+    )
+
+
 def parts_asked_again(calls: Sequence[Mapping[str, Any]]) -> int:
     counts = Counter(call.get("part") for call in calls if call.get("part"))
     return sum(1 for n in counts.values() if n > 1)
@@ -1217,16 +1325,20 @@ def extract_all(
     *,
     limits: tuple[int, int] | None = None,
     relationships: bool = False,
+    row_edges: bool = False,
+    reask: bool = False,
+    canonical_ids: bool = False,
     log: Callable[[str], None],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     from connectors.sharepoint.facts_extraction import _Extractor, extract_one
-    from connectors.sharepoint.facts_ontology import drop_off_ontology, ontology_vocabulary, render_ontology
+    from connectors.sharepoint.facts_ontology import ontology_vocabulary, render_ontology
     from connectors.sharepoint.facts_prompt import PROMPT_VERSION, prompt_fingerprint, resolve_extraction_prompt
 
     prompt_text, origin = resolve_extraction_prompt()
     if origin != "builtin":
         raise BuildRefused(f"the extraction prompt in force is the {origin} one; a build uses the product default")
-    system = extraction_system_prompt(prompt_text, render_ontology(models), relationships)
+    system = extraction_system_prompt(prompt_text, render_ontology(models), relationships, row_edges)
+    table_reask = build_reask(models, reask)
     vocabulary = ontology_vocabulary(models)
     extractor = _Extractor(system_prompt=system, model=model, client=GuardedClient(client, require_streams=True))
     extracted: list[dict[str, Any]] = []
@@ -1240,18 +1352,24 @@ def extract_all(
         "table_parts": 0,
         "table_parts_asked_again": 0,
         "table_parts_empty": 0,
+        "table_parts_reasked": 0,
+        "table_reasks_capped": 0,
     }
+    if canonical_ids:
+        totals["ids_canonicalised"] = 0
     truncated_documents: list[str] = []
     for index, document in enumerate(fixture.documents, 1):
-        checkpoint = _checkpoint(cache_dir, system, model, provider, document, limits)
+        checkpoint = _checkpoint(
+            cache_dir, system, model, provider, document, limits, reask=reask, canonical_ids=canonical_ids
+        )
         if checkpoint.exists():
             saved = json.loads(checkpoint.read_text(encoding="utf-8"))
             budget.settle("extract", 0.0, float(saved.get("cost_usd") or 0.0))
         else:
             from scripts.eval.extraction_sample import RecordingExtractor
 
-            work = document_work(document, limits)
-            estimate = reserve_calls(budget, "extract", max(1, len(work.parts or ())))
+            work = document_work(document, limits, table_reask)
+            estimate = reserve_calls(budget, "extract", document_call_bound(work, table_reask))
             before = extractor.usage_snapshot()
             truncated_before = extractor.truncated_replies
             recorder = RecordingExtractor(extractor)
@@ -1268,7 +1386,7 @@ def extract_all(
                     cache_creation_tokens=after["cache_creation_input_tokens"] - before["cache_creation_input_tokens"],
                 )
                 budget.settle("extract", estimate, cost)
-            off_ontology = drop_off_ontology(result, vocabulary)
+            canonicalised, off_ontology = ontology_gate(result, vocabulary, canonical_ids)
             saved = {
                 "doc_id": document.id,
                 "nodes": result.nodes,
@@ -1283,6 +1401,8 @@ def extract_all(
                     "table_parts": len(work.parts or ()),
                     "table_parts_asked_again": parts_asked_again(recorder.calls),
                     "table_parts_empty": len(empty_parts(work)),
+                    **dict(zip(("table_parts_reasked", "table_reasks_capped"), reasked_parts(work))),
+                    **({"ids_canonicalised": canonicalised} if canonical_ids else {}),
                 },
                 "empty_parts": empty_parts(work),
                 "usage": {k: after[k] - before[k] for k in after},
@@ -1292,7 +1412,7 @@ def extract_all(
             checkpoint.parent.mkdir(parents=True, exist_ok=True)
             checkpoint.write_text(json.dumps(saved, sort_keys=True), encoding="utf-8")
         for key, value in saved["counts"].items():
-            totals[key] += int(value)
+            totals[key] = totals.get(key, 0) + int(value)
         if saved["counts"].get("truncated_replies"):
             truncated_documents.append(document.id)
         extracted.append({"doc_id": saved["doc_id"], "nodes": saved["nodes"], "edges": saved["edges"]})
@@ -1308,6 +1428,9 @@ def extract_all(
         "extraction_prompt_fingerprint": prompt_fingerprint(system),
         "extraction_table_parts": None if limits is None else {"max_rows": limits[0], "max_chars": limits[1]},
         TABLE_RELATIONSHIPS_KEY: relationships,
+        **({TABLE_ROW_EDGES_KEY: True} if row_edges else {}),
+        **({TABLE_REASK_KEY: True} if reask else {}),
+        **({CANONICAL_ID_PREFIX_KEY: True} if canonical_ids else {}),
     }
     log(f"build: truncated_replies={totals['truncated_replies']} in {len(truncated_documents)} documents")
     return extracted, summary
@@ -1333,19 +1456,21 @@ def build_company(
     from connectors.sharepoint.facts_prompt import DEFAULT_EXTRACTION_PROMPT, prompt_fingerprint
 
     relationships = table_relationships(lock)
-    rules = extraction_system_prompt(DEFAULT_EXTRACTION_PROMPT, "", relationships)
+    row_edges, reask = table_row_edges(lock), table_reask(lock)
+    rules = extraction_system_prompt(DEFAULT_EXTRACTION_PROMPT, "", relationships, row_edges)
     longest = max(len(d.text) for d in fixture.documents)
     per_document = document_estimate(len(rules) * 2, longest, extraction_model, estimate)
     pinned_ontology = pinned_ontology_text(lock)
     ontology_cost = 0.0 if pinned_ontology is not None else ontology_estimate(system, user, ontology_model, estimate)
-    calls = document_calls(fixture.documents, table_part_limits(lock))
+    calls = document_calls(fixture.documents, table_part_limits(lock)) + reask_call_bound(reask)
     total = round(per_document * calls + ontology_cost, 2)
     key = f"${request.api_key_env}" if request.provider == "anthropic" else request.provider
     log(
         f"build-company: command=`{request.command}` documents={len(fixture.documents)} "
         f"ontology_input={len(train)} training documents provider={request.provider} key={key} "
         f"extraction_model={extraction_model} ontology_model={ontology_model} est=${total:.2f} cap=${request.max_usd:.2f} "
-        f"table_relationships={'on' if relationships else 'off'} rules_fingerprint={prompt_fingerprint(rules)}"
+        f"table_relationships={'on' if relationships else 'off'} table_row_edges={'on' if row_edges else 'off'} "
+        f"table_reask={'on' if reask else 'off'} rules_fingerprint={prompt_fingerprint(rules)}"
     )
     if request.plan_only:
         return {
@@ -1359,6 +1484,8 @@ def build_company(
             "ontology_estimate_usd": ontology_cost,
             "per_document_estimate_usd": per_document,
             TABLE_RELATIONSHIPS_KEY: relationships,
+            TABLE_ROW_EDGES_KEY: row_edges,
+            TABLE_REASK_KEY: reask,
             "rules_fingerprint": prompt_fingerprint(rules),
         }
     if total > request.max_usd and not scripted:
@@ -1408,21 +1535,13 @@ def build_company(
         request.provider,
         limits=table_part_limits(lock),
         relationships=relationships,
+        row_edges=row_edges,
+        reask=reask,
+        canonical_ids=canonical_id_prefix(lock),
         log=log,
     )
 
-    documents = {d.id: d for d in fixture.documents}
-    pruned = 0
-    written = 0
-    rejections: list[dict[str, Any]] = []
-    for row in extracted:
-        report = ingest_document(driver, documents[str(row["doc_id"])], row, collections)
-        rejected = list(report.get("claims_rejected") or [])
-        if rejected:
-            rejections += [{"doc_id": row["doc_id"], "reason": r.get("reason"), "row": r.get("row")} for r in rejected]
-            pruned += prune_rejected(row, rejected)
-            report = ingest_document(driver, documents[str(row["doc_id"])], row, collections)
-        written += int(report.get("claims_written") or 0)
+    ingest = ingest_rows(driver, fixture, extracted, collections, prune=True)
     usage_cost = round(budget.spent(), 4)
     manifest = {
         **summary,
@@ -1431,9 +1550,9 @@ def build_company(
         "ontology_model": ontology_model,
         "lock_version": lock.raw.get("version"),
         "documents": len(fixture.documents),
-        "claims_written": written,
-        "claims_pruned_after_rejection": pruned,
-        "rejections": rejections,
+        "claims_written": ingest.written,
+        "claims_pruned_after_rejection": ingest.pruned,
+        "rejections": ingest.pruned_rejections,
         "cost_usd": usage_cost,
         "ontology_provenance": {
             "input_documents": [d.id for d in train],
@@ -1444,7 +1563,7 @@ def build_company(
     }
     write_build(out, ontology_text, extracted, manifest)
     build = read_build(out)
-    outcome = ingest_and_verify(driver, fixture, build, collections, log=log)
+    outcome = verify_ingest(driver, fixture, build, ingest, log=log)
     log(f"build: saved to {out}; cost ${usage_cost:.2f}")
     return manifest | {"verified": outcome, "out": str(out), "tree_sha256": tree_digest(out)}
 

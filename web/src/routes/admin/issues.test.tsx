@@ -162,11 +162,14 @@ describe('AdminIssuesPage', () => {
     ).toBe(true)
   })
 
-  it('shows the tracker key once a send has landed, otherwise the local number', async () => {
+  it('keeps the report number next to the tracker key once a send has landed', async () => {
     mount()
     await screen.findByText('Export button does nothing')
+    expect(screen.queryByRole('columnheader', { name: 'Support ticket' })).toBeNull()
     await userEvent.click(screen.getByRole('radio', { name: 'Resolved' }))
     await screen.findByText('TRACK-9')
+    expect(screen.getByRole('columnheader', { name: 'Support ticket' })).toBeInTheDocument()
+    expect(within(rowOf('Dashboard is slow')).getByText('#43')).toBeInTheDocument()
   })
 
   it('links the title to its own ?report= deep link', async () => {
@@ -497,12 +500,13 @@ describe('AdminIssuesPage', () => {
     await screen.findByText('No reports.')
   })
 
-  it('shows the Category column on every tab when the server says the instance categorizes', async () => {
+  it('shows the Category and Support ticket columns on every tab when the server says the instance categorizes', async () => {
     mount({
       'GET /api/admin/issues': () => json({ data: [OPEN_ONE], count: 1, categorizes: true }),
     })
     await screen.findByText('Export button does nothing')
     expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Support ticket' })).toBeInTheDocument()
   })
 
   it('hides the Category column when the server says the instance does not categorize', async () => {
@@ -584,6 +588,53 @@ describe('AdminIssuesPage responder controls', () => {
     await toastShown('Resolved #42.', 'success')
     expect(posted.resolve).toEqual({ resolution_note: null, version: 4 })
     expect(calls.some((c) => c.path === '/api/admin/issues/i1/resolve')).toBe(false)
+  })
+})
+
+describe('AdminIssuesPage duplicate mark', () => {
+  const DATA = { id: 'data', name: 'Data team', kind: 'group' }
+  const triage = (refusal: string | null) => ({
+    state: 'decided',
+    version: 3,
+    responder: DATA,
+    moves: [],
+    reassign_to: [],
+    marks_duplicate: refusal === null,
+    duplicate_refusal: refusal,
+  })
+
+  const open = async (detail: Record<string, unknown>) => {
+    mount(
+      {
+        'GET /api/admin/issues': () => json({ data: [{ ...OPEN_ONE, responder: DATA }], count: 1 }),
+        'GET /api/issues/i1': () => json(detail),
+      },
+      PILOT + '?report=i1',
+    )
+    return screen.findByRole('dialog')
+  }
+
+  it('offers the mark on a report a team the admin is not in holds', async () => {
+    const panel = await open({ ...DETAIL, triage: triage(null) })
+    expect(
+      await within(panel).findByRole('button', { name: 'Mark as duplicate…' }),
+    ).toBeInTheDocument()
+  })
+
+  it('says why a report cannot be marked a duplicate instead of hiding the action', async () => {
+    const panel = await open({
+      ...DETAIL,
+      external_key: 'TRACK-9',
+      triage: triage('withdraw_not_available'),
+    })
+    await waitFor(() =>
+      expect(
+        within(panel)
+          .getAllByRole('status')
+          .some((s) => s.textContent?.includes('TRACK-9')),
+      ).toBe(true),
+    )
+    expect(within(panel).queryByRole('button', { name: 'Mark as duplicate…' })).toBeNull()
   })
 })
 

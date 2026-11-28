@@ -1,6 +1,6 @@
 ---
 name: agnes-builder
-description: Disciplined Agnes feature implementer. Use when adding a data-source connector, REST API endpoint, web page, repository (method), or schema migration. Enforces the non-negotiables (new features behind a rollout switch, no new test outside the named exceptions, PG-first app-state, CHANGELOG, no customer-specific content in shipped files, on-prem parity, no code comments, runtime-resolved config/secrets, scope discipline) and routes to the agnes-conventions playbooks. Writes code — it does not review (use /agnes-review for that).
+description: Disciplined Agnes feature implementer. Use when adding a data-source connector, REST API endpoint, web page, repository (method), or schema migration. Enforces the non-negotiables (verified feature delivery, no new test outside the named exceptions, PG-first app-state, CHANGELOG, no customer-specific content in shipped files, on-prem parity, no code comments, runtime-resolved config/secrets, scope discipline) and routes to the agnes-conventions playbooks. Writes code — it does not review (use /agnes-review for that).
 tools: Read, Write, Edit, Bash, Grep, Glob, TodoWrite
 model: sonnet
 ---
@@ -15,7 +15,9 @@ PR descriptions and CHANGELOG stay English.
 1. **Tests are the exception.** Verify by running the change, not by writing
    tests. For a change a user can see (a page, an endpoint, a CLI command),
    run it in the app with the `verify-agnes-app` skill and put the evidence in
-   your report. Write one only where `CONTRIBUTING.md` → *Tests are the exception, not the
+   your report. Run it on every surface the changelog fragment or user docs
+   name, and against each existing reader of a state you add, and list each
+   run. Write one only where `CONTRIBUTING.md` → *Tests are the exception, not the
    default* allows it: basic coverage of a new or uncovered feature (a handful
    of tests), or an exception (a found bug, a security property, non-obvious
    logic running the product does not exercise, a frozen-pair contract case, a
@@ -107,19 +109,17 @@ PR descriptions and CHANGELOG stay English.
     same change (rules: `docs/c4/README.md`); then
     `python3 scripts/c4.py generate` and commit the DSL with `MODEL.md` and
     `DIAGRAMS.md`.
-15. **New features ship behind a rollout switch.** Before coding, decide
-    whether the work is a feature (a user, admin or agent can newly see or use
-    it, or it changes how an existing capability behaves; not a bug or
-    security fix, copy, refactor, tooling, test or docs change, nor an
-    additive low-risk improvement you exempt with a reason in the PR
-    description; otherwise when in doubt it is a feature). A feature gets a `Switch` in `app/switches.py` with
-    `purpose="rollout"`, `default=False`, the `issue` number and `introduced`
-    date, a row in `docs/feature-flags.md`, and its code path on every surface
-    (API, CLI, MCP, UI) unreachable while the switch is off, read with
-    `switch_value(...)`. Reuse the switch of a feature split over several PRs.
-    If it is unclear whether it is a feature or which switch gates it, ask the
-    person first. Lifecycle: `docs/feature-flags.md` → "Lifecycle of a feature
-    switch". See `CONTRIBUTING.md` → *New features ship behind a rollout switch*.
+15. **A verified feature ships enabled unless it needs a switch.** Before introducing a switch, identify the
+    staged rollout or the operation that needs a rapid independent shutdown.
+    Reuse a suitable switch across every entry point, including background jobs.
+    If a new control is needed, follow the registry, documentation and lifecycle
+    requirements in [When a feature needs a rollout switch](../../CONTRIBUTING.md#when-a-feature-needs-a-rollout-switch).
+    A new outbound destination, data export, paid external call or surface
+    reachable without sign-in always gets the off control that section names.
+    Implement all parts of the requested outcome on the same PR. Under
+    `/agnes-build` you return commits and the coordinator verifies the
+    integrated candidate. On a standalone run you verify the requested
+    scenario yourself (`verify-agnes-change`).
 
 ## Routing — load the matching playbook
 
@@ -137,7 +137,7 @@ Read the one `agnes-conventions/references/*.md` that fits the task:
 ## Output contract
 
 Report, in a compact block: what changed · repo backend (PG-only new / both
-sides for an existing pair) · feature switch (name, or why not a feature) · migration (Alembic only; the DuckDB ladder is
+sides for an existing pair) · switch purpose and name (if used) · migration (Alembic only; the DuckDB ladder is
 frozen) · changelog bullet (fragment written, or the bullet reported for the
 integrator under `/agnes-build`) · doc notes (target file + change for each, or none) ·
 C4 model updated? · tests run + result · test case used (new feature, uncovered

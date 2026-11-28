@@ -7,8 +7,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from pydantic.json_schema import SkipJsonSchema
 
 from src.llm_vertex_labels import (
+    FIXED_LABELS,
+    GCP_PROJECT_ID_LABEL,
+    GCP_PROJECT_NUMBER_LABEL,
+    HOSTNAME_LABEL,
     INSTANCE_LABEL,
     MAX_LABELS,
+    RESERVED_LABELS,
     WORKLOAD_LABEL,
     build_labels,
     sanitize_label_key,
@@ -18,9 +23,7 @@ from src.llm_vertex_labels import (
 _PROJECT_ID = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
 _LABEL_KEY = re.compile(r"[a-z][a-z0-9_-]{0,62}")
 _LABEL_VALUE = re.compile(r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?")
-_RESERVED_LABEL_KEYS = frozenset({WORKLOAD_LABEL})
-_MAX_EXTRA_LABELS = MAX_LABELS - 2
-LABELS_SWITCH_KEY = "vertex_request_labels"
+_MAX_EXTRA_LABELS = MAX_LABELS - len(FIXED_LABELS)
 _OVERLAY_ONLY_SECTIONS = frozenset({"chat"})
 _MODEL_ID = re.compile(r"claude-[a-z0-9]+(?:-[a-z0-9]+)*(?:@[a-z0-9]+)?")
 _MAX_MODEL_ID_CHARS = 100
@@ -56,6 +59,7 @@ class LlmProvisionBody(BaseModel):
     provider: Literal["vertex"]
     vertex: LlmProvisionVertex
     request_labels: dict[str, str] | None = Field(default=None, max_length=_MAX_EXTRA_LABELS)
+    instance_slug: str | SkipJsonSchema[None] = Field(default=None, max_length=63)
     chat_enabled: Literal[True] | SkipJsonSchema[None] = None
     model: str | SkipJsonSchema[None] = Field(default=None, max_length=_MAX_MODEL_ID_CHARS)
     background_model: str | SkipJsonSchema[None] = Field(default=None, max_length=_MAX_MODEL_ID_CHARS)
@@ -67,6 +71,8 @@ class LlmProvisionBody(BaseModel):
             return data
         if "chat_enabled" in data and data["chat_enabled"] is not True:
             raise ValueError("chat_enabled accepts only true; turning chat off is an admin action")
+        if "instance_slug" in data and not isinstance(data["instance_slug"], str):
+            raise ValueError("instance_slug must be a string; leave it out to keep the current slug")
         for key in _FILL_IF_UNSET:
             if key in data and not isinstance(data[key], str):
                 raise ValueError(f"{key} must be a Claude model id; leave it out to keep the current model")
@@ -79,14 +85,29 @@ class LlmProvisionBody(BaseModel):
             raise ValueError("a Claude model id such as claude-opus-5-5, optionally with @<version>")
         return value
 
+    @field_validator("instance_slug")
+    @classmethod
+    def _instance_slug(cls, value: str | None) -> str | None:
+        from app.instance_config import is_valid_instance_slug
+
+        if value is not None and not is_valid_instance_slug(value):
+            raise ValueError(
+                "instance_slug must be 1-63 lower-case letters, digits and hyphens, starting with a letter "
+                "and not ending with a hyphen"
+            )
+        return value
+
     @field_validator("request_labels")
     @classmethod
     def _labels(cls, value: dict[str, str] | None) -> dict[str, str] | None:
         if value is None:
             return None
         for key, label in value.items():
-            if not _LABEL_KEY.fullmatch(key) or key in _RESERVED_LABEL_KEYS:
-                raise ValueError(f"label key {key!r} must match [a-z][a-z0-9_-]{{0,62}} and not be agnes_workload")
+            if not _LABEL_KEY.fullmatch(key) or key in RESERVED_LABELS:
+                raise ValueError(
+                    f"label key {key!r} must match [a-z][a-z0-9_-]{{0,62}} and not be one of "
+                    f"{', '.join(sorted(RESERVED_LABELS))}"
+                )
             if not _LABEL_VALUE.fullmatch(label):
                 raise ValueError(
                     f"label {key!r} must have a value of 1-63 lowercase letters, digits, _ or -, not starting or ending with -"
@@ -114,9 +135,10 @@ def sections_for(body: LlmProvisionBody) -> dict[str, dict[str, Any]]:
     }
     if body.chat_enabled:
         sections["chat"]["enabled"] = True
+    if body.instance_slug is not None:
+        sections["instance"] = {"slug": body.instance_slug}
     if body.request_labels is not None:
         ai_vertex["request_labels"] = dict(body.request_labels)
-        sections["features"] = {LABELS_SWITCH_KEY: True}
     return sections
 
 
@@ -172,20 +194,27 @@ def _fill_if_unset(
 
 
 def _check_labels(body: LlmProvisionBody, snapshot: dict[str, Any]) -> None:
-    if body.request_labels is None:
+    if not body.request_labels:
         return
     node: Any = snapshot
     for key in ("ai", "vertex", "request_labels"):
         node = node.get(key) if isinstance(node, dict) else None
     merged = {**(node if isinstance(node, dict) else {}), **body.request_labels}
     kept = {sanitize_label_key(key) for key, value in merged.items() if sanitize_label_value(value) is not None}
-    extras = kept - {None, INSTANCE_LABEL, WORKLOAD_LABEL}
+    extras = kept - {None, *FIXED_LABELS}
     if len(extras) > _MAX_EXTRA_LABELS:
         raise LabelsRefused(
             "too_many_labels",
             f"at most {_MAX_EXTRA_LABELS} request labels besides agnes_instance, merged with those already set",
         )
-    sent = build_labels(INSTANCE_LABEL, WORKLOAD_LABEL, merged)
+    sent = build_labels(
+        INSTANCE_LABEL,
+        WORKLOAD_LABEL,
+        merged,
+        hostname=HOSTNAME_LABEL,
+        gcp_project_id=GCP_PROJECT_ID_LABEL,
+        gcp_project_number=GCP_PROJECT_NUMBER_LABEL,
+    )
     conflicts = sorted(key for key, value in body.request_labels.items() if sent.get(key) != value)
     if conflicts:
         raise LabelsRefused(

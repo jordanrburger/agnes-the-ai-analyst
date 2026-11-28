@@ -2,6 +2,7 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
+BACKGROUND_RUN_BUDGET_USD = 1.0
 BACKGROUND_RUN_MODEL = "claude-opus-5-5"
 BACKGROUND_RUN_REASONING_EFFORT = "high"
 BACKGROUND_RUN_TIME_LIMIT_SECONDS = 600
@@ -18,7 +19,7 @@ def _settings() -> Mapping[str, Any]:
 
 
 def background_run_budget_usd() -> float:
-    value = _settings().get("background_run_budget_usd", 0.25)
+    value = _settings().get("background_run_budget_usd", BACKGROUND_RUN_BUDGET_USD)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TypeError("Background run budget must be a finite positive number")
     try:

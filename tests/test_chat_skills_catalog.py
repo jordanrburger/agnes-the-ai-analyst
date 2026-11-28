@@ -231,10 +231,7 @@ class TestListMarketplaceSkills:
         assert f"description: {menu[0]['description']}\n" in (roots[0] / "SKILL.md").read_text(encoding="utf-8")
 
     @pytest.mark.anyio
-    @pytest.mark.parametrize("fast", [True, False])
-    async def test_copilot_starts_plugin_mcp_servers_behind_the_approval_gate(
-        self, db_conn, tmp_path, monkeypatch, fast
-    ):
+    async def test_copilot_starts_plugin_mcp_servers_behind_the_approval_gate(self, db_conn, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:8765/agnes-api")
         monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8765/anthropic")
@@ -281,7 +278,7 @@ class TestListMarketplaceSkills:
 
         frames: list[dict] = []
         gate = ApprovalGate(frames.append, tmp_path / "absent", enabled=True, timeout_seconds=2)
-        bridge = CopilotBridge(frames.append, workdir, gate, None, TurnStopSignal(), 4, fast_conversation=fast)
+        bridge = CopilotBridge(frames.append, workdir, gate, None, TurnStopSignal(), 4)
         options, _ = _session_options(bridge, workdir, ("claude-haiku-5-5", "low"), include_restore=False, context="c")
 
         root = (workdir / ".claude" / "agnes-marketplace" / "plugins" / "mkt-probe").absolute()
@@ -292,7 +289,7 @@ class TestListMarketplaceSkills:
             "plugin_probe_agnes",
         }
         assert {"plugin_probe_probe-mcp", "plugin_probe_agnes"} <= bridge.known_servers()
-        assert ("agnes" in options["mcp_servers"]) is not fast
+        assert "agnes" in options["mcp_servers"]
         assert "mcp:*" in options["available_tools"]
 
         bridge.begin("t", "claude-haiku-5-5", "low")
@@ -583,13 +580,6 @@ class TestMarketplaceCommands:
 
         assert out == [{"name": "kbl:kbl-ship", "description": "Ship it.", "source": "marketplace"}]
 
-    def test_delivery_none_offers_no_commands(self, db_conn, tmp_path, monkeypatch):
-        from app.chat.skills_catalog import DELIVERY_NONE
-
-        self._seed(db_conn, tmp_path, monkeypatch)
-
-        assert merged_commands(db_conn, {"id": "u1"}, delivery=DELIVERY_NONE) == []
-
     def test_no_plugins_yields_no_commands(self, db_conn):
         assert merged_commands(db_conn, {"id": "nobody"}) == []
 
@@ -607,17 +597,6 @@ class TestMarketplaceCommands:
         _write_command_md(plugin_dir / "agents" / "kbl-reviewer.md", description="Reviews things.")
 
         assert merged_commands(db_conn, {"id": "u1"}) == []
-
-    def test_flattened_delivery_leaves_the_command_bare(self, db_conn, tmp_path, monkeypatch):
-        """kai-agent gets loose project files, where a command has no plugin
-        namespace to be reached through."""
-        from app.chat.skills_catalog import DELIVERY_PROJECT
-
-        self._seed(db_conn, tmp_path, monkeypatch)
-
-        out = list_marketplace_commands(db_conn, {"id": "u1"}, delivery=DELIVERY_PROJECT)
-
-        assert [c["name"] for c in out] == ["kbl-ship"]
 
     def test_copilot_runs_the_command_the_menu_offers_with_its_arguments(self, db_conn, tmp_path, monkeypatch):
         from app.chat.plugin_commands import plugin_command_prompt
@@ -707,7 +686,7 @@ class TestMarketplaceCommands:
 
     def test_a_skill_wins_over_a_command_of_the_same_name(self, db_conn, tmp_path, monkeypatch):
         from app.chat.plugin_commands import plugin_command_prompt
-        from app.chat.skills_catalog import DELIVERY_PROJECT, DELIVERY_SKILLS
+        from app.chat.skills_catalog import DELIVERY_SKILLS
         from app.utils import get_marketplaces_dir
 
         self._seed(db_conn, tmp_path, monkeypatch)
@@ -715,7 +694,6 @@ class TestMarketplaceCommands:
         _write_skill_md(skills / "kbl-ship" / "SKILL.md", name="kbl-ship", description="The skill.")
         _write_skill_md(skills / "namespaced" / "SKILL.md", name="kbl:kbl-ship", description="The skill.")
 
-        assert merged_commands(db_conn, {"id": "u1"}, delivery=DELIVERY_PROJECT) == []
         assert merged_commands(db_conn, {"id": "u1"}, delivery=DELIVERY_SKILLS) == []
         assert plugin_command_prompt(db_conn, {"id": "u1"}, "/kbl:kbl-ship") is None
 
@@ -726,92 +704,27 @@ class TestMarketplaceCommands:
 
 
 class _Cfg:
-    def __init__(self, bootstrap_marketplace: bool, provider: str = "docker", harness: str = "claude-code"):
-        self.bootstrap_marketplace = bootstrap_marketplace
+    def __init__(self, provider: str = "docker", harness: str = "claude-code"):
         self.provider = provider
         self.harness = harness
 
 
 class TestMarketplaceDelivery:
-    def test_no_chat_runtime_delivers_nothing(self):
-        """No config loaded → nothing to deliver into. Offering the skills anyway
-        is the failure mode, so `None` must not resolve to a delivering value."""
-        from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
-
-        assert marketplace_delivery(None) == DELIVERY_NONE
-
-    def test_flag_off_delivers_nothing(self):
-        from app.chat.skills_catalog import DELIVERY_NONE, marketplace_delivery
-
-        assert marketplace_delivery(_Cfg(False)) == DELIVERY_NONE
-
     def test_a_sandbox_agnes_enters_gets_real_plugins(self):
         """Agnes ships the marketplace as a directory and the sandbox's own CLI
         installs from it offline — so hooks, MCP servers and the `<plugin>:<name>`
         namespace all survive."""
         from app.chat.skills_catalog import DELIVERY_PLUGIN, marketplace_delivery
 
-        assert marketplace_delivery(_Cfg(True, "docker")) == DELIVERY_PLUGIN
-
-    def test_the_embedded_engine_gets_flattened_components(self):
-        """kai-agent runs the agent in a sandbox Agnes never enters, so a plugin
-        install (which writes the CLI's HOME registry) is out of reach; the
-        components ride the workspace tarball as loose project files instead."""
-        from app.chat.skills_catalog import DELIVERY_PROJECT, marketplace_delivery
-
-        assert marketplace_delivery(_Cfg(True, "kai-agent")) == DELIVERY_PROJECT
+        assert marketplace_delivery(_Cfg("docker")) == DELIVERY_PLUGIN
 
     def test_the_copilot_harness_gets_plugin_skills_only(self):
         from app.chat.skills_catalog import DELIVERY_SKILLS, marketplace_delivery
 
-        assert marketplace_delivery(_Cfg(True, "docker", "copilot")) == DELIVERY_SKILLS
+        assert marketplace_delivery(_Cfg("docker", "copilot")) == DELIVERY_SKILLS
 
 
 class TestMenuNeverOffersAnUndeliveredSkill:
-    def test_delivery_none_omits_the_marketplace_source(self, db_conn, tmp_path, monkeypatch):
-        """The bug this change exists to remove: with nothing delivering
-        marketplace skills, a menu row for one inserts `/name` and the agent
-        answers "Unknown command"."""
-        from app.chat.skills_catalog import DELIVERY_NONE
-
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        template = tmp_path / "bundled"
-        _write_skill_md(template / ".claude" / "skills" / "bundled-one" / "SKILL.md", name="bundled-one")
-
-        _register_marketplace(db_conn, id="mkt", plugins=[{"name": "p1", "version": "1.0"}])
-        _make_user(db_conn, user_id="u1", email="u1@x")
-        _grant_and_subscribe(db_conn, user_id="u1", marketplace="mkt", plugin="p1")
-
-        from app.utils import get_marketplaces_dir
-
-        _write_skill_md(
-            get_marketplaces_dir() / "mkt" / "plugins" / "p1" / "skills" / "keboola-cli" / "SKILL.md",
-            name="keboola-cli",
-        )
-
-        out = merged_skills(template, db_conn, {"id": "u1"}, delivery=DELIVERY_NONE)
-
-        assert [s["name"] for s in out] == ["bundled-one"]
-
-    def test_delivery_project_offers_them(self, db_conn, tmp_path, monkeypatch):
-        from app.chat.skills_catalog import DELIVERY_PROJECT
-
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        _register_marketplace(db_conn, id="mkt", plugins=[{"name": "p1", "version": "1.0"}])
-        _make_user(db_conn, user_id="u1", email="u1@x")
-        _grant_and_subscribe(db_conn, user_id="u1", marketplace="mkt", plugin="p1")
-
-        from app.utils import get_marketplaces_dir
-
-        _write_skill_md(
-            get_marketplaces_dir() / "mkt" / "plugins" / "p1" / "skills" / "keboola-cli" / "SKILL.md",
-            name="keboola-cli",
-        )
-
-        out = merged_skills(tmp_path / "empty", db_conn, {"id": "u1"}, delivery=DELIVERY_PROJECT)
-
-        assert [s["name"] for s in out] == ["keboola-cli"]
-
     def test_delivery_skills_offers_only_what_copilot_loads(self, db_conn, tmp_path, monkeypatch):
         from app.chat.skills_catalog import DELIVERY_SKILLS
 
@@ -876,77 +789,3 @@ class TestOneWalkFeedsMenuAndDelivery:
         from app.utils import get_marketplaces_dir
 
         return get_marketplaces_dir() / "mkt" / "plugins" / "p1"
-
-    def test_nested_skills_are_named_and_delivered_alike(self, db_conn, tmp_path, monkeypatch):
-        from app.chat.marketplace_payload import materialize_plugin_components
-
-        plugin_dir = self._seed(db_conn, tmp_path, monkeypatch)
-        _write_skill_md(plugin_dir / "skills" / "alpha" / "SKILL.md", name="alpha")
-        _write_skill_md(plugin_dir / "skills" / "beta" / "SKILL.md", name="beta")
-
-        menu = [s["name"] for s in list_marketplace_skills(db_conn, {"id": "u1"})]
-        files, _hooks, _mcp = materialize_plugin_components(db_conn, {"id": "u1"})
-
-        assert menu == ["alpha", "beta"]
-        for name in menu:
-            assert f".claude/skills/{name}/SKILL.md" in files
-
-    def test_a_root_level_skill_is_delivered_not_just_offered(self, db_conn, tmp_path, monkeypatch):
-        """Single-skill plugins (e.g. the built-in marketplace) ship SKILL.md at
-        the plugin root. The menu has always found those; the delivery must too."""
-        from app.chat.marketplace_payload import materialize_plugin_components
-
-        plugin_dir = self._seed(db_conn, tmp_path, monkeypatch)
-        _write_skill_md(plugin_dir / "SKILL.md", name="root-level")
-
-        menu = [s["name"] for s in list_marketplace_skills(db_conn, {"id": "u1"})]
-        files, _hooks, _mcp = materialize_plugin_components(db_conn, {"id": "u1"})
-
-        assert menu == ["root-level"]
-        assert files[".claude/skills/root-level/SKILL.md"] == plugin_dir / "SKILL.md"
-
-    def test_a_root_level_skill_does_not_drag_the_plugin_in(self, db_conn, tmp_path, monkeypatch):
-        """Its "directory" is the whole plugin — for a root-source plugin, the
-        whole marketplace clone — so only the SKILL.md itself may travel."""
-        from app.chat.marketplace_payload import materialize_plugin_components
-
-        plugin_dir = self._seed(db_conn, tmp_path, monkeypatch)
-        _write_skill_md(plugin_dir / "SKILL.md", name="root-level")
-        (plugin_dir / "commands").mkdir(parents=True, exist_ok=True)
-        (plugin_dir / "commands" / "unrelated.md").write_text("---\n---\nBody.", encoding="utf-8")
-
-        files, _hooks, _mcp = materialize_plugin_components(db_conn, {"id": "u1"})
-
-        skill_members = [k for k in files if k.startswith(".claude/skills/root-level/")]
-        assert skill_members == [".claude/skills/root-level/SKILL.md"]
-        # The command is still delivered — as a command, in its own place.
-        assert ".claude/commands/unrelated.md" in files
-
-    def test_delivery_folder_follows_the_frontmatter_not_the_source_folder(self, db_conn, tmp_path, monkeypatch):
-        """Verified against the CLI: a skill in `folder-name/` whose frontmatter
-        says `frontmatter-name` is invoked as `/frontmatter-name`. So the folder
-        it is delivered INTO must carry the frontmatter name, or the offered token
-        and the delivered directory disagree. Found by Devin Review on #1552."""
-        from app.chat.marketplace_payload import materialize_plugin_components
-
-        plugin_dir = self._seed(db_conn, tmp_path, monkeypatch)
-        _write_skill_md(plugin_dir / "skills" / "folder-name" / "SKILL.md", name="frontmatter-name")
-
-        menu = [s["name"] for s in list_marketplace_skills(db_conn, {"id": "u1"})]
-        files, _hooks, _mcp = materialize_plugin_components(db_conn, {"id": "u1"})
-
-        assert menu == ["frontmatter-name"]
-        assert ".claude/skills/frontmatter-name/SKILL.md" in files
-        assert not any(k.startswith(".claude/skills/folder-name/") for k in files)
-
-    def test_supporting_files_travel_under_the_new_name(self, db_conn, tmp_path, monkeypatch):
-        from app.chat.marketplace_payload import materialize_plugin_components
-
-        plugin_dir = self._seed(db_conn, tmp_path, monkeypatch)
-        _write_skill_md(plugin_dir / "skills" / "folder-name" / "SKILL.md", name="frontmatter-name")
-        (plugin_dir / "skills" / "folder-name" / "references").mkdir(parents=True, exist_ok=True)
-        (plugin_dir / "skills" / "folder-name" / "references" / "deep.md").write_text("detail", encoding="utf-8")
-
-        files, _hooks, _mcp = materialize_plugin_components(db_conn, {"id": "u1"})
-
-        assert ".claude/skills/frontmatter-name/references/deep.md" in files

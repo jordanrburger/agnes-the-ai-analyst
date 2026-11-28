@@ -133,6 +133,8 @@ def test_up_creates_volume_launches_and_starts(client, fake):
     assert config["user.agnes.owner"] == "u@x.io"
     assert "COMPUTER_ACCESS_TOKEN=" + "a" * 43 in config["cloud-init.user-data"]
     assert "HTTPS_PROXY=http://proxy:3128" in config["cloud-init.user-data"]
+    assert "/etc/agnes-computer/brand" not in config["cloud-init.user-data"]
+    assert "/etc/agnes-computer/launcher" not in config["cloud-init.user-data"]
     assert devices["home"]["path"] == "/home/agent"
     assert devices["home"]["source"] == f"{NAME}-home"
     assert devices["root"]["size"] == "20GiB"
@@ -146,6 +148,45 @@ def test_up_is_idempotent_and_starts_a_stopped_computer(client, fake):
     r = client.post(f"/computers/{NAME}/up", json=spec(), headers=H)
     assert r.json()["state"] == "running" and r.json()["launched"] is False
     assert [c[0] for c in fake.calls if c[0] in ("launch", "start", "volume_create")] == ["start"]
+
+
+def test_up_tolerates_a_start_that_lost_a_race_but_left_it_running(client, fake):
+    client.post(f"/computers/{NAME}/up", json=spec(), headers=H)
+    fake.instances[NAME]["status"] = "Stopped"
+
+    async def raced(name):
+        fake.instances[name]["status"] = "Running"
+        raise IncusError(400, "The instance is already running")
+
+    fake.start = raced
+    r = client.post(f"/computers/{NAME}/up", json=spec(), headers=H)
+    assert r.status_code == 200 and r.json()["ready"] is True
+
+    async def broken(name):
+        raise IncusError(500, "Failed to start")
+
+    fake.instances[NAME]["status"] = "Stopped"
+    fake.start = broken
+    assert client.post(f"/computers/{NAME}/up", json=spec(), headers=H).status_code == 502
+
+
+def test_concurrent_up_calls_launch_once(fake):
+    plain_get = fake.get
+
+    async def slow_get(name):
+        meta = await plain_get(name)
+        await asyncio.sleep(0)
+        return meta
+
+    fake.get = slow_get
+
+    async def both():
+        body = ComputerSpec(**spec())
+        return await asyncio.gather(api.up(body, NAME), api.up(body, NAME))
+
+    first, second = asyncio.run(both())
+    assert [c[0] for c in fake.calls].count("launch") == 1
+    assert first["launched"] is True and second["launched"] is False
 
 
 def test_up_container_kind_sets_nesting_never_privileged(client, fake):
@@ -327,6 +368,18 @@ def test_render_keeps_the_spec_uid_over_labels():
     rendered = render(ComputerSpec(**spec(labels={"owner": "x"})), NAME)
     assert rendered["config"]["user.agnes.uid"] == "1234"
     assert rendered["config"]["user.agnes.owner"] == "x"
+
+
+def test_render_writes_the_brand_as_one_line_in_its_own_file():
+    import base64
+
+    import yaml
+
+    rendered = render(ComputerSpec(**spec(brand="Acme 🌍\nLD_PRELOAD=x $(id)")), NAME)
+    env, brand = yaml.safe_load(rendered["config"]["cloud-init.user-data"])["write_files"]
+    assert (brand["path"], brand["permissions"], brand["encoding"]) == ("/etc/agnes-computer/brand", "0644", "b64")
+    assert base64.b64decode(brand["content"]).decode() == "Acme 🌍LD_PRELOAD=x $(id)\n"
+    assert "Acme" not in env["content"]
 
 
 def test_rm_body_is_typed(client, fake):

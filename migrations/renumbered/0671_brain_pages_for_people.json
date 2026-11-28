@@ -1,0 +1,9 @@
+{
+  "apply": [
+    "0670_decision_offers",
+    "0671_orphan_corpus_file_grants",
+    "0672_data_app_signals",
+    "0673_data_app_signal_reports"
+  ],
+  "stamp": "0675_brain_pages_for_people"
+}

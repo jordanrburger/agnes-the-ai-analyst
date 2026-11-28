@@ -181,6 +181,10 @@ def test_list_for_source_filters_and_excludes_other_sources(repo):
     assert src1_ids == {"t1", "t2"}
     assert src2_ids == {"t3"}
 
+    repo.upsert(tool_id="t4", source_id="src1", original_name="a", exposed_name="a_copy", mode=PASSTHROUGH)
+    assert [r["tool_id"] for r in repo.list_named("src1", "a")] == ["t1", "t4"]
+    assert repo.list_named("src2", "a") == []
+
 
 def test_delete_removes_row(repo):
     from src.repositories.tool_registry import PASSTHROUGH
@@ -388,6 +392,9 @@ def test_mutating_check_any_of_several_groups(repo):
     assert "t-g4" in repo.granted_tool_ids_for_groups(["grp-a"])
     assert "t-g4" not in repo.granted_tool_ids_for_groups(["grp-z"])
     assert repo.granted_tool_ids_for_groups([]) == set()
+    assert repo.mutating_granted_tool_ids_for_groups(["grp-a"]) == set()
+    assert repo.mutating_granted_tool_ids_for_groups(["grp-a", "grp-b"]) == {"t-g4"}
+    assert repo.mutating_granted_tool_ids_for_groups([]) == set()
 
 
 def test_signin_regrant_pass_preserves_an_admins_optin(repo, monkeypatch):

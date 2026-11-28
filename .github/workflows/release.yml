@@ -385,6 +385,11 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "Package version: ${VERSION} (base ${BASE}, build ${BUILD_ID})"
 
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h /
+
       - name: Log in to GHCR
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
@@ -789,6 +794,16 @@ jobs:
             [ "$attempt" = 5 ] && { echo "::error::ghcr.io login failed after 5 attempts (transient registry error?)"; exit 1; }
             echo "login attempt $attempt failed; retrying in $((attempt * 5))s"
             sleep $((attempt * 5))
+          done
+
+      - name: Pull the built image (with retry)
+        run: |
+          IMAGE="ghcr.io/${{ github.repository }}:${{ needs.build-and-push.outputs.image_tag }}"
+          for attempt in 1 2 3 4; do
+            docker pull "$IMAGE" && exit 0
+            [ "$attempt" = 4 ] && { echo "::error::docker pull $IMAGE failed after 4 attempts"; exit 1; }
+            echo "docker pull $IMAGE failed (attempt $attempt); retrying in $((attempt * 10))s"
+            sleep $((attempt * 10))
           done
 
       - name: The image carries the macOS app
