@@ -1,8 +1,9 @@
-import { Button, Label, Textarea, TextInput } from '@keboola/design'
+import { Button, FormGroup, Label, Textarea, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
+import { placeErrors } from '../../../api/errorMessages'
 import {
   DialogShell,
   GroupHeading,
@@ -20,6 +21,12 @@ import {
   type HarnessScope,
 } from './collabApi'
 import { CONSENT_LABEL, collabErrorText } from './collabCopy'
+import {
+  PROMOTE_FIELDS,
+  PROMOTE_FIELD_IDS,
+  promoteFieldText,
+  type PromoteField,
+} from './promoteErrors'
 import type { PersonOption } from '../../../patterns/PersonPicker'
 import { InviteesField } from './InviteesField'
 import { ConsentTick, GuardRailsField, ScopePicker } from './LendFields'
@@ -75,6 +82,15 @@ const PromoteDialog = ({
     },
   })
   const busy = promote.isPending
+  const server = placeErrors(promote.error, PROMOTE_FIELDS)
+  const placed = {
+    at: (field: PromoteField) => promoteFieldText(promote.error, server, field),
+    rest: server.rest,
+  }
+  const firstInError = PROMOTE_FIELD_IDS.find(({ field }) => placed.at(field))?.id
+  useEffect(() => {
+    if (firstInError) document.getElementById(firstInError)?.scrollIntoView?.({ block: 'center' })
+  }, [promote.error, firstInError])
   return (
     <DialogShell
       open
@@ -82,9 +98,7 @@ const PromoteDialog = ({
       size="large"
       onDismiss={onDone}
       initialFocusId="collab-promote-title"
-      error={
-        promote.error ? collabErrorText(promote.error, 'That did not work. Try again.') : undefined
-      }
+      error={placed.rest ? collabErrorText(promote.error, placed.rest) : undefined}
       actions={
         <>
           <Button variant="invisible" onClick={onDone}>
@@ -113,7 +127,7 @@ const PromoteDialog = ({
           The chat stays as it is. Its messages start the session's main session, and everyone you
           invite who accepts lends what they pick under their own guard rails.
         </p>
-        <div className="tw:flex tw:flex-col tw:gap-1">
+        <FormGroup state={placed.at('title') ? 'error' : 'default'}>
           <Label htmlFor="collab-promote-title">Title</Label>
           <TextInput
             id="collab-promote-title"
@@ -121,8 +135,11 @@ const PromoteDialog = ({
             onValueChange={setTitle}
             disabled={busy}
           />
-        </div>
-        <div className="tw:flex tw:flex-col tw:gap-1">
+          {placed.at('title') && (
+            <FormGroup.Error role="alert">{placed.at('title')}</FormGroup.Error>
+          )}
+        </FormGroup>
+        <FormGroup state={placed.at('goal') ? 'error' : 'default'}>
           <Label htmlFor="collab-promote-goal">What the session is for (optional)</Label>
           <TextInput
             id="collab-promote-goal"
@@ -130,15 +147,17 @@ const PromoteDialog = ({
             onValueChange={setGoal}
             disabled={busy}
           />
-        </div>
+          {placed.at('goal') && <FormGroup.Error role="alert">{placed.at('goal')}</FormGroup.Error>}
+        </FormGroup>
         <InviteesField
           api={api}
           id="collab-promote-people"
           people={people}
           busy={busy}
+          error={placed.at('invitees')}
           onChange={setPeople}
         />
-        <div className="tw:flex tw:flex-col tw:gap-1">
+        <FormGroup state={placed.at('message') ? 'error' : 'default'}>
           <Label htmlFor="collab-promote-message">What you ask of them (optional)</Label>
           <Textarea
             id="collab-promote-message"
@@ -147,12 +166,16 @@ const PromoteDialog = ({
             onValueChange={setMessage}
             disabled={busy}
           />
-        </div>
+          {placed.at('message') && (
+            <FormGroup.Error role="alert">{placed.at('message')}</FormGroup.Error>
+          )}
+        </FormGroup>
         <ScopePicker client={client} scope={scope} disabled={busy} onChange={setScope} />
         <GuardRailsField
           id="collab-promote-rails"
           value={rails}
           disabled={busy}
+          error={placed.at('guard_rails')}
           onChange={setRails}
         />
         <ConsentTick checked={consent} disabled={busy} onChange={setConsent} text={CONSENT_LABEL} />

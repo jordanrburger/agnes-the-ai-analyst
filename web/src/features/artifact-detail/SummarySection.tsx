@@ -3,12 +3,24 @@ import { useMutation } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { Note, TagChip } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { humanError, placeErrors } from '../../api/errorMessages'
 import type { ArtifactDetail, ArtifactDetailApi, PageContext } from './api'
 import { SUMMARY_MAX, keywordsProblem, parseKeywords, topicHref } from './model'
 
 const AI_ON =
   'Suggest a summary and tags with the server-side model — you review both before saving'
 const AI_OFF = 'No server-side model is configured — an admin sets one in the AI config'
+
+type SaveBody = { summary?: string | null; keywords?: string[] }
+
+function savedFields(body: SaveBody | undefined): Record<string, string[]> {
+  const sentSummary = body?.summary !== undefined
+  const sentKeywords = body?.keywords !== undefined
+  return {
+    summary: sentSummary && !sentKeywords ? ['invalid_content'] : [],
+    keywords: sentKeywords && !sentSummary ? ['invalid_content'] : [],
+  }
+}
 
 export interface SummarySectionProps {
   client: ArtifactDetailApi
@@ -46,11 +58,11 @@ export function SummarySection({
       setEditingTags(true)
       toast.success('Suggestion ready — review it, then save')
     },
-    onError: (error) => setProblem(`Could not generate a summary: ${error.message}`),
+    onError: (error) => setProblem(`Could not generate a summary: ${humanError(error)}`),
   })
 
   const save = useMutation({
-    mutationFn: (body: { summary?: string | null; keywords?: string[] }) =>
+    mutationFn: (body: SaveBody) =>
       client.saveSummary(artifact.id, head, { ...body, suggestion_token: token }),
     onSuccess: (_saved, body) => {
       toast.success(body.summary === undefined ? 'Tags saved' : 'Summary saved')
@@ -59,11 +71,9 @@ export function SummarySection({
       setToken(null)
       onSaved()
     },
-    onError: (error, body) =>
-      setProblem(
-        `${body.summary === undefined ? 'Could not save the tags' : 'Could not save the summary'}: ${error.message}`,
-      ),
+    meta: { errorShownInline: true },
   })
+  const saved = placeErrors(save.error, savedFields(save.variables))
 
   const tagsValue = parseKeywords(tagsDraft)
   const tagsProblem = keywordsProblem(tagsValue)
@@ -138,7 +148,7 @@ export function SummarySection({
             </div>
           )}
           {editingTags && (
-            <FormGroup>
+            <FormGroup state={saved.at('keywords') ? 'error' : 'default'}>
               <Label htmlFor={ids.tags}>Tags</Label>
               <TextInput
                 id={ids.tags}
@@ -149,6 +159,9 @@ export function SummarySection({
               <FormGroup.Help>
                 Comma-separated, at most 20 of at most 40 characters. Saved without a new version.
               </FormGroup.Help>
+              {saved.at('keywords') && (
+                <FormGroup.Error role="alert">{saved.at('keywords')}</FormGroup.Error>
+              )}
               {tagsProblem && <Note tone="warn">{tagsProblem}</Note>}
               <div className="tw:flex tw:gap-2">
                 <Button
@@ -166,7 +179,7 @@ export function SummarySection({
             </FormGroup>
           )}
           {editingSummary && (
-            <FormGroup>
+            <FormGroup state={saved.at('summary') ? 'error' : 'default'}>
               <Label htmlFor={ids.summary}>Summary</Label>
               <Textarea
                 id={ids.summary}
@@ -176,6 +189,9 @@ export function SummarySection({
                 placeholder="One or two sentences: what this is and who it is for."
                 onValueChange={setDraft}
               />
+              {saved.at('summary') && (
+                <FormGroup.Error role="alert">{saved.at('summary')}</FormGroup.Error>
+              )}
               <div className="tw:flex tw:flex-wrap tw:gap-2">
                 <Button
                   size="small"
@@ -202,6 +218,11 @@ export function SummarySection({
       {problem && (
         <Note tone="danger" role="alert">
           {problem}
+        </Note>
+      )}
+      {saved.rest && (
+        <Note tone="danger" role="alert">
+          {`${save.variables?.summary === undefined ? 'Could not save the tags' : 'Could not save the summary'}: ${saved.rest}`}
         </Note>
       )}
     </div>

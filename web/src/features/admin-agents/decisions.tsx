@@ -1,8 +1,8 @@
-import { Label, Textarea, TextInput } from '@keboola/design'
+import { FormGroup, Label, Textarea, TextInput } from '@keboola/design'
 import { useMutation, type QueryClient } from '@tanstack/react-query'
 import { useId, useRef, useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
-import { humanError } from '../../api/errorMessages'
+import { humanError, placeErrors } from '../../api/errorMessages'
 import type { ToastKind } from '../../patterns/toast'
 import { ConfirmAction } from '../../patterns'
 import { ApprovalLines, ApprovalScope } from '../agent-sharing/ApprovalLines'
@@ -82,6 +82,7 @@ export function useShareDecisions({
     setStep(null)
     setReason('')
     setTyped('')
+    mutation.reset()
   }
 
   const mutation = useMutation({
@@ -119,12 +120,10 @@ export function useShareDecisions({
         close()
         return queryClient.invalidateQueries({ queryKey })
       }
-      toast(
-        `Could not save the decision: ${humanError(error)} Nothing was changed, try again.`,
-        'error',
-      )
     },
   })
+  const placed = placeErrors(mutation.error, { note: [] })
+  const rest = placed.rest && `Could not save the decision: ${placed.rest} Nothing was changed.`
 
   const busy = mutation.isPending
   // A second click (or Enter) before the first save settles must not decide twice,
@@ -169,6 +168,7 @@ export function useShareDecisions({
         confirmDisabled={!confirmed}
         initialFocusId={copy.word !== null ? confirmId : undefined}
         busy={busy}
+        error={rest}
         onCancel={close}
         onConfirm={() => run(step.row, step.request, 'approve')}
       >
@@ -195,6 +195,7 @@ export function useShareDecisions({
         confirmLabel="Decline"
         initialFocusId={reasonId}
         busy={busy}
+        error={rest}
         onCancel={close}
         onConfirm={() => run(step.row, step.request, 'reject', reason)}
       >
@@ -207,17 +208,22 @@ export function useShareDecisions({
             }
           }}
         >
-          <Label htmlFor={reasonId}>
-            Reason (optional) — {ownerLabel(step.row)} sees it next to the group
-          </Label>
-          <Textarea
-            id={reasonId}
-            value={reason}
-            onValueChange={setReason}
-            maxLength={500}
-            minRows={3}
-            maxRows={8}
-          />
+          <FormGroup state={placed.at('note') ? 'error' : 'default'} className="tw:gap-2">
+            <Label htmlFor={reasonId}>
+              Reason (optional) — {ownerLabel(step.row)} sees it next to the group
+            </Label>
+            <Textarea
+              id={reasonId}
+              value={reason}
+              onValueChange={setReason}
+              maxLength={500}
+              minRows={3}
+              maxRows={8}
+            />
+            {placed.at('note') && (
+              <FormGroup.Error role="alert">{placed.at('note')}</FormGroup.Error>
+            )}
+          </FormGroup>
         </div>
       </ConfirmAction>
     )
