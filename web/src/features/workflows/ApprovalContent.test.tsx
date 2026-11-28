@@ -53,8 +53,20 @@ describe('action labels', () => {
       'Publishes a new version of the artifact Staged list prices, with the note “Staged by the brief”.',
     )
     expect(screen.getByText('Staged list prices', { selector: 'strong' })).toBeInTheDocument()
+    expect(screen.getByTitle('art-1').textContent).toBe('Staged list prices')
+    expect(screen.queryByText('art-1')).toBeNull()
     expect(screen.queryByText('artifact.update')).toBeNull()
     expect(screen.getByText(/^Asked/).textContent).toMatch(/· expires .+ · sent exactly as shown$/)
+  })
+
+  it('names a row only when it sends exactly the destination it names', () => {
+    show(
+      { artifact: 'art-2', markdown: 'x' },
+      { destination_titles: { artifact: 'Staged list prices' } },
+    )
+    expect(screen.getByText('art-2')).toBeInTheDocument()
+    expect(screen.queryByTitle('art-1')).toBeNull()
+    expect(screen.getAllByText('Staged list prices')).toHaveLength(1)
   })
 
   it('keeps the id on hover when the reader cannot open the artifact', () => {

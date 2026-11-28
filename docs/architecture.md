@@ -1717,9 +1717,11 @@ and the private ranges whatever the allowlist says, which is what keeps the
 rest of the deployment out of reach.
 
 **Egress is HTTP and HTTPS — a platform constraint, not an
-oversight.** The proxy speaks `CONNECT` and absolute-form HTTP; a raw TCP
-client does not use `HTTP_PROXY` and the bridge offers no other route, so a
-database driver or an SMTP send is outside what a hosted app can do. What a
+oversight.** The proxy speaks `CONNECT` and absolute-form HTTP, and only to
+ports 443 and 80 (`EGRESS_ALLOW_PORTS=80,443`); a raw TCP client does not use
+`HTTP_PROXY`, the bridge offers no other route, and a client that tunnels
+through `CONNECT` to another port is refused, so a database driver or an SMTP
+send is outside what a hosted app can do. What a
 hosted app is for is the data Agnes already holds, reached over
 `AGNES_INTERNAL_URL`, and the warehouses worth reaching directly (BigQuery,
 Snowflake, Databricks) all speak REST. Carrying arbitrary TCP would mean a
@@ -1739,7 +1741,10 @@ unpaused and keeps the container it had. A VM replacement takes every
 container with it, so nothing survives it to keep the old bridge; an in-place
 upgrade restarts compose services only, so an app still running (or paused)
 there stays on `agnes-apps` until something recreates it (AGN-001 /
-TEAG-138).
+TEAG-138). Such a container does not use `dataapps-egress-proxy`, so neither
+its host rules nor `EGRESS_ALLOW_PORTS` apply to it. A job runs in a container
+of its own, created for each run on `agnes-dataapps-internal`, so it always
+goes through the proxy.
 
 The host firewall below predates that and still applies to `agnes-apps`, where
 those older containers live. On a cloud VM their reach includes the instance

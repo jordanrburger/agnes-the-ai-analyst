@@ -91,6 +91,10 @@ class TestTheEgressPolicyIsItsOwn:
         apps = COMPOSE["services"]["dataapps-egress-proxy"]["environment"]
         assert "EGRESS_BLOCK_PRIVATE=1" in apps
 
+    def test_only_web_ports_leave(self):
+        apps = COMPOSE["services"]["dataapps-egress-proxy"]["environment"]
+        assert "EGRESS_ALLOW_PORTS=80,443" in apps
+
 
 class TestTheContainerEnv:
     def test_outbound_traffic_is_pointed_at_the_proxy(self):

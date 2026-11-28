@@ -143,6 +143,7 @@ export function useWorkflowControls(
   const [needsRecheck, setNeedsRecheck] = useState(false)
   const [probeReport, setProbeReport] = useState<WorkflowReadiness | null>(null)
   const [rechecking, setRechecking] = useState(false)
+  const [dialogLoaded, setDialogLoaded] = useState(false)
   const [recheckError, setRecheckError] = useState<string | undefined>()
   const generation = useRef(0)
   const [baselineChanged, setBaselineChanged] = useState(false)
@@ -345,10 +346,12 @@ export function useWorkflowControls(
     setProblem(undefined)
     resetRecovery()
     setBaselineChanged(false)
+    setDialogLoaded(false)
     setActivating(true)
   }
   const close = () => {
     setActivating(false)
+    setDialogLoaded(false)
     setProblem(undefined)
     resetRecovery()
     setBaselineChanged(false)
@@ -384,6 +387,12 @@ export function useWorkflowControls(
   const targetPending = !targetShown && targetFetched.isPending
   const activePending = activeNumber !== null && !activeShown && activeFetched.isPending
   const consequencesLoading = target !== null && (targetPending || activePending)
+  const dialogPending =
+    target !== null && ((dialogReadiness.isPending && probeReport === null) || consequencesLoading)
+  useEffect(() => {
+    if (activating && !dialogPending) setDialogLoaded(true)
+  }, [activating, dialogPending])
+  const dialogLoading = activating && !dialogLoaded && dialogPending
   const consequencesFailed = targetFetched.isError || activeFetched.isError
   const failedVersion = targetFetched.isError ? target : activeNumber
   const consequences = activationConsequences(activeNumber, targetDefinition, activeDefinition)
@@ -420,6 +429,7 @@ export function useWorkflowControls(
         confirmLabel={targetLabel}
         busyLabel="Activating…"
         busy={activate.isPending}
+        loading={dialogLoading ? 'Checking whether this version is ready…' : undefined}
         confirmDisabled={confirmBlockedReason !== undefined}
         confirmDisabledReason={confirmBlockedReason}
         tone="primary"
@@ -449,7 +459,8 @@ export function useWorkflowControls(
         {(shownBlockers.length > 0 ||
           problem !== undefined ||
           needsRecheck ||
-          recheckError !== undefined) && (
+          recheckError !== undefined ||
+          readinessFailedHere) && (
           <div>
             <Button
               type="button"
