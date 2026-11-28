@@ -2317,7 +2317,9 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
   display: contents;
 }
 
-.agents-skeleton__list .list-row[data-size='hero'] :is(.list-row__text, .list-row__title, .list-row__sub) {
+.agents-skeleton__list
+  .list-row[data-size='hero']
+  :is(.list-row__text, .list-row__title, .list-row__sub) {
   width: 100%;
 }
 
