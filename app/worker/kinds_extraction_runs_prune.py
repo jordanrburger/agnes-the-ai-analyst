@@ -4,6 +4,8 @@ import logging
 import time
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy.exc import OperationalError
+
 from app.instance_config import get_extraction_runs_retention_days
 from src.repositories import RequiresPostgresBackend, extraction_runs_repo, source_connections_repo
 
@@ -35,7 +37,16 @@ def run_extraction_runs_prune(payload: dict) -> dict:
     for connection_id in repo.history_connections():
         if not repo.has_history_before(connection_id, before):
             continue
-        keep = repo.history_keepers(connection_id, before=before, scope_ids=_scope_ids(connection_id))
+        try:
+            keep = repo.history_keepers(connection_id, before=before, scope_ids=_scope_ids(connection_id))
+        except OperationalError:
+            logger.warning(
+                "extraction runs prune: connection %s skipped, its keepers could not be read",
+                connection_id,
+                exc_info=True,
+            )
+            drained = False
+            continue
         while True:
             if time.monotonic() >= deadline:
                 drained = False

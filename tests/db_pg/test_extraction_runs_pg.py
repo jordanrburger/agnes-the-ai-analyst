@@ -899,5 +899,13 @@ def test_pruning_deletes_old_detail_keeps_the_newest_runs_and_leaves_a_daily_sum
     ]
     assert run_extraction_runs_prune({})["pruned"] == 0
     assert repo.get("r1") is None and repo.get("r5") is not None
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO extraction_run_days (day, connection_id, status, phase, top_level, runs) "
+                "SELECT day, 'conn_b', status, phase, top_level, 2 FROM extraction_run_days "
+                "WHERE connection_id = 'conn_a' AND NOT top_level"
+            )
+        )
     repo.repoint_connection(from_connection_id="conn_a", to_connection_id="conn_b")
-    assert (repo.pruned_runs("conn_a"), repo.pruned_runs("conn_b")) == (0, 5)
+    assert (repo.pruned_runs("conn_a"), repo.pruned_runs("conn_b")) == (0, 7)

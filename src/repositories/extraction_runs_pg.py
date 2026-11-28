@@ -40,7 +40,6 @@ STATUSES = (RUNNING, DONE, INTERRUPTED, FAILED)
 PARTIAL_SHARD_RERUN_KEY = "partial_shard_rerun"
 HISTORY_KEEP_NEWEST = 20
 HISTORY_KEEP_COMPLETED = 10
-HISTORY_COVERING_WINDOW = 5000
 HISTORY_STATEMENT_TIMEOUT_MS = 30_000
 
 #: JSONB columns — decoded back to dicts on read so a caller never has to
@@ -113,15 +112,12 @@ _HISTORY_KEEPERS = (
     "ORDER BY finished_at DESC LIMIT 1) "
     "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
     "AND started_at < :before AND status = 'done' AND finished_at IS NOT NULL ORDER BY finished_at LIMIT 1) "
-    "UNION (WITH recent AS MATERIALIZED ("
-    "SELECT id, status, parent_run_id, started_at, jsonb_build_object("
-    f"'{PARTIAL_SHARD_RERUN_KEY}', report -> '{PARTIAL_SHARD_RERUN_KEY}', "
-    "'scope_errors', report -> 'scope_errors') AS report FROM extraction_runs "
-    "WHERE connection_id = :cid AND parent_run_id IS NULL AND started_at < :before AND status = 'done' "
-    "ORDER BY started_at DESC LIMIT :covering_window) "
-    "SELECT covering.id FROM unnest(CAST(:scopes AS text[])) AS wanted(scope) CROSS JOIN LATERAL ("
-    f"SELECT id FROM recent WHERE {_covering_filter('wanted.scope')} "
-    "ORDER BY started_at DESC LIMIT 1) AS covering)) AS keepers"
+    ") AS keepers"
+)
+
+_HISTORY_COVERING = (
+    "SELECT id FROM extraction_runs WHERE connection_id = :cid AND started_at < :before "
+    f"AND {_covering_filter(':scope')} ORDER BY started_at DESC LIMIT 1"
 )
 
 _HISTORY_CONNECTIONS = (
@@ -953,11 +949,16 @@ class ExtractionRunsPgRepository:
                     "newest": HISTORY_KEEP_NEWEST,
                     "completed": HISTORY_KEEP_COMPLETED,
                     "before": before,
-                    "covering_window": HISTORY_COVERING_WINDOW,
-                    "scopes": list(scope_ids),
                 },
             ).all()
-        return [str(r[0]) for r in rows]
+            keep = [str(r[0]) for r in rows]
+            for scope_id in scope_ids:
+                covering = conn.execute(
+                    sa.text(_HISTORY_COVERING), {"cid": connection_id, "before": before, "scope": scope_id}
+                ).scalar_one_or_none()
+                if covering is not None:
+                    keep.append(str(covering))
+        return keep
 
     def prune_history_batch(self, connection_id: str, *, before: datetime, keep: List[str], limit: int) -> int:
         with self._engine.begin() as conn:

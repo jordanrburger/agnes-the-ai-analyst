@@ -181,6 +181,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from app.api.admin_sharepoint_models import (
     SCOPE_RESPONSE,
@@ -3914,8 +3915,10 @@ async def merge_split_connections(
 
     extraction_runs_repository = extraction_runs_repo()
     runs_repointed: Dict[str, int] = {
-        sibling["id"]: extraction_runs_repository.repoint_connection(
-            from_connection_id=sibling["id"], to_connection_id=connection_id
+        sibling["id"]: await run_in_threadpool(
+            extraction_runs_repository.repoint_connection,
+            from_connection_id=sibling["id"],
+            to_connection_id=connection_id,
         )
         for sibling in sibling_rows
     }
