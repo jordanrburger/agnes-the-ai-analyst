@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import contextvars
 import copy
+import functools
 import json
 import threading
 from concurrent.futures import Future
@@ -226,7 +227,8 @@ class SharedDispatch:
         if not user_id:
             return None
         try:
-            found = await asyncio.to_thread(self._page_credential, tool_id, str(user_id))
+            read = functools.partial(contextvars.copy_context().run, self._page_credential, tool_id, str(user_id))
+            found = await asyncio.get_running_loop().run_in_executor(getattr(ctx, "executor", None), read)
         except Exception:
             return None
         if found is None:
