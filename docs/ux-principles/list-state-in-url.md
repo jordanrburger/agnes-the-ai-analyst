@@ -1,6 +1,6 @@
 # list-state-in-url
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** A list's search, filters, view and ordering live in the page address, so reloading, going Back or opening a copied link returns a person to the same list.
 
