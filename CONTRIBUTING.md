@@ -1148,7 +1148,8 @@ Node into `web/node_modules` and every `pnpm` script and `pnpm exec` runs on
 it, whatever `node` is on `PATH`, so local runs match CI and the Docker image.
 Run tools through `pnpm`, not a bare `node node_modules/...`. The first
 install on a machine downloads the Node archive from the URL in
-`web/pnpm-lock.yaml` (`nodejs.org`); after that it comes from the pnpm store,
+`web/pnpm-lock.yaml` for the platform (`nodejs.org`, or
+`unofficial-builds.nodejs.org` for Alpine arm64); after that it comes from the pnpm store,
 also offline. The one command that mirrors CI is
 `pnpm --dir web check` (oxfmt + oxlint, the
 Agnes ESLint rules, tsc, vitest, vite build; `pnpm --dir web precheck` applies
