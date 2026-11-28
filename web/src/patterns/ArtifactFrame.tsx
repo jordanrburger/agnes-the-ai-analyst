@@ -46,6 +46,7 @@ export interface ArtifactFrameProps {
   sandbox?: string
   prepared?: PreparedFrame | null
   swap?: boolean
+  fitHeight?: number | null
 }
 
 const REVEAL_DELAY_MS = 150
@@ -67,6 +68,7 @@ export function ArtifactFrame({
   sandbox = 'allow-scripts',
   prepared = null,
   swap = false,
+  fitHeight = null,
 }: ArtifactFrameProps) {
   const frame = useRef<HTMLIFrameElement | null>(null)
   const box = useRef<HTMLDivElement | null>(null)
@@ -225,7 +227,8 @@ export function ArtifactFrame({
       className={['artifact-frame', className].filter(Boolean).join(' ')}
       data-state={state}
       data-bare={bare ? '' : undefined}
-      style={style}
+      data-fit={fitHeight !== null ? '' : undefined}
+      style={fitHeight !== null ? { ...style, height: fitHeight } : style}
     >
       {prepared && !stopped && <div ref={slot} className="artifact-frame__slot" />}
       {!adopted &&

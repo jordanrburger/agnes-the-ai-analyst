@@ -146,6 +146,7 @@ import { offerItems } from './offer'
 import { WithShareOwnership } from '../share-dialog/useShareOwnership'
 import type { NoteItem } from '../../patterns'
 import { ReadingNow, cursorItems, usePresence } from './presence'
+import { usePageScroll } from './usePageScroll'
 import {
   AGNES_PANEL,
   agnesWasOpen,
@@ -1251,6 +1252,17 @@ export function useArtifactViewer(
   const [sourceSid, setSourceSid] = useState<string | null>(null)
   const [bpMarks, setBpMarks] = useState<{ marks: BpMark[]; edge: number | null } | null>(null)
   const scrollFeed = useMemo(() => new ScrollFeed(), [])
+  const pageScroll = usePageScroll({
+    eligible:
+      !presenting && !comparing && (narrow || (panel === null && !(contentsOpen && hasContents))),
+    holding: presenting,
+    onOffset: (y) => {
+      scrolled.current = y
+      scrollFeed.set(0)
+    },
+  })
+  const pageScrollOn = useRef(pageScroll.active)
+  pageScrollOn.current = pageScroll.active
   const sourceCard = useSourceCard(api, id, brainArtifact ? sourceSid : null, showing, head)
   const brainSentences = useBrainSentences(api, brainArtifact, showing, head)
   const bpSentencesRef = useRef<BpSentence[] | null>(null)
@@ -1461,7 +1473,7 @@ export function useArtifactViewer(
       ...frameExtraRef.current,
     })
     if (scrollTo.current !== null) {
-      postToFrame({ type: 'pub-scroll-to', y: scrollTo.current })
+      pageScroll.restore(scrollTo.current, frameRef.current)
       scrollTo.current = null
     }
     if (pendingReveal.current) {
@@ -1540,6 +1552,7 @@ export function useArtifactViewer(
       } else if (msg.type === 'pub-edit-tip-shown') {
         setTipShown(true)
       } else if (msg.type === 'pub-scroll') {
+        if (pageScrollOn.current) return
         const y = Number(msg.y)
         scrolled.current = Number.isFinite(y) && y > 0 ? y : 0
         scrollFeed.set(scrolled.current)
@@ -1729,7 +1742,24 @@ export function useArtifactViewer(
       ? (slideOf(Number(anchor.split('=')[1] ?? '1')) ?? 1)
       : null
     const section = anchor && !thread && !slide && SECTION_RE.test(anchor) ? anchor : null
-    if (presentingRef.current && !slide) leavePresenting()
+    const listedPage = request.page
+      ? (pageList.data ?? []).find((p) => p.id === request.page)
+      : undefined
+    const wantedPage = request.page
+      ? (request.pageVersion ?? listedPage?.head_version ?? null)
+      : null
+    const inShown =
+      request.share === data.share_id &&
+      (request.page
+        ? onPage &&
+          shownPageRef.current === request.page &&
+          wantedPage !== null &&
+          wantedPage === pageVersion
+        : !onPage && (request.version ?? head) === showing)
+    if (presentingRef.current && !slide) {
+      if (inShown && !thread) pageScroll.forgetResume()
+      leavePresenting()
+    }
     if (request.share !== data.share_id) {
       const path = trail.pending ? [] : trail.steps.map((step) => step.shareId)
       const spaces = spaceTrailFor(
@@ -1761,14 +1791,7 @@ export function useArtifactViewer(
       window.history.replaceState(window.history.state, '', `${pathname}${query}#${section}`)
     }
     if (request.page) {
-      const listed = (pageList.data ?? []).find((p) => p.id === request.page)
-      const wanted = request.pageVersion ?? listed?.head_version ?? null
-      if (
-        onPage &&
-        shownPageRef.current === request.page &&
-        wanted !== null &&
-        wanted === pageVersion
-      ) {
+      if (inShown) {
         inPlace()
         return
       }
@@ -1787,8 +1810,7 @@ export function useArtifactViewer(
         .finally(() => setNavigating(false))
       return
     }
-    const wanted = request.version ?? head
-    if (!onPage && wanted === showing) {
+    if (inShown) {
       inPlace()
       return
     }
@@ -2251,6 +2273,7 @@ export function useArtifactViewer(
           }
         : null,
     leadingOpen: contentsOpen,
+    pageScroll: pageScroll.active,
     onLeadingChange: setContentsOpen,
     presenting,
     onPresentingChange: (next: boolean) => {
@@ -2616,7 +2639,8 @@ export function useArtifactViewer(
             <ArtifactFrame
               key={viewedPage.id}
               sandbox={READING_FRAME_SANDBOX}
-              onFrame={frameFor.page}
+              onFrame={pageScroll.track(frameFor.page)}
+              fitHeight={pageScroll.height}
               bare
               title={`${viewedPage.title || 'Untitled page'}, a page of ${a.title || 'Untitled artifact'}`}
               seed={`${a.id}:${viewedPage.id}`}
@@ -2741,13 +2765,14 @@ export function useArtifactViewer(
         ) : (
           <ArtifactFrame
             sandbox={READING_FRAME_SANDBOX}
-            onFrame={frameFor.reading}
             bare
             title={`${a.title || 'Untitled artifact'}, version ${showing}`}
             seed={a.id}
             openHref={a.url ? withLanguage(a.url, lang) : a.url}
             accessHref={accessRequestHref(a.url)}
             loadKey={readingKey}
+            onFrame={pageScroll.track(frameFor.reading)}
+            fitHeight={pageScroll.height}
             prepared={readingKey === preparedKey ? prepared : null}
             overlay={
               brainArtifact && bpMarks ? (

@@ -93,12 +93,14 @@
     }
   }
 
+  var fitView = null;
   function measureScroll() {
     if (presenting()) { return; }
     if (scrollMode === null) { pickRoot(); }
     if (!scrollEl) { return; }
     var height = scrollEl.scrollHeight;
-    var pct = height > 0 ? Math.round((scrollEl.scrollTop + scrollEl.clientHeight) * 100 / height) : 100;
+    var seen = fitView && scrollMode === "document" ? Math.min(height, fitView.bottom) : scrollEl.scrollTop + scrollEl.clientHeight;
+    var pct = height > 0 ? Math.round(seen * 100 / height) : 100;
     pct = Math.max(0, Math.min(100, pct));
     if (maxPct === null || pct > maxPct) { maxPct = pct; }
   }
@@ -169,6 +171,11 @@
     window.addEventListener(name, onInput, { capture: true, passive: true });
   });
   window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+  document.addEventListener("agnes:fit-view", function (event) {
+    var view = event.detail;
+    fitView = view && isFinite(view.top) && isFinite(view.bottom) ? { top: Number(view.top), bottom: Number(view.bottom) } : null;
+    measureScroll();
+  });
 
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "visible") {

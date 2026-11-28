@@ -68,6 +68,7 @@ export interface ViewerPageProps<T> {
   presentNotes?: (entity: T) => ReactNode
   onPresentKey?: (key: string) => void
   presentMode?: 'full' | 'window'
+  pageScroll?: boolean
   loading: ReactNode
   failed?: ReactNode
   notFound: ReactNode
@@ -312,6 +313,7 @@ export function ViewerPage<T>({
   presentNotes,
   onPresentKey,
   presentMode = 'full',
+  pageScroll = false,
   loading,
   failed,
   notFound,
@@ -359,7 +361,11 @@ export function ViewerPage<T>({
   const reopen = tabs.find((t) => t.value === lastPanel) ?? tabs[0] ?? null
   const lead = onLeadingChange ? (leading?.(entity) ?? null) : null
   return (
-    <div className="viewer-page" ref={pageRef}>
+    <div
+      className="viewer-page"
+      ref={pageRef}
+      data-page-scroll={pageScroll && !present ? '' : undefined}
+    >
       <RecordBar
         back={head.back}
         crumbs={head.crumbs}
