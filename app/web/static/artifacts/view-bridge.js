@@ -346,6 +346,7 @@
   function rulesKind(rules) {
     for (var i = 0; i < rules.length; i++) {
       var rule = rules[i];
+      if (rule.media && rule.media.mediaText && !attempt(function () { return window.matchMedia(rule.media.mediaText).matches; })) { continue; }
       var inner = rule.styleSheet ? attempt(function () { return rule.styleSheet.cssRules; }) : rule.cssRules;
       var nested = inner && inner.length ? rulesKind(inner) : "";
       if (nested) { return nested; }
@@ -407,7 +408,8 @@
 
   function contentHeight() {
     var root = document.scrollingElement || document.documentElement;
-    return Math.ceil(Math.max(root.scrollHeight, document.documentElement.getBoundingClientRect().height));
+    var box = document.documentElement.getBoundingClientRect().height;
+    return Math.ceil(root.scrollHeight > root.clientHeight ? Math.max(root.scrollHeight, box) : box);
   }
 
   var scrollLock = null;
@@ -488,7 +490,8 @@
     new MutationObserver(function (records) {
       for (var r = 0; r < records.length; r++) {
         var target = records[r].target;
-        if (target !== document.documentElement && !agnesOwned(target)) { recheckFit(); return; }
+        var ownRootStyle = target === document.documentElement && records[r].attributeName === "style";
+        if (!ownRootStyle && !agnesOwned(target)) { recheckFit(); return; }
       }
     }).observe(document.documentElement,
       { attributes: true, subtree: true, attributeFilter: ["open", "hidden", "class", "style"] });
