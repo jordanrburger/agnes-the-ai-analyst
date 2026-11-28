@@ -129,7 +129,10 @@ export function TopicTree({
     </div>
   ) : null
   const emptyNode =
-    needle && open.length === 0 && doneTopics.length === 0 ? (
+    needle &&
+    allOpen.length + allDone.length > 0 &&
+    open.length === 0 &&
+    doneTopics.length === 0 ? (
       <p className="agents-topics__empty">No topics match</p>
     ) : null
   const topicRow = (t: TopicItem) => (

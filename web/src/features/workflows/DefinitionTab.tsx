@@ -215,7 +215,9 @@ export function DefinitionTab({
           columns={columns}
           rows={filtered}
           rowKey={(v) => String(v.version_number)}
-          state={term !== '' && filtered.length === 0 ? 'nothing_found' : 'ready'}
+          state={
+            term !== '' && versions.length > 0 && filtered.length === 0 ? 'nothing_found' : 'ready'
+          }
           selectedKey={shown === null ? null : String(shown)}
           onRowActivate={(v) => setPicked(v.version_number)}
           rowActions={{
