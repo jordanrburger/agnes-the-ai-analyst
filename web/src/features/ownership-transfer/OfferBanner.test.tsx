@@ -40,6 +40,29 @@ describe('OfferBanner', () => {
     )
   })
 
+  it('shows a replacement offer instead of the earlier decline', async () => {
+    stubApi({
+      'POST /api/artifact-ownership-transfers/tr_1/decline': () =>
+        json({ ...OFFER, status: 'declined', decided_at: '2026-11-11T09:00:00Z' }),
+    })
+    const user = userEvent.setup()
+    const { rerender } = render(
+      <Providers>
+        <OfferBanner api={currentApi()} artifactId="art_7" offer={OFFER} />
+      </Providers>,
+    )
+    await user.click(screen.getByRole('button', { name: 'Decline' }))
+    expect(
+      await screen.findByText('You declined the offer. The current owner is told.'),
+    ).toBeVisible()
+    rerender(
+      <Providers>
+        <OfferBanner api={currentApi()} artifactId="art_7" offer={{ ...OFFER, id: 'tr_2' }} />
+      </Providers>,
+    )
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeVisible()
+  })
+
   it('names the artifact and quotes the message on the viewer page', () => {
     stubApi({})
     render(

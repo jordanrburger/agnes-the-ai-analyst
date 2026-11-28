@@ -12,7 +12,7 @@ export interface OfferBannerProps {
 
 export function OfferBanner({ api, artifactId, offer, look }: OfferBannerProps) {
   const decision = useOfferDecision(api, artifactId)
-  if (decision.settled) {
+  if (decision.settled && (!offer || offer.id === decision.settled.id)) {
     return (
       <Note tone="neutral" role="status">
         {settledText(decision.settled)}
