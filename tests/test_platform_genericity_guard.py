@@ -43,6 +43,7 @@ GENERIC_CAPABILITY_MODULES = (
 
 ALLOWED_FILES: dict[str, str] = {
     "tests/test_platform_genericity_guard.py": "this guard names the words it forbids",
+    "tests/brand_copy_ratchet_baseline.json": "generated list of file paths, some of them Power BI modules",
     "docs/power-bi-access-inventory.md": "Power BI access inventory, a Power BI feature by design",
     "scripts/pbi_access_inventory.py": "Power BI access inventory runbook script",
     "tests/test_pbi_access_inventory.py": "tests of the Power BI access inventory",

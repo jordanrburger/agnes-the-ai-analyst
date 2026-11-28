@@ -15,7 +15,7 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
   useBlocker: () => ({ status: 'idle' }),
   useRouteContext: () => ({
-    bootstrap: { instance: { brand_short: 'Agnes' }, artifacts: { edit_prompt: 'Edit' } },
+    bootstrap: { instance: { brand: 'Agnes', brand_short: 'Agnes' }, artifacts: { edit_prompt: 'Edit' } },
   }),
 }))
 
