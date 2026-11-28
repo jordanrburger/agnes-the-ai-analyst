@@ -2,7 +2,13 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from '../../patterns/toast'
-import { ConfirmAction, DetailPage, LoadFailed, type EditableRowEntry, type OverflowMenuItem } from '../../patterns'
+import {
+  ConfirmAction,
+  DetailPage,
+  LoadFailed,
+  type EditableRowEntry,
+  type OverflowMenuItem,
+} from '../../patterns'
 import { useFormSections, type FormValues } from '../../patterns/FormPage'
 import { StateView } from '../../patterns/StateView'
 import { errorMessage, mcpSourcesApi, oauthDiscoveryDetail } from '../../features/mcp-sources/api'

@@ -4,6 +4,7 @@ import { useDeferredValue, useMemo, useState } from 'react'
 import { IndexPage, IndexSection, RowActions, StateView } from '../../../patterns'
 import { toast } from '../../../patterns/toast'
 import { ApiError } from '../../../api/errors'
+import { loadFailureReason } from '../../../api/errorMessages'
 import {
   improvementApi,
   type DataRequest,
@@ -204,7 +205,9 @@ function DataRequestsRoute() {
               messages: {
                 loading: 'Loading resolved data requests',
                 empty: '',
-                failed: closed.error ? 'Failed to load: ' + closed.error.message : undefined,
+                failed: closed.error
+                  ? `Couldn't load the resolved data requests. ${loadFailureReason(closed.error)}`
+                  : undefined,
               },
             }}
           />
@@ -223,6 +226,7 @@ function DataRequestsRoute() {
           markInProgress: (row) => start.mutate(row.id),
           close: () => show(undefined),
         },
+        detail,
       )}
     >
       <DataRequestResolveDialog

@@ -1,10 +1,10 @@
-import { useQueryClient } from '@tanstack/react-query'
 import { Button } from '@keboola/design'
 import {
   AppLink,
   FactList,
   ListRow,
   LoadFailed,
+  type FailedQuery,
   LongList,
   matchesAllTerms,
   QUICK_FILTER_THRESHOLD,
@@ -162,13 +162,13 @@ function WhereItLives({ detail }: { detail: DataRequestDetail | 'loading' | 'fai
   )
 }
 
-function Reports({ detail }: { detail: DataRequestDetail | 'loading' | 'failed' }) {
-  const queryClient = useQueryClient()
-  const retry = () =>
-    queryClient.refetchQueries({
-      queryKey: ['improvement', 'data-requests', 'detail'],
-      type: 'active',
-    })
+function Reports({
+  detail,
+  detailQuery,
+}: {
+  detail: DataRequestDetail | 'loading' | 'failed'
+  detailQuery: FailedQuery
+}) {
   return (
     <SidePanelSection
       title="Reports"
@@ -177,7 +177,7 @@ function Reports({ detail }: { detail: DataRequestDetail | 'loading' | 'failed' 
       {detail === 'loading' ? (
         <StateView state="loading" message="Loading reports" />
       ) : detail === 'failed' ? (
-        <LoadFailed what="the reports" query={{ refetch: retry }} />
+        <LoadFailed what="the reports" query={detailQuery} />
       ) : detail.request_reports.length === 0 ? (
         <StateView state="empty" message="No reports." />
       ) : (
@@ -211,6 +211,7 @@ export function dataRequestAside(
     markInProgress: (request: DataRequest) => void
     close: () => void
   },
+  detailQuery: FailedQuery,
 ): IndexAside {
   const canMark =
     request !== undefined &&
@@ -249,7 +250,7 @@ export function dataRequestAside(
       <>
         <FactList layout="properties" facts={facts(request, others)} />
         <WhereItLives detail={detail} />
-        <Reports detail={detail} />
+        <Reports detail={detail} detailQuery={detailQuery} />
       </>
     ) : null,
   }

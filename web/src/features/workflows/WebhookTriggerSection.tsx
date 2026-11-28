@@ -270,7 +270,11 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
       {trigger.isPending ? (
         <StateView state="loading" size="inline" message="Loading the start settings…" />
       ) : trigger.isError ? (
-        <LoadFailed what="the start settings" query={trigger} />
+        <LoadFailed
+          what="the start settings"
+          query={trigger}
+          reason={workflowError(trigger.error)}
+        />
       ) : armed ? (
         <>
           <FactList facts={facts} layout="properties" label="Start from another system" />

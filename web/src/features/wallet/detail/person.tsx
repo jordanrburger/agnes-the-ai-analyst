@@ -80,9 +80,16 @@ export function usePersonRecord(userId: string): QueryLike<PersonRecord> & Faile
     queryFn: () => peopleApi(api).get(userId),
     enabled: valid,
   })
-  const refetch = () => Promise.all([allowances.refetch(), mandates.refetch(), purchases.refetch(), directory.refetch()])
+  const refetch = () =>
+    Promise.all([
+      allowances.refetch(),
+      mandates.refetch(),
+      purchases.refetch(),
+      directory.refetch(),
+    ])
   if (!valid) return { refetch, data: undefined, isPending: false, isError: true, error: NOT_FOUND }
-  if (allowances.isPending) return { refetch, data: undefined, isPending: true, isError: false, error: null }
+  if (allowances.isPending)
+    return { refetch, data: undefined, isPending: true, isError: false, error: null }
   const allowance = allowances.data?.find((a) => a.user.id === userId) ?? null
   if (allowance)
     return {
@@ -114,7 +121,8 @@ export function usePersonRecord(userId: string): QueryLike<PersonRecord> & Faile
       isError: false,
       error: null,
     }
-  if (directory.isPending) return { refetch, data: undefined, isPending: true, isError: false, error: null }
+  if (directory.isPending)
+    return { refetch, data: undefined, isPending: true, isError: false, error: null }
   const missing = directory.error instanceof ApiError && directory.error.status === 404
   const failed = (missing ? null : directory.error) ?? mandates.error ?? purchases.error
   if (failed) return { refetch, data: undefined, isPending: false, isError: true, error: failed }

@@ -252,8 +252,7 @@ export function PolicyRules({
       query.state.data?.profiling && query.state.dataUpdateCount < MAX_PROFILE_POLLS ? 3000 : false,
   })
   if (columns.isPending) return <StateView state="loading" message="Loading columns…" />
-  if (columns.isError)
-    return <LoadFailed what="this table's columns" query={columns} />
+  if (columns.isError) return <LoadFailed what="this table's columns" query={columns} />
   if (!columns.data.schema_available)
     return (
       <StateView

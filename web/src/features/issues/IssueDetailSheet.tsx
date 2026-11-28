@@ -1,20 +1,13 @@
-import { useQueryClient } from '@tanstack/react-query'
 import { hostedIn } from '../../patterns/leaveGuard'
 import { lazy, Suspense, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import {
-  Alert,
-  Badge,
-  Button,
-  ButtonInline,
-  FileUpload,
-  TooltipProvider,
-} from '@keboola/design'
+import { Alert, Badge, Button, ButtonInline, FileUpload, TooltipProvider } from '@keboola/design'
 import {
   AppLink,
   ConfirmAction,
   ExpandableImage,
   FactList,
   LoadFailed,
+  type FailedQuery,
   Note,
   StateView,
   StatusMark,
@@ -423,7 +416,7 @@ function AnswerHoldNote({
 export interface IssueDetailSheetBodyProps {
   detail: IssueDetail | undefined
   loading: boolean
-  error: string | null
+  failed: FailedQuery | null
   composer: CommentComposer
   viewer?: IssueViewer
   adminPanel?: ReactNode
@@ -437,7 +430,7 @@ export interface IssueDetailSheetBodyProps {
 export function IssueDetailSheetBody({
   detail,
   loading,
-  error,
+  failed,
   composer,
   viewer = 'reporter',
   adminPanel,
@@ -451,15 +444,8 @@ export function IssueDetailSheetBody({
   const [deleteBusy, setDeleteBusy] = useState(false)
   const dropZone = useRef<HTMLDivElement>(null)
   const replyDrop = useReplyFileDrop(composer.attachments.onPick, dropZone)
-  const queryClient = useQueryClient()
-  const retry = () =>
-    queryClient.refetchQueries({
-      type: 'active',
-      predicate: (query) => query.state.status === 'error' && query.queryKey.includes('detail'),
-    })
 
-  if (error && !detail)
-    return <LoadFailed what="this report" query={{ error: new Error(error), refetch: retry }} />
+  if (failed && !detail) return <LoadFailed what="this report" query={failed} />
   if (loading || !detail) return <StateView state="loading" message="Loading…" />
 
   const facts = contextFacts(detail)

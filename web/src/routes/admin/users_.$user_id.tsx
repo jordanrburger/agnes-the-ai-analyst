@@ -2,7 +2,14 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from '../../patterns/toast'
-import { ConfirmAction, DetailPage, formatUsd, LoadFailed, type DetailSection, type OverflowMenuItem } from '../../patterns'
+import {
+  ConfirmAction,
+  DetailPage,
+  formatUsd,
+  LoadFailed,
+  type DetailSection,
+  type OverflowMenuItem,
+} from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import { adminUsersApi } from '../../features/admin-users/api'
 import { LinkDialog } from '../../features/admin-users/dialogs'

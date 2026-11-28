@@ -315,10 +315,7 @@ export function useReportActionPage({
           </Note>
         ) : null}
         {runParam && runQuery.isError ? (
-          <Note
-            tone="warn"
-            action={{ label: 'Try again', onClick: () => void runQuery.refetch() }}
-          >
+          <Note tone="warn" action={{ label: 'Try again', onClick: () => void runQuery.refetch() }}>
             This earlier run can&apos;t be loaded.
           </Note>
         ) : null}

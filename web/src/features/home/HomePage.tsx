@@ -175,7 +175,12 @@ function OffboardStrip({ client, onDone }: { client: HomeApi; onDone: () => void
         login step. Wiped this workspace and need the full setup view back?
       </Note>
       {error ? (
-        <Note tone="neutral" icon="danger" role="alert" action={{ label: 'Try again', onClick: offboard }}>
+        <Note
+          tone="neutral"
+          icon="danger"
+          role="alert"
+          action={{ label: 'Try again', onClick: offboard }}
+        >
           {error}
         </Note>
       ) : null}

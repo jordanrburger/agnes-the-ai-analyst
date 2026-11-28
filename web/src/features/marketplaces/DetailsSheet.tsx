@@ -1,9 +1,8 @@
-import { useQueryClient } from '@tanstack/react-query'
 import { AppLink } from '../../patterns/AppLink'
 import { StatusMark } from '../../patterns/StatusMark'
 import { Badge, ToggleGroup } from '@keboola/design'
 import { useEffect, useState, type ReactNode } from 'react'
-import { LoadFailed, StateView } from '../../patterns'
+import { LoadFailed, StateView, type FailedQuery } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { safeHttpUrl, syncScheduleFacts } from './format'
 import type { Marketplace, Plugin } from './types'
@@ -17,7 +16,7 @@ export interface DetailsSheetProps {
   marketplace: Marketplace
   plugins: Plugin[] | undefined
   loading: boolean
-  error: string | null
+  failed: FailedQuery | null
   reachBusyPlugin: string | null
   onRequestToggle: (plugin: Plugin) => void
 }
@@ -126,7 +125,7 @@ export function DetailsSheetBody({
   marketplace,
   plugins,
   loading,
-  error,
+  failed,
   reachBusyPlugin,
   onRequestToggle,
 }: DetailsSheetProps) {
@@ -134,23 +133,11 @@ export function DetailsSheetBody({
   useEffect(() => {
     setFacts(syncScheduleFacts(marketplace))
   }, [marketplace])
-  const queryClient = useQueryClient()
-  const pluginsKey = ['marketplaces', marketplace.id, 'plugins']
 
   if (loading) {
     return <StateView state="loading" message="Loading the plugins…" />
   }
-  if (error) {
-    return (
-      <LoadFailed
-        what="the plugins"
-        query={{
-          error: queryClient.getQueryState(pluginsKey)?.error,
-          refetch: () => queryClient.refetchQueries({ queryKey: pluginsKey }),
-        }}
-      />
-    )
-  }
+  if (failed) return <LoadFailed what="the plugins" query={failed} />
   return (
     <>
       <p>

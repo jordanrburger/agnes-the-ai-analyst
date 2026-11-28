@@ -11,6 +11,7 @@ export interface FailedQuery {
 export interface LoadFailedProps {
   what: string
   query: FailedQuery
+  reason?: string
   notFound?: ReactNode
   asRow?: { colSpan: number }
   size?: 'page' | 'inline'
@@ -20,8 +21,8 @@ function sentenceStart(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-function failedMessage(what: string, error: unknown): string {
-  return `Couldn't load ${what}. ${loadFailureReason(error)}`
+function failedMessage(what: string, error: unknown, reason?: string): string {
+  return `Couldn't load ${what}. ${reason ?? loadFailureReason(error)}`
 }
 
 export function pageLoadFailed(query: { error?: unknown; refetch?: () => unknown }): ReactNode {
@@ -32,7 +33,7 @@ export function pageLoadFailed(query: { error?: unknown; refetch?: () => unknown
   return <StateView state="failed" message={failedMessage('this page', query.error)} />
 }
 
-export function LoadFailed({ what, query, notFound, asRow, size }: LoadFailedProps) {
+export function LoadFailed({ what, query, reason, notFound, asRow, size }: LoadFailedProps) {
   if (isNotFoundError(query.error))
     return (
       <>
@@ -58,7 +59,7 @@ export function LoadFailed({ what, query, notFound, asRow, size }: LoadFailedPro
   return (
     <StateView
       state="failed"
-      message={failedMessage(what, query.error)}
+      message={failedMessage(what, query.error, reason)}
       action={stateAction('failed', undefined, undefined, () => void query.refetch())}
       asRow={asRow}
       size={size}

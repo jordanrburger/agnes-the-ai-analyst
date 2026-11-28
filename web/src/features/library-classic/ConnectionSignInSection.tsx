@@ -3,7 +3,14 @@ import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
 import { authorizeHref, ConnectionSignIn } from '../my-connections/ConnectionCard'
 import { myConnectionsApi, type ConnectBanner, type ConnectionSource } from '../my-connections/api'
-import { LoadFailed, Note, SidePanelSection, SignInStatus, StateView, type SignInState } from '../../patterns'
+import {
+  LoadFailed,
+  Note,
+  SidePanelSection,
+  SignInStatus,
+  StateView,
+  type SignInState,
+} from '../../patterns'
 import { KEYS } from './api'
 import type { Entry } from './types'
 

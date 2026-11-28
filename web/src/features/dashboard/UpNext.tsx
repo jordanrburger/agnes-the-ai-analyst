@@ -6,7 +6,7 @@ import { ApiError, unwrap } from '../../api/errors'
 import { AppLink, ListRow, Timestamp, relativeAgo } from '../../patterns'
 import { formatNumber } from '../../patterns/numberFormat'
 import { pluralize } from '../../patterns/pluralize'
-import { LandingList, LandingSection } from '../../patterns/LandingPage'
+import { LandingList, LandingSection, LandingSkeletonRows } from '../../patterns/LandingPage'
 import { InlineAnswer, ResolveRow } from '../../patterns/Resolve'
 import { SectionFailed } from '../../patterns/SectionEmpty'
 import { SidePanel, SidePanelSection } from '../../patterns/SidePanel'
@@ -20,7 +20,7 @@ import { NotificationResolve } from '../notifications/ResolveActions'
 import { inlineKind, useInboxResolve, type InboxResolve } from '../notifications/useInboxResolve'
 import { upcomingItems, type DayGroup, type DayItem } from './dayModel'
 import { taskFact } from './rowFacts'
-import { LoadingRows, NeedItemRow } from './YourDay'
+import { NeedItemRow } from './YourDay'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { McpIcon } from '../mcp-sources/McpIcon'
 import { TellSomeone, adminMessage } from './TellSomeone'
@@ -442,7 +442,7 @@ function DecisionDetails({ api, requestId }: { api: ApiClient; requestId: string
     queryKey: ['decision-requests', 'detail', requestId],
     queryFn: () => decisionRequestsApi(api).detail(requestId),
   })
-  if (request.isPending) return <LoadingRows count={2} />
+  if (request.isPending) return <LandingSkeletonRows rows={2} />
   if (request.isError || !request.data) return null
   const row = request.data
   return (
@@ -482,7 +482,7 @@ function ConfirmDetails({
     queryKey: ['decisions', 'detail', decisionId],
     queryFn: () => decisionsApi(api).detail(decisionId),
   })
-  if (decision.isPending) return <LoadingRows count={3} />
+  if (decision.isPending) return <LandingSkeletonRows rows={3} />
   if (decision.isError || !decision.data) return fallback
   const row = decision.data
   return (
@@ -1045,7 +1045,7 @@ export function WhatsNext({
                 <SectionFailed key={failure.key} title={failure.title} onRetry={failure.retry} />
               ))}
               {pending
-                ? (remembered ?? 3) > 0 && <LoadingRows count={remembered ?? 3} />
+                ? (remembered ?? 3) > 0 && <LandingSkeletonRows rows={remembered ?? 3} />
                 : asked.length > 0 && (
                     <>
                       {rows(asked.slice(0, NEEDS_SHOWN), 'Waiting on you', onPage)}
@@ -1082,7 +1082,7 @@ export function WhatsNext({
                       />
                     )}
                     {pending ? (
-                      <LoadingRows count={Math.max(lastShape('today') ?? 2, 1)} />
+                      <LandingSkeletonRows rows={Math.max(lastShape('today') ?? 2, 1)} />
                     ) : (
                       <>
                         {today.length > 0 && rows(today.slice(0, TODAY_SHOWN), 'Today', onPage)}
@@ -1176,7 +1176,7 @@ function YourTools() {
     ) : connect ? (
       <ToolConnect group={tasks} />
     ) : pending ? (
-      <LoadingRows count={Math.max(remembered ?? 1, 1)} />
+      <LandingSkeletonRows rows={Math.max(remembered ?? 1, 1)} />
     ) : tasks.unreadable ? (
       <p className="whats-next__quiet">
         {name} is connected, but Agnes can’t read your items there yet.
@@ -1235,7 +1235,7 @@ export function WorkspaceSection() {
         <div className="whats-next" data-triage="" data-layout="stack">
           <div className="whats-next__lane" data-lane="workspace">
             {pending ? (
-              <LoadingRows count={remembered ?? 1} />
+              <LandingSkeletonRows rows={remembered ?? 1} />
             ) : (
               <>
                 {WORKSPACE_AREAS.map(({ area, title, href }) => {

@@ -47,10 +47,36 @@ function sampleColumns(rows: SampleRow[]): Column<SampleRow>[] {
   }))
 }
 
+function errorText(body: unknown, fallback: string): string {
+  const detail = (body as { detail?: unknown } | null)?.detail
+  if (typeof detail === 'string' && detail) return detail
+  if (detail && typeof detail === 'object') {
+    const { hint, message, reason, columns } = detail as {
+      columns?: unknown
+      hint?: unknown
+      message?: unknown
+      reason?: unknown
+    }
+    const names = Array.isArray(columns)
+      ? columns.filter((c): c is string => typeof c === 'string' && c !== '')
+      : []
+    const suffix = names.length ? ` Protected columns: ${names.join(', ')}` : ''
+    if (typeof hint === 'string' && hint) return hint + suffix
+    if (typeof message === 'string' && message) return message + suffix
+    if (typeof reason === 'string' && reason) return reason + suffix
+  }
+  return fallback
+}
+
+function reasonOf(error: unknown): string {
+  const fallback = loadFailureReason(error)
+  return error instanceof ApiError ? errorText(error.body, fallback) : fallback
+}
+
 function PreviewBody({ state, onRetry }: { state: PreviewState; onRetry: () => void }) {
   if (state.kind === 'loading') return <StateView state="loading" message="Loading the sample…" />
   if (state.kind === 'error') {
-    const reason = loadFailureReason(state.error)
+    const reason = reasonOf(state.error)
     if (state.connectUrl)
       return (
         <StateView

@@ -212,10 +212,7 @@ export function DetailPage<T>({
     return withSideNav(nav, <PageSkeleton kind="detail" single={wide} label={loading} />)
   if (query.isError) {
     if (isNotFound(query.error)) return withSideNav(nav, <>{notFound}</>)
-    return withSideNav(
-      nav,
-      failed !== undefined ? <>{failed}</> : pageLoadFailed(query),
-    )
+    return withSideNav(nav, failed !== undefined ? <>{failed}</> : pageLoadFailed(query))
   }
   const entity = query.data as T
   const mainSections = sections(entity)

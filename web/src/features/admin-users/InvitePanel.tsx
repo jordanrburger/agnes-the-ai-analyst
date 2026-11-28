@@ -167,7 +167,7 @@ export function InvitePanel({
       ) : groups.isError ? (
         <>
           <LoadFailed what="the groups" query={groups} />
-          <p>You can still invite this person and add groups on their page.</p>
+          <Note tone="neutral">You can still invite this person and add groups on their page.</Note>
         </>
       ) : visible.length === 0 ? (
         <p>

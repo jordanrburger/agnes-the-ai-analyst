@@ -23,6 +23,7 @@ import type { WorkflowShow, WorkflowVersion } from './types'
 import { useVersionTest } from './useVersionTest'
 import { useDesignerVersion } from './WorkflowDesigner'
 import { useUrlSearchTerm } from '../../patterns/listState'
+import { workflowError } from './errors'
 
 function versionLabel(version: WorkflowVersion, active: number | null | undefined): string {
   return `Version ${version.version_number}${version.version_number === active ? ' (active)' : ''}`
@@ -311,7 +312,11 @@ export function DefinitionTab({
         {current.pending || (diffing && base.pending) ? (
           <StateView state="loading" message="Loading the definition…" />
         ) : current.error || base.error ? (
-          <LoadFailed what="the definition" query={current.error ? current : base} />
+          <LoadFailed
+            what="the definition"
+            query={current.error ? current : base}
+            reason={workflowError((current.error ? current : base).error)}
+          />
         ) : (
           <CodeBlock
             code={(diffing ? newerYaml : current.yaml) ?? ''}

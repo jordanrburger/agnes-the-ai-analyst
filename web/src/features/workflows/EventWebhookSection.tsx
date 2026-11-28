@@ -185,7 +185,7 @@ export function EventWebhookSection({ api, show }: { api: ApiClient; show: Workf
       {hook.isPending ? (
         <StateView state="loading" size="inline" message="Loading the run events…" />
       ) : hook.isError ? (
-        <LoadFailed what="the run events" query={hook} />
+        <LoadFailed what="the run events" query={hook} reason={workflowError(hook.error)} />
       ) : configured ? (
         <FactList facts={facts} layout="properties" label="Run events" />
       ) : (

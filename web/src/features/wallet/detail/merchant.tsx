@@ -57,11 +57,13 @@ export function useMerchantRecord(merchantId: string): QueryLike<Merchant> & Fai
   })
   const refetch = merchants.refetch
   if (!valid) return { refetch, data: undefined, isPending: false, isError: true, error: NOT_FOUND }
-  if (merchants.isPending) return { refetch, data: undefined, isPending: true, isError: false, error: null }
+  if (merchants.isPending)
+    return { refetch, data: undefined, isPending: true, isError: false, error: null }
   if (merchants.isError)
     return { refetch, data: undefined, isPending: false, isError: true, error: merchants.error }
   const merchant = merchants.data.find((m) => m.id === merchantId)
-  if (!merchant) return { refetch, data: undefined, isPending: false, isError: true, error: NOT_FOUND }
+  if (!merchant)
+    return { refetch, data: undefined, isPending: false, isError: true, error: NOT_FOUND }
   return { refetch, data: merchant, isPending: false, isError: false, error: null }
 }
 

@@ -57,6 +57,7 @@ export const RHYTHM_METRICS = ['sessions', 'tokens', 'prompts'] as const
 export type RhythmMetric = (typeof RHYTHM_METRICS)[number]
 
 export interface ActivityContext {
+  refetchSummary: () => unknown
   api: ApiClient
   view: RecordView
   rhythm: RhythmMetric
@@ -177,23 +178,21 @@ function RhythmChart({
   metric,
   api,
   days,
+  refetchSummary,
 }: {
   strip: ActivityStrip
   metric: RhythmMetric
   api: ApiClient
   days: number
+  refetchSummary: () => unknown
 }) {
   const tokens = useTokens(api, days)
-  const queryClient = useQueryClient()
   if (metric !== 'tokens') {
     if (!strip.daily_available)
       return (
         <LoadFailed
           what={`the daily ${RHYTHM_LABELS[metric].toLowerCase()}`}
-          query={{
-            refetch: () =>
-              queryClient.refetchQueries({ queryKey: ['me-activity', 'summary', days] }),
-          }}
+          query={{ refetch: refetchSummary }}
         />
       )
     return (
@@ -386,7 +385,15 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
       title: 'Your rhythm',
       meta: RHYTHM_NOTES[ctx.rhythm],
       actions: <RhythmSelect metric={ctx.rhythm} onChange={ctx.onRhythmChange} />,
-      body: <RhythmChart strip={strip} metric={ctx.rhythm} api={ctx.api} days={days} />,
+      body: (
+        <RhythmChart
+          strip={strip}
+          metric={ctx.rhythm}
+          api={ctx.api}
+          days={days}
+          refetchSummary={ctx.refetchSummary}
+        />
+      ),
     },
     {
       id: 'toolkit',

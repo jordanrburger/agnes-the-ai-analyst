@@ -65,9 +65,7 @@ function SsoTestResultRoute() {
         },
       ]}
       loading="Loading the test result"
-      failed={
-        <LoadFailed what="the test result" query={query} size="page" />
-      }
+      failed={<LoadFailed what="the test result" query={query} size="page" />}
       notFound={
         <StateView
           state="empty"

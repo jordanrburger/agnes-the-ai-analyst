@@ -21,6 +21,7 @@ import { useDiagramEditor } from './editor/DiagramEditor'
 import { useHoldBelow } from './editor/holdInPlace'
 import { SavedVersionNote } from './SavedVersionNote'
 import { UndoControl } from './UndoControl'
+import { workflowError } from './errors'
 
 function reveal(anchor: string): void {
   const row = document.getElementById(anchor)
@@ -316,7 +317,9 @@ export function DiagramTab({
   if (!surface.live && !loaded && fetched.isPending) {
     content = <StateView state="loading" message="Loading the definition…" />
   } else if (!surface.live && !loaded && fetched.isError) {
-    content = <LoadFailed what="the definition" query={fetched} />
+    content = (
+      <LoadFailed what="the definition" query={fetched} reason={workflowError(fetched.error)} />
+    )
   } else if (!surface.live && !shown) {
     content = <StateView state="empty" message="This version has no definition to draw." />
   } else {

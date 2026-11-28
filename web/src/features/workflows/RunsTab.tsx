@@ -222,7 +222,8 @@ export function RunsTab({
     return <StateView state="blocked" message="Only an Editor of this workflow can see its runs." />
   }
   if (runs.isPending && !tooLong) return <StateView state="loading" message="Loading runs…" />
-  if (runs.isError) return <LoadFailed what="the runs" query={runs} />
+  if (runs.isError)
+    return <LoadFailed what="the runs" query={runs} reason={workflowError(runs.error)} />
 
   const canStart = mayTest && show.active_version != null
   const canReplay = isOwner && show.active_version != null

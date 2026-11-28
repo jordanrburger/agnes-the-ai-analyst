@@ -18,6 +18,7 @@ import { humanise } from './taskAnswer'
 import { TaskAnswerForm } from './TaskAnswerForm'
 import { useAnswerTask } from './useAnswerTask'
 import type { WorkflowShow } from './types'
+import { workflowError } from './errors'
 
 const FILTER_MAX = 200
 
@@ -40,7 +41,8 @@ export function TasksSection({ api, show }: { api: ApiClient; show: WorkflowShow
   }, [query.data])
 
   if (query.isPending) return <StateView state="loading" message="Loading questions…" />
-  if (query.isError) return <LoadFailed what="the questions" query={query} />
+  if (query.isError)
+    return <LoadFailed what="the questions" query={query} reason={workflowError(query.error)} />
 
   const shown = serverQuery
     ? query.data

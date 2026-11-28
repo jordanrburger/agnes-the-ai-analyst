@@ -61,6 +61,7 @@ function MeActivityRoute() {
     void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true, resetScroll: false })
   const context = {
     api,
+    refetchSummary: query.refetch,
     days,
     updating: query.isPlaceholderData,
     view,

@@ -120,6 +120,25 @@ export function ContentSystemCard({
   )
 }
 
+function styleLimits(payload: ContentSystemPayload): string[] {
+  const out: string[] = []
+  const inParagraphs = payload.sentence?.max_words_in_paragraphs
+  const inLists = payload.sentence?.max_words_in_lists
+  const sentences = payload.paragraph?.max_sentences
+  if (inParagraphs) out.push(`Up to ${inParagraphs} words a sentence in paragraphs`)
+  if (inLists) out.push(`Up to ${inLists} words a sentence in lists`)
+  if (sentences) out.push(`Up to ${sentences} sentences a paragraph`)
+  return out
+}
+
+function languageName(code: string): string {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code
+  } catch {
+    return code
+  }
+}
+
 export function withLinks(
   text: string,
   rows: ContentSystemRow[],

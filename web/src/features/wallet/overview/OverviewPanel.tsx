@@ -39,11 +39,7 @@ function unknownText(reason: string | null | undefined, texts: Record<string, st
   return reason ? `Unknown (${texts[reason] ?? readableCode(reason)})` : 'Unknown'
 }
 
-export function OverviewState({
-  overview,
-}: {
-  overview: QueryLike<WalletOverview> & FailedQuery
-}) {
+export function OverviewState({ overview }: { overview: QueryLike<WalletOverview> & FailedQuery }) {
   if (overview.isPending) return <StateView state="loading" message="Loading wallet…" />
   if (isNotFound(overview.error))
     return (
