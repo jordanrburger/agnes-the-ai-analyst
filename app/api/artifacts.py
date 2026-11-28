@@ -1715,7 +1715,19 @@ def _viewer_context(request: Request, user: Any, pub: dict, seen: dict, level: s
             public_links=artifacts_config().get("external_access") != "deny",
         ),
         "status_bars": _viewer_status_bars(),
+        **_viewer_page_flags(pub),
     }
+
+
+def _viewer_page_flags(pub: dict) -> dict:
+    from app.artifacts.page_context import page_flags
+
+    if pub.get("status") != "trashed":
+        try:
+            return page_flags(pub)
+        except RequiresPostgresBackend:
+            pass
+    return {"knowledge_spaces_enabled": False, "space_reader_enabled": False, "is_space": False, "has_pages": False}
 
 
 def _is_brain_page(artifact: dict) -> bool:

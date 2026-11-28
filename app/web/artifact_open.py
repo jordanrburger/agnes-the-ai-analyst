@@ -51,9 +51,11 @@ def _prepare(request: Request, user: Any, framed: bool) -> dict[str, Any] | None
     if identity is None:
         return None
     plain = _plain_query(request)
-    include = "?include=viewer" if switch_value("artifact_viewer") else ""
+    viewer = bool(switch_value("artifact_viewer"))
+    include = "?include=viewer" if viewer else ""
     return {
         "path": f"/api/artifacts/{quote(artifact_id, safe='')}{include}",
+        "settings": "/api/page-data/artifacts" if viewer else None,
         "identity": identity,
         "artifact": artifact_id,
         "plain": plain,
