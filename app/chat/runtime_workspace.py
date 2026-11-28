@@ -338,6 +338,37 @@ def _require_background_candidate(session) -> None:
         raise WorkspaceTransferError("Workspace is already prepared; background imports never replace it")
 
 
+def install_prepared(session, repo, *, dry_run: bool = False) -> tuple[int, int]:
+    from app.chat.runtime_handoff import (
+        ENGINE_REF_PREFIX,
+        MARK_HANDOFF_FROM_ENGINE,
+        MARK_OUTPUTS_RESTORED,
+        mark,
+        marked,
+        note_native_runtime_entry,
+        unmark,
+    )
+
+    if reason := background_import_refusal(session):
+        raise WorkspaceTransferError(reason)
+    if not prepared(session.id):
+        raise WorkspaceTransferError("Conversation has no prepared workspace")
+    current = prepared_revision(repo, session)
+    files = _user_files(load_workspace(session.id, revision=current))
+    size = (len(files), sum(len(data) for data in files.values()))
+    if dry_run:
+        return size
+    restore_workspace(session.id, workspace_dir(session), revision=current)
+    mark(session.id, MARK_OUTPUTS_RESTORED)
+    if not marked(session.id, MARK_OUTPUTS_RESTORED):
+        raise WorkspaceTransferError("Restored workspace could not be recorded; the chat stays prepared")
+    unmark(session.id, MARK_HANDOFF_FROM_ENGINE)
+    if str(getattr(session, "sandbox_id", None) or "").startswith(ENGINE_REF_PREFIX):
+        repo.clear_sandbox_ref(session.id)
+    note_native_runtime_entry(session.id)
+    return size
+
+
 def import_workspace_archive(session, repo, archive: Path, *, background: bool = False) -> int:
     from app.chat.runtime_handoff import engine_chat_key
 

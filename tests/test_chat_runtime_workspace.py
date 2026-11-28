@@ -5,12 +5,12 @@ import pytest
 from app.chat.runtime_workspace import WorkspaceTransferError, restore_workspace, save_workspace
 
 
-
 def _enter_engine(chat_id):
     from app.chat import runtime_handoff
 
     with runtime_handoff._locked_runtime_state(chat_id) as state:
         state.update(runtime="kai-agent", seed_pending=False)
+
 
 def test_workspace_roundtrip_keeps_nested_files_and_previous_versions(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -451,6 +451,90 @@ def test_background_import_stages_once_without_touching_live_workspaces(tmp_path
             transfer.import_workspace_archive(fresh, repo, archive, background=True)
     finally:
         conn.close()
+
+
+def test_install_prepared_switches_an_unopened_kai_chat_to_native_without_a_sandbox(tmp_path, monkeypatch):
+    from app.chat import runtime_handoff
+    from app.chat import runtime_workspace as transfer
+    from app.chat.persistence import ChatRepository
+    from app.chat.types import Surface
+    from tests._system_db import migrated_system_db
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    conn = migrated_system_db()
+    try:
+        repo = ChatRepository(conn)
+        session = repo.create_session(user_email="person@example.com", surface=Surface.WEB)
+        repo.set_sandbox_ref(session.id, sandbox_id="kai-engine:source", runner_pid=1)
+        session = repo.get_session(session.id)
+        repo.append_message(session_id=session.id, role="assistant", content="Original answer")
+        archive = _archive(tmp_path / "input.tar", {"outputs/report.csv": b"report", "CLAUDE.md": b"managed"})
+        transfer.import_workspace_archive(session, repo, archive, background=True)
+        workspace = transfer.workspace_dir(session)
+        assert transfer.install_prepared(session, repo, dry_run=True) == (1, 6)
+        assert not (workspace / "outputs/report.csv").exists()
+        assert repo.get_session(session.id).sandbox_id == "kai-engine:source"
+        assert transfer.install_prepared(session, repo) == (1, 6)
+        assert (workspace / "outputs/report.csv").read_bytes() == b"report"
+        assert repo.get_session(session.id).sandbox_id is None
+        assert runtime_handoff.runtime_state(session.id)["runtime"] == "docker"
+        assert runtime_handoff.marked(session.id, runtime_handoff.MARK_OUTPUTS_RESTORED)
+        with pytest.raises(WorkspaceTransferError, match="native"):
+            transfer.install_prepared(repo.get_session(session.id), repo)
+    finally:
+        conn.close()
+
+
+def test_install_prepared_cli_skips_owned_chats_and_reports_failures(tmp_path, monkeypatch, capsys):
+    import json
+
+    from app import secrets
+    from app.chat import persistence, runtime_workspace
+    from app.coordination import factory
+    from src import repositories
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "instance.yaml").write_text("chat:\n  provider: docker\n")
+    monkeypatch.delenv("AGNES_CHAT_PROVIDER", raising=False)
+    monkeypatch.setattr(secrets, "_state_dir", lambda: state)
+    monkeypatch.setattr(repositories, "use_pg", lambda: True)
+    sessions = [SimpleNamespace(id=f"chat_{n}", sandbox_id="kai-engine:x") for n in ("owned", "broken", "ready")]
+
+    class Repo:
+        _sessions_pg = object()
+
+        def __init__(self, conn):
+            pass
+
+        def list_runtime_migration_sessions(self):
+            return sessions
+
+    released = []
+    owners = SimpleNamespace(
+        acquire_owner=lambda chat_id, gateway, lease: None if chat_id == "chat_owned" else 7,
+        release_owner=lambda chat_id, gateway, generation: released.append((chat_id, generation)),
+    )
+
+    def install(session, repo, *, dry_run):
+        if session.id == "chat_broken":
+            raise WorkspaceTransferError("Conversation changed after export")
+        return (2, 10)
+
+    monkeypatch.setattr(persistence, "ChatRepository", Repo)
+    monkeypatch.setattr(repositories, "chat_turns_repo", lambda: owners)
+    monkeypatch.setattr(factory, "coordination", lambda: SimpleNamespace(lease_owner=lambda key: None))
+    monkeypatch.setattr(runtime_workspace, "prepared", lambda chat_id: True)
+    monkeypatch.setattr(runtime_workspace, "install_prepared", install)
+    assert _cli().main(["--background", "--install-prepared"]) == 1
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["installed"] == 1 and summary["files"] == 2 and summary["bytes"] == 10
+    assert summary["skipped"] == [{"chat_id": "chat_owned", "reason": "live gateway owner"}]
+    assert [row["chat_id"] for row in summary["failed"]] == ["chat_broken"]
+    assert released == [("chat_broken", 7), ("chat_ready", 7)]
+    with pytest.raises(SystemExit):
+        _cli().main(["--install-prepared"])
 
 
 def test_background_snapshot_publication_has_one_winner(tmp_path, monkeypatch):

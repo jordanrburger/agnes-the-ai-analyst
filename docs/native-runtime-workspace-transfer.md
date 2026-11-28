@@ -26,9 +26,40 @@ python scripts/ops/prepare_chat_runtime.py --background --inventory
 
 It lists the Kai conversations that have not entered native chat yet. Each has
 a `prepared` flag: `true` means a verified snapshot is waiting to be installed
-on the chat's next start, `false` means none was imported. A conversation that
-already entered native chat disappears from the list. An empty list on every
-instance is the condition for removing the handoff code.
+on the chat's next start, `false` means none was imported and the chat stays
+read-only. A conversation that already entered native chat disappears from the
+list. No entry with `prepared: true` on any instance is the condition for
+removing the handoff code.
+
+## Installing every prepared snapshot
+
+A snapshot is otherwise installed only when someone opens its chat again, so a
+chat nobody reopens keeps its snapshot waiting. To install all of them at once,
+while the instance serves chats, run in the same environment:
+
+```sh
+python scripts/ops/prepare_chat_runtime.py --background --install-prepared --dry-run
+python scripts/ops/prepare_chat_runtime.py --background --install-prepared
+```
+
+For each prepared conversation, the command does what the chat start does,
+without starting a sandbox: it restores the snapshot into the chat's work
+directory, records the restore, clears the Kai sandbox reference and switches
+the conversation to native chat. The next start of that chat seeds the history
+as usual. `--dry-run` verifies every snapshot and changes nothing. Both print
+a JSON summary: how many conversations were installed (or would be), how many
+files and bytes were restored, the conversations skipped and those that
+failed, each with a reason.
+
+The command takes the conversation's chat ownership for the time of the
+install, so a chat that is open right now is skipped with `live gateway owner`;
+run the command again later for those. A failed conversation keeps its
+snapshot and workspace unchanged: a snapshot whose conversation changed after
+the export stays prepared and needs an operator, as on a normal chat start.
+The exit status is 1 when any conversation failed. The command is safe to
+repeat: an installed conversation is native and is not selected again.
+Restoring needs disk space for the restored files next to the snapshot; the
+`bytes` of the dry run is that amount.
 
 ## Importing a retained archive
 
