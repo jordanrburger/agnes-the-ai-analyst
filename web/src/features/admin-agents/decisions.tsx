@@ -82,7 +82,6 @@ export function useShareDecisions({
     setStep(null)
     setReason('')
     setTyped('')
-    mutation.reset()
   }
 
   const mutation = useMutation({
@@ -146,10 +145,12 @@ export function useShareDecisions({
   const actions: PendingActions = {
     busy,
     onApprove: (row, request, preview) => {
+      mutation.reset()
       setTyped('')
       setStep({ kind: 'approve', row, request, preview })
     },
     onDecline: (row, request) => {
+      mutation.reset()
       setReason('')
       setStep({ kind: 'decline', row, request })
     },

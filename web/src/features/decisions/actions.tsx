@@ -152,7 +152,6 @@ export function useDecisionActions(
   const close = () => {
     setAsking(null)
     setValue('')
-    mutation.reset()
   }
 
   const mutation = useMutation({
