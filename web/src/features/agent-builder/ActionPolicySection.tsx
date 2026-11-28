@@ -10,12 +10,14 @@ import {
 } from '@keboola/design'
 import { useId, type ReactNode } from 'react'
 import { Note, StateView } from '../../patterns'
+import { pluralize } from '../../patterns/pluralize'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
 import {
   FILTER_FROM,
   dropKept,
   kindHint,
   optionLabel,
+  policyLoss,
   policySummary,
   setDraft,
   setMode,
@@ -29,6 +31,22 @@ import type { SectionChrome } from './SectionLoadFailure'
 import type { MoreWork } from './useMoreWork'
 
 type Policy = MoreWork['policy']
+
+const SHOWN_LOST = 5
+
+function LossNote({ view, saved }: { view: PolicyView; saved: Record<string, unknown> }) {
+  const loss = policyLoss(view, saved)
+  if (!loss) return null
+  const shown = loss.lostNames.slice(0, SHOWN_LOST).join(', ')
+  const more = loss.lostCount - SHOWN_LOST
+  return (
+    <Note tone="warn">
+      Saving this limits the agent to {pluralize(loss.keptCount, 'tool')} everywhere: chats,
+      schedules and report actions. It will lose {loss.lostCount} it can use now: {shown}
+      {more > 0 ? ` and ${more} more` : ''}.
+    </Note>
+  )
+}
 
 const MODES: { value: Draft['mode']; label: string }[] = [
   { value: 'none', label: 'Anything the agent decides' },
@@ -350,12 +368,13 @@ export function ActionPolicySection({
     <BuilderSection
       {...chrome}
       title="Action policy"
-      note="what it may do as a report action"
+      note="the tools it may use, everywhere"
       summary={policySummary(view, !!policy.loadError)}
     >
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        Choose the tools this agent may call when a reader runs it from a report, and limit the
-        values it may use.
+        Choose the tools this agent may call, and limit the values it may use. Once saved, the
+        policy limits the agent to these tools everywhere: in chats, on schedules and in report
+        actions.
       </p>
       <Note tone="neutral">
         In a report, this agent can run as an action: a reader prepares it, checks the exact task,
@@ -417,6 +436,7 @@ export function ActionPolicySection({
               ))}
             </Note>
           )}
+          {policy.dirty && <LossNote view={view} saved={policy.saved} />}
           {policy.dirty && (
             <span className="tw:flex tw:items-center tw:gap-3">
               <span className="tw:text-sm tw:text-muted-foreground">

@@ -1139,7 +1139,11 @@ def _scalar(raw: str):
 @agent_app.command("action-policy", rich_help_panel=_SECTION_ACCESS)
 def agent_action_policy(
     slug: str = typer.Argument(..., help="Agent slug"),
-    tool: list[str] = typer.Option([], "--tool", help="Passthrough tool id this agent may call in an action"),
+    tool: list[str] = typer.Option(
+        [],
+        "--tool",
+        help="Passthrough tool id this agent may call; with a policy it can call only these tools, everywhere",
+    ),
     fixed: list[str] = typer.Option(
         [], "--fixed", help="TOOL_ID:ARG=VALUE, the argument must always have exactly this value"
     ),
@@ -1150,9 +1154,10 @@ def agent_action_policy(
     list_tools: bool = typer.Option(False, "--list-tools", help="List the MCP tools this agent can reach"),
     as_json: bool = typer.Option(False, "--json", help="With --list-tools, print JSON"),
 ):
-    """Show or set which tools and argument values the agent may use in actions.
+    """Show or set which tools and argument values the agent may use.
 
-    Show or set which MCP tools this agent may call in an action, and which argument values it may use.
+    Show or set which MCP tools this agent may call, and which argument values it may use. A saved policy
+    limits the agent to these tools everywhere (chats, schedules and report actions), not only in actions.
     """
     row = _resolve_agent(slug)
     if list_tools:
@@ -1189,10 +1194,25 @@ def agent_action_policy(
                 policy.setdefault(tool_id, {})[arg] = {
                     key: [_scalar(v) for v in value.split(",")] if split else _scalar(value)
                 }
+        reach = None
+        if policy:
+            reach_resp = api_get(f"/api/v1/agents/{row['id']}/action-tools")
+            if reach_resp.status_code == 200:
+                reach = reach_resp.json().get("tools", [])
+        before = row.get("action_policy") or {}
         resp = api_put(f"/api/v1/agents/{row['id']}", json={"action_policy": policy})
         if resp.status_code != 200:
             _fail(resp)
         row = resp.json()
+        if reach is not None:
+            now = [t for t in reach if not before or t["tool_id"] in before]
+            lost = [t.get("name") or t["tool_id"] for t in now if t["tool_id"] not in policy]
+            if lost:
+                shown = ", ".join(lost[:5]) + (f" and {len(lost) - 5} more" if len(lost) > 5 else "")
+                typer.echo(
+                    f"This limits the agent to {len(policy)} tool(s) everywhere (chats, schedules and report "
+                    f"actions). It loses {len(lost)} it could use before: {shown}."
+                )
     current = row.get("action_policy") or {}
     if not current:
         typer.echo(f"{slug}: no action policy; the agent cannot run in action mode.")

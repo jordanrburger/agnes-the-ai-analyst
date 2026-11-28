@@ -135,11 +135,13 @@ TOOLSET_TEXT: dict[str, tuple[str, str]] = {
     ),
     "mutating_not_allowed": (
         "This tool changes data and is not enabled for the groups this agent runs under.",
-        "Ask an admin to allow changes for those groups.",
+        "An admin can allow changes under Admin > MCP sources: open the tool's grants and allow writes, "
+        "or run `agnes admin mcp tool grant {tool} --group <group> --allow-mutating`. Anyone else asks an admin.",
     ),
     "mutating_not_allowed_for_you": (
         "This tool changes data and your groups are not allowed to make changes with it.",
-        "Ask an admin to allow changes for one of your groups.",
+        "An admin can allow changes under Admin > MCP sources: open the tool's grants and allow writes, "
+        "or run `agnes admin mcp tool grant {tool} --group <group> --allow-mutating`. Anyone else asks an admin.",
     ),
     "not_in_scope": (
         "{source} is outside this agent's connections.",
@@ -269,10 +271,11 @@ class ToolsetOut(BaseModel):
     summary: ToolsetSummary = ToolsetSummary()
 
 
-def toolset_text(code: str, source_name: str | None = None) -> tuple[str, str]:
+def toolset_text(code: str, source_name: str | None = None, tool_id: str | None = None) -> tuple[str, str]:
     message, remedy = TOOLSET_TEXT.get(code, TOOLSET_TEXT["unknown"])
     label = source_name or "this connection"
-    return message.format(source=label), remedy.format(source=label)
+    tool = tool_id or "<tool_id>"
+    return message.format(source=label, tool=tool), remedy.format(source=label, tool=tool)
 
 
 def current_engine() -> str:
@@ -451,7 +454,7 @@ def _resolve_engine(
             hidden += 1
             continue
         source_name = (source or {}).get("name") or row["source_id"]
-        message, remedy = toolset_text(code, source_name) if code else (None, None)
+        message, remedy = toolset_text(code, source_name, row["tool_id"]) if code else (None, None)
         tools.append(
             ToolRowOut(
                 tool_id=row["tool_id"],

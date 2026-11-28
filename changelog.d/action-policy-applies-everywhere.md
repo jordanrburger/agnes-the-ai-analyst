@@ -1,0 +1,2 @@
+### Changed
+- **An action policy now says it limits the agent everywhere.** The builder section, `agnes agent action-policy` and the docs state that a saved policy limits the agent to its listed tools in chats, schedules and report actions. Before you save, the builder and the CLI name the tools the agent would lose. The remedy for a tool that changes data now tells an admin where to allow writes (Admin › MCP sources, or `agnes admin mcp tool grant <tool_id> --group <group> --allow-mutating`).
