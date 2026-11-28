@@ -58,6 +58,7 @@ PG_ONLY_INTERNAL_TABLE_IDS: frozenset[str] = frozenset(
         "agnes_llm_calls",
         "agnes_issues",
         "agnes_issue_comments",
+        "agnes_absences",
     }
 )
 
@@ -147,7 +148,10 @@ USAGE_PACKAGE_EXAMPLE_QUESTIONS = [
 ]
 USAGE_PACKAGE_TAGS = ["usage", "tokens", "telemetry", "audit", "extraction", "facts", "issues"]
 
-SYSTEM_PACKAGE_SLUGS = (USAGE_PACKAGE_SLUG,)
+PEOPLE_PACKAGE_SLUG = "agnes-people"
+PEOPLE_TABLE_IDS: frozenset[str] = frozenset({"agnes_absences"})
+
+SYSTEM_PACKAGE_SLUGS = (USAGE_PACKAGE_SLUG, PEOPLE_PACKAGE_SLUG)
 
 
 @dataclass(frozen=True)
@@ -171,6 +175,32 @@ USAGE_PACKAGE = _PackageSpec(
     when_not_to_use=USAGE_PACKAGE_WHEN_NOT_TO_USE,
     example_questions=USAGE_PACKAGE_EXAMPLE_QUESTIONS,
     tags=USAGE_PACKAGE_TAGS,
+)
+
+PEOPLE_PACKAGE = _PackageSpec(
+    slug=PEOPLE_PACKAGE_SLUG,
+    name="Agnes People",
+    description="Who is away and when: every approved absence from the directory, as the People page shows it.",
+    long_description=(
+        "Live, read-only tables over Agnes's own directory. `agnes_absences` lists each approved absence with "
+        "the person's email and name, the first and last day and the half-day flags. Rows are read from the "
+        "directory on every query, so there is nothing to refresh. People hidden from the People page or "
+        "departed are left out, and the table is empty while the People section is switched off. Grant this "
+        "package to the groups that may see the People page, usually Everyone."
+    ),
+    when_to_use=[
+        "Listing everyone who is away in a date range, for example to fill a shared calendar.",
+        "Checking who is out before planning a meeting or a release.",
+    ],
+    when_not_to_use=[
+        "Reasons, notes or leave balances: the directory does not keep them.",
+        "Org structure or reporting lines: use the directory tools.",
+    ],
+    example_questions=[
+        "Who is away next week?",
+        "List every absence in December with names and dates.",
+    ],
+    tags=["people", "absences", "directory"],
 )
 
 
@@ -347,7 +377,10 @@ def ensure_internal_package_seeded(*, newly_registered: Collection[str] | None =
     """
     fresh = set(newly_registered or ())
     registrable = registrable_internal_tables()
-    _seed_package(USAGE_PACKAGE, registrable, fresh)
+    _seed_package(USAGE_PACKAGE, tuple(t for t in registrable if t.registry_id not in PEOPLE_TABLE_IDS), fresh)
+    people = tuple(t for t in registrable if t.registry_id in PEOPLE_TABLE_IDS)
+    if people:
+        _seed_package(PEOPLE_PACKAGE, people, fresh)
 
 
 def _seed_package(spec: _PackageSpec, tables: tuple[InternalTable, ...], fresh: set[str]) -> str | None:

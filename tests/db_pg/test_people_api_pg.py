@@ -2322,6 +2322,40 @@ def test_the_mcp_group_tools_read_as_the_person_and_leave_unlisted_groups_out(tm
 class TestAbsences:
     URL = "/api/admin/directory/sources/hr/absences"
 
+    def test_the_agnes_absences_table_reads_the_live_rows_and_follows_the_people_switch(
+        self, tmp_path, monkeypatch, pg_engine
+    ):
+        from connectors.internal.registry import ensure_internal_tables_registered
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        _seed_directory(client, admin_token)
+        ensure_internal_tables_registered()
+        day = self._day
+        stored = client.put(
+            self.URL,
+            json={
+                "rows": [{"email": "petra@test.com", "start_date": day(3), "end_date": day(4), "end_half_day": True}]
+            },
+            headers=_auth(admin_token),
+        )
+        assert stored.status_code == 200, stored.text
+        sql = "SELECT email, name, start_date, end_date, start_half_day, end_half_day FROM agnes_absences"
+
+        def rows():
+            resp = client.post("/api/query", json={"sql": sql}, headers=_auth(admin_token))
+            assert resp.status_code == 200, resp.text
+            return resp.json()["rows"]
+
+        assert rows() == [["petra@test.com", "Petra", day(3), day(4), False, True]]
+        from src.repositories import users_repo
+        from src.workflows.data_sources import identities_in_scope, run_named_query
+
+        named = list(identities_in_scope(sql).values())
+        result, _ = run_named_query(sql, named, dict(users_repo().get_by_id("admin1")), max_rows=100, max_bytes=100000)
+        assert result.rows == [["petra@test.com", "Petra", day(3), day(4), False, True]]
+        _set_people_switch(tmp_path, False)
+        assert rows() == []
+
     @staticmethod
     def _day(offset: int) -> str:
         from src.directory.absences import today

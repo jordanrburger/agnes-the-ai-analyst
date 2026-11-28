@@ -543,6 +543,25 @@ source's absences, and nothing else:
 agnes directory import-absences absences.json --source hr
 ```
 
+### Reading every absence in one query
+
+The absences are also a read-only table, `agnes_absences`, in the seeded data
+package **Agnes People** (`agnes-people`). Each query reads the directory as it
+is at that moment, so nothing is copied and nothing needs a refresh. A row is
+one absence: `email`, `name`, `start_date`, `end_date`, `start_half_day` and
+`end_half_day`, the same fields the People page shows. People hidden from
+People or departed are left out, and the table is empty while the People
+section is switched off. Grant the package to the groups that may see People,
+usually Everyone; then an analyst or a workflow step reads a whole range at
+once:
+
+```bash
+agnes query "SELECT name, start_date, end_date FROM agnes_absences WHERE end_date >= DATE '2026-12-01' AND start_date <= DATE '2026-12-31' ORDER BY start_date"
+```
+
+A workflow agent step names the table under `data: {tables: [agnes_absences]}`
+and reads it with `query_tables`.
+
 It calls `PUT /api/directory/sources/hr/absences` with the same body, range
 included, at most 8 MiB. The answer has counts only, never emails. A person, including an admin,
 gets `403 token_scope_required` on that route and imports with

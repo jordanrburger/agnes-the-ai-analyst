@@ -117,6 +117,8 @@ def _stack_denial(
 
     if is_internal_table(table_id):
         from connectors.internal.registry import (
+            PEOPLE_PACKAGE_SLUG,
+            PEOPLE_TABLE_IDS,
             USAGE_PACKAGE_SLUG,
             internal_table_available,
         )
@@ -143,6 +145,14 @@ def _stack_denial(
         channel_hint = channel_refusal_hint(user)
         if channel_hint:
             return TableDenial("internal_not_granted", channel_hint, table_id)
+        if table_id in PEOPLE_TABLE_IDS:
+            return TableDenial(
+                "internal_not_granted",
+                f"Table '{table_id}' is not in your stack. Ask an admin to grant you the "
+                f"'{PEOPLE_PACKAGE_SLUG}' Data Package that carries it. It is queryable "
+                f"server-side only (`agnes query`), never synced to your laptop.",
+                table_id,
+            )
         return TableDenial(
             "internal_not_granted",
             f"Table '{table_id}' is not in your stack. It carries your own "

@@ -656,6 +656,28 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "route_hop": "How a model route reached this call: cascade (a malformed answer rerun on the route's stronger model) or fallback (the call moved to a fallback model after the route's model failed). NULL for a call on the route's own model, an unrouted call, and calls recorded before this column existed.",
         },
     ),
+    InternalTable(
+        registry_id="agnes_absences",
+        source_table="directory_absences_view",
+        filter_column=None,
+        filter_kind="people",
+        display_name="Absences of everyone",
+        description=(
+            "Approved absences from the directory, one row per absence: who is away (email, name), the first and "
+            "last day, and whether the first or last day is only half a day. The same people and periods the "
+            "People page shows; people hidden from People or departed are left out. Filter on dates to read "
+            "every absence in a range in one query. "
+            "Server-side only — query with `agnes query`; there is no local copy."
+        ),
+        column_descriptions={
+            "email": "The absent person's email, lowercased. Join on this.",
+            "name": "The person's display name: their Agnes account name, else the directory name.",
+            "start_date": "First day of the absence (inclusive).",
+            "end_date": "Last day of the absence (inclusive).",
+            "start_half_day": "True when the absence starts at midday on start_date.",
+            "end_half_day": "True when the absence ends at midday on end_date.",
+        },
+    ),
 )
 
 INTERNAL_TABLES_BY_ID: dict[str, InternalTable] = {t.registry_id: t for t in INTERNAL_TABLES}
@@ -760,6 +782,8 @@ def build_filter_clause(
     ``withhold_transcript_derived`` takes the rows ``transcript_derived_rows``
     marks out of an unscoped read.
     """
+    if table.filter_kind == "people":
+        return _people_filter_clause()
     from src.source_access.principal import is_view_as
 
     hidden = [rows for rows in (table.owner_only_rows, table.conversation_rows) if rows is not None]
@@ -801,6 +825,20 @@ def build_filter_clause(
     if viewing_as:
         return f"WHERE {own} AND " + " AND ".join(f"NOT COALESCE({rows}, FALSE)" for rows in hidden)
     return f"WHERE {own}"
+
+
+def _people_filter_clause() -> str:
+    from src.people.hidden import hidden_people
+    from src.people.switch import people_enabled
+    from src.repositories import directory_repo
+
+    if not people_enabled():
+        return "WHERE FALSE"
+    left_out = sorted(set(hidden_people()) | directory_repo().departed_emails())
+    if not left_out:
+        return ""
+    listed = ", ".join("'" + email.replace("'", "''") + "'" for email in left_out)
+    return f"WHERE email NOT IN ({listed})"
 
 
 def _shared_filter_clause(table: InternalTable, own: str) -> str:
