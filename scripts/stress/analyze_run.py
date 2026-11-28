@@ -149,6 +149,7 @@ def ledger(run: Run) -> dict[str, Any]:
         }
 
     result: dict[str, Any] = {
+        "ledger_minutes_without_rows": [m.strftime("%H:%M") for m in run.minutes if not per_minute[m]],
         "ledger_all": window(run.minutes),
         "ledger_before": window(run.before),
         "ledger_after": window(run.after),
@@ -525,10 +526,17 @@ def analyze(directory: Path) -> dict[str, Any]:
         missing.append("container_samples")
     if "drain" in out and not out["drain"]["inbox_polls"]:
         missing.append("inbox_samples")
-    if run.meta.get("heavy_rate", "0") != "0" and out.get("heavy_all", {}).get("ok_minutes", 0) < 0.9 * len(
-        run.minutes
-    ):
+    heavy_rate = float(run.meta.get("heavy_rate", "0"))
+    if heavy_rate and out.get("heavy_all", {}).get("ok_minutes", 0) < 0.9 * len(run.minutes):
         missing.append("heavy_minutes")
+    if heavy_rate and (out.get("heavy_before", {}).get("ok_rate_med") or 0) < 0.9 * heavy_rate:
+        missing.append("heavy_ok_rate")
+    if "gen_all" in out and out["gen_all"]["windows"] < len(run.minutes) - 1:
+        missing.append("gen_window_coverage")
+    if run.t0_source != "generator":
+        missing.append("generator_start")
+    if "ledger_all" in out and out.get("ledger_minutes_without_rows"):
+        missing.append("ledger_minute_coverage")
     streams = int(run.meta.get("streams", "0"))
     if streams and not (
         out.get("mcp", {}).get("open_ok_min_before_restart", 0) >= STREAMS_KEPT * streams

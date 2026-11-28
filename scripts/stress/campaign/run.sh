@@ -102,7 +102,7 @@ PREFIX=${CADDY%caddy-*}
 snapshot containers-before.txt
 tg "sudo docker exec $CADDY wget -qO- http://127.0.0.1:2019/reverse_proxy/upstreams" > "$R/upstreams-before.json"
 tg "sudo sh -c 'setsid nohup docker logs -f --since 1s $CADDY > $T_RUN/caddy.log 2>&1 </dev/null & echo \$! > $T_RUN/caddy.pid'"
-tg "sudo sh -c 'cd $T_DIR/on_target && setsid nohup python3 container_sampler.py --out $T_RUN/sampler.jsonl --container-prefix $PREFIX --caddy-container $CADDY --interval $SAMPLE_SECONDS >/dev/null 2>&1 </dev/null & echo \$! > $T_RUN/sampler.pid'"
+tg "sudo sh -c 'cd $T_DIR/on_target || exit 1; setsid nohup python3 container_sampler.py --out $T_RUN/sampler.jsonl --container-prefix $PREFIX --caddy-container $CADDY --interval $SAMPLE_SECONDS >/dev/null 2>&1 </dev/null & echo \$! > $T_RUN/sampler.pid'"
 tg "sudo env STRESS_TARGET_APP_DIR=$STRESS_TARGET_APP_DIR STRESS_TARGET_STATE_DIR=$STATE_DIR sh -c 'setsid nohup sh $T_DIR/on_target/health_poll.sh $STRESS_TARGET_HOST $T_RUN/health.jsonl $HEALTH_SECONDS >/dev/null 2>&1 </dev/null & echo \$! > $T_RUN/health.pid'"
 sleep $(( SAMPLE_SECONDS + 5 ))
 tg "sudo test -s $T_RUN/sampler.jsonl" || abort "the container sampler wrote nothing"
@@ -188,7 +188,11 @@ for c in $APIS; do tg "sudo docker logs --since $T0 $c 2>&1 | grep -F 'process r
 tg "sudo cat $T_RUN/sampler.jsonl" > "$R/sampler.jsonl" || collect_error sampler
 tg "sudo cat $T_RUN/health.jsonl" > "$R/health.jsonl" || collect_error health
 snapshot containers-after.txt
-echo "oom_kills_in_dmesg $(tg "sudo dmesg 2>/dev/null | grep -ic 'killed process'")" >> "$R/containers-after.txt"
+if tg "sudo dmesg >/dev/null 2>&1"; then
+  echo "oom_kills_in_dmesg_since_boot $(tg "sudo dmesg 2>/dev/null | grep -ic 'killed process'")" >> "$R/containers-after.txt"
+else
+  echo "oom_kills_in_dmesg unavailable" >> "$R/containers-after.txt"
+fi
 for f in otlp.jsonl otlp.err otlp.exit mcp.jsonl mcp.err heavy.jsonl heavy.err; do
   lg "if [ -e $REMOTE/$G_RUN/$f ]; then cat $REMOTE/$G_RUN/$f; fi" > "$R/$f" || collect_error "$f"
 done

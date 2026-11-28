@@ -3,6 +3,8 @@ set -eu
 HERE=$(dirname "$(readlink -f "$0")")
 . "$HERE/common.sh"
 HOURS=${1:?usage: mint_admin.sh <hours-valid>}
+python3 -c 'import math,sys; h=float(sys.argv[1]); sys.exit(0 if math.isfinite(h) and 0 < h <= 72 else 1)' "$HOURS" \
+  || { echo "hours-valid must be a number above 0 and at most 72" >&2; exit 1; }
 API=$(service_container api1)
 EMAIL=$(docker exec "$API" printenv SEED_ADMIN_EMAIL) || { echo "SEED_ADMIN_EMAIL is not set in $API" >&2; exit 1; }
 USER_ID=$(pg_query -v e="$EMAIL" <<'SQL'

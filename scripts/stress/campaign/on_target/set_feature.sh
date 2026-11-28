@@ -9,6 +9,9 @@ docker exec -e KEY="$KEY" -e VALUE="$VALUE" "$(service_container api1)" python -
 import os, yaml
 from app.instance_overlay import overlay_write_lock, overlay_path, load_raw_overlay, write_overlay_sections, replace_overlay_file
 key, value = os.environ["KEY"], os.environ["VALUE"]
+from app.switches import SWITCHES
+if key not in {s.name for s in SWITCHES}:
+    raise SystemExit(f"{key} is not a switch in this image")
 with overlay_write_lock:
     if value == "unset":
         raw = yaml.safe_load(overlay_path().read_text()) or {}
@@ -16,5 +19,8 @@ with overlay_write_lock:
         replace_overlay_file(overlay_path(), yaml.dump(raw, default_flow_style=False, sort_keys=False))
     else:
         write_overlay_sections(overlay_path(), {"features": {key: value == "true"}})
-print("features", load_raw_overlay().get("features"))
+features = load_raw_overlay().get("features") or {}
+if value != "unset" and features.get(key) is not (value == "true"):
+    raise SystemExit(f"{key} did not take the value {value}")
+print("features", features)
 '

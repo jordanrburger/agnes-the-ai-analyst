@@ -50,13 +50,15 @@ def clock(ts: object) -> str:
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--path", action="append", default=None, help="URI substring; repeatable")
-    parser.add_argument("--ok", default="200,101", help="statuses that count as served, comma-separated")
+    parser.add_argument(
+        "--ok", default=None, help="statuses that count as served, comma-separated; default 2xx and 101"
+    )
     parser.add_argument("--since", default=None, help="HH:MM:SS UTC, inclusive")
     parser.add_argument("--until", default=None, help="HH:MM:SS UTC, inclusive")
     parser.add_argument("--summary", action="store_true", help="counts per minute and status")
     args = parser.parse_args(argv)
     paths = args.path or ["/api/otlp", "/api/query"]
-    ok = {int(s) for s in args.ok.split(",") if s.strip()}
+    ok = {int(s) for s in args.ok.split(",") if s.strip()} if args.ok else set(range(200, 300)) | {101}
     per_minute: Counter[tuple[str, str, str]] = Counter()
     for record in entries(sys.stdin):
         if record.get("msg") == "aborting with incomplete response":

@@ -83,6 +83,7 @@ docker compose --profile tls config -q || { echo "the campaign compose configura
 docker compose --profile tls pull -q --ignore-buildable
 trap - EXIT
 rm -rf "$PRE"
+for f in docker-compose*.yml; do [ -e "$B/$f" ] || echo "$f"; done > "$STATE/installed-files.txt"
 STANDALONE=$(docker ps -aq --filter "label=com.docker.compose.project.working_dir=$APP" --filter label=com.docker.compose.service=app)
 if [ -n "$STANDALONE" ]; then
   echo "$STANDALONE" | xargs docker stop -t 90 >/dev/null
