@@ -61,7 +61,7 @@ export function Members({
   const view = memberView(query.data, item.row.owner_id ?? null)
   if (view.ordered.length === 0) return <div className="rv-mem__note">No one is in this group.</div>
   const big = view.ordered.length > SMALL_GROUP
-  const searchable = big || search !== ''
+  const searchable = big || (search !== '' && view.ordered.length > 0)
   const term = search.trim().toLowerCase()
   const list = term
     ? view.ordered.filter((m) => `${m.name ?? ''} ${m.email}`.toLowerCase().includes(term))

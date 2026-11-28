@@ -216,7 +216,7 @@ export function GroupMembers({
           people in that directory; what this group can use is still yours to set below.
         </Note>
       )}
-      {(rows.length > 6 || term !== '') && (
+      {(rows.length > 6 || (term !== '' && rows.length > 0)) && (
         <ListSearch
           count={rows.length}
           noun={{ one: 'member', other: 'members' }}

@@ -112,7 +112,8 @@ export function TopicTree({
   const doneTopics = allDone.filter(hit)
   const viewingDone = !!sessionId && allDone.some((t) => t.session_id === sessionId)
   const searchable =
-    !!needle || allOpen.length + (showDone ? allDone.length : 0) > QUICK_FILTER_THRESHOLD
+    (!!needle && allOpen.length + allDone.length > 0) ||
+    allOpen.length + (showDone ? allDone.length : 0) > QUICK_FILTER_THRESHOLD
   const expanded = showDone || (!!needle && doneTopics.length > 0 && hiddenFor !== needle)
   useEffect(() => {
     if (viewingDone) setShowDone(true)

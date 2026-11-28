@@ -138,7 +138,9 @@ export function WorkingCopiesSection({
   const shown = showAll || filtering ? rows : rows.slice(0, VISIBLE)
   const listBody = (
     <div id="working-copies-list" hidden={!expanded && !compact} style={{ padding: '4px 0 6px' }}>
-      {(all.length > QUICK_FILTER_THRESHOLD || list.hasNextPage || term !== '') && (
+      {(all.length > QUICK_FILTER_THRESHOLD ||
+        list.hasNextPage ||
+        (term !== '' && all.length > 0)) && (
         <div className="tw:m-0 tw:mb-2">
           <ListSearch
             count={all.length}

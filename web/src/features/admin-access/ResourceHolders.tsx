@@ -145,7 +145,7 @@ export function ResourceHolders({
   return (
     <>
       {row.description && <ReadMore lines={3}>{row.description}</ReadMore>}
-      {(row.holders.length > 6 || term !== '') && (
+      {(row.holders.length > 6 || (term !== '' && row.holders.length > 0)) && (
         <ListSearch
           count={row.holders.length}
           noun={{ one: 'group', other: 'groups' }}
