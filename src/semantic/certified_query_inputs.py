@@ -420,7 +420,7 @@ def _bound_fetches(declared: list[Fetch], values: dict[str, Any]) -> list[dict[s
     return [{**spec.as_dict(), "arguments": bound_arguments(spec.arguments, values)} for spec in declared]
 
 
-def walk_keys(query: dict[str, Any], values: dict[str, Any]) -> frozenset[str]:
+def walk_keys(query: dict[str, Any], values: dict[str, Any]) -> tuple[frozenset[str], bool]:
     from app.instance_config import artifacts_limits
     from src.artifacts.mcp_fetch import walk_keys as keys_of
 

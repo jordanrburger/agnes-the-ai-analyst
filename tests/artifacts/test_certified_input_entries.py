@@ -905,3 +905,17 @@ def test_entries_waiting_on_a_failed_shared_walk_fetch_it_themselves(
     assert results["a1"]["error"]
     assert all(results[name]["rows"] == [[1]] for name in ("a2", "b", "a3"))
     assert sent.count("search_issues") >= 3
+
+
+def test_an_entry_with_its_own_fetch_besides_a_shared_walk_is_not_held_back(monkeypatch):
+    from src.artifacts import certified_input_live
+
+    walks = {
+        "a1": (frozenset({"walk-a"}), True),
+        "a2_plus_own": (frozenset({"walk-a"}), False),
+        "a3": (frozenset({"walk-a"}), True),
+        "b": (frozenset({"walk-b"}), True),
+    }
+    monkeypatch.setattr(certified_input_live, "_walks", lambda query: walks[query])
+    order = certified_input_live._fetching_first(["a1", "a2_plus_own", "a3", "b"])
+    assert [["a1", "a2_plus_own", "a3", "b"][index] for index in order] == ["a1", "a2_plus_own", "b", "a3"]

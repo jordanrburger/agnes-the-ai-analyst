@@ -360,22 +360,22 @@ def refresh(run: Run) -> dict[str, dict]:
     return {**have, **{query.name: entry for query, entry in zip(due, ran, strict=True)}}
 
 
-def _walks(query: Any) -> frozenset[str]:
+def _walks(query: Any) -> tuple[frozenset[str], bool]:
     try:
         state = certified_entries.current(query)
         if state.lapse is not None or not state.has_inputs or state.definition is None:
-            return frozenset()
+            return frozenset(), False
         return query_inputs.walk_keys(state.definition, state.values or {})
     except Exception:
-        return frozenset()
+        return frozenset(), False
 
 
 def _fetching_first(due: list[Any]) -> list[int]:
     claimed: set[str] = set()
     replays: list[bool] = []
     for query in due:
-        keys = _walks(query)
-        replays.append(bool(keys) and keys <= claimed)
+        keys, only_walks = _walks(query)
+        replays.append(only_walks and bool(keys) and keys <= claimed)
         claimed |= keys
     return sorted(range(len(due)), key=replays.__getitem__)
 
