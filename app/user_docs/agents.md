@@ -1271,8 +1271,13 @@ a warning; the entry is still kept.
 
 An agent can be limited to exactly the tools it needs and to fixed values for
 arguments like a destination channel. Report actions do not need a policy: they
-open an ordinary chat with the agent. Only the agent's owner or an admin sets
-this:
+open an ordinary chat with the agent. A saved policy limits the agent's connection
+tools to the listed ones everywhere (chats, schedules and report actions), not
+only in report actions, so any other connection tool it can reach today stops
+being available; built-in tools are not affected. The builder names the tools
+that read data you would lose before you save, and the command line lists them
+after saving.
+Only the agent's owner or an admin sets this:
 
 ```bash
 agnes agent action-policy <slug>                                   # show the policy
