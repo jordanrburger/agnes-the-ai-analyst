@@ -44,7 +44,12 @@ function SettleProbe({
   return null
 }
 
-function usePanelSettled(agentId: string, slug: string, schedulesReady: boolean) {
+function usePanelSettled(
+  agentId: string,
+  slug: string,
+  sessionId: string | null,
+  schedulesReady: boolean,
+) {
   const queryClient = useQueryClient()
   const [settled, setSettled] = useState(false)
   const [overdue, setOverdue] = useState(false)
@@ -59,10 +64,13 @@ function usePanelSettled(agentId: string, slug: string, schedulesReady: boolean)
         predicate: (query: Query) =>
           query.state.status === 'pending' &&
           (!enabledOnly || !query.isDisabled()) &&
-          PANEL_KEYS.has(String(query.queryKey[0])) &&
-          (query.queryKey[1] === agentId || query.queryKey[1] === slug),
+          ((PANEL_KEYS.has(String(query.queryKey[0])) &&
+            (query.queryKey[1] === agentId || query.queryKey[1] === slug)) ||
+            (query.queryKey[0] === 'agent-panel-files' &&
+              sessionId !== null &&
+              query.queryKey[1] === sessionId)),
       }).length > 0,
-    [queryClient, agentId, slug],
+    [queryClient, agentId, slug, sessionId],
   )
   const quick = useCallback(() => {
     if (!pending(false)) setSettled(true)
@@ -137,7 +145,7 @@ export function CompactAgentPanel({
   })
   const canManage = !recipient && agent.editable && !agent.is_default
   const [editing, setEditing] = useState(false)
-  const { settled, probe } = usePanelSettled(agent.id, slug, schedulesReady)
+  const { settled, probe } = usePanelSettled(agent.id, slug, sessionId, schedulesReady)
   return (
     <SidePanel
       open={open}

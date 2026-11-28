@@ -1176,6 +1176,7 @@ function AgentsRoute() {
     (listState === 'ready' && simpleList && (agnesPending || ownerSchedules.isPending))
   const landingOn =
     !narrow &&
+    !listHeld &&
     view !== 'templates' &&
     !badLink &&
     !listEmpty &&
@@ -1666,6 +1667,7 @@ function AgentsRoute() {
     agentStatus(openAgent).key !== 'paused'
   const addConnection =
     conversationOpen &&
+    bootstrap.user.can_chat === true &&
     (connectable.get(openAgent.id) ?? true) &&
     connectionMarks &&
     canAddConnection(openAgent)

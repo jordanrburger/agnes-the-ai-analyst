@@ -124,7 +124,7 @@ export function RunDetail({
         </div>
       )}
       {facts ? null : <h3 className="agent-panel-run__title">{runTitle(run, schedule, owner)}</h3>}
-      {headline && !facts && !failed ? (
+      {headline && !facts && (!failed || headline.trim() !== (error?.text ?? '').trim()) ? (
         <p className="agent-panel-run__headline">{headline}</p>
       ) : null}
       {!facts && findings && findings.trim() !== (headline ?? '').trim() ? (

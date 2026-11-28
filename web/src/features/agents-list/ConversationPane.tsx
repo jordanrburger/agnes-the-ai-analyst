@@ -17,6 +17,7 @@ import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentConversationHost, AgentMenuActions } from '../agent-conversation/host'
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
 import { AGENT_PANEL_TOGGLE } from '../chat/AgentPanelButton'
+import { BackToAgents } from '../chat/ThreadHeader'
 import { StateView } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { DISCARD_EDITS } from './unsavedEdits'
@@ -558,6 +559,11 @@ export function ConversationPane(props: ConversationPaneProps) {
         }
         copy={DISCARD_EDITS}
       />
+      {chatOff && fullScreen ? (
+        <div className="agent-detail__back">
+          <BackToAgents onBack={onClose} />
+        </div>
+      ) : null}
       {chatOff ? (
         <StateView
           state="blocked"

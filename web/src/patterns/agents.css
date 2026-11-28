@@ -1896,7 +1896,7 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
   text-align: center;
 }
 
-.agents-conversation .chat-thread-header__sub {
+.agents-conversation .chat-thread-header__sub:has(> .chat-thread-header__part) {
   display: flex;
   height: 1lh;
   flex-wrap: wrap;

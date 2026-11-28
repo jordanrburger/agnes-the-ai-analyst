@@ -77,6 +77,7 @@ export const useRunCards = ({
   onDetails,
   onMissing,
   onOpenConversation,
+  coveredRuns,
 }: {
   client: ReturnType<typeof chatApi>
   agentRef: string | null
@@ -92,6 +93,7 @@ export const useRunCards = ({
   onDetails: (runId: string) => void
   onMissing: (runId: string) => void
   onOpenConversation: (sessionId: string) => void
+  coveredRuns?: ReadonlySet<string>
 }): RunCards => {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [collapsedDetail, setCollapsedDetail] = useState<string | null>(null)
@@ -381,6 +383,7 @@ export const useRunCards = ({
               stopping: stopping.has(last.run_id),
               live,
               admin,
+              covered: entry.runIds.some((id) => coveredRuns?.has(id) === true),
               now,
             },
             handlers: {
@@ -390,7 +393,20 @@ export const useRunCards = ({
           },
         ]
       }),
-    [entries, items, expanded, working, stopping, pulse, live, admin, now, handlers, toggle],
+    [
+      entries,
+      items,
+      expanded,
+      working,
+      stopping,
+      pulse,
+      live,
+      admin,
+      coveredRuns,
+      now,
+      handlers,
+      toggle,
+    ],
   )
 
   const detail = detailRun
