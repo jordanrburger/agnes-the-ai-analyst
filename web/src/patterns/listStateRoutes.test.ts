@@ -14,6 +14,9 @@ const BOOTSTRAP: Bootstrap = {
   routes: [],
 }
 
+const withTerm = (params: readonly string[], term: string) =>
+  Object.fromEntries(params.map((param) => [param, term]))
+
 const routerAt = (href: string) =>
   createAppRouter(
     BOOTSTRAP,
@@ -86,6 +89,11 @@ describe('a panel search ends when another record opens in the panel', () => {
       search: (prev: object) => ({ ...prev, [scope]: 'other' }),
     }).search
     for (const param of params) expect(moved).not.toHaveProperty(param)
+    const written = router.buildLocation({
+      to: '.',
+      search: (prev: object) => ({ ...prev, [scope]: 'other', ...withTerm(params, 'new') }),
+    }).search
+    for (const param of params) expect(written).toHaveProperty(param, 'new')
   })
 })
 

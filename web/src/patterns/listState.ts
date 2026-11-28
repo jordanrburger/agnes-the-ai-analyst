@@ -123,7 +123,7 @@ export const clearWhenChanged =
     const result = next(search)
     if (result[scope] === search[scope]) return result
     const kept = { ...result }
-    for (const param of params) delete kept[param]
+    for (const param of params) if (kept[param] === search[param]) delete kept[param]
     return kept
   }
 
