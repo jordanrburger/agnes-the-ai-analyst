@@ -117,6 +117,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
   }
 
   const arm = useMutation({
+    meta: { success: { inPlace: true } },
     gcTime: 0,
     mutationFn: () =>
       client.armWebhookTrigger(id, {
@@ -135,6 +136,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
     onError: failInPlace,
   })
   const rotate = useMutation({
+    meta: { success: { inPlace: true } },
     gcTime: 0,
     mutationFn: () => client.rotateWebhookTriggerSecret(id, ownSecret ? senderSecret.trim() : null),
     onSuccess: (result) => {

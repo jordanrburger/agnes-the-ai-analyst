@@ -131,7 +131,7 @@ export function WorkingCopiesSection({
       if (row.artifact_id)
         void queryClient.invalidateQueries({ queryKey: workingCopyKey(row.artifact_id) })
     },
-    meta: { errorShownInline: true },
+    meta: { success: 'Unpublished changes discarded.', errorShownInline: true },
   })
   if (all.length === 0) return null
   const filtering = term.trim() !== ''

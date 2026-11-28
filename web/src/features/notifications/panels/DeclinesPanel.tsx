@@ -60,7 +60,7 @@ export function DeclinesPanel({
     enabled: !handled,
   })
   const dismiss = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: (groupId: string) => client.dismiss(agentId, groupId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: stateKey })

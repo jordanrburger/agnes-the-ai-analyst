@@ -284,7 +284,6 @@ export const BootstrapSchema = z.object({
       data_app_trash: z.boolean().optional(),
       named_browse_destinations: z.boolean().optional(),
       unsaved_changes_guard: z.boolean().optional(),
-      mutation_success_toast: z.boolean().optional(),
       copilot_conversation_prewarm: z.boolean().optional(),
       copilot_conversation_background_runs: z.boolean().optional(),
       admin_apps_status_marks: z.boolean().optional(),

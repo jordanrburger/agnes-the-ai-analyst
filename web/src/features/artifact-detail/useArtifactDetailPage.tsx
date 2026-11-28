@@ -488,6 +488,7 @@ export function useArtifactDetailPage(
   })
 
   const editor = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (pageId?: string) => client.openEditor(artifactId, pageId),
     onSuccess: (copy) => {
       window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)

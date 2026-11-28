@@ -52,7 +52,7 @@ function EmailForm({ settings }: { settings: NoticeSettings }) {
   const [mode, setMode] = useState<EmailMode>(settings.email_mode)
   const [muted, setMuted] = useState<string[]>(settings.muted_kinds)
   const save = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: (next: { mode: EmailMode; muted: string[] }) => client.set(next.mode, next.muted),
     onSuccess: (data) => {
       queryClient.setQueryData(noticeSettingsKeys.all, data)

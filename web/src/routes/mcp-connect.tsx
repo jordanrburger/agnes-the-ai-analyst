@@ -25,7 +25,7 @@ function McpConnectRoute() {
   const config = useQuery({ queryKey: ['mcp-connect'], queryFn: client.config })
   const [token, setToken] = useState<string>()
   const issue = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: client.issueToken,
     onSuccess: (issued) => setToken(issued.token),
   })

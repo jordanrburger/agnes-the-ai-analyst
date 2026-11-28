@@ -3963,15 +3963,6 @@ FIELDS: dict[str, _Field] = {
         "unmarked so the ones that need attention stand out. Off by default.",
         "control": "toggle",
     },
-    "features.mutation_success_toast": {
-        "label": "Confirm actions with a success message",
-        "area": "look",
-        "group": "Navigation & home",
-        "tier": "advanced",
-        "help": "An action whose success the page declares (saving a session annotation, starting a cache "
-        "warmup) confirms with a short success message. Off by default.",
-        "control": "toggle",
-    },
     "features.keboola_precision_notice": {
         "label": "Mark partitioned Keboola tables whose numbers lose precision",
         "area": "data",

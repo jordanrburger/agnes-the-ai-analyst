@@ -86,7 +86,7 @@ export function RevokeMandate({
     enabled: result === null,
   })
   const revoke = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: (reason: string) => client.revoke(mandate.id, reason),
     onSuccess: (r) => {
       setResult(r)

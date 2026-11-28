@@ -115,11 +115,13 @@ function UserMemoriesRoute() {
     },
   })
   const add = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (content: string) => client.add(agentId ?? '', content),
     onSuccess: refresh,
     onError: fail,
   })
   const remove = useMutation({
+    meta: { success: 'Note deleted.' },
     mutationFn: (id: string) => client.remove(agentId ?? '', id),
     onSuccess: () => {
       setDeleting(null)
@@ -128,6 +130,7 @@ function UserMemoriesRoute() {
     onError: fail,
   })
   const setMode = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (mode: WriteMode) => client.setMode(agentId ?? '', mode),
     onSuccess: (_agent, mode) =>
       queryClient.setQueryData<AgentRow | null>([...KEY, 'agent', userId], (prev) =>

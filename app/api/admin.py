@@ -12644,14 +12644,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "unmarked. OFF: the coloured state badges."
             ),
         },
-        "mutation_success_toast": {
-            "kind": "bool",
-            "default": _flag_default("features", "mutation_success_toast", False),
-            "hint": (
-                "An action whose success the page declares (saving a session annotation, starting a "
-                "cache warmup) confirms with a short success message. OFF: no message, as before."
-            ),
-        },
         "keboola_precision_notice": {
             "kind": "bool",
             "default": _flag_default("features", "keboola_precision_notice", False),

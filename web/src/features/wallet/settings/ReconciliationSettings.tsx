@@ -46,7 +46,7 @@ function ResumeForm({ network }: { network: string }) {
   const [result, setResult] = useState<WalletControlResult | null>(null)
   const exposure = useWalletExposure(open)
   const resume = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: (text: string) => client.resumeScan(text),
     onSuccess: (data) => {
       setOpen(false)

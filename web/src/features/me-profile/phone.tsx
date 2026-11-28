@@ -65,6 +65,7 @@ function AddNumber({
   const [challenge, setChallenge] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const start = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: () => api.startEnrolment(number.trim()),
     onSuccess: (data) => {
       setError(null)

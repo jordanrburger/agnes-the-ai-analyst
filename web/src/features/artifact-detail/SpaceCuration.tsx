@@ -145,7 +145,7 @@ function CurationDraft({
     setConfirmReload(false)
   }
   const refresh = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: reload,
     onSuccess: reset,
   })
