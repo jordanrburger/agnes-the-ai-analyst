@@ -11,6 +11,7 @@ import { toast } from '../../patterns/toast'
 import { discardBody, pagesNoun } from './documentPages'
 import { workingCopyApi, workingCopyKey } from '../agnes-panel/workingCopy'
 import { editorApi, KEYS, readableError, type WorkingCopySummary } from './api'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const VISIBLE = 5
 
@@ -110,8 +111,8 @@ export function WorkingCopiesSection({
   const queryClient = useQueryClient()
   const [asking, setAsking] = useState<WorkingCopySummary | null>(null)
   const [showAll, setShowAll] = useState(false)
-  const [expanded, setExpanded] = useState(false)
-  const [term, setTerm] = useState('')
+  const { term, setTerm, committed } = useUrlSearchTerm('copies_q', !compact)
+  const [expanded, setExpanded] = useState(committed !== '')
   const list = useMyWorkingCopies(client)
   const remove = useMutation({
     mutationFn: (row: WorkingCopySummary) =>

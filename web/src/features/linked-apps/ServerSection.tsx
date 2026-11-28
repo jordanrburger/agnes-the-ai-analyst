@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { ListSearch, Note, StateView, matchesAllTerms } from '../../patterns'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
 import type { Server } from './lister'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const NOUN = { one: 'server', other: 'servers' }
 
@@ -42,7 +43,7 @@ export function ServerSection({
   pending,
   onChoose,
 }: ServerSectionProps) {
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm('servers_q')
   const chosen = servers?.find((server) => server.id === chosenId)
   const body = () => {
     if (failed)

@@ -13,6 +13,7 @@ import {
   type Column,
   type PersonOption,
 } from '../../patterns'
+import { useUrlSearchTerm } from '../../patterns/listState'
 import { rawDetail } from '../../api/errors'
 import { toast } from '../../patterns/toast'
 import { outsideDomainRefusal } from '../admin-users/refusals'
@@ -47,7 +48,7 @@ export function GroupMembers({
     queryFn: () => client.members(group.id),
     enabled: !group.is_everyone,
   })
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm('members_q')
   const [adding, setAdding] = useState<{ email: string; invite: boolean } | null>(null)
   const [removing, setRemoving] = useState<GroupMember | null>(null)
   const [outside, setOutside] = useState<{ email: string; message: string } | null>(null)

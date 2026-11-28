@@ -14,6 +14,7 @@ import {
 } from './draft'
 import { Segmented } from '../../patterns/Segmented'
 import { pluralize } from '../../patterns/pluralize'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const GROUPS = { one: 'group', other: 'groups' }
 const TOOLS = { one: 'tool', other: 'tools' }
@@ -377,7 +378,7 @@ function AccessSection({
   | 'accessUnsaved'
   | 'pending'
 >) {
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm('groups_q')
   const toggle = (id: string) =>
     onGroupIdsChange(
       groupIds.includes(id) ? groupIds.filter((current) => current !== id) : [...groupIds, id],

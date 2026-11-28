@@ -138,17 +138,20 @@ export function KnowledgeSection({
       ) : (
         <div className="tw:flex tw:flex-col tw:gap-3">
           <LinkRows
+            param="related_q"
             title="Related"
             empty="Nothing linked yet."
             rows={links.data.related}
             onRemove={canEdit ? (row) => remove.mutate(row.id) : undefined}
           />
           <LinkRows
+            param="references_q"
             title="References"
             empty="This document links to no other artifact."
             rows={links.data.references}
           />
           <LinkRows
+            param="referenced_by_q"
             title="Referenced by"
             empty="No other artifact links here."
             rows={links.data.referenced_by}

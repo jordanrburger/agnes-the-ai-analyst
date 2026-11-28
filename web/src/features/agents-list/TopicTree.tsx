@@ -15,6 +15,7 @@ import {
 import { conversationApi, DONE_TOPICS_KEY } from '../agent-conversation/api'
 import type { TopicItem } from '../agent-conversation/model'
 import { useLookNext } from '../../patterns/look'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 export const topicHref = (agentId: string, sessionId: string) =>
   `/agents?${new URLSearchParams({ open: agentId, session: sessionId })}`
@@ -101,7 +102,7 @@ export function TopicTree({
     queryFn: () => conversationApi.doneTopics(agentId),
     retry: false,
   })
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm('topics_q')
   const allOpen = topics.filter((t) => !t.closed_at)
   const allDone = done.data ?? []
   const [hiddenFor, setHiddenFor] = useState<string | null>(null)

@@ -16,6 +16,7 @@ import {
 import type { AccessItem, EffectiveAccess, Membership } from './api'
 import { policyReadout, policyVerdict } from './tablePolicy'
 import { pluralWord } from '../../patterns/pluralize'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const SOURCE_LABELS: Record<string, string> = {
   google_sync: 'Synced from Google Workspace',
@@ -201,7 +202,7 @@ export function AccessBody({
   connections: ReadonlySet<string> | null
   query: { data: EffectiveAccess | undefined; isPending: boolean; isError: boolean; error: unknown }
 }) {
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm()
   const [selection, setSelection] = useState<FacetSelection>({})
   if (query.isError)
     return (

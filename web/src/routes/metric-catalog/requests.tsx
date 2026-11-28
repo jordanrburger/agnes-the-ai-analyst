@@ -5,6 +5,7 @@ import { IndexPage } from '../../patterns'
 import { useCertificationQueue } from '../../features/metrics/useCertificationQueue'
 import { DefinitionsTabs } from '../../features/metrics/DefinitionsTabs'
 import { METRICS_PATH } from '../../features/metrics/url'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 export const Route = createFileRoute('/metric-catalog/requests')({
   component: CertificationRequestsRoute,
@@ -13,7 +14,7 @@ export const Route = createFileRoute('/metric-catalog/requests')({
 function CertificationRequestsRoute() {
   const { api } = Route.useRouteContext()
   const queue = useCertificationQueue(api, true, toast)
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm()
 
   return (
     <IndexPage

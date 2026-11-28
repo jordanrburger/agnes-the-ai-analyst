@@ -15,6 +15,7 @@ import {
   type Column,
   type GrantTier,
 } from '../../patterns'
+import { useUrlSearchTerm } from '../../patterns/listState'
 import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
 import { GroupPicker } from '../data-package-builder/GroupPicker'
@@ -72,7 +73,7 @@ export function ResourceHolders({
   refresh,
 }: ResourceHoldersProps) {
   const [revoking, setRevoking] = useState<Holder | null>(null)
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm('holders_q')
   const holders = term.trim()
     ? row.holders.filter((holder) => matchesAllTerms(holder.name, term.trim()))
     : row.holders

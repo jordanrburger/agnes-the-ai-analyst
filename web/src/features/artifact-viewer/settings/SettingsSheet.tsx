@@ -376,6 +376,7 @@ export function SettingsSheet({
               {pagesShown && (
                 <div id="sheet-pd-pages">
                   <PagesSection
+                    searchInUrl={false}
                     client={detailApi}
                     artifactId={id}
                     canEdit={pagesEditable}

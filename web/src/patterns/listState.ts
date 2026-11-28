@@ -61,7 +61,8 @@ export function useListState(
 export function useUrlSearchTerm(param = 'q', enabled = true) {
   const router = useRouter()
   const routed = useRouterState({
-    select: (state) => (state.location.search as Record<string, unknown>)[param],
+    select: (state) =>
+      enabled ? (state.location.search as Record<string, unknown>)[param] : undefined,
   })
   const search = useMemo<ListSearch>(
     () =>
@@ -86,7 +87,7 @@ export function useUrlSearchTerm(param = 'q', enabled = true) {
     [router, param],
   )
   const { term, setTerm } = useListState(search, update, enabled)
-  return { term, setTerm }
+  return { term, setTerm, committed: search.q ?? '' }
 }
 
 export function viewHref(path: string, search: ListSearch, view: string | undefined): string {
@@ -95,3 +96,31 @@ export function viewHref(path: string, search: ListSearch, view: string | undefi
 
 export const openHref = <S extends ListSearch>(path: string, search: S, id: string): string =>
   path + stringifySearch({ ...search, open: id })
+
+export const clearWhenChanged =
+  <K extends string, P extends string>(scope: K, params: readonly P[]) =>
+  <S extends Partial<Record<K | P, unknown>>>({
+    search,
+    next,
+  }: {
+    search: S
+    next: (search: S) => S
+  }): S => {
+    const result = next(search)
+    if (result[scope] === search[scope]) return result
+    const kept = { ...result }
+    for (const param of params) delete kept[param]
+    return kept
+  }
+
+export const termParams = <K extends string>(
+  raw: Record<string, unknown>,
+  keys: readonly K[],
+): Partial<Record<K, string>> => {
+  const out: Partial<Record<K, string>> = {}
+  for (const key of keys) {
+    const value = raw[key]
+    if (typeof value === 'string' && value.trim() !== '') out[key] = value
+  }
+  return out
+}

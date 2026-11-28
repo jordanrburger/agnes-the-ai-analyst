@@ -33,6 +33,7 @@ import { DecisionFormDialog } from './DecisionFormDialog'
 import { DecisionRow, decisionAnchor } from './DecisionRow'
 import { pluralize } from '../../patterns/pluralize'
 import { humanError } from '../../api/errorMessages'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const DECISIONS_SHOWN = 25
 
@@ -71,7 +72,7 @@ export function DecisionsSection({
   const [drafts, setDrafts] = useState<{ version: number; drafts: DecisionDraft[] } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [open, setOpen] = useState<Set<string>>(new Set())
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm('decisions_q')
   const [showAll, setShowAll] = useState(false)
   const [flash, setFlash] = useState<string | null>(null)
   const [reviewing, setReviewing] = useState<number | null>(null)

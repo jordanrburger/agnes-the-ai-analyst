@@ -4,8 +4,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   CodeBlock,
-  DebouncedSearchInput,
   IndexBody,
+  ListSearch,
   StateView,
   StatusMark,
   Timestamp,
@@ -22,6 +22,7 @@ import { SavedVersionNote } from './SavedVersionNote'
 import type { WorkflowShow, WorkflowVersion } from './types'
 import { useVersionTest } from './useVersionTest'
 import { useDesignerVersion } from './WorkflowDesigner'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 function versionLabel(version: WorkflowVersion, active: number | null | undefined): string {
   return `Version ${version.version_number}${version.version_number === active ? ' (active)' : ''}`
@@ -93,7 +94,8 @@ export function DefinitionTab({
       setNext(page.versions_next_before ?? null)
     },
   })
-  const [term, setTerm] = useState('')
+  const { term: typed, setTerm } = useUrlSearchTerm('versions_q')
+  const term = typed.trim()
   useEffect(() => {
     if (term !== '' && nextBefore !== null && !more.isPending && !more.isError) more.mutate()
   }, [term, nextBefore, more])
@@ -198,11 +200,12 @@ export function DefinitionTab({
       )}
       <SectionCard id="workflow-versions" title="Versions" meta={`${versions.length} saved`}>
         {filterable && (
-          <DebouncedSearchInput
-            q={term}
-            label="Find a version"
+          <ListSearch
+            count={versions.length}
+            noun={{ one: 'version', other: 'versions' }}
             placeholder="Find a version"
-            onCommit={setTerm}
+            value={typed}
+            onChange={setTerm}
           />
         )}
         <IndexBody
