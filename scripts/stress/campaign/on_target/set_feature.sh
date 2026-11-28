@@ -21,15 +21,14 @@ with overlay_write_lock:
         replace_overlay_file(overlay_path(), yaml.dump(raw, default_flow_style=False, sort_keys=False))
     else:
         write_overlay_sections(overlay_path(), {"features": {key: value == "true"}})
-features = load_raw_overlay().get("features") or {}
-if value == "unset" and key in features:
-    raise SystemExit(f"{key} is still set in the overlay")
-if value != "unset" and bool(switch_value(key)) is not (value == "true"):
-    with overlay_write_lock:
+    features = load_raw_overlay().get("features") or {}
+    if value == "unset" and key in features:
+        raise SystemExit(f"{key} is still set in the overlay")
+    if value != "unset" and bool(switch_value(key)) is not (value == "true"):
         if previous is None:
             overlay_path().unlink(missing_ok=True)
         else:
             replace_overlay_file(overlay_path(), previous)
-    raise SystemExit(f"{key} is not effectively {value}; an environment override may win; the overlay was put back")
+        raise SystemExit(f"{key} is not effectively {value}; an environment override may win; the overlay was put back")
 print("features", features)
 '
