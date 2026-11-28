@@ -474,7 +474,8 @@ warm-up plus load seconds (a multiple of 60, the window length) and the heavy qu
 the same time. The restart is `none` (default), `container:<service>@<s>` (`docker compose
 restart` of one service) or `admin:<target>@<s>` (`POST /api/admin/processes/restart`,
 what an admin's **Restart processes** does), `<s>` seconds after the warm-up (at least
-240 s after it and 240 s before the end of a load of at least 480 s, so both comparison
+240 s after it and 240 s before the end of a load of at least 480 s; a steady run needs
+300 s; a restart more than 30 s late aborts the run, so both comparison
 windows hold whole generator windows; numbers without leading zeros); a refused
 restart (a non-2xx answer such as the cooldown's 429, or a failed compose restart) aborts
 the run, and an accepted one records its request id. After the load it stops the side

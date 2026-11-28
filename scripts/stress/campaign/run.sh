@@ -19,11 +19,11 @@ SAFETY_PAUSE=5
 WINDOW=60
 fail() { echo "$*" >&2; exit 1; }
 [[ "$NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "run name must start with a letter or digit and hold only letters, digits, dot, dash or underscore"
-for n in "$RATE" "$LOAD" "$WARMUP" "$STREAMS" "$HEAVY_RATE" "$HEAVY_ROWS" "$USERS" "$RECORD_BYTES" "$SAMPLE_SECONDS" "$HEALTH_SECONDS" "$SETTLE" "$STREAM_WAIT"; do
+for n in "$STRESS_DETACH_SECONDS" "$RATE" "$LOAD" "$WARMUP" "$STREAMS" "$HEAVY_RATE" "$HEAVY_ROWS" "$USERS" "$RECORD_BYTES" "$SAMPLE_SECONDS" "$HEALTH_SECONDS" "$SETTLE" "$STREAM_WAIT"; do
   [[ "$n" =~ ^(0|[1-9][0-9]*)$ ]] || fail "numeric parameters must be whole numbers without leading zeros, got $n"
 done
 (( SAMPLE_SECONDS > 0 && SAMPLE_SECONDS <= 30 )) || fail "STRESS_SAMPLER_SECONDS must be between 1 and 30 so the analysis sees every minute"
-(( LOAD >= 480 )) || fail "the load must last at least 480 s so both comparison windows have whole generator windows"
+(( LOAD >= 300 )) || fail "the load must last at least 300 s"
 DURATION=$(( WARMUP + LOAD ))
 (( DURATION > 0 && DURATION % WINDOW == 0 )) || fail "warm-up plus load ($DURATION s) must be a positive multiple of $WINDOW s"
 case "$RESTART" in
@@ -33,6 +33,7 @@ case "$RESTART" in
 esac
 if [ "$RESTART_KIND" != none ]; then
   [[ "$RESTART_WHAT" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || fail "the restart needs a service or target name"
+  (( LOAD >= 480 )) || fail "a run with a restart needs a load of at least 480 s"
   if ! [[ "$RESTART_AT" =~ ^(0|[1-9][0-9]*)$ ]] || (( RESTART_AT < 240 || RESTART_AT > LOAD - 240 )); then
     fail "the restart must come at least 240 s after the warm-up and 240 s before the end of the load"
   fi
@@ -142,6 +143,7 @@ fi
 since_start() { echo $(( $(date +%s) - START )); }
 if [ "$RESTART_KIND" != "none" ]; then
   WAIT=$(( SAFETY_PAUSE + WARMUP + RESTART_AT - $(since_start) ))
+  (( WAIT >= -30 )) || abort "the launches took $(( -WAIT )) s past the restart deadline; lower STRESS_DETACH_SECONDS or restart later"
   if [ "$WAIT" -gt 0 ]; then sleep "$WAIT"; else log "restart deadline missed by $(( -WAIT )) s"; fi
   log "restart $RESTART"
   if [ "$RESTART_KIND" = "container" ]; then
