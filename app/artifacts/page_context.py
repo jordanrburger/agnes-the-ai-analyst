@@ -203,6 +203,26 @@ def _head_systems(user: Any, version: dict) -> dict:
     }
 
 
+def page_flags(pub: dict) -> dict:
+    from app.switches import switch_value
+    from src.artifacts.spaces import reader_enabled
+
+    knowledge_spaces_enabled = bool(switch_value("artifact_knowledge_spaces"))
+    is_space = False
+    has_pages = False
+    if knowledge_spaces_enabled:
+        from src.repositories import artifact_pages_repo, artifact_spaces_repo
+
+        is_space = artifact_spaces_repo().get(pub["id"]) is not None
+        has_pages = artifact_pages_repo().has_any(pub["id"])
+    return {
+        "knowledge_spaces_enabled": knowledge_spaces_enabled,
+        "space_reader_enabled": reader_enabled(),
+        "is_space": is_space,
+        "has_pages": has_pages,
+    }
+
+
 def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, page_id: str | None = None) -> dict:
     from app.api.artifacts import _actor
     from app.api.chat import user_may_start_chat
@@ -229,16 +249,9 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
         people=people,
     )
     from src.artifacts import original_dates
-    from src.artifacts.spaces import reader_enabled
 
-    knowledge_spaces_enabled = bool(switch_value("artifact_knowledge_spaces"))
-    is_space = False
-    has_pages = False
-    if knowledge_spaces_enabled:
-        from src.repositories import artifact_spaces_repo, artifact_pages_repo
-
-        is_space = artifact_spaces_repo().get(pub["id"]) is not None
-        has_pages = bool(artifact_pages_repo().list(pub["id"]))
+    flags = page_flags(pub)
+    knowledge_spaces_enabled = flags["knowledge_spaces_enabled"]
     actor = _actor(user, level=level)
     comment_counts = svc.comment_counts(actor=actor, artifact_id=pub["id"], all_pages=True)
     may_start_chat = cache(lambda: user_may_start_chat(request.app, user))
@@ -248,15 +261,12 @@ def page_context(request: Request, user: Any, pub: dict, level: str, svc: Any, p
         page_entry = page_edit_entry(request.app, user, pub, level, page_id, may_start_chat=may_start_chat)
     head_version = _head_version(svc, seen)
     return {
-        "knowledge_spaces_enabled": knowledge_spaces_enabled,
+        **flags,
         "imported_first": original_dates.imported_first(pub),
         "confluence_import_enabled": bool(switch_value("confluence_import")),
         "settings_redesign_enabled": bool(switch_value("artifact_settings_redesign")),
         "quick_share_enabled": bool(switch_value("artifact_quick_share")),
         **_guest_context(pub),
-        "space_reader_enabled": reader_enabled(),
-        "is_space": is_space,
-        "has_pages": has_pages,
         "level": level,
         "is_owner": pub.get("owner_user_id") == human_id(user),
         "is_page_admin": admin_reach(user),

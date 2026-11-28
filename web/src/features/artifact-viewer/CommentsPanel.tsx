@@ -215,6 +215,7 @@ export interface CommentsContext {
   extraActions?: (t: Thread) => ReactNode
   emptyHint?: string
   pages?: Readonly<Record<string, string>>
+  allPages?: boolean
   pagesPending?: boolean
   imagesEnabled?: boolean
 }
@@ -244,10 +245,10 @@ export function useComments(ctx: CommentsContext) {
   const [offer, setOffer] = useState<Passage | null>(null)
   const client = commentsApi(ctx.api, ctx.id)
   const queryClient = useQueryClient()
-  const allPages = Object.keys(ctx.pages ?? {}).length > 0
+  const allPages = ctx.allPages ?? Object.keys(ctx.pages ?? {}).length > 0
   const query = useQuery({
     ...commentsQuery(ctx.api, ctx.id, allPages),
-    enabled: !!ctx.id && !ctx.pagesPending,
+    enabled: !!ctx.id && (ctx.allPages !== undefined || !ctx.pagesPending),
   })
   const counts = query.data?.counts
   const threads = useMemo(() => query.data?.data ?? [], [query.data])
@@ -439,7 +440,7 @@ export function CommentsBody({
           }}
         />
       )}
-      {query.isPending ? (
+      {query.isPending || ctx.pagesPending ? (
         <StateView state="loading" message="Loading comments…" />
       ) : query.isError ? (
         <StateView
