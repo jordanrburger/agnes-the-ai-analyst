@@ -98,6 +98,25 @@ export function artifactLead(
   }
 }
 
+export interface DestinationName {
+  id: string
+  title: string
+}
+
+export function destinationNames(
+  content: Record<string, unknown> | null | undefined,
+  titles: Record<string, string> | null | undefined,
+): Record<string, DestinationName> {
+  if (!content || !isObj(content.destination) || !titles) return {}
+  const names: Record<string, DestinationName> = {}
+  for (const [field, id] of Object.entries(content.destination)) {
+    const title = titles[field]?.trim()
+    if (typeof id !== 'string' || !id || !title) continue
+    names[field] = { id, title: hasHiddenChars(title) ? escapeHidden(title) : title }
+  }
+  return names
+}
+
 export function prettyJson(value: unknown): string {
   return JSON.stringify(value, null, 2) ?? 'null'
 }

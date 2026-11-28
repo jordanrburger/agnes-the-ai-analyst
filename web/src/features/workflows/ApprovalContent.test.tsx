@@ -53,6 +53,8 @@ describe('action labels', () => {
       'Publishes a new version of the artifact Staged list prices, with the note “Staged by the brief”.',
     )
     expect(screen.getByText('Staged list prices', { selector: 'strong' })).toBeInTheDocument()
+    expect(screen.getByTitle('art-1').textContent).toBe('Staged list prices')
+    expect(screen.queryByText('art-1')).toBeNull()
     expect(screen.queryByText('artifact.update')).toBeNull()
     expect(screen.getByText(/^Asked/).textContent).toMatch(/· expires .+ · sent exactly as shown$/)
   })

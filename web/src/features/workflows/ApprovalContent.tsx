@@ -23,6 +23,7 @@ import {
   prettyJson,
   previewOf,
   type ArtifactLead,
+  type DestinationName,
 } from './approvalModel'
 import { humanize, isObj, originText, type StepTitles } from './present'
 import type { FieldOrigin } from './types'
@@ -127,7 +128,7 @@ function MarkdownValue({ name, text }: { name: string; text: string }) {
         {view === 'preview' ? (
           <>
             <ReadMore lines={MARKDOWN_LINES}>
-              <ProseInline source={text} />
+              <ProseInline source={text} fill />
             </ReadMore>
             {LINK_OR_IMAGE.test(text) && (
               <span className="tw:text-sm tw:text-muted-foreground">
@@ -183,24 +184,38 @@ function isMarkdownEntry(
   return markdownFields.includes(name) && typeof value === 'string' && value.trim() !== ''
 }
 
+function NamedValue({ name }: { name: DestinationName }) {
+  return <span title={name.id}>{name.title}</span>
+}
+
 export function ValueRows({
   entries,
   label,
   markdownFields = [],
+  names = {},
 }: {
   entries: readonly [string, unknown][]
   label: string
   markdownFields?: readonly string[]
+  names?: Record<string, DestinationName>
 }) {
   if (entries.length === 0) return <span>Nothing is sent: this action has no fields</span>
   const short = entries.filter((entry) => !isMarkdownEntry(entry, markdownFields))
   const long = entries.filter((entry) => isMarkdownEntry(entry, markdownFields))
-  const facts: Fact[] = short.map(([name, value]) => ({
-    label: humanize(name),
-    title: name,
-    key: name,
-    value: <ValueView name={name} value={value} />,
-  }))
+  const facts: Fact[] = short.map(([name, value]) => {
+    const named = names[name]
+    return {
+      label: humanize(name),
+      title: name,
+      key: name,
+      value:
+        named && value === named.id ? (
+          <NamedValue name={named} />
+        ) : (
+          <ValueView name={name} value={value} />
+        ),
+    }
+  })
   if (long.length === 0) return <FactList facts={facts} layout="properties" label={label} />
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
@@ -268,17 +283,19 @@ export function SentView({
   content,
   label = 'Exactly what is sent',
   markdownFields,
+  names,
 }: {
   content: Record<string, unknown>
   label?: string
   markdownFields?: readonly string[]
+  names?: Record<string, DestinationName>
 }) {
   const entries = envelopeInput(content.payload)
   if (!entries) return <JsonValue value={content.payload} label={label} />
   const people = recipientList(content.payload)
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
-      <ValueRows entries={entries} label={label} markdownFields={markdownFields} />
+      <ValueRows entries={entries} label={label} markdownFields={markdownFields} names={names} />
       {people ? (
         <ResultTable
           label="Who will be contacted"
