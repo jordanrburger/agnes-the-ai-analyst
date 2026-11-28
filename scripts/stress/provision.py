@@ -44,6 +44,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import ssl
 import secrets
 import sys
 import time
@@ -53,6 +54,7 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlparse
 
+import certifi
 import httpx
 
 
@@ -164,6 +166,13 @@ class LoginPacer:
         self.stamps.append(time.monotonic())
 
 
+def tls_context() -> ssl.SSLContext:
+    cafile, capath = os.environ.get("SSL_CERT_FILE"), os.environ.get("SSL_CERT_DIR")
+    if not cafile and not capath:
+        cafile = certifi.where()
+    return ssl.create_default_context(cafile=cafile, capath=capath)
+
+
 class AdminApi:
     """Thin admin REST client. Raises on unexpected status with the body."""
 
@@ -178,6 +187,7 @@ class AdminApi:
             timeout=timeout,
             follow_redirects=False,
             trust_env=False,
+            verify=tls_context(),
         )
 
     def close(self) -> None:
@@ -425,6 +435,7 @@ def create_user_identity(
         timeout=30.0,
         follow_redirects=False,
         trust_env=False,
+        verify=tls_context(),
     )
     if signed_in.status_code == 429:
         raise SystemExit(f"web sign-in for {email} rate-limited (429) despite pacing — retry the run")
@@ -439,6 +450,7 @@ def create_user_identity(
         timeout=30.0,
         follow_redirects=False,
         trust_env=False,
+        verify=tls_context(),
     )
     if confirm.status_code == 429:
         raise SystemExit(f"reset confirm for {email} rate-limited (429) despite pacing — retry the run")

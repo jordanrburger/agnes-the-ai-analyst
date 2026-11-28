@@ -84,10 +84,21 @@ set_key AGNES_COORDINATION_BACKEND redis
 set_key AGNES_REDIS_URL redis://redis:6379/0
 set_key AGNES_PG_MAX_CONNECTIONS "$PG_MAX"
 cp "$OVERLAY" docker-compose.stress-replicas.yml
-grep -q '^COMPOSE_FILE=.*docker-compose.stress-replicas.yml' .env \
-  || sed -i 's|^\(COMPOSE_FILE=.*\)$|\1:docker-compose.stress-replicas.yml|' .env
-grep -q '^COMPOSE_FILE=.*docker-compose.stress-replicas.yml' .env \
-  || { echo "COMPOSE_FILE missing from .env; add the overlay by hand" >&2; exit 1; }
+python3 - .env <<'PY_ENV'
+import sys
+path = sys.argv[1]
+lines = open(path).read().splitlines()
+index = max(i for i, line in enumerate(lines) if line.startswith("COMPOSE_FILE="))
+value = lines[index].split("=", 1)[1].strip()
+quote = value[0] if value[:1] in ("'", '"') and value[-1:] == value[:1] else ""
+files = [f for f in value.strip("'\"").split(":") if f]
+if "docker-compose.stress-replicas.yml" not in files:
+    files.append("docker-compose.stress-replicas.yml")
+lines[index] = f"COMPOSE_FILE={quote}{':'.join(files)}{quote}"
+open(path, "w").write("\n".join(lines) + "\n")
+PY_ENV
+docker compose --profile tls config --services | grep -qx api1 \
+  || { echo "the effective compose set does not include the replica overlay" >&2; exit 1; }
 docker compose --profile tls config -q || { echo "the campaign compose configuration does not validate" >&2; exit 1; }
 docker compose --profile tls pull -q --ignore-buildable
 trap - EXIT

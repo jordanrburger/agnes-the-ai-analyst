@@ -7,7 +7,9 @@ import hashlib
 import json
 import math
 import random
+import os
 import signal
+import ssl
 import sys
 import time
 import uuid
@@ -19,6 +21,7 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
 
+import certifi
 import httpx
 import yaml
 from opentelemetry.proto.collector.logs.v1 import logs_service_pb2
@@ -134,6 +137,13 @@ class SizeModel:
         else:
             size = self.knots[-1][1]
         return size, max(1, min(self.max_records, round(size / self.bytes_per_record)))
+
+
+def tls_context() -> ssl.SSLContext:
+    cafile, capath = os.environ.get("SSL_CERT_FILE"), os.environ.get("SSL_CERT_DIR")
+    if not cafile and not capath:
+        cafile = certifi.where()
+    return ssl.create_default_context(cafile=cafile, capath=capath)
 
 
 def parse_quantiles(text: str, flag: str) -> tuple[tuple[float, int], ...]:
@@ -905,6 +915,7 @@ class LoadRun:
             timeout=self._args.request_timeout,
             follow_redirects=False,
             trust_env=False,
+            verify=tls_context(),
             headers={"User-Agent": self._args.user_agent},
         ) as client:
             self._client = client

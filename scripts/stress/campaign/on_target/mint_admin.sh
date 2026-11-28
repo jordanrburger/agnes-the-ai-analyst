@@ -6,7 +6,8 @@ HOURS=${1:?usage: mint_admin.sh <hours-valid>}
 python3 -c 'import math,sys; from datetime import timedelta; h=float(sys.argv[1]); sys.exit(0 if math.isfinite(h) and timedelta(minutes=1) <= timedelta(hours=h) <= timedelta(hours=72) else 1)' "$HOURS" \
   || { echo "hours-valid must be between one minute and 72 hours" >&2; exit 1; }
 API=$(service_container api1)
-EMAIL=$(docker exec "$API" printenv SEED_ADMIN_EMAIL) || { echo "SEED_ADMIN_EMAIL is not set in $API" >&2; exit 1; }
+EMAIL=$(docker exec "$API" python -c 'import os; from src.user_identity import normalize_email; print(normalize_email(os.environ.get("SEED_ADMIN_EMAIL")))')
+[ -n "$EMAIL" ] || { echo "SEED_ADMIN_EMAIL is not set in $API" >&2; exit 1; }
 USER_ID=$(pg_query -v e="$EMAIL" <<'SQL'
 select id from users where email = :'e';
 SQL

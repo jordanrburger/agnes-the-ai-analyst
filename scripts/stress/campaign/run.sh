@@ -23,6 +23,7 @@ for n in "$RATE" "$LOAD" "$WARMUP" "$STREAMS" "$HEAVY_RATE" "$HEAVY_ROWS" "$USER
   [[ "$n" =~ ^[0-9]+$ ]] || fail "numeric parameters must be whole numbers, got $n"
 done
 (( SAMPLE_SECONDS > 0 && SAMPLE_SECONDS <= 30 )) || fail "STRESS_SAMPLER_SECONDS must be between 1 and 30 so the analysis sees every minute"
+(( LOAD >= 300 )) || fail "the load must last at least 300 s so both comparison windows have whole generator windows"
 DURATION=$(( WARMUP + LOAD ))
 (( DURATION > 0 && DURATION % WINDOW == 0 )) || fail "warm-up plus load ($DURATION s) must be a positive multiple of $WINDOW s"
 case "$RESTART" in
@@ -32,7 +33,9 @@ case "$RESTART" in
 esac
 if [ "$RESTART_KIND" != none ]; then
   [[ "$RESTART_WHAT" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || fail "the restart needs a service or target name"
-  if ! [[ "$RESTART_AT" =~ ^[0-9]+$ ]] || (( RESTART_AT >= LOAD )); then fail "the restart must fall inside the load window"; fi
+  if ! [[ "$RESTART_AT" =~ ^[0-9]+$ ]] || (( RESTART_AT < 180 || RESTART_AT > LOAD - 180 )); then
+    fail "the restart must come at least 180 s after the warm-up and 180 s before the end of the load"
+  fi
 fi
 R=$STRESS_RUNS_DIR/$NAME
 [ -e "$R" ] && fail "$R already exists; pick a new run name"

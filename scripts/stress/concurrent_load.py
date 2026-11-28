@@ -4,14 +4,17 @@ import argparse
 import asyncio
 import json
 import math
+import os
 import random
 import signal
+import ssl
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Optional, TextIO
 from urllib.parse import urlparse
 
+import certifi
 import httpx
 
 DESCRIPTION = """\
@@ -31,6 +34,13 @@ mcp-streams    holds N long-lived GET /api/mcp/http event streams open, so the
 Tokens come from a provision.py state file (PATs of service accounts work) or a text
 file with one token per line. A state file minted for another host is refused.
 """
+
+
+def tls_context() -> ssl.SSLContext:
+    cafile, capath = os.environ.get("SSL_CERT_FILE"), os.environ.get("SSL_CERT_DIR")
+    if not cafile and not capath:
+        cafile = certifi.where()
+    return ssl.create_default_context(cafile=cafile, capath=capath)
 
 
 def _origin(url: str) -> str:
@@ -98,7 +108,9 @@ async def heavy_queries(args: argparse.Namespace) -> int:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
 
-    async with httpx.AsyncClient(base_url=base_url, timeout=timeout, limits=limits, trust_env=False) as client:
+    async with httpx.AsyncClient(
+        base_url=base_url, timeout=timeout, limits=limits, trust_env=False, verify=tls_context()
+    ) as client:
 
         async def fire() -> None:
             started = time.time()
@@ -224,7 +236,9 @@ async def mcp_streams(args: argparse.Namespace) -> int:
 
     limits = httpx.Limits(max_connections=args.streams + 10, max_keepalive_connections=0)
     timeout = httpx.Timeout(connect=args.connect_timeout, read=None, write=10.0, pool=10.0)
-    async with httpx.AsyncClient(base_url=base_url, limits=limits, timeout=timeout, trust_env=False) as client:
+    async with httpx.AsyncClient(
+        base_url=base_url, limits=limits, timeout=timeout, trust_env=False, verify=tls_context()
+    ) as client:
         holders = []
         for index in range(args.streams):
             if stop.is_set():
