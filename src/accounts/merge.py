@@ -70,9 +70,6 @@ GRANT_LABELS: dict[tuple[str, str], str] = {
     ("artifact_ownership_transfers", "to_user_id"): "SELECT 'artifact ownership offer ' || id || ' (cancelled)' "
     "FROM artifact_ownership_transfers WHERE status = 'pending' AND (to_user_id = :id OR from_user_id = :id) "
     "ORDER BY id",
-    ("chat_session_participants", "user_id"): "SELECT 'chat session ' || session_id || ' (' || role || ')' "
-    "FROM chat_session_participants WHERE user_id = :id AND left_at IS NULL "
-    "AND session_id NOT IN (SELECT id FROM chat_sessions WHERE user_email = :address) ORDER BY session_id",
     ("workflow_approvals", "assignee_user_id"): "SELECT 'workflow approval ' || id FROM workflow_approvals "
     "WHERE assignee_user_id = :id AND state = 'pending' ORDER BY id",
     ("workflow_human_tasks", "assignee_user_id"): "SELECT 'workflow task ' || id FROM workflow_human_tasks "
@@ -85,7 +82,6 @@ GRANT_LABELS: dict[tuple[str, str], str] = {
     "WHERE owner_id = :id ORDER BY name, id",
 }
 EMAIL_GRANTS = (
-    "chat_session_participants.user_email",
     "agent_exchange_policies.allowed_emails",
     "workflow_versions.definition",
     "source_connections.config",
@@ -108,10 +104,6 @@ CREDENTIAL_LABELS: dict[tuple[str, str], str] = {
 UNLISTED_GRANTS = (("artifact_access_ends", "target_id"), ("artifact_ownership_transfers", "from_user_id"))
 ACCESS_GRANTS = frozenset({GROUP_MEMBERSHIP, *GRANT_LABELS, *UNLISTED_GRANTS})
 PARTLY_KEPT = {
-    "chat_session_participants.user_id": "participation in sessions it does not own, of an account deactivated "
-    "before the merge (its rows in its own sessions moved)",
-    "chat_session_participants.user_email": "participation in sessions it does not own, of an account deactivated "
-    "before the merge (its rows in its own sessions moved)",
     "workflow_versions.definition": "person bindings in workflows it does not own, of an account deactivated before "
     "the merge (bindings in its own workflows moved)",
 }
@@ -388,63 +380,6 @@ def _access_kept(conn: Connection, merged_id: str, address: str, groups: dict[st
     return labels + _email_grants(conn, merged_id, address)
 
 
-def _own_sessions(conn: Connection, address: str) -> list[str]:
-    return list(
-        conn.execute(
-            sa.text("SELECT id FROM chat_sessions WHERE user_email = :address ORDER BY id"), {"address": address}
-        ).scalars()
-    )
-
-
-def _move_own_session_participants(
-    conn: Connection, merged_id: str, survivor_id: str, final: str, sessions: list[str]
-) -> ColumnResult:
-    from src.accounts.references import guarded_update
-
-    if not sessions:
-        return ColumnResult(0, 0, 0)
-    moved_sessions = list(
-        conn.execute(
-            sa.text("SELECT id FROM chat_sessions WHERE id = ANY(:sessions) AND user_email = :final ORDER BY id"),
-            {"sessions": sessions, "final": final},
-        ).scalars()
-    )
-    params = {"merged": merged_id, "survivor": survivor_id, "final": final, "sessions": moved_sessions}
-    before = conn.execute(
-        sa.text(
-            "SELECT count(*) FROM chat_session_participants WHERE user_id = :merged AND session_id = ANY(:sessions)"
-        ),
-        params,
-    ).scalar()
-    moved = guarded_update(
-        conn,
-        "UPDATE chat_session_participants p SET user_id = :survivor, user_email = :final "
-        "WHERE p.user_id = :merged AND p.session_id = ANY(:sessions) AND NOT EXISTS "
-        "(SELECT 1 FROM chat_session_participants q WHERE q.session_id = p.session_id AND q.id <> p.id "
-        "AND (q.user_id = :survivor OR q.user_email = :final))",
-        params,
-        attempts=2,
-    )
-    conn.execute(
-        sa.text(
-            "UPDATE chat_session_participants s SET left_at = NULL WHERE s.user_id = :survivor "
-            "AND s.left_at IS NOT NULL AND s.session_id = ANY(:sessions) AND EXISTS "
-            "(SELECT 1 FROM chat_session_participants d WHERE d.session_id = s.session_id "
-            "AND d.user_id = :merged AND d.left_at IS NULL)"
-        ),
-        params,
-    )
-    conn.execute(
-        sa.text(
-            "UPDATE chat_session_participants SET left_at = CURRENT_TIMESTAMP WHERE user_id = :merged "
-            "AND session_id = ANY(:sessions) AND left_at IS NULL"
-        ),
-        params,
-    )
-    total = int(before or 0)
-    return ColumnResult(before=total, moved=moved, kept_conflict=total - moved)
-
-
 def _own_workflows(conn: Connection, merged_id: str) -> list[str]:
     return list(
         conn.execute(
@@ -641,7 +576,6 @@ def _merge_rows(
     groups = _new_groups(conn, merged_id, survivor_id)
     owned_groups = {} if inactive else _owned_groups(conn, merged_id)
     access_kept = _access_kept(conn, merged_id, tombstone, groups) if inactive else []
-    own_sessions = _own_sessions(conn, tombstone) if inactive else []
     own_workflows = _own_workflows(conn, merged_id) if inactive else []
     offers_cancelled = _cancel_transfer_offers(conn, merged_id) if inactive else []
     refs = [
@@ -657,15 +591,8 @@ def _merge_rows(
     email_refs = email_live_refs()
     joined_refs = [ref for ref in email_refs if not (inactive and f"{ref.table}.{ref.column}" in KEPT_WHEN_INACTIVE)]
     joined = move_all(conn, joined_refs, tombstone, final)
-    own_participants = (
-        {
-            "chat_session_participants.user_id": _move_own_session_participants(
-                conn, merged_id, survivor_id, final, own_sessions
-            ),
-            WORKFLOW_BINDINGS: _rebind_own_workflows(conn, tombstone, final, own_workflows),
-        }
-        if inactive
-        else {}
+    own_workflow_bindings = (
+        {WORKFLOW_BINDINGS: _rebind_own_workflows(conn, tombstone, final, own_workflows)} if inactive else {}
     )
     swaps = _swap_identities(conn, survivor_id, merged_id)
     fields = _move_link_fields(conn, survivor, merged)
@@ -688,7 +615,7 @@ def _merge_rows(
         moved={
             **_with_rows(by_id),
             **_with_rows(joined),
-            **_with_rows(own_participants),
+            **_with_rows(own_workflow_bindings),
             **_with_rows(freed, "email:freed:"),
             **_with_rows(renamed, "email:renamed:"),
         },

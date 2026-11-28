@@ -21,6 +21,7 @@ IDENTITY_SWAP = "identity swap"
 IDENTITY_CACHE = "identity cache"
 SERVICE_ACCOUNT_REF = "service account, never merged or renamed"
 IMPORT_OWNED = "import-owned"
+DIRECTORY_KEY = "names a directory person by the value the directory import holds"
 MERGE_RECORD = "merge record"
 WORKFLOW_BINDINGS = "workflow_versions.definition"
 NOTIFICATION_MERGED = "superseded: the same notice of the account it was merged into"
@@ -59,15 +60,12 @@ EMAIL_HANDLERS = frozenset(
         "agent_exchange_allowed_emails",
         "workflow_person_bindings",
         "source_connection_user_email",
-        "chat_session_participants",
         "client_identity_emails",
     }
 )
 
 COUNTED_HANDLERS = frozenset(
     {
-        "chat_session_participants",
-        "chat_session_participant_ids",
         "artifact_user_ends",
         "notification_targets",
         "client_identity_emails",
@@ -181,9 +179,12 @@ _CHAT_REFS: tuple[Ref, ...] = (
     *_email_keys("chat_sessions", "user_email"),
     *_not_refs("chat_sessions", "thread_created_by"),
     _handler("chat_sessions", "shared_reads", "chat_shared_reads_owners"),
-    _handler("chat_session_participants", "user_email", "chat_session_participants"),
-    _handler("chat_session_participants", "user_id", "chat_session_participant_ids"),
     *_email_keys("chat_messages", "sender_email"),
+    *_moves("chat_admin_changes", "decided_by_user_id", "user_id"),
+    *_moves("chat_cap_refusals", "user_id"),
+    *_moves("chat_message_reactions", "user_id"),
+    *_moves("chat_outside_content", "cleared_by_user_id"),
+    *_moves("push_inbox_closures", "user_id"),
     *_email_keys("chat_turns", "user_email"),
     *_moves("chat_turns", "stop_requested_by"),
     *_email_keys("chat_uploads", "owner_email"),
@@ -224,16 +225,12 @@ _AGENT_REFS: tuple[Ref, ...] = (
     *_moves("agent_credentials", "created_by", "updated_by"),
     *_moves("agent_exchange_policies", "owner_user_id", "updated_by"),
     _handler("agent_exchange_policies", "allowed_emails", "agent_exchange_allowed_emails"),
-    *_moves("agent_exchanges", "answerer_user_id", "asker_user_id"),
-    _handler("agent_channels", "user_low", "agent_channel_pairs"),
-    _handler("agent_channels", "user_high", "agent_channel_pairs"),
     *_moves("agent_execution_profiles", "updated_by"),
-    *_moves("agent_handoff_permissions", "owner_user_id"),
-    *_moves("agent_handoffs", "owner_user_id"),
     *_moves("agent_instruction_artifacts", "bound_by"),
     *_moves("agent_instruction_revisions", "created_by"),
     *_moves("agent_memories", "owner_user_id", "written_by_user_id"),
     *_moves("agent_pauses", "paused_by_user_id"),
+    *_moves("agent_responsibilities", "proposed_by"),
     *_moves(
         "agent_runs",
         "acknowledged_by",
@@ -246,7 +243,6 @@ _AGENT_REFS: tuple[Ref, ...] = (
     *_moves("agent_scope", "granted_by"),
     *_moves("agent_settings_changes", "decided_by_user_id", "owner_user_id"),
     *_moves("agent_settings_versions", "replaced_by_user_id"),
-    *_moves("agent_thread_watches", "owner_user_id"),
     *_moves("agent_tool_approvals", "created_by"),
     *_moves("agent_triggers", "created_by"),
     *_moves("agent_voice_settings", "updated_by"),
@@ -267,6 +263,11 @@ _ARTIFACT_REFS: tuple[Ref, ...] = (
     _handler("artifact_page_versions", "author_user_id", "artifact_authorship"),
     _handler("artifacts", "data_identity_user_id", "artifact_authorship"),
     *_moves("artifact_access_requests", "decided_by"),
+    *_moves("artifact_certified_locks", "locked_by"),
+    *_moves("artifact_data_approvals", "closed_by", "decided_by", "requested_by"),
+    *_moves("artifact_previews", "data_identity_user_id"),
+    _principal("artifact_reader_drafts", "reader_id", "reader_kind", "u"),
+    _principal("artifact_response_receipts", "reader_id", "reader_kind", "u"),
     *_moves("artifact_ownership_transfers", "decided_by"),
     *_moves("artifact_assets", "created_by"),
     *_moves("artifact_comment_mentions", "mentioned_by_user_id", "mentioned_user_id"),
@@ -293,6 +294,7 @@ _ARTIFACT_REFS: tuple[Ref, ...] = (
     *_moves("content_system_example_imports", "imported_by"),
     *_moves("data_apps", "owner_user_id"),
     *_moves("data_apps", "trashed_by"),
+    *_moves("data_app_agent_access", "synced_by", "updated_by"),
     *_moves("data_app_alert_settings", "updated_by"),
     *_moves("data_app_alert_slack_channels", "created_by"),
     *_moves("data_app_alert_webhooks", "created_by"),
@@ -317,7 +319,9 @@ _KNOWLEDGE_REFS: tuple[Ref, ...] = (
     *_not_refs("company_decisions", "review_by"),
     *_moves("corrections", "decided_by"),
     *_moves("data_packages", "created_by"),
+    *_moves("data_package_quality_reports", "received_by"),
     *_moves("data_package_tables", "added_by"),
+    *_not_refs("decision_offers", "subject"),
     *_moves("decision_request_votes", "user_id"),
     *_moves("decision_requests", "closed_by", "linked_by"),
     *_moves("file_corpora", "created_by"),
@@ -403,6 +407,7 @@ _ISSUE_REFS: tuple[Ref, ...] = (
     *_not_refs("issue_answer_holds", "answer_by"),
     *_moves("notifications", "resolved_by"),
     *_moves("session_annotations", "updated_by"),
+    *_moves("session_classification", "override_by", "user_id"),
     *_labels("session_annotations", "updated_by_email"),
     *_moves("session_facets", "user_id"),
     *_moves("session_saved_views", "user_id"),
@@ -451,6 +456,8 @@ _OPERATIONS_REFS: tuple[Ref, ...] = (
     *_moves("setup_banner", "updated_by"),
     *_moves("script_registry", "owner"),
     *_moves("process_restart_requests", "requested_by"),
+    *_moves("daily_budget_topups", "granted_by_user_id"),
+    *_moves("fast_path_decisions", "user_id"),
     *_not_refs("jobs", "leased_by"),
     *_moves("llm_calls", "user_id"),
     *_moves("llm_usage", "caller_user_id", "user_id"),
@@ -468,6 +475,31 @@ _OPERATIONS_REFS: tuple[Ref, ...] = (
     *_moves("usage_turn_days", "user_id"),
     *_moves("usage_turns", "user_id"),
     *_not_refs("product_events", "actor_kind", "email_domain", "crm_account_id", "person_id"),
+)
+
+_PEOPLE_REFS: tuple[Ref, ...] = (
+    _principal("capabilities", "holder_id", "holder_kind", "person"),
+    _principal("capability_evidence", "holder_id", "holder_kind", "person"),
+    _principal("capability_evidence_asks", "holder_id", "holder_kind", "person"),
+    *_not_refs("directory_absences", "person_id"),
+    *_not_refs("directory_admin_edits", "person_id"),
+    *_moves("directory_admin_edits", "set_by"),
+    *_labels("directory_changes", "email"),
+    *_keeps("directory_corrections", "email", DIRECTORY_KEY, "about_email"),
+    *_moves("directory_corrections", "confirmed_by", "decided_by"),
+    *_not_refs("directory_identities", "person_id"),
+    *_keeps("directory_identities", "email", DIRECTORY_KEY, "value"),
+    *_moves("directory_imports", "applied_by", "created_by"),
+    *_keeps("directory_people", "email", IMPORT_OWNED, "primary_email"),
+    *_not_refs("directory_photos", "person_id"),
+    *_not_refs("directory_scim_resources", "person_id"),
+    *_keeps("directory_source_rows", "email", IMPORT_OWNED, "email"),
+    *_not_refs("directory_source_rows", "person_id"),
+    *_keeps("directory_sync_rows", "email", IMPORT_OWNED, "email", "manager_email"),
+    *_not_refs("directory_sync_rows", "person_id"),
+    *_keeps("directory_unmatched", "email", IMPORT_OWNED, "email"),
+    *_not_refs("directory_unmatched", "person_id"),
+    *_moves("unit_groups", "created_by"),
 )
 
 _POLYMORPHIC_REFS: tuple[Ref, ...] = (
@@ -506,6 +538,7 @@ REFS: tuple[Ref, ...] = (
     *_WALLET_REFS,
     *_WORKFLOW_REFS,
     *_OPERATIONS_REFS,
+    *_PEOPLE_REFS,
     *_POLYMORPHIC_REFS,
 )
 
@@ -628,51 +661,6 @@ def guarded_update(conn: Connection, sql: str, params: dict[str, Any], *, attemp
     return 0
 
 
-def _chat_session_participants(conn: Connection, old: str, new: str) -> tuple[int, int]:
-    owner = conn.execute(sa.text("SELECT id FROM users WHERE email = :new"), {"new": new}).scalar()
-    moved = guarded_update(
-        conn,
-        "UPDATE chat_session_participants p SET user_email = :new, "
-        "user_id = coalesce(CAST(:owner AS varchar), p.user_id) "
-        "WHERE p.user_email = :old AND NOT EXISTS (SELECT 1 FROM chat_session_participants q "
-        "WHERE q.session_id = p.session_id AND q.id <> p.id AND (q.user_email = :new "
-        "OR (q.user_id = CAST(:owner AS varchar) AND p.user_id <> CAST(:owner AS varchar))))",
-        {"old": old, "new": new, "owner": owner},
-        attempts=2,
-    )
-    kept = conn.execute(
-        sa.text("SELECT count(*) FROM chat_session_participants WHERE user_email = :old"), {"old": old}
-    ).scalar()
-    return moved, int(kept or 0)
-
-
-def _chat_session_participant_ids(conn: Connection, old: str, new: str) -> tuple[int, int]:
-    moved = guarded_update(
-        conn,
-        "UPDATE chat_session_participants p SET user_id = :new WHERE p.user_id = :old AND NOT EXISTS "
-        "(SELECT 1 FROM chat_session_participants q WHERE q.session_id = p.session_id AND q.user_id = :new)",
-        {"old": old, "new": new},
-    )
-    conn.execute(
-        sa.text(
-            "UPDATE chat_session_participants s SET left_at = NULL WHERE s.user_id = :new AND s.left_at IS NOT NULL "
-            "AND EXISTS (SELECT 1 FROM chat_session_participants d WHERE d.session_id = s.session_id "
-            "AND d.user_id = :old AND d.left_at IS NULL)"
-        ),
-        {"old": old, "new": new},
-    )
-    conn.execute(
-        sa.text(
-            "UPDATE chat_session_participants SET left_at = CURRENT_TIMESTAMP WHERE user_id = :old AND left_at IS NULL"
-        ),
-        {"old": old},
-    )
-    kept = conn.execute(
-        sa.text("SELECT count(*) FROM chat_session_participants WHERE user_id = :old"), {"old": old}
-    ).scalar()
-    return moved, int(kept or 0)
-
-
 def _swap_ids(values: Any, old: str, new: str) -> Any:
     if not isinstance(values, list):
         return values
@@ -682,33 +670,6 @@ def _swap_ids(values: Any, old: str, new: str) -> Any:
         if replaced not in swapped:
             swapped.append(replaced)
     return swapped
-
-
-def _agent_channel_pairs(conn: Connection, old: str, new: str) -> tuple[int, int]:
-    rows = conn.execute(
-        sa.text(
-            "SELECT channel_id, user_low, user_high FROM agent_channels "
-            "WHERE user_low = :old OR user_high = :old ORDER BY channel_id FOR UPDATE"
-        ),
-        {"old": old},
-    ).all()
-    moved = 0
-    for row in rows:
-        other = row.user_high if row.user_low == old else row.user_low
-        if other in (old, new):
-            continue
-        low, high = sorted((new, other))
-        taken = conn.execute(
-            sa.text("SELECT 1 FROM agent_channels WHERE user_low = :l AND user_high = :h"), {"l": low, "h": high}
-        ).first()
-        if taken is not None:
-            continue
-        conn.execute(
-            sa.text("UPDATE agent_channels SET user_low = :l, user_high = :h WHERE channel_id = :c"),
-            {"l": low, "h": high, "c": row.channel_id},
-        )
-        moved += 1
-    return moved, len(rows) - moved
 
 
 def _chat_mentioned_user_ids(conn: Connection, old: str, new: str) -> tuple[int, int]:
@@ -939,9 +900,6 @@ HANDLERS: dict[str, Callable[[Connection, str, str], tuple[int, int]]] = {
     "agent_exchange_allowed_emails": _agent_exchange_allowed_emails,
     "workflow_person_bindings": _workflow_person_bindings,
     "source_connection_user_email": _source_connection_user_email,
-    "chat_session_participants": _chat_session_participants,
-    "chat_session_participant_ids": _chat_session_participant_ids,
-    "agent_channel_pairs": _agent_channel_pairs,
     "chat_mentioned_user_ids": _chat_mentioned_user_ids,
     "wallet_notice_recipients": _wallet_notice_recipients,
     "chat_shared_reads_owners": _chat_shared_reads_owners,

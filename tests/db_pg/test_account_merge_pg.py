@@ -305,41 +305,6 @@ def test_merge_rolls_back_when_the_self_check_finds_a_reference_left_behind(env)
     assert _scalar(env, "SELECT string_agg(id || ':' || user_id, ',') FROM personal_access_tokens") == "pat1:dup1"
 
 
-def test_merge_moves_participant_rows_by_id_and_marks_kept_ones_left(env):
-    from app.chat.types import Surface
-    from src.repositories import chat_session_participants_repo, chat_session_repo
-
-    earlier = chat_session_repo().create_session(user_email="former@example.com", surface=Surface.WEB)
-    shared = chat_session_repo().create_session(user_email=ORIGINAL, surface=Surface.WEB)
-    rejoined = chat_session_repo().create_session(user_email=ORIGINAL, surface=Surface.WEB)
-    participants = chat_session_participants_repo()
-    for session, user_id, email in (
-        (earlier, "dup1", "former@example.com"),
-        (shared, "analyst1", ORIGINAL),
-        (shared, "dup1", DUPLICATE),
-        (rejoined, "analyst1", ORIGINAL),
-        (rejoined, "dup1", DUPLICATE),
-    ):
-        participants.add_session_participant(session_id=session.id, user_email=email, user_id=user_id, role="owner")
-    participants.remove_participant(rejoined.id, ORIGINAL)
-
-    report = _merge()
-
-    with env.engine.connect() as conn:
-        rows = conn.execute(
-            sa.text("SELECT session_id, user_id, user_email, left_at IS NULL FROM chat_session_participants")
-        ).all()
-    assert set(map(tuple, rows)) == {
-        (earlier.id, "analyst1", "former@example.com", True),
-        (shared.id, "analyst1", DUPLICATE, True),
-        (shared.id, "dup1", TOMBSTONE, False),
-        (rejoined.id, "analyst1", DUPLICATE, True),
-        (rejoined.id, "dup1", TOMBSTONE, False),
-    }
-    result = report.moved["chat_session_participants.user_id"]
-    assert (result.moved, result.kept) == (1, 2)
-
-
 def test_merge_losing_the_race_for_the_final_address_is_refused(env):
     from src.repositories import account_merges_repo
 
@@ -884,8 +849,6 @@ def _binding(email: str) -> str:
 def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(env, keep_email):
     from app.auth.access import is_user_admin
     from app.chat.persistence import ChatRepository
-    from app.chat.types import Surface
-    from src.repositories import chat_session_participants_repo, chat_session_repo
 
     final = ORIGINAL if keep_email == "survivor" else DUPLICATE
     env.client.app.state.chat_repo = ChatRepository(None)
@@ -893,18 +856,6 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
     admin_group = _join_admin_group("dup1")
     owned_group = _own_group(env, "dup1", "Team of the duplicate")
     _agent("admin1")
-    other = chat_session_repo().create_session(user_email="someone@example.com", surface=Surface.WEB)
-    own = chat_session_repo().create_session(user_email=DUPLICATE, surface=Surface.WEB)
-    shared = chat_session_repo().create_session(user_email=DUPLICATE, surface=Surface.WEB)
-    participants = chat_session_participants_repo()
-    for session, user_id, email, role in (
-        (other, "dup1", DUPLICATE, "collaborator"),
-        (own, "dup1", DUPLICATE, "owner"),
-        (shared, "dup1", DUPLICATE, "owner"),
-        (shared, "analyst1", ORIGINAL, "collaborator"),
-    ):
-        participants.add_session_participant(session_id=session.id, user_email=email, user_id=user_id, role=role)
-    participants.remove_participant(shared.id, ORIGINAL)
     with env.engine.begin() as conn:
         for artifact_id, owner in (("wf-foreign", "admin1"), ("wf-own", "dup1")):
             conn.execute(
@@ -1009,7 +960,6 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
         f"group Admin ({admin_group}) (privileged)",
         "artifact a2 (read)",
         "source connection credential conn1",
-        f"chat session {other.id} (collaborator)",
         "workflow approval ap1",
         "workflow task task1",
         "spending mandate md1 (funding)",
@@ -1022,14 +972,7 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
     }
     access_kept = set(merged.json()["access_kept"])
     assert kept <= access_kept
-    assert (
-        not {
-            f"chat session {own.id} (owner)",
-            "workflow person binding wf-own",
-            "artifact ownership offer offer1 (cancelled)",
-        }
-        & access_kept
-    )
+    assert not {"workflow person binding wf-own", "artifact ownership offer offer1 (cancelled)"} & access_kept
     assert merged.json()["groups_brought"] == {}
     assert merged.json()["owned_groups_brought"] == {}
     assert _scalar(env, "SELECT owner_id FROM user_groups WHERE id = :g", g=owned_group) == "dup1"
@@ -1037,16 +980,6 @@ def test_merging_an_already_deactivated_duplicate_keeps_its_groups_and_grants(en
     assert _scalar(env, "SELECT count(*) FROM artifact_user_grants WHERE user_id = 'analyst1'") == 0
     assert _scalar(env, "SELECT target_id FROM artifact_access_ends WHERE artifact_id = 'a2'") == "dup1"
     assert _scalar(env, "SELECT user_id FROM source_user_credentials WHERE connection_key = 'conn1'") == "dup1"
-    participants_of = "SELECT string_agg(user_id || ':' || (left_at IS NULL), ',' ORDER BY user_id) "
-    participants_of += "FROM chat_session_participants WHERE session_id = :s"
-    assert _scalar(env, participants_of, s=other.id) == "dup1:true"
-    assert _scalar(env, participants_of, s=shared.id) == "analyst1:true,dup1:false"
-    assert (
-        _scalar(
-            env, "SELECT user_id || ':' || user_email FROM chat_session_participants WHERE session_id = :s", s=own.id
-        )
-        == f"analyst1:{final}"
-    )
     assert _scalar(env, "SELECT assignee_user_id FROM workflow_approvals WHERE id = 'ap1'") == "dup1"
     assert _scalar(env, "SELECT assignee_user_id FROM workflow_human_tasks WHERE id = 'task1'") == "dup1"
     assert _scalar(env, "SELECT funding_user_id FROM spending_mandates WHERE id = 'md1'") == "dup1"

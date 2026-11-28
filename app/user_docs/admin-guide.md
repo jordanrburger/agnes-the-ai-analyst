@@ -382,8 +382,8 @@ What to know before you run them:
   agents that moved to the original, and its connected MCP clients keep
   working, as the original account. The duplicate's web
   sessions end, and so do short-lived tokens tied to one of them, such as
-  the token of a chat that was running. Every chat, agent, shared-session
-  and channel token issued before the merge to a session of either account
+  the token of a chat that was running. Every chat, agent and channel
+  token issued before the merge to a session of either account
   stops working, the original's own included; the next turn gets a new one. An agent that stayed with the
   duplicate (the report counts it as kept, for example because the original
   already has an agent with the same slug) stays with the deactivated
@@ -410,10 +410,8 @@ What to know before you run them:
     pending phone enrolments (expired) stay on the deactivated account.
   - Its rights stay on the deactivated account, so the original gains none
     of them, Admin included: its group memberships; shares of artifacts and
-    data apps; chat channel memberships and invitations; its participation
-    in other people's conversations (in its own conversations, which move to
-    the original, the original takes its place); workflow approvals and tasks
-    assigned to it; workflow deputy roles; the issues it takes part in;
+    data apps; chat channel memberships and invitations; workflow approvals
+    and tasks assigned to it; workflow deputy roles; the issues it takes part in;
     spending mandates it may spend under or funds; wallet allowances; metric
     ownership; the owned groups it owns, which stay owned by the deactivated
     account; and the places that name its address (other owners' agent
@@ -460,8 +458,6 @@ What to know before you run them:
   original already has one. Its Google Chat match stays with the duplicate;
   Google Chat looks the original up again before its next message. Check
   `identity_swaps` and `user_fields` in the dry run before you merge.
-- **Conversations both accounts took part in.** The original stays, or
-  becomes again, a participant, and the duplicate's participation ends.
 - **Reading the merge report.** Per column, the merge report counts the rows
   moved and the rows that stayed on the duplicate: `kept` when the original
   already has an equal row (in a merge the original's wins), `invalid`

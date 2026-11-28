@@ -651,3 +651,8 @@ Where the build deviated from this design:
   conversations and again right before the rename. A refusal found only in
   the background, including losing the address to a concurrent change, writes
   the same `sso.identity.email_drift` row.
+- `main` later removed shared conversations and agent messaging
+  (`0640_drop_co_sessions`, `0686_drop_agent_messaging`), so
+  `chat_session_participants`, `agent_exchanges`, `agent_channels`,
+  `agent_handoffs`, `agent_handoff_permissions` and `agent_thread_watches`,
+  named above, no longer exist and the merge no longer handles them.
