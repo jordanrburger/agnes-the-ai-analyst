@@ -62,6 +62,9 @@ Agnes already has both building blocks:
 - **The topic limit.** At the default of 20 open topics per agent, a person who designs many workflows hits the limit. Options: auto-close the topics of objects not touched for some days, or exempt built-in assistants.
 - **The rail.** Topics per workflow in the Agents rail can crowd it. Show only recent topics, or group them under the object kind.
 - **Embedding.** It is not yet checked that a topic opens embedded (`/chat?embedded=1&session=<topic>`). It has to be checked before step 3.
+- **The unsaved copy.** The designer accepts the person's unsaved copy only in a designer session bound to that workflow (`for_session` in `app/chat/working_copy.py` checks the profile and `profile_subject_id`). A topic carries neither today (`create_topic` in `src/repositories/agent_conversations_pg.py`), so a designer topic needs that binding before step 3.
+- **Edits from the full-size view.** The embedded designer gets the unsaved copy from the workflow page around it (`web/src/features/chat/useWorkflowBridge.ts`). Under Agents no page holds one. Either the full-size view only discusses, or it hands its proposals back to the workflow page.
+- **One open topic per object.** Reopening a closed topic from the rail (`web/src/chrome/history/RailAgents.tsx`) checks only the open-topic limit (`update_topic`), so an object could end up with two open topics. Reopening has to close the object's other open topic, or be refused.
 - **Collaboration.** Topics stay private, so two people on one workflow each have their own topic, as with designer sessions today.
 - **Cost.** LLM spend moves from chat accounting to the agent's budget. Budgets and usage pages must show it under the assistant.
 - **Words.** The glossary needs a term for a built-in assistant agent. "An agent is not a topic" (`app/user_docs/agent-conversations.md`) stays true.
