@@ -17,12 +17,6 @@ declare global {
   }
 }
 
-window.AgnesAskContext = {
-  read: () => readAskContext(),
-  withContext: withAskContext,
-  noun: (context) => ASK_CONTEXT_NOUN[context.kind],
-}
-
 const TRIGGER = '#new-chat'
 
 function newLook(): boolean {
@@ -37,17 +31,13 @@ function plainClick(event: MouseEvent): boolean {
   return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
 }
 
-document.addEventListener(
-  'click',
-  (event) => {
-    const link = event.target instanceof Element ? event.target.closest(TRIGGER) : null
-    if (!link || !newLook() || onEmptyChat(link) || !plainClick(event)) return
-    event.preventDefault()
-    event.stopImmediatePropagation()
-    void import('./mount').then((m) => m.openAskPalette())
-  },
-  true,
-)
+function onTriggerClick(event: MouseEvent): void {
+  const link = event.target instanceof Element ? event.target.closest(TRIGGER) : null
+  if (!link || !newLook() || onEmptyChat(link) || !plainClick(event)) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  void import('./mount').then((m) => m.openAskPalette())
+}
 
 function askOrSearch(): ((text?: string) => void) | null {
   const box = document.getElementById('agnes-search')
@@ -56,7 +46,7 @@ function askOrSearch(): ((text?: string) => void) | null {
   return box?.dataset.unified === '1' && search?.open ? search.open : null
 }
 
-window.addEventListener(ASK_EVENT, (event) => {
+function onAsk(event: Event): void {
   if (!(event instanceof CustomEvent)) return
   const detail = event.detail as AskEventDetail | null
   const openBox = askOrSearch()
@@ -68,4 +58,18 @@ window.addEventListener(ASK_EVENT, (event) => {
   if (!newLook()) return
   event.preventDefault()
   void import('./mount').then((m) => m.openAskPalette(detail?.text))
-})
+}
+
+let installed = false
+
+export function installAskAnywhere(): void {
+  if (installed) return
+  installed = true
+  window.AgnesAskContext = {
+    read: () => readAskContext(),
+    withContext: withAskContext,
+    noun: (context) => ASK_CONTEXT_NOUN[context.kind],
+  }
+  document.addEventListener('click', onTriggerClick, true)
+  window.addEventListener(ASK_EVENT, onAsk)
+}
