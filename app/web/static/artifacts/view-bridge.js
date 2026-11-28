@@ -402,7 +402,7 @@
           continue;
         }
         if (node.nodeType !== 1) { continue; }
-        if (left <= 0) { return top; }
+        if (left <= 0) { return null; }
         left -= 1;
         var style = window.getComputedStyle(node);
         if (style.display === "none" || style.position === "fixed" || style.position === "absolute" || agnesOwned(node)) { continue; }
@@ -417,7 +417,8 @@
   function aboveOrigin() {
     var body = document.body;
     if (!body || !body.firstChild) { return 0; }
-    return Math.ceil(Math.max(0, -(contentTop(body) + (window.pageYOffset || 0))));
+    var top = contentTop(body);
+    return top === null ? -1 : Math.ceil(Math.max(0, -(top + (window.pageYOffset || 0))));
   }
 
   function contentHeight() {
@@ -507,11 +508,13 @@
     fitFrame = 0;
     if (!fitAsked || !document.body) { attempt(followTarget); return; }
     if (!fitUnsafe && attempt(ownScroller)) { fitUnsafe = "scroller"; }
-    var height = Math.max(attempt(contentHeight) || 0, attempt(renderedHeight) || 0) + (attempt(aboveOrigin) || 0);
-    var fits = !fitUnsafe && height > 0 && height <= FIT_MAX_HEIGHT;
+    var above = attempt(aboveOrigin);
+    var unsure = above === undefined || above < 0;
+    var height = Math.max(attempt(contentHeight) || 0, attempt(renderedHeight) || 0) + (unsure ? 0 : above);
+    var fits = !fitUnsafe && !unsure && height > 0 && height <= FIT_MAX_HEIGHT;
     var message = { type: "pub-height", h: height, fit: fits };
     if (Date.now() - readerAt < READER_MS) { message.reader = true; }
-    if (!fits) { message.why = fitUnsafe || "size"; }
+    if (!fits) { message.why = fitUnsafe || (unsure ? "scan" : "size"); }
     var key = JSON.stringify(message);
     if (key === fitSent) { attempt(followTarget); return; }
     fitSent = key;
