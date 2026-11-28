@@ -820,14 +820,15 @@ async def _page(
                 max(0, state.limits.max_run_bytes - state.run_bytes),
             )
             with run_dispatch.unshared() if "cursor_arg" in (spec.paging or {}) else contextlib.nullcontext():
-                outcome = await call(
-                    tool_id,
-                    arguments,
-                    replace(ctx, max_response_bytes=page_cap, executor=state.pool, sessions=state.sessions),
-                    before_dispatch=reserve,
-                )
-        if run_dispatch.walk_restarted():
-            raise run_dispatch.WalkRestart("the shared walk does not match this fetch")
+                try:
+                    outcome = await call(
+                        tool_id,
+                        arguments,
+                        replace(ctx, max_response_bytes=page_cap, executor=state.pool, sessions=state.sessions),
+                        before_dispatch=run_dispatch.deferred(reserve),
+                    )
+                except run_dispatch.ReplayHeld as held:
+                    outcome = held.outcome
         _check_deadline(state)
         wait = state.retry_wait(outcome)
         if wait is None:

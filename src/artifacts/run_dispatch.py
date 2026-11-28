@@ -30,8 +30,14 @@ _WALK: contextvars.ContextVar[_Recording | _Replay | None] = contextvars.Context
 )
 
 
-class WalkRestart(Exception):
+class WalkRestart(BaseException):
     pass
+
+
+class ReplayHeld(BaseException):
+    def __init__(self, outcome: Any) -> None:
+        super().__init__("the replayed page was held before dispatch")
+        self.outcome = outcome
 
 
 class _Page(NamedTuple):
@@ -282,15 +288,19 @@ class _Replay:
         self._dispatch = dispatch
         self._pages = pages
         self._next = 0
-        self.broken = False
+        self.reserve: Callable[[], Awaitable[Any]] | None = None
 
     async def forward(
         self, forward: Forward, source: dict[str, Any], tool_name: str, arguments: Any, kwargs: dict[str, Any]
     ) -> Any:
-        key = None if self.broken else await self._dispatch._key(source, tool_name, arguments, kwargs)
+        reserve, self.reserve = self.reserve, None
+        key = await self._dispatch._key(source, tool_name, arguments, kwargs)
         if key is None or self._next >= len(self._pages) or self._pages[self._next].key != key:
-            self.broken = True
             raise WalkRestart("the shared walk does not match this fetch")
+        if reserve is not None:
+            held = await reserve()
+            if held is not None:
+                raise ReplayHeld(held)
         page = self._pages[self._next]
         self._next += 1
         reused = _REUSED.get()
@@ -299,9 +309,16 @@ class _Replay:
         return await asyncio.to_thread(copy.deepcopy, page.result)
 
 
-def walk_restarted() -> bool:
+def deferred(reserve: Callable[[], Awaitable[Any]]) -> Callable[[], Awaitable[Any]]:
     walk = _WALK.get()
-    return isinstance(walk, _Replay) and walk.broken
+    if not isinstance(walk, _Replay):
+        return reserve
+    walk.reserve = reserve
+
+    async def later() -> None:
+        return None
+
+    return later
 
 
 def active() -> SharedDispatch | None:

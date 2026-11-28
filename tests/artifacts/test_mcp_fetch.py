@@ -1592,13 +1592,20 @@ def _passthrough(transport, audit: list):
     return call
 
 
-def _entry(dispatch, fetches, transport):
+def _entry(dispatch, fetches, transport, allowance: int | None = None):
     audit: list = []
     charged: list = []
+
+    def budget(key, cap):
+        if allowance is not None and len(charged) >= allowance:
+            return False
+        charged.append(key)
+        return True
+
     token = run_dispatch._ACTIVE.set(dispatch)
     try:
         with run_dispatch.reused() as reused:
-            run = _run(fetches, _passthrough(transport, audit), budget=lambda key, cap: charged.append(key) or True)
+            run = _run(fetches, _passthrough(transport, audit), budget=budget)
     finally:
         run_dispatch._ACTIVE.reset(token)
     return run, audit, charged, reused
@@ -1645,3 +1652,14 @@ def test_an_incomplete_cursor_walk_is_not_shared():
     _entry(dispatch, [_cursor_fetch(max_pages=2)], transport)
     assert (first.fetches["issues"].complete, first.fetches["issues"].reason) == (False, "page_cap")
     assert len(sent) == 4 and not dispatch._walks and dispatch._stored == 0
+
+
+def test_a_rejected_replay_charges_no_budget_and_writes_no_audit_row():
+    transport, sent = _cursor_transport(3)
+    credential = {"u1": "oauth-token-1"}
+    dispatch = SharedDispatch(lambda _source, user_id: credential.get(user_id))
+    _entry(dispatch, [_cursor_fetch()], transport)
+    credential["u1"] = "oauth-token-2"
+    run, audit, charged, _reused = _entry(dispatch, [_cursor_fetch()], transport, allowance=3)
+    assert run.fetches["issues"].kind == "ok" and run.fetches["issues"].complete
+    assert len(sent) == 6 and len(charged) == 3 and len(audit) == 3
