@@ -18,7 +18,7 @@ import { ActivationDataReach } from './ActivationDataReach'
 import { dataReach, parseDisclosures } from './activationSummary'
 import { allStepNames, canResume, pauseReasonText, stepTitles, type WorkflowState } from './present'
 import { CheckFix } from './ReadinessFix'
-import { checksNeedAttention, isBlocking } from './readiness'
+import { blockingProblems, checksNeedAttention, groupChecks, isBlocking } from './readiness'
 import type { Disclosure, WorkflowCheck, WorkflowReadiness, WorkflowShow } from './types'
 
 export type Role = 'owner' | 'deputy' | 'admin' | 'none'
@@ -227,9 +227,9 @@ export function useWorkflowControls(
     new Map((reach?.places ?? []).map((place) => [place.key, place.name])),
   )
   const changes = judged?.changes
-  const dialogBlocking = (judged?.checks ?? []).filter(isBlocking)
-  const shownBlockers = refused.length > 0 ? refused : dialogBlocking
-  const blockingCount = readiness.data?.blocking_count ?? 0
+  const dialogBlocking = groupChecks((judged?.checks ?? []).filter(isBlocking))
+  const shownBlockers = refused.length > 0 ? groupChecks(refused) : dialogBlocking
+  const blockingCount = blockingProblems(readiness.data)
   const watching = mayOperate(show, role, 'activate') && latest !== null
   const activateChecking = watching && readiness.isFetching
   const readinessFailed = watching && readiness.isError
@@ -278,7 +278,7 @@ export function useWorkflowControls(
       if (isNotReady(error)) setNeedsRecheck(true)
       setProblem(
         blockers.length > 0
-          ? `Activation was refused: ${checksNeedAttention(blockers.length)}.`
+          ? `Activation was refused: ${checksNeedAttention(groupChecks(blockers).length)}.`
           : workflowError(error),
       )
       if (isActiveChanged(error))

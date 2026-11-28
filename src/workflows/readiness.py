@@ -7,7 +7,7 @@ import logging
 import threading
 import time
 from collections.abc import Awaitable, Callable, Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
 from typing import Any, Literal
@@ -1141,6 +1141,17 @@ def _agent_owner(definition: dict[str, Any], step: view.AgentStep, owner: str) -
     return person["id"], None
 
 
+def _agent_problem(result: rights.RightsResult, binding: str | None, slug: str, agent: dict[str, Any] | None) -> str:
+    name = str((agent or {}).get("name") or "").strip() or slug
+    if result.code == "agent_missing" and binding:
+        return f"{fixes.step_label(binding)} is set to an agent that does not exist"
+    if result.code == "agent_not_ready":
+        return f"agent {name} is a draft"
+    if result.code == "agent_paused":
+        return f"agent {name} is paused"
+    return result.message
+
+
 def _agent_checks(
     run: _Run, report: ReadinessReport, definition: dict[str, Any], owner: str
 ) -> dict[str, dict[str, Any]]:
@@ -1157,7 +1168,14 @@ def _agent_checks(
             continue
         result, agent = rights.agent_rights(owner, step.slug)
         if not result.ok or agent is None:
-            run.red(result.code, result.message, path=path, subject=step.slug)
+            fix = fixes.default_fix(result.code, run.artifact_id)
+            run.red(
+                result.code,
+                _agent_problem(result, step.binding, step.slug, agent),
+                path=path,
+                subject=step.slug,
+                fix=replace(fix, steps=((step.name, fixes.step_label(step.name)),)) if fix else None,
+            )
             continue
         run.ok("agent_ready", f"agent {step.slug} is ready", path=path, subject=step.slug)
         found[step.slug] = {
@@ -1297,7 +1315,14 @@ def _approver_checks(
                 continue
             result, agent = rights.agent_rights(owner, slug)
             if not result.ok or agent is None:
-                run.red(result.code, result.message, path=path, subject=slug)
+                fix = fixes.default_fix(result.code, run.artifact_id)
+                run.red(
+                    result.code,
+                    _agent_problem(result, binding, slug, agent),
+                    path=path,
+                    subject=slug,
+                    fix=replace(fix, steps=((name, fixes.step_label(name)),)) if fix else None,
+                )
                 continue
             problem = approver_agent_problem(agent, _load_ai_config_or_none())
             if problem:
