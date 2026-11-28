@@ -3913,15 +3913,9 @@ async def merge_split_connections(
 
     state_diagnostics = merge_repo.apply(target_id=connection_id, sibling_ids=sibling_ids)
 
-    extraction_runs_repository = extraction_runs_repo()
-    runs_repointed: Dict[str, int] = {
-        sibling["id"]: await run_in_threadpool(
-            extraction_runs_repository.repoint_connection,
-            from_connection_id=sibling["id"],
-            to_connection_id=connection_id,
-        )
-        for sibling in sibling_rows
-    }
+    runs_repointed: Dict[str, int] = await run_in_threadpool(
+        extraction_runs_repo().repoint_connections, [sibling["id"] for sibling in sibling_rows], connection_id
+    )
 
     merged_scopes = list(_scopes(row))
     for scope in merged_scopes:

@@ -758,6 +758,12 @@ class ExtractionRunsPgRepository:
                 conn.execute(sa.text("DELETE FROM extraction_run_days WHERE connection_id = :from_id"), ids)
         return len(rows)
 
+    def repoint_connections(self, from_connection_ids: List[str], to_connection_id: str) -> Dict[str, int]:
+        return {
+            source: self.repoint_connection(from_connection_id=source, to_connection_id=to_connection_id)
+            for source in from_connection_ids
+        }
+
     def last_failed(self, connection_id: str) -> Optional[Dict[str, Any]]:
         """The newest TOP-LEVEL run that ended in ``failed`` (``parent_run_id
         IS NULL`` — a shard child's own failure surfaces through its
