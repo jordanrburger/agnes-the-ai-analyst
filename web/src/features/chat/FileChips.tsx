@@ -97,6 +97,7 @@ export const FileChips = ({
                   <AppLink
                     href={saved.url}
                     external
+                    externalMark={false}
                     aria-label={`${file.name} in Library`}
                     className={TEXT_LINK}
                   >

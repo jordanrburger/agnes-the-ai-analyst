@@ -17,6 +17,6 @@
 
 **Known gaps:**
 
-- None in routes and features: the debt closed at 0 in TEAG-3056. A new tab set through an object goes through a flag the pattern owns (`AppLink` `external`, `Note` actions' `external`), so no object sets `target: '_blank'` itself.
+- None in routes and features: the debt closed at 0 in TEAG-3056. An icon-only button whose icon fills its whole box (the chat file chip's Library button, an app's open button) passes `externalMark={false}` and keeps the screen-reader text, as `ListRow` `newTab` does. A new tab set through an object goes through a flag the pattern owns (`AppLink` `external`, `Note` actions' `external`), so no object sets `target: '_blank'` itself.
 - A new tab opened from script (`window.open`) is review only.
 - An `aria-label` on an external `AppLink` gets " (opens in a new tab)" appended unless it already says "new tab".
