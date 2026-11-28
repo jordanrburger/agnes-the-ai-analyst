@@ -59,6 +59,9 @@ said. You need:
    channel, email or person is involved.
 5. **Outputs.** What leaves the process and where it goes. A destination is
    always named in advance; it is never decided by an agent while running.
+   The `note` of `artifact.update` is the new version's note: a short fixed
+   text such as `note: Weekly brief`. A step's output goes in `markdown`,
+   never in `note`; a note over 200 characters is cut short.
 6. **Approvals.** For each outside write: none, an agent, a person, or both.
    Ask the user; do not choose `none` for them on anything that reaches other
    people unless they say so. A person's OK is the approval on the write itself
