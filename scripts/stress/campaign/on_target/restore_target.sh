@@ -20,8 +20,8 @@ done
 [ "$(cat "$B/app-dir" 2>/dev/null)" = "$(cd "$APP" && pwd -P)" ] || { echo "$B was not taken from $APP" >&2; exit 1; }
 cd "$APP"
 docker compose --profile tls down --remove-orphans
-if [ -f "$STATE/installed-files.txt" ]; then
-  while read -r f; do [ -n "$f" ] && rm -f "./$f"; done < "$STATE/installed-files.txt"
+if [ -f "$B/installed-files.txt" ]; then
+  while read -r f; do [ -n "$f" ] && rm -f "./$f"; done < "$B/installed-files.txt"
 fi
 rm -f docker-compose.stress-replicas.yml
 cp -p "$B"/.env "$B"/Caddyfile "$B"/docker-compose*.yml .

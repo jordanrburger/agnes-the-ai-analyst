@@ -188,8 +188,8 @@ for c in $APIS; do tg "sudo docker logs --since $T0 $c 2>&1 | grep -F 'process r
 tg "sudo cat $T_RUN/sampler.jsonl" > "$R/sampler.jsonl" || collect_error sampler
 tg "sudo cat $T_RUN/health.jsonl" > "$R/health.jsonl" || collect_error health
 snapshot containers-after.txt
-if tg "sudo dmesg >/dev/null 2>&1"; then
-  echo "oom_kills_in_dmesg_since_boot $(tg "sudo dmesg 2>/dev/null | grep -ic 'killed process'")" >> "$R/containers-after.txt"
+if OOMS=$(tg "sudo sh -c 'dmesg > $T_RUN/dmesg.txt 2>/dev/null || exit 9; grep -ic \"killed process\" $T_RUN/dmesg.txt; exit 0'") && [[ "$OOMS" =~ ^[0-9]+$ ]]; then
+  echo "oom_kills_in_dmesg_since_boot $OOMS" >> "$R/containers-after.txt"
 else
   echo "oom_kills_in_dmesg unavailable" >> "$R/containers-after.txt"
 fi

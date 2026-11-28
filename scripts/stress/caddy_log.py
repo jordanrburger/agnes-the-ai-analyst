@@ -58,7 +58,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--summary", action="store_true", help="counts per minute and status")
     args = parser.parse_args(argv)
     paths = args.path or ["/api/otlp", "/api/query"]
-    ok = {int(s) for s in args.ok.split(",") if s.strip()} if args.ok else set(range(200, 300)) | {101}
+    ok = {int(s) for s in args.ok.split(",") if s.strip()} if args.ok is not None else set(range(200, 300)) | {101}
     per_minute: Counter[tuple[str, str, str]] = Counter()
     for record in entries(sys.stdin):
         if record.get("msg") == "aborting with incomplete response":

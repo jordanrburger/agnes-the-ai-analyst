@@ -66,6 +66,12 @@ CID=$(docker create "$REPO:$TAG")
 TMP=$(mktemp -d)
 docker cp "$CID:/opt/agnes-host/." "$TMP/"
 docker rm "$CID" >/dev/null
+touch "$B/installed-files.txt"
+for f in "$TMP"/docker-compose*.yml; do
+  name=$(basename "$f")
+  [ -e "$B/$name" ] || grep -qx "$name" "$B/installed-files.txt" || echo "$name" >> "$B/installed-files.txt"
+done
+grep -qx docker-compose.stress-replicas.yml "$B/installed-files.txt" || echo docker-compose.stress-replicas.yml >> "$B/installed-files.txt"
 cp "$TMP"/docker-compose*.yml .
 cp "$TMP/Caddyfile" Caddyfile
 rm -rf "$TMP"
@@ -83,7 +89,6 @@ docker compose --profile tls config -q || { echo "the campaign compose configura
 docker compose --profile tls pull -q --ignore-buildable
 trap - EXIT
 rm -rf "$PRE"
-for f in docker-compose*.yml; do [ -e "$B/$f" ] || echo "$f"; done > "$STATE/installed-files.txt"
 STANDALONE=$(docker ps -aq --filter "label=com.docker.compose.project.working_dir=$APP" --filter label=com.docker.compose.service=app)
 if [ -n "$STANDALONE" ]; then
   echo "$STANDALONE" | xargs docker stop -t 90 >/dev/null

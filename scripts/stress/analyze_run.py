@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import re
 import statistics
 from collections import Counter, defaultdict
@@ -204,7 +205,13 @@ def generator(run: Run) -> dict[str, Any]:
 
     if not windows:
         return {}
+    low, high = run.load_start, run.load_end
+    first_index = int((low - run.t0).total_seconds() // 60)
+    last_index = math.ceil((high - run.t0).total_seconds() / 60) - 1
+    present = {int(w["window_start_s"] // 60) for w in windows}
+    missing_windows = [i for i in range(max(0, first_index), last_index + 1) if i not in present]
     result: dict[str, Any] = {
+        "gen_missing_windows": missing_windows,
         "gen_all": window(run.minutes),
         "gen_before": window(run.before),
         "gen_after": window(run.after),
@@ -229,6 +236,19 @@ def generator(run: Run) -> dict[str, Any]:
         run_rows = [r for r in jsonl(run.dir / "otlp.jsonl") if r.get("type") == "run"]
         result["gen_interrupted"] = bool(last.get("interrupted")) or any(r.get("interrupted") for r in run_rows)
     return result
+
+
+def heavy_ok_per_minute(run: Run) -> float:
+    minutes = run.before if run.restart else run.minutes
+    wanted = {m.timestamp() for m in minutes}
+    ok = sum(
+        v
+        for r in jsonl(run.dir / "heavy.jsonl")
+        if r["minute"] in wanted
+        for k, v in r["statuses"].items()
+        if k.startswith("2")
+    )
+    return ok / max(1, len(minutes))
 
 
 def heavy(run: Run) -> dict[str, Any]:
@@ -529,9 +549,9 @@ def analyze(directory: Path) -> dict[str, Any]:
     heavy_rate = float(run.meta.get("heavy_rate", "0"))
     if heavy_rate and out.get("heavy_all", {}).get("ok_minutes", 0) < 0.9 * len(run.minutes):
         missing.append("heavy_minutes")
-    if heavy_rate and (out.get("heavy_before", {}).get("ok_rate_med") or 0) < 0.9 * heavy_rate:
+    if heavy_rate and heavy_ok_per_minute(run) < 0.9 * heavy_rate:
         missing.append("heavy_ok_rate")
-    if "gen_all" in out and out["gen_all"]["windows"] < len(run.minutes) - 1:
+    if out.get("gen_missing_windows"):
         missing.append("gen_window_coverage")
     if run.t0_source != "generator":
         missing.append("generator_start")

@@ -9,9 +9,10 @@ docker exec -e KEY="$KEY" -e VALUE="$VALUE" "$(service_container api1)" python -
 import os, yaml
 from app.instance_overlay import overlay_write_lock, overlay_path, load_raw_overlay, write_overlay_sections, replace_overlay_file
 key, value = os.environ["KEY"], os.environ["VALUE"]
-from app.switches import SWITCHES
-if key not in {s.name for s in SWITCHES}:
-    raise SystemExit(f"{key} is not a switch in this image")
+from app.switches import SWITCHES, switch_value
+entry = next((s for s in SWITCHES if s.name == key), None)
+if entry is None or entry.kind != "bool" or tuple(entry.config_keys) != ("features", key):
+    raise SystemExit(f"{key} is not a boolean features.{key} switch in this image")
 with overlay_write_lock:
     if value == "unset":
         raw = yaml.safe_load(overlay_path().read_text()) or {}
@@ -20,7 +21,9 @@ with overlay_write_lock:
     else:
         write_overlay_sections(overlay_path(), {"features": {key: value == "true"}})
 features = load_raw_overlay().get("features") or {}
-if value != "unset" and features.get(key) is not (value == "true"):
-    raise SystemExit(f"{key} did not take the value {value}")
+if value == "unset" and key in features:
+    raise SystemExit(f"{key} is still set in the overlay")
+if value != "unset" and bool(switch_value(key)) is not (value == "true"):
+    raise SystemExit(f"{key} is not effectively {value}; an environment override may win")
 print("features", features)
 '
