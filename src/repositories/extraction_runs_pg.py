@@ -40,6 +40,7 @@ STATUSES = (RUNNING, DONE, INTERRUPTED, FAILED)
 PARTIAL_SHARD_RERUN_KEY = "partial_shard_rerun"
 HISTORY_KEEP_NEWEST = 20
 HISTORY_KEEP_COMPLETED = 10
+HISTORY_COVERING_WINDOW = 5000
 HISTORY_STATEMENT_TIMEOUT_MS = 30_000
 
 #: JSONB columns — decoded back to dicts on read so a caller never has to
@@ -102,19 +103,24 @@ _HISTORY_KEEPERS = (
     "(SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
     "ORDER BY started_at DESC LIMIT :newest) "
     "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
-    "AND status = 'failed' ORDER BY started_at DESC LIMIT 1) "
-    "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
     "AND status IN ('done', 'interrupted') ORDER BY started_at DESC LIMIT :completed) "
-    "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
-    "AND status IN ('done', 'interrupted', 'failed') AND finished_at IS NOT NULL "
-    "ORDER BY finished_at DESC LIMIT 1) "
     "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
     "ORDER BY started_at LIMIT 1) "
     "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
-    "AND status = 'done' AND finished_at IS NOT NULL ORDER BY finished_at LIMIT 1) "
-    "UNION (SELECT covering.id FROM unnest(CAST(:scopes AS text[])) AS wanted(scope) CROSS JOIN LATERAL ("
-    "SELECT id FROM extraction_runs WHERE connection_id = :cid AND "
-    f"{_covering_filter('wanted.scope')} "
+    "AND started_at < :before AND status = 'failed' ORDER BY started_at DESC LIMIT 1) "
+    "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
+    "AND started_at < :before AND status IN ('done', 'interrupted', 'failed') AND finished_at IS NOT NULL "
+    "ORDER BY finished_at DESC LIMIT 1) "
+    "UNION (SELECT id FROM extraction_runs WHERE connection_id = :cid AND parent_run_id IS NULL "
+    "AND started_at < :before AND status = 'done' AND finished_at IS NOT NULL ORDER BY finished_at LIMIT 1) "
+    "UNION (WITH recent AS MATERIALIZED ("
+    "SELECT id, status, parent_run_id, started_at, jsonb_build_object("
+    f"'{PARTIAL_SHARD_RERUN_KEY}', report -> '{PARTIAL_SHARD_RERUN_KEY}', "
+    "'scope_errors', report -> 'scope_errors') AS report FROM extraction_runs "
+    "WHERE connection_id = :cid AND parent_run_id IS NULL AND started_at < :before AND status = 'done' "
+    "ORDER BY started_at DESC LIMIT :covering_window) "
+    "SELECT covering.id FROM unnest(CAST(:scopes AS text[])) AS wanted(scope) CROSS JOIN LATERAL ("
+    f"SELECT id FROM recent WHERE {_covering_filter('wanted.scope')} "
     "ORDER BY started_at DESC LIMIT 1) AS covering)) AS keepers"
 )
 
@@ -132,6 +138,18 @@ _HISTORY_HAS_OLD = (
     "AND status <> 'running')"
 )
 
+_DAY_COUNTERS = ("runs", "files_seen", "files_done", "input_tokens", "output_tokens", "estimated_cost_usd")
+_DAY_ADD = "ON CONFLICT (day, connection_id, status, phase, top_level) DO UPDATE SET " + ", ".join(
+    f"{name} = extraction_run_days.{name} + EXCLUDED.{name}" for name in _DAY_COUNTERS
+)
+
+_DAYS_REPOINT = (
+    "INSERT INTO extraction_run_days (day, connection_id, status, phase, top_level, "
+    f"{', '.join(_DAY_COUNTERS)}) "
+    "SELECT day, CAST(:to_id AS text), status, phase, top_level, "
+    f"{', '.join(_DAY_COUNTERS)} FROM extraction_run_days WHERE connection_id = :from_id {_DAY_ADD}"
+)
+
 _HISTORY_PRUNE_BATCH = (
     "WITH doomed AS ("
     "SELECT id, status, phase, parent_run_id, started_at, files_seen, files_done, usage FROM extraction_runs "
@@ -146,13 +164,7 @@ _HISTORY_PRUNE_BATCH = (
     f"{_usage_sum('input_tokens', 'bigint', _INTEGER)}, {_usage_sum('output_tokens', 'bigint', _INTEGER)}, "
     f"{_usage_sum('estimated_cost_usd', 'numeric', _DECIMAL)} "
     "FROM doomed GROUP BY 1, 2, 3, 4, 5 "
-    "ON CONFLICT (day, connection_id, status, phase, top_level) DO UPDATE SET "
-    "runs = extraction_run_days.runs + EXCLUDED.runs, "
-    "files_seen = extraction_run_days.files_seen + EXCLUDED.files_seen, "
-    "files_done = extraction_run_days.files_done + EXCLUDED.files_done, "
-    "input_tokens = extraction_run_days.input_tokens + EXCLUDED.input_tokens, "
-    "output_tokens = extraction_run_days.output_tokens + EXCLUDED.output_tokens, "
-    "estimated_cost_usd = extraction_run_days.estimated_cost_usd + EXCLUDED.estimated_cost_usd "
+    f"{_DAY_ADD} "
     "RETURNING 1) "
     "DELETE FROM extraction_runs WHERE id IN (SELECT id FROM doomed)"
 )
@@ -744,6 +756,10 @@ class ExtractionRunsPgRepository:
                     sa.text("UPDATE extraction_runs SET connection_id = :to_id, progress = :progress WHERE id = :id"),
                     {"to_id": to_connection_id, "progress": json.dumps(progress), "id": row["id"]},
                 )
+            if from_connection_id != to_connection_id:
+                ids = {"from_id": from_connection_id, "to_id": to_connection_id}
+                conn.execute(sa.text(_DAYS_REPOINT), ids)
+                conn.execute(sa.text("DELETE FROM extraction_run_days WHERE connection_id = :from_id"), ids)
         return len(rows)
 
     def last_failed(self, connection_id: str) -> Optional[Dict[str, Any]]:
@@ -927,14 +943,17 @@ class ExtractionRunsPgRepository:
         with self._engine.connect() as conn:
             return bool(conn.execute(sa.text(_HISTORY_HAS_OLD), {"cid": connection_id, "before": before}).scalar())
 
-    def history_keepers(self, connection_id: str, scope_ids: List[str]) -> List[str]:
-        with self._engine.connect() as conn:
+    def history_keepers(self, connection_id: str, *, before: datetime, scope_ids: List[str]) -> List[str]:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {HISTORY_STATEMENT_TIMEOUT_MS}"))
             rows = conn.execute(
                 sa.text(_HISTORY_KEEPERS),
                 {
                     "cid": connection_id,
                     "newest": HISTORY_KEEP_NEWEST,
                     "completed": HISTORY_KEEP_COMPLETED,
+                    "before": before,
+                    "covering_window": HISTORY_COVERING_WINDOW,
                     "scopes": list(scope_ids),
                 },
             ).all()

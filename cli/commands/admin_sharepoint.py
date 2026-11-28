@@ -1662,8 +1662,8 @@ def _print_breakdown(
     )
     if runs.get("pruned"):
         _console.print(
-            f"[yellow]{runs['pruned']} older run(s) of this period were pruned (retention.extraction_runs_days); "
-            "their failures and skips are not counted here.[/yellow]"
+            f"[yellow]Up to {runs['pruned']} older run(s) on the UTC days of this period were pruned "
+            "(retention.extraction_runs_days); their failures and skips are not counted here.[/yellow]"
         )
     unexplained = rec.get("unexplained", 0)
     style = "bold red" if unexplained else "green"

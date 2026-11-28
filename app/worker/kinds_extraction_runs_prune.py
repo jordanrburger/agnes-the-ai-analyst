@@ -35,7 +35,7 @@ def run_extraction_runs_prune(payload: dict) -> dict:
     for connection_id in repo.history_connections():
         if not repo.has_history_before(connection_id, before):
             continue
-        keep = repo.history_keepers(connection_id, _scope_ids(connection_id))
+        keep = repo.history_keepers(connection_id, before=before, scope_ids=_scope_ids(connection_id))
         while True:
             if time.monotonic() >= deadline:
                 drained = False

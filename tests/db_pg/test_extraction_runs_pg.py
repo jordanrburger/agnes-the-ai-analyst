@@ -899,3 +899,5 @@ def test_pruning_deletes_old_detail_keeps_the_newest_runs_and_leaves_a_daily_sum
     ]
     assert run_extraction_runs_prune({})["pruned"] == 0
     assert repo.get("r1") is None and repo.get("r5") is not None
+    repo.repoint_connection(from_connection_id="conn_a", to_connection_id="conn_b")
+    assert (repo.pruned_runs("conn_a"), repo.pruned_runs("conn_b")) == (0, 5)
