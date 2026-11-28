@@ -230,7 +230,14 @@ export function useWorkflowControls(
   const shownBlockers = refused.length > 0 ? refused : dialogBlocking
   const blockingCount = readiness.data?.blocking_count ?? 0
   const watching = mayOperate(show, role, 'activate') && latest !== null
-  const activateChecking = watching && readiness.isFetching
+  const targetPending = !targetShown && targetFetched.isPending
+  const activePending = activeNumber !== null && !activeShown && activeFetched.isPending
+  const consequencesLoading = target !== null && (targetPending || activePending)
+  const dialogLoading =
+    activating &&
+    target !== null &&
+    ((dialogReadiness.isPending && probeReport === null) || consequencesLoading)
+  const activateChecking = (watching && readiness.isFetching) || dialogLoading
   const readinessFailed = watching && readiness.isError
   const activateBlockedReason = !watching
     ? undefined
@@ -381,9 +388,6 @@ export function useWorkflowControls(
         setRechecking(false)
       })
   }
-  const targetPending = !targetShown && targetFetched.isPending
-  const activePending = activeNumber !== null && !activeShown && activeFetched.isPending
-  const consequencesLoading = target !== null && (targetPending || activePending)
   const consequencesFailed = targetFetched.isError || activeFetched.isError
   const failedVersion = targetFetched.isError ? target : activeNumber
   const consequences = activationConsequences(activeNumber, targetDefinition, activeDefinition)
@@ -410,7 +414,7 @@ export function useWorkflowControls(
   const dialogs = (
     <>
       <ConfirmAction
-        open={activating}
+        open={activating && !dialogLoading}
         title={`${targetLabel}?`}
         body={activationHeadline({
           returning,
@@ -487,9 +491,7 @@ export function useWorkflowControls(
             )}
           </div>
         )}
-        {consequencesLoading ? (
-          <p className="tw:m-0 tw:text-sm">Checking what changes…</p>
-        ) : consequencesFailed ? (
+        {consequencesFailed ? (
           <p className="tw:m-0 tw:text-sm">{`Could not load version ${failedVersion} to list what changes.`}</p>
         ) : (
           consequences.length > 0 && (
