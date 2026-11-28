@@ -1742,8 +1742,22 @@ export function useArtifactViewer(
       ? (slideOf(Number(anchor.split('=')[1] ?? '1')) ?? 1)
       : null
     const section = anchor && !thread && !slide && SECTION_RE.test(anchor) ? anchor : null
+    const listedPage = request.page
+      ? (pageList.data ?? []).find((p) => p.id === request.page)
+      : undefined
+    const wantedPage = request.page
+      ? (request.pageVersion ?? listedPage?.head_version ?? null)
+      : null
+    const inShown =
+      request.share === data.share_id &&
+      (request.page
+        ? onPage &&
+          shownPageRef.current === request.page &&
+          wantedPage !== null &&
+          wantedPage === pageVersion
+        : !onPage && (request.version ?? head) === showing)
     if (presentingRef.current && !slide) {
-      pageScroll.forgetResume()
+      if (section && inShown) pageScroll.forgetResume()
       leavePresenting()
     }
     if (request.share !== data.share_id) {
@@ -1777,14 +1791,7 @@ export function useArtifactViewer(
       window.history.replaceState(window.history.state, '', `${pathname}${query}#${section}`)
     }
     if (request.page) {
-      const listed = (pageList.data ?? []).find((p) => p.id === request.page)
-      const wanted = request.pageVersion ?? listed?.head_version ?? null
-      if (
-        onPage &&
-        shownPageRef.current === request.page &&
-        wanted !== null &&
-        wanted === pageVersion
-      ) {
+      if (inShown) {
         inPlace()
         return
       }
@@ -1803,8 +1810,7 @@ export function useArtifactViewer(
         .finally(() => setNavigating(false))
       return
     }
-    const wanted = request.version ?? head
-    if (!onPage && wanted === showing) {
+    if (inShown) {
       inPlace()
       return
     }
