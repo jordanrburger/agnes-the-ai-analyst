@@ -257,7 +257,7 @@ describe('early artifact frame', () => {
         <ArtifactFrame title="R" seed="a1" loadKey="3" load={load} prepared={asProp(early)} />
       </StrictMode>,
     )
-    await waitFor(() => expect(container.querySelector('iframe')?.src).toBe(SRC))
+    await waitFor(() => expect(container.querySelector('iframe')?.src).toBe(`${SRC}&scheme=light`))
     expect(load).not.toHaveBeenCalled()
     expect(spareEarlySrc(early)).toBeNull()
   })

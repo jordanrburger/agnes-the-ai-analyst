@@ -255,6 +255,7 @@ function AdminUserDetailRoute() {
     clearTopup.isPending
 
   const viewAs = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: () => client.viewAs(user_id, `/admin/users/${encodeURIComponent(user_id)}#library`),
     onSuccess: ({ redirect }) => {
       try {

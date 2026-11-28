@@ -1382,12 +1382,6 @@ def get_admin_apps_status_marks_enabled() -> bool:
     return bool(switch_value("admin_apps_status_marks"))
 
 
-def get_mutation_success_toast_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("mutation_success_toast"))
-
-
 def get_agent_first_prompts_enabled() -> bool:
     from app.switches import switch_value
 
@@ -3378,6 +3372,14 @@ def get_jobs_retention_days() -> int:
         return max(0, int(val))
     except (TypeError, ValueError):
         return 30
+
+
+def get_extraction_runs_retention_days() -> int:
+    val = get_value("retention", "extraction_runs_days", default=90)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 90
 
 
 def get_collections_search_max_chunks() -> int:

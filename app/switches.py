@@ -2477,24 +2477,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="mutation_success_toast",
-        purpose="rollout",
-        issue=6532,
-        introduced="2026-11-04",
-        config_keys=("features", "mutation_success_toast"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "An action whose success the page declares (saving or removing a session annotation, "
-            "saving or deleting a saved session view, starting a cache warmup) confirms with a "
-            "short success message. Off: those actions finish without a message, as before."
-        ),
-    ),
-    Switch(
         name="admin_apps_status_marks",
         purpose="rollout",
         issue=6534,

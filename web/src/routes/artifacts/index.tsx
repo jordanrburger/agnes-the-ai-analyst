@@ -14,9 +14,15 @@ import {
   type FiltersSearch,
   validateSearch,
 } from '../../features/artifacts-filters/state'
+import { termParams } from '../../patterns/listState'
+
+const routeSearch = (raw: Record<string, unknown>): FiltersSearch & { copies_q?: string } => ({
+  ...validateSearch(raw),
+  ...termParams(raw, ['copies_q']),
+})
 
 export const Route = createFileRoute('/artifacts/')({
-  validateSearch,
+  validateSearch: routeSearch,
   component: ArtifactsFiltersRoute,
 })
 
@@ -102,7 +108,7 @@ function ArtifactsFiltersRoute() {
         const toAll = !options?.replace && Object.keys(chosen).length === 0
         if (toAll) setRestoring(null)
         void navigate({
-          search: chosen,
+          search: routed.copies_q ? { ...chosen, copies_q: routed.copies_q } : chosen,
           replace: options?.replace ?? false,
           resetScroll: false,
           ...(toAll ? { state: (prev) => ({ ...prev, artifactsPlace: 'all' }) } : {}),

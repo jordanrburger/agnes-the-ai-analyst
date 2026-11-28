@@ -71,8 +71,12 @@ function statusFact(task: Task, detail: IssueDetail | undefined, now: Date): Fac
   }
 }
 
+function issueText(key: string, title?: string | null): string {
+  return title ? `${key} ${title}` : key
+}
+
 function issueLink(key: string, url: string | null | undefined, title?: string | null) {
-  const text = title ? `${key} ${title}` : key
+  const text = issueText(key, title)
   return url ? (
     <AppLink href={url} external className="landing-card__link">
       {text}
@@ -87,7 +91,15 @@ function blockers(detail: IssueDetail | undefined): ReactNode {
   return (
     <span className="tw:flex tw:flex-col tw:gap-0.5">
       {detail.blocked_by.map((ref) => (
-        <span key={ref.key} className="tw:truncate">
+        <span
+          key={ref.key}
+          className="tw:truncate"
+          title={
+            ref.status
+              ? `${issueText(ref.key, ref.title)} · ${ref.status}`
+              : issueText(ref.key, ref.title)
+          }
+        >
           {issueLink(ref.key, ref.url, ref.title)}
           {ref.status && <span className="tw:text-muted-foreground"> · {ref.status}</span>}
         </span>

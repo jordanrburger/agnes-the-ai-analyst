@@ -32,6 +32,7 @@ import {
 import { SEVERITIES, SEVERITY_LABEL } from './reviewModel'
 import { SeverityPill } from './SeverityPill'
 import { pluralize } from '../../patterns/pluralize'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const WAITING_OVER = 'More than 2 days'
 const EVERYONE = 'Everyone'
@@ -167,7 +168,7 @@ export function RequestList({
   openId: string | null
   onOpen: (item: AnyRequest) => void
 }) {
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm()
   const [selection, setSelection] = useState<FacetSelection>({})
   const [display, setDisplay] = useRequestDisplay()
   const now = Date.now()

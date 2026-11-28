@@ -17,6 +17,7 @@ import { FINDINGS_PATH, reviewRoles } from '../../../features/improvement/paths'
 import type { TopicFinding } from '../../../features/improvement/types'
 import { humanError } from '../../../api/errorMessages'
 import { ImprovementTabs } from '../../../features/improvement/ImprovementTabs'
+import { useUrlSearchTerm } from '../../../patterns/listState'
 
 const SUBTITLE =
   'Conversation Topics and Categories that need attention: work there keeps failing, people keep running into knowledge nobody wrote down, or they keep teaching the assistant the same things. A daily check finds them and closes them once the condition has stayed clear for its whole window. A finding changes nothing by itself.'
@@ -30,8 +31,8 @@ function FindingsRoute() {
   const client = useMemo(() => improvementApi(api), [api])
   const queryClient = useQueryClient()
   const [dismissing, setDismissing] = useState<TopicFinding | null>(null)
-  const [openFilter, setOpenFilter] = useState('')
-  const [closedFilter, setClosedFilter] = useState('')
+  const { term: openFilter, setTerm: setOpenFilter } = useUrlSearchTerm()
+  const { term: closedFilter, setTerm: setClosedFilter } = useUrlSearchTerm('closed_q')
   const skillProposals = reviewRoles(bootstrap).skillProposals === true
 
   const queryKey = ['improvement', 'findings']

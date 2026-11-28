@@ -17,6 +17,7 @@ class AgentStep:
     owner_ref: str | None
     profile: dict[str, Any] | None
     sandbox: dict[str, Any] | None
+    binding: str | None = None
 
 
 def binding_entry(definition: dict[str, Any], ref: str) -> tuple[str, str, dict[str, Any]] | None:
@@ -143,13 +144,16 @@ def agent_steps(definition: dict[str, Any]) -> list[AgentStep]:
             continue
         ref = body["agent"]
         owner_ref = None
+        binding = None
         if isinstance(ref, str) and ref.startswith("$"):
             found = binding_entry(definition, ref)
             slug = found[1] if found else ""
             owner_ref = found[2].get("owner") if found else None
+            match = _BINDING_REF.match(ref)
+            binding = match.group(1) if match else None
         else:
             slug = ref
-        out.append(AgentStep(name, slug, owner_ref, body.get("profile"), body.get("sandbox")))
+        out.append(AgentStep(name, slug, owner_ref, body.get("profile"), body.get("sandbox"), binding))
     return out
 
 

@@ -5,7 +5,7 @@ import { detailBackFor } from '../../../bootstrap'
 import { humanError } from '../../../api/errorMessages'
 import { chatHref, ConfirmAction, DetailPage, type OverflowMenuItem } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
-import { toast } from '../../../patterns/toast'
+import { flashToast, toast } from '../../../patterns/toast'
 import { FilePreviewDialog } from '../../../features/chat/FilePreviewDialog'
 import { ShareDialog } from '../../../features/share-dialog/ShareDialog'
 import { collectionApi } from '../../../features/library-collection/api'
@@ -161,6 +161,7 @@ function CollectionRoute() {
   const removeCollection = useMutation({
     mutationFn: (id: string) => client.remove(id),
     onSuccess: () => {
+      flashToast('Collection deleted.')
       window.location.assign('/library')
     },
     onError: (error: Error) => {

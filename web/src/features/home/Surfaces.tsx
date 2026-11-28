@@ -1,8 +1,9 @@
-import { Badge, Card, Link } from '@keboola/design'
+import { Badge, Card } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { CodeBlock, ExpandableImage } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import { Code, Eyebrow, Keys, SectionHead } from './parts'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 function Surface({
   icon,
@@ -179,7 +180,10 @@ export function Surfaces({
           steps={[
             <>
               Install Claude Desktop from{' '}
-              <Link href="https://claude.ai/download">claude.ai/download</Link>.
+              <AppLink href="https://claude.ai/download" external className={TEXT_LINK}>
+                claude.ai/download
+              </AppLink>
+              .
             </>,
             <>Sign in with the same account you use for Claude Code.</>,
             <>
@@ -204,8 +208,11 @@ export function Surfaces({
           what={
             <>
               Claude Cowork — the collaborative workspace on{' '}
-              <Link href="https://claude.ai/">claude.ai</Link>. Upload {brandShort}'s plugins one at
-              a time and use their skills, agents &amp; commands right in Cowork.
+              <AppLink href="https://claude.ai/" external className={TEXT_LINK}>
+                claude.ai
+              </AppLink>
+              . Upload {brandShort}'s plugins one at a time and use their skills, agents &amp;
+              commands right in Cowork.
             </>
           }
           eyebrow="Connect it"

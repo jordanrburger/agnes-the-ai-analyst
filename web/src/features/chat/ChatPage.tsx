@@ -496,7 +496,7 @@ export const ChatPage = ({
       queryClient.setQueryData(['chat', 'topic', chatId], view)
       void queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] })
     },
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
   })
 
   useLayoutEffect(() => {

@@ -26,7 +26,7 @@ export const NotifyOfferCard = ({
     mutationFn: (value: string) => client.verifyTelegram(value),
     onSuccess: () => setSettled("Telegram connected ✓ — I'll message you when this finishes."),
     onError: (failure: unknown) => setError(verifyErrorCopy(failure)),
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
   })
   const submit = () => {
     setError(null)

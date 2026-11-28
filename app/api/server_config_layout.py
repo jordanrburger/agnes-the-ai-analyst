@@ -1027,6 +1027,15 @@ FIELDS: dict[str, _Field] = {
         "deletes them, once the Background job retention switch is on. Queued and running jobs and "
         "agent runs stay. 0 keeps them forever.",
     },
+    "retention.extraction_runs_days": {
+        "label": "Keep extraction run details for",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long to keep the detail of every extraction run before the hourly cleanup replaces it with "
+        "one summary row per day. The newest runs of each source stay. 0 keeps everything.",
+    },
     "retention.web_journeys_days": {
         "label": "Keep chat timing samples for",
         "area": "privacy",
@@ -3961,15 +3970,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Admin -> Apps shows an app's state with the shared status marks; a running app stays "
         "unmarked so the ones that need attention stand out. Off by default.",
-        "control": "toggle",
-    },
-    "features.mutation_success_toast": {
-        "label": "Confirm actions with a success message",
-        "area": "look",
-        "group": "Navigation & home",
-        "tier": "advanced",
-        "help": "An action whose success the page declares (saving a session annotation, starting a cache "
-        "warmup) confirms with a short success message. Off by default.",
         "control": "toggle",
     },
     "features.keboola_precision_notice": {

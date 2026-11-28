@@ -110,7 +110,7 @@ export const ArtifactPreviewFrame = ({
           onLoad={() => setState('ready')}
         />
       )}
-      <AppLink href={artifact.url} external className="tw:absolute tw:inset-0">
+      <AppLink href={artifact.url} external externalMark={false} className="tw:absolute tw:inset-0">
         <span className="tw:sr-only">{`Open ${artifact.title}`}</span>
       </AppLink>
     </div>

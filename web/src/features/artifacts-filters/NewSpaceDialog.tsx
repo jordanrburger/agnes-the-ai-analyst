@@ -42,7 +42,7 @@ export function NewSpaceDialog({
   const retained = useRef<CreatedArtifact | null>(null)
   const [discard, setDiscard] = useState(false)
   const create = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: async () => {
       let artifact = retained.current
       if (!artifact) {

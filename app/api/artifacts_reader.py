@@ -3895,7 +3895,7 @@ def version_embed(
         return _embed_gate_response(request, share_id, "unavailable")
     stream = _delivered(_linked(readable, ctx.artifact, version.get("source_type")), ctx, number)
     head = (_document_scripts() if mode == "view" else b"") + _ai_snippet(ctx, number)
-    if inert == "1" and scheme in pages.PREVIEW_SCHEMES:
+    if scheme in pages.PREVIEW_SCHEMES:
         head = (pages.preview_scheme_script_tag(scheme) + "\n").encode("utf-8") + head
     body = _with_head_snippet(stream, head, paper=mode == "view")
     diff_tail = _embed_diff_tail(ctx, number, vs)
@@ -4051,6 +4051,7 @@ def page_version_embed(
     vs: str = "",
     inert: str = "",
     view: str = "",
+    scheme: str = "",
 ) -> Response:
     """One version of one Page as a preview the MAIN Agnes origin may frame.
 
@@ -4096,8 +4097,11 @@ def page_version_embed(
         page_number,
         page_id,
     )
+    pin = (pages.preview_scheme_script_tag(scheme) + "\n").encode("utf-8") if scheme in pages.PREVIEW_SCHEMES else b""
     if mode == "view":
-        body = _with_head_snippet(body, _document_scripts(), paper=True)
+        body = _with_head_snippet(body, pin + _document_scripts(), paper=True)
+    elif pin:
+        body = _with_head_snippet(body, pin)
     diff_tail = _page_embed_diff_tail(ctx, page_id, row, vs)
     if diff_tail:
         body = _chain(body, diff_tail)

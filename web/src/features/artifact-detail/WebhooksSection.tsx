@@ -73,6 +73,7 @@ export function WebhooksSection({
     void queryClient.invalidateQueries({ queryKey: KEYS.watches(artifact.id) })
   }
   const create = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (change: { body: WebhookCreate; reset: () => void }) =>
       client.createWebhook(artifact.id, change.body),
     onSuccess: (webhook, change) => {

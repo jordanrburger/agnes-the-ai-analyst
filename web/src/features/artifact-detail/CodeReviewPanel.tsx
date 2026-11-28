@@ -30,6 +30,7 @@ export function CodeReviewPanel({ client, artifactId, review, pageAdmin }: CodeR
   const headline = reviewHeadline(review)
   const settle = (next: CodeReview) => queryClient.setQueryData(KEYS.codeReview(artifactId), next)
   const rerun = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: () => client.rerunCodeReview(artifactId),
     onSuccess: settle,
     onError: (error) => setProblem(`Could not re-run the check: ${error.message}`),

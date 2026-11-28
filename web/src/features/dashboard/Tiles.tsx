@@ -590,11 +590,13 @@ export function AddTileDialog({
     void queryClient.invalidateQueries({ queryKey: MONITORING_KEY })
   }
   const pin = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (c: TileCandidate) => client.pin(c.artifact_id, c.query_name),
     onSuccess: refresh,
     onError: () => toast.error('Could not pin this number. Try again.'),
   })
   const unpin = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (c: TileCandidate) => {
       const id = pins.data?.pins.find(
         (p) => p.artifact_id === c.artifact_id && p.query_name === c.query_name,
@@ -607,11 +609,13 @@ export function AddTileDialog({
   const usagePinId = (key: string) =>
     pins.data?.pins.find((p) => p.kind === 'usage' && p.query_name === key)?.id
   const pinUsage = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (u: UsageCandidate) => client.pinUsage(u.key),
     onSuccess: refresh,
     onError: () => toast.error('Could not pin this number. Try again.'),
   })
   const unpinUsage = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (u: UsageCandidate) => {
       const id = usagePinId(u.key)
       return id ? client.unpin(id) : Promise.reject(new Error('not pinned'))
@@ -1083,6 +1087,7 @@ export function Tiles({
   const guided = !!client.features.guidedAdd
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const reorder = useMutation({
+    meta: { success: { inPlace: true } },
     mutationKey: PIN_ORDER_KEY,
     scope: { id: 'home-pin-order' },
     mutationFn: (ids: string[]) => client.reorder(ids),
@@ -1103,6 +1108,7 @@ export function Tiles({
     },
   })
   const unpin = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (pin: HomePin) => client.unpin(pin.id),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: PINS_KEY })
@@ -1151,6 +1157,7 @@ export function Tiles({
     })
     .slice(0, ROW)
   const pinStarter = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (c: TileCandidate) => client.pin(c.artifact_id, c.query_name),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: PINS_KEY })

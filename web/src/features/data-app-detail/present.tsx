@@ -1,4 +1,4 @@
-import { Badge, Link } from '@keboola/design'
+import { Badge } from '@keboola/design'
 import type { ReactNode } from 'react'
 import {
   Timestamp,
@@ -11,6 +11,8 @@ import { NOT_PUBLISHED, appStatus as listStatus, isUnpublished } from '../artifa
 import { ownerOf } from '../data-apps-index/types'
 import { HOSTED, HOSTING_LABEL, hostingWord, LINKED } from '../data-apps-index/state'
 import type { DataAppDetail } from './types'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 const VISIBILITY_LABEL: Record<DataAppDetail['visibility'], string> = {
   private: 'Private',
@@ -90,9 +92,9 @@ export function appFacts(app: DataAppDetail): PageHeaderFact[] {
     wide: true,
     value:
       app.reachable && !app.trashed_at ? (
-        <Link href={app.url} title={app.url}>
-          {app.url} ↗
-        </Link>
+        <AppLink href={app.url} title={app.url} external className={TEXT_LINK}>
+          {app.url}
+        </AppLink>
       ) : (
         <code title={app.url}>{app.url}</code>
       ),

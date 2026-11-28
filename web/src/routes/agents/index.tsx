@@ -126,6 +126,7 @@ import {
 import { applyFacets } from '../../patterns/facets'
 import { matchesAllTerms } from '../../patterns/quickFilter'
 import { humanError } from '../../api/errorMessages'
+import { clearWhenChanged } from '../../patterns/listState'
 
 type AgentsSearch = {
   q?: string
@@ -148,6 +149,8 @@ type AgentsSearch = {
   drawer?: string
   tpl?: string
   category?: string
+  topics_q?: string
+  runs_q?: string
 }
 
 function validateSearch(raw: Record<string, unknown>): AgentsSearch {
@@ -175,6 +178,8 @@ function validateSearch(raw: Record<string, unknown>): AgentsSearch {
     'drawer',
     'tpl',
     'category',
+    'topics_q',
+    'runs_q',
   ] as const) {
     const value = pick(key)
     if (value) out[key] = value
@@ -183,6 +188,7 @@ function validateSearch(raw: Record<string, unknown>): AgentsSearch {
 }
 
 export const Route = createFileRoute('/agents/')({
+  search: { middlewares: [clearWhenChanged('open', ['topics_q', 'runs_q'])] },
   validateSearch,
   component: AgentsRoute,
 })

@@ -10,7 +10,7 @@ import { isForbidden, workflowError } from './errors'
 import { READINESS_ALL, READINESS_KEY } from './keys'
 import { checkStatus, checkTitle } from './present'
 import { CheckFix } from './ReadinessFix'
-import { isDisclosureRow, readinessBanner, waitsForLender } from './readiness'
+import { groupChecks, isDisclosureRow, readinessBanner, waitsForLender } from './readiness'
 import type { WorkflowCheck, WorkflowShow } from './types'
 import { useNow } from './useNow'
 import { pluralize, pluralWord } from '../../patterns/pluralize'
@@ -103,7 +103,7 @@ export function ReadinessTab({
   const checks = report?.checks ?? []
   const banner = report ? readinessBanner(report, checks, !reduced) : null
   const passing = checks.filter((check) => check.status === 'ok')
-  const problems = checks.filter((check) => check.status !== 'ok')
+  const problems = groupChecks(checks.filter((check) => check.status !== 'ok'))
   const asked = live && Boolean(probed.data)
   const columns = columnsFor(asked, reduced)
   const rowKey = (check: WorkflowCheck) => `${check.code}:${check.subject ?? ''}:${check.path}`

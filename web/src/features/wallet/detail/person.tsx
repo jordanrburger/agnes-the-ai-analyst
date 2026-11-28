@@ -277,7 +277,7 @@ export function usePersonControls(record: PersonRecord | undefined, canControl: 
     enabled: open && result === null,
   })
   const freeze = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: (reason: string) => client.freeze(userId, { frozen: true, reason }),
     onSuccess: (r) => {
       setResult(r)

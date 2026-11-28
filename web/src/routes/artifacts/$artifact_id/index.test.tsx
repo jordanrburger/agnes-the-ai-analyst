@@ -308,7 +308,7 @@ describe('artifact viewer', () => {
     await waitFor(() => expect(minted).toEqual([{ versions: [3], page_id: 'p1', purpose: 'view' }]))
     await waitFor(() =>
       expect(document.querySelector('iframe')?.getAttribute('src')).toBe(
-        'https://artifacts.example.com/p/a1/pages/p1/v/3/embed?c=c3&view=1',
+        'https://artifacts.example.com/p/a1/pages/p1/v/3/embed?c=c3&view=1&scheme=light',
       ),
     )
   })
@@ -865,7 +865,7 @@ describe('artifact viewer reading', () => {
     })
     await waitFor(() =>
       expect(frameSrc()).toBe(
-        'https://artifacts.example.com/p/a1/v/2/embed?c=c2&view=1&utm_source=newsletter&utm_campaign=q3',
+        'https://artifacts.example.com/p/a1/v/2/embed?c=c2&view=1&utm_source=newsletter&utm_campaign=q3&scheme=light',
       ),
     )
     expect(minted).toEqual([{ versions: [2], purpose: 'view' }])
@@ -875,7 +875,9 @@ describe('artifact viewer reading', () => {
     window.history.replaceState(null, '', '#q3-totals')
     mount('read')
     await waitFor(() =>
-      expect(frameSrc()).toBe('https://artifacts.example.com/p/a1/v/2/embed?c=c2&view=1#q3-totals'),
+      expect(frameSrc()).toBe(
+        'https://artifacts.example.com/p/a1/v/2/embed?c=c2&view=1&scheme=light#q3-totals',
+      ),
     )
   })
 })

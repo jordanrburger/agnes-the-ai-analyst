@@ -3,6 +3,7 @@ import { ConfirmAction, FactList, Note, Timestamp, type Fact } from '../../patte
 import {
   actionLabel,
   artifactLead,
+  destinationNames,
   UNAVAILABLE_HEADING,
   UNAVAILABLE_NEXT,
   unavailableSentence,
@@ -82,7 +83,13 @@ export function ApprovalDetail({
           facts={[
             {
               label: 'What is sent',
-              value: <SentView content={content} markdownFields={approval.markdown_fields} />,
+              value: (
+                <SentView
+                  content={content}
+                  markdownFields={approval.markdown_fields}
+                  names={destinationNames(content, approval.destination_titles)}
+                />
+              ),
             },
           ]}
           layout="stacked"

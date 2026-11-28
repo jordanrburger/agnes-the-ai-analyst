@@ -454,6 +454,7 @@ services:
       # only — the metadata endpoints and the private ranges below stay
       # denied, which is what keeps the Docker-socket sidecar out of reach.
       - EGRESS_ALLOW_HOSTS=*
+      - EGRESS_ALLOW_PORTS=80,443
       - EGRESS_LISTEN=0.0.0.0:3128
       - EGRESS_BLOCK_PRIVATE=1
     networks: [default, agnes-dataapps-internal]
