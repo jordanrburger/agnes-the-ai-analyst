@@ -402,7 +402,7 @@
           continue;
         }
         if (node.nodeType !== 1) { continue; }
-        if (left <= 0) { return { top: top, complete: false }; }
+        if (left <= 0) { return top; }
         left -= 1;
         var style = window.getComputedStyle(node);
         if (style.display === "none" || style.position === "fixed" || style.position === "absolute" || agnesOwned(node)) { continue; }
@@ -411,19 +411,13 @@
         if (style.display === "contents" || visibleOverflow(style)) { queue.push(node); }
       }
     }
-    return { top: top, complete: true };
+    return top;
   }
 
   function aboveOrigin() {
     var body = document.body;
     if (!body || !body.firstChild) { return 0; }
-    var scrolled = window.pageYOffset || 0;
-    var range = document.createRange();
-    range.selectNodeContents(body);
-    var rangeTop = range.getBoundingClientRect().top;
-    var scan = contentTop(body);
-    var top = scan.complete ? scan.top : Math.min(scan.top, rangeTop);
-    return Math.ceil(Math.max(0, -(top + scrolled)));
+    return Math.ceil(Math.max(0, -(contentTop(body) + (window.pageYOffset || 0))));
   }
 
   function contentHeight() {
