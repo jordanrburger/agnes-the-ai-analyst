@@ -66,6 +66,9 @@ describe('action labels', () => {
     )
     expect(screen.getByText('art-2')).toBeInTheDocument()
     expect(screen.queryByTitle('art-1')).toBeNull()
+    expect(screen.getAllByText('Staged list prices').map((node) => node.tagName)).toEqual([
+      'STRONG',
+    ])
   })
 
   it('keeps the id on hover when the reader cannot open the artifact', () => {
