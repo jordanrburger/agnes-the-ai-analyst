@@ -277,7 +277,7 @@ export function useWorkflowControls(
       if (isNotReady(error)) setNeedsRecheck(true)
       setProblem(
         blockers.length > 0
-          ? `Activation was refused: ${checksNeedAttention(blockers.length)}.`
+          ? `Activation was refused: ${checksNeedAttention(groupChecks(blockers).length)}.`
           : workflowError(error),
       )
       if (isActiveChanged(error))

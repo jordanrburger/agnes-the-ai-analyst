@@ -84,9 +84,13 @@ describe('page notes', () => {
       { ...missing('margin'), code: 'data_table_missing', message: 'ax is not a table' },
     ])
     expect(rows.map((row) => row.code)).toEqual(['agent_missing', 'data_table_missing'])
-    expect(redCheckTitle(rows[0]!)).toBe(
-      'Margin, Brief, Draft prices: Finance agent is set to an agent that does not exist',
-    )
+    expect(rows[0]!.steps?.map((step) => step.id)).toEqual(['margin', 'brief', 'draft_prices'])
+    expect(
+      redChecks([
+        { ...missing('margin'), message: '' },
+        { ...missing('brief'), message: '' },
+      ]),
+    ).toHaveLength(2)
   })
 
   it('asks the designer about the failed run in words, then for a fix', () => {

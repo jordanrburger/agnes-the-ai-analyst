@@ -1141,10 +1141,10 @@ def _agent_owner(definition: dict[str, Any], step: view.AgentStep, owner: str) -
     return person["id"], None
 
 
-def _agent_problem(result: rights.RightsResult, step: view.AgentStep, agent: dict[str, Any] | None) -> str:
-    name = str((agent or {}).get("name") or "").strip() or step.slug
-    if result.code == "agent_missing" and step.binding:
-        return f"{fixes.step_label(step.binding)} is set to an agent that does not exist"
+def _agent_problem(result: rights.RightsResult, binding: str | None, slug: str, agent: dict[str, Any] | None) -> str:
+    name = str((agent or {}).get("name") or "").strip() or slug
+    if result.code == "agent_missing" and binding:
+        return f"{fixes.step_label(binding)} is set to an agent that does not exist"
     if result.code == "agent_not_ready":
         return f"agent {name} is a draft"
     if result.code == "agent_paused":
@@ -1171,7 +1171,7 @@ def _agent_checks(
             fix = fixes.default_fix(result.code, run.artifact_id)
             run.red(
                 result.code,
-                _agent_problem(result, step, agent),
+                _agent_problem(result, step.binding, step.slug, agent),
                 path=path,
                 subject=step.slug,
                 fix=replace(fix, steps=((step.name, fixes.step_label(step.name)),)) if fix else None,
@@ -1315,7 +1315,14 @@ def _approver_checks(
                 continue
             result, agent = rights.agent_rights(owner, slug)
             if not result.ok or agent is None:
-                run.red(result.code, result.message, path=path, subject=slug)
+                fix = fixes.default_fix(result.code, run.artifact_id)
+                run.red(
+                    result.code,
+                    _agent_problem(result, binding, slug, agent),
+                    path=path,
+                    subject=slug,
+                    fix=replace(fix, steps=((name, fixes.step_label(name)),)) if fix else None,
+                )
                 continue
             problem = approver_agent_problem(agent, _load_ai_config_or_none())
             if problem:

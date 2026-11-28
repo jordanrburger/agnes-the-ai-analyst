@@ -54,7 +54,11 @@ function stepsOf(check: WorkflowCheck): StepRef[] {
 
 export function groupChecks(checks: readonly WorkflowCheck[]): WorkflowCheck[] {
   const groups = new Map<string, WorkflowCheck[]>()
-  for (const check of checks) {
+  for (const [index, check] of checks.entries()) {
+    if (!check.message) {
+      groups.set(`unnamed:${index}`, [check])
+      continue
+    }
     const key = [
       check.status,
       check.kind,
