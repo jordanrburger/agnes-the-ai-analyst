@@ -53,7 +53,7 @@ log() { echo "$(date -u +%FT%TZ) $*" | tee -a "$R/timeline.txt"; }
 compose() { tg "cd $STRESS_TARGET_APP_DIR && sudo docker compose $1"; }
 snapshot() { compose "ps -a --format '{{.Name}} {{.Status}} {{.Image}}'" > "$R/$1"; }
 stop_side_load() { lg "pkill -f -- '/$ESC_DIR/[c]oncurrent_load\.py .*$MINE_OUT' ; true"; }
-stop_monitors() { tg "sudo sh -c 'failed=0; for p in $T_RUN/sampler.pid $T_RUN/health.pid $T_RUN/caddy.pid; do [ -f \$p ] || continue; pid=\$(cat \$p); case \"\$pid\" in \"\"|*[!0-9]*) failed=1; continue ;; esac; kill \$pid 2>/dev/null; sleep 1; if kill -0 \$pid 2>/dev/null; then failed=1; else rm -f \$p; fi; done; exit \$failed'"; }
+stop_monitors() { tg "sudo sh -c 'failed=0; for p in $T_RUN/sampler.pid $T_RUN/health.pid $T_RUN/caddy.pid; do [ -f \$p ] || continue; pid=\$(cat \$p); case \"\$pid\" in \"\"|*[!0-9]*) failed=1; continue ;; esac; kill \$pid 2>/dev/null; i=0; while kill -0 \$pid 2>/dev/null && [ \$i -lt 60 ]; do sleep 1; i=\$((i+1)); done; if kill -0 \$pid 2>/dev/null; then failed=1; else rm -f \$p; fi; done; exit \$failed'"; }
 release_lock() {
   lg "if [ ! -e $LOCK ]; then exit 0; elif [ \"\$(cat $LOCK/owner 2>/dev/null)\" = $OWNER ]; then rm -rf $LOCK; else exit 1; fi" \
     || { echo "could not release $LOCK on the generator; remove it by hand once no run is active" >&2; return 1; }
