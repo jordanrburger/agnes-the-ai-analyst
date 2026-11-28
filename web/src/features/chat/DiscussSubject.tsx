@@ -1,4 +1,6 @@
-import { Button, Link } from '@keboola/design'
+import { Button } from '@keboola/design'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 export interface DiscussSubjectProps {
   title: string
@@ -22,9 +24,9 @@ export const DiscussSubject = ({
   <p className="tw:m-0 tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1 tw:text-sm">
     <span className="tw:text-muted-foreground">Discussing:</span>
     {href ? (
-      <Link href={href} target="_blank" rel="noopener">
+      <AppLink href={href} external className={TEXT_LINK}>
         {title}
-      </Link>
+      </AppLink>
     ) : (
       <span className="tw:font-medium">{title}</span>
     )}

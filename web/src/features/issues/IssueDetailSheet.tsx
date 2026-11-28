@@ -6,7 +6,6 @@ import {
   Button,
   ButtonInline,
   FileUpload,
-  Link,
   Skeleton,
   TooltipProvider,
 } from '@keboola/design'
@@ -48,6 +47,7 @@ import { isInlineImage, uploadUrl } from './uploads'
 import { useReplyFileDrop } from './useReplyFileDrop'
 import { PersonName } from './PersonName'
 import { reporterEmail, reporterName, viaSuffix } from './via'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 hostedIn('SidePanel')
 
@@ -116,9 +116,9 @@ function contextFacts(detail: IssueDetail): Fact[] {
     facts.push({
       label: 'Page',
       value: isWebUrl(detail.page_url) ? (
-        <Link href={detail.page_url} target="_blank" rel="noopener noreferrer">
+        <AppLink href={detail.page_url} external className={TEXT_LINK}>
           {detail.page_url}
-        </Link>
+        </AppLink>
       ) : (
         detail.page_url
       ),
@@ -196,9 +196,9 @@ function UploadItem({
   const file = isInlineImage(upload.media_type) ? (
     <ExpandableImage src={href} alt={upload.filename} style={UPLOAD_IMG} />
   ) : (
-    <Link href={href} download={upload.filename} style={UPLOAD_LINK}>
+    <AppLink href={href} download={upload.filename} style={UPLOAD_LINK} className={TEXT_LINK}>
       {upload.filename}
-    </Link>
+    </AppLink>
   )
   if (!upload.deletable) return file
   return (
