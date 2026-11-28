@@ -1,0 +1,2 @@
+### Added
+- **A query's audit row says where its time went.** The `query.local` and `query.remote` rows an admin sees in Activity now carry `access_ms`, `connect_ms`, `gate_ms`, `inputs_ms`, `execute_ms`, `serialize_ms` and `validate_ms` (each present only when that step ran) plus `cpu_ms`, next to the unchanged `duration_ms`, so a slow run shows whether it waited on access checks, the database, execution or the semantic check.

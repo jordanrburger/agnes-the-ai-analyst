@@ -69,6 +69,20 @@ def _last_audit_row(action):
         conn.close()
 
 
+def _last_audit_params(action):
+    import json
+
+    conn = get_system_db()
+    try:
+        raw = conn.execute(
+            "SELECT params FROM audit_log WHERE action = ? ORDER BY timestamp DESC LIMIT 1",
+            [action],
+        ).fetchone()[0]
+        return json.loads(raw) if isinstance(raw, str) else raw
+    finally:
+        conn.close()
+
+
 # ---------------------------------------------------------------------------
 # catalog.list
 # ---------------------------------------------------------------------------
@@ -312,6 +326,12 @@ class TestQueryLocalAudit:
         assert row[0] == "admin1"
         assert row[1] == "query.local"
         assert row[3] == "success"
+        params = _last_audit_params("query.local")
+        steps = ["access_ms", "connect_ms", "gate_ms", "execute_ms", "serialize_ms", "validate_ms"]
+        for key in [*steps, "cpu_ms"]:
+            assert isinstance(params[key], int) and params[key] >= 0, (key, params)
+        assert "inputs_ms" not in params
+        assert sum(params[key] for key in steps) <= params["duration_ms"] + 1, params
         mem_conn.close()
 
     def test_query_local_audit_failure_invisible(self, seeded_app, admin_user, mock_extract_factory, monkeypatch):
