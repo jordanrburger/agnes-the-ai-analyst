@@ -108,10 +108,10 @@ export const Cards: Story = {
 export const Shapes: Story = {
   render: () => (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, maxWidth: 320 }}>
-      <SkeletonShape width={28} height={28} round />
+      <SkeletonShape size="avatar" round />
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, fontSize: 14 }}>
-        <SkeletonText width="62%" size="title" />
-        <SkeletonText width="84%" />
+        <SkeletonText width={60} size="title" />
+        <SkeletonText width={80} />
       </div>
     </div>
   ),

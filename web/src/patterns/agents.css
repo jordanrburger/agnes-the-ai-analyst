@@ -2321,6 +2321,10 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
   margin: 2px 0 10px;
 }
 
+:is(.agents-skeleton__head, .agents-conversation__veil) .chat-thread-header__title {
+  flex: 1 1 100%;
+}
+
 .agents-skeleton[data-no-meta] .chat-thread-header__sub {
   display: none;
 }

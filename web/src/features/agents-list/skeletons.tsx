@@ -4,13 +4,13 @@ import { PlusIcon } from '@keboola/design/icons'
 import { chatColumn } from '../../patterns/ChatThread'
 import { ListPaneHeader } from '../../patterns/ListPaneHeader'
 import { ListRow } from '../../patterns/ListRow'
-import { SkeletonShape, SkeletonText } from '../../patterns/PageSkeleton'
+import { SkeletonShape, SkeletonText, type SkeletonTextWidth } from '../../patterns/PageSkeleton'
 
 export const LIST_ROWS_DEFAULT = 5
 const LIST_ROWS_MAX = 12
 const LIST_ROWS_KEY = 'agnes.agents.listRows'
-const ROW_TITLES = ['62%', '48%', '70%', '55%', '66%', '44%', '58%', '52%']
-const ROW_SUBS = ['80%', '68%', '74%', '', '84%', '', '72%', '']
+const ROW_TITLES: SkeletonTextWidth[] = [60, 50, 70, 60, 70, 40, 60, 50]
+const ROW_SUBS: (SkeletonTextWidth | null)[] = [80, 70, 70, null, 80, null, 70, null]
 
 export function rememberListRows(count: number) {
   try {
@@ -91,16 +91,16 @@ export function openFromLocation(): string | null {
 
 export const AGENTS_SHAPE_SCRIPT = `(function(){try{var s=document.currentScript.parentElement;var raw=localStorage.getItem('${LIST_ROWS_KEY}');var n=raw===null?${LIST_ROWS_DEFAULT}:Number(raw);if(Number.isInteger(n)&&n>=0){s.querySelectorAll('[data-skeleton-row]').forEach(function(r,i){if(i>=n)r.remove()})}if(localStorage.getItem('agnes.agent-conversation.panel')==='closed')s.setAttribute('data-panel','closed');var t=s.getBoundingClientRect().top+window.scrollY;s.style.setProperty('--split-view-height','max(240px, calc(100dvh - '+t+'px))');var o=new URLSearchParams(location.search).get('open');if(o)s.setAttribute('data-open','');var m=JSON.parse(localStorage.getItem('${HEADER_META_KEY}')||'null');if(m){var v=o&&m.ids&&o in m.ids?m.ids[o]:m.last;if(v===false)s.setAttribute('data-no-meta','')}}catch(e){}})()`
 
-function Line({ width, height = 'xxs' }: { width: string; height?: 'xxs' | 'xs' }) {
+function Line({ width, height = 'xxs' }: { width: SkeletonTextWidth; height?: 'xxs' | 'xs' }) {
   return <SkeletonText width={width} size={height === 'xs' ? 'title' : 'line'} />
 }
 
-function Face({ size }: { size: number }) {
-  return <SkeletonShape width={size} height={size} round />
+function Face({ size }: { size: 'avatar' | 'hero' }) {
+  return <SkeletonShape size={size} round />
 }
 
-function Block({ width, height }: { width: number; height: number }) {
-  return <SkeletonShape width={width} height={height} />
+function Block({ size }: { size: 'icon' | 'button' | 'chip' }) {
+  return <SkeletonShape size={size} />
 }
 
 function SkeletonRow({ index }: { index: number }) {
@@ -110,8 +110,8 @@ function SkeletonRow({ index }: { index: number }) {
       <ListRow
         interactive={false}
         clamp={1}
-        mark={<Face size={28} />}
-        title={<Line width={ROW_TITLES[index % ROW_TITLES.length] ?? '60%'} />}
+        mark={<Face size="avatar" />}
+        title={<Line width={ROW_TITLES[index % ROW_TITLES.length] ?? 60} />}
         sub={sub ? <Line width={sub} /> : undefined}
       />
     </div>
@@ -132,9 +132,9 @@ export function AgentListSkeleton({
         <ListRow
           interactive={false}
           size="hero"
-          mark={<Face size={76} />}
-          title={<Line width="64px" height="xs" />}
-          sub={<Line width="112px" />}
+          mark={<Face size="hero" />}
+          title={<Line width={30} height="xs" />}
+          sub={<Line width={50} />}
         />
       </div>
       <section className="agents-simple__list" aria-hidden="true">
@@ -159,21 +159,21 @@ export function ConversationSkeleton({
         <div className="chat-gutter agents-skeleton__head">
           <div className="chat-thread-header">
             <div className="chat-thread-header__leading agents-skeleton__back">
-              <Block width={36} height={36} />
+              <Block size="button" />
             </div>
             <div className="chat-thread-header__who">
               <span className="chat-thread-header__title">
-                <Line width="168px" height="xs" />
+                <Line width={40} height="xs" />
               </span>
               {meta ? (
                 <span className="chat-thread-header__sub">
-                  <Line width="220px" />
+                  <Line width={50} />
                 </span>
               ) : null}
             </div>
             <div className="chat-thread-header__actions">
-              <Block width={32} height={32} />
-              <Block width={32} height={32} />
+              <Block size="icon" />
+              <Block size="icon" />
             </div>
           </div>
         </div>
@@ -181,30 +181,30 @@ export function ConversationSkeleton({
       <div className="agents-skeleton__transcript">
         <div className="chat-gutter agents-skeleton__thread" style={chatColumn}>
           <div className="agents-skeleton__bubble">
-            <Line width="100%" />
+            <Line width={100} />
           </div>
           <div className="agents-skeleton__answer">
-            <Line width="96%" />
-            <Line width="88%" />
-            <Line width="92%" />
-            <Line width="54%" />
+            <Line width={100} />
+            <Line width={90} />
+            <Line width={90} />
+            <Line width={50} />
           </div>
           <div className="agents-skeleton__bubble agents-skeleton__bubble--short">
-            <Line width="100%" />
+            <Line width={100} />
           </div>
           <div className="agents-skeleton__answer">
-            <Line width="90%" />
-            <Line width="72%" />
+            <Line width={90} />
+            <Line width={70} />
           </div>
         </div>
       </div>
       <div className="chat-gutter agents-skeleton__foot" style={chatColumn}>
         <div className="agents-skeleton__composer">
-          <Block width={32} height={32} />
-          <Line width="38%" />
+          <Block size="icon" />
+          <Line width={40} />
           <span className="agents-skeleton__composer-end">
-            <Block width={120} height={32} />
-            <Block width={36} height={36} />
+            <Block size="chip" />
+            <Block size="button" />
           </span>
         </div>
       </div>
@@ -212,11 +212,11 @@ export function ConversationSkeleton({
   )
 }
 
-function CardSkeleton({ lines }: { lines: string[] }) {
+function CardSkeleton({ lines }: { lines: SkeletonTextWidth[] }) {
   return (
     <div className="agents-skeleton__card">
       <div className="agents-skeleton__card-head">
-        <Line width="72px" />
+        <Line width={30} />
       </div>
       <div className="agents-skeleton__card-body">
         {lines.map((width, i) => (
@@ -230,9 +230,9 @@ function CardSkeleton({ lines }: { lines: string[] }) {
 export function PanelSkeleton() {
   return (
     <div className="agents-skeleton__panel" aria-hidden="true">
-      <CardSkeleton lines={['40%', '88%', '30%', '94%', '76%']} />
-      <CardSkeleton lines={['70%', '52%']} />
-      <CardSkeleton lines={['24%', '86%', '80%', '84%']} />
+      <CardSkeleton lines={[40, 90, 30, 90, 80]} />
+      <CardSkeleton lines={[70, 50]} />
+      <CardSkeleton lines={[20, 90, 80, 80]} />
     </div>
   )
 }
