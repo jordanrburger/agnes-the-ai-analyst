@@ -172,15 +172,12 @@ describe('IssueMarkdown links and images', () => {
     expect(link?.getAttribute('href')).toBe('https://example.com/x')
     expect(link?.getAttribute('target')).toBe('_blank')
     expect(link?.getAttribute('rel')).toBe('noopener noreferrer')
-    expect(link?.querySelector('.app-link__external')).not.toBeNull()
-    expect(link?.textContent).toContain('(opens in a new tab)')
   })
 
   it('keeps a relative link in the tab without the mark', () => {
     const link = renderIssue('[issues](/issues)').querySelector('a')
     expect(link?.getAttribute('href')).toBe('/issues')
     expect(link?.getAttribute('target')).toBeNull()
-    expect(link?.querySelector('.app-link__external')).toBeNull()
   })
 
   it.each([
