@@ -212,6 +212,7 @@ export function DesignSystemCard({
   const { label, title } = dateText(row.updated_at, undefined, lookNext)
   const owner = ownerOf(row, lookNext)
   const updated = `Updated ${label}`
+  const updatedFull = title ? `${updated} (${title})` : updated
   return (
     <div className="tw:flex tw:h-full tw:flex-col tw:gap-2">
       {row.swatches ? (
@@ -260,10 +261,10 @@ export function DesignSystemCard({
       )}
       <span
         className="tw:mt-auto tw:truncate tw:text-xs"
-        title={owner ? `${updated} · ${owner}` : updated}
+        title={owner ? `${updatedFull} · ${owner}` : updatedFull}
         style={{ color: T.textMuted }}
       >
-        <span title={title}>{updated}</span>
+        {updated}
         {owner && ` · ${owner}`}
       </span>
     </div>
