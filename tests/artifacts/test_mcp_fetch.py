@@ -1671,3 +1671,14 @@ def test_a_rejected_replay_reaches_no_gate_charges_no_budget_and_writes_no_audit
     run, audit, charged, _reused, gated = _entry(dispatch, [_cursor_fetch()], transport, allowance=3)
     assert run.fetches["issues"].kind == "ok" and run.fetches["issues"].complete
     assert len(sent) == 6 and len(charged) == 3 and len(audit) == 3 and len(gated) == 3
+
+
+def test_walk_keys_tell_whether_every_input_is_a_cursor_walk():
+    from src.artifacts.mcp_fetch import walk_keys
+
+    run_date = date(2026, 11, 29)
+    keys, only_walks = walk_keys([_cursor_fetch(), _cursor_fetch(name="other")], run_date)
+    assert len(keys) == 1 and only_walks is True
+    keys, only_walks = walk_keys([_cursor_fetch(), _fetch(name="single")], run_date)
+    assert len(keys) == 1 and only_walks is False
+    assert walk_keys([_fetch()], run_date) == (frozenset(), False)

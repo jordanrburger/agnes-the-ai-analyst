@@ -416,6 +416,18 @@ def _column_missing(spec: Fetch, missing: list[str]) -> CertifiedQueryError:
     )
 
 
+def _bound_fetches(declared: list[Fetch], values: dict[str, Any]) -> list[dict[str, Any]]:
+    return [{**spec.as_dict(), "arguments": bound_arguments(spec.arguments, values)} for spec in declared]
+
+
+def walk_keys(query: dict[str, Any], values: dict[str, Any]) -> tuple[frozenset[str], bool]:
+    from app.instance_config import artifacts_limits
+    from src.artifacts.mcp_fetch import walk_keys as keys_of
+
+    fetches = _bound_fetches(normalize_inputs(query.get("inputs")), values)
+    return keys_of(fetches, datetime.now(UTC).date(), artifacts_limits())
+
+
 def fetch(
     query: dict[str, Any], specs: list[ParamSpec], values: dict[str, Any], owner: Any, run_kind: str
 ) -> FetchedInputs:
@@ -427,7 +439,7 @@ def fetch(
     from src.run_async import run_async
 
     declared = normalize_inputs(query.get("inputs"))
-    fetches = [{**spec.as_dict(), "arguments": bound_arguments(spec.arguments, values)} for spec in declared]
+    fetches = _bound_fetches(declared, values)
     limits = artifacts_limits()
     attribution = RunAttribution(via=via(query["id"]), run_kind=run_kind, subject=SUBJECT)
     with without_request_memo(), run_dispatch.reused() as reused:

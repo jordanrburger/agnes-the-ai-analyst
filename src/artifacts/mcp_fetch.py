@@ -262,6 +262,14 @@ def _walk_key(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> str
         return None
 
 
+def walk_keys(
+    fetches: Iterable[dict[str, Any]], run_date: date, limits: dict[str, Any] | FetchLimits | None = None
+) -> tuple[frozenset[str], bool]:
+    bounds = limits if isinstance(limits, FetchLimits) else fetch_limits(limits)
+    keys = [_walk_key(fetch, run_date, bounds) if isinstance(fetch, dict) else None for fetch in fetches]
+    return frozenset(key for key in keys if key is not None), bool(keys) and None not in keys
+
+
 def _set_digest(pairs: Iterable[tuple[str, str | None]]) -> str:
     return hashlib.sha256(_canonical(sorted(pairs, key=lambda p: str(p[0]))).encode("utf-8")).hexdigest()
 
