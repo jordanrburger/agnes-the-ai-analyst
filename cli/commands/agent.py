@@ -1142,7 +1142,7 @@ def agent_action_policy(
     tool: list[str] = typer.Option(
         [],
         "--tool",
-        help="Passthrough tool id this agent may call; with a policy it can call only these tools, everywhere",
+        help="Connection tool id this agent may call; with a policy it can call only these connection tools, everywhere",
     ),
     fixed: list[str] = typer.Option(
         [], "--fixed", help="TOOL_ID:ARG=VALUE, the argument must always have exactly this value"
@@ -1157,7 +1157,8 @@ def agent_action_policy(
     """Show or set which tools and argument values the agent may use.
 
     Show or set which MCP tools this agent may call, and which argument values it may use. A saved policy
-    limits the agent to these tools everywhere (chats, schedules and report actions), not only in actions.
+    limits the agent's connection tools to these everywhere (chats, schedules and report actions), not only
+    in actions. Built-in tools are not affected.
     """
     row = _resolve_agent(slug)
     if list_tools:
@@ -1206,12 +1207,16 @@ def agent_action_policy(
         row = resp.json()
         if reach is not None:
             now = [t for t in reach if not before or t["tool_id"] in before]
-            lost = [t.get("name") or t["tool_id"] for t in now if t["tool_id"] not in policy]
+            lost = [
+                "".join(ch for ch in str(t.get("name") or t["tool_id"]) if ch.isprintable())
+                for t in now
+                if t["tool_id"] not in policy and not t.get("mutating")
+            ]
             if lost:
                 shown = ", ".join(lost[:5]) + (f" and {len(lost) - 5} more" if len(lost) > 5 else "")
                 typer.echo(
-                    f"This limits the agent to {len(policy)} tool(s) everywhere (chats, schedules and report "
-                    f"actions). It loses {len(lost)} it could use before: {shown}."
+                    f"Saved. The agent's connection tools are now limited to {len(policy)} in chats, schedules "
+                    f"and report actions. It no longer reaches {len(lost)} tool(s) that read data: {shown}."
                 )
     current = row.get("action_policy") or {}
     if not current:

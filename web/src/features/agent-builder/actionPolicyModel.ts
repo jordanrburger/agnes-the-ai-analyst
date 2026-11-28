@@ -242,7 +242,10 @@ export function policyLoss(view: PolicyView, saved: Record<string, unknown>): Po
   if (!keptCount) return null
   const limited = Object.keys(saved).length > 0
   const lost = view.models.filter(
-    (model) => !view.on[model.tool.tool_id] && (!limited || model.tool.tool_id in saved),
+    (model) =>
+      !model.tool.mutating &&
+      !view.on[model.tool.tool_id] &&
+      (!limited || model.tool.tool_id in saved),
   )
   if (!lost.length) return null
   return { keptCount, lostCount: lost.length, lostNames: lost.map((model) => model.tool.name) }
