@@ -396,8 +396,6 @@
     return Math.ceil(bottom);
   }
 
-  var SIZE_PROPS = [["height", "auto"], ["min-height", "0px"], ["max-height", "none"]];
-
   function forceStyle(el, pairs) {
     var saved = [];
     for (var i = 0; i < pairs.length; i++) {
@@ -415,35 +413,42 @@
     if (!el.getAttribute("style")) { el.removeAttribute("style"); }
   }
 
-  function naturalHeight() {
-    var root = document.documentElement;
+  function renderedHeight() {
     var body = document.body;
     if (!body) { return 0; }
-    var rootSaved = forceStyle(root, SIZE_PROPS);
-    var bodySaved = forceStyle(body, SIZE_PROPS);
     var b = window.getComputedStyle(body);
-    var r = window.getComputedStyle(root);
-    var bottom = body.getBoundingClientRect().top + px(b.borderTopWidth) + body.scrollHeight +
+    var r = window.getComputedStyle(document.documentElement);
+    return Math.ceil(body.getBoundingClientRect().top + body.clientTop + body.scrollHeight +
       px(b.borderBottomWidth) + px(b.marginBottom) + px(r.paddingBottom) + px(r.borderBottomWidth) +
-      (window.pageYOffset || 0);
-    restoreStyle(body, bodySaved);
-    restoreStyle(root, rootSaved);
-    return Math.ceil(bottom);
+      (window.pageYOffset || 0));
+  }
+
+  function visibleOverflow(style) {
+    return style.overflowX === "visible" && style.overflowY === "visible";
+  }
+
+  function viewportDriver() {
+    var root = document.documentElement;
+    var body = document.body;
+    return body && visibleOverflow(window.getComputedStyle(root)) ? body : root;
+  }
+
+  function ownScroller() {
+    var body = document.body;
+    if (!body || visibleOverflow(window.getComputedStyle(document.documentElement))) { return false; }
+    var overflow = window.getComputedStyle(body).overflowY;
+    return (overflow === "auto" || overflow === "scroll") && body.scrollHeight > body.clientHeight + 1;
   }
 
   var LOCK_PROPS = [["overflow-y", "hidden"]];
   var scrollLock = null;
   function lockFrameScroll(on) {
     if (on && !scrollLock && document.body) {
-      scrollLock = {
-        root: forceStyle(document.documentElement, LOCK_PROPS),
-        body: forceStyle(document.body, LOCK_PROPS),
-        bodyEl: document.body
-      };
+      var el = viewportDriver();
+      scrollLock = { el: el, saved: forceStyle(el, LOCK_PROPS) };
       nativeScrollTo.call(window, 0, 0);
     } else if (!on && scrollLock) {
-      restoreStyle(document.documentElement, scrollLock.root);
-      restoreStyle(scrollLock.bodyEl, scrollLock.body);
+      restoreStyle(scrollLock.el, scrollLock.saved);
       scrollLock = null;
     }
   }
@@ -459,7 +464,8 @@
   function reportFit() {
     fitFrame = 0;
     if (!fitAsked || !document.body) { attempt(followTarget); return; }
-    var height = Math.max(attempt(contentHeight) || 0, attempt(naturalHeight) || 0);
+    if (!fitUnsafe && attempt(ownScroller)) { fitUnsafe = "scroller"; }
+    var height = Math.max(attempt(contentHeight) || 0, attempt(renderedHeight) || 0);
     var fits = !fitUnsafe && height > 0 && height <= FIT_MAX_HEIGHT;
     var message = { type: "pub-height", h: height, fit: fits };
     if (!fits) { message.why = fitUnsafe || "size"; }
@@ -504,7 +510,10 @@
         if (fitView) { attempt(rebaseChrome); }
       }).observe(document.documentElement, { childList: true, subtree: true });
     }
-    document.addEventListener("load", scheduleFit, true);
+    new MutationObserver(scheduleFit).observe(document.documentElement, { attributes: true, subtree: true });
+    ["load", "toggle", "transitionend", "animationend"].forEach(function (name) {
+      document.addEventListener(name, scheduleFit, true);
+    });
     if (document.fonts && document.fonts.ready) { document.fonts.ready.then(scheduleFit, function () { return null; }); }
     scheduleFit();
   }
