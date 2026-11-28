@@ -551,6 +551,10 @@ const detailsLabel = (
       ? 'Show command'
       : 'Show details'
 
+const showsContent = (preview: ApprovalPreview | null) =>
+  preview !== null &&
+  (preview.kind !== 'action' || !!preview.card || !!preview.markdownExport || !!preview.message)
+
 export const approvalView = (card: ApprovalCard, brand: string): ApprovalView => {
   const cut = !card.plan && card.commandCut === true
   const args = cut ? undefined : commandArgs(card.command)
@@ -579,7 +583,7 @@ export const approvalView = (card: ApprovalCard, brand: string): ApprovalView =>
         : null
   const maskedArgs = args ? maskSecrets(args) : undefined
   const split =
-    !card.plan && !cut && !bash && !preview && !ownMessage && isRecord(maskedArgs)
+    !card.plan && !cut && !bash && !showsContent(preview) && !ownMessage && isRecord(maskedArgs)
       ? splitReadable(maskedArgs)
       : null
   const texts = split?.texts ?? []

@@ -123,8 +123,8 @@ const ApprovalBody = ({ view }: { view: ApprovalView }) => {
           {view.facts.length > 0 && <FactList label="Details" facts={view.facts} />}
           {view.code && !shownCode(view) && <CodeBlock label="Command" code={view.code} wrap />}
           {view.exact && (
-            <DetailsToggle label="Show exact arguments (JSON)">
-              <CodeBlock label="Exact arguments" code={view.exact} wrap />
+            <DetailsToggle label="Show the exact call">
+              <CodeBlock label="Exact call" code={view.exact} wrap />
             </DetailsToggle>
           )}
         </DetailsToggle>
