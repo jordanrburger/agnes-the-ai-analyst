@@ -409,8 +409,18 @@
   function contentHeight() {
     var root = document.scrollingElement || document.documentElement;
     var box = Math.ceil(document.documentElement.getBoundingClientRect().height);
-    if (!fitUnsafe && root.scrollHeight > Math.max(root.clientHeight, box) + 1) { fitUnsafe = "outside"; }
+    var extent = root.scrollHeight;
+    if (!fitUnsafe && extent > Math.max(root.clientHeight, box) + 1 && !chromeReaches(extent)) { fitUnsafe = "outside"; }
     return box;
+  }
+
+  function chromeReaches(extent) {
+    var chrome = document.querySelectorAll("[data-agnes-chrome]");
+    for (var i = 0; i < chrome.length; i++) {
+      var rect = chrome[i].getBoundingClientRect();
+      if (rect.height && rect.bottom + (window.pageYOffset || 0) >= extent - 1) { return true; }
+    }
+    return false;
   }
 
   var scrollLock = null;
