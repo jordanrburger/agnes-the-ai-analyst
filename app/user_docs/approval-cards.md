@@ -27,7 +27,7 @@ card shows the agent's description of it; without one, a plain summary of a simp
 "Run a shell script in your workspace" for anything more complex. Long values are cut short on
 the card, and arguments named like passwords, tokens or keys are not quoted.
 
-The exact command or call the agent wants to make is folded under **Details** on the card. Credential headers are
+The exact command or call the agent wants to make is folded under **Details** on the card. A long or multi-line text in a call, such as a report body, shows under **Show details** as readable formatted text with its own label, and **Show exact arguments (JSON)** beside it shows the call exactly as sent. Credential headers are
 hidden there; other values are shown as the agent sent them, and a very long call is shortened.
 A command is shown on the card itself, without opening anything, when it deletes something, when
 it holds more than one command, or when the card's title is the agent's own description of it:
