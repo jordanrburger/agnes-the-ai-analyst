@@ -1,7 +1,7 @@
 import { Button, ButtonInline, Collapsible } from '@keboola/design'
 import { useId, useState, type ReactNode } from 'react'
 import { errorDetail } from '../../api/errors'
-import { CodeBlock, ConfirmAction, CopyValue, DialogShell, Note, StateView } from '../../patterns'
+import { CodeBlock, ConfirmAction, CopyValue, DialogShell, Note } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import { copyText } from '../../patterns/useCopy'
 import type { HomeApi } from './api'

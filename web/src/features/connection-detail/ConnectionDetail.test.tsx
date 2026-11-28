@@ -109,7 +109,7 @@ describe('ConnectionDetail — loading and error states', () => {
 
   it('renders failed for any other error status', async () => {
     mount(PATH, failWith(500))
-    expect(await screen.findByText('Failed to load this connection.')).toBeInTheDocument()
+    expect(await screen.findByText(/Couldn't load this connection\./)).toBeInTheDocument()
   })
 })
 

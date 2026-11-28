@@ -436,7 +436,8 @@ const RELOAD_SUFFIX = ` ${RELOAD}`
 
 export function loadFailureReason(error: unknown): string {
   const text = humanError(error)
-  return text.endsWith(RELOAD_SUFFIX) ? text.slice(0, -RELOAD_SUFFIX.length) : text
+  const reason = text.endsWith(RELOAD_SUFFIX) ? text.slice(0, -RELOAD_SUFFIX.length) : text
+  return reason.charAt(0).toUpperCase() + reason.slice(1)
 }
 
 export function isNotFoundError(error: unknown): boolean {
