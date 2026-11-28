@@ -537,7 +537,12 @@ def _semantic_candidates_sql(
               SELECT unnest(CAST(:include_ids AS varchar[]))
             ), """
         near = "s.artifact_id IN (SELECT artifact_id FROM ann)"
-    in_pool = "" if dims is None else "AND s.artifact_id IN (SELECT artifact_id FROM pool)"
+    if dims is None:
+        in_pool = ""
+    elif index_model:
+        in_pool = "AND s.artifact_id = ANY(ARRAY(SELECT artifact_id FROM pool))"
+    else:
+        in_pool = "AND s.artifact_id IN (SELECT artifact_id FROM pool)"
     return f"""
         WITH {pool}scored AS (
           SELECT s.artifact_id, p.title, s.page_id, ap.title AS page_title, s.heading_path, s.text, s.ordinal,

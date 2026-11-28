@@ -40,15 +40,20 @@ _SECTION_COLUMNS = (
     "model_fingerprint",
 )
 
-_LIVE_COPY = f"d.kind = '{KIND}' AND d.owner_ref = s.artifact_id AND d.source_id = {_SOURCE_ID} AND d.content = s.text"
+_SAME_SECTION = (
+    "d.owner_ref = s.artifact_id AND s.page_id = d.metadata ->> 'page_id' "
+    "AND s.ordinal = CAST(d.metadata ->> 'ordinal' AS integer) "
+    f"AND d.source_id = {_SOURCE_ID} AND d.content = s.text"
+)
 
 
 def section_source() -> str:
     columns = ", ".join(f"s.{column}" for column in _SECTION_COLUMNS)
     return (
-        f"(SELECT {columns}, COALESCE(CAST(v.embedding AS vector), s.embedding) AS embedding "
-        f"FROM artifact_search_sections s JOIN search_documents d ON {_LIVE_COPY} "
-        "LEFT JOIN search_vectors v ON v.doc_id = d.id AND v.model = s.model_fingerprint) s"
+        f"(SELECT {columns}, i.embedding FROM artifact_search_sections s CROSS JOIN LATERAL "
+        "(SELECT COALESCE(CAST(v.embedding AS vector), s.embedding) AS embedding FROM search_documents d "
+        "LEFT JOIN search_vectors v ON v.doc_id = d.id AND v.model = s.model_fingerprint "
+        f"WHERE d.kind = '{KIND}' AND {_SAME_SECTION} OFFSET 0) i) s"
     )
 
 
@@ -63,12 +68,15 @@ def nearest_artifacts_sql(model: str, dimensions: int) -> str:
 def nearest_sections_sql(model: str, dimensions: int) -> str:
     distance = f"v.embedding::halfvec({dimensions}) <=> CAST(q.v AS halfvec({dimensions}))"
     return (
-        "SELECT s.artifact_id, s.page_id, s.ordinal, s.version_number, s.page_version, s.model_fingerprint, "
-        f"1 - ({distance}) AS sim FROM search_vectors v JOIN search_documents d ON d.id = v.doc_id "
-        f"JOIN artifact_search_sections s ON {_LIVE_COPY} AND s.model_fingerprint = v.model "
-        f"WHERE v.model = '{model}' AND s.artifact_id <> :source "
-        "AND NOT (CAST(:skip_templates AS boolean) AND s.template) "
-        f"ORDER BY {distance} LIMIT :ann"
+        "SELECT s.artifact_id, s.page_id, s.ordinal, s.version_number, s.page_version, s.model_fingerprint, s.sim "
+        f"FROM (SELECT d.owner_ref, d.source_id, d.content, d.metadata, 1 - ({distance}) AS sim FROM search_vectors v "
+        f"JOIN search_documents d ON d.id = v.doc_id AND d.kind = '{KIND}' "
+        f"WHERE v.model = '{model}' AND d.owner_ref <> :source "
+        "AND NOT (CAST(:skip_templates AS boolean) AND d.metadata ->> 'template' = 'true') "
+        f"ORDER BY {distance} LIMIT :ann) d "
+        "CROSS JOIN LATERAL (SELECT s.artifact_id, s.page_id, s.ordinal, s.version_number, s.page_version, "
+        f"s.model_fingerprint, d.sim FROM artifact_search_sections s WHERE {_SAME_SECTION} "
+        f"AND s.model_fingerprint = '{model}' OFFSET 0) s ORDER BY s.sim DESC"
     )
 
 
