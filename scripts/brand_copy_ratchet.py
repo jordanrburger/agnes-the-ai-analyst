@@ -24,8 +24,9 @@ SUFFIXES = {".py", ".ts", ".tsx", ".js", ".html", ".jinja", ".md", ".txt"}
 SKIP_DIRS = {"tests", "__tests__", "testing", "node_modules", "vendor", "spa", "__pycache__", "fonts"}
 GENERATED = {"routeTree.gen.ts", "schema.d.ts"}
 
-PRODUCT_NAME = re.compile(r"\bAgnes\b(?!\.app\b| CLI\b| Cowork\b| Desktop\b)")
+PRODUCT_NAME = re.compile(r"(?<!-)\bAgnes\b(?!-|\.app\b| CLI\b| Cowork\b| Desktop\b)")
 MARKUP_COMMENTS = re.compile(r"\{#.*?#\}|<!--.*?-->", re.DOTALL)
+BLOCK_COMMENTS = re.compile(r"/\*.*?\*/", re.DOTALL)
 PY_STRING_TOKENS = {token.STRING, getattr(token, "FSTRING_MIDDLE", token.STRING)}
 
 
@@ -75,6 +76,10 @@ def _strip_script_comments(text: str) -> str:
                 quote = ""
             i += 1
             continue
+        if char == "\\":
+            kept.append(text[i : i + 2])
+            i += 2
+            continue
         if char in "'\"`":
             quote = char
             kept.append(char)
@@ -83,10 +88,6 @@ def _strip_script_comments(text: str) -> str:
         if text.startswith("//", i):
             end = text.find("\n", i)
             i = len(text) if end == -1 else end
-            continue
-        if text.startswith("/*", i):
-            end = text.find("*/", i + 2)
-            i = len(text) if end == -1 else end + 2
             continue
         kept.append(char)
         i += 1
@@ -99,7 +100,7 @@ def visible_text(path: Path) -> str:
         return _python_strings(text)
     text = MARKUP_COMMENTS.sub("", text)
     if path.suffix in {".ts", ".tsx", ".js"}:
-        text = _strip_script_comments(text)
+        text = _strip_script_comments(BLOCK_COMMENTS.sub("", text))
     return text
 
 
