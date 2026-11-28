@@ -249,7 +249,7 @@ function AdminIssuesRoute() {
         <IssueDetailSheetBody
           detail={detail.data}
           loading={detail.isPending}
-          error={detail.isError ? humanError(detail.error) : null}
+          failed={detail.isError ? detail : null}
           composer={composer}
           viewer="admin"
           participantsPanel={participantsPanel}

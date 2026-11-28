@@ -9,7 +9,7 @@ import {
   type ContributedSkill,
   type ContributeSkillPage,
 } from '../../features/contribute-skill/api'
-import { Note, StateView } from '../../patterns'
+import { LoadFailed, Note } from '../../patterns'
 import {
   FormPage,
   type DangerAction,
@@ -153,7 +153,7 @@ function ContributeSkillRoute() {
       sections={(data) => [source(data)]}
       danger={() => (published ? [removal(published)] : [])}
       loading="Loading…"
-      failed={<StateView state="failed" message="Failed to load groups" />}
+      failed={<LoadFailed what="the groups" query={page} />}
     ></FormPage>
   )
 }

@@ -215,6 +215,7 @@ export function StandingInstructions({
     },
   })
   const add = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (text: string) => api.add(agentId ?? '', text),
     onSuccess: refresh,
     onError: (e) => {
@@ -222,6 +223,7 @@ export function StandingInstructions({
     },
   })
   const edit = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: ({ id, text, revision }: { id: string; text: string; revision: string }) =>
       api.edit(agentId ?? '', id, text, revision),
     onSuccess: () => {

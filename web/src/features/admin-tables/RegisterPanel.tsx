@@ -10,7 +10,7 @@ import {
 } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { ChoiceList, Note, PanelSteps, StateView } from '../../patterns'
+import { ChoiceList, LoadFailed, Note, PanelSteps, StateView } from '../../patterns'
 import { TreePicker, type TreeNode, type TreePick } from '../../patterns/TreePicker'
 import {
   emptyForm,
@@ -480,7 +480,7 @@ export function RegisterPanel({
   const connectionStep = connectionsQuery.isPending ? (
     <StateView state="loading" message={`Loading ${spec.label} connections…`} />
   ) : connectionsQuery.isError ? (
-    <StateView state="failed" message="Could not load the data sources." />
+    <LoadFailed what={`the ${spec.label} connections`} query={connectionsQuery} />
   ) : connections.length === 0 ? (
     <Note tone="warn" action={{ label: 'Open data sources', href: '/admin/data-sources' }}>
       {`No ${spec.label} connection is pinned yet, so tables are read from the instance’s default ${spec.label} source. Connect one in Data sources to choose it here.`}

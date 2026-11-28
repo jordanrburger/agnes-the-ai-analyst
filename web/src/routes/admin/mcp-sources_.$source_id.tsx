@@ -5,6 +5,7 @@ import { toast } from '../../patterns/toast'
 import {
   ConfirmAction,
   DetailPage,
+  LoadFailed,
   type EditableRowEntry,
   type OverflowMenuItem,
 } from '../../patterns'
@@ -224,6 +225,7 @@ function McpSourceDetailRoute() {
   })
 
   const introspect = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: () => client.classify(source_id),
     onSuccess: setProposals,
     onError: (e) => toast(`Introspect failed: ${errorMessage(e, 'unknown error')}`, 'error'),
@@ -493,7 +495,7 @@ function McpSourceDetailRoute() {
       }
       aside={asideSections}
       loading="Loading MCP source…"
-      failed={<StateView state="failed" message="Failed to load this MCP source." />}
+      failed={<LoadFailed what="this MCP source" query={query} />}
       notFound={<StateView state="not_found" message="This MCP source no longer exists." />}
     >
       {form.guard}

@@ -12,7 +12,7 @@ export const OPERATORS = [
 export const OPERATORS_WITH_VALUE = new Set(['eq', 'in'])
 
 export const GROUPS_FAILED =
-  "Couldn't load this instance's groups. Type a group's key, or close the panel and open it again to pick by name."
+  "Couldn't load this instance's groups. Type a group's key, or try again to pick by name."
 
 export const MASKS = [
   { value: 'hide', label: 'Hide', help: 'The column is omitted from the result entirely.' },

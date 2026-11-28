@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { detailBackFor } from '../../../bootstrap'
-import { DetailPage } from '../../../patterns'
+import { DetailPage, LoadFailed } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { toast } from '../../../patterns/toast'
 import { packageDetailApi } from '../../../features/catalog-package-detail/api'
@@ -152,7 +152,7 @@ function CatalogPackageDetailRoute() {
       wide
       variant="showcase"
       loading="Loading package…"
-      failed={<StateView state="failed" message="Failed to load this package." />}
+      failed={<LoadFailed what="this package" query={query} />}
       notFound={<StateView state="not_found" message="This package no longer exists." />}
     ></DetailPage>
   )

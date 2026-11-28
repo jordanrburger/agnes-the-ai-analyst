@@ -25,7 +25,7 @@ export const useReadMarker = ({
   const marked = useRef(0)
   const { mutate, isPending } = useMutation({
     mutationFn: (seq: number) => client.markRead(threadId, seq),
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     onSuccess: (result, seq) => {
       if (window.top === window) clearUnreadFrom(threadId)
       marked.current = Math.max(marked.current, seq)

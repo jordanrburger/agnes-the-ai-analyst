@@ -110,11 +110,13 @@ export function DecisionsSection({
     },
   })
   const load = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (decision: Decision) => client.decision(artifactId, decision.id),
     onSuccess: (decision) => setEditing(formFromDecision(decision)),
     onError: (error) => setProblem(`Could not load the decision: ${error.message}`),
   })
   const suggest = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (version: number) => client.suggestDecisions(artifactId, version),
     onSuccess: (result) => {
       setDrafts({ version: result.version, drafts: result.drafts })

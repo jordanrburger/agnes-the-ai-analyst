@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
-import { DetailPage, StateView } from '../../../patterns'
+import { DetailPage, LoadFailed, StateView } from '../../../patterns'
 import { useProposalActions } from '../../../features/schedule-proposals/actions'
 import {
   ACTIONS,
@@ -54,7 +54,7 @@ function ScheduleProposalRoute() {
         { id: 'facts', title: 'About this proposal', body: <ProposalFacts row={row} /> },
       ]}
       loading="Loading schedule proposal"
-      failed={<StateView state="failed" message="Failed to load this proposal." />}
+      failed={<LoadFailed what="this proposal" query={query} />}
       notFound={
         <StateView state="not_found" message="This proposal does not exist or you cannot see it." />
       }

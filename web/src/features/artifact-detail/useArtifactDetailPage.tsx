@@ -488,6 +488,7 @@ export function useArtifactDetailPage(
   })
 
   const editor = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (pageId?: string) => client.openEditor(artifactId, pageId),
     onSuccess: (copy) => {
       window.location.assign(`/artifacts/edit/${encodeURIComponent(copy.id)}`)
@@ -575,10 +576,14 @@ export function useArtifactDetailPage(
         />
       ) : null
       if (artifact.status === 'trashed') return viewTabs
-      const offerBanner =
-        !context.is_owner && artifact.ownership_transfer?.status === 'pending' ? (
-          <OfferBanner api={api} artifactId={artifactId} offer={artifact.ownership_transfer} />
-        ) : null
+      const transfer = artifact.ownership_transfer
+      const offerBanner = (
+        <OfferBanner
+          api={api}
+          artifactId={artifactId}
+          offer={!context.is_owner && transfer?.status === 'pending' ? transfer : null}
+        />
+      )
       const expires = artifact.expires_at ? Date.parse(artifact.expires_at) : NaN
       const remaining = expires - Date.now()
       const reminder = (artifact.effective_expiry_reminder_days ?? 0) * 86400000
@@ -1257,7 +1262,7 @@ export function useArtifactDetailPage(
             <VersionsSection
               versions={versions.data?.data}
               loading={versions.isPending}
-              failed={versions.isError ? versions.error.message : null}
+              failed={versions.isError ? versions : null}
               head={head}
               readers={versions.data?.reader_version}
               canManage={can.manage && (!context.settings_redesign_enabled || !can.trashed)}

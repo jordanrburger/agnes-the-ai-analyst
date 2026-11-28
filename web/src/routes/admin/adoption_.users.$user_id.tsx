@@ -7,7 +7,7 @@ import {
   adoptionUserNotes,
   adoptionUserSections,
 } from '../../features/admin-adoption-user/sections'
-import { DetailPage, StateView } from '../../patterns'
+import { DetailPage, LoadFailed, StateView } from '../../patterns'
 import { termParams, useUrlSearchTerm } from '../../patterns/listState'
 
 type AdoptionUserSearch = { window?: AdoptionWindow; skills_q?: string; tools_q?: string }
@@ -79,7 +79,7 @@ function AdminAdoptionUserRoute() {
       }
       wide
       loading="Loading adoption…"
-      failed={<StateView state="failed" message="Failed to load adoption." />}
+      failed={<LoadFailed what="adoption data" query={query} />}
       notFound={<StateView state="not_found" message="User not found." />}
     />
   )

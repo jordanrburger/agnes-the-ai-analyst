@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { ApiClient } from '../../api/client'
-import { ApiError, errorDetail } from '../../api/errors'
+import { ApiError } from '../../api/errors'
 import type { components } from '../../api/schema'
 import type { UploadRow } from './attachments'
 import type { BadAnswerReason } from './badAnswer'
@@ -101,12 +101,7 @@ const call = async <T>(
 ): Promise<T> => {
   const { data, error, response } = await p
   if (error !== undefined || !response.ok || data === undefined) {
-    throw new ApiError(
-      `${response.status} ${response.statusText || errorDetail(error, response)}`.trim(),
-      response.status,
-      [],
-      error,
-    )
+    throw new ApiError(`HTTP ${response.status}`, response.status, [], error)
   }
   return data
 }

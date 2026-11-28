@@ -12,7 +12,7 @@ import {
   type HistorySearch,
 } from '../../features/admin-issue-triage/history'
 import { triageSections } from '../../features/admin-issue-triage/sections'
-import { DetailPage, Note, StateView, parseDay } from '../../patterns'
+import { DetailPage, LoadFailed, Note, parseDay, StateView } from '../../patterns'
 import { brandNames } from '../../brand'
 
 function day(raw: unknown): string | undefined {
@@ -93,7 +93,7 @@ function AdminIssueTriageRoute() {
       ]}
       wide
       loading="Loading issue triage…"
-      failed={<StateView state="failed" message="Failed to load issue triage." />}
+      failed={<LoadFailed what="issue triage" query={query} />}
       notFound={<StateView state="not_found" message="Issue triage is not available." />}
     />
   )

@@ -1,14 +1,14 @@
 import { RefreshCwIcon } from '@keboola/design/icons'
 import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { StateView } from '../../patterns'
+import { LoadFailed, StateView } from '../../patterns'
 import { IconButton } from '../../patterns/IconButton'
 import { SidePanel } from '../../patterns/SidePanel'
 import { useConversationActive } from '../agent-conversation/host'
 import type { ChatApi, SessionFile } from './api'
 import { PublishFileDialog } from './PublishFileDialog'
 import { SessionFileRow } from './SessionFileRow'
-import { deliverablesFirst, fileErrorMessage, type FileRef } from './sessionFiles'
+import { deliverablesFirst, type FileRef } from './sessionFiles'
 import type { LibrarySaves } from './useLibrarySaves'
 import type { SessionFilesState } from './useSessionFiles'
 import { AppLink } from '../../patterns/AppLink'
@@ -96,9 +96,9 @@ export const SessionFilesPanel = ({
         {files.isPending ? (
           <StateView state="loading" message="Loading session files…" />
         ) : files.isError || !listing ? (
-          <StateView
-            state="failed"
-            message={`Could not load session files: ${fileErrorMessage(files.error, 'try again')}`}
+          <LoadFailed
+            what="the session files"
+            query={{ error: files.error, refetch: files.refresh }}
           />
         ) : !listing.supported ? (
           <StateView state="blocked" message={UNSUPPORTED} />

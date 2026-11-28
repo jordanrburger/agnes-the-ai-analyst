@@ -13,7 +13,7 @@ import {
   setupSteps,
 } from '../../../features/admin-server-config/model'
 import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
-import { StateView } from '../../../patterns'
+import { LoadFailed } from '../../../patterns'
 import { SettingsOverview } from '../../../patterns/SettingsOverview'
 import { ServerConfigPending } from '../../../features/admin-server-config/ServerConfigPending'
 
@@ -55,7 +55,7 @@ function ServerConfigOverviewRoute() {
       historyHref={HISTORY_HREF}
       search={{ index: (d) => searchIndex(d, overview.data), synonyms: SYNONYMS, answers }}
       loading="Loading settings…"
-      failed={<StateView state="failed" message="Failed to load settings" />}
+      failed={<LoadFailed what="the settings" query={settings} />}
     />
   )
 }

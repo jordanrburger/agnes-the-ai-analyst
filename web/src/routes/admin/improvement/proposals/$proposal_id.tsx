@@ -3,7 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { toast } from '../../../../patterns/toast'
-import { DetailPage, StateView } from '../../../../patterns'
+import { DetailPage, LoadFailed, StateView } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
 import { ApproveProposalDialog } from '../../../../features/improvement/ApproveProposalDialog'
 import { approvedText } from '../../../../features/improvement/effects'
@@ -327,7 +327,7 @@ function ProposalRoute() {
       }
       aside={(p) => proposalAside(p, domains.data ?? [], teamHintOn(bootstrap))}
       loading="Loading proposal"
-      failed={<StateView state="failed" message="Failed to load this proposal." />}
+      failed={<LoadFailed what="this proposal" query={proposal} />}
       notFound={<StateView state="not_found" message="This proposal no longer exists." />}
     >
       {proposal.data && (

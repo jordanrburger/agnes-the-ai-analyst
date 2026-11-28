@@ -42,6 +42,7 @@ import {
   IndexBody,
   IconButton,
   InfoTip,
+  LoadFailed,
   StateView,
   type Column,
   type DetailSection,
@@ -652,13 +653,11 @@ function LogsSection({
     retry: false,
   })
   if (logs.isPending) return <StateView state="loading" message="Loading logs…" />
-  const failed = logs.isError
-  const text = failed
-    ? 'Failed to load logs: ' + errMessage(logs.error)
-    : logs.data.logs || '(no logs yet)'
+  if (logs.isError) return <LoadFailed what="the logs" query={logs} />
+  const text = logs.data.logs || '(no logs yet)'
   return (
     <div className="tw:flex tw:flex-col tw:gap-2.5">
-      {!failed && logs.data.logs && (
+      {logs.data.logs && (
         <div className="tw:flex tw:gap-2">
           <ClipboardButton text={logs.data.logs} tooltip="Copied" variant="secondary" size="small">
             Copy logs

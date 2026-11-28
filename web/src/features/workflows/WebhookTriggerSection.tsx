@@ -7,6 +7,7 @@ import {
   ConfirmAction,
   CopyValue,
   FactList,
+  LoadFailed,
   Note,
   ResultDialog,
   StateView,
@@ -117,6 +118,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
   }
 
   const arm = useMutation({
+    meta: { success: { inPlace: true } },
     gcTime: 0,
     mutationFn: () =>
       client.armWebhookTrigger(id, {
@@ -135,6 +137,7 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
     onError: failInPlace,
   })
   const rotate = useMutation({
+    meta: { success: { inPlace: true } },
     gcTime: 0,
     mutationFn: () => client.rotateWebhookTriggerSecret(id, ownSecret ? senderSecret.trim() : null),
     onSuccess: (result) => {
@@ -265,9 +268,13 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
         </Note>
       )}
       {trigger.isPending ? (
-        <StateView state="loading" size="inline" message="Loading…" />
+        <StateView state="loading" size="inline" message="Loading the start settings…" />
       ) : trigger.isError ? (
-        <StateView state="failed" size="inline" message={workflowError(trigger.error)} />
+        <LoadFailed
+          what="the start settings"
+          query={trigger}
+          reason={workflowError(trigger.error)}
+        />
       ) : armed ? (
         <>
           <FactList facts={facts} layout="properties" label="Start from another system" />
