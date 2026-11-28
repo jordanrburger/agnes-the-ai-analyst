@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import random
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -31,10 +32,15 @@ def run_extraction_runs_prune(payload: dict) -> dict:
     except RequiresPostgresBackend:
         return {"pruned": 0, "skipped": "not_postgres"}
     before = datetime.now(UTC) - timedelta(days=days)
-    deadline = time.monotonic() + BUDGET_SECONDS
+    connection_ids = repo.history_connections()
+    random.shuffle(connection_ids)
+    spent = 0.0
     pruned = 0
     drained = True
-    for connection_id in repo.history_connections():
+    for connection_id in connection_ids:
+        if spent >= BUDGET_SECONDS:
+            drained = False
+            break
         if not repo.has_history_before(connection_id, before):
             continue
         try:
@@ -47,16 +53,16 @@ def run_extraction_runs_prune(payload: dict) -> dict:
             )
             drained = False
             continue
+        started = time.monotonic()
         while True:
-            if time.monotonic() >= deadline:
-                drained = False
-                break
             deleted = repo.prune_history_batch(connection_id, before=before, keep=keep, limit=BATCH_SIZE)
             pruned += deleted
             if deleted < BATCH_SIZE:
                 break
-        if not drained:
-            break
+            if spent + time.monotonic() - started >= BUDGET_SECONDS:
+                drained = False
+                break
+        spent += time.monotonic() - started
     if pruned:
         logger.info("extraction runs prune: deleted %d runs older than %d days, drained=%s", pruned, days, drained)
     return {"pruned": pruned, "days": days, "drained": drained}
