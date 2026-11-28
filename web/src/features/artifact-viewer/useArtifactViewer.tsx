@@ -363,11 +363,7 @@ export function useArtifactViewer(
     queryKey: ['artifact-detail', id, 'spaces'],
     queryFn: () => artifactDetailApi(api).spaces(id),
     enabled:
-      afterSecond &&
-      spacesOn &&
-      !navigationOff &&
-      trail.steps.length === 0 &&
-      !pageFlags?.is_space,
+      afterSecond && spacesOn && !navigationOff && trail.steps.length === 0 && !pageFlags?.is_space,
     staleTime: 60_000,
   })
   const contentsKnown =
