@@ -59,6 +59,7 @@ export function groupChecks(checks: readonly WorkflowCheck[]): WorkflowCheck[] {
       check.status,
       check.kind,
       check.code,
+      check.subject ?? '',
       check.message,
       check.fix_text ?? '',
       check.fix_link ?? '',
