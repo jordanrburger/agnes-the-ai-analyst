@@ -475,7 +475,8 @@ the same time. The restart is `none` (default), `container:<service>@<s>` (`dock
 restart` of one service) or `admin:<target>@<s>` (`POST /api/admin/processes/restart`,
 what an admin's **Restart processes** does), `<s>` seconds after the warm-up (at least
 240 s after it and 240 s before the end of a load of at least 480 s; a steady run needs
-300 s; a restart more than 30 s late aborts the run, so both comparison
+300 s; when the launches have overrun the restart time by more than 30 s the run aborts,
+and the restart time used is the one in the timeline, so both comparison
 windows hold whole generator windows; numbers without leading zeros); a refused
 restart (a non-2xx answer such as the cooldown's 429, or a failed compose restart) aborts
 the run, and an accepted one records its request id. After the load it stops the side

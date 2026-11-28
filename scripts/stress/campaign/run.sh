@@ -46,12 +46,13 @@ G_RUN="runs/$NAME"
 T_RUN="$STATE_DIR/runs/$NAME"
 LOCK="$REMOTE/campaign.lock"
 OWNER="$NAME-$$-$(date +%s)"
-MINE="[r]uns/${NAME//./\\.}/"
+MINE_OUT="[r]uns/${NAME//./\\.}/"
+MINE="${STRESS_REMOTE_DIR//./\\.}/.*$MINE_OUT"
 log() { echo "$(date -u +%FT%TZ) $*" | tee -a "$R/timeline.txt"; }
 compose() { tg "cd $STRESS_TARGET_APP_DIR && sudo docker compose $1"; }
 snapshot() { compose "ps -a --format '{{.Name}} {{.Status}} {{.Image}}'" > "$R/$1"; }
-stop_side_load() { lg "pkill -f '$STRESS_REMOTE_DIR/[c]oncurrent_load.py .*$MINE' ; true"; }
-stop_monitors() { tg "sudo sh -c 'for p in $T_RUN/sampler.pid $T_RUN/health.pid $T_RUN/caddy.pid; do [ -f \$p ] && kill \$(cat \$p) 2>/dev/null; rm -f \$p; done'"; }
+stop_side_load() { lg "pkill -f '$STRESS_REMOTE_DIR/[c]oncurrent_load.py .*$MINE_OUT' ; true"; }
+stop_monitors() { tg "sudo sh -c 'for p in $T_RUN/sampler.pid $T_RUN/health.pid $T_RUN/caddy.pid; do [ -f \$p ] || continue; kill \$(cat \$p) 2>/dev/null; sleep 1; kill -0 \$(cat \$p) 2>/dev/null && exit 1; rm -f \$p; done; exit 0'"; }
 release_lock() {
   lg "if [ ! -e $LOCK ]; then exit 0; elif [ \"\$(cat $LOCK/owner 2>/dev/null)\" = $OWNER ]; then rm -rf $LOCK; else exit 1; fi" \
     || { echo "could not release $LOCK on the generator; remove it by hand once no run is active" >&2; return 1; }
@@ -62,7 +63,7 @@ abort() {
   log "aborted: $*"
   if [ "$RESERVED" = 1 ]; then
     for _ in 1 2 3 4 5 6; do lg "pkill -f '$MINE' ; true"; generator_idle && break; sleep 5; done
-    stop_monitors
+    stop_monitors || { log "the target monitors may still run; $LOCK stays held, stop them and remove it by hand"; exit 1; }
     generator_idle || { log "this run's generator processes did not stop; $LOCK stays held, stop them and remove it by hand"; exit 1; }
   fi
   release_lock
@@ -164,7 +165,7 @@ while [ "$REMAINING" -gt 0 ]; do
 done
 log "load window over"
 stop_side_load
-side_load_idle() { lg "pgrep -f '$STRESS_REMOTE_DIR/[c]oncurrent_load.py .*$MINE' >/dev/null; [ \$? -eq 1 ]"; }
+side_load_idle() { lg "pgrep -f '$STRESS_REMOTE_DIR/[c]oncurrent_load.py .*$MINE_OUT' >/dev/null; [ \$? -eq 1 ]"; }
 for _ in $(seq 1 12); do side_load_idle && break; sleep 5; stop_side_load; done
 side_load_idle || abort "the side load did not stop"
 GEN_DONE=0
