@@ -37,6 +37,13 @@ class CallTimings:
 
 
 _CURRENT: contextvars.ContextVar[CallTimings | None] = contextvars.ContextVar("mcp_call_timings", default=None)
+_CARRIED: contextvars.ContextVar[dict[str, float] | None] = contextvars.ContextVar("mcp_call_carried", default=None)
+
+
+def carry(key: str, seconds: float) -> None:
+    pending = dict(_CARRIED.get() or {})
+    pending[key] = pending.get(key, 0.0) + max(0.0, seconds)
+    _CARRIED.set(pending)
 
 
 def current() -> CallTimings | None:
@@ -46,6 +53,9 @@ def current() -> CallTimings | None:
 @contextlib.contextmanager
 def recording() -> Iterator[CallTimings]:
     timings = CallTimings()
+    for key, seconds in (_CARRIED.get() or {}).items():
+        timings.add(key, seconds)
+    _CARRIED.set(None)
     token = _CURRENT.set(timings)
     try:
         yield timings

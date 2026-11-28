@@ -815,7 +815,9 @@ async def _page(
 
     slots = state.page_slots or asyncio.Semaphore(1)
     while True:
+        slot_wait_started = time.monotonic()
         async with slots:
+            mcp_call_timings.carry("page_slot_ms", time.monotonic() - slot_wait_started)
             _check_deadline(state)
             page_cap = min(
                 state.limits.max_fetch_bytes,
