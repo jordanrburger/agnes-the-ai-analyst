@@ -5,10 +5,12 @@ See tests/test_chat_subprocess_provider.py for precedent.
 """
 
 import asyncio
+import io
 import contextlib
 import dataclasses
 import json
 import logging
+import tarfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -8751,6 +8753,48 @@ def test_harvested_outputs_are_restored_only_on_the_first_spawn_after_a_handoff(
         assert live is not None
         assert restored == [moved.id]
         await mgr.kill(moved.id, reason="test_done")
+
+    asyncio.run(run())
+
+
+def test_bulk_installed_kai_chat_starts_native_with_its_files_and_history(tmp_path, monkeypatch):
+    async def run():
+        from app.chat import runtime_handoff
+        from app.chat.runtime_workspace import import_workspace_archive, install_prepared, workspace_dir
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+        mgr = _make_pause_manager(tmp_path)
+        session = mgr._repo.create_session(user_email="bulk@example.test", surface=Surface.WEB)
+        mgr._repo.append_message(session_id=session.id, role="user", content="make the report")
+        mgr._repo.append_message(session_id=session.id, role="assistant", content="answered on the engine")
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id=f"kai-engine:{session.id}", runner_pid=0)
+        session = mgr._repo.get_session(session.id)
+        archive = tmp_path / "workspace.tar"
+        with tarfile.open(archive, "w") as target:
+            entry = tarfile.TarInfo("outputs/report.csv")
+            entry.size = 6
+            target.addfile(entry, io.BytesIO(b"report"))
+        import_workspace_archive(session, mgr._repo, archive, background=True)
+        install_prepared(session, mgr._repo)
+        restores = []
+        original = mgr._restore_harvested_outputs
+        monkeypatch.setattr(
+            mgr, "_restore_harvested_outputs", lambda sess, path: restores.append(sess.id) or original(sess, path)
+        )
+
+        await mgr.attach(session.id, FakeWS())
+        live = mgr._live[session.id]
+        assert live.session_dir == workspace_dir(session)
+        assert (live.session_dir / "outputs/report.csv").read_bytes() == b"report"
+        assert restores == []
+        assert len(mgr._provider.spawned) == 1
+        assert mgr._repo.get_session(session.id).sandbox_id == mgr._provider.spawned[0].sandbox_id
+        assert runtime_handoff.runtime_state(session.id)["runtime"] == "docker"
+        assert [m.content for m in mgr._repo.list_messages(session.id)] == [
+            "make the report",
+            "answered on the engine",
+        ]
+        await mgr.kill(session.id, reason="test_done")
 
     asyncio.run(run())
 
