@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TopicItem } from '../agent-conversation/model'
 import { conversationApi } from '../agent-conversation/api'
 import { TopicTree } from './TopicTree'
+import { InRouter } from '../../test-router'
 
 const topic = (id: string, title: string, unread = false): TopicItem => ({
   session_id: id,
@@ -17,17 +18,19 @@ const topic = (id: string, title: string, unread = false): TopicItem => ({
 
 function mount(onOpen = vi.fn(), onNew = vi.fn(), onDone = vi.fn()) {
   render(
-    <QueryClientProvider client={new QueryClient()}>
-      <TopicTree
-        agentId="a1"
-        agentName="Cost watch"
-        topics={[topic('t1', 'Q3 cost spikes', true), topic('t2', 'Vendor invoices')]}
-        sessionId="t2"
-        onOpen={onOpen}
-        onNew={onNew}
-        actions={{ onRename: vi.fn(), onDone, onReopen: vi.fn() }}
-      />
-    </QueryClientProvider>,
+    <InRouter>
+      <QueryClientProvider client={new QueryClient()}>
+        <TopicTree
+          agentId="a1"
+          agentName="Cost watch"
+          topics={[topic('t1', 'Q3 cost spikes', true), topic('t2', 'Vendor invoices')]}
+          sessionId="t2"
+          onOpen={onOpen}
+          onNew={onNew}
+          actions={{ onRename: vi.fn(), onDone, onReopen: vi.fn() }}
+        />
+      </QueryClientProvider>
+    </InRouter>,
   )
   return { onOpen, onNew, onDone }
 }
@@ -75,19 +78,21 @@ describe('TopicTree', () => {
       vi.fn(async () => new Response(JSON.stringify({ data: [closed] }), { status: 200 })),
     )
     render(
-      <QueryClientProvider client={new QueryClient()}>
-        <TopicTree
-          agentId="a1"
-          agentName="Cost watch"
-          topics={['Q3', 'Q4', 'Payroll', 'Travel', 'Cloud', 'Legal', 'Vendor invoices'].map(
-            (t, i) => topic(`t${i}`, t),
-          )}
-          sessionId={null}
-          onOpen={vi.fn()}
-          onNew={vi.fn()}
-          actions={{ onRename: vi.fn(), onDone: vi.fn(), onReopen: vi.fn() }}
-        />
-      </QueryClientProvider>,
+      <InRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <TopicTree
+            agentId="a1"
+            agentName="Cost watch"
+            topics={['Q3', 'Q4', 'Payroll', 'Travel', 'Cloud', 'Legal', 'Vendor invoices'].map(
+              (t, i) => topic(`t${i}`, t),
+            )}
+            sessionId={null}
+            onOpen={vi.fn()}
+            onNew={vi.fn()}
+            actions={{ onRename: vi.fn(), onDone: vi.fn(), onReopen: vi.fn() }}
+          />
+        </QueryClientProvider>
+      </InRouter>,
     )
     const doneToggle = await screen.findByRole('button', { expanded: false, name: /done/i })
     await userEvent.type(screen.getByRole('searchbox'), 'AUDIT invoice')
