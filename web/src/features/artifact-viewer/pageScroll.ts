@@ -102,7 +102,7 @@ export function loopGuard(): LoopGuard {
   return {
     note: (applied, next, reader = false) => {
       const grew = next - applied
-      if (reader) return false
+      if (grew > 0 && reader) return false
       if (grew <= 0) {
         streak = 0
         growth = 0

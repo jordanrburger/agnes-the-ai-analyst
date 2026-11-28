@@ -392,7 +392,7 @@
       if (style.display === "none" || style.position === "fixed" || style.position === "absolute" || agnesOwned(el)) { continue; }
       var edge = style.display === "contents" ?
         (depth < 32 ? highestEdge(el, depth + 1) : 0) :
-        el.getBoundingClientRect().top - px(style.marginTop);
+        el.getBoundingClientRect().top;
       if (edge < top) { top = edge; }
     }
     return top;

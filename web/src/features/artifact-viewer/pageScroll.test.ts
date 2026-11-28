@@ -39,6 +39,15 @@ describe('loopGuard', () => {
     expect(guard.note(1600, 1900, true)).toBe(false)
   })
 
+  it('forgets earlier growth once a reader collapses a section', () => {
+    const guard = loopGuard()
+    expect(guard.note(1000, 1016)).toBe(false)
+    expect(guard.note(1016, 1032)).toBe(false)
+    expect(guard.note(1032, 900, true)).toBe(false)
+    expect(guard.note(900, 916)).toBe(false)
+    expect(guard.note(916, 932)).toBe(false)
+  })
+
   it('lets content that grows by different amounts through', () => {
     const guard = loopGuard()
     expect(guard.note(1000, 1300)).toBe(false)
