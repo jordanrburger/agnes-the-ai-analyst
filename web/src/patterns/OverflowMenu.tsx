@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type RefObject,
   type ReactNode,
 } from 'react'
 import { matchesAllTerms } from './quickFilter'
@@ -131,25 +132,46 @@ function leftSpace(trigger: HTMLElement | null): number | undefined {
 
 const EDGE = 16
 
-const REM_PX = 16
-
 interface Overlap {
-  offset: number
+  sideOffset: number
+  alignOffset: number
   width: number
 }
 
-function overlapOf(trigger: HTMLElement | null, rems: number): Overlap | undefined {
+function overlapOf(trigger: HTMLElement | null, natural: number): Overlap | undefined {
   const menu = trigger?.closest('[role="menu"]')
   if (!trigger || !menu) return undefined
   const box = menu.getBoundingClientRect()
-  const width = Math.min(rems * REM_PX, window.innerWidth - 2 * EDGE)
   const room = Math.max(window.innerWidth - box.right, box.left) - EDGE
-  if (room >= width) return undefined
-  return { offset: window.innerWidth - EDGE - trigger.getBoundingClientRect().right - width, width }
+  if (room >= natural) return undefined
+  const row = trigger.getBoundingClientRect()
+  const width = Math.min(natural, window.innerWidth - 2 * EDGE)
+  return {
+    sideOffset: window.innerWidth - EDGE - row.right - width,
+    alignOffset: row.height,
+    width,
+  }
 }
 
-function subRems(items: readonly OverflowMenuItem[]): number {
-  return items.some((item) => item.description) ? 22 : 16
+function useOverlap(trigger: RefObject<HTMLElement | null>) {
+  const [overlap, setOverlap] = useState<Overlap | undefined>(undefined)
+  const measured = useRef(false)
+  const reset = () => {
+    measured.current = false
+    setOverlap(undefined)
+  }
+  const measure = (content: HTMLDivElement | null) => {
+    if (!content || measured.current) return
+    measured.current = true
+    setOverlap(overlapOf(trigger.current, content.offsetWidth))
+  }
+  return { overlap, reset, measure }
+}
+
+function overlapProps(overlap: Overlap | undefined) {
+  if (!overlap) return {}
+  const { sideOffset, alignOffset, width } = overlap
+  return { sideOffset, alignOffset, style: { width } }
 }
 
 function Item({
@@ -165,7 +187,7 @@ function Item({
   const lineId = useId()
   const trigger = useRef<HTMLDivElement>(null)
   const [right, setRight] = useState<number | undefined>(undefined)
-  const [overlap, setOverlap] = useState<Overlap | undefined>(undefined)
+  const { overlap, reset, measure } = useOverlap(trigger)
   const hasLine = lineOf(item) !== undefined
   const describedBy = hasLine ? lineId : undefined
   const labelledBy = hasLine ? `${lineId}-label` : undefined
@@ -175,7 +197,7 @@ function Item({
         onOpenChange={(open) => {
           if (!open) return
           setRight(leftSpace(trigger.current))
-          setOverlap(item.items && overlapOf(trigger.current, subRems(item.items)))
+          reset()
         }}
       >
         <DropdownMenu.SubTrigger
@@ -192,15 +214,16 @@ function Item({
             items={item.items}
             label={item.find}
             overlap={overlap}
+            measure={measure}
             onKeepFocus={onKeepFocus}
             onDone={onDone}
           />
         ) : (
           <DropdownMenu.SubContent
             className={described(item.items, 'pattern-menu__sub')}
-            collisionPadding={right === undefined ? undefined : { right }}
-            sideOffset={overlap?.offset}
-            style={overlap && { width: overlap.width }}
+            ref={measure}
+            collisionPadding={right === undefined || overlap ? undefined : { right }}
+            {...overlapProps(overlap)}
           >
             <Entries items={item.items} onKeepFocus={onKeepFocus} onDone={onDone} />
           </DropdownMenu.SubContent>
@@ -259,12 +282,14 @@ function FindContent({
   items,
   label,
   overlap,
+  measure,
   onKeepFocus,
   onDone,
 }: {
   items: readonly OverflowMenuItem[]
   label: string
   overlap?: Overlap
+  measure: (content: HTMLDivElement | null) => void
   onKeepFocus: () => void
   onDone: () => void
 }) {
@@ -308,8 +333,8 @@ function FindContent({
   return (
     <DropdownMenu.SubContent
       className={described(items, 'pattern-menu__sub')}
-      sideOffset={overlap?.offset}
-      style={overlap && { width: overlap.width }}
+      ref={measure}
+      {...overlapProps(overlap)}
       onKeyDownCapture={toField}
       onEscapeKeyDown={(event) => {
         if (!query) return
