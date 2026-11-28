@@ -7,8 +7,7 @@ import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { usePaneSectionTag } from './PaneHost'
 import { PageSkeleton } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
-import { StateView } from './StateView'
-import { stateAction } from './IndexBody'
+import { pageLoadFailed } from './LoadFailed'
 import { withSideNav } from './SideNavPage'
 import { useScrollToHash } from './scrollToHash'
 
@@ -215,20 +214,7 @@ export function DetailPage<T>({
     if (isNotFound(query.error)) return withSideNav(nav, <>{notFound}</>)
     return withSideNav(
       nav,
-      failed !== undefined ? (
-        <>{failed}</>
-      ) : (
-        <StateView
-          state="failed"
-          message="This page could not be loaded."
-          action={stateAction(
-            'failed',
-            undefined,
-            undefined,
-            query.refetch ? () => void query.refetch?.() : undefined,
-          )}
-        />
-      ),
+      failed !== undefined ? <>{failed}</> : pageLoadFailed(query),
     )
   }
   const entity = query.data as T

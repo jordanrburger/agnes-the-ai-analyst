@@ -35,6 +35,7 @@ import { ConfirmAction } from './ConfirmAction'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { LeaveGuard } from './leaveGuard'
 import type { QueryLike } from './IndexPage'
+import { pageLoadFailed } from './LoadFailed'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PersonPicker, type PersonOption } from './PersonPicker'
 import { PageSkeleton, SkeletonBlock } from './PageSkeleton'
@@ -1471,7 +1472,7 @@ export function FormPage<T>({
     })
   }, [])
   if (query.isPending) return <PageSkeleton kind="form" label={loading} />
-  if (query.isError) return failed !== undefined ? <>{failed}</> : null
+  if (query.isError) return failed !== undefined ? <>{failed}</> : pageLoadFailed(query)
   const data = query.data as T
   const dangerActions = danger?.(data) ?? []
   const form = (

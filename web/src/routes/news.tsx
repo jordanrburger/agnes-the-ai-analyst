@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
 import { ProseHtml, ProseView } from '../patterns/ProseView'
 import { StateView } from '../patterns/StateView'
+import { LoadFailed } from '../patterns/LoadFailed'
 import { newsApi, newsMeta, type PublishedNews } from '../features/news/api'
 
 export const Route = createFileRoute('/news')({
@@ -27,7 +28,7 @@ function NewsRoute() {
       notes={(item) => (item.intro ? <ProseHtml html={item.intro} /> : null)}
       html={(item) => item.content}
       loading="Loading news…"
-      failed={<StateView state="failed" message="Failed to load the news." />}
+      failed={<LoadFailed what="the news" query={news} />}
       notFound={
         <StateView
           state="empty"

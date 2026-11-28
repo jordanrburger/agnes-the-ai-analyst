@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
 import { ProseView } from '../patterns/ProseView'
 import { StateView } from '../patterns/StateView'
+import { LoadFailed } from '../patterns/LoadFailed'
 import { setupAdvancedApi, type SetupAdvancedGuide } from '../features/setup-advanced/api'
 
 export const Route = createFileRoute('/setup-advanced')({
@@ -38,7 +39,7 @@ function SetupAdvancedRoute() {
         </>
       )}
       loading="Loading the advanced setup guide…"
-      failed={<StateView state="failed" message="Failed to load the advanced setup guide." />}
+      failed={<LoadFailed what="the advanced setup guide" query={guide} />}
       notFound={
         <StateView state="not_found" message="The advanced setup guide is not available." />
       }

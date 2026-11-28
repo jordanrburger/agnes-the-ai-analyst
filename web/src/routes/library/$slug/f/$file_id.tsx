@@ -3,13 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { detailBackFor } from '../../../../bootstrap'
 import { humanError } from '../../../../api/errorMessages'
-import {
-  chatHref,
-  ConfirmAction,
-  DetailPage,
-  Note,
-  type OverflowMenuItem,
-} from '../../../../patterns'
+import { chatHref, ConfirmAction, DetailPage, LoadFailed, Note, type OverflowMenuItem } from '../../../../patterns'
 import { StateView } from '../../../../patterns/StateView'
 import { flashToast, toast } from '../../../../patterns/toast'
 import { copyText, publishedText } from '../../../../patterns/useCopy'
@@ -241,7 +235,7 @@ function FileRoute() {
       }
       stickyAside
       loading="Loading file…"
-      failed={<StateView state="failed" message="Failed to load this file." />}
+      failed={<LoadFailed what="this file" query={query} />}
       notFound={<StateView state="not_found" message="This file no longer exists." />}
     >
       {page && previewing && (

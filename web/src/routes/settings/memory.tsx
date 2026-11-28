@@ -31,6 +31,7 @@ import {
   ConfirmAction,
   IndexPage,
   IndexSection,
+  LoadFailed,
   Note,
   RowActions,
   StateView,
@@ -199,7 +200,7 @@ function UserMemoriesRoute() {
   const sections = agent.isPending ? (
     <StateView state="loading" message="Loading…" />
   ) : agent.isError ? (
-    <StateView state="failed" message={'Failed to load: ' + failureText(agent.error)} />
+    <LoadFailed what="your memory settings" query={agent} />
   ) : !agent.data ? (
     <StateView state="empty" message={NO_AGENT_TEXT} action={<StartConversationLink />} />
   ) : (

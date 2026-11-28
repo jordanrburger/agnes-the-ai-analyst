@@ -2,12 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from '../../patterns/toast'
-import {
-  ConfirmAction,
-  DetailPage,
-  type EditableRowEntry,
-  type OverflowMenuItem,
-} from '../../patterns'
+import { ConfirmAction, DetailPage, LoadFailed, type EditableRowEntry, type OverflowMenuItem } from '../../patterns'
 import { useFormSections, type FormValues } from '../../patterns/FormPage'
 import { StateView } from '../../patterns/StateView'
 import { errorMessage, mcpSourcesApi, oauthDiscoveryDetail } from '../../features/mcp-sources/api'
@@ -494,7 +489,7 @@ function McpSourceDetailRoute() {
       }
       aside={asideSections}
       loading="Loading MCP source…"
-      failed={<StateView state="failed" message="Failed to load this MCP source." />}
+      failed={<LoadFailed what="this MCP source" query={query} />}
       notFound={<StateView state="not_found" message="This MCP source no longer exists." />}
     >
       {form.guard}
