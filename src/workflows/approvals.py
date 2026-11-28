@@ -1063,12 +1063,12 @@ def _loan_notice(ctx: StepContext, reason: str) -> None:
 
 
 def _agent_id(ctx: StepContext, binding: str) -> str | None:
-    from src.repositories import agents_repo
+    from src.workflows.rights import owned_agent
 
     value = binding_value(ctx.bindings, binding, ("agent",))
     if value is None:
         return None
-    agent = agents_repo().get_by_slug(ctx.owner_user_id, value)
+    agent = owned_agent(ctx.owner_user_id, value)
     return str(agent["id"]) if agent else None
 
 

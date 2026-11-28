@@ -1018,6 +1018,8 @@ _WORKFLOW_DESIGNER = ChatProfile(
         "value becomes empty text and an empty list or object is written as [] or {}, so say what the "
         "message looks like when the result is empty. Never take a destination (channel, "
         "issue, project, address) from a step's output; bind it.\n"
+        "- Bind an agent by its slug, never by its id: `{agent: default}` for the owner's default agent, "
+        "`{agent: <slug>}` for another of their agents.\n"
         "- A role binding is only `lead:<unit path>`, `manager:<email>` or `responsible:<topic>`; a job title such as "
         "CFO is not a role address and the editor refuses it. When the person names a job title, bind the person "
         "(`person`) if you know who it is, or ask who it is; never invent a role address.\n"
