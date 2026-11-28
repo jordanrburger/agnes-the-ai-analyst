@@ -1,6 +1,6 @@
 # external-links-say-so
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** A link that opens another site or a new tab says so the same way everywhere: it carries the ↗ mark, tells a screen reader it opens a new tab, and never opens a new tab without it.
 
