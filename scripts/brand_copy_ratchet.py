@@ -18,6 +18,7 @@ ROOTS = (
     REPO / "services",
     REPO / "src",
     REPO / "config" / "claude_md_template.txt",
+    REPO / "docs" / "api-reference.md",
 )
 SUFFIXES = {".py", ".ts", ".tsx", ".js", ".html", ".jinja", ".md", ".txt"}
 SKIP_DIRS = {"tests", "__tests__", "testing", "node_modules", "vendor", "spa", "__pycache__", "fonts"}
@@ -25,7 +26,6 @@ GENERATED = {"routeTree.gen.ts", "schema.d.ts"}
 
 PRODUCT_NAME = re.compile(r"\bAgnes\b(?!\.app\b| CLI\b| Cowork\b| Desktop\b)")
 MARKUP_COMMENTS = re.compile(r"\{#.*?#\}|<!--.*?-->", re.DOTALL)
-SCRIPT_COMMENTS = re.compile(r"/\*.*?\*/|(?<![:\w\\])//[^\n]*", re.DOTALL)
 PY_STRING_TOKENS = {token.STRING, getattr(token, "FSTRING_MIDDLE", token.STRING)}
 
 
@@ -59,13 +59,47 @@ def _python_strings(text: str) -> str:
     return "\n".join(tok.string for tok in tokens if tok.type in PY_STRING_TOKENS and tok.start[0] not in skip)
 
 
+def _strip_script_comments(text: str) -> str:
+    kept: list[str] = []
+    quote = ""
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if quote:
+            kept.append(char)
+            if char == "\\" and i + 1 < len(text):
+                kept.append(text[i + 1])
+                i += 2
+                continue
+            if char == quote:
+                quote = ""
+            i += 1
+            continue
+        if char in "'\"`":
+            quote = char
+            kept.append(char)
+            i += 1
+            continue
+        if text.startswith("//", i):
+            end = text.find("\n", i)
+            i = len(text) if end == -1 else end
+            continue
+        if text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = len(text) if end == -1 else end + 2
+            continue
+        kept.append(char)
+        i += 1
+    return "".join(kept)
+
+
 def visible_text(path: Path) -> str:
     text = path.read_text(encoding="utf-8", errors="ignore")
     if path.suffix == ".py":
         return _python_strings(text)
     text = MARKUP_COMMENTS.sub("", text)
     if path.suffix in {".ts", ".tsx", ".js"}:
-        text = SCRIPT_COMMENTS.sub("", text)
+        text = _strip_script_comments(text)
     return text
 
 
@@ -89,13 +123,18 @@ def counts() -> dict[str, int]:
     return found
 
 
+def lowered(current: dict[str, int]) -> dict[str, int]:
+    baseline = json.loads(BASELINE.read_text())
+    return {path: min(n, baseline[path]) for path, n in current.items() if path in baseline}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--write", action="store_true")
     args = parser.parse_args()
     current = counts()
     if args.write:
-        BASELINE.write_text(json.dumps(current, indent=1, sort_keys=True) + "\n")
+        BASELINE.write_text(json.dumps(lowered(current), indent=1, sort_keys=True) + "\n")
     print(sum(current.values()), "hardcoded product names in", len(current), "files")
 
 

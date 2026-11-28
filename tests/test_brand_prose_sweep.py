@@ -146,10 +146,9 @@ def test_hardcoded_product_name_only_goes_down():
     grew = {path: (baseline[path], n) for path, n in current.items() if path in baseline and n > baseline[path]}
     assert not grew, f"hardcoded 'Agnes' added (baseline, now): {grew}. {fix}"
     added = {path: n for path, n in current.items() if path not in baseline}
-    vanished = sum(n for path, n in baseline.items() if path not in current)
-    assert sum(added.values()) <= vanished, (
+    assert not added, (
         f"hardcoded 'Agnes' in files the baseline doesn't know: {added}. {fix} "
-        "(a renamed file keeps its count from the file it replaced)"
+        "A renamed file moves its entry to the new path in tests/brand_copy_ratchet_baseline.json."
     )
     total, ceiling = sum(current.values()), sum(baseline.values())
     assert total <= ceiling, (

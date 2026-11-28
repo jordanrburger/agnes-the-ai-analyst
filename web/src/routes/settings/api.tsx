@@ -7,6 +7,7 @@ import { apiSections } from '../../features/me-profile/sections'
 import { useTokensQuery } from '../../features/me-profile/tokens'
 import { settingsNav, SettingsPending } from '../../features/settings/nav'
 import { DetailPage, useLookNext } from '../../patterns'
+import { brandNames } from '../../brand'
 
 export const Route = createFileRoute('/settings/api')({
   pendingComponent: SettingsPending,
@@ -42,7 +43,7 @@ function SettingsApiRoute() {
         apiSections({
           profile,
           api,
-          brand: bootstrap.instance.brand_short || bootstrap.instance.brand,
+          brand: brandNames(bootstrap.instance).short,
           tokens,
           creatingToken,
           onCreateToken: () => setCreatingToken(true),

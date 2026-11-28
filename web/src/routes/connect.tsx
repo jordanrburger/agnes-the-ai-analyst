@@ -28,8 +28,7 @@ function ConnectRoute() {
   const search = Route.useSearch()
   const client = useMemo(() => homeApi(api), [api])
   const query = useQuery({ queryKey: ['home', 'page'], queryFn: () => client.page() })
-  const brand = brandNames(bootstrap.instance).full
-  const brandShort = bootstrap.instance.brand_short || brand
+  const { full: brand, short: brandShort } = brandNames(bootstrap.instance)
   const data = query.data
   const selection = useToolSelection(data, search.tool ?? null)
 
