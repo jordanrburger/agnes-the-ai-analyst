@@ -1,3 +1,3 @@
 ### Fixed
 
-- **Workflows:** the activation dialog opens once its readiness check and the versions it compares have loaded, instead of opening short and growing a few seconds later, so the Activate button no longer moves under the pointer after Save and activate or an activation link.
+- **Workflows:** while the activation dialog loads its readiness check and the versions it compares, it shows a placeholder and no buttons, so Activate and Cancel appear once, in their final place, instead of moving down under the pointer a few seconds after Save and activate or an activation link.

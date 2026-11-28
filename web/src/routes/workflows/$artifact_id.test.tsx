@@ -1148,7 +1148,8 @@ describe('Workflow detail', () => {
 
   it('opens both the activation and the designer from one link, and consumes both', async () => {
     const rendered = renderAt(`${PAGE}?designer=1&activate=2`)
-    const dialog = await screen.findByRole('dialog', { name: 'Activate version 2?' })
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Activate version 2?')).toBeInTheDocument()
     await waitFor(() => expect(rendered.router.state.location.searchStr).toBe(''))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     expect(await screen.findByRole('dialog', { name: 'Designer' })).toBeInTheDocument()

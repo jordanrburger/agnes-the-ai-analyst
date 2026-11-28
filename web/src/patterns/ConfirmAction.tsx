@@ -1,6 +1,7 @@
 import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { DialogShell } from './DialogShell'
+import { StateView } from './StateView'
 
 export interface ConfirmActionProps {
   open: boolean
@@ -19,6 +20,7 @@ export interface ConfirmActionProps {
   /** Id of the field to focus when the dialog opens (default: Cancel). */
   initialFocusId?: string
   error?: string
+  loading?: string
 }
 
 export function ConfirmAction({
@@ -37,6 +39,7 @@ export function ConfirmAction({
   onConfirm,
   initialFocusId,
   error,
+  loading,
 }: ConfirmActionProps) {
   return (
     <DialogShell
@@ -47,23 +50,25 @@ export function ConfirmAction({
       initialFocusId={initialFocusId}
       error={error}
       actions={
-        <>
-          <Button type="button" variant="invisible" onClick={onCancel}>
-            {cancelLabel}
-          </Button>
-          <Button
-            type="button"
-            variant={tone === 'danger' ? 'danger' : 'primary'}
-            disabled={busy || confirmDisabled}
-            disabledReason={!busy && confirmDisabled ? confirmDisabledReason : undefined}
-            onClick={onConfirm}
-          >
-            {busy && busyLabel ? busyLabel : confirmLabel}
-          </Button>
-        </>
+        loading ? null : (
+          <>
+            <Button type="button" variant="invisible" onClick={onCancel}>
+              {cancelLabel}
+            </Button>
+            <Button
+              type="button"
+              variant={tone === 'danger' ? 'danger' : 'primary'}
+              disabled={busy || confirmDisabled}
+              disabledReason={!busy && confirmDisabled ? confirmDisabledReason : undefined}
+              onClick={onConfirm}
+            >
+              {busy && busyLabel ? busyLabel : confirmLabel}
+            </Button>
+          </>
+        )
       }
     >
-      {children}
+      {loading ? <StateView state="loading" message={loading} /> : children}
     </DialogShell>
   )
 }
