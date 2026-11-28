@@ -49,7 +49,6 @@ function sampleColumns(rows: SampleRow[]): Column<SampleRow>[] {
 
 function errorText(body: unknown, fallback: string): string {
   const detail = (body as { detail?: unknown } | null)?.detail
-  if (typeof detail === 'string' && detail) return detail
   if (detail && typeof detail === 'object') {
     const { hint, message, reason, columns } = detail as {
       columns?: unknown

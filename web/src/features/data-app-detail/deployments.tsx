@@ -13,7 +13,7 @@ import { Check, Pencil, ShieldOff, StickyNote, Undo2 } from '@keboola/design/ico
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
-import { humanError, loadFailureReason } from '../../api/errorMessages'
+import { humanError } from '../../api/errorMessages'
 import {
   AppLink,
   CodeBlock,
@@ -645,20 +645,19 @@ export function DeploymentsSection({
           ? 'Newest first. A draft records no commit, so there is nothing to roll back to.'
           : 'Newest first. Roll back to any earlier version that deployed. Approve a version in its details to mark it as safe to go back to, and add a note to warn people off one.'}
       </p>
-      <IndexBody
-        columns={columns}
-        rows={rows}
-        rowKey={(d) => d.id}
-        state={list.isPending ? 'loading' : list.isError && !list.data ? 'failed' : 'ready'}
-        tableClassName="ds-table"
-        messages={{
-          loading: 'Loading…',
-          empty: 'No deployments yet.',
-          failed: `Couldn't load the deployments. ${loadFailureReason(list.error)}`,
-        }}
-        onRetry={() => void list.refetch()}
-        view="table"
-      />
+      {list.isError && !list.data ? (
+        <LoadFailed what="the deployments" query={list} />
+      ) : (
+        <IndexBody
+          columns={columns}
+          rows={rows}
+          rowKey={(d) => d.id}
+          state={list.isPending ? 'loading' : 'ready'}
+          tableClassName="ds-table"
+          messages={{ loading: 'Loading…', empty: 'No deployments yet.' }}
+          view="table"
+        />
+      )}
       {detailId && (
         <DeploymentDetailDialog
           api={api}
