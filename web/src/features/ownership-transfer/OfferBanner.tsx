@@ -6,7 +6,7 @@ import { settledText, useOfferDecision } from './useOfferDecision'
 export interface OfferBannerProps {
   api: ApiClient
   artifactId: string
-  offer: OwnershipOffer
+  offer: OwnershipOffer | null
   look?: 'page'
 }
 
@@ -19,7 +19,7 @@ export function OfferBanner({ api, artifactId, offer, look }: OfferBannerProps) 
       </Note>
     )
   }
-  if (offer.status !== 'pending') return null
+  if (!offer || offer.status !== 'pending') return null
   const act = (kind: 'accept' | 'decline') => {
     if (decision.pending) return
     decision.decide(offer.id, kind)
