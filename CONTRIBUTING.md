@@ -1139,15 +1139,17 @@ to be on the list (`tests/test_exhaustiveness_gate.py`).
 
 ### Frontend toolchain (web/)
 
-Only needed if your change touches `web/`. Any Node with corepack
+Only needed if your change touches `web/`. Node >= 22.13 with corepack, the
+minimum pnpm 11.9.0 itself runs on
 (`corepack enable && corepack prepare pnpm@11.9.0 --activate`), then
 `pnpm --dir web install`. The Node version is pinned once, in `.nvmrc` and
 `devEngines.runtime` of `web/package.json`: `pnpm install` downloads that
 Node into `web/node_modules` and every `pnpm` script and `pnpm exec` runs on
 it, whatever `node` is on `PATH`, so local runs match CI and the Docker image.
-Run tools through `pnpm`, not a bare `node node_modules/...`. Behind a proxy
-or a Node mirror, set pnpm's `node-download-mirrors` globally; offline, the
-first install needs the Node archive from the pnpm store. The one command that mirrors CI is
+Run tools through `pnpm`, not a bare `node node_modules/...`. The first
+install on a machine downloads the Node archive from the URL in
+`web/pnpm-lock.yaml` (`nodejs.org`); after that it comes from the pnpm store,
+also offline. The one command that mirrors CI is
 `pnpm --dir web check` (oxfmt + oxlint, the
 Agnes ESLint rules, tsc, vitest, vite build; `pnpm --dir web precheck` applies
 the fixes). The post-edit hook runs eslint and oxlint `--fix` + oxfmt on every edited
