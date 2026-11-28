@@ -11,7 +11,7 @@ from decimal import Decimal
 import pytest
 
 from app.api.mcp_policy import CallerAuthority
-from app.services.passthrough_call import Attribution, PassthroughContext, PassthroughOutcome
+from app.services.passthrough_call import UPSTREAM_ERROR, Attribution, PassthroughContext, PassthroughOutcome
 from connectors.mcp.client import ToolCallResult
 from src.artifacts.mcp_fetch import (
     FetchLimits,
@@ -1552,3 +1552,96 @@ def test_answers_past_the_byte_budget_or_in_an_unshared_scope_are_not_shared():
     asyncio.run(scenario())
     assert [call[1] for call in calls] == [{"page": 1}, {"page": 2}, {"page": 2}, {"page": 1}]
     assert len(dispatch._calls) == 1
+
+
+def _cursor_transport(pages: int = 3, fail_on: int | None = None):
+    sent: list[dict] = []
+
+    async def transport(source, tool_name, arguments=None, **kwargs):
+        sent.append(dict(arguments or {}))
+        if len(sent) == fail_on:
+            raise ConnectionError("upstream reset")
+        page = int(str((arguments or {}).get("after") or "1@0").split("@")[0])
+        more = page < pages
+        data = {"items": [{"id": page}], "next": f"{page + 1}@{len(sent)}" if more else None, "more": more}
+        return ToolCallResult(text="{}", data=data, is_error=False)
+
+    return transport, sent
+
+
+def _passthrough(transport, audit: list):
+    async def call(tool_id, arguments, ctx, before_dispatch=None):
+        held = await before_dispatch() if before_dispatch is not None else None
+        if held is not None:
+            return held
+        forward = run_dispatch.active().forwarding(transport)
+        try:
+            result = await forward(
+                CRM,
+                tool_id,
+                arguments=dict(arguments),
+                caller_user_id=ctx.authority.user_id,
+                reader_credential_only=True,
+                max_text_bytes=ctx.max_response_bytes,
+            )
+        except Exception as exc:
+            return PassthroughOutcome(UPSTREAM_ERROR, "upstream_error", str(exc))
+        audit.append(dict(arguments))
+        return _ok(result.data)
+
+    return call
+
+
+def _entry(dispatch, fetches, transport):
+    audit: list = []
+    charged: list = []
+    token = run_dispatch._ACTIVE.set(dispatch)
+    try:
+        with run_dispatch.reused() as reused:
+            run = _run(fetches, _passthrough(transport, audit), budget=lambda key, cap: charged.append(key) or True)
+    finally:
+        run_dispatch._ACTIVE.reset(token)
+    return run, audit, charged, reused
+
+
+def test_two_entries_walking_the_same_cursor_fetch_read_the_upstream_once_and_each_audit_their_pages():
+    transport, sent = _cursor_transport(3)
+    dispatch = SharedDispatch(_signed_in)
+    first, first_audit, first_charged, first_reused = _entry(dispatch, [_cursor_fetch()], transport)
+    second, second_audit, second_charged, second_reused = _entry(dispatch, [_cursor_fetch(name="other")], transport)
+    assert len(sent) == 3
+    assert first.fetches["issues"].complete
+    assert second.fetches["other"].rows == first.fetches["issues"].rows == ((1, None), (2, None), (3, None))
+    assert second_audit == first_audit and len(first_audit) == 3
+    assert len(first_charged) == len(second_charged) == 3
+    assert (len(first_reused), len(second_reused)) == (0, 3)
+
+
+def test_a_follower_of_a_failed_walk_walks_alone_from_page_one_with_its_own_cursors():
+    transport, sent = _cursor_transport(3, fail_on=2)
+    dispatch = SharedDispatch(_signed_in)
+    run = _entry(dispatch, [_cursor_fetch(), _cursor_fetch(name="twin")], transport)[0]
+    assert run.fetches["issues"].kind == UPSTREAM_ERROR
+    assert run.fetches["twin"].rows == ((1, None), (2, None), (3, None))
+    assert [call.get("after") for call in sent] == [None, "2@1", None, "2@3", "3@4"]
+
+
+def test_a_cursor_walk_under_another_credential_is_walked_again():
+    transport, sent = _cursor_transport(3)
+    credential = {"u1": "oauth-token-1"}
+    dispatch = SharedDispatch(lambda _source, user_id: credential.get(user_id))
+    first = _entry(dispatch, [_cursor_fetch()], transport)[0]
+    credential["u1"] = "oauth-token-2"
+    second = _entry(dispatch, [_cursor_fetch()], transport)[0]
+    assert len(sent) == 6
+    assert [call.get("after") for call in sent[3:]] == [None, "2@4", "3@5"]
+    assert second.fetches["issues"].rows == first.fetches["issues"].rows
+
+
+def test_an_incomplete_cursor_walk_is_not_shared():
+    transport, sent = _cursor_transport(3)
+    dispatch = SharedDispatch(_signed_in)
+    first = _entry(dispatch, [_cursor_fetch(max_pages=2)], transport)[0]
+    _entry(dispatch, [_cursor_fetch(max_pages=2)], transport)
+    assert (first.fetches["issues"].complete, first.fetches["issues"].reason) == (False, "page_cap")
+    assert len(sent) == 4 and not dispatch._walks and dispatch._stored == 0

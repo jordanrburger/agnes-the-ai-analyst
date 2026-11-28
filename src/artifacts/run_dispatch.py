@@ -8,9 +8,10 @@ import json
 import threading
 from concurrent.futures import Future
 from datetime import UTC, datetime
-from typing import Any, Awaitable, Callable, Iterator
+from typing import Any, Awaitable, Callable, Iterator, NamedTuple, TypeVar
 
 Forward = Callable[..., Awaitable[Any]]
+R = TypeVar("R")
 Identity = Callable[[dict[str, Any], str], str | None]
 
 _KEYED = ("caller_user_id", "caller_agent_id", "reader_credential_only", "max_text_bytes")
@@ -24,6 +25,19 @@ _PAUSED: contextvars.ContextVar[bool] = contextvars.ContextVar("artifact_run_dis
 _REUSED: contextvars.ContextVar[list[datetime] | None] = contextvars.ContextVar(
     "artifact_run_dispatch_reused", default=None
 )
+_WALK: contextvars.ContextVar[_Recording | _Replay | None] = contextvars.ContextVar(
+    "artifact_run_dispatch_walk", default=None
+)
+
+
+class WalkRestart(Exception):
+    pass
+
+
+class _Page(NamedTuple):
+    key: str
+    result: Any
+    fetched_at: datetime
 
 
 def _retained_bytes(result: Any) -> int:
@@ -47,9 +61,45 @@ class SharedDispatch:
         self._max_bytes = max_bytes
         self._stored = 0
         self._waiting: dict[str, int] = {}
+        self._walks: dict[str, Future] = {}
+
+    async def walk(self, key: str, run: Callable[[], Awaitable[R]], complete: Callable[[R], bool]) -> R:
+        with self._lock:
+            pending = self._walks.get(key)
+            leads = pending is None and (self._max_bytes is None or self._stored < self._max_bytes)
+            if leads:
+                pending = Future()
+                pending.set_running_or_notify_cancel()
+                self._walks[key] = pending
+        if pending is None:
+            return await run()
+        if leads:
+            recording = _Recording(self, key, pending)
+            published = False
+            token = _WALK.set(recording)
+            try:
+                result = await run()
+                published = complete(result)
+                return result
+            finally:
+                _WALK.reset(token)
+                recording.finish(published)
+        pages = await asyncio.wrap_future(pending)
+        if pages is not None:
+            token = _WALK.set(_Replay(self, pages))
+            try:
+                return await run()
+            except WalkRestart:
+                pass
+            finally:
+                _WALK.reset(token)
+        return await run()
 
     def forwarding(self, forward: Forward) -> Forward:
         async def shared(source: dict[str, Any], tool_name: str, arguments: Any = None, **kwargs: Any) -> Any:
+            walk = _WALK.get()
+            if walk is not None:
+                return await walk.forward(forward, source, tool_name, arguments, kwargs)
             if _PAUSED.get():
                 return await forward(source, tool_name, arguments, **kwargs)
             key = await self._key(source, tool_name, arguments, kwargs)
@@ -133,6 +183,10 @@ class SharedDispatch:
             self._stored += size
             return True
 
+    def _release(self, size: int) -> None:
+        with self._lock:
+            self._stored = max(0, self._stored - size)
+
     def _drop(self, key: str, pending: Future) -> None:
         self._forget(key, pending)
         pending.set_result(_NOT_SHARED)
@@ -172,6 +226,82 @@ class SharedDispatch:
             )
         except (TypeError, ValueError):
             return None
+
+
+class _Recording:
+    def __init__(self, dispatch: SharedDispatch, key: str, pending: Future) -> None:
+        self._dispatch = dispatch
+        self._key = key
+        self._pending = pending
+        self._pages: list[_Page] = []
+        self._reserved = 0
+        self._spoiled = False
+
+    async def forward(
+        self, forward: Forward, source: dict[str, Any], tool_name: str, arguments: Any, kwargs: dict[str, Any]
+    ) -> Any:
+        key = None if self._spoiled else await self._dispatch._key(source, tool_name, arguments, kwargs)
+        result = await forward(source, tool_name, arguments, **kwargs)
+        if self._spoiled:
+            return result
+        if key is None or getattr(result, "is_error", False) or getattr(result, "too_large", False):
+            self._spoil()
+            return result
+        fetched_at = datetime.now(UTC)
+        size = _retained_bytes(result)
+        if not self._dispatch._reserve(size):
+            self._spoil()
+            return result
+        self._reserved += size
+        try:
+            kept = await asyncio.to_thread(copy.deepcopy, result)
+        except Exception:
+            self._spoil()
+            return result
+        self._pages.append(_Page(key, kept, fetched_at))
+        return result
+
+    def _spoil(self) -> None:
+        self._spoiled = True
+        self._pages = []
+        self._dispatch._release(self._reserved)
+        self._reserved = 0
+
+    def finish(self, published: bool) -> None:
+        kept = published and not self._spoiled and bool(self._pages)
+        if not kept:
+            self._spoil()
+            with self._dispatch._lock:
+                if self._dispatch._walks.get(self._key) is self._pending:
+                    del self._dispatch._walks[self._key]
+        self._pending.set_result(tuple(self._pages) if kept else None)
+
+
+class _Replay:
+    def __init__(self, dispatch: SharedDispatch, pages: tuple[_Page, ...]) -> None:
+        self._dispatch = dispatch
+        self._pages = pages
+        self._next = 0
+        self.broken = False
+
+    async def forward(
+        self, forward: Forward, source: dict[str, Any], tool_name: str, arguments: Any, kwargs: dict[str, Any]
+    ) -> Any:
+        key = None if self.broken else await self._dispatch._key(source, tool_name, arguments, kwargs)
+        if key is None or self._next >= len(self._pages) or self._pages[self._next].key != key:
+            self.broken = True
+            raise WalkRestart("the shared walk does not match this fetch")
+        page = self._pages[self._next]
+        self._next += 1
+        reused = _REUSED.get()
+        if reused is not None:
+            reused.append(page.fetched_at)
+        return await asyncio.to_thread(copy.deepcopy, page.result)
+
+
+def walk_restarted() -> bool:
+    walk = _WALK.get()
+    return isinstance(walk, _Replay) and walk.broken
 
 
 def active() -> SharedDispatch | None:

@@ -226,10 +226,9 @@ def effective_max_pages(fetch: dict[str, Any], limits: FetchLimits) -> Any:
     return min(declared, limits.max_pages)
 
 
-def fetch_digest(fetch: dict[str, Any], run_date: date, limits: FetchLimits | None = None) -> str:
+def _semantics(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> list[Any]:
     resolved = resolve_arguments(fetch.get("arguments") or {}, run_date)
     material = [
-        fetch.get("name"),
         fetch.get("source"),
         fetch.get("tool"),
         resolved,
@@ -237,14 +236,29 @@ def fetch_digest(fetch: dict[str, Any], run_date: date, limits: FetchLimits | No
         fetch.get("columns"),
         fetch.get("paging"),
         fetch.get("incomplete_path"),
-        effective_max_pages(fetch, limits or FetchLimits()),
+        effective_max_pages(fetch, limits),
         fetch.get("dedupe_on"),
     ]
     if fetch.get("missing_rows_are_empty") is True:
         material.append(["missing_rows_are_empty", True])
     if fetch.get("key_column") is not None:
         material.append(["key_column", fetch.get("key_column")])
+    return material
+
+
+def fetch_digest(fetch: dict[str, Any], run_date: date, limits: FetchLimits | None = None) -> str:
+    material = [fetch.get("name"), *_semantics(fetch, run_date, limits or FetchLimits())]
     return hashlib.sha256(_canonical(material).encode("utf-8")).hexdigest()
+
+
+def _walk_key(fetch: dict[str, Any], run_date: date, limits: FetchLimits) -> str | None:
+    paging = fetch.get("paging")
+    if not isinstance(paging, dict) or "cursor_arg" not in paging:
+        return None
+    try:
+        return _canonical(_semantics(fetch, run_date, limits))
+    except (FetchSpecError, TypeError, ValueError):
+        return None
 
 
 def _set_digest(pairs: Iterable[tuple[str, str | None]]) -> str:
@@ -812,6 +826,8 @@ async def _page(
                     replace(ctx, max_response_bytes=page_cap, executor=state.pool, sessions=state.sessions),
                     before_dispatch=reserve,
                 )
+        if run_dispatch.walk_restarted():
+            raise run_dispatch.WalkRestart("the shared walk does not match this fetch")
         _check_deadline(state)
         wait = state.retry_wait(outcome)
         if wait is None:
@@ -881,6 +897,20 @@ def _flag(spec: _Spec, data: Any, path: str) -> bool:
 
 
 async def _fetch_one(
+    fetch: dict[str, Any], principal: Any, *, run_date: date, state: _RunState, **kwargs: Any
+) -> FetchResult:
+    sharing = run_dispatch.active()
+    key = _walk_key(fetch, run_date, state.limits) if sharing is not None else None
+
+    def walk() -> Awaitable[FetchResult]:
+        return _walk(fetch, principal, run_date=run_date, state=state, **kwargs)
+
+    if sharing is None or key is None:
+        return await walk()
+    return await sharing.walk(key, walk, lambda result: result.ok and result.complete)
+
+
+async def _walk(
     fetch: dict[str, Any],
     principal: Any,
     *,
@@ -1011,6 +1041,9 @@ async def _fetch_one(
                         report(pages, _expected_pages(spec, pages, first_page, last_hinted, last_allowed))
                     page_number += 1
             _check_deadline(state)
+    except run_dispatch.WalkRestart:
+        state.run_bytes -= tally.bytes
+        raise
     except FetchSpecError as exc:
         return FetchResult(name, INVALID, columns, reason=exc.code, message=str(exc), pages=pages, digest=digest)
     except _Failure as exc:
