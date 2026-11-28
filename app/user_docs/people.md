@@ -552,7 +552,8 @@ a holiday cover sees who is out on which days, including a half day at either en
 most 50 absences in a range, earliest first; when there are more the search says so, and a shorter
 range shows the rest. Without the range,
 `--view away` lists who is away today. A server older than this release would ignore the range, so the
-CLI refuses it there. The MCP tool `directory_search` takes the same range as `away_from` and `away_to`.
+CLI refuses it there. The MCP tool `directory_search` takes the same range as `away_from` and `away_to`. The
+chat uses the same search: ask it who is away next week or over the holidays.
 
 The MCP tools are `directory_search`, `directory_units`, `directory_route`, `directory_person`,
 `directory_unit` (pass the unit's name or path as `unit`), `directory_groups`, `directory_group` (the group's id only; find it with `directory_groups`), `directory_reporting_lines` (also takes `access_group`), `directory_resolve`, `directory_changes`, `directory_job_description`, `directory_job_description_set`,

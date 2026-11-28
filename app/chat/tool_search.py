@@ -193,7 +193,8 @@ TOOL_GROUPS: tuple[ToolGroup, ...] = (
     ToolGroup(
         id="people",
         sentence=(
-            "For people and colleagues (the directory, who handles what, capabilities, your Sharing Rules) there are dedicated "
+            "For people and colleagues (the directory, who handles what, who is away and when, capabilities, your Sharing "
+            "Rules) there are dedicated "
             "tools: find them with tool search."
         ),
         prefixes=("directory_", "capabilit"),
