@@ -391,8 +391,9 @@ export function CommentsBody({
   const { query, filter, remove, threads, visible, selection, reveal, setReveal, showAll, places } =
     state
   const unsorted = useRef<string | null>(null)
+  const loading = query.isPending || !!ctx.pagesPending
   useEffect(() => {
-    if (!reveal) return
+    if (!reveal || loading) return
     if (!visible.some((t) => t.id === reveal)) {
       if (threads.some((t) => t.id === reveal)) showAll()
       return
@@ -402,7 +403,7 @@ export function CommentsBody({
     setReveal(null)
     unsorted.current = places ? null : reveal
     bringIntoView(node)
-  }, [reveal, visible, threads, showAll, setReveal, places])
+  }, [reveal, loading, visible, threads, showAll, setReveal, places])
   useEffect(() => {
     const id = unsorted.current
     if (!places || !id) return
@@ -440,7 +441,7 @@ export function CommentsBody({
           }}
         />
       )}
-      {query.isPending || ctx.pagesPending ? (
+      {loading ? (
         <StateView state="loading" message="Loading comments…" />
       ) : query.isError ? (
         <StateView

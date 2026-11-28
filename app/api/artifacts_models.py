@@ -338,7 +338,7 @@ class ArtifactViewerContext(_Out):
     )
     has_pages: bool = Field(
         default=False,
-        description="It has a subpage besides its home page that is not in the trash; false when trashed.",
+        description="It has a published subpage besides its home page that is not in the trash; false when trashed or when knowledge spaces are off.",
     )
     is_space: bool = Field(default=False, description="It is a Space; false when trashed.")
     knowledge_spaces_enabled: bool = Field(

@@ -28505,7 +28505,7 @@
           },
           "has_pages": {
             "default": false,
-            "description": "It has a subpage besides its home page that is not in the trash; false when trashed.",
+            "description": "It has a published subpage besides its home page that is not in the trash; false when trashed or when knowledge spaces are off.",
             "title": "Has Pages",
             "type": "boolean"
           },
