@@ -15,6 +15,8 @@ import {
 } from './pageScroll'
 
 const RESTORE_WINDOW_MS = 2000
+const RESUME_HOLD_MS = 1500
+const RESUME_TRIES = 60
 
 type FrameRef = (node: HTMLIFrameElement | null) => void
 
@@ -73,6 +75,8 @@ export function usePageScroll({
   onOffsetRef.current = onOffset
   const lastY = useRef(0)
   const resume = useRef<number | null>(null)
+  const resumeAt = useRef<number | null>(null)
+  const resumedAt = useRef(0)
   const holdingRef = useRef(holding)
   holdingRef.current = holding
   const shownIn = useRef<HTMLIFrameElement | null>(null)
@@ -96,6 +100,7 @@ export function usePageScroll({
     setLooping(false)
     setFrom(null)
     resume.current = null
+    resumeAt.current = null
     guard.reset()
   }, [frame, guard])
 
@@ -134,6 +139,7 @@ export function usePageScroll({
       }
       const request = scrollIntoRequest(msg)
       if (!request || !activeRef.current) return
+      if (Date.now() - resumedAt.current < RESUME_HOLD_MS) return
       const target = scrollTarget(viewportOf(frame), request)
       if (target === null) return
       window.scrollTo({
@@ -170,6 +176,7 @@ export function usePageScroll({
     const resumed = resume.current
     resume.current = null
     const y = resumed ?? (start > 0 ? start : (fresh ?? 0))
+    resumeAt.current = resumed
     const view = viewportOf(frame)
     const top = scrollTarget(view, { top: y, bottom: y, block: 'start', smooth: false }) ?? 0
     window.scrollTo({ top: y > 0 ? top : 0, behavior: 'instant' })
@@ -195,6 +202,34 @@ export function usePageScroll({
     }
   }, [active, frame])
 
+  const height = active && report ? report.height : null
+  useLayoutEffect(() => {
+    const target = resumeAt.current
+    if (target === null || height === null || !frame || height < target) return
+    resumeAt.current = null
+    let tries = RESUME_TRIES
+    let pending = 0
+    const apply = () => {
+      pending = 0
+      resumedAt.current = Date.now()
+      const top =
+        scrollTarget(viewportOf(frame), {
+          top: target,
+          bottom: target,
+          block: 'start',
+          smooth: false,
+        }) ?? 0
+      window.scrollTo({ top, behavior: 'instant' })
+      tries -= 1
+      if (Math.abs(window.scrollY - top) > 2 && tries > 0)
+        pending = window.requestAnimationFrame(apply)
+    }
+    apply()
+    return () => {
+      if (pending) window.cancelAnimationFrame(pending)
+    }
+  }, [height, frame])
+
   const restore = useCallback(
     (y: number, target: HTMLIFrameElement | null) => {
       if (target !== frame) {
@@ -211,5 +246,5 @@ export function usePageScroll({
     [frame],
   )
 
-  return { active, height: active && report ? report.height : null, track, restore }
+  return { active, height, track, restore }
 }
