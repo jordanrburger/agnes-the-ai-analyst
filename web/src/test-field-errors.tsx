@@ -50,6 +50,10 @@ function isFieldAlert(alert: HTMLElement, control: HTMLElement): boolean {
   return group !== null && group.contains(control) && group.querySelectorAll(CONTROLS).length === 1
 }
 
+function isUnderAnyField(alert: HTMLElement): boolean {
+  return alert.parentElement?.querySelectorAll(CONTROLS).length === 1
+}
+
 export function alertsAt(control: HTMLElement): HTMLElement[] {
   return screen.queryAllByRole('alert').filter((alert) => isFieldAlert(alert, control))
 }
@@ -70,7 +74,7 @@ export async function expectAtField(control: HTMLElement) {
 
 export async function expectFormLevel(control: HTMLElement) {
   const alert = await waitFor(() => {
-    const found = screen.queryAllByRole('alert').find((el) => !isFieldAlert(el, control))
+    const found = screen.queryAllByRole('alert').find((el) => !isUnderAnyField(el))
     expect(found).toBeDefined()
     return found
   })
