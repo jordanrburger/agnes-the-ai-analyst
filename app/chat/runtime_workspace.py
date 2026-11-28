@@ -338,7 +338,7 @@ def _require_background_candidate(session) -> None:
         raise WorkspaceTransferError("Workspace is already prepared; background imports never replace it")
 
 
-def install_prepared(session, repo, *, dry_run: bool = False) -> tuple[int, int]:
+def install_prepared(session, repo, *, dry_run: bool = False, owned=lambda: True) -> tuple[int, int]:
     from app.chat.runtime_handoff import (
         ENGINE_REF_PREFIX,
         MARK_HANDOFF_FROM_ENGINE,
@@ -358,7 +358,11 @@ def install_prepared(session, repo, *, dry_run: bool = False) -> tuple[int, int]
     size = (len(files), sum(len(data) for data in files.values()))
     if dry_run:
         return size
+    if not owned():
+        raise WorkspaceTransferError("Chat ownership was lost before the install; nothing was changed")
     restore_workspace(session.id, workspace_dir(session), revision=current)
+    if not owned():
+        raise WorkspaceTransferError("Chat ownership was lost during the install; the chat stays prepared")
     mark(session.id, MARK_OUTPUTS_RESTORED)
     if not marked(session.id, MARK_OUTPUTS_RESTORED):
         raise WorkspaceTransferError("Restored workspace could not be recorded; the chat stays prepared")

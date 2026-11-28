@@ -52,14 +52,18 @@ files and bytes were restored, the conversations skipped and those that
 failed, each with a reason.
 
 The command takes the conversation's chat ownership for the time of the
-install, so a chat that is open right now is skipped with `live gateway owner`;
-run the command again later for those. A failed conversation keeps its
+install and keeps renewing it, so a chat that is open right now is skipped with
+`live gateway owner`; run the command again later for those. It refuses to
+install unless the `chat_durable_turns` switch is on, because only with it does
+the chat start honor that ownership. A conversation whose ownership is lost
+during the install is reported as failed and is not switched. A failed conversation keeps its
 snapshot and workspace unchanged: a snapshot whose conversation changed after
 the export stays prepared and needs an operator, as on a normal chat start.
 The exit status is 1 when any conversation failed. The command is safe to
 repeat: an installed conversation is native and is not selected again.
-Restoring needs disk space for the restored files next to the snapshot; the
-`bytes` of the dry run is that amount.
+Restoring needs disk space for the restored files next to the snapshot. The
+`bytes` of the dry run is their content size; many small files take more space
+on disk than that, so keep a margin.
 
 ## Importing a retained archive
 
