@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ContractView, EditorField } from '../types'
-import { fieldControls, UNCHANGED } from './fields'
+import type { ContractView, EditorCatalogue, EditorField } from '../types'
+import { fieldControls, stepControls, UNCHANGED } from './fields'
 
 const APPROVAL: EditorField = {
   key: 'approval',
@@ -50,7 +50,55 @@ describe('approval control', () => {
   })
 })
 
-describe('an instance workflow’s app job', () => {
+describe('person step control', () => {
+  const PERSON_KINDS = ['person', 'role']
+  const HUMAN: EditorField = {
+    key: 'human',
+    label: 'Person',
+    help: 'Who answers.',
+    control: 'binding',
+    required: true,
+    binding_kinds: PERSON_KINDS,
+  }
+  const FALLBACK: EditorField = {
+    key: 'fallback',
+    label: 'If nobody started the run',
+    help: 'Who answers a run nobody started.',
+    control: 'binding',
+    required: false,
+    binding_kinds: PERSON_KINDS,
+  }
+  const catalogue = {
+    kinds: {
+      human: { label: 'Person step', fields: [HUMAN, FALLBACK], structure: [], yaml_only: [] },
+    },
+  } as unknown as EditorCatalogue
+
+  it('asks whoever started the run and writes the fallback only beside that choice', () => {
+    const body = { human: '$run.starter', task: 'Fox or Jetta?' }
+    const controls = stepControls(catalogue, 'human', body, CTX)
+    expect(controls.map((control) => control.key)).toEqual(['human'])
+    const [control] = controls
+    expect(control!.fields.map((field) => field.label)).toEqual([
+      'Person',
+      'If nobody started the run',
+    ])
+    expect(control!.read(body)).toEqual({ human: '$run.starter', fallback: '~owner' })
+    const shown = control!.fields[1]!.visibleWhen!
+    expect(shown({ human: '$run.starter' })).toBe(true)
+    expect(shown({ human: '$bindings.boss' })).toBe(false)
+    const starter = { human: '$run.starter', fallback: '$bindings.boss' }
+    expect(control!.write!(starter, body)).toBe('$run.starter')
+    expect(control!.also!(starter, body)).toEqual([{ key: 'fallback', value: '$bindings.boss' }])
+    expect(control!.also!({ human: '$run.starter', fallback: '~owner' }, body)).toEqual([])
+    const withFallback = { ...body, fallback: '$bindings.boss' }
+    expect(
+      control!.also!({ human: '$bindings.boss', fallback: '$bindings.boss' }, withFallback),
+    ).toEqual([{ key: 'fallback', value: null }])
+  })
+})
+
+describe('a service workflow’s app job', () => {
   const JOB_CONTRACT: ContractView = {
     name: 'app.run_job',
     title: 'Run a job of an app',
@@ -81,6 +129,7 @@ describe('an instance workflow’s app job', () => {
       ],
       loading: false,
       grant: (app: string, job: string) => `grant ${app}/${job}`,
+      appHelp: (help: string, app: string) => `${help} settings of ${app}`,
     },
   }
 
@@ -101,6 +150,8 @@ describe('an instance workflow’s app job', () => {
         unavailable: 'Runs on its own schedule; set it to manual first',
       },
     ])
+    const appHelp = app!.help as (values: Record<string, string>) => unknown
+    expect(appHelp({ [app!.name]: 'demo-sync' })).toMatch(/settings of demo-sync$/)
     const help = job!.help as (values: Record<string, string>) => unknown
     expect(help({ [job!.name]: 'sync' })).toEqual([
       expect.stringContaining('own schedule'),
@@ -189,7 +240,7 @@ describe('an instance workflow’s app job', () => {
     expect(control!.fields[0]).toMatchObject({
       kind: 'readonly',
       value: 'Nobody',
-      help: 'An instance workflow starts its granted job without an approval.',
+      help: 'A service workflow starts its granted job without an approval.',
     })
   })
 })
@@ -230,37 +281,12 @@ describe('a destination that takes several bindings', () => {
     problems: (key: string) => (key === 'input.to' ? [DUPLICATE] : []),
   }
 
-  it('picks bindings with toggles and writes a list, keeping values it does not offer', () => {
+  it('writes the recipients back, keeping the values it does not offer, and shows their problems', () => {
     const body = { call: 'email.send', input: { to: ['$bindings.ops', 'cfo@example.com'] } }
     const [control] = fieldControls(INPUTS, body, ctx)
-    const [summary, ops, sales] = control!.fields
-    expect(summary).toMatchObject({ kind: 'readonly', label: 'To' })
-    expect(ops).toMatchObject({
-      kind: 'toggle',
-      label: 'Ops (ops@example.com)',
-      problems: [DUPLICATE],
-    })
-    expect(sales).toMatchObject({
-      kind: 'toggle',
-      label: 'Sales (sales@example.com)',
-      problems: [],
-    })
-    expect(control!.read(body)).toEqual({ [ops!.name]: true, [sales!.name]: false })
-    expect(control!.write!({ [ops!.name]: true, [sales!.name]: true }, body)).toEqual([
-      'cfo@example.com',
-      '$bindings.ops',
-      '$bindings.sales',
-    ])
-    expect(
-      control!.write!(
-        { [ops!.name]: false, [sales!.name]: false },
-        { call: 'email.send', input: { to: ['$bindings.ops'] } },
-      ),
-    ).toBeNull()
-    const value = summary!.kind === 'readonly' ? summary!.value : null
-    expect(typeof value === 'function' && value({ [ops!.name]: true })).toBe(
-      'cfo@example.com, Ops (ops@example.com)',
-    )
+    expect(control!.fields.flatMap((field) => field.problems ?? [])).toContain(DUPLICATE)
+    expect(control!.write!(control!.read(body), body)).toEqual(['cfo@example.com', '$bindings.ops'])
+    expect(control!.write!({}, { call: 'email.send', input: { to: ['$bindings.ops'] } })).toBeNull()
   })
 })
 
@@ -277,5 +303,170 @@ describe('a decision’s conditions', () => {
     const body = { switch: [{ when: '$a.ok', do: [] }, { do: [] }, { default: [] }] }
     const keys = fieldControls(WHEN, body, CTX).map((control) => control.key)
     expect(keys).toEqual(['switch.0.when', 'switch.1.when'])
+  })
+})
+
+describe('the tools of a connection', () => {
+  const SCHEMA = {
+    type: 'object',
+    properties: {
+      query: { type: 'string', description: 'What to look for.' },
+      limit: { type: 'integer' },
+    },
+    required: ['query'],
+  }
+  const READ = {
+    name: 'tool.read',
+    title: 'Read with a tool of a connection',
+    effect: 'read',
+    inputs: [
+      { name: 'connection', label: 'Connection', help: '', control: 'binding', required: true },
+      { name: 'tool', label: 'Tool', help: 'The tool.', control: 'text_with_refs', required: true },
+      { name: 'arguments', label: 'Arguments', help: '', type: 'object', required: false },
+    ],
+    destinations: [],
+  } as unknown as ContractView
+  const WRITE = { ...READ, name: 'tool.write', title: 'Change with a tool', effect: 'write' }
+  const choices = new Map([
+    [
+      'crm',
+      {
+        binding: 'crm',
+        connection: 'crm-source',
+        state: 'ready' as const,
+        personalLogin: true,
+        tools: [
+          {
+            name: 'search',
+            description: 'Finds accounts.',
+            schema: SCHEMA,
+            readOnly: true,
+            mayCall: true,
+          },
+          {
+            name: 'create_ticket',
+            description: 'Opens one.',
+            schema: {},
+            readOnly: false,
+            mayCall: true,
+          },
+        ],
+      },
+    ],
+  ])
+  const ctx = {
+    definition: { bindings: { crm: { connection: 'crm-source' } }, do: [] },
+    contracts: new Map([
+      [READ.name, READ],
+      [WRITE.name, WRITE],
+    ]),
+    problems: () => [],
+    connectionTools: choices,
+  }
+  const CALL: EditorField = {
+    key: 'call',
+    label: 'Action',
+    help: 'What it does.',
+    control: 'select',
+    required: true,
+    options: [{ value: 'tool.read', label: 'Read with a tool', group: 'Connections' }],
+  }
+  const INPUTS: EditorField = {
+    key: 'input',
+    label: 'Inputs',
+    help: '',
+    control: 'inputs',
+    required: false,
+  }
+  const read = {
+    call: 'tool.read',
+    input: { connection: '$bindings.crm', tool: 'search', arguments: { query: 'acme', extra: 1 } },
+  }
+
+  it('lists the tools of each connection binding in the action select and writes the step for a pick', () => {
+    const [control] = fieldControls(CALL, {}, ctx)
+    const select = control!.fields[0]!
+    expect(select.kind === 'select' && select.options.map((option) => option.group)).toEqual([
+      'Connections',
+      'Tools of Crm',
+      'Tools of Crm',
+    ])
+    const values = { call: 'connection-tool:crm:create_ticket' }
+    expect(control!.write!(values, { call: 'tool.read' })).toBe('tool.write')
+    expect(control!.also!(values, read)).toEqual([
+      { key: 'input.connection', value: '$bindings.crm' },
+      { key: 'input.tool', value: 'create_ticket' },
+      { key: 'input.arguments', value: null },
+    ])
+    expect(control!.write!({ call: 'connection-tool:crm:search' }, read)).toBe('tool.read')
+    expect(control!.read(read)).toEqual({ call: 'connection-tool:crm:search' })
+  })
+
+  it('picks the tool from the connection and switches between reading and changing', () => {
+    const [, tool] = fieldControls(INPUTS, read, ctx).flatMap((control) => control)
+    const select = tool!.fields[0]!
+    expect(select.kind === 'select' && select.options.map((option) => option.value)).toEqual([
+      'search',
+      'create_ticket',
+    ])
+    const values = { 'input-tool': 'create_ticket' }
+    expect(tool!.write!(values, read)).toBe('create_ticket')
+    expect(tool!.also!(values, read)).toEqual([
+      { key: 'call', value: 'tool.write' },
+      { key: 'input.arguments', value: null },
+    ])
+  })
+
+  it('falls back to a text field that names the reason when the connection’s tools cannot be listed', () => {
+    const lost = new Map([['crm', { ...choices.get('crm')!, state: 'hidden' as const }]])
+    const [, tool] = fieldControls(INPUTS, read, { ...ctx, connectionTools: lost }).flatMap(
+      (control) => control,
+    )
+    expect(tool!.fields[0]).toMatchObject({ kind: 'custom' })
+    expect(JSON.stringify(tool!.fields[0]!.help)).toMatch(/connection you can’t see/)
+  })
+
+  it('draws the arguments from the tool’s schema and keeps what it cannot draw', () => {
+    const [, , args] = fieldControls(INPUTS, read, ctx).flatMap((control) => control)
+    const names = args!.fields.map((field) => field.name)
+    expect(names).toEqual([
+      'input-arguments-query',
+      'input-arguments-limit',
+      'ro-input-arguments-others',
+    ])
+    expect(args!.fields[2]).toMatchObject({ kind: 'readonly', help: 'Changed in the YAML only.' })
+    expect(args!.read(read)).toEqual({
+      'input-arguments-query': 'acme',
+      'input-arguments-limit': '',
+    })
+    expect(
+      args!.write!(
+        { 'input-arguments-query': '$lookup.output.text', 'input-arguments-limit': '5' },
+        read,
+      ),
+    ).toEqual({ query: '$lookup.output.text', limit: 5, extra: 1 })
+  })
+
+  it('offers an agent each read-only tool of a connection that signs in as each person', () => {
+    const TOOLS: EditorField = {
+      key: 'tools',
+      label: 'What the agent may use',
+      help: '',
+      control: 'select',
+      required: false,
+      options: [],
+    }
+    const body = { agent: '$bindings.a', tools: ['$bindings.crm.search', '$bindings.old.gone'] }
+    const [control] = fieldControls(TOOLS, body, ctx)
+    const toggles = control!.fields.filter((field) => field.kind === 'toggle')
+    expect(toggles.map((field) => field.label)).toEqual(['search of Crm'])
+    expect(control!.fields.at(-1)).toMatchObject({ kind: 'readonly', value: 'gone of Old' })
+    expect(control!.read(body)).toEqual({ 'tools-connection--bindings-crm-search': true })
+    expect(control!.write!({ 'tools-connection--bindings-crm-search': false }, body)).toEqual([
+      '$bindings.old.gone',
+    ])
+    const shared = new Map([['crm', { ...choices.get('crm')!, personalLogin: false }]])
+    const [none] = fieldControls(TOOLS, body, { ...ctx, connectionTools: shared })
+    expect(none!.fields.some((field) => field.kind === 'toggle')).toBe(false)
   })
 })

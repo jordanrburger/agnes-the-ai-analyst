@@ -18,20 +18,17 @@ once in your browser, and you're done.
 
 ## Where the setup guides live
 
-Open [Home](/home#connect) and go to **Set up your tools**.
-The **Connect your AI tool** tab has everything you need:
-
-1. **Copy your connector URL.** It looks like
-   `{{ server_url }}/api/mcp/http`.
-2. **Configure your AI tool.** Pick your tool's tab for step-by-step
-   instructions. Guides are available for Claude Code, Cursor,
-   VS Code (Copilot), Claude Desktop, Claude.ai and ChatGPT.
+Open [Use {{ brand }} in your AI tool](/connect).
+Pick your tool at the top (Claude, Claude Code, other tools or Terminal) and
+follow its three steps. The connector URL is
+`{{ server_url }}/api/mcp/http`, and every guide shows it ready to copy.
 
 Every guide ends the same way. Ask your assistant:
 
-> What tables are available in {{ brand }}?
+> Using {{ brand }}, what can you see for me?
 
-If you get a list back, the connection works.
+If {{ brand }} answers with the data and documents you can reach, the
+connection works.
 
 ### What the setup looks like, per tool
 
@@ -39,13 +36,13 @@ If you get a list back, the connection works.
 |---|---|---|
 | Claude Desktop | Settings → Connectors → **Add custom connector**, name it **{{ brand }}**, paste the URL | A browser window opens; sign in and click **Allow** |
 | Claude.ai | Settings → Connectors → **Add custom connector**, name it **{{ brand }}**, paste the URL | Browser sign-in, then turn the connector on in a chat |
-| Claude Code | Run one `claude mcp add` command (copy it from the guide) | Restart Claude Code, run `/mcp`, choose **agnes** → **Authenticate** |
+| Claude Code | Run one `claude mcp add` command (copy it from the guide) | Start a new Claude Code session, run `/mcp`, choose your workspace's short name → **Authenticate** |
 | Cursor | Add the URL to `.cursor/mcp.json` or `~/.cursor/mcp.json` | Settings → MCP, then the sign-in action next to the server |
 | VS Code (Copilot) | **MCP: Add Server** from the Command Palette, or `.vscode/mcp.json` | Browser sign-in; then enable the tools in Copilot Agent mode |
 | ChatGPT | Add a remote MCP server in the connector settings | Browser sign-in and consent |
 
 These steps happen inside the other tool, so its menus may move between
-versions. The guide on [Home](/home#connect) always has the
+versions. The guide on [Use {{ brand }} in your AI tool](/connect) always has the
 current wording.
 
 **Gemini Enterprise** connects too, but not from Home: whoever manages it for
@@ -144,7 +141,7 @@ ready-to-paste config for Claude Code, Cursor and VS Code (Copilot):
   the old one stops working until you paste the new config.
 
 You can also reach this page from the **Client can't complete the browser
-sign-in?** link under the tool guides on [Home](/home#connect).
+sign-in?** link under the tool guides on [Use {{ brand }} in your AI tool](/connect).
 
 ## What your assistant can do once connected
 
@@ -154,15 +151,15 @@ turned on. The main groups:
 
 - **Data:** list the tables you can access, see their columns and sample
   rows, and run SQL queries.
-- **Definitions:** look up your organization's metrics and glossary terms, so
+- **Semantic layer:** look up your organization's metrics and glossary terms, so
   answers use the official definition rather than a guess (see
   [Metrics, definitions and the glossary](/documentation/metrics-and-definitions)).
-- **Knowledge:** search corporate memory and the files in your Library.
-- **Skills:** the skills and plugins available to you, including the full
-  instructions for each one. When skill reading is turned on, your assistant
-  can read one skill's full instructions, in parts, and is told to load the
-  matching skill before it starts a task. Only a skill's instructions come
-  through, not its other files.
+- **Knowledge:** search company memory and the files in your Library.
+- **Skills:** find the skills available to you by name or keyword. When skill
+  reading is turned on, your assistant reads one skill's full instructions, in
+  parts, and is told to load the matching skill before it starts a task;
+  otherwise the instructions come with the list. Only a skill's instructions
+  come through, not its other files.
 - **Your stack:** browse and add items to your stack, the same as in the
   [Library](/library) and [Plugins](/plugins).
 - **Help:** search and read this documentation, so you can ask your assistant
@@ -264,7 +261,8 @@ Google account, connect yours once. See
   Code. Servers you add only appear in new sessions.
 - **"MCP endpoint not found."** Your instance may be running an older release.
   Remove the connector and add it again using the SSE address:
-  `claude mcp add --transport sse agnes {{ server_url }}/api/mcp/sse`.
+  `claude mcp add --transport sse <short-name> {{ server_url }}/api/mcp/sse`,
+  where `<short-name>` is your workspace's short name.
 - **VS Code sign-in gets stuck.** Run **MCP: Clear Saved Authorizations**
   from the Command Palette, remove the server, add it again and restart
   VS Code.

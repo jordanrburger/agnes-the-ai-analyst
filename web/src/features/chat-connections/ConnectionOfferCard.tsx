@@ -1,3 +1,5 @@
+import { retryWhileServerIsAway } from '../../api/queryClient'
+import { readBootstrap } from '../../bootstrap'
 import { Button, ButtonInline } from '@keboola/design'
 import { Link2Icon } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -11,12 +13,13 @@ import {
   Note,
   PairNode,
   PairStage,
+  SkeletonBlock,
 } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { useAgentConversationHost } from '../agent-conversation/host'
 import { sameOriginParent } from '../chat/railBridge'
 import { connectionCardKey, type ChatConnectionsClient, type ConnectionCard } from './api'
-import { cardDetail, cardState, cardTitle } from './copy'
+import { cardDetail, cardState, cardTitle, oauthHint } from './copy'
 import { returnParams } from './returnParams'
 
 const FAILED = 'That didn’t work. Try again.'
@@ -35,6 +38,22 @@ const signInFailed = (sourceId: string | null | undefined): boolean =>
 
 const openConnect = (href: string) => (sameOriginParent() ?? window).location.assign(href)
 
+const viewerIsAdmin = (): boolean => {
+  try {
+    return readBootstrap().user.is_admin
+  } catch {
+    return false
+  }
+}
+
+const adminModePaused = (): boolean => {
+  try {
+    return readBootstrap().nav?.user.admin_paused === true
+  } catch {
+    return false
+  }
+}
+
 export const ConnectionOfferCard = ({
   card,
   client,
@@ -51,9 +70,16 @@ export const ConnectionOfferCard = ({
     queryFn: () => client.card(target, card.session_id),
     initialData: card,
     initialDataUpdatedAt: 0,
-    retry: false,
+    retry: retryWhileServerIsAway,
+    refetchOnWindowFocus: 'always',
   })
   const current = live.data
+  const browserDecides =
+    live.dataUpdatedAt === 0 &&
+    !live.isError &&
+    live.failureCount === 0 &&
+    ((card.kind === 'request_access' && !card.admin && viewerIsAdmin()) ||
+      (card.kind === 'setup_needed' && adminModePaused()))
   const sourceId = current.source_id ?? ''
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(() => (signInFailed(card.source_id) ? SIGN_IN_FAILED : ''))
@@ -111,6 +137,12 @@ export const ConnectionOfferCard = ({
       await client.requestAccess(sourceId, card.session_id)
       return null
     })
+  const allowSelf = () =>
+    run(async () => {
+      const request = await client.requestAccess(sourceId, card.session_id)
+      await client.approveAccess(request.id)
+      return null
+    })
 
   const action =
     current.kind === 'connect' && current.href && current.redirect ? (
@@ -134,6 +166,14 @@ export const ConnectionOfferCard = ({
       <ButtonInline color="link" disabled={busy} onClick={undo}>
         Undo
       </ButtonInline>
+    ) : current.kind === 'setup_needed' && current.href ? (
+      <AppLink href={current.href} external className="tw:text-sm">
+        {current.admin ? `Open ${current.name} in MCP sources` : 'Resume admin mode'}
+      </AppLink>
+    ) : current.kind === 'request_access' && current.admin ? (
+      <Button variant="secondary" size="small" disabled={busy} onClick={allowSelf}>
+        Give me access
+      </Button>
     ) : current.kind === 'request_access' ? (
       <Button variant="secondary" size="small" disabled={busy} onClick={ask}>
         Ask an admin for access
@@ -152,6 +192,12 @@ export const ConnectionOfferCard = ({
       size={28}
     />
   )
+  if (browserDecides)
+    return (
+      <ChatCard label={`Connection: ${current.name}`}>
+        <SkeletonBlock label={`Checking ${current.name}`} lines={3} />
+      </ChatCard>
+    )
   return (
     <ChatCard label={`Connection: ${current.name}`}>
       {current.agent_id ? (
@@ -178,6 +224,14 @@ export const ConnectionOfferCard = ({
         <ChatCardHead mark={logo} title={cardTitle(current)} sub={cardState(current)} />
       )}
       <ChatCardActions note={cardDetail(current)}>{action}</ChatCardActions>
+      {current.kind === 'connect' && current.oauth_setup_href && live.dataUpdatedAt > 0 && (
+        <Note
+          tone="neutral"
+          actions={[{ label: 'Set up sign-in', href: current.oauth_setup_href, external: true }]}
+        >
+          {oauthHint(current)}
+        </Note>
+      )}
       {error && (
         <Note
           tone="neutral"

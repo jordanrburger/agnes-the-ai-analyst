@@ -187,7 +187,7 @@ def test_the_agent_learns_on_its_next_turn_that_the_user_undid_a_note_it_saved_i
     }
     transcript = [SimpleNamespace(parts=[part])]
     live = SimpleNamespace(chat_id=session, agent_id=agent, channel_seat=False, memory_notes_told={})
-    manager = SimpleNamespace(_is_kai_session=lambda _live: False)
+    manager = SimpleNamespace()
 
     def next_turn(text: str) -> str:
         states = asyncio.run(ChatManager._memory_note_states(manager, live, transcript))

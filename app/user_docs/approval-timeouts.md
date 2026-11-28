@@ -3,7 +3,6 @@ title: When an approval times out
 summary: A request that expired stays in the chat, and you can ask the agent to try again.
 section: Getting started
 order: 32
-requires: approval_ask_again
 ---
 
 An approval card waits a few minutes for your answer. If nobody answers in time, the agent does

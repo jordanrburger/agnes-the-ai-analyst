@@ -33,11 +33,8 @@ def test_conversation_url_is_relative_and_quotes_the_id():
 
 _SESSION_OWNER = {"id": "u_session", "email": "session-owner@example.com"}
 _AGENT_OWNER = {"id": "u_agent", "email": "agent-owner@example.com"}
-_PARTICIPANT = {"id": "u_part", "email": "participant@example.com"}
-_LEFT = {"id": "u_left", "email": "left@example.com"}
 
 _OWNERS = {f"chat_{i}": _SESSION_OWNER["email"] for i in range(50)} | {"chat_abc": _SESSION_OWNER["email"]}
-_LIVE = {("chat_abc", _PARTICIPANT["email"])}
 
 
 @pytest.fixture
@@ -48,7 +45,7 @@ def sessions(monkeypatch):
 
     def _openable(session_ids, email):
         calls.append((list(session_ids), email))
-        return {sid for sid in session_ids if _OWNERS.get(sid) == email or (sid, email) in _LIVE}
+        return {sid for sid in session_ids if _OWNERS.get(sid) == email}
 
     monkeypatch.setattr(repos, "chat_session_repo", lambda: SimpleNamespace(openable_session_ids=_openable))
     return calls
@@ -66,16 +63,8 @@ def test_the_session_owner_gets_the_conversation_url(sessions):
     assert AgentRunOut.model_validate(body).url == "/chat?session=chat_abc"
 
 
-def test_a_live_participant_gets_the_conversation_url(sessions):
-    assert _url_for(_PARTICIPANT) == "/chat?session=chat_abc"
-
-
 def test_the_agent_owner_who_cannot_open_the_session_gets_null(sessions):
     assert _url_for(_AGENT_OWNER) is None
-
-
-def test_a_participant_who_left_gets_null(sessions):
-    assert _url_for(_LEFT) is None
 
 
 def test_an_unknown_session_gets_null(sessions):

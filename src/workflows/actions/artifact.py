@@ -27,9 +27,10 @@ class ArtifactUpdate:
     def plan(self, ctx: StepContext) -> EffectPlan:
         require_switch()
         contract = contract_for(ctx)
-        content = validate_input(
-            contract, rendered_input(ctx), limits={"markdown": MAX_MARKDOWN_CHARS, "note": MAX_NOTE_CHARS}
-        )
+        content = validate_input(contract, rendered_input(ctx), limits={"markdown": MAX_MARKDOWN_CHARS})
+        note = content.get("note")
+        if isinstance(note, str) and len(note) > MAX_NOTE_CHARS:
+            content["note"] = note[: MAX_NOTE_CHARS - 1].rstrip() + "…"
         destinations = verify_destinations(contract, ctx, content)
         disclosure.enforce(ctx, contract, destinations)
         destination = {d.path: d.value for d in destinations}

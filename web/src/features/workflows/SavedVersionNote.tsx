@@ -24,7 +24,7 @@ export function SavedVersionNote({
       role="status"
       heading={`Version ${version} is saved and not active`}
       actions={[
-        { label: 'Check readiness', href: readinessHref(show.artifact_id, version) },
+        { label: 'Check readiness', href: readinessHref(show.artifact_id, version, show.instance) },
         ...(onActivate && !blocked
           ? [{ label: `Activate version ${version}`, onClick: () => onActivate(version) }]
           : []),

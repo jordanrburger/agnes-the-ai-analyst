@@ -256,7 +256,7 @@ def test_get_data_hides_sql_below_manage(monkeypatch):
             raise AssertionError("SQL looked up for a reader")
 
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: _Live())
-    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda pub: None)
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda pub, **kw: None)
     out = api.get_data(ctx=({"id": "u"}, {"id": "a", "data_mode": "viewer"}, "read"), svc=None)
     assert out["queries"] == [{"name": "one"}]
 
@@ -286,7 +286,7 @@ def test_viewer_query_route_hands_the_request_to_the_refresh(state_backend, seed
         def require_person_session(self, artifact, viewer, http_request):
             return None
 
-        def refresh_viewer(self, artifact, *, viewer, http_request=None):
+        def refresh_viewer(self, artifact, *, viewer, http_request=None, join_running=True):
             seen.append(request_chat_session_id(http_request, viewer))
             return {"results": {"one": {"columns": ["x"], "rows": [[1]], "row_count": 1}}}
 
@@ -378,3 +378,21 @@ def test_a_malformed_queries_document_is_refused_and_keeps_the_existing_queries(
     )
     view = c.get(f"/api/artifacts/{pub['id']}/data", headers=tok).json()
     assert [q["name"] for q in view["queries"]] == ["one"]
+
+
+def test_version_locks_need_the_manage_level(state_backend, seeded_app_both, fake_store):
+    _skip_unless_pg(state_backend)
+    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# Dash", "instance_audience": "everyone"}, headers=owner).json()
+    path = f"/api/artifacts/{pub['id']}/data-settings"
+    unlocked = c.put(path, json={"certified_locks": {"big": False}}, headers=owner)
+    assert unlocked.status_code == 200 and unlocked.json()["certified_locks"] == []
+    assert c.put(path, json={"certified_locks": {"big": True}}, headers=owner).status_code == 422
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    users_repo().create(id="reader1", email="reader@test.com", name="Reader")
+    reader = _auth(create_access_token("reader1", "reader@test.com"))
+    assert c.put(path, json={"certified_locks": {"big": False}}, headers=reader).status_code in (403, 404)
+    body = {"markdown": "# Dash", "data_settings": {"certified_locks": {"big": True}}}
+    assert c.post("/api/artifacts", json=body, headers=owner).status_code == 422

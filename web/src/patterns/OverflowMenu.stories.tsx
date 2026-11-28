@@ -1,3 +1,4 @@
+import { DropdownMenu } from './DropdownMenu'
 import { RepeatIcon, SparklesIcon, SplitIcon, UserIcon } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
@@ -213,11 +214,30 @@ export const FindInASubmenu: Story = {
             label: 'Apps',
             description: 'Run a job of an app',
             disabled: true,
-            disabledReason: 'Only an instance workflow runs a job of an app.',
+            disabledReason: 'Only a service workflow runs a job of an app.',
             items: [{ label: 'Run a job of an app', disabled: true }],
           },
         ],
       },
+    ],
+  },
+}
+
+export const WithHeader: Story = {
+  args: {
+    label: 'More actions',
+    header: (
+      <DropdownMenu.Group aria-label="React" className="tw:flex tw:items-center tw:gap-0.5">
+        {['❤️', '👍', '👎'].map((emoji) => (
+          <DropdownMenu.Item key={emoji} aria-label={`React with ${emoji}`} onSelect={fn()}>
+            {emoji}
+          </DropdownMenu.Item>
+        ))}
+      </DropdownMenu.Group>
+    ),
+    items: [
+      { label: 'Reply', onSelect: fn() },
+      { label: 'Copy', onSelect: fn() },
     ],
   },
 }

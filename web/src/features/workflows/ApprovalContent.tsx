@@ -1,7 +1,16 @@
 import { ButtonInline } from '@keboola/design'
 import { useState, type ReactNode } from 'react'
-import { CodeBlock, FactList, Note, ResultTable, type Fact } from '../../patterns'
+import {
+  CodeBlock,
+  FactList,
+  Note,
+  ReadMore,
+  ResultTable,
+  Segmented,
+  type Fact,
+} from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
+import { ProseInline } from '../../patterns/ProseView'
 import { recipientTable } from './RecipientsPreview'
 import {
   envelopeInput,
@@ -13,6 +22,7 @@ import {
   PREVIEW_CHARS,
   prettyJson,
   previewOf,
+  type ArtifactLead,
 } from './approvalModel'
 import { humanize, isObj, originText, type StepTitles } from './present'
 import type { FieldOrigin } from './types'
@@ -88,6 +98,58 @@ function StringValue({ name, text }: { name: string; text: string }) {
   )
 }
 
+const MARKDOWN_LINES = 16
+
+type MarkdownView = 'preview' | 'exact'
+
+const LINK_OR_IMAGE = /\]\(|\]\[|<https?:|^[ \t]*\[[^\]\n]{1,200}\]:/m
+const HTML_TAG = /<\/?[a-z][a-z0-9-]{0,30}[\s/>]/i
+
+function MarkdownValue({ name, text }: { name: string; text: string }) {
+  const [view, setView] = useState<MarkdownView>('preview')
+  const label = humanize(name)
+  return (
+    <Flagged
+      hidden={hasHiddenChars(text)}
+      codes={<Text text={text} label={`${label} with codes`} transform={escapeHidden} />}
+    >
+      <div className="tw:flex tw:flex-col tw:gap-2">
+        <Segmented
+          type="single"
+          size="small"
+          aria-label={`Show ${label} as`}
+          value={view}
+          onValueChange={(next: string) => next && setView(next as MarkdownView)}
+        >
+          <Segmented.Item value="preview">Preview</Segmented.Item>
+          <Segmented.Item value="exact">Exact text</Segmented.Item>
+        </Segmented>
+        {view === 'preview' ? (
+          <>
+            <ReadMore lines={MARKDOWN_LINES}>
+              <ProseInline source={text} />
+            </ReadMore>
+            {LINK_OR_IMAGE.test(text) && (
+              <span className="tw:text-sm tw:text-muted-foreground">
+                A link shows its text, not where it points, and an image shows its description.
+                Exact text shows each target.
+              </span>
+            )}
+            {HTML_TAG.test(text) && (
+              <span className="tw:text-sm tw:text-muted-foreground">
+                The text holds HTML, which the preview shows as text and the published artifact
+                renders. Exact text shows it as sent.
+              </span>
+            )}
+          </>
+        ) : (
+          <Text text={text} label={label} />
+        )}
+      </div>
+    </Flagged>
+  )
+}
+
 function JsonValue({ value, label }: { value: unknown; label: string }) {
   const text = prettyJson(value)
   return (
@@ -114,21 +176,62 @@ function ValueView({ name, value }: { name: string; value: unknown }) {
   return <JsonValue value={value} label={humanize(name)} />
 }
 
+function isMarkdownEntry(
+  [name, value]: readonly [string, unknown],
+  markdownFields: readonly string[],
+): boolean {
+  return markdownFields.includes(name) && typeof value === 'string' && value.trim() !== ''
+}
+
 export function ValueRows({
   entries,
   label,
+  markdownFields = [],
 }: {
   entries: readonly [string, unknown][]
   label: string
+  markdownFields?: readonly string[]
 }) {
   if (entries.length === 0) return <span>Nothing is sent: this action has no fields</span>
-  const facts: Fact[] = entries.map(([name, value]) => ({
+  const short = entries.filter((entry) => !isMarkdownEntry(entry, markdownFields))
+  const long = entries.filter((entry) => isMarkdownEntry(entry, markdownFields))
+  const facts: Fact[] = short.map(([name, value]) => ({
     label: humanize(name),
     title: name,
     key: name,
     value: <ValueView name={name} value={value} />,
   }))
-  return <FactList facts={facts} layout="properties" label={label} />
+  if (long.length === 0) return <FactList facts={facts} layout="properties" label={label} />
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      {facts.length > 0 && <FactList facts={facts} layout="properties" label={label} />}
+      <FactList
+        facts={long.map(([name, value]) => ({
+          label: humanize(name),
+          key: name,
+          value: <MarkdownValue name={name} text={String(value)} />,
+        }))}
+        layout="stacked"
+        label={facts.length > 0 ? `${label}: Markdown` : label}
+      />
+    </div>
+  )
+}
+
+export function ArtifactLeadLine({ lead }: { lead: ArtifactLead }) {
+  return (
+    <span>
+      Publishes a new version of{' '}
+      {lead.title ? (
+        <>
+          the artifact <strong>{lead.title}</strong>
+        </>
+      ) : (
+        <span title={lead.artifact}>{'an artifact you can’t open'}</span>
+      )}
+      {lead.note ? `, with the note “${lead.note}”` : ''}.
+    </span>
+  )
 }
 
 export function DestinationView({ destination }: { destination: unknown }) {
@@ -164,16 +267,18 @@ export function recipientList(payload: unknown): { list: Recipient[]; skipped: n
 export function SentView({
   content,
   label = 'Exactly what is sent',
+  markdownFields,
 }: {
   content: Record<string, unknown>
   label?: string
+  markdownFields?: readonly string[]
 }) {
   const entries = envelopeInput(content.payload)
   if (!entries) return <JsonValue value={content.payload} label={label} />
   const people = recipientList(content.payload)
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
-      <ValueRows entries={entries} label={label} />
+      <ValueRows entries={entries} label={label} markdownFields={markdownFields} />
       {people ? (
         <ResultTable
           label="Who will be contacted"

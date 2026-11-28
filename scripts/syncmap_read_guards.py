@@ -27,6 +27,7 @@ _CORPUS_FILES_UNSCOPED = _Methods(
         "get_by_path",
         "list_children",
         "list_ids_outside_sharepoint",
+        "has_files_outside_sharepoint",
         "count_by_storage_path",
         "status_counts_for_corpora",
         "top_folder_status_counts",
@@ -44,6 +45,9 @@ _CORPUS_CHUNKS_UNSCOPED = _Methods(
         "count_for_corpus",
         "list_missing_embeddings",
         "set_missing_embeddings",
+        "has_missing_embeddings",
+        "stored_models",
+        "drop_retired_vectors",
     )
 )
 _CORPUS_FILES_COLLECTION_ONLY = _Methods(("list_for_corpora", "subfolders"))
@@ -136,8 +140,16 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 "StoredReader.batch",
             ),
             *_pairs("src/sharepoint_access/typed_search.py", "candidate_ids"),
-            *_pairs("src/repositories/file_corpora_pg.py", "FileCorporaPgRepository.retire_if_empty"),
-            *_pairs("src/repositories/file_corpora.py", "FileCorporaRepository.retire_if_empty"),
+            *_pairs(
+                "src/repositories/file_corpora_pg.py",
+                "FileCorporaPgRepository.keep_folder_if_not_single",
+                "FileCorporaPgRepository.retire_if_empty",
+            ),
+            *_pairs(
+                "src/repositories/file_corpora.py",
+                "FileCorporaRepository.keep_folder_if_not_single",
+                "FileCorporaRepository.retire_if_empty",
+            ),
             *_pairs(
                 "src/repositories/corpus_files_pg.py",
                 *_CORPUS_FILES_UNSCOPED.format("CorpusFilesPgRepository"),

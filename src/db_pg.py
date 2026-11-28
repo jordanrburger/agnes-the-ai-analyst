@@ -652,6 +652,21 @@ def _pin_session_time_zone(dbapi_connection, connection_record) -> None:
 def create_pg_engine(url: str | sa.URL, **kwargs: Any) -> sa.Engine:
     engine = sa.create_engine(url, hide_parameters=True, **kwargs)
     sa.event.listen(engine, "connect", _pin_session_time_zone)
+    from src.request_memo import (
+        note_checkin,
+        note_commit,
+        note_cursor_execute,
+        note_cursor_executed,
+        note_rollback,
+        note_savepoint_rollback,
+    )
+
+    sa.event.listen(engine, "before_cursor_execute", note_cursor_execute)
+    sa.event.listen(engine, "after_cursor_execute", note_cursor_executed)
+    sa.event.listen(engine, "commit", note_commit)
+    sa.event.listen(engine, "rollback", note_rollback)
+    sa.event.listen(engine, "rollback_savepoint", note_savepoint_rollback)
+    sa.event.listen(engine.pool, "checkin", note_checkin)
     return engine
 
 
@@ -1068,6 +1083,7 @@ _INSUFFICIENT_PRIVILEGE_SQLSTATE = "42501"
 
 
 _REPAIR_AWAITS_SCHEMA_CHECK = "agnes: schema check pending after repairing: "
+_DEFERRED_INDEXES_IN_MARKER = " ; deferred indexes: "
 _DATA_STATEMENT = re.compile(
     r"^\s*(?:(?:INSERT|UPDATE|DELETE|TRUNCATE|MERGE)\b|WITH\b.*\b(?:INSERT|UPDATE|DELETE)\b)",
     re.IGNORECASE | re.DOTALL,
@@ -1125,11 +1141,45 @@ def _run_revision_skipping_existing_objects(migration_ctx: Any, rev_id: str, upg
         sa.event.remove(conn, "before_cursor_execute", refuse_data_statement_after_a_skip)
 
 
-def _repairs_awaiting_schema_check(conn: sa.Connection) -> list[str]:
+def _pending_repair_marker(conn: sa.Connection) -> tuple[list[str], set[str]]:
     comment = conn.execute(sa.text("SELECT obj_description(to_regclass('alembic_version'), 'pg_class')")).scalar()
     if not comment or not comment.startswith(_REPAIR_AWAITS_SCHEMA_CHECK):
-        return []
-    return comment.removeprefix(_REPAIR_AWAITS_SCHEMA_CHECK).split()
+        return [], set()
+    repaired, _separator, deferred = comment.removeprefix(_REPAIR_AWAITS_SCHEMA_CHECK).partition(
+        _DEFERRED_INDEXES_IN_MARKER
+    )
+    return repaired.split(), set(deferred.split())
+
+
+def _repairs_awaiting_schema_check(conn: sa.Connection) -> list[str]:
+    return _pending_repair_marker(conn)[0]
+
+
+def _pending_repair_marker_text(repaired: list[str], deferred: set[str]) -> str:
+    marker = f"{_REPAIR_AWAITS_SCHEMA_CHECK}{' '.join(repaired)}"
+    if deferred:
+        marker += f"{_DEFERRED_INDEXES_IN_MARKER}{' '.join(sorted(deferred))}"
+    return marker
+
+
+def _upgrade_recording_deferred_indexes(module: Any, deferred: set[str]) -> Callable[[], None]:
+    rule = getattr(module, "deferred_indexes", None)
+    if rule is None:
+        return module.upgrade
+
+    def record_what_the_upgrade_defers(bind: sa.Connection) -> set[str]:
+        names = set(rule(bind))
+        deferred.update(names)
+        return names
+
+    def upgrade() -> None:
+        module.deferred_indexes = record_what_the_upgrade_defers
+        try:
+            module.upgrade()
+        finally:
+            module.deferred_indexes = rule
+
+    return upgrade
 
 
 def _schema_gap_names(diff: Any) -> tuple[str, list[str]]:
@@ -1161,7 +1211,7 @@ def _names_in_upgrade_code(source: str) -> set[str]:
     return names
 
 
-def _schema_gaps_in_replayed_revisions(conn: sa.Connection, repaired: list[str]) -> list[str]:
+def _schema_gaps_in_replayed_revisions(conn: sa.Connection, repaired: list[str], deferred: set[str]) -> list[str]:
     from alembic.autogenerate import compare_metadata
     from alembic.runtime.migration import MigrationContext
     from alembic.script import ScriptDirectory
@@ -1179,15 +1229,17 @@ def _schema_gaps_in_replayed_revisions(conn: sa.Connection, repaired: list[str])
     for diff in compare_metadata(migration_ctx, Base.metadata):
         if (diff[0][0] if isinstance(diff, list) else diff[0]).startswith("remove_"):
             continue
+        if diff[0] == "add_index" and diff[1].name in deferred:
+            continue
         description, names = _schema_gap_names(diff)
         if any(named.issuperset(names) for named in named_by_revision):
             gaps.append(description)
     return sorted(gaps)
 
 
-def _finish_repair_schema_check(engine: sa.Engine, repaired: list[str]) -> None:
+def _finish_repair_schema_check(engine: sa.Engine, repaired: list[str], deferred: set[str]) -> None:
     with engine.begin() as conn:
-        gaps = _schema_gaps_in_replayed_revisions(conn, repaired)
+        gaps = _schema_gaps_in_replayed_revisions(conn, repaired, deferred)
         if gaps:
             raise RuntimeError(
                 f"The repair of renumbered revision(s) {', '.join(repaired)} left the schema short of what those "
@@ -1212,9 +1264,9 @@ def _finish_repair_schema_check(engine: sa.Engine, repaired: list[str]) -> None:
 
 def _finish_pending_repair_schema_check(engine: sa.Engine) -> None:
     with engine.connect() as conn:
-        repaired = _repairs_awaiting_schema_check(conn)
+        repaired, deferred = _pending_repair_marker(conn)
     if repaired:
-        _finish_repair_schema_check(engine, repaired)
+        _finish_repair_schema_check(engine, repaired, deferred)
 
 
 def _apply_renumbered_revision_repair(engine: sa.Engine, current: str) -> None:
@@ -1265,13 +1317,17 @@ def _apply_renumbered_revision_repair(engine: sa.Engine, current: str) -> None:
     config = _alembic_config()
     script = ScriptDirectory.from_config(config)
     with engine.begin() as conn:
+        already_repaired, deferred = _pending_repair_marker(conn)
         for rev_id in apply_ids:
+            module = script.get_revision(rev_id).module
             migration_ctx = MigrationContext.configure(conn, environment_context=EnvironmentContext(config, script))
-            _run_revision_skipping_existing_objects(migration_ctx, rev_id, script.get_revision(rev_id).module.upgrade)
+            _run_revision_skipping_existing_objects(
+                migration_ctx, rev_id, _upgrade_recording_deferred_indexes(module, deferred)
+            )
 
-        repaired = [*_repairs_awaiting_schema_check(conn), current]
+        repaired = [*already_repaired, current]
         conn.execute(
-            sa.text(f"COMMENT ON TABLE alembic_version IS '{_REPAIR_AWAITS_SCHEMA_CHECK}{' '.join(repaired)}'")
+            sa.text(f"COMMENT ON TABLE alembic_version IS '{_pending_repair_marker_text(repaired, deferred)}'")
         )
         result = conn.execute(
             sa.text("UPDATE alembic_version SET version_num = :new WHERE version_num = :old"),

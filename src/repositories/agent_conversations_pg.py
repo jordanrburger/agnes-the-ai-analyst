@@ -198,6 +198,16 @@ class AgentConversationPgRepository:
                 {"now": datetime.now(UTC), "base": int(token_base), "id": session_id},
             )
 
+    def start_profile_segment(self, session_id: str, profile: str, token_base: int) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE chat_sessions SET thread_segment_token_base = :base "
+                    "WHERE id = :id AND profile = :profile AND agent_thread IS NULL"
+                ),
+                {"base": int(token_base), "id": session_id, "profile": profile},
+            )
+
     def mark_segment_due(self, session_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
@@ -801,7 +811,6 @@ class AgentConversationPgRepository:
             or source is None
             or source.agent_id != agent_id
             or source.user_email.lower() != run["owner_email"].lower()
-            or source.is_co_session
             or source.channel_thread_id is not None
         ):
             raise ScheduledResultNotEligible("scheduled_result_source_not_eligible")

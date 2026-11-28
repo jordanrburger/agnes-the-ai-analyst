@@ -16,22 +16,6 @@
       "kind": "bounded",
       "reason": "At most one unsaved draft per draft kind in this browser (skill and plugin), so the group never holds more than two rows."
     },
-    "features/wallet/access/AccessPanel.tsx": {
-      "kind": "debt",
-      "reason": "Offset paginated by the server; needs a server-side search (server: true)."
-    },
-    "features/wallet/mandates/MandatesPanel.tsx": {
-      "kind": "debt",
-      "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
-    },
-    "features/wallet/notices/NoticesPanel.tsx": {
-      "kind": "debt",
-      "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
-    },
-    "features/wallet/purchases/PurchasesPanel.tsx": {
-      "kind": "debt",
-      "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
-    },
     "routes/admin/artifact-handover.tsx": {
       "kind": "bounded",
       "reason": "The list endpoint pages by cursor and has no search; Find a person above the list opens anyone's artifacts by name or email."
@@ -43,22 +27,6 @@
     "routes/admin/improvement/health.tsx": {
       "kind": "bounded",
       "reason": "Every table is a fixed set from code: four job kinds, four signal kinds, four corporate-memory cost purposes, judgement rows per signal kind, and the two Kai-note states; Is it running holds the one row of loop facts."
-    },
-    "routes/admin/issues.tsx": {
-      "kind": "debt",
-      "reason": "Issue reports grow without bound; only a status filter exists."
-    },
-    "routes/admin/store/index.tsx": {
-      "kind": "debt",
-      "reason": "Pending agent shares and verification requests are fetched 200 at a time; needs a server-side search (server: true)."
-    },
-    "routes/documentation/index.tsx": {
-      "kind": "debt",
-      "reason": "Has its own submit-to-search box against the server instead of the pattern's search (server: true)."
-    },
-    "routes/me/issues.tsx": {
-      "kind": "debt",
-      "reason": "A person's own reports grow without bound; only a status filter exists."
     }
   },
   "destructive-confirms": {
@@ -174,7 +142,7 @@
       "kind": "undo",
       "reason": "Remove shows an Undo toast that restores the instruction; Unshare is an on/off toggle."
     },
-    "routes/admin/apps.tsx": {
+    "features/admin-apps/useAdminAppsActions.tsx": {
       "kind": "delegated",
       "reason": "Delete opens DeleteAppDialog (features/admin-apps), which is a ConfirmAction naming the app and what is deleted."
     },
@@ -205,10 +173,6 @@
     "routes/memory/items.tsx": {
       "kind": "reversible",
       "reason": "The DELETE restores a dismissed item (it removes the dismissal); dismissing again is one click."
-    },
-    "features/agent-panel-compact/HandsOffToCard.tsx": {
-      "kind": "reversible",
-      "reason": "The × takes back one handoff permission; + in the same card allows that agent again."
     }
   },
   "unsaved-changes": {
@@ -231,10 +195,6 @@
     "features/data-app-detail/collaborators.tsx": {
       "kind": "not-a-draft",
       "reason": "One email field that adds a collaborator; nothing to lose but the address."
-    },
-    "features/documentation/SearchForm.tsx": {
-      "kind": "not-a-draft",
-      "reason": "A search box (role=search); a query is not a draft."
     },
     "features/slack-bind/SlackBindPage.tsx": {
       "kind": "not-a-draft",
@@ -264,11 +224,6 @@
     "features/admin-tables/PolicyPreview.tsx": {
       "kind": "debt",
       "count": 2,
-      "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
-    },
-    "features/agents-list/AgentDetail.tsx": {
-      "kind": "debt",
-      "count": 1,
       "reason": "Mutations written before the guard that declare no success feedback yet (no toast in onSuccess, no meta.success)."
     },
     "features/agents-list/AgentLookDialog.tsx": {
@@ -918,11 +873,6 @@
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
-    "features/library-collection/ContentSearch.tsx": {
-      "kind": "debt",
-      "count": 2,
-      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
-    },
     "features/library/ConnectionSignInSection.tsx": {
       "kind": "debt",
       "count": 1,
@@ -1163,7 +1113,7 @@
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
-    "routes/apps/detail.$slug.tsx": {
+    "features/data-app-detail/useDataAppDetailPage.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
@@ -1354,11 +1304,6 @@
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
     },
     "routes/workflows/$artifact_id_.form.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
-    },
-    "routes/workflows/$artifact_id.tsx": {
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: a page-made loader or a failed state with no Try again."
@@ -1595,6 +1540,10 @@
       "kind": "not-a-page",
       "reason": "A search inside the new-agent gallery dialog; it ends when the dialog closes."
     },
+    "features/agents-list/SharedAgentsDialog.tsx": {
+      "kind": "not-a-page",
+      "reason": "A search inside the Shared with you dialog; it ends when the dialog closes."
+    },
     "features/agents-list/TopicTree.tsx": {
       "kind": "debt",
       "count": 1,
@@ -1713,6 +1662,10 @@
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
+    "features/agent-panel-compact/ScheduleCard.tsx": {
+      "kind": "not-a-page",
+      "reason": "Finds a schedule inside the agent's side panel; the term ends with the panel."
+    },
     "features/data-app-detail/AgentAccess.tsx": {
       "kind": "not-a-page",
       "reason": "The search sits in the More info dialog of one app's agent description; it ends with the dialog, like any dialog search."
@@ -1813,6 +1766,10 @@
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
+    "features/workflows/editor/BindingsSection.tsx": {
+      "kind": "not-a-page",
+      "reason": "Filters the recipients of one field inside the workflow step's side panel; the term ends when the panel closes, and the workflow page keeps its own URL."
+    },
     "routes/admin/adoption.tsx": {
       "kind": "debt",
       "count": 2,
@@ -1888,11 +1845,6 @@
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
     },
-    "routes/documentation/index.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
     "routes/features/whats-new.tsx": {
       "kind": "debt",
       "count": 1,
@@ -1911,10 +1863,6 @@
       "kind": "debt",
       "count": 1,
       "reason": "Written before the principle: the list search term is kept in component state, not in the URL."
-    },
-    "features/agent-panel-compact/HandoffPickerDialog.tsx": {
-      "kind": "not-a-page",
-      "reason": "A search inside the Let … hand off to dialog; it ends when an agent is picked or the dialog closes."
     },
     "features/chat/genui/ChatViewBlock.tsx": {
       "kind": "not-a-page",

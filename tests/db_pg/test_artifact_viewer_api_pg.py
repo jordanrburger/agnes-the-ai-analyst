@@ -153,7 +153,7 @@ def _as(world, principal, artifact: dict, include: str = "viewer", path: str = "
 
 
 def _principals(person: str, artifact_id: str) -> dict:
-    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 
     scope = {"artifact": frozenset({artifact_id})}
     return {
@@ -165,12 +165,6 @@ def _principals(person: str, artifact_id: str) -> dict:
             intersection=scope,
             caller_user_id=person,
             caller_email=EMAILS[person],
-        ),
-        "co_session": SessionPrincipal(
-            session_id="s-co",
-            participant_user_ids=[person, CAROL],
-            participant_emails=[EMAILS[person], EMAILS[CAROL]],
-            intersection=scope,
         ),
         "data_app": DataAppViewerPrincipal(
             slug="app",
@@ -265,7 +259,7 @@ def test_a_pinned_current_version_caps_what_readers_get(world):
         assert (seen["head_version"], seen["head_summary"]) == (1, "First summary"), who
 
 
-@pytest.mark.parametrize("kind", ["agent", "co_session", "data_app"])
+@pytest.mark.parametrize("kind", ["agent", "data_app"])
 def test_a_restricted_principal_never_gets_the_persons_last_read_or_tags(world, monkeypatch, kind):
     from src.repositories import artifact_reads_repo
 
@@ -329,16 +323,14 @@ def test_an_admins_agent_and_narrowed_credential_are_not_admin_in_the_viewer(wor
         assert body["settings"]["other_service_accounts"] == 0
 
 
-@pytest.mark.parametrize("covers_reads", [True, False])
-def test_a_paused_admin_reaches_the_viewer_as_admin_only_while_the_pause_spares_reads(world, covers_reads):
-    world.switches["admin_pause_covers_reads"] = covers_reads
+def test_a_paused_admin_does_not_reach_the_viewer_as_admin(world):
     artifact = _create(world, ADMIN)
     paused = {**world.tokens[ADMIN], "Cookie": "agnes_elevation=paused"}
     response = world.client.get(f"/api/artifacts/{artifact['id']}?include=settings", headers=paused)
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["viewer"]["is_admin"] is (not covers_reads)
-    assert (body["settings"]["viewer_authors"]["group_id"] is not None) is (not covers_reads)
+    assert body["viewer"]["is_admin"] is False
+    assert body["settings"]["viewer_authors"]["group_id"] is None
 
 
 @pytest.mark.parametrize("viewer_on", [True, False])

@@ -430,12 +430,20 @@ _QUOTED_IDENT_SHAPE_RE = r'(?<![fFrRbB])\\?"\{[^{}"]*\}\\?"'
 # if it matches one of these.
 _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
+        r'app/auth/email_templates\.py:\d+:.*bgcolor="\{background\}"',
+        "email avatar circle: a hex colour from the template's own palette in an HTML bgcolor attribute, not a SQL identifier",
+    ),
+    (
         r'app/chat/channel_turns\.py:\d+:.*\[(Collaborative Session|Team channel) "\{channel_name\}"\]',
         "channel turn prompt header: the channel's display name quoted for the agent to read, not a SQL identifier",
     ),
     (
         r'src/artifacts/builder\.py:\d+:.*f\'data-agnes-n="\{nonce\}"\'',
         "artifact page-link marker: a random nonce in an HTML data attribute, not a SQL identifier",
+    ),
+    (
+        r'src/artifacts/nearby_explanation\.py:\d+:.*f\'strongest match: "\{',
+        "nearby explanation sentence: section headings quoted for a person to read, not a SQL identifier",
     ),
     (
         r'src/artifacts/page_links\.py:\d+:.*f\' title="\{escaped\}"\'',

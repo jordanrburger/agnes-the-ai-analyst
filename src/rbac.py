@@ -63,6 +63,12 @@ def _credential_surface(user) -> str:
     return "all" if value == "all" else "stack"
 
 
+def channel_refusal_hint(user) -> str | None:
+    from src.source_access.channel_reach import CHANNEL_DATA_HINT, is_channel_principal
+
+    return CHANNEL_DATA_HINT if is_channel_principal(user) else None
+
+
 def table_denial(
     table_id: str, user=None, conn: duckdb.DuckDBPyConnection | None = None, lookup: str | None = None
 ) -> TableDenial:
@@ -134,6 +140,9 @@ def _stack_denial(
                 table_id,
             )
 
+        channel_hint = channel_refusal_hint(user)
+        if channel_hint:
+            return TableDenial("internal_not_granted", channel_hint, table_id)
         return TableDenial(
             "internal_not_granted",
             f"Table '{table_id}' is not in your stack. It carries your own "
@@ -145,6 +154,9 @@ def _stack_denial(
         )
     row = _safe_registry_row(lookup or table_id)
     registered_id = str(row["id"]) if row else None
+    channel_hint = channel_refusal_hint(user)
+    if row is not None and channel_hint:
+        return TableDenial(_unreachable_reason(registered_id), channel_hint, registered_id)
     addable = _addable_packages_of_row(user, row, conn)
     if addable:
         names = ", ".join(f"'{p['name']}'" for p in addable)
@@ -318,7 +330,7 @@ def can_access_table(
     """True iff the user can read ``table_id``.
 
     Three sources of access (in precedence order):
-      1. Principal callers (co-session / agent-session) — see the branch
+      1. Principal callers (agent-session) — see the branch
          below, including the deliberate internal-table carve-out.
       2. Admin god-mode — members of the Admin system group see every
          registered table (dict users only; a Principal is never admin).
@@ -412,7 +424,7 @@ def can_access_table(
     try:
         from app.auth.elevation import admin_reach
 
-        if admin_reach(user, conn, rolling_out=True) and not hidden_from_admin(user_id, [table_id]):
+        if admin_reach(user, conn) and not hidden_from_admin(user_id, [table_id]):
             return True
 
         if retirement_of(table_id) is not None:
@@ -509,21 +521,38 @@ def _hidden_derived_ids(user_id: str, rows: list[dict]) -> frozenset[str]:
     return frozenset(hidden)
 
 
+def _hidden_private_collection_tables(user_id: str, rows: list[dict]) -> frozenset[str]:
+    from app.auth.super_admin import withheld_collection_ids
+
+    withheld = withheld_collection_ids({"id": user_id})
+    if not withheld:
+        return frozenset()
+    return frozenset(
+        row["id"]
+        for row in rows
+        if row.get("id") and (row.get("source_type") or "") == "collection" and (row.get("bucket") or "") in withheld
+    )
+
+
 def hidden_from_admin(user_id: str, table_ids: list[str]) -> frozenset[str]:
-    from app.auth.super_admin import user_reaches_private_content
+    from app.auth.super_admin import user_reaches_private_content, withheld_collection_ids
     from src.repositories import table_registry_repo
 
-    if user_reaches_private_content(user_id):
+    reaches = user_reaches_private_content(user_id)
+    if reaches and not withheld_collection_ids({"id": user_id}):
         return frozenset()
     repo = table_registry_repo()
-    return _hidden_derived_ids(user_id, [row for row in (repo.get(t) for t in table_ids) if row])
+    rows = [row for row in (repo.get(t) for t in table_ids) if row]
+    if reaches:
+        return _hidden_private_collection_tables(user_id, rows)
+    return _hidden_derived_ids(user_id, rows)
 
 
 def _admin_table_ids(user_id: str) -> Optional[list[str]]:
-    from app.auth.super_admin import user_reaches_private_content
+    from app.auth.super_admin import user_reaches_private_content, withheld_collection_ids
     from src.request_memo import memoized
 
-    if user_reaches_private_content(user_id):
+    if user_reaches_private_content(user_id) and not withheld_collection_ids({"id": user_id}):
         return None
     return memoized(("admin_table_ids", user_id), lambda: _admin_table_ids_uncached(user_id))
 
@@ -531,8 +560,13 @@ def _admin_table_ids(user_id: str) -> Optional[list[str]]:
 def _admin_table_ids_uncached(user_id: str) -> Optional[list[str]]:
     from src.repositories import table_registry_repo
 
+    from app.auth.super_admin import user_reaches_private_content
+
     rows = table_registry_repo().list_all()
-    hidden = _hidden_derived_ids(user_id, rows)
+    if user_reaches_private_content(user_id):
+        hidden = _hidden_private_collection_tables(user_id, rows)
+    else:
+        hidden = _hidden_derived_ids(user_id, rows)
     if not hidden:
         return None
     return [row["id"] for row in rows if row.get("id") and row["id"] not in hidden]
@@ -570,7 +604,7 @@ def get_accessible_ids(
     must not be used for ``table`` access (see :func:`can_access_table` /
     :func:`get_accessible_tables` for that).
 
-    For a ``Principal`` (co-session or agent-session), returns the
+    For a ``Principal`` (agent-session), returns the
     intersection id-set for ``resource_type`` — never ``None``: no admin
     god-mode for a restricted principal, not even one whose owner is an admin.
     """
@@ -596,7 +630,7 @@ def get_accessible_ids(
         from app.auth.access import _allowed_ids_for_user
         from app.auth.elevation import admin_reach
 
-        if admin_reach(user_id, conn, rolling_out=True):
+        if admin_reach(user_id, conn):
             return None
 
         return _allowed_ids_for_user(user_id, resource_type, conn)
@@ -672,7 +706,7 @@ def get_accessible_tables(
     try:
         from app.auth.elevation import admin_reach
 
-        if admin_reach(user, conn, rolling_out=True):
+        if admin_reach(user, conn):
             return _admin_table_ids(user_id)
 
         from app.services.stack_resolver import StackResolver

@@ -26,6 +26,12 @@ function Disclosure({ client }: { client: SessionAnalysisApi }) {
         code={data.transcript_abridgement}
         label="What the model is told when a long transcript is shortened"
       />
+      {data.brain_use_section ? (
+        <CodeBlock
+          code={data.brain_use_section}
+          label="Added for conversations that received a Brain definition"
+        />
+      ) : null}
       <FactList
         facts={[
           { label: 'Task categories', value: vocabulary(data.task_categories) },

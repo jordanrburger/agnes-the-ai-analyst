@@ -251,7 +251,7 @@ def _not_reindexable(collection_id: str, reason: str) -> JSONResponse:
     response_model_exclude_unset=True,
     responses={
         403: {
-            "description": "a principal other than a user or an agent, such as a co-session, cannot request a folder reindex"
+            "description": "a principal other than a user or an agent, such as a data-app viewer, cannot request a folder reindex"
         },
         404: {"description": "the path is not a folder of this collection that can be reindexed"},
         409: {
@@ -325,6 +325,7 @@ async def request_folder_reindex(
             "requested_by": requester.user_id,
             "requested_by_agent": requester.agent_id,
             "requested_by_caller": requester.caller_user_id,
+            "requested_in_channel": bool(getattr(user, "channel_answer", False)),
             "notify_user_id": requester.notify_user_id,
             "credential_surface": user.get("credential_surface") if isinstance(user, dict) else None,
         },

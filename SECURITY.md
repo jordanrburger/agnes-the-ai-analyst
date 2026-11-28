@@ -135,7 +135,7 @@ effective authority is **owner grants ∩ agent scope**, and that intersection i
 recomputed live on every brokered request (`src/agent_scope_intersection.py`,
 `app/auth/pat_resolver.py`) — it is never baked into a token or trusted from a
 snapshot. Unknown scope modes resolve to the empty set. Restricted principals
-(agent sessions, co-drive sessions) are **hard-denied admin**: `require_admin`
+(agent sessions) are **hard-denied admin**: `require_admin`
 refuses them by principal type, independent of what their owner may be.
 
 The broker additionally enforces each agent's pinned model and monthly token
@@ -156,24 +156,21 @@ PAT `surface` narrows authority further: a token with an unrecognized surface
 
 ### Sandbox isolation
 
-Chat sessions run in per-session sandboxes: under the `docker` provider a
-hardened container created by the apps-runner sidecar (non-root, `cap_drop:
+Chat sessions run in per-session sandboxes: a hardened container created by
+the apps-runner sidecar under the `docker` provider (non-root, `cap_drop:
 ALL`, `no-new-privileges`, resource limits, no Docker socket inside —
-`app/chat/docker_provider.py`); under the default `kai-agent` provider, the
-embedded engine's own remote execution sandbox. The in-sandbox
+`app/chat/docker_provider.py`). The in-sandbox
 `pre_tool_use.py` hook is **advisory only** (fail-open, Bash-only, agent-
 rewritable). Its `deny` and `ask` verdicts are acted on by every Claude Code
 that loads the workspace's `settings.json`: a denied command is refused and an
-`ask` becomes a permission request. Under the `docker` provider the runner also
+`ask` becomes a permission request. The runner also
 re-runs it from an SDK `PreToolUse` hook and suspends the call for a human
 decision, and the same gate confirms mutating MCP tool calls (see "The agent's
-tool calls are confirmed, with limits"); under `kai-agent` the permission
-request goes to the engine, whose own policy answers it — but
+tool calls are confirmed, with limits") — but
 the enforcing egress layers sit outside the sandbox's reach —
 the docker provider's `chat.docker_egress_mode` (`none` joins an internal
 network with no route off the host; `allowlist` adds the egress-proxy
-sidecar, whose compose-owned `EGRESS_ALLOW_HOSTS` is the enforcing copy) and,
-on kai-agent, the engine's own sandbox policy. Killing a session destroys
+sidecar, whose compose-owned `EGRESS_ALLOW_HOSTS` is the enforcing copy). Killing a session destroys
 its sandbox.
 
 ### Untrusted input
@@ -230,7 +227,7 @@ are things an evaluator should weigh.
 untrusted content and the model on the main agent path.** Query results, connector
 data, marketplace skill bodies, files, and messages reach the model as-is.
 (Provenance wrapping exists in three secondary pipelines — store-upload
-guardrails, corporate-memory collection, and co-presence summaries — but not on
+guardrails and corporate-memory collection — but not on
 the product agent.)
 
 Combined with the next item, a successful injection can use the agent's tools with
@@ -247,9 +244,7 @@ human-in-the-loop confirmation: under the `docker` provider an in-process
 command the workspace hook flags `ask` (recursive deletes, force pushes,
 `agnes admin …` and `agnes app …` mutations), for any MCP tool not on the
 runner's read-only allowlist, for `ExitPlanMode` — always, so an agent cannot
-approve its own plan — and for any builtin the table does not classify; under
-the `kai-agent` provider the engine raises its own approval events onto the same
-card. Everything else runs unasked, and there is still no allow/deny tool list.
+approve its own plan — and for any builtin the table does not classify. Everything else runs unasked, and there is still no allow/deny tool list.
 The other in-turn limits are a per-turn tool-call budget and an idle watchdog.
 
 Three scoping caveats, all deliberate:

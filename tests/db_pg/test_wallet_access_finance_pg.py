@@ -617,3 +617,17 @@ def test_narrow_and_unlock_are_rolled_back_when_their_audit_record_fails(env, mo
     assert r.status_code == 503 and r.json()["error"] == "control_audit_failed"
     listing = env["client"].get(_FIN, headers=env["admin"])
     assert _entry(listing, access["id"])["sharing"] == {"everyone": False, "group_ids": [], "locked": True}
+
+
+def test_search_narrows_only_what_the_caller_can_see(env):
+    mine = _access(funder="ua")
+    theirs = _access(agent="ag_b", funder="ud")
+    c = env["client"]
+    by_payer = c.get(_FIN, headers=env["admin"], params={"q": "UD@test"}).json()["accesses"]
+    assert [a["access_id"] for a in by_payer] == [theirs["id"]]
+    by_service = c.get(_FIN, headers=env["admin"], params={"q": "ápify"}).json()["accesses"]
+    assert {a["access_id"] for a in by_service} == {mine["id"], theirs["id"]}
+    own = c.get("/api/v1/wallet/access", headers=_person("ua"), params={"q": "apify"}).json()["accesses"]
+    assert [a["access_id"] for a in own] == [mine["id"]]
+    assert c.get("/api/v1/wallet/access", headers=_person("ua"), params={"q": "ud"}).json()["accesses"] == []
+    assert c.get(_FIN, headers=_person("ua"), params={"q": "apify"}).status_code == 403

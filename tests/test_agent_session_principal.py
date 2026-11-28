@@ -82,9 +82,6 @@ def test_mint_agent_session_jwt_shape(e2e_env):
     assert payload["scope"] == "chat"
     assert payload["chat_session_id"] == "chat_abc123"
 
-    # No grants/intersection/agent identity baked into the token — same
-    # no-stale-replay-window contract as mint_co_session_jwt. The resolver
-    # rebuilds the intersection live, per request.
     forbidden_keys = {
         "intersection",
         "grants",

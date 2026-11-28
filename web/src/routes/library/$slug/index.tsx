@@ -63,6 +63,7 @@ export const Route = createFileRoute('/library/$slug/')({
 function CollectionRoute() {
   const { slug } = Route.useParams()
   const search = Route.useSearch()
+  const selectedFolder = search.folder?.replace(/^\/+|\/+$/g, '') || undefined
   const navigate = useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => collectionApi(api), [api])
@@ -80,7 +81,11 @@ function CollectionRoute() {
   ]
   const query = useQuery({
     queryKey,
-    queryFn: () => client.page(slug, search),
+    queryFn: () => client.page(slug, { ...search, folder: selectedFolder }),
+    select: (page) =>
+      search.folder && page.opens_as_file
+        ? { ...page, opens_as_file: false, is_folder: true }
+        : page,
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === slug ? previous : undefined,
   })
@@ -194,7 +199,7 @@ function CollectionRoute() {
   const canUpload = (p: CollectionPage) => p.can_edit && !p.source_managed_by
   const [replacing, setReplacing] = useState<UploadTarget | null>(null)
   const uploadFolder = (p: CollectionPage): string =>
-    search.q || search.status ? (search.folder ?? '') : (p.folder ?? '')
+    search.q || search.status ? (selectedFolder ?? '') : (p.folder ?? '')
   const startUpload = async (p: CollectionPage, files: File[]): Promise<void> => {
     const folder = uploadFolder(p)
     const place = folder ? folderName(folder) : pageTitle(p)
@@ -231,7 +236,7 @@ function CollectionRoute() {
     <DetailPage<CollectionPage>
       query={shown}
       header={(p) => ({
-        eyebrow: 'Collection',
+        eyebrow: p.is_folder ? 'Folder' : 'Collection',
         title: pageTitle(p),
         subtitle: p.description ? (
           <>
@@ -257,7 +262,7 @@ function CollectionRoute() {
             <FilesBody
               page={p}
               q={search.q}
-              searchedFrom={search.q && search.folder ? folderName(search.folder) : undefined}
+              searchedFrom={search.q && selectedFolder ? folderName(selectedFolder) : undefined}
               dropTarget={uploadFolder(p) ? folderName(uploadFolder(p)) : pageTitle(p)}
               client={client}
               queryKey={queryKey}

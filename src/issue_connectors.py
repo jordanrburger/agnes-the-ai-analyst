@@ -6,6 +6,7 @@ import re
 import secrets
 from collections.abc import Iterable, Mapping
 from typing import Any
+from urllib.parse import urlsplit
 
 ID_PREFIX = "icn_"
 NAME_MAX_LENGTH = 80
@@ -22,8 +23,10 @@ POSTER_NAME_MAX_LENGTH = 200
 REPORT_TITLE_MAX_LENGTH = 200
 DEFAULT_TITLE_MAX_LENGTH = 120
 BODY_MAX_LENGTH = 8000
+THREAD_URL_MAX_LENGTH = 2048
 CAP_WINDOW_SECONDS = 60
 BREAKER_WINDOW_SECONDS = 600
+SCREENSHOT_WAIT_SECONDS = 20.0
 
 _DOMAIN = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$")
 
@@ -131,3 +134,18 @@ def requests_threads(*, source_surface: str, page_url: str | None) -> bool:
     return source_surface != SOURCE_SURFACE and not withheld_from_connectors(
         {"source_surface": source_surface, "page_url": page_url}
     )
+
+
+def thread_url(value: str | None) -> str | None:
+    if value is None:
+        return None
+    parts = urlsplit(value)
+    if (
+        parts.scheme != "https"
+        or not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or any(ch.isspace() or not ch.isprintable() for ch in value)
+    ):
+        raise ValueError("thread_url must be an absolute https URL.")
+    return value

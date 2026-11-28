@@ -83,12 +83,6 @@ def _gate_data_apps() -> bool:
     return data_apps_nav_enabled()
 
 
-def _gate_claude_enterprise_analytics() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("claude_enterprise_analytics"))
-
-
 def _gate_monitored_indicators() -> bool:
     from app.switches import switch_value
 
@@ -167,12 +161,6 @@ def _gate_agent_chat_setup() -> bool:
 
 def _gate_plain_approval_cards() -> bool:
     from app.chat.approval_plain import enabled
-
-    return enabled()
-
-
-def _gate_approval_ask_again() -> bool:
-    from app.chat.approval_timeout import enabled
 
     return enabled()
 
@@ -389,22 +377,16 @@ def _gate_artifact_sheets() -> bool:
     return _gate_artifacts() and bool(switch_value("artifact_sheets"))
 
 
+def _gate_better_search() -> bool:
+    from app.switches import switch_value
+
+    return _gate_artifacts() and bool(switch_value("better_search"))
+
+
 def _gate_home_dashboard() -> bool:
     from app.instance_config import get_home_dashboard_enabled
 
     return get_home_dashboard_enabled()
-
-
-def _gate_agent_exchanges() -> bool:
-    from src.agent_exchanges.settings import enabled
-
-    return enabled()
-
-
-def _gate_agent_handoffs() -> bool:
-    from src.agent_handoffs.settings import enabled
-
-    return enabled()
 
 
 def _gate_company_decisions() -> bool:
@@ -508,9 +490,9 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "artifact_recently_opened": _gate_artifact_recently_opened,
     "artifact_guests": _gate_artifact_guests,
     "artifact_sheets": _gate_artifact_sheets,
+    "better_search": _gate_better_search,
     "data_apps": _gate_data_apps,
     "agent_profiles": _gate_agent_profiles,
-    "claude_enterprise_analytics": _gate_claude_enterprise_analytics,
     "issue_reports": _gate_issue_reports,
     "issue_triage": _gate_issue_triage,
     "responder_queues": _gate_responder_queues,
@@ -544,7 +526,6 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "approval_levels": _gate_approval_levels,
     "chat_artifact_sharing": _gate_chat_artifact_sharing,
     "plain_approval_cards": _gate_plain_approval_cards,
-    "approval_ask_again": _gate_approval_ask_again,
     "quick_choices": _gate_quick_choices,
     "push_notifications": _gate_push_notifications,
     "semantic_annotations": _gate_semantic_annotations,
@@ -559,8 +540,6 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "knowledge_repository_sharing": _gate_knowledge_repository_sharing,
     "scout_runtime": _gate_scout_runtime,
     "home_dashboard": _gate_home_dashboard,
-    "agent_exchanges": _gate_agent_exchanges,
-    "agent_handoffs": _gate_agent_handoffs,
     "grok_bot_skills": _gate_grok_bot_skills,
     "mcp_edge_identity": _gate_mcp_edge_identity,
     "service_accounts_v2": _gate_service_accounts_v2,

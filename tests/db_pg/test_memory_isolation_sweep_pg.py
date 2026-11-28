@@ -403,6 +403,7 @@ def _argument(name, world, conn):
         "thread_ids": ["t-secret"],
         "keys": [("chat", "t-secret")],
         "owner_user_id": "analyst1",
+        "decided_by": "agnes-autopilot",
         "agent_id": world.agent["id"],
         "content_hash": "h-secret",
         "since": SINCE,
@@ -418,6 +419,7 @@ def _argument(name, world, conn):
         "no_checks_reason": "no_checks",
         "max_evaluations": 3,
         "prompt_version": 5,
+        "kinds": ["user_corrected", "user_taught", "source_gap", "knowledge_missing", "user_stated_self"],
         "people": ["analyst1"],
         "user_ids": ["analyst1", "admin1"],
         "stale_after_days": 0,
@@ -453,6 +455,9 @@ def _argument(name, world, conn):
             sa.text("SELECT id FROM memory_signals WHERE owner_user_id IS NOT NULL OR agent_id IS NOT NULL LIMIT 1")
         ).scalar(),
         "session_ids": ["t-secret"],
+        "target_ids": ["mi_personal", "mi_agent"],
+        "capture_id": f"artcomment:{SECRET}",
+        "capture_ids": [f"artcomment:{SECRET}"],
         "filters": ItemFilter(),
     }
     return values[name]
@@ -549,7 +554,7 @@ def test_a_repository_derived_note_reaches_only_a_private_session_on_the_persons
     from app import switches
     from app.chat.session_memory import note_files, personal_notes_unbudgeted, searchable_notes, select_session_memory
     from app.chat.types import Surface
-    from src.repositories import chat_session_participants_repo, chat_session_repo, memory_notes_repo, users_repo
+    from src.repositories import chat_session_repo, memory_notes_repo, users_repo
 
     world = isolation_world
     capture = {"on": True}
@@ -591,14 +596,8 @@ def test_a_repository_derived_note_reaches_only_a_private_session_on_the_persons
         claimed = sessions.get_session(private.id)
         assert claimed.private_since is not None and claimed.knowledge_repository_touched_at is not None
 
-    joined = open_session("analyst@test.com", world.agent["id"])
-    chat_session_participants_repo().add_session_participant(
-        session_id=joined.id, user_email="outsider@test.com", user_id="outsider1", role="participant"
-    )
-    shared = open_session("analyst@test.com", world.agent["id"])
-    assert sessions.mark_shared(shared.id, "shared", keep=())
+    shared = open_session("analyst@test.com", world.agent["id"], origin="shared")
     refused = {
-        "a second person in the conversation": (joined, owner),
         "a shared conversation": (shared, owner),
         "a Slack direct message": (
             open_session("analyst@test.com", world.agent["id"], origin="slack_dm", surface=Surface.SLACK_DM),

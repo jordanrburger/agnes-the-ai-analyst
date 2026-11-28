@@ -543,6 +543,29 @@ def test_attention_counts_land_on_the_row_that_opens_the_queue():
     assert "/nowhere" not in counts
 
 
+def test_tab_counts_land_on_the_tab_the_page_lights():
+    from app.services.admin_dashboard import NavSignal, tab_counts
+
+    signals = [
+        NavSignal("/admin/improvement", 4, "4 proposals to review"),
+        NavSignal("/admin/improvement/source-gaps", 3, "3 source gaps"),
+        NavSignal("/admin/improvement/questions", 2, "2 open questions"),
+        NavSignal("/admin/improvement/data-requests", 1, "1 data request"),
+        NavSignal("/admin/agents/requests", 5, "5 agent shares"),
+        NavSignal("/admin/issues", 6, "6 issue reports"),
+    ]
+
+    counts = {tab["href"]: tab["count"] for tab in tab_counts(signals)}
+
+    assert counts == {
+        "/admin/improvement": 4,
+        "/admin/improvement/source-gaps": 3,
+        "/admin/improvement/questions": 2,
+        "/admin/improvement/data-requests": 1,
+        "/admin/agents/requests": 5,
+    }
+
+
 def test_only_decisions_waiting_on_an_admin_are_counted():
     from app.services.admin_dashboard import ResolvedSignal
     from app.web.admin_signals import ZONE_NEEDS_YOU, Signal
@@ -594,7 +617,7 @@ def test_there_is_no_standalone_requests_page_or_menu_row():
 
 IMPROVEMENT_TABS = [
     ("Review", "/admin/improvement"),
-    ("Corporate memory", "/admin/improvement/items"),
+    ("Company memory", "/admin/improvement/items"),
     ("Conflicts", "/admin/improvement/conflicts"),
     ("Source gaps", "/admin/improvement/source-gaps"),
     ("Data requests", "/admin/improvement/data-requests"),

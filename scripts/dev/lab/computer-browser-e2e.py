@@ -28,8 +28,8 @@ DESCRIPTION = (
     "a form that posts elsewhere and a page on another site, and a taught task recorded from real clicks and "
     "typing, saved as a draft skill and replayed. Only the Incus guest is missing: the computer is a row marked "
     "running, the browser runs here and the helper's settings are written the way the runner writes them. "
-    "Needs the server's DATABASE_URL, AGNES_VAULT_KEY, TESTING and the computers, computer_browser, "
-    "computer_logins and computer_teach switches on."
+    "Needs the server's DATABASE_URL, AGNES_VAULT_KEY, TESTING and the computers and computer_browser "
+    "switches on."
 )
 
 SITE_HOST = "login.localhost"
@@ -441,10 +441,7 @@ def main(argv: list[str] | None = None) -> int:
     work = Path(tempfile.mkdtemp(prefix="agnes-computer-e2e-"))
     out = Path(args.out) if args.out else work / "evidence"
     out.mkdir(parents=True, exist_ok=True)
-    from src.computers.config import screens_enabled
-
-    screens = screens_enabled()
-    print(f"computer_screens is {'on: an owner and an agent browser' if screens else 'off: one browser'}", flush=True)
+    screens = True
     try:
         report = Report()
         with _site(work) as port:

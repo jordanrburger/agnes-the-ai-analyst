@@ -57,7 +57,7 @@ actually do the thing — you do not need to tick boxes by hand:
 |---|---|
 | Ask your first question | Start a conversation in [chat](/chat). |
 | Add knowledge to your agents | Add something from the [Library](/library) so {{ brand }} can use it. |
-| Take {{ brand }} to your tools | Connect an AI tool you already use — see **Set up your tools** on [Home](/home#connect). |
+| Take {{ brand }} to your tools | Connect an AI tool you already use — see [Use {{ brand }} in your AI tool](/connect). |
 
 The row disappears once every step is done, so many people never see it after
 their first days. **Hide getting started** inside the checklist puts it away
@@ -195,9 +195,10 @@ are typing):
   reporting turned on — see
   [Reporting a problem](/documentation/reporting-a-problem).
 - **How {{ brand }} works** and [Documentation](/documentation) — this
-  getting-started guide and the rest of the user guide.
+  getting-started guide and the rest of the user guide. Type in its search box
+  to find a page; results appear as you type.
 - **Take {{ brand }} to your tools** — the steps for connecting an AI tool
-  you already use, in **Set up your tools** on [Home](/home#connect).
+  you already use, on [Use {{ brand }} in your AI tool](/connect).
 - **What's new** — what changed in the version your instance runs — and
   **News** if your instance has news turned on. When your instance has
   [Agnes features](/features) turned on, Help also
@@ -214,8 +215,8 @@ Your account menu (your name or picture) holds your personal pages:
 - [Settings](/settings/profile) — one place for everything personal: your
   profile (details and your display name, the name other people see next to
   your work, also editable from the terminal with `agnes auth set-name "Your
-  Name"`; your email address stays the same, and signing in again does not
-  undo the change), notifications, connections (see
+  Name"`; it is plain text of at most 120 characters, your email address stays
+  the same, and signing in again does not undo the change), notifications, connections (see
   [Connecting your accounts](/documentation/connect-your-accounts)), what
   {{ brand }} remembers,
   the groups you belong to and your effective access, and the access tokens

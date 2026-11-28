@@ -1,5 +1,6 @@
 import { ApiError, rawDetail } from './errors'
 import { formatBytes as bytesText } from '../patterns/numberFormat'
+import { pluralize } from '../patterns/pluralize'
 
 type Info = Record<string, unknown>
 type Message = string | ((info: Info) => string)
@@ -40,7 +41,36 @@ export function filesUnavailableMessage(reason: unknown): string {
   )
 }
 
+export function audienceExceededMessage({ message, hint }: Info): string {
+  const reason =
+    typeof message === 'string' && message.trim()
+      ? message.trim()
+      : "The service account for this artifact's live data cannot serve everyone selected."
+  const nextStep =
+    typeof hint === 'string' && hint.trim()
+      ? hint.trim()
+      : "Remove the affected recipients or ask an admin to widen the service account's audience."
+  return `${reason}${/[.!?]$/.test(reason) ? '' : '.'} ${nextStep}`
+}
+
+function idleLimit(seconds: number): string | null {
+  if (!Number.isFinite(seconds) || seconds < 60) return null
+  const hours = seconds / 3600
+  return Number.isInteger(hours)
+    ? pluralize(hours, 'hour')
+    : pluralize(Math.floor(seconds / 60), 'minute')
+}
+
 const MESSAGES: Record<string, Message> = {
+  full_data_access_required:
+    'This needs Full data access, which only a super admin grants. Ask one of them if your work needs it.',
+  access_request_delivery_failed: 'The request could not be delivered. Try again in a few minutes.',
+  access_request_destination_invalid:
+    'The request form address is not set up correctly. Ask an admin to fix it.',
+  access_requests_off: 'Requesting access is not turned on for this instance.',
+  reason_too_long: 'The reason is too long. Keep it under 500 characters.',
+  tables_required: 'Pick at least one table to ask access for.',
+  tables_not_restricted: 'One of these tables is no longer restricted for you. Reload the page.',
   computers_disabled: 'Computers are not turned on for this instance. Ask an admin to enable them.',
   computers_runner_unavailable:
     'The host that runs computers is not reachable right now. Try again in a moment.',
@@ -69,8 +99,6 @@ const MESSAGES: Record<string, Message> = {
   already_saved: 'That recording is already saved as a draft skill in your Library.',
   test_in_progress: 'A test run is already going on this computer. Wait for it to finish.',
   computer_browser_disabled: 'Computer browsers are not turned on for this instance.',
-  computer_teach_disabled: 'Teaching a task is not turned on for this instance.',
-  computer_logins_disabled: 'Saved logins are not turned on for this instance.',
   login_exists: 'That username is already saved for that site.',
   login_not_found: 'That saved login no longer exists.',
   too_many_logins: 'This computer holds as many saved logins as allowed. Remove one first.',
@@ -153,6 +181,19 @@ const MESSAGES: Record<string, Message> = {
   admin_required_for_app_size:
     'Only an admin can change the size of an app. Ask an admin to do it.',
   idle_timeout_range: 'Choose an idle time between 1 minute and 48 hours.',
+  idle_timeout_above_limit: (info) => {
+    const limit = idleLimit(Number(info.max_idle_timeout_s))
+    return limit
+      ? `Choose an idle time of ${limit} or less, or ask an admin to set a longer one.`
+      : 'That idle time is longer than owners can set. Ask an admin to set it.'
+  },
+  admin_required_for_pause: 'Only an admin can set pause mode. Ask an admin to do it.',
+  stop_paused_after_above_limit: (info) => {
+    const limit = idleLimit(Number(info.stop_paused_after_s))
+    return limit
+      ? `Choose ${limit} or less, or ask an admin to keep the app's memory longer.`
+      : "Only an admin can keep a paused app's memory that long. Ask an admin to set it."
+  },
   invalid_env_name: `Variable names ${NAME_RULES}.`,
   reserved_env_name: reservedName,
   env_value_too_large: 'That value is too long. A variable value can be at most 2 KiB.',
@@ -256,6 +297,7 @@ const MESSAGES: Record<string, Message> = {
     "A mapping table cannot be read by this policy's data source. Check its source, query mode and enforcement mode before saving.",
   resource_not_found: 'That item no longer exists, or you no longer have access to it.',
   resource_not_shareable: 'This cannot be shared.',
+  audience_exceeded: audienceExceededMessage,
   group_not_shareable: 'You cannot share with that group. Pick another one.',
   unknown_user: 'No one with that email exists on this instance. Check the address.',
   invalid_level: 'Pick a valid access level.',

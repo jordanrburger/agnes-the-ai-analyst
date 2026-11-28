@@ -887,6 +887,23 @@ def absolute_http_origin(raw: str | None) -> str:
     return ""
 
 
+def get_public_link_base() -> str:
+    from urllib.parse import urlsplit, urlunsplit
+
+    sources = (
+        lambda: os.environ.get("PUBLIC_URL"),
+        lambda: get_value("server", "public_url", default=""),
+        lambda: os.environ.get("AGNES_BASE_URL"),
+        lambda: os.environ.get("SERVER_URL"),
+    )
+    for source in sources:
+        value = absolute_http_origin(str(source() or ""))
+        if value:
+            parts = urlsplit(value)
+            return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/"), "", ""))
+    return ""
+
+
 def _pinned_public_origin() -> str:
     """``AGNES_BASE_URL`` / ``SERVER_URL`` when it is an absolute http(s) URL, else ``""``.
 
@@ -1326,18 +1343,6 @@ def get_semantic_source_vault_token_enabled() -> bool:
     return bool(switch_value("semantic_source_vault_token"))
 
 
-def get_data_app_labels_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("data_app_labels"))
-
-
-def get_data_app_trash_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("data_app_trash"))
-
-
 def get_data_app_alert_cooldown_minutes() -> int:
     raw = get_value("data_apps", "alerts", "cooldown_minutes", default=60)
     return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 10080 else 60
@@ -1348,28 +1353,15 @@ def get_data_app_alert_tests_per_hour() -> int:
     return raw if isinstance(raw, int) and not isinstance(raw, bool) and 1 <= raw <= 1000 else 10
 
 
-def get_data_app_owner_alerts_enabled() -> bool:
+def get_agent_data_app_access_enabled() -> bool:
     from app.switches import switch_value
+    from src.repositories import use_pg
 
-    return bool(switch_value("data_app_owner_alerts"))
-
-
-def get_data_app_discuss_chat_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("data_app_discuss_chat"))
-
-
-def get_data_app_in_agnes_view_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("data_app_in_agnes_view"))
-
-
-def get_app_nav_pins_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("app_nav_pins")) and get_data_app_in_agnes_view_enabled()
+    return (
+        bool(switch_value("agent_data_app_access"))
+        and bool(use_pg())
+        and feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False)
+    )
 
 
 def get_unsaved_changes_guard_enabled() -> bool:
@@ -1414,12 +1406,6 @@ def get_simple_agents_list_enabled() -> bool:
     return bool(switch_value("simple_agents_list"))
 
 
-def get_texting_style_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("texting_style"))
-
-
 def get_inline_agent_output_enabled() -> bool:
     from app.switches import switch_value
 
@@ -1442,12 +1428,6 @@ def get_knowledge_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("knowledge"))
-
-
-def get_agents_inbox_next_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("agents_inbox_next"))
 
 
 def graph_enabled() -> bool:
@@ -1873,7 +1853,7 @@ def _repair_empty_instance_id(path, tmp, value: str) -> str:
     token = _lock_owner_token()
     try:
         lock_fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-    except FileExistsError:
+    except FileExistsError as exc:
         # Another process is repairing right now — its value is the
         # instance's id.
         waited = _await_instance_id(path, time.monotonic() + _REPAIR_WAIT_SECONDS)
@@ -1886,7 +1866,7 @@ def _repair_empty_instance_id(path, tmp, value: str) -> str:
             if waited:
                 return waited
             if not _lock_is_abandoned(lock):
-                raise RuntimeError(f"instance id repair lock {lock} held by a live process for too long")
+                raise RuntimeError(f"instance id repair lock {lock} held by a live process for too long") from exc
         try:
             os.unlink(str(lock))
         except OSError:
@@ -2646,6 +2626,36 @@ def get_allowed_domains() -> list:
     return []
 
 
+@dataclass(frozen=True)
+class ChatAdminTrust:
+    trusted_connectors: frozenset[str]
+    mail_connectors: frozenset[str]
+    trusted_email_domains: frozenset[str]
+    trusted_web_prefixes: tuple[str, ...]
+
+
+def _trust_list(value: Any, *, lower: bool = True) -> list[str]:
+    if isinstance(value, str):
+        value = value.split(",")
+    if not isinstance(value, (list, tuple, set, frozenset)):
+        return []
+    items = [str(item).strip() for item in value if isinstance(item, str) and item.strip()]
+    return [item.lower() for item in items] if lower else items
+
+
+def chat_admin_trust() -> ChatAdminTrust:
+    section = get_value("chat_admin_trust", default={})
+    if not isinstance(section, dict):
+        section = {}
+    domains = section.get("trusted_email_domains")
+    return ChatAdminTrust(
+        trusted_connectors=frozenset(_trust_list(section.get("trusted_connectors"), lower=False)),
+        mail_connectors=frozenset(_trust_list(section.get("mail_connectors"), lower=False)),
+        trusted_email_domains=frozenset(_trust_list(domains) if domains is not None else get_allowed_domains()),
+        trusted_web_prefixes=tuple(_trust_list(section.get("trusted_web_prefixes"), lower=False)),
+    )
+
+
 def get_theme() -> dict:
     return get_value("theme", default={})
 
@@ -2863,6 +2873,8 @@ _DATA_APPS_ENV_DEFAULTS = {
     "default_mem_limit": "1g",
     "default_cpus": 1.0,
     "max_apps_per_user": 3,
+    "max_idle_timeout_s": 172800,
+    "stop_paused_after_s": 14400,
     # Mirrors `app/api/data_apps.py::_CONFIG_DEFAULTS` — read-only rootfs off
     # by default (its tmpfs list is unverified against the shipped runtime
     # image), fork-bomb ceiling on.
@@ -3067,6 +3079,12 @@ def get_mcp_source_url_strict() -> bool:
     return feature_enabled("mcp", "source_url_strict", env_var="AGNES_MCP_SOURCE_URL_STRICT", default=False)
 
 
+def get_connect_page_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("connect_page"))
+
+
 def get_mcp_connector_ui_enabled() -> bool:
     """Whether the user-facing MCP connector surface is exposed: the
     ``/me/ai-connector`` and ``/mcp-connect`` install-instruction pages, the
@@ -3129,15 +3147,6 @@ def get_memory_rules_budget() -> RulesBudget:
     return RulesBudget.from_settings(section if isinstance(section, dict) else {})
 
 
-def get_mcp_source_url_runtime_enforce() -> bool:
-    return feature_enabled(
-        "mcp",
-        "source_url_runtime_enforce",
-        env_var="AGNES_MCP_SOURCE_URL_RUNTIME_ENFORCE",
-        default=True,
-    )
-
-
 def get_guardrails_blocked_quota_per_day() -> int:
     """Per-submitter cap on `blocked_llm` + `review_error` rows in the
     trailing 24h.
@@ -3155,6 +3164,14 @@ def get_guardrails_blocked_quota_per_day() -> int:
         return max(0, int(val))
     except (TypeError, ValueError):
         return 50
+
+
+def get_guardrails_dryrun_reviews_per_hour() -> int:
+    val = get_value("guardrails", "dryrun_reviews_per_hour", default=30)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 30
 
 
 def get_guardrails_blocked_bundle_ttl_days() -> int:
@@ -4563,6 +4580,7 @@ def get_session_sensitivity_config() -> SensitivityConfig | None:
             hi=timeout_hi,
         ),
         http_retries=_sensitivity_int("http", "retries"),
+        http_gzip=bool(switch_value("session_sensitivity_http_gzip")),
         actions=_sensitivity_actions(),
         erase_hold_days=get_session_sensitivity_hold_days(),
         owner_reads_restricted=coerce_flag_value(
@@ -4602,6 +4620,7 @@ MEMORY_CHECK_PARALLEL_BOUNDS = (4, 1, 16)
 MEMORY_RECHECK_INTERVAL_BOUNDS = (14, 0, 365)
 MEMORY_STALE_AFTER_BOUNDS = (90, 0, 3650)
 MEMORY_KEEP_QUOTED_MIN_CHARS_BOUNDS = (20, 1, 500)
+MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS = (0.9, 0.5, 0.99)
 MEMORY_AUTO_AUDIENCE_HINTS = ("org-wide", "team")
 MEMORY_AUTO_AUDIENCE_HINTS_DEFAULT = ("org-wide",)
 
@@ -4614,6 +4633,13 @@ def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> floa
     if math.isnan(value) or math.isinf(value):
         return default
     return min(max(value, lo), hi)
+
+
+def memory_fast_path_catch_target() -> float:
+    default, lo, hi = MEMORY_FAST_PATH_CATCH_TARGET_BOUNDS
+    return _clamped_float(
+        get_value("corporate_memory_v2", "fast_path_catch_target", default=default), default=default, lo=lo, hi=hi
+    )
 
 
 def session_analysis_quiet_minutes() -> int:
@@ -4697,8 +4723,6 @@ def get_memory_config() -> dict | None:
         **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
         "settle_unproven": bool(switch_value("memory_settle_unproven")),
-        "check_fair_scoring": bool(switch_value("memory_check_fair_scoring")),
-        "keep_unchanged_capture": bool(switch_value("memory_keep_unchanged_capture")),
     }
 
 

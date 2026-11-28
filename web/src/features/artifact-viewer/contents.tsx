@@ -272,6 +272,14 @@ export interface ContentsEdit {
   footer?: ReactNode
 }
 
+export function pagesQuery(api: ApiClient, id: string) {
+  return {
+    queryKey: DETAIL_KEYS.contentsPages(id),
+    queryFn: () => artifactDetailApi(api).pages(id),
+    staleTime: 60_000,
+  }
+}
+
 export function Contents({
   api,
   id,
@@ -322,11 +330,7 @@ export function Contents({
     retry: false,
   })
   const useMap = !!root && !map.isError
-  const pages = useQuery({
-    queryKey: [...DETAIL_KEYS.detail(id), 'contents-pages'],
-    queryFn: () => client.pages(id),
-    enabled: !useMap,
-  })
+  const pages = useQuery({ ...pagesQuery(api, id), enabled: !useMap })
 
   const editable = (item: ContentsItem, page: string | null): ContentsItem =>
     edit

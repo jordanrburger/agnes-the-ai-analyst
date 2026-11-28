@@ -335,7 +335,7 @@ def _transcript(started: datetime, later: datetime) -> list[dict]:
 
 
 @pytest.mark.pg_only
-def test_a_session_started_before_the_period_counts_only_its_prompts_inside_it(seeded_app_both):
+def test_a_session_started_before_the_period_counts_only_its_prompts_and_tokens_inside_it(seeded_app_both):
     from app.services.usage_stats import period_start
     from services.session_processors.usage_lib import compute_summary, turn_usage_rows
     from src.db_pg import get_engine
@@ -386,9 +386,19 @@ def test_a_session_started_before_the_period_counts_only_its_prompts_inside_it(s
             [r["prompts"] for r in top if r.get("user_id") == ANALYST_ID],
             sum(d["prompts"] for d in trend[-days:]),
             sum(d["prompts"] for d in mine[-days:]),
+            (
+                drill["tokens"],
+                kpis["tokens"],
+                sum(d["tokens"] for d in trend[-days:]),
+                sum(d["tokens"] for d in mine[-days:]),
+            ),
         )
 
-    want = {("7d", 7): (3, 3, 3, 3, [3], 3, 3), ("30d", 30): (5, 5, 5, 5, [5], 5, 5)}
+    cli = sum(CLI_TOKENS.values())
+    want = {
+        ("7d", 7): (3, 3, 3, 3, [3], 3, 3, (cli + 20,) * 4),
+        ("30d", 30): (5, 5, 5, 5, [5], 5, 5, (cli + 30,) * 4),
+    }
     for state in ("filled", "emptied", "rebuilt"):
         if state == "emptied":
             with get_engine().begin() as conn:

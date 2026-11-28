@@ -24,8 +24,13 @@ export type TreeAction =
 
 const PLACEHOLDER = 'PUSH_ADDRESS'
 
-function cloneCommands(address: string, folder: string, branch: string): string {
-  return [`git clone '${address}'`, `cd ${folder}`, `git checkout ${branch}`, 'git push'].join('\n')
+function cloneCommands(address: string, folder: string, branch: string | null): string {
+  return [
+    `git clone '${address}'`,
+    `cd ${folder}`,
+    ...(branch ? [`git checkout ${branch}`] : []),
+    'git push',
+  ].join('\n')
 }
 
 export function CloneButton({ session }: { session: CodeSession }) {

@@ -27,6 +27,9 @@ extension AgnesCLIProviding {
     throw AgnesCLIError.invalidJSON("not used")
   }
   func authLogin(executable: URL, target: SignInTarget?) async throws {}
+  func profileList(executable: URL) async throws -> CLIProfileList {
+    throw AgnesCLIError.typed(code: AgnesCLIError.commandUnavailableCode, message: "not used")
+  }
   func authLogout(executable: URL) async throws -> AuthLogoutResult {
     throw AgnesCLIError.invalidJSON("not used")
   }

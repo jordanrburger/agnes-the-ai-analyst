@@ -253,7 +253,8 @@ agnes admin directory import rows.json --source hr --accept mass_removal
 ```
 
 Three **notices** never block: `agent_owner_removed` (a removed person owns
-agents; see Agents without an active owner), `manager_unknown` (a manager
+agents someone built; the default agent, personal agents and builder previews
+do not count, the same as in Agents without an active owner), `manager_unknown` (a manager
 named in the file is neither in the directory nor an account) and, with unit
 groups on, `unit_group_access` (how many people join and leave each unit group
 because of this import).
@@ -324,12 +325,12 @@ make the plan again.
 ### Refresh from a job
 
 A scheduled job refreshes one source with a token that can do nothing else. An
-admin mints a token for a [service account](/documentation/service-accounts)
-with the scope `directory-import:hr`:
-
-```bash
-agnes admin service-account token SERVICE_ACCOUNT --name nightly --scope directory-import:hr
-```
+admin mints a token for a [service account](/documentation/service-accounts) in
+its **Mint token** dialog: the kind **Directory import** and the source `hr`,
+picked from the sources the directory imports or typed as a new name. The token
+gets the scope `directory-import:hr`. The kind is there with
+`features.service_accounts_v2` on, and a token is minted only from your
+signed-in session in the browser, not from the CLI.
 
 The job runs, with that token:
 
@@ -502,22 +503,51 @@ agnes admin directory absences import absences.csv --source hr --dry-run
 agnes admin directory absences import absences.csv --source hr
 ```
 
-{{ brand }} keeps a **window** from 30 days ago to 30 days ahead. An import
-of a source replaces that source's absences inside the window; rows wholly
-outside it are dropped, and absences that ended before the window are deleted
-for every source on every import. A row with a `status` other than `approved`
-is skipped, and the CLI never sends any other column of the file. The answer
-says how many absences were stored, how many rows fell outside the window,
-were not approved or name an email the directory does not know (listed, so you
-can add an alias or import the person first), and how many absences were
-removed and expired. An empty file clears the source's absences. Import again
-at least weekly, so the window keeps moving; a daily job is best.
+{{ brand }} stores what you send, and you decide how much: a whole history, a
+plan for the year ahead or only the weeks around today. Without a range, an
+import replaces every absence the source holds. With `--from` and `--to` it
+replaces only the source's absences that overlap that range and skips rows
+wholly outside it, so a nightly job can refresh the weeks around today while
+an older history stays:
+
+```bash
+agnes admin directory absences import history-2025.csv --source hr --from 2025-01-01 --to 2025-12-31
+agnes admin directory absences import next-weeks.json --source hr --from 2026-11-01 --to 2027-01-31
+```
+
+Nothing is deleted on its own; an empty file clears the source, or the range.
+A row with a `status` other than `approved` is skipped, and the CLI never sends
+any other column of the file. The answer says how many absences were stored,
+how many rows fell outside the range, were not approved or name an email the
+directory does not know (listed, so you can add an alias or import the person
+first), and how many absences were removed. One call takes at most 20,000
+rows; import a longer history one range at a time. Each call must carry every
+absence that overlaps its range, also one that starts before the range or ends
+after it, or the import removes it: an absence that spans two ranges goes in
+both. A JSON file may carry the range itself, as `from_date` and `to_date` next
+to `rows`; `--from` and `--to` win over it.
 
 The source is a name for where the absences come from, such as `hr`; it does
 not need to be a source that imports people. Over the API it is
-`PUT /api/admin/directory/sources/{source}/absences` with `rows` and an
-optional `dry_run`, and over MCP the tool is `admin_directory_absences_import`.
-Only an admin imports absences, and each import is recorded in the audit log.
+`PUT /api/admin/directory/sources/{source}/absences` with `rows`, an optional
+range `from_date` and `to_date`, and an optional `dry_run`, and over MCP the
+tool is `admin_directory_absences_import`.
+An admin imports absences by hand, and each import is recorded in the audit log.
+
+A nightly job, such as a workflow that copies absences from your HR system,
+uses the same token as [Refresh from a job](#refresh-from-a-job): a service
+account token with the scope `directory-import:hr` may also replace that
+source's absences, and nothing else:
+
+```bash
+agnes directory import-absences absences.json --source hr
+```
+
+It calls `PUT /api/directory/sources/hr/absences` with the same body, range
+included, at most 8 MiB. The answer has counts only, never emails. A person, including an admin,
+gets `403 token_scope_required` on that route and imports with
+`agnes admin directory absences import`; a token limited to another source gets
+`401`.
 
 ## Unit groups
 
@@ -566,7 +596,7 @@ carries in the import. Then grant the group access like any other group.
   so you can see who is missing.
 - A service account is never a member, even when it is paired with a person.
 - A unit group can't hold a right only a super admin grants: transcript
-  access, audit log access or memory domain curation. Who is in it is decided
+  access, audit log access, full data access or memory domain curation. Who is in it is decided
   by whoever edits the directory, so such a right would reach people no super
   admin chose. {{ brand }} refuses the grant with `unit_group_protected_right`,
   for super admins too; grant it to a group whose members you choose.
@@ -1087,6 +1117,7 @@ The REST calls behind the commands, documented in the
 | `POST /api/admin/directory/sources/{source}/imports/{id}/revert` | admins | Plan the undo of an applied import |
 | `PUT /api/admin/directory/sources/{source}` | admins | Plan and apply in one call; the body is `{"generated_at": "...", "rows": [...]}`, plus `"dry_run": true` to plan only and `"accept"`; a guard that trips answers `409 import_guard_not_accepted` |
 | `PUT /api/directory/sources/{source}` | a service account token with `directory-import:{source}` | The same, for a job; counts only |
+| `PUT /api/directory/sources/{source}/absences` | a service account token with `directory-import:{source}` | Replace the source's approved absences from a job; counts only |
 | `DELETE /api/admin/directory/sources/{source}` | admins | Remove an imported source and the people it holds, as a plan applied at once that can be reverted; its people depart with the grace period and show in the departed list |
 | `GET /api/admin/directory/sources` | admins | The sources in source order, the main source first and the providers last, and their counts |
 | `POST /api/admin/directory/sources` | admins | Add a SCIM source: `name`, `kind` (`scim`) and an optional `rank` |

@@ -300,7 +300,7 @@ def _send_mail(to_email: str, subject: str, body_text: str, body_html: str | Non
     return False
 
 
-def send_reset_email(request: Request, email: str, token: str) -> bool:
+def send_reset_email(request: Request, email: str, token: str, *, reset_by: str | None = None) -> bool:
     """Deliver a password-reset link. In LOCAL_DEV_MODE logs the link as well."""
     from app.auth.email_templates import reset_email
 
@@ -312,11 +312,13 @@ def send_reset_email(request: Request, email: str, token: str) -> bool:
         logger.warning("=" * 60)
     if not _has_email_transport():
         return False
-    subject, body_text, body_html = reset_email(email, link, RESET_TOKEN_TTL)
+    subject, body_text, body_html = reset_email(email, link, RESET_TOKEN_TTL, reset_by=reset_by)
     return _send_mail(email, subject, body_text, body_html)
 
 
-def send_setup_email(request: Request, email: str, token: str) -> bool:
+def send_setup_email(
+    request: Request, email: str, token: str, *, inviter: str | None = None, self_requested: bool = False
+) -> bool:
     from app.auth.email_templates import invite_email
 
     link = build_setup_url(request, email, token)
@@ -327,11 +329,13 @@ def send_setup_email(request: Request, email: str, token: str) -> bool:
         logger.warning("=" * 60)
     if not _has_email_transport():
         return False
-    subject, body_text, body_html = invite_email(email, link, SETUP_TOKEN_TTL)
+    subject, body_text, body_html = invite_email(
+        email, link, SETUP_TOKEN_TTL, inviter=inviter, self_requested=self_requested
+    )
     return _send_mail(email, subject, body_text, body_html)
 
 
-def send_sign_in_invite_email(email: str, link: str, door_label: str | None) -> bool:
+def send_sign_in_invite_email(email: str, link: str, door_label: str | None, *, inviter: str | None = None) -> bool:
     from app.auth.email_templates import sign_in_invite_email
 
     if is_local_dev_mode():
@@ -341,7 +345,7 @@ def send_sign_in_invite_email(email: str, link: str, door_label: str | None) -> 
         logger.warning("=" * 60)
     if not _has_email_transport():
         return False
-    subject, body_text, body_html = sign_in_invite_email(email, link, door_label)
+    subject, body_text, body_html = sign_in_invite_email(email, link, door_label, inviter=inviter)
     return _send_mail(email, subject, body_text, body_html)
 
 
@@ -367,9 +371,9 @@ async def password_login(
         raise HTTPException(status_code=401, detail="Invalid email or password")
     try:
         user, any_hash = _row_verifying_password(repo, email, body.password)
-    except Exception:
+    except Exception as exc:
         logger.exception("Unexpected error during password verification")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
     if user is None:
         # Same 401 whether the address is unknown, carries no hash at all
         # (external auth), or the password simply did not match — `any_hash`
@@ -833,7 +837,7 @@ async def setup_request(
                 setup_token=hash_token(token),
                 setup_token_created=datetime.now(UTC),
             )
-            sent = send_setup_email(request, user["email"], token)
+            sent = send_setup_email(request, user["email"], token, self_requested=True)
             # The response below is identical whether or not the address
             # matched, by design. This row is the only place an admin can see
             # that a link was actually minted for a real account.
@@ -998,16 +1002,16 @@ async def password_change(
     ph = PasswordHasher()
     try:
         ph.verify(row["password_hash"], body.current_password)
-    except VerifyMismatchError:
+    except VerifyMismatchError as exc:
         # `invalid_password` — the same result literal `login_failed` uses
         # for a wrong credential (already classified "denied" in
         # src/audit_helpers.py) — not a new one; the action name
         # ("password_change_failed") already says which door this was.
         _audit(user["id"], "password_change_failed", result="invalid_password")
-        raise HTTPException(status_code=403, detail="Current password is incorrect")
-    except Exception:
+        raise HTTPException(status_code=403, detail="Current password is incorrect") from exc
+    except Exception as exc:
         logger.exception("Unexpected error verifying current password during change")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
 
     if password_too_short(body.new_password):
         raise HTTPException(status_code=400, detail=PASSWORD_TOO_SHORT_MESSAGE)

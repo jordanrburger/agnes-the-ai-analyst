@@ -67,6 +67,14 @@ class NotEligible(WorkflowError):
     code = "not_eligible"
 
 
+class OwnerFixed(WorkflowError):
+    code = "instance_workflow_owner_fixed"
+
+
+class OwnerNotPerson(WorkflowError):
+    code = "workflow_owner_not_person"
+
+
 class ApprovalClosed(WorkflowError):
     code = "approval_closed"
 
@@ -128,6 +136,10 @@ WORKFLOW_PAUSED = "workflow_paused"
 NOT_AUTHORIZED = "not_authorized"
 RUN_TIME_LIMIT = "run_time_limit"
 AUTHORITY_UNAVAILABLE = "authority_unavailable"
+NOT_SENT = "not_sent"
+BLOCKED_TOO_LONG = "blocked_too_long"
+TICKS_LOST = "ticks_lost"
+NESTED_VERSION_MOVED = "nested_version_moved"
 
 
 class IterationRetired(WorkflowError):
@@ -180,3 +192,7 @@ NEEDS_REACTIVATION = (
 
 def paused_message(reason: str | None) -> str:
     return PAUSED_BECAUSE.get(str(reason or ""), PAUSED_BECAUSE["owner_request"])
+
+
+def output_fields_message(name: str) -> str:
+    return f"Agent step {name!r} needs output fields: say what it answers with."

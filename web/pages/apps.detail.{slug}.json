@@ -10,7 +10,8 @@
     "admin": false,
     "entity": "data_app",
     "detail_back": "data_app",
-    "guard": "data_apps"
+    "guard": "data_apps",
+    "redirect": "service_app_admin_page"
   },
   "gate": {
     "seed": "data-app",

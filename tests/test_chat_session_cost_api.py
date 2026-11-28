@@ -82,37 +82,15 @@ def test_cost_404_for_a_stranger_never_403():
         app.dependency_overrides[get_current_user] = lambda: TEST_USER
 
 
-def test_cost_is_denied_to_a_live_participant_who_is_not_the_owner():
-    """Unlike feedback, a live co-drive participant is NOT granted access —
-    a session's spend is the owner's business alone."""
-    client = _cost_client(chat_enabled=True)
-    chat_id = _create_session(client)
-    repo = client.app.state.chat_repo
-    repo.add_session_participant(session_id=chat_id, user_email=BOB["email"], user_id=BOB["id"], role="collaborator")
-
-    app = client.app
-    app.dependency_overrides[get_current_user] = lambda: BOB
-    try:
-        r = client.get(f"/api/chat/sessions/{chat_id}/cost")
-        assert r.status_code == 404
-    finally:
-        app.dependency_overrides[get_current_user] = lambda: TEST_USER
-
-
 def test_cost_rejects_a_restricted_principal():
     from app.api.chat import require_chat_access
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
     client = _cost_client(chat_enabled=True)
     chat_id = _create_session(client)
 
     async def _restricted(_user: dict = Depends(get_current_user)):
-        return SessionPrincipal(
-            session_id="co_1",
-            participant_user_ids=[TEST_USER["id"]],
-            participant_emails=[TEST_USER["email"]],
-            intersection={},
-        )
+        return AgentPrincipal(session_id="co_1", agent_id="agent-restricted", owner_user_id=str(TEST_USER["id"]), owner_email=str(TEST_USER["email"]), intersection={})
 
     client.app.dependency_overrides[require_chat_access] = _restricted
     r = client.get(f"/api/chat/sessions/{chat_id}/cost")

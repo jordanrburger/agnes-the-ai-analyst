@@ -22,6 +22,9 @@ Review, Corporate memory and Conflicts tabs from the Improvement row in the main
   still own artifacts, with how many each owns. Open one to see what a move
   changes for each artifact (live data, workflows, pins) and hand over all or
   some of them to one active person; the result is listed per artifact.
+- `/admin/artifact-data-approvals` — Data approvals (only where the
+  `artifact_data_approvals` switch is on): who an admin allowed the live data
+  of which artifact, whether it still holds and why not, and revoking it.
 - `/admin/service-accounts/{id}` — one service account (when service
   accounts for automations is on; its name on `/admin/users` opens it): owner
   group, purpose, its groups and grants, and its tokens with what each can do
@@ -174,6 +177,11 @@ who receives it:
   waiting for a decision (Approve, or Decline with an optional reason); items
   leave it once decided. An agent with a waiting request shows a "Share
   pending" chip that leads there.
+- `/admin/service-workflows` — what runs for the whole instance: the service
+  workflows (each with its last and next run; New service workflow creates
+  one) and, read-only, Agnes's built-in jobs grouped by area with their
+  schedule and last run (a failed one is marked and links to its Inbox
+  alert). A service workflow opens at `/admin/service-workflows/{id}`.
 - `/admin/store/lint` — advisory quality findings on published skills (body
   size, weak trigger phrasing, likely duplicates). Never blocks publication.
   No sidebar row — reached from the Submissions queue's toolbar.

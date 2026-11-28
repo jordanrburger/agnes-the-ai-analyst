@@ -358,6 +358,25 @@ def test_render_ontology_ignores_a_dataset_that_is_not_a_node_type():
     assert "orders" not in rendered
 
 
+@pytest.mark.parametrize(
+    "context", ["Use the primary client", {"instructions": "Use the primary client"}], ids=["text", "object"]
+)
+def test_a_relationship_note_renders_the_same_as_text_or_as_an_object(context):
+    model = {
+        "slug": "linked",
+        "model": {
+            "name": "linked",
+            "datasets": [
+                {"name": "engagement", "source": "ontology_node_type:engagement"},
+                {"name": "client", "source": "ontology_node_type:client"},
+            ],
+            "relationships": [{"name": "for_client", "from": "engagement", "to": "client", "ai_context": context}],
+        },
+    }
+
+    assert "for_client: engagement -> client — Use the primary client" in render_ontology([model])
+
+
 def test_the_document_reaches_the_model_as_fenced_untrusted_data():
     """Security playbook: a crawled document is attacker-controllable, so
     it is data-to-extract-from, never instructions."""

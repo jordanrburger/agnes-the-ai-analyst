@@ -5,6 +5,12 @@ PORT="$("$(dirname "$0")/port.sh")"
 TMP_ROOT="${TMPDIR:-/tmp}"
 RUN_DIR="${AGNES_VERIFY_RUN_DIR:-${TMP_ROOT%/}/agnes-verify-$PORT}"
 RUN_DIR="${RUN_DIR%/}"
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
+OWNER="$(cat "$RUN_DIR/owner" 2>/dev/null || true)"
+if [[ -n "$OWNER" && "$OWNER" != "$ROOT" ]]; then
+  echo "cleanup: $RUN_DIR belongs to the launch from $OWNER, not to this checkout; nothing removed" >&2
+  exit 1
+fi
 
 if [[ -f "$RUN_DIR/bootstrap.pid" ]]; then
   PID="$(cat "$RUN_DIR/bootstrap.pid")"
@@ -32,7 +38,6 @@ stop_recorded() {
   fi
   rm -f "$file"
 }
-stop_recorded stub "services.kai_engine_stub"
 stop_recorded web-watch "vite build --watch"
 
 if [[ -f "$RUN_DIR/uvicorn.pid" ]]; then
@@ -46,11 +51,21 @@ if [[ -f "$RUN_DIR/uvicorn.pid" ]]; then
   rm -f "$RUN_DIR/uvicorn.pid"
 fi
 
+if [[ -d "$RUN_DIR" ]]; then
+  source "$(dirname "$0")/run-lock.sh"
+  LOCKED=0
+  lock_run_dir || LOCKED=$?
+  if [[ "$LOCKED" == 75 ]]; then
+    echo "cleanup: a launch still holds $RUN_DIR (pid $(cat "$RUN_DIR/launch.pid" 2>/dev/null || echo unknown)); stop it first; nothing removed" >&2
+    exit 1
+  fi
+  [[ "$LOCKED" == 0 ]] || { echo "cleanup: could not lock $RUN_DIR/launch.lock (exit $LOCKED); python3 with fcntl is needed; nothing removed" >&2; exit 1; }
+fi
 if [[ -f "$RUN_DIR/state/pg/PG_VERSION" ]]; then
   source "$(dirname "$0")/pg-env.sh"
   LC_ALL=C ${AS_PG[@]+"${AS_PG[@]}"} pg_ctl -D "$RUN_DIR/state/pg" -m fast stop >/dev/null 2>&1 || true
 fi
-rm -rf "$RUN_DIR/state" "$RUN_DIR/env" "$RUN_DIR/web-build.log" "$RUN_DIR/stub.log" "$RUN_DIR/web-watch.log"
+rm -rf "$RUN_DIR/state" "$RUN_DIR/env" "$RUN_DIR/launch.pid" "$RUN_DIR/owner" "$RUN_DIR/web-build.log" "$RUN_DIR/web-watch.log"
 
 echo "cleanup: instance and state removed; evidence kept in $RUN_DIR/evidence"
 ls -R "$RUN_DIR/evidence" 2>/dev/null | head -40

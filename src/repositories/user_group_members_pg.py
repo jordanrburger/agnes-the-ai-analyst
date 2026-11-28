@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from src.service_accounts import SERVICE_ACCOUNT_KIND, refuse_service_account_right
+from src.request_memo import memoized_repo_read
 
 
 def _group_meta_row(r: Any) -> dict[str, Any]:
@@ -32,6 +33,7 @@ class UserGroupMembersPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
+    @memoized_repo_read("user_group")
     def list_groups_for_user(self, user_id: str) -> List[str]:
         with self._engine.connect() as conn:
             rows = conn.execute(

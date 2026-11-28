@@ -12,10 +12,10 @@ from __future__ import annotations
 import json
 import logging
 import re
-import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime
+from itertools import takewhile
 from typing import Any
 from uuid import uuid4
 
@@ -78,6 +78,7 @@ from src.issue_triage import (
     MOVE_SUPPORT_FOLLOW_UP,
     MOVE_SUPPORT_REOPEN,
     MOVE_SUPPORT_RESOLVE,
+    MOVE_ANSWER_ROUTED,
     MOVE_ANSWER_SOLVED,
     MOVE_WITHDRAW,
     PASSED_ON_MOVES,
@@ -97,6 +98,7 @@ from src.models.issue_reports import (
     OUTBOUND_AUTHOR_KINDS_SQL,
     WIRE_UPLOAD_MAX_BYTES,
 )
+from src.term_search import term_matches
 from src.repositories.issue_triage_pg import (
     ANSWER_HELD_SQL,
     AUTOMATED_COMMENT_SQL,
@@ -121,19 +123,32 @@ from src.repositories.issue_triage_pg import (
 logger = logging.getLogger(__name__)
 
 
-def _accent_table() -> tuple[str, str]:
-    accented, plain = [], []
-    for code in range(0xC0, 0x250):
-        letter = chr(code)
-        base = unicodedata.normalize("NFD", letter)[0]
-        if letter == letter.lower() and base != letter and base.isascii() and base.isalpha():
-            accented.append(letter)
-            plain.append(base)
-    return "".join(accented), "".join(plain)
+_REPORTER_NAMES = (
+    "(SELECT u.name FROM users u WHERE u.id = r.created_by)",
+    "(SELECT string_agg(p.display_name, ' ') FROM issue_connector_links l"
+    " JOIN issue_connector_people p ON p.connector_id = l.connector_id"
+    " AND p.external_user_id = l.reporter_external_user_id"
+    " WHERE l.issue_id = r.id AND l.role IN ('origin', 'mirror'))",
+)
+_OWN_REPORT_FIELDS = ("r.title", "r.body")
+_QUEUE_FIELDS = (*_OWN_REPORT_FIELDS, "r.created_by_email", *_REPORTER_NAMES)
+_SHARED_FIELDS = (*_OWN_REPORT_FIELDS, "r.created_by_email")
 
 
-_ACCENTED, _PLAIN = _accent_table()
-_FOLDED_TITLE = "translate(lower(r.title), :accented, :plain)"
+def _with_search(
+    where: str, params: dict[str, Any], q: str | None, fields: Sequence[str], *, prefix: str = "q"
+) -> tuple[str, dict[str, Any]]:
+    for i, (term, match, bound) in enumerate(term_matches(fields, q, prefix=prefix)):
+        params = {**params, **bound}
+        number = _NUMBER_RE.match(term)
+        if number:
+            where += f" AND ({match} OR r.number = :{prefix}_number{i})"
+            params[f"{prefix}_number{i}"] = int(number.group(1))
+        else:
+            where += f" AND {match}"
+    return where, params
+
+
 _HISTORY_FROM = "FROM issue_responder_moves m JOIN issue_reports r ON r.id = m.issue_id"
 
 
@@ -333,6 +348,10 @@ class VerdictNotExpected(Exception):
     pass
 
 
+class FollowupIdTaken(Exception):
+    pass
+
+
 def _reply_hold_state(conn: Connection, issue_id: str) -> str | None:
     hold = conn.execute(sa.text("SELECT state FROM issue_answer_holds WHERE issue_id = :id"), {"id": issue_id}).first()
     if hold is None or hold[0] not in ("answering", *REPLY_RULE_STATES):
@@ -406,12 +425,12 @@ def _insert_comment(conn: Connection, values: dict[str, Any]) -> None:
             """
             INSERT INTO issue_comments (id, issue_id, issue_owner_id, author_id, author_email, author_kind,
                                         author_team, author_display_name, body, attachments_expected,
-                                        created_at)
+                                        automated, created_at)
             VALUES (:id, :issue_id, :owner, :author_id, :author_email, :author_kind, :author_team,
-                    :author_display_name, :body, :attachments_expected, clock_timestamp())
+                    :author_display_name, :body, :attachments_expected, :automated, clock_timestamp())
             """
         ),
-        values,
+        {"automated": False, **values},
     )
 
 
@@ -438,6 +457,19 @@ def _same_answer(
     )
 
 
+def _answer_routed_to(conn: Connection, issue_id: str, verdict: str, answered_at: Any) -> tuple[str, str] | None:
+    if verdict == VERDICT_SOLVED:
+        return None
+    row = conn.execute(
+        sa.text(
+            "SELECT to_responder_id, to_responder_kind FROM issue_responder_moves "
+            "WHERE issue_id = :id AND move = :move AND created_at >= :at ORDER BY created_at, id LIMIT 1"
+        ),
+        {"id": issue_id, "move": MOVE_ANSWER_ROUTED, "at": answered_at},
+    ).first()
+    return None if row is None else (row[0], row[1])
+
+
 def _touch_activity(conn: Connection, issue_id: str) -> None:
     conn.execute(
         sa.text(
@@ -445,6 +477,71 @@ def _touch_activity(conn: Connection, issue_id: str) -> None:
         ),
         {"id": issue_id},
     )
+
+
+def _insert_automated_comment(
+    conn: Connection,
+    issue_id: str,
+    *,
+    owner: str,
+    connector_id: str,
+    connector_name: str,
+    author_id: str,
+    body: str,
+    message_id: str,
+) -> str:
+    from src.repositories import issue_connectors_repo
+
+    comment_id = f"isc_{uuid4().hex[:16]}"
+    _insert_comment(
+        conn,
+        {
+            "id": comment_id,
+            "issue_id": issue_id,
+            "owner": owner,
+            "author_id": author_id,
+            "author_email": None,
+            "author_kind": "admin",
+            "author_team": None,
+            "author_display_name": connector_name,
+            "body": body,
+            "attachments_expected": 0,
+            "automated": True,
+        },
+    )
+    issue_connectors_repo().insert_inbound_message(
+        conn, connector_id=connector_id, message_id=message_id, issue_id=issue_id, comment_id=comment_id
+    )
+    _touch_activity(conn, issue_id)
+    return comment_id
+
+
+def _followup_replay(
+    conn: Connection, *, connector_id: str, message_id: str, issue_id: str, body: str, answer_comment_id: str | None
+) -> str | None:
+    known = (
+        conn.execute(
+            sa.text(
+                "SELECT m.issue_id, m.comment_id, m.direction, c.body, c.automated FROM issue_connector_messages m "
+                "LEFT JOIN issue_comments c ON c.id = m.comment_id "
+                "WHERE m.connector_id = :c AND m.external_message_id = :m"
+            ),
+            {"c": connector_id, "m": message_id},
+        )
+        .mappings()
+        .first()
+    )
+    if known is None:
+        return None
+    if (
+        known["issue_id"] == issue_id
+        and known["direction"] == "in"
+        and known["comment_id"] not in (None, answer_comment_id)
+        and known["automated"]
+        and known["body"] == body
+    ):
+        return str(known["comment_id"])
+    raise FollowupIdTaken(message_id)
 
 
 class IssueReportsPgRepository:
@@ -558,8 +655,11 @@ class IssueReportsPgRepository:
             return None
         return _row(rows[0])
 
-    def list_for_user(self, user_id: str, *, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
-        return self._list("r.created_by = :uid", {"uid": user_id}, status=status, limit=limit)
+    def list_for_user(
+        self, user_id: str, *, status: str | None = None, limit: int = 50, q: str | None = None
+    ) -> list[dict[str, Any]]:
+        where, params = _with_search("r.created_by = :uid", {"uid": user_id}, q, _OWN_REPORT_FIELDS)
+        return self._list(where, params, status=status, limit=limit)
 
     def list_all(
         self,
@@ -568,8 +668,9 @@ class IssueReportsPgRepository:
         limit: int = 100,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
+        q: str | None = None,
     ) -> list[dict[str, Any]]:
-        where, params = _without_surface("TRUE", {}, exclude_surface, exclude_pages)
+        where, params = _with_search(*_without_surface("TRUE", {}, exclude_surface, exclude_pages), q, _QUEUE_FIELDS)
         return self._list(where, params, status=status, limit=limit)
 
     def list_for_responders(
@@ -580,8 +681,11 @@ class IssueReportsPgRepository:
         limit: int = 100,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
+        q: str | None = None,
     ) -> list[dict[str, Any]]:
-        where, params = _without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages)
+        where, params = _with_search(
+            *_without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages), q, _QUEUE_FIELDS
+        )
         return self._list(where, params, status=status, limit=limit)
 
     def count_for_responders(
@@ -591,8 +695,11 @@ class IssueReportsPgRepository:
         status: str | None = None,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
+        q: str | None = None,
     ) -> int:
-        where, params = _without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages)
+        where, params = _with_search(
+            *_without_surface(*responder_scope_sql(scope), exclude_surface, exclude_pages), q, _QUEUE_FIELDS
+        )
         return self._count(where, params, status)
 
     def triage_load(
@@ -664,19 +771,7 @@ class IssueReportsPgRepository:
         if moves:
             where += " AND m.move = ANY(:moves)"
             params["moves"] = list(moves)
-        terms = (search or "").split()
-        if terms:
-            params |= {"accented": _ACCENTED, "plain": _PLAIN}
-        for i, term in enumerate(terms):
-            escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            params[f"term{i}"] = f"%{escaped}%"
-            match = f"{_FOLDED_TITLE} LIKE translate(lower(:term{i}), :accented, :plain) ESCAPE '\\'"
-            number = _NUMBER_RE.match(term)
-            if number:
-                where += f" AND ({match} OR r.number = :number{i})"
-                params[f"number{i}"] = int(number.group(1))
-            else:
-                where += f" AND {match}"
+        where, params = _with_search(where, params, search, ("r.title",), prefix="term")
         with self._engine.connect() as conn:
             if cursor:
                 at = conn.execute(
@@ -755,8 +850,9 @@ class IssueReportsPgRepository:
             )
         return [dict(r) for r in rows]
 
-    def count_for_user(self, user_id: str, *, status: str | None = None) -> int:
-        return self._count("r.created_by = :uid", {"uid": user_id}, status)
+    def count_for_user(self, user_id: str, *, status: str | None = None, q: str | None = None) -> int:
+        where, params = _with_search("r.created_by = :uid", {"uid": user_id}, q, _OWN_REPORT_FIELDS)
+        return self._count(where, params, status)
 
     def list_shared_with(
         self,
@@ -766,8 +862,11 @@ class IssueReportsPgRepository:
         limit: int = 50,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
+        q: str | None = None,
     ) -> list[dict[str, Any]]:
-        where, params = _without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages)
+        where, params = _with_search(
+            *_without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages), q, _SHARED_FIELDS
+        )
         return self._list(where, params, status=status, limit=limit)
 
     def count_shared_with(
@@ -777,8 +876,11 @@ class IssueReportsPgRepository:
         status: str | None = None,
         exclude_surface: str | None = None,
         exclude_pages: str | None = None,
+        q: str | None = None,
     ) -> int:
-        where, params = _without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages)
+        where, params = _with_search(
+            *_without_surface(_SHARED_WITH, {"uid": user_id}, exclude_surface, exclude_pages), q, _SHARED_FIELDS
+        )
         return self._count(where, params, status)
 
     def add_participant(self, issue_id: str, user_id: str, *, added_by: str, cap: int) -> bool:
@@ -1385,9 +1487,14 @@ class IssueReportsPgRepository:
         return [dict(r) for r in rows]
 
     def count_all(
-        self, *, status: str | None = None, exclude_surface: str | None = None, exclude_pages: str | None = None
+        self,
+        *,
+        status: str | None = None,
+        exclude_surface: str | None = None,
+        exclude_pages: str | None = None,
+        q: str | None = None,
     ) -> int:
-        where, params = _without_surface("TRUE", {}, exclude_surface, exclude_pages)
+        where, params = _with_search(*_without_surface("TRUE", {}, exclude_surface, exclude_pages), q, _QUEUE_FIELDS)
         return self._count(where, params, status)
 
     def has_unmirrored(self, *, cutover_at: datetime | None = None) -> bool:
@@ -1511,7 +1618,7 @@ class IssueReportsPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        f"SELECT c.*, {AUTOMATED_COMMENT_SQL} AS automated FROM issue_comments c "
+                        f"SELECT c.*, {AUTOMATED_COMMENT_SQL} AS automated_or_answer FROM issue_comments c "
                         "WHERE c.issue_id = :id ORDER BY c.created_at, c.id"
                     ),
                     {"id": issue_id},
@@ -1572,7 +1679,8 @@ class IssueReportsPgRepository:
                 by_state[file["state"]].append({"id": file["id"], "filename": file["filename"]})
         return [
             {
-                **dict(r),
+                **{k: v for k, v in r.items() if k != "automated_or_answer"},
+                "automated": bool(r["automated_or_answer"]),
                 "uploads": by_comment.get(str(r["id"]), []),
                 "removed_attachments": by_state["removed"],
                 "unavailable_attachments": by_state["unavailable"],
@@ -1790,7 +1898,12 @@ class IssueReportsPgRepository:
                 if _same_answer(
                     conn, hold, connector_id=connector_id, verdict=verdict, body=body, message_id=message_id
                 ):
-                    return {"comment_id": hold["answer_comment_id"], "verdict": hold["verdict"], "replayed": True}
+                    return {
+                        "comment_id": hold["answer_comment_id"],
+                        "verdict": hold["verdict"],
+                        "replayed": True,
+                        "routed_to": _answer_routed_to(conn, issue_id, hold["verdict"], hold["answered_at"]),
+                    }
                 raise AnswerRefused("already_answered")
             if hold["state"] != "answering" or current is None or current["responder_id"] is None:
                 raise AnswerRefused("not_held", hold["outcome"])
@@ -1799,28 +1912,17 @@ class IssueReportsPgRepository:
                 raise AnswerRefused("not_held", OUTCOME_TIMED_OUT)
             comment_id = None
             if body is not None:
-                comment_id = f"isc_{uuid4().hex[:16]}"
-                _insert_comment(
+                assert message_id is not None
+                comment_id = _insert_automated_comment(
                     conn,
-                    {
-                        "id": comment_id,
-                        "issue_id": issue_id,
-                        "owner": report[0],
-                        "author_id": author_id,
-                        "author_email": None,
-                        "author_kind": "admin",
-                        "author_team": None,
-                        "author_display_name": connector_name,
-                        "body": body,
-                        "attachments_expected": 0,
-                    },
+                    issue_id,
+                    owner=report[0],
+                    connector_id=connector_id,
+                    connector_name=connector_name,
+                    author_id=author_id,
+                    body=body,
+                    message_id=message_id,
                 )
-                from src.repositories import issue_connectors_repo
-
-                issue_connectors_repo().insert_inbound_message(
-                    conn, connector_id=connector_id, message_id=message_id, issue_id=issue_id, comment_id=comment_id
-                )
-                _touch_activity(conn, issue_id)
             solved = verdict == VERDICT_SOLVED
             conn.execute(
                 sa.text(
@@ -1865,7 +1967,82 @@ class IssueReportsPgRepository:
                     states=("answering",),
                     actor_name=connector_name,
                 )
-        return {"comment_id": comment_id, "verdict": verdict, "replayed": False}
+            routed_to = _answer_routed_to(conn, issue_id, verdict, answered_at)
+        return {"comment_id": comment_id, "verdict": verdict, "replayed": False, "routed_to": routed_to}
+
+    def record_followup(
+        self,
+        issue_id: str,
+        *,
+        connector_id: str,
+        connector_name: str,
+        author_id: str,
+        body: str,
+        message_id: str,
+        answers_first: bool,
+        in_transaction: Callable[[Connection], None],
+    ) -> dict[str, Any]:
+        with self._engine.begin() as conn:
+            report = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.created_by, r.external_replies_closed, "
+                        f"(SELECT o.number {_ORIGINAL_OF_SQL}r.id) AS duplicate_of FROM issue_reports r "
+                        "WHERE r.id = :id FOR UPDATE OF r"
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+            if report is None:
+                raise KeyError(issue_id)
+            hold = (
+                conn.execute(
+                    sa.text(
+                        "SELECT connector_id, answer_comment_id, verdict, state FROM issue_answer_holds "
+                        "WHERE issue_id = :id FOR UPDATE"
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+            answer_comment_id = hold["answer_comment_id"] if hold is not None else None
+            replayed = _followup_replay(
+                conn,
+                connector_id=connector_id,
+                message_id=message_id,
+                issue_id=issue_id,
+                body=body,
+                answer_comment_id=answer_comment_id,
+            )
+            if replayed is not None:
+                return {"comment_id": replayed, "replayed": True}
+            if not answers_first or hold is None or hold["connector_id"] != connector_id or hold["verdict"] is None:
+                raise AnswerRefused("not_answered")
+            if report["duplicate_of"] is not None:
+                raise IssueMarkedDuplicate(int(report["duplicate_of"]))
+            if report["external_replies_closed"]:
+                raise IssueRepliesClosed(issue_id)
+            in_transaction(conn)
+            comment_id = _insert_automated_comment(
+                conn,
+                issue_id,
+                owner=report["created_by"],
+                connector_id=connector_id,
+                connector_name=connector_name,
+                author_id=author_id,
+                body=body,
+                message_id=message_id,
+            )
+            if hold["state"] == "solved":
+                answered_at = conn.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
+                conn.execute(
+                    sa.text("UPDATE issue_answer_holds SET resolve_after = :at WHERE issue_id = :id"),
+                    {"id": issue_id, "at": resolve_after(answered_at)},
+                )
+        return {"comment_id": comment_id, "replayed": False}
 
     def ask_for_person(self, issue_id: str) -> bool:
         with self._engine.begin() as conn:
@@ -3262,7 +3439,7 @@ class IssueReportsPgRepository:
                 {"id": issue_id},
             ).scalar()
 
-    def mark_external_filed(self, issue_id: str, *, external_key: str) -> bool:
+    def mark_external_filed(self, issue_id: str, *, external_key: str, in_description: Sequence[str] = ()) -> bool:
         """Record that this report now exists in the external tracker.
 
         Returns whether the link was actually recorded.
@@ -3302,7 +3479,7 @@ class IssueReportsPgRepository:
         if not key:
             raise ValueError(f"external_key must be a non-empty string (issue {issue_id})")
         with self._engine.begin() as conn:
-            return bool(
+            filed = bool(
                 conn.execute(
                     sa.text(
                         "UPDATE issue_reports AS r "
@@ -3318,6 +3495,53 @@ class IssueReportsPgRepository:
                     {"id": issue_id, "key": key},
                 ).rowcount
             )
+            if filed and in_description:
+                conn.execute(
+                    sa.text(
+                        "UPDATE issue_comments SET external_comment_id = 'description:' || id "
+                        "WHERE issue_id = :id AND id = ANY(:ids) AND external_comment_id IS NULL "
+                        f"AND external_error IS NULL AND {OUTBOUND_AUTHOR_KINDS_SQL}"
+                    ),
+                    {"id": issue_id, "ids": list(in_description)},
+                )
+            return filed
+
+    def held_conversation(self, issue_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            hold = (
+                conn.execute(
+                    sa.text(
+                        "SELECT h.ended_at, c.name FROM issue_answer_holds h "
+                        "JOIN issue_connectors c ON c.id = h.connector_id "
+                        "WHERE h.issue_id = :id AND h.ended_at IS NOT NULL"
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+            if hold is None:
+                return None
+            comments = (
+                conn.execute(
+                    sa.text(
+                        "SELECT c.id, c.body, c.created_at, c.author_kind, c.author_display_name, c.author_email, "
+                        f"c.author_id, {AUTOMATED_COMMENT_SQL} AS automated, "
+                        "(COALESCE(c.attachments_expected, 0) > 0 OR btrim(COALESCE(c.body, '')) = '' OR EXISTS "
+                        "(SELECT 1 FROM issue_comment_uploads u WHERE u.comment_id = c.id)) AS stays_live "
+                        f"FROM issue_comments c WHERE c.issue_id = :id AND c.{OUTBOUND_AUTHOR_KINDS_SQL} "
+                        "AND c.external_comment_id IS NULL AND c.external_error IS NULL AND c.created_at <= :ended "
+                        "ORDER BY c.created_at, c.id"
+                    ),
+                    {"id": issue_id, "ended": hold["ended_at"]},
+                )
+                .mappings()
+                .all()
+            )
+        held = list(takewhile(lambda c: not c["stays_live"], comments))
+        if not held:
+            return None
+        return {"connector": hold["name"], "comments": [dict(c) for c in held]}
 
     def mark_external_error(self, issue_id: str, *, error: str | None) -> bool:
         """Record — or clear — a NON-RETRYABLE outbound failure on a report.

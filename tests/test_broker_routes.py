@@ -364,7 +364,12 @@ def test_brokered_rows_are_broker_whatever_kind_the_route_claims():
     assert apply_broker_replay_attribution("cli", None) == ("cli", None)
 
 
-def test_admin_identity_replays_with_admin_closed_outside_admin_reads(broker_app, e2e_env):
+def test_admin_identity_replays_with_admin_closed_outside_admin_reads(broker_app, e2e_env, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chat_admin_reads" else real(name))
+
     tok = _seed_admin_session("broker_admin_closed@test.com", "broker_admin_closed1")
 
     r = _replay_via_broker(broker_app, tok, "GET", "/api/me")
@@ -1065,9 +1070,8 @@ def test_admin_route_path_smuggling_rejected(broker_app, e2e_env):
         assert body.get("status") != "triggered", f"{p} REACHED the admin handler: {r.text}"
 
 
-def test_cosession_ticket_mints_cosession_jwt(broker_app, e2e_env):
-    """A co-session's broker replay must mint a co_session JWT (live
-    grant-intersection), not resolve to the single stored owner (§11)."""
+def test_solo_ticket_mints_a_chat_scoped_session_jwt(broker_app, e2e_env):
+    """A solo session's broker replay mints a plain identity JWT bound to its chat session."""
     from app.api.broker import _mint_identity_jwt
     from app.auth.jwt import verify_token
     from src.db import get_system_db
@@ -1076,19 +1080,9 @@ def test_cosession_ticket_mints_cosession_jwt(broker_app, e2e_env):
     UserRepository(conn).create(id="co_owner1", email="co_owner@test.com", name="Co Owner")
     conn.close()
     solo = chat_session_repo().create_session(user_email="co_owner@test.com", surface=Surface.WEB)
-    co = chat_session_repo().create_session(user_email="co_owner@test.com", surface=Surface.WEB)
-    # flip the co-session flag directly (a co-session is otherwise created via fork)
-    conn = get_system_db()
-    conn.execute("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = ?", [co.id])
-    conn.close()
 
     solo_payload = verify_token(_mint_identity_jwt(solo.id))
-    co_payload = verify_token(_mint_identity_jwt(co.id))
     assert solo_payload.get("typ") == "session"
-    assert co_payload.get("typ") == "co_session"
-    # the co-session JWT carries no real user identity (synthetic sub), only the session
-    assert co_payload.get("sub") == f"session:{co.id}"
-    assert co_payload.get("chat_session_id") == co.id
     # The solo mint must ALSO carry chat_session_id bound to the resolved
     # session — this is the claim `app.api.agent_memory` compares against the
     # path {session_id} (C2 binding). A refactor that drops it from the solo
@@ -1101,7 +1095,6 @@ def test_cosession_ticket_mints_cosession_jwt(broker_app, e2e_env):
     # the chat_session_id claim without that scope, silently disabling the cap
     # for brokered chat traffic (security review on #849).
     assert solo_payload.get("scope") == "chat"
-    assert co_payload.get("scope") == "chat"
 
 
 class _UrlCapturingClient(_HeaderCapturingClient):

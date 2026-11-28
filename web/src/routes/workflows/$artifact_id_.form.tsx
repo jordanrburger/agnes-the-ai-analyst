@@ -107,8 +107,17 @@ function WorkflowFormRoute() {
           input,
           idempotency_key: key,
         })
-        toast.success(sent.created ? 'Submitted' : 'That submission was already sent')
         await queryClient.invalidateQueries({ queryKey: FORM_RUNS_KEY(id) })
+        if (form.can_open_workflow) {
+          toast.success(sent.created ? 'Run started' : 'That submission was already sent')
+          await queryClient.invalidateQueries({ queryKey: RUNS_KEY(id) })
+          void router.navigate({
+            href: `/workflows/${encodeURIComponent(id)}?tab=runs&run=${encodeURIComponent(sent.run_id)}`,
+            ignoreBlocker: true,
+          })
+          return
+        }
+        toast.success(sent.created ? 'Submitted' : 'That submission was already sent')
         return
       } catch (error) {
         if (error instanceof TypeError && attempt < 2) continue
@@ -153,7 +162,9 @@ function WorkflowFormRoute() {
           id: 'start',
           title: test ? 'Test run' : 'Start',
           description:
-            'Your answers start a run with the owner’s rights. You see its result as a receipt, not the run itself.',
+            !test && form.can_open_workflow
+              ? 'Your answers start a run with the owner’s rights, and Submit opens it so you can watch it.'
+              : 'Your answers start a run with the owner’s rights. You see its result as a receipt, not the run itself.',
           fields: formFields(form.fields),
           values: formValues(form.fields),
           revision: `${form.activation_id}:${receipts.data?.length ?? 0}`,

@@ -43,6 +43,8 @@ them (built-in groups excepted, see below).
 Other commands: `agnes admin group-source okta status`, `disable`, `bindings`
 and `unlink`.
 
+Groups from Okta are keyed `okta:<id>` in Agnes (the display label is the Okta group name). A table access policy that compares `$user_groups` must use that key, for example `list_contains($user_groups, 'okta:00g1abc')`; a literal that matches no group key gives that audience no rows, and Admin → Tables warns about it.
+
 ## Reading per group instead of per user
 
 Some Okta admins will not grant `okta.users.read`. They grant `okta.groups.read`,
@@ -56,7 +58,7 @@ example `grp_foundryai_`.
   then pages each group's members with `GET /api/v1/groups/{id}/users`.
   Discovery repeats on every refresh (every 15 minutes while someone is active),
   so a group the Okta admin creates later appears without any change in Agnes.
-- With the `okta_groups_upfront` switch on, every discovered group is also
+- With the `okta_groups_upfront` switch on (the default), every discovered group is also
   created in Agnes right after the listing, with no members yet, so access can be
   granted to it before any of its members signs in. The listing runs during the
   group sync of any signed-in person, not only a member, at most every 15 minutes

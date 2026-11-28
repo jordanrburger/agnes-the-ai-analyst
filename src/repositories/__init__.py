@@ -58,6 +58,7 @@ frozen post-A3, so a NEW entry never carries a DuckDB backend without one).
 from __future__ import annotations
 
 import os
+import sys
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
@@ -162,7 +163,6 @@ __all__ = [
     "chat_session_repo",
     "chat_message_repo",
     "user_workdirs_repo",
-    "chat_session_participants_repo",
     # OAuth 2.1 MCP connector
     "oauth_clients_repo",
     # Collections
@@ -176,6 +176,8 @@ __all__ = [
     "ontology_drafts_repo",
     "share_requests_repo",
     "connection_access_requests_repo",
+    "package_access_requests_repo",
+    "embedding_serving_repo",
     "graph_ingest_runs_repo",
     "source_anchors_repo",
     "facts_prompt_repo",
@@ -214,6 +216,7 @@ __all__ = [
     "agent_schedule_proposals_repo",
     "knowledge_repositories_repo",
     "knowledge_repository_index_repo",
+    "search_index_repo",
     "knowledge_repository_leases_repo",
     "knowledge_repository_share_stops_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
@@ -248,11 +251,13 @@ __all__ = [
     "memory_items_repo",
     "memory_notes_repo",
     "memory_item_links_repo",
+    "brain_pages_repo",
     "user_memory_settings_repo",
     "memory_item_usage_repo",
     "memory_checks_repo",
     "memory_open_questions_repo",
     "memory_question_asks_repo",
+    "decision_offers_repo",
     "company_decisions_repo",
     "company_decision_usage_repo",
     "decision_requests_repo",
@@ -285,12 +290,14 @@ __all__ = [
     # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
     "llm_calls_repo",
     "chat_message_feedback_repo",
+    "chat_message_reactions_repo",
     "past_conversations_repo",
     "agent_conversation_repo",
     "chat_channel_repo",
     "chat_channel_contributions_repo",
     "collaborative_sessions_repo",
     "web_journeys_repo",
+    "chat_cap_refusals_repo",
     # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
     "process_restart_requests_repo",
     "telemetry_health_repo",
@@ -328,6 +335,7 @@ __all__ = [
     "artifact_revision_outlines_repo",
     "artifact_media_conversions_repo",
     "artifact_text_edits_repo",
+    "artifact_html_working_copies_repo",
     "artifact_parts_repo",
     "artifact_search_sections_repo",
     "artifact_agent_content_grants_repo",
@@ -340,6 +348,7 @@ __all__ = [
     "design_systems_repo",
     "content_system_example_imports_repo",
     # Artifacts wave 2 (live data, readership, change webhooks) — Postgres-only
+    "artifact_certified_locks_repo",
     "artifact_data_repo",
     "artifact_reads_repo",
     "artifact_visits_repo",
@@ -369,6 +378,7 @@ __all__ = [
     "personal_agent_notices_repo",
     "artifact_decisions_repo",
     "artifact_access_ends_repo",
+    "artifact_data_approvals_repo",
     "artifact_guests_repo",
     "workflows_repo",
     "workflow_activations_repo",
@@ -399,6 +409,8 @@ __all__ = [
     # Named filter sets on the sessions browser (0144_session_saved_views) — Postgres-only
     "session_saved_views_repo",
     "session_analysis_snapshots_repo",
+    "chat_admin_changes_repo",
+    "chat_outside_content_repo",
     # Unattended tool approvals per agent (0149_agent_tool_approvals) — Postgres-only
     "agent_tool_approvals_repo",
     "mcp_source_instructions_repo",
@@ -421,8 +433,7 @@ __all__ = [
     "agent_settings_changes_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
-    "agent_exchanges_repo",
-    "agent_handoffs_repo",
+    "sharing_rules_repo",
     "agent_connection_sign_ins_repo",
     "agent_action_policy_repo",
     "wallet_repo",
@@ -441,12 +452,18 @@ __all__ = [
     "user_phone_numbers_repo",
     "push_devices_repo",
     "push_deliveries_repo",
+    "chat_card_facts_repo",
+    "fast_path_decisions_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
+    "daily_budget_topups_repo",
     "google_chat_bindings_repo",
     "home_layouts_repo",
+    "data_package_quality_reports_repo",
     "home_pins_repo",
     "nav_pins_repo",
+    "data_app_signals_repo",
+    "user_agent_listings_repo",
     "monitoring_repo",
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
@@ -784,10 +801,6 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         DUCKDB: ("app.chat.persistence", "ChatRepository"),
         PG: ("src.repositories.user_workdirs_pg", "UserWorkdirPgRepository"),
     },
-    "chat_session_participants": {
-        DUCKDB: ("app.chat.persistence", "ChatRepository"),
-        PG: ("src.repositories.chat_session_participants_pg", "ChatSessionParticipantPgRepository"),
-    },
     "oauth_clients": {
         DUCKDB: ("src.repositories.oauth_clients", "OAuthClientsRepository"),
         PG: ("src.repositories.oauth_clients_pg", "OAuthClientsPgRepository"),
@@ -888,6 +901,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "connection_access_requests": {
         PG: ("src.repositories.connection_access_requests_pg", "ConnectionAccessRequestsPgRepository"),
     },
+    "package_access_requests": {
+        PG: ("src.repositories.package_access_requests_pg", "PackageAccessRequestsPgRepository"),
+    },
+    "embedding_serving": {
+        PG: ("src.repositories.embedding_serving_pg", "EmbeddingServingPgRepository"),
+    },
     # Agent-sharing approval queue (Track C6) — PG-only, A3 ratchet: no
     # DuckDB backend.
     "share_requests": {
@@ -954,6 +973,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "knowledge_repository_index": {
         PG: ("src.repositories.knowledge_repository_index_pg", "KnowledgeRepositoryIndexPgRepository"),
+    },
+    "search_index": {
+        PG: ("src.repositories.search_index_pg", "SearchIndexPgRepository"),
     },
     "knowledge_repository_leases": {
         PG: ("src.repositories.knowledge_repository_leases_pg", "KnowledgeRepositoryLeasesPgRepository"),
@@ -1055,6 +1077,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "chat_message_feedback": {
         PG: ("src.repositories.chat_message_feedback_pg", "ChatMessageFeedbackPgRepository"),
     },
+    "chat_message_reactions": {
+        PG: ("src.repositories.chat_message_reactions_pg", "ChatMessageReactionsPgRepository"),
+    },
     "past_conversations": {
         PG: ("src.repositories.past_conversations_pg", "PastConversationsPgRepository"),
     },
@@ -1070,6 +1095,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # this key on a DuckDB-backed instance.
     "web_journeys": {
         PG: ("src.repositories.web_journeys_pg", "WebJourneysPgRepository"),
+    },
+    "chat_cap_refusals": {
+        PG: ("src.repositories.chat_cap_refusals_pg", "ChatCapRefusalsPgRepository"),
     },
     # Admin-triggered restarts of Agnes's own processes (spec 2026-09-29) —
     # POSTGRES-ONLY. The admin routes (app/api/admin_processes.py) let the
@@ -1111,6 +1139,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "memory_item_links": {
         PG: ("src.repositories.memory_item_links_pg", "MemoryItemLinksPgRepository"),
     },
+    "brain_pages": {
+        PG: ("src.repositories.brain_pages_pg", "BrainPagesPgRepository"),
+    },
     "user_memory_settings": {
         PG: ("src.repositories.user_memory_settings_pg", "UserMemorySettingsPgRepository"),
     },
@@ -1125,6 +1156,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "memory_question_asks": {
         PG: ("src.repositories.memory_question_asks_pg", "MemoryQuestionAsksPgRepository"),
+    },
+    "decision_offers": {
+        PG: ("src.repositories.decision_offers_pg", "DecisionOffersPgRepository"),
     },
     "company_decisions": {
         PG: ("src.repositories.company_decisions_pg", "CompanyDecisionsPgRepository"),
@@ -1319,6 +1353,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.artifact_media_conversions_pg", "ArtifactMediaConversionsPgRepository")
     },
     "artifact_text_edits": {PG: ("src.repositories.artifact_text_edits_pg", "ArtifactTextEditsPgRepository")},
+    "artifact_html_working_copies": {
+        PG: ("src.repositories.artifact_html_working_copies_pg", "ArtifactHtmlWorkingCopiesPgRepository")
+    },
     "artifact_parts": {PG: ("src.repositories.artifact_parts_pg", "ArtifactPartsPgRepository")},
     "artifact_search_sections": {
         PG: ("src.repositories.artifact_search_sections_pg", "ArtifactSearchSectionsPgRepository")
@@ -1366,6 +1403,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # Artifacts wave 2 — live-data snapshots, readership and change webhooks
     # (migration 0154_artifacts_live_data) — POSTGRES-ONLY, A3 ratchet:
     # brand-new app-state tables, no DuckDB backend.
+    "artifact_certified_locks": {
+        PG: ("src.repositories.artifact_certified_locks_pg", "ArtifactCertifiedLocksPgRepository"),
+    },
     "artifact_data": {
         PG: ("src.repositories.artifact_data_pg", "ArtifactDataPgRepository"),
     },
@@ -1402,6 +1442,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_access_ends": {
         PG: ("src.repositories.artifact_access_ends_pg", "ArtifactAccessEndsPgRepository"),
+    },
+    "artifact_data_approvals": {
+        PG: ("src.repositories.artifact_data_approvals_pg", "ArtifactDataApprovalsPgRepository"),
     },
     "artifact_guests": {
         PG: ("src.repositories.artifact_guests_pg", "ArtifactGuestsPgRepository"),
@@ -1545,6 +1588,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "session_analysis_snapshots": {
         PG: ("src.repositories.session_analysis_snapshots_pg", "SessionAnalysisSnapshotsPgRepository"),
     },
+    "chat_admin_changes": {
+        PG: ("src.repositories.chat_admin_changes_pg", "ChatAdminChangesPgRepository"),
+    },
+    "chat_outside_content": {
+        PG: ("src.repositories.chat_outside_content_pg", "ChatOutsideContentPgRepository"),
+    },
     # Unattended tool approvals per agent (0149_agent_tool_approvals) —
     # POSTGRES-ONLY under the A3 ratchet.
     "agent_tool_approvals": {
@@ -1586,11 +1635,8 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "collaborative_sessions": {
         PG: ("src.repositories.collaborative_sessions_pg", "CollaborativeSessionsPgRepository"),
     },
-    "agent_exchanges": {
-        PG: ("src.repositories.agent_exchanges_pg", "AgentExchangesPgRepository"),
-    },
-    "agent_handoffs": {
-        PG: ("src.repositories.agent_handoffs_pg", "AgentHandoffsPgRepository"),
+    "sharing_rules": {
+        PG: ("src.repositories.sharing_rules_pg", "SharingRulesPgRepository"),
     },
     "agent_credentials": {
         PG: ("src.repositories.agent_credentials_pg", "AgentCredentialsPgRepository"),
@@ -1642,6 +1688,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "push_devices": {
         PG: ("src.repositories.push_devices_pg", "PushDevicesPgRepository"),
     },
+    "chat_card_facts": {
+        PG: ("src.repositories.chat_card_facts_pg", "ChatCardFactsPgRepository"),
+    },
+    "fast_path_decisions": {
+        PG: ("src.repositories.fast_path_decisions_pg", "FastPathDecisionsPgRepository"),
+    },
     "push_deliveries": {
         PG: ("src.repositories.push_deliveries_pg", "PushDeliveriesPgRepository"),
     },
@@ -1672,17 +1724,29 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "home_layouts": {
         PG: ("src.repositories.home_layouts_pg", "HomeLayoutsPgRepository"),
     },
+    "data_package_quality_reports": {
+        PG: ("src.repositories.data_package_quality_reports_pg", "DataPackageQualityReportsPgRepository"),
+    },
     "home_pins": {
         PG: ("src.repositories.home_pins_pg", "HomePinsPgRepository"),
     },
     "nav_pins": {
         PG: ("src.repositories.nav_pins_pg", "NavPinsPgRepository"),
     },
+    "data_app_signals": {
+        PG: ("src.repositories.data_app_signals_pg", "DataAppSignalsPgRepository"),
+    },
+    "user_agent_listings": {
+        PG: ("src.repositories.user_agent_listings_pg", "UserAgentListingsPgRepository"),
+    },
     "monitoring": {
         PG: ("src.repositories.monitoring_pg", "MonitoringPgRepository"),
     },
     "user_preferences": {
         PG: ("src.repositories.user_preferences_pg", "UserPreferencesPgRepository"),
+    },
+    "daily_budget_topups": {
+        PG: ("src.repositories.daily_budget_topups_pg", "DailyBudgetTopupsPgRepository"),
     },
     "google_chat_bindings": {
         PG: ("src.repositories.google_chat_bindings_pg", "GoogleChatBindingsPgRepository"),
@@ -1734,7 +1798,15 @@ def _build(key: str) -> Any:
         raise KeyError(f"no '{backend}' repository registered for '{key}' (known: {sorted(entry)})")
     module_path, class_name = entry[backend]
     klass = getattr(import_module(module_path), class_name)
-    return klass(_ARG_PROVIDERS[backend]())
+    repo = klass(_ARG_PROVIDERS[backend]())
+    if backend == DUCKDB:
+        system = getattr(sys.modules.get("src.db"), "_system_db_conn", None)
+        if system is not None:
+            try:
+                repo._memo_backing = system
+            except AttributeError:
+                pass
+    return repo
 
 
 # ---------------------------------------------------------------------------
@@ -2020,10 +2092,6 @@ def user_workdirs_repo() -> Any:
     return _build("user_workdirs")
 
 
-def chat_session_participants_repo() -> Any:
-    return _build("chat_session_participants")
-
-
 def oauth_clients_repo() -> Any:
     return _build("oauth_clients")
 
@@ -2162,6 +2230,14 @@ def connection_access_requests_repo() -> Any:
     return _build("connection_access_requests")
 
 
+def package_access_requests_repo() -> Any:
+    return _build("package_access_requests")
+
+
+def embedding_serving_repo() -> Any:
+    return _build("embedding_serving")
+
+
 def share_requests_repo() -> Any:
     """Agent-sharing approval queue (Track C6). PG-only — raises
     ``RequiresPostgresBackend`` on a DuckDB-backed instance."""
@@ -2223,6 +2299,10 @@ def knowledge_repositories_repo() -> Any:
 
 def knowledge_repository_index_repo() -> Any:
     return _build("knowledge_repository_index")
+
+
+def search_index_repo() -> Any:
+    return _build("search_index")
 
 
 def knowledge_repository_leases_repo() -> Any:
@@ -2325,6 +2405,10 @@ def memory_item_links_repo() -> Any:
     return _build("memory_item_links")
 
 
+def brain_pages_repo() -> Any:
+    return _build("brain_pages")
+
+
 def user_memory_settings_repo() -> Any:
     return _build("user_memory_settings")
 
@@ -2343,6 +2427,10 @@ def memory_open_questions_repo() -> Any:
 
 def memory_question_asks_repo() -> Any:
     return _build("memory_question_asks")
+
+
+def decision_offers_repo() -> Any:
+    return _build("decision_offers")
 
 
 def company_decisions_repo() -> Any:
@@ -2473,6 +2561,10 @@ def chat_message_feedback_repo() -> Any:
     return _build("chat_message_feedback")
 
 
+def chat_message_reactions_repo() -> Any:
+    return _build("chat_message_reactions")
+
+
 def past_conversations_repo() -> Any:
     return _build("past_conversations")
 
@@ -2489,6 +2581,10 @@ def chat_channel_repo() -> Any:
 # posture as llm_calls_repo above.
 def web_journeys_repo() -> Any:
     return _build("web_journeys")
+
+
+def chat_cap_refusals_repo() -> Any:
+    return _build("chat_cap_refusals")
 
 
 # Admin-triggered process restarts (spec 2026-09-29) — POSTGRES-ONLY.
@@ -2661,6 +2757,10 @@ def content_system_example_imports_repo() -> Any:
 # Raises RequiresPostgresBackend on a DuckDB-backed instance; the artifacts
 # data/reads/webhooks surface lets that propagate to the app-wide typed 501
 # handler.
+def artifact_certified_locks_repo() -> Any:
+    return _build("artifact_certified_locks")
+
+
 def artifact_data_repo() -> Any:
     """Stored live-data snapshots, one per (artifact, query) (PG-only)."""
     return _build("artifact_data")
@@ -2791,6 +2891,10 @@ def artifact_decisions_repo() -> Any:
 
 def artifact_access_ends_repo() -> Any:
     return _build("artifact_access_ends")
+
+
+def artifact_data_approvals_repo() -> Any:
+    return _build("artifact_data_approvals")
 
 
 def artifact_guests_repo() -> Any:
@@ -2979,12 +3083,8 @@ def agent_credentials_repo() -> Any:
     return _build("agent_credentials")
 
 
-def agent_exchanges_repo() -> Any:
-    return _build("agent_exchanges")
-
-
-def agent_handoffs_repo() -> Any:
-    return _build("agent_handoffs")
+def sharing_rules_repo() -> Any:
+    return _build("sharing_rules")
 
 
 def wallet_repo() -> Any:
@@ -3051,6 +3151,14 @@ def push_deliveries_repo() -> Any:
     return _build("push_deliveries")
 
 
+def chat_card_facts_repo() -> Any:
+    return _build("chat_card_facts")
+
+
+def fast_path_decisions_repo() -> Any:
+    return _build("fast_path_decisions")
+
+
 def agent_pauses_repo() -> Any:
     return _build("agent_pauses")
 
@@ -3087,6 +3195,10 @@ def home_layouts_repo() -> Any:
     return _build("home_layouts")
 
 
+def data_package_quality_reports_repo() -> Any:
+    return _build("data_package_quality_reports")
+
+
 def home_pins_repo() -> Any:
     return _build("home_pins")
 
@@ -3095,12 +3207,24 @@ def nav_pins_repo() -> Any:
     return _build("nav_pins")
 
 
+def data_app_signals_repo() -> Any:
+    return _build("data_app_signals")
+
+
+def user_agent_listings_repo() -> Any:
+    return _build("user_agent_listings")
+
+
 def monitoring_repo() -> Any:
     return _build("monitoring")
 
 
 def user_preferences_repo() -> Any:
     return _build("user_preferences")
+
+
+def daily_budget_topups_repo() -> Any:
+    return _build("daily_budget_topups")
 
 
 def google_chat_bindings_repo() -> Any:
@@ -3149,6 +3273,10 @@ def artifact_media_conversions_repo() -> Any:
 
 def artifact_text_edits_repo() -> Any:
     return _build("artifact_text_edits")
+
+
+def artifact_html_working_copies_repo() -> Any:
+    return _build("artifact_html_working_copies")
 
 
 def artifact_parts_repo() -> Any:
@@ -3213,3 +3341,11 @@ def capability_evidence_repo() -> Any:
 
 def access_policy_writers_repo() -> Any:
     return _build("access_policy_writers")
+
+
+def chat_admin_changes_repo() -> Any:
+    return _build("chat_admin_changes")
+
+
+def chat_outside_content_repo() -> Any:
+    return _build("chat_outside_content")

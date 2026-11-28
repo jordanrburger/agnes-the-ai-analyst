@@ -74,6 +74,30 @@ export function envelopeInput(payload: unknown): [string, unknown][] | null {
   return Object.entries(payload.input)
 }
 
+export interface ArtifactLead {
+  artifact: string
+  title: string | null
+  note: string | null
+}
+
+export function artifactLead(
+  contract: string | null | undefined,
+  content: Record<string, unknown> | null | undefined,
+  titles: Record<string, string> | null | undefined,
+): ArtifactLead | null {
+  if (contract !== 'artifact.update' || !content || !isObj(content.destination)) return null
+  const artifact = content.destination.artifact
+  if (typeof artifact !== 'string' || !artifact) return null
+  const input = isObj(content.payload) && isObj(content.payload.input) ? content.payload.input : {}
+  const note = typeof input.note === 'string' ? input.note : ''
+  const title = titles?.artifact?.trim() || null
+  return {
+    artifact,
+    title: title && hasHiddenChars(title) ? escapeHidden(title) : title,
+    note: note && isPlainLine(note) && !hasHiddenChars(note) ? note : null,
+  }
+}
+
 export function prettyJson(value: unknown): string {
   return JSON.stringify(value, null, 2) ?? 'null'
 }
@@ -89,3 +113,13 @@ export function originPath(source: {
   const where = source.kind === 'step' ? `step ${source.step ?? ''}` : source.kind
   return `${where}: ${path.join(' › ')}`
 }
+
+export function unavailableSentence(name: string | null | undefined): string {
+  const who = name?.trim() ? `The approving agent ${name.trim()}` : 'The approving agent'
+  return `${who} could not answer because of an error.`
+}
+
+export const UNAVAILABLE_HEADING = 'The approving agent could not answer'
+
+export const UNAVAILABLE_NEXT =
+  'Nothing was sent. Try again, or hand the approval to a person: the next approval stage when it is a person’s, otherwise the workflow’s owner.'

@@ -1,5 +1,6 @@
 import { AppLink } from '../../patterns/AppLink'
-import { Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola/design'
+import { Badge, Button, Checkbox, Toggle, Tooltip } from '@keboola/design'
+import { OverflowMenu, type OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { PersonAvatar } from '../../patterns/PersonAvatar'
 import {
   Activity,
@@ -36,6 +37,7 @@ import {
   SpaceFolderCard,
 } from '../../patterns'
 import { readableName } from '../library/ask'
+import { HOSTING_HINTS, HOSTING_LABEL, hostingWord } from '../data-apps-index/state'
 import { useLookNext } from '../../patterns/look'
 import {
   KIND_HINTS,
@@ -62,6 +64,7 @@ const ICON = 14
 
 export interface RowContext {
   me: string | null
+  appOpenHref?: (row: ArtifactRowData) => string | null
   activeTags?: readonly string[]
   activeTopics?: readonly string[]
   onTopic?: (topic: string) => void
@@ -91,16 +94,23 @@ export interface RowContext {
   thumbFor?: (id: string) => string | null
   selectable?: boolean
   appLook?: boolean
-  appMenu?: (row: ArtifactRowData) => ReactNode
+  rowMenu?: (row: ArtifactRowData) => ReactNode
+  status?: (row: ArtifactRowData) => ReactNode
+  quiet?: (row: ArtifactRowData) => boolean
   hosting?: boolean
 }
 
 const PAGE_ID = /^[A-Za-z0-9_-]{1,128}$/
 
+function inAgnesHref(row: ArtifactRowData, ctx: Pick<RowContext, 'appOpenHref'>): string | null {
+  return row.app ? (ctx.appOpenHref?.(row) ?? null) : null
+}
+
 function opensInNewTab(
   row: ArtifactRowData,
-  ctx: Pick<RowContext, 'viewer' | 'pageLinks'>,
+  ctx: Pick<RowContext, 'viewer' | 'pageLinks' | 'appOpenHref'>,
 ): string | null {
+  if (inAgnesHref(row, ctx)) return null
   return ctx.viewer && !row.app ? null : readerUrl(row, ctx.pageLinks)
 }
 
@@ -190,20 +200,17 @@ function IconFlag({ tooltip, children }: { tooltip: string; children: ReactNode 
   )
 }
 
-const HOSTING_HINTS = {
-  Hosted: 'Hosted: Agnes runs this app next to your data',
-  Linked: 'Linked: the app runs somewhere else and opens at its own address',
-} as const
-
 function Hosting({ row }: { row: ArtifactRowData }) {
   if (!row.app) return null
   const word = hostingOf(row.app)
   const Icon = word === 'Linked' ? Link2 : Server
   return (
-    <span className="artifact-card__hosting" title={HOSTING_HINTS[word]}>
-      <Icon aria-hidden size={13} />
-      {word}
-    </span>
+    <Tooltip tooltip={HOSTING_HINTS[word]} triggerAsChild>
+      <span className="artifact-card__hosting" tabIndex={0}>
+        <Icon aria-hidden size={13} />
+        {hostingWord(word)}
+      </span>
+    </Tooltip>
   )
 }
 
@@ -414,7 +421,10 @@ function TitleLine({
         rel: 'noopener noreferrer',
         onClick: toggleWhileSelecting(row, ctx),
       }
-    : { href: ctx.detailsHref(row), onClick: toggleWhileSelecting(row, ctx) }
+    : {
+        href: inAgnesHref(row, ctx) ?? ctx.detailsHref(row),
+        onClick: toggleWhileSelecting(row, ctx),
+      }
   return (
     <div className={`tw:flex tw:min-w-0 tw:gap-2 ${wrap ? 'tw:items-start' : 'tw:items-center'}`}>
       {lead}
@@ -425,7 +435,9 @@ function TitleLine({
         className={`${wrap ? 'tw:line-clamp-2' : ctx.look ? 'tw:max-w-full tw:shrink tw:truncate' : 'tw:max-w-full tw:shrink-0 tw:truncate'} tw:relative tw:rounded tw:text-sm tw:font-semibold tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50`}
         style={{
           textDecoration: 'none',
-          ...(row.app && isUnpublished(row.app) ? { color: T.textSecondary } : {}),
+          ...((row.app && isUnpublished(row.app)) || ctx.quiet?.(row)
+            ? { color: T.textSecondary }
+            : {}),
         }}
         title={row.title || undefined}
       >
@@ -576,7 +588,7 @@ function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
         ctx={ctx}
         showFlags={seen(ctx, 'marks')}
         showKindFlags
-        status={ctx.look && !row.is_space && seen(ctx, 'status') ? cardStatus(row) : undefined}
+        status={ctx.look && !row.is_space && seen(ctx, 'status') ? statusOf(row, ctx) : undefined}
       />
       <ChipLine
         row={row}
@@ -765,7 +777,7 @@ function EditedCell({
 }
 
 export function WatchButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  if (row.status === 'trashed' || row.app) return null
+  if (row.status === 'trashed' || row.app || row.workflow) return null
   const watching = row.i_watch === true
   const title = row.title || 'Untitled artifact'
   return (
@@ -786,6 +798,7 @@ export function WatchButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContex
 
 function lookable(row: ArtifactRowData, ctx: RowContext): boolean {
   if (row.app) return ctx.appLook === true
+  if (row.workflow) return true
   return !row.is_space && canPreview(row)
 }
 
@@ -807,99 +820,114 @@ export function QuickLookButton({ row, ctx }: { row: ArtifactRowData; ctx: RowCo
   )
 }
 
-export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  if (row.app && ctx.appMenu) return <>{ctx.appMenu(row)}</>
+export function rowMenuItems(row: ArtifactRowData, ctx: RowContext): OverflowMenuItem[] {
   const app = row.app
-  const title = row.title || 'Untitled artifact'
   const settingsInSheet = !app && ctx.viewer === true
   const canEdit = row.capabilities?.edit === true
   const trashed = row.status === 'trashed'
+  const canManage = app ? app.can_edit : canEdit
+  const select: OverflowMenuItem[] =
+    NO_HOVER && ctx.selectable !== false && ctx.checked.size === 0
+      ? [{ label: 'Select', onSelect: () => ctx.onCheck(row, true) }]
+      : []
+  const open: OverflowMenuItem[] =
+    row.url && !trashed
+      ? [
+          {
+            label: app
+              ? 'Open app'
+              : row.is_space
+                ? 'Open space page in new tab'
+                : 'Open in new tab',
+            href: row.url,
+            external: true,
+          },
+        ]
+      : []
+  const edit: OverflowMenuItem[] =
+    ctx.canWebEdit?.(row) === true
+      ? [
+          {
+            label: 'Edit',
+            onSelect: () => ctx.onWebEdit?.(row),
+          },
+        ]
+      : []
+  const details: OverflowMenuItem = {
+    label: settingsInSheet
+      ? canEdit
+        ? 'Settings…'
+        : 'Details…'
+      : canManage
+        ? 'Open settings'
+        : 'Open details',
+    href: settingsInSheet ? ctx.detailsHref(row, 'pd-sheet') : ctx.detailsHref(row),
+  }
+  const copy: OverflowMenuItem[] =
+    (app || row.url) && !trashed
+      ? [
+          {
+            label: 'Copy link',
+            onSelect: () => ctx.onCopyLink(app ? { ...row, url: app.url, share_url: null } : row),
+          },
+        ]
+      : []
+  const labels: OverflowMenuItem[] =
+    !trashed && (!app || row.my_tags != null)
+      ? [{ label: 'Edit my labels…', href: ctx.detailsHref(row, app ? 'labels' : 'pd-tags') }]
+      : []
+  const space: OverflowMenuItem[] =
+    !trashed && !app && ctx.onAddToSpace
+      ? [{ label: 'Add to space…', onSelect: () => ctx.onAddToSpace?.([row]) }]
+      : []
+  const share: OverflowMenuItem[] =
+    row.capabilities?.share === true && !trashed
+      ? [
+          (app || ctx.viewer) && ctx.onShare
+            ? { label: 'Share…', onSelect: () => ctx.onShare?.(row) }
+            : { label: 'Share…', href: ctx.detailsHref(row, 'share') },
+        ]
+      : []
+  const lifecycle: OverflowMenuItem[] =
+    canEdit && !trashed
+      ? [
+          {
+            label: row.status === 'final' ? 'Reopen as draft' : 'Mark as final',
+            onSelect: () => ctx.onSetStatus(row, row.status === 'final' ? 'draft' : 'final'),
+            separator: true,
+          },
+          { label: 'Move to trash', onSelect: () => ctx.onTrash(row) },
+        ]
+      : []
+  const restore: OverflowMenuItem[] =
+    canManage && trashed ? [{ label: 'Restore', onSelect: () => ctx.onRestore(row) }] : []
+  return [
+    ...select,
+    ...open,
+    ...edit,
+    details,
+    ...copy,
+    ...labels,
+    ...space,
+    ...share,
+    ...lifecycle,
+    ...restore,
+  ]
+}
+
+export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  if (ctx.rowMenu) return <>{ctx.rowMenu(row)}</>
+  const title = row.title || 'Untitled artifact'
   return (
-    <DropdownMenu>
-      <DropdownMenu.Trigger asChild>
+    <OverflowMenu
+      label={`Actions for ${title}`}
+      items={rowMenuItems(row, ctx)}
+      trigger={
         <Button type="button" variant="invisible" size="small" aria-label={`Actions for ${title}`}>
           <EllipsisIcon aria-hidden size={16} />
         </Button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end" data-row-activate-ignore>
-        {NO_HOVER && ctx.selectable !== false && ctx.checked.size === 0 && (
-          <DropdownMenu.Item onSelect={() => ctx.onCheck(row, true)}>Select</DropdownMenu.Item>
-        )}
-        {row.url && !trashed && (
-          <DropdownMenu.Item asChild>
-            <AppLink href={row.url} external>
-              {app ? 'Open app' : row.is_space ? 'Open space page in new tab' : 'Open in new tab'}
-            </AppLink>
-          </DropdownMenu.Item>
-        )}
-        {ctx.canWebEdit?.(row) === true && (
-          <DropdownMenu.Item
-            onSelect={() => ctx.onWebEdit?.(row)}
-            title="Shift+click on the artifact opens the editor"
-          >
-            Edit
-          </DropdownMenu.Item>
-        )}
-        <DropdownMenu.Item asChild>
-          <AppLink
-            href={settingsInSheet ? ctx.detailsHref(row, 'pd-sheet') : ctx.detailsHref(row)}
-            title={ctx.modifierOpen ? 'Alt+click on the artifact opens this' : undefined}
-          >
-            {settingsInSheet
-              ? canEdit
-                ? 'Settings…'
-                : 'Details…'
-              : (app ? app.can_edit : canEdit)
-                ? 'Open settings'
-                : 'Open details'}
-          </AppLink>
-        </DropdownMenu.Item>
-        {(app || row.url) && !trashed && (
-          <DropdownMenu.Item
-            onSelect={() => ctx.onCopyLink(app ? { ...row, url: app.url, share_url: null } : row)}
-          >
-            Copy link
-          </DropdownMenu.Item>
-        )}
-        {!trashed && (!app || row.my_tags != null) && (
-          <DropdownMenu.Item asChild>
-            <AppLink href={ctx.detailsHref(row, app ? 'labels' : 'pd-tags')}>
-              Edit my labels…
-            </AppLink>
-          </DropdownMenu.Item>
-        )}
-        {!trashed && !app && ctx.onAddToSpace && (
-          <DropdownMenu.Item onSelect={() => ctx.onAddToSpace?.([row])}>
-            Add to space…
-          </DropdownMenu.Item>
-        )}
-        {row.capabilities?.share === true &&
-          !trashed &&
-          ((app || ctx.viewer) && ctx.onShare ? (
-            <DropdownMenu.Item onSelect={() => ctx.onShare?.(row)}>Share…</DropdownMenu.Item>
-          ) : (
-            <DropdownMenu.Item asChild>
-              <AppLink href={ctx.detailsHref(row, 'share')}>Share…</AppLink>
-            </DropdownMenu.Item>
-          ))}
-        {canEdit && !trashed && (
-          <>
-            <DropdownMenu.Separator />
-            <DropdownMenu.Item
-              onSelect={() => ctx.onSetStatus(row, row.status === 'final' ? 'draft' : 'final')}
-            >
-              {row.status === 'final' ? 'Reopen as draft' : 'Mark as final'}
-            </DropdownMenu.Item>
-          </>
-        )}
-        {canEdit && !trashed && (
-          <DropdownMenu.Item onSelect={() => ctx.onTrash(row)}>Move to trash</DropdownMenu.Item>
-        )}
-        {(app ? app.can_edit : canEdit) && trashed && (
-          <DropdownMenu.Item onSelect={() => ctx.onRestore(row)}>Restore</DropdownMenu.Item>
-        )}
-      </DropdownMenu.Content>
-    </DropdownMenu>
+      }
+    />
   )
 }
 
@@ -927,7 +955,7 @@ function PreviewLink({
   className?: string
 }) {
   const opens = opensInNewTab(row, ctx)
-  const href = opens ?? (ctx.viewer ? ctx.detailsHref(row) : null)
+  const href = opens ?? inAgnesHref(row, ctx) ?? (ctx.viewer ? ctx.detailsHref(row) : null)
   if (!href) return <>{preview}</>
   return (
     <AppLink
@@ -1081,7 +1109,7 @@ export function columns(
     { id: 'name', header: 'Name', cell: (row) => <NameCell row={row} ctx={ctx} /> },
     {
       id: 'hosting',
-      header: 'Hosting',
+      header: HOSTING_LABEL,
       cell: (row) => (
         <span className="tw:text-sm tw:text-muted-foreground">
           <Hosting row={row} />
@@ -1159,6 +1187,10 @@ function cardStatus(row: ArtifactRowData): ReactNode {
   if (row.status === 'trashed') return <StatusMark tone="stopped" label="In trash" />
   if (row.status === 'final') return <StatusMark tone="ready" label="Final" />
   return null
+}
+
+function statusOf(row: ArtifactRowData, ctx: RowContext): ReactNode {
+  return ctx.status ? ctx.status(row) : cardStatus(row)
 }
 
 function cardParts(row: ArtifactRowData, ctx: RowContext): { key: string; node: ReactNode }[] {
@@ -1329,7 +1361,7 @@ function WhereLine({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
 }
 
 function CardBadges({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  const status = seen(ctx, 'status') && !row.is_space ? cardStatus(row) : null
+  const status = seen(ctx, 'status') && !row.is_space ? statusOf(row, ctx) : null
   const flags = seen(ctx, 'marks')
     ? rowFlags(row, ctx.me, undefined, ctx.unpublished)
     : serviceAppFlag(row)
@@ -1377,7 +1409,12 @@ function CardCaption({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   return (
     <div className="artifact-card__caption">
       <div className="artifact-card__name">
-        <TitleLine row={row} ctx={ctx} lead={<KindMark row={row} size={18} />} showFlags={false} />
+        <TitleLine
+          row={row}
+          ctx={ctx}
+          lead={ctx.kinds === false ? undefined : <KindMark row={row} size={18} />}
+          showFlags={false}
+        />
         <span className="artifact-card__more" data-row-actions>
           <RowMenu row={row} ctx={ctx} />
         </span>
@@ -1540,7 +1577,8 @@ export function ArtifactCard({
     ? rowFlags(row, ctx.me, undefined, ctx.unpublished)
     : serviceAppFlag(row)
   const tags = chipGroups(row, ctx).flatMap((group) => group.chips)
-  const stateShown = seen(ctx, 'status') && statusMark(row) !== null
+  const ownStatus = ctx.status?.(row) ?? null
+  const stateShown = seen(ctx, 'status') && (ownStatus !== null || statusMark(row) !== null)
   const meta = [
     seen(ctx, 'made_by')
       ? agent
@@ -1606,7 +1644,9 @@ export function ArtifactCard({
           style={{ color: T.textMuted }}
         >
           {stateShown &&
-            (row.app ? (
+            (ownStatus !== null ? (
+              ownStatus
+            ) : row.app ? (
               <AppStatus row={row} />
             ) : (
               <span className="tw:whitespace-nowrap">

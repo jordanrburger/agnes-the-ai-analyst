@@ -195,7 +195,7 @@ def test_menu_js_offers_open_in_agnes_chat_only_when_the_discuss_attribute_is_pr
 
 
 def test_menu_js_discuss_link_has_no_target_blank():
-    """"Open in Agnes chat" navigates the top document rather than opening a
+    """ "Open in Agnes chat" navigates the top document rather than opening a
     new tab (spec §5.7, PM decision). It was also the workaround for a tab
     opened from the sandboxed document inheriting origin null, which
     ``allow-popups-to-escape-sandbox`` has since fixed; the same-tab
@@ -862,10 +862,13 @@ def test_clicking_a_thread_scrolls_the_document_to_its_passage():
 
 def test_review_helper_never_reads_a_credential():
     """It runs in an opaque origin and has nothing to read, and it must not
-    start trying: no cookie access, no storage, no fetch."""
+    start trying: no cookie access, no storage, one credential-free fetch."""
     js = _code(STATIC / "review-helper.js")
-    for forbidden in ("document.cookie", "localStorage", "sessionStorage", "fetch(", "XMLHttpRequest"):
+    for forbidden in ("document.cookie", "localStorage", "sessionStorage", "XMLHttpRequest"):
         assert forbidden not in js, f"review-helper.js must not touch {forbidden}"
+    assert js.count("fetch(") == 1
+    assert 'fetch("/p/" + encodeURIComponent(SIMILAR_SHARE) + "/similar"' in js
+    assert 'credentials: "omit"' in js
 
 
 def test_review_js_validates_messages_and_checks_the_source_window():
@@ -1052,7 +1055,9 @@ def test_present_js_exit_removes_only_what_the_presenter_added():
         {"tag": "section", "id": "s1", "cls": "slide", "style": "color: red", "rect": [0, 0, 1600, 1200]},
         *_slides("s2"),
     ]
-    _, presenting, left = _present(body, steps=[("htmlClass", "mine"), ("click", "Exit")], hash="#present", htmlClass="author")
+    _, presenting, left = _present(
+        body, steps=[("htmlClass", "mine"), ("click", "Exit")], hash="#present", htmlClass="author"
+    )
     assert presenting["fitted"]["s1"]["scaled"] is True
     assert left["htmlClass"] == "author mine"
     assert left["fitted"]["s1"] == {"style": "color: red", "scaled": False, "scale": None, "tx": None, "ty": None}
@@ -1191,7 +1196,9 @@ def test_present_keeps_one_slide_at_a_time_for_a_turned_phone_a_horizontal_deck_
     (horizontal,) = _present(row, viewport=(390, 760), hash="#present", canvas=True, zoom=True)
     assert horizontal["hidden"] == ["s2"]
 
-    (no_zoom,) = _present(_slides("s1", "s2", rect=[8, 28, 374, 210]), viewport=(390, 760), hash="#present", canvas=True)
+    (no_zoom,) = _present(
+        _slides("s1", "s2", rect=[8, 28, 374, 210]), viewport=(390, 760), hash="#present", canvas=True
+    )
     assert no_zoom["hidden"] == ["s2"]
     assert no_zoom["hint"] is False
     assert "width" not in (no_zoom["fitted"]["s1"]["style"] or "")
@@ -1481,6 +1488,77 @@ def test_menu_tail_offers_manage_url_only_to_a_manager_not_view_as(monkeypatch):
         artifact=pub, actor=manager.actor, level="manage", user=manager.user, read_only=True
     )
     assert "data-manage" not in artifacts_reader._menu_tail(view_as_manager, _chat_request()).decode()
+
+
+def test_menu_tail_offers_sharing_only_to_an_owner(monkeypatch):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+    from app.artifacts.reader_auth import ReaderContext
+
+    origin = "https://agnes.example.com"
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: origin)
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "owner")
+
+    pub = {
+        "id": "pub_1",
+        "share_id": SHARE,
+        "owner_user_id": "owner",
+        "visibility": "instance",
+        "status": "live",
+        "reader_menu": True,
+    }
+    owner = ReaderContext(artifact=pub, actor={"id": "owner", "level": "owner"}, level="owner", user={"id": "owner"})
+    tag = artifacts_reader._menu_tail(owner, _chat_request()).decode()
+    assert f'data-sharing="{origin}/artifacts/pub_1#pd-share"' in tag
+    assert f'data-manage="{origin}/artifacts/pub_1#pd-sheet"' in tag
+
+    manager = ReaderContext(artifact=pub, actor={"id": "m", "level": "manage"}, level="manage", user={"id": "m"})
+    assert "data-sharing" not in artifacts_reader._menu_tail(manager, _chat_request()).decode()
+
+    view_as_owner = ReaderContext(artifact=pub, actor=owner.actor, level="owner", user=owner.user, read_only=True)
+    assert "data-sharing" not in artifacts_reader._menu_tail(view_as_owner, _chat_request()).decode()
+@pytest.mark.parametrize(
+    ("switch_on", "level", "read_only", "signed_in", "page", "offered"),
+    [
+        pytest.param(True, "read", False, True, None, True, id="granted_reader"),
+        pytest.param(False, "read", False, True, None, False, id="better_search_off"),
+        pytest.param(True, None, False, True, None, False, id="public_link_without_grant"),
+        pytest.param(True, "read", True, True, None, False, id="view_as"),
+        pytest.param(True, "read", False, False, None, False, id="anonymous"),
+        pytest.param(True, "read", False, True, {"id": "pg_1", "title": "P"}, False, id="page"),
+    ],
+)
+def test_menu_tail_offers_nearby_only_to_a_granted_reader_on_the_home(
+    monkeypatch, switch_on, level, read_only, signed_in, page, offered
+):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    origin = "https://agnes.example.com"
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: origin)
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: level)
+    monkeypatch.setattr("app.switches.switch_value", lambda name: switch_on and name == "better_search")
+    ctx = _granted_reader_ctx()
+    ctx.read_only = read_only
+    if not signed_in:
+        ctx.actor = None
+        ctx.user = None
+    tag = artifacts_reader._menu_tail(ctx, _chat_request(), page=page).decode()
+    assert ("data-nearby" in tag) is offered
+    if offered:
+        assert f'data-nearby="{origin}/artifacts/pub_1?view=connections#pd-nearby"' in tag
+
+
+def test_menu_tail_drops_nearby_when_the_author_hid_it(monkeypatch):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: "https://agnes.example.com")
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    monkeypatch.setattr("app.switches.switch_value", lambda name: name == "better_search")
+    ctx = _granted_reader_ctx()
+    ctx.artifact["reader_menu_hidden"] = ["nearby"]
+    assert "data-nearby" not in artifacts_reader._menu_tail(ctx, _chat_request()).decode()
 
 
 def test_menu_tail_offers_discuss_after_a_stale_google_group_resyncs(monkeypatch):

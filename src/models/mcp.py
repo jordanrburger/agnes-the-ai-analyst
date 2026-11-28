@@ -233,6 +233,7 @@ class MCPUserOAuthToken(Base):
         server_default=text("CURRENT_TIMESTAMP"),
         nullable=False,
     )
+    rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (PrimaryKeyConstraint("source_id", "user_id"),)
 

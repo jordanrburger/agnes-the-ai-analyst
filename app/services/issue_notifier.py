@@ -15,6 +15,8 @@ from __future__ import annotations
 import html
 import logging
 import os
+from collections.abc import Mapping
+from typing import Any
 from urllib.parse import urlsplit
 
 from services.telegram_bot.sender import post_webhook
@@ -44,17 +46,28 @@ def _excerpt(body: str | None) -> str:
     return flat if len(flat) <= _EXCERPT_CHARS else flat[: _EXCERPT_CHARS - 1] + "…"
 
 
-def _meta_parts(row: dict) -> list[str]:
+def report_context(row: Mapping[str, Any]) -> dict[str, Any]:
     ctx = row.get("context_json") or {}
-    meta = []
-    if row.get("page_url"):
-        meta.append(f"Page: {row['page_url']}")
     version = ctx.get("app_version")
-    if version:
-        commit = ctx.get("app_commit")
+    fields = {
+        "page_url": row.get("page_url"),
+        "app_version": version,
+        "app_commit": ctx.get("app_commit") if version else None,
+        "chat_session_id": ctx.get("chat_session_id"),
+    }
+    return {key: value for key, value in fields.items() if value}
+
+
+def _meta_parts(row: dict) -> list[str]:
+    fields = report_context(row)
+    meta = []
+    if "page_url" in fields:
+        meta.append(f"Page: {fields['page_url']}")
+    if "app_version" in fields:
+        version, commit = fields["app_version"], fields.get("app_commit")
         meta.append(f"Version {version} ({commit})" if commit else f"Version {version}")
-    if ctx.get("chat_session_id"):
-        meta.append(f"chat session {ctx['chat_session_id']}")
+    if "chat_session_id" in fields:
+        meta.append(f"chat session {fields['chat_session_id']}")
     return meta
 
 
@@ -77,7 +90,7 @@ def build_text(row: dict, *, public_base_url: str) -> str:
     meta = [] if restricted else _meta_parts(row)
     if meta:
         lines.append("  ·  ".join(meta))
-    if row.get("screenshot_path") and not restricted:
+    if row.get("screenshot_path") and not restricted and base:
         lines.append(f"Screenshot: {base}/api/issues/{row['id']}/screenshot  (login required)")
     # Both routes on one line, so the message gains a link without gaining a
     # line: the operator reading this in Slack is one click from the queue,
@@ -103,10 +116,9 @@ def build_text(row: dict, *, public_base_url: str) -> str:
     # module reaching into the web layer for one predicate is the wrong
     # direction; keep this in step with that gate if it ever changes shape.
     # The CLI command needs neither switch nor Postgres UI — it stays either way.
-    if _issue_reporting_page_available():
-        lines.append(
-            f"Show: {base}/admin/issues?report={row['number']}  ·  agnes admin issue show {row['number']}  (admin)"
-        )
+    admin_url = _admin_url(row, base)
+    if admin_url:
+        lines.append(f"Show: {admin_url}  ·  agnes admin issue show {row['number']}  (admin)")
     else:
         lines.append(f"Show: agnes admin issue show {row['number']}  (admin)")
     return "\n".join(lines)
@@ -132,11 +144,28 @@ def _is_google_chat(url: str) -> bool:
         return False
 
 
-def _screenshot_url(row: dict, base: str) -> str:
+def _screenshot_url(row: Mapping[str, Any], base: str) -> str:
     from app.services.issue_file_links import mint_screenshot
 
     link = mint_screenshot(str(row["id"]))
     return link.url if link else f"{base}/api/issues/{row['id']}/screenshot"
+
+
+def _admin_url(row: Mapping[str, Any], base: str) -> str | None:
+    if base and _issue_reporting_page_available():
+        return f"{base}/admin/issues?report={row['number']}"
+    return None
+
+
+def report_links(row: Mapping[str, Any], *, public_base_url: str) -> dict[str, str]:
+    base = public_base_url.rstrip("/")
+    links = {}
+    admin_url = _admin_url(row, base)
+    if admin_url:
+        links["admin_url"] = admin_url
+    if row.get("screenshot_path") and base and not withheld_from_sinks(row):
+        links["screenshot_url"] = _screenshot_url(row, base)
+    return links
 
 
 def _paragraph(text: str) -> dict:
@@ -159,11 +188,12 @@ def build_google_chat_message(row: dict, *, public_base_url: str) -> dict:
     meta = [] if restricted else _meta_parts(row)
     if meta:
         widgets.append(_paragraph("  ·  ".join(meta)))
+    links = report_links(row, public_base_url=base)
     buttons = []
-    if _issue_reporting_page_available():
-        buttons.append(_button("Open in Agnes (admin)", f"{base}/admin/issues?report={row['number']}"))
-    if row.get("screenshot_path") and not restricted:
-        buttons.append(_button("Screenshot", _screenshot_url(row, base)))
+    if "admin_url" in links:
+        buttons.append(_button("Open in Agnes (admin)", links["admin_url"]))
+    if "screenshot_url" in links:
+        buttons.append(_button("Screenshot", links["screenshot_url"]))
     if buttons:
         widgets.append({"buttonList": {"buttons": buttons}})
     widgets.append(_paragraph(f"agnes admin issue show {row['number']}  (admin)"))

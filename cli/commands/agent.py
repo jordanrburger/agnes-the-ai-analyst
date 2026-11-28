@@ -157,17 +157,9 @@ from cli.commands.agent_contact import contact_app, question_app  # noqa: E402
 agent_app.add_typer(contact_app, name="contact", rich_help_panel=_SECTION_ACCESS)
 agent_app.add_typer(question_app, name="question", rich_help_panel=_SECTION_RUNS)
 
-from cli.commands.agent_exchange import exchange_app
+from cli.commands.agent_sharing_rules import exchange_app
 
 agent_app.add_typer(exchange_app, name="exchange", rich_help_panel=_SECTION_RUNS)
-
-from cli.commands.agent_handoff import handoff_app  # noqa: E402
-
-agent_app.add_typer(handoff_app, name="handoff", rich_help_panel=_SECTION_RUNS)
-
-from cli.commands.agent_handoff_permission import handoff_permission_app  # noqa: E402
-
-agent_app.add_typer(handoff_permission_app, name="handoff-permission", rich_help_panel=_SECTION_ACCESS)
 
 from cli.commands.agent_approval_level import approval_level_app  # noqa: E402
 
@@ -1955,13 +1947,13 @@ def _poll_job(job_id: str, timeout_s: float, *, budget_s: int | None = None) -> 
         except AgnesTransportError as exc:
             resp = None
             last_error = str(exc)
-        except KeyboardInterrupt:
+        except KeyboardInterrupt as err:
             typer.echo(
                 f"Stopped waiting for job {job_id}. The run keeps going server-side and is not cancelled. "
                 f"Check it later with: agnes agent job {job_id} --wait",
                 err=True,
             )
-            raise typer.Exit(130)
+            raise typer.Exit(130) from err
         if resp is not None:
             if resp.status_code != 200:
                 _fail(resp)
@@ -1974,13 +1966,13 @@ def _poll_job(job_id: str, timeout_s: float, *, budget_s: int | None = None) -> 
         if attempt < max_attempts - 1:
             try:
                 time.sleep(_POLL_INTERVAL_S)
-            except KeyboardInterrupt:
+            except KeyboardInterrupt as err:
                 typer.echo(
                     f"Stopped waiting for job {job_id}. The run keeps going server-side and is not cancelled. "
                     f"Check it later with: agnes agent job {job_id} --wait",
                     err=True,
                 )
-                raise typer.Exit(130)
+                raise typer.Exit(130) from err
     if last_error:
         typer.echo(f"The last status check failed: {last_error}", err=True)
     waited = (
@@ -2248,9 +2240,9 @@ def agent_file(
         raise typer.Exit(1)
     try:
         written = api_get_stream(download_path, str(target), overwrite=force, path=path)
-    except FileExistsError:
+    except FileExistsError as err:
         typer.echo(refusal, err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from err
     except V2ClientError as exc:
         _fail_stream(exc)
         return

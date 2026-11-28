@@ -98,6 +98,36 @@ describe('SchedulesList', () => {
     expect(screen.queryByRole('button', { name: 'See why' })).toBeNull()
   })
 
+  it('flags a run that waits for a tool approval as Needs you', async () => {
+    const waiting = {
+      ...SCHEDULE,
+      last_run: {
+        id: 'r5',
+        status: 'needs_attention',
+        started_at: new Date(Date.now() - 3_600_000).toISOString(),
+        acknowledged_at: null,
+      },
+    } as unknown as ScheduleRow
+    const { onDetails } = mount(waiting, { onDetails: vi.fn() })
+    expect(screen.getByText('Needs you')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'See why' }))
+    expect(onDetails).toHaveBeenCalledWith('r5')
+  })
+
+  it('links the fix of a run that waits for a tool approval', () => {
+    const href = '/agents?open=a1&section=tools'
+    mount({
+      ...SCHEDULE,
+      last_run: {
+        id: 'r5',
+        status: 'needs_attention',
+        acknowledged_at: null,
+        fix: { kind: 'section', label: 'Allow the tool', href },
+      },
+    } as unknown as ScheduleRow)
+    expect(screen.getByRole('link', { name: 'Allow the tool' })).toHaveAttribute('href', href)
+  })
+
   it('offers Stop on a run that has been going too long', async () => {
     const { onStop } = mount(stuck)
     expect(screen.getByText(/Running too long · 23/)).toBeInTheDocument()

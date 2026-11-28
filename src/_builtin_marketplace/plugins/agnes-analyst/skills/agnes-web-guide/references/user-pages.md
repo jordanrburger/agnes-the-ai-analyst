@@ -278,7 +278,8 @@ user sees there, and when to send them.
   calls are on, *Phone numbers* — a phone call to an agent is accepted only
   from a registered one — plus *Recent phone calls* with *I did not make this
   call*), `/settings/connections`, `/settings/memory`, `/settings/access`
-  (group memberships, effective access, table rules and, for admins, the
+  (group memberships, effective access, table rules, *Agent approvals*
+  (how much agents may do without asking) and, for admins, the
   admin-mode switch) and `/settings/api` (personal access tokens and
   session troubleshooting).
 - `/auth/password/change` — self-serve password change (Settings › Profile →
@@ -292,10 +293,11 @@ user sees there, and when to send them.
   usage, Data access and Sync activity tabs. When the admin has turned on
   `activity_leaderboard`, a "friendly competition" section ranks people by
   tokens used (then prompts, then active days) with per-team
-  tokens and participation; it never shows anyone's prompt text. When the
-  admin has also turned on `activity_skills`, it adds a Skills section: the
+  tokens and participation; it never shows anyone's prompt text. Unless the
+  admin turned off `activity_skills`, it adds a Skills section: the
   most used skills with their author (only skills at least 3 people used in
   the period), and new and updated skills per week with the top contributors.
+- `/me/admin-changes` — Admin changes by your chats (Activity center ⋯ → *Admin changes by your chats*, the *details* link on a "Changed with your admin rights" row in a chat, and for admins the Audit log page's ⋯; only when admin changes from a chat are on, the `chat_admin_writes` switch): every admin change their own web chats made or asked for, newest first, with the time, the category and its policy (runs at once or asks first), the state (Ran, with the server's answer when it refused; Waiting for you; Not run; Expired; Did not complete), what it changed and the conversation. They decide a waiting change on its card in that chat, not here. "What did my chat change with my admin rights?" → here.
 - `/me/personal-agent` — Your artifact agent (Settings › Notifications → *Open artifact agent* opens its conversation, or this page; when the personal artifact agent is on): whether the agent is waking or paused, this month's spend against its allowance, the standing rules it follows, its latest wakes, and the daily digests of what it parked and what it left alone, each with Report a missed change. Also the digest time, time zone, automatic following and pause or resume. `?digest=<id>` opens one digest.
 - `/me/knowledge-repository` — Your repository (when Personal Knowledge Repositories are on for them): the hosted copy of their Scout vault, its last push and how many Agnes commits wait to be pulled. With Shared Areas on, it lists what they share and with whom (folders and notes, people, groups and their members, note counts, private notes left out, stops), who was shown which shared note and when (read, or shown in a search, never what was searched), and **Stop sharing** for everyone or one person, in force from the next read. Agnes only stops a share; sharing more is `scoutctl kb share` in their vault.
 - `/inbox` — their Inbox: access requests on their artifacts, mentions, shares, watch answers, schedules that need them and similar, each with why they got it; selecting one opens the page where they act beside the list (newer pages render right there, others show a summary with Open page); filter by type; mark updates as read. Only on instances whose app state runs on Postgres.
@@ -305,7 +307,20 @@ user sees there, and when to send them.
   the comment thread to follow up on. "Where did my bug report go?" → here.
   Same gate as the button itself — only on a Postgres-backed instance.
 - `/mcp-connect` — mint a token and connect an external AI client over MCP.
-- `/home` → **Set up your tools** — owns the "connect an AI client"
+- `/connect` — *Use <brand> in your AI tool*, when the admin has turned on
+  the `connect_page` switch: one short setup page with a tool picker at the
+  top (**Claude**, the recommended choice for claude.ai and the Claude
+  desktop app; **Claude Code**; **Other tools** for Codex, Cursor, VS Code and
+  ChatGPT; **Terminal** for the `agnes` CLI and login token), three numbered
+  steps per tool, a picture of where to click, example questions and a
+  *Having trouble?* section. `?tool=<id>` preselects a tool (`?tool=cli`
+  opens Terminal). With the switch on, the Help menu entry, the Getting
+  started step, a new person's first sign-in and old `/home#connect`,
+  `/home#cli`, `/home?tool=` and old connector links all lead here.
+  With it off, `/connect` sends people back to `/home#connect` and the
+  `/home` section below owns setup.
+- `/home` → **Set up your tools** (the setup place while `connect_page` is
+  off) — owns the "connect an AI client"
   walkthrough: the **Connect your AI tool** tab (`#connect`) has the connector
   URL and a guide per tool, and the **Terminal & data agent** tab (`#cli`) is
   where a user gets their login token onto a machine: step 1 mints one and

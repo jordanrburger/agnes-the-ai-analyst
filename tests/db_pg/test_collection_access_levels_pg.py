@@ -172,7 +172,9 @@ def test_the_owner_emptying_a_collection_retires_it_with_its_grants(seeded_app_b
     member = _h(seeded_app_both["analyst_token"])
     source = _collection(client, member, "Single file artifact")
     target = _collection(client, member, "A folder")
-    _grant(client, admin, _readers_group(), source, access_level="edit")
+    from src.repositories import resource_grants_repo
+
+    resource_grants_repo().create(_readers_group(), "collection", source, "t", None, None, None, "edit")
     file_id = _upload(client, source, member).json()[0]["file_id"]
 
     moved = client.post(

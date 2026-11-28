@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
+import { KEYS as DETAIL_KEYS } from '../artifact-detail/api'
 import {
   ArtifactFrame,
   CodeBlock,
@@ -17,7 +18,7 @@ import {
   StateView,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
-import { embedSrc } from './embed'
+import { accessRequestHref, embedSrc } from './embed'
 import { VIEWER_KEYS, type VersionRow } from './api'
 import { versionWhen } from './bar'
 import { pluralize } from '../../patterns/pluralize'
@@ -76,6 +77,7 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
       )
       setPending(null)
       void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', ctx.id] })
+      void queryClient.invalidateQueries({ queryKey: DETAIL_KEYS.contentsPages(ctx.id) })
     },
   })
   const sorted = [...ctx.versions].sort((a, b) => b.number - a.number)
@@ -452,6 +454,7 @@ export function CompareView({
                   title={`Version ${n}`}
                   seed={`${ctx.id}-${n}`}
                   openHref={ctx.url ? `${ctx.url}/v/${n}` : null}
+                  accessHref={accessRequestHref(ctx.url)}
                   loadKey={`${n}:${i === 0 ? b : a}`}
                   load={async () => {
                     const src = await embedSrc(

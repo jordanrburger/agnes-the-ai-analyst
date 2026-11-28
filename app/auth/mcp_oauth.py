@@ -175,9 +175,7 @@ _RBAC_CAPABILITY = "Never do more than your own {brand} permissions allow"
 # revocation handler only revokes when the loaded token's ``client_id`` equals
 # the id of the client that authenticated the revoke request.
 AGNES_PAT_CLIENT_ID = "agnes-pat"
-KAI_BROKER_CLIENT_ID = "kai-agent-broker"
 NATIVE_SANDBOX_BROKER_CLIENT_ID = "native-sandbox-broker"
-_BROKER_CLIENT_IDS = frozenset({KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID})
 AGENT_SESSION_SUBJECT_PREFIX = "agent-session:"
 
 # The coarse scope the streamable transport requires of every credential
@@ -335,7 +333,7 @@ def _session_ended(subject: str | None, issued_at: datetime | None) -> bool:
 
 
 def _subject_may_connect(client_id: str, subject: str | None) -> bool:
-    if client_id in _BROKER_CLIENT_IDS and subject and subject.startswith(AGENT_SESSION_SUBJECT_PREFIX):
+    if client_id == NATIVE_SANDBOX_BROKER_CLIENT_ID and subject and subject.startswith(AGENT_SESSION_SUBJECT_PREFIX):
         return True
     return _active_subject(subject) is not None
 
@@ -984,7 +982,7 @@ def _get_session_user(request: Request) -> dict | None:
        this function handed the ``Authorization: Bearer`` header straight to
        ``resolve_token_to_user``, which happily accepts a plain PAT and
        returns a user dict carrying ``"id"`` — so the only filter here (the
-       ``"id" not in user`` co-session exclusion) passed it through, and a
+       ``"id" not in user`` exclusion) passed it through, and a
        stolen PAT could mint a refresh token that survived revoking it.
     2. ``credential_surface`` — a credential resolved onto a NARROWED
        data-read surface (``'stack'``) is an AGENT credential, not a person
@@ -1028,7 +1026,6 @@ def _get_session_user(request: Request) -> dict | None:
     user, _ = resolve_token_to_user(None, token, request)
     if user is None:
         return None
-    # SessionPrincipal has no "id" key; exclude co-session tokens.
     if not isinstance(user, dict) or "id" not in user:
         return None
     surface = user.get("credential_surface")

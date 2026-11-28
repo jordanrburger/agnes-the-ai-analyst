@@ -84,6 +84,7 @@ import {
   VIEW_LABELS,
   type LibraryDisplay,
 } from './views'
+import { DocumentHits, searchDocuments } from '../library/DocumentHits'
 import { MissingMemoryNote } from '../library/MissingMemoryNote'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 
@@ -205,6 +206,10 @@ export function useLibraryPage({
       ? 'all'
       : entryView(search, sections)
   const term = search.q ?? ''
+  const insideFilesOn =
+    !destination &&
+    (view === 'all' || view === 'data' || view === 'files') &&
+    term.trim().length >= 2
   const selection = useMemo(() => selectionOf(search), [search])
 
   const everyEntry = useMemo(() => sections.flatMap(entriesOf), [sections])
@@ -691,8 +696,27 @@ export function useLibraryPage({
       selection: rowSelection,
       collapsed,
       onCollapsedChange: setCollapsed,
-      footer: connectNote,
+      footer: insideFilesOn ? (
+        <>
+          <DocumentHits
+            search={(q, signal, narrow) => searchDocuments(api, q, undefined, signal, narrow)}
+            q={term}
+            formats={selection.format}
+            title="Found inside files"
+            emptyText={`No file you can open mentions “${term.trim()}” inside.`}
+            showCollection
+          />
+          {connectNote}
+        </>
+      ) : (
+        connectNote
+      ),
       messages: {
+        ...(insideFilesOn
+          ? {
+              nothingFound: `Nothing in this list matches “${term.trim()}”.`,
+            }
+          : {}),
         loading: `Loading ${noun}`,
         empty:
           destinationEmpty(data, emptyLibrary, user.isAdmin, primaryAction !== undefined) ??

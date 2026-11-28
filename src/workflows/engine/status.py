@@ -9,6 +9,19 @@ POLL_HUMAN_SECONDS = 60
 BLOCKED_RECHECK_SECONDS = 60
 SWITCH_OFF_RECHECK_SECONDS = 300
 CLAIM_CONTENTION_SECONDS = 10
+DEFAULT_PERSON_WAIT_MINUTES = 15
+PERSON_WAIT_MINUTES_LIMIT = 60
+PERSON_WAITS = ("human", "approval")
+
+
+def person_wait_seconds() -> int:
+    from app.instance_config import get_value
+
+    try:
+        minutes = int(get_value("workflows", "person_wait_recheck_minutes", default=DEFAULT_PERSON_WAIT_MINUTES))
+    except (TypeError, ValueError):
+        minutes = DEFAULT_PERSON_WAIT_MINUTES
+    return min(max(minutes, 1), PERSON_WAIT_MINUTES_LIMIT) * 60
 
 
 def deadline_after(start: datetime | None, minutes: Any) -> datetime | None:

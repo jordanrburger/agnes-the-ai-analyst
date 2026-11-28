@@ -7,7 +7,7 @@ cosine similarity, fuse the two, and return the top-k with citations.
 Brute-force keeps the door open for an indexed strategy (DuckDB
 ``vss``/HNSW) later behind this same ``search`` interface.
 
-RBAC is carried by the ``ReadScope`` the caller passes: collections and the
+RBAC is carried by the ``RetrievalScope`` the caller passes: collections and the
 SharePoint rule are applied inside every candidate query. A scope reaching no
 collection → empty result (fail-closed) — never "search all".
 
@@ -77,7 +77,6 @@ DB fetch order, not relevance. Fixed by:
 from __future__ import annotations
 
 import math
-import re
 from collections import Counter
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
@@ -85,14 +84,19 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 
 from src.db_pg import exceeded_statement_bound
-from src.ingest.embeddings import embed_query, embedding_capability
+from src.ingest.embeddings import (
+    builtin_capability,
+    builtin_min_cosine,
+    default_min_cosine,
+    embed_query,
+    embedding_capability,
+)
 from src.repositories import corpus_chunks_repo, corpus_files_repo
+from src.search.words import words as _tokenize
 from src.source_links import source_urls_for_files
 
 if TYPE_CHECKING:
-    from src.sharepoint_access.scope import ReadScope
-
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
+    from src.search.scope import RetrievalScope
 
 #: Default cap on the number of candidate chunks a single search loads,
 #: overridable via ``knowledge.retrieval.max_candidate_chunks`` (see
@@ -127,7 +131,6 @@ def _max_candidate_chunks() -> int:
 
 
 _DEFAULT_MIN_LEXICAL = 0.3
-_DEFAULT_MIN_COSINE = 0.58
 
 
 def _float_setting(key: str, default: float) -> float:
@@ -139,15 +142,6 @@ def _float_setting(key: str, default: float) -> float:
         return n if 0.0 <= n <= 1.0 else default
     except Exception:
         return default
-
-
-def relevance_floor_enabled() -> bool:
-    try:
-        from app.switches import switch_value
-
-        return bool(switch_value("knowledge_search_relevance_floor"))
-    except Exception:
-        return False
 
 
 class SearchResults(list):
@@ -241,7 +235,7 @@ class SearchQueryTooBroad(Exception):
         super().__init__(f"{detail} on {corpus} (cap {cap}) — narrow the query or the collection")
 
 
-def _chunk_count_or_none(chunks_repo: Any, scope: ReadScope) -> int | None:
+def _chunk_count_or_none(chunks_repo: Any, scope: RetrievalScope) -> int | None:
     try:
         return int(chunks_repo.count_for_corpora(scope))
     except sa.exc.OperationalError as exc:
@@ -287,7 +281,7 @@ _HIGH_MARGIN = 0.2  # top-vs-runner-up normalized-score gap required for "high"
 _LOW_MARGIN = 0.05  # below this gap, ranking is effectively a toss-up → "low"
 
 
-def retrieval_mode() -> str:
+def retrieval_mode(*, builtin: bool = False) -> str:
     """``"hybrid"`` when semantic scoring is active, else ``"lexical_only"``.
 
     Surfaces the silent lexical-only degradation (no ``agnes[embeddings]``
@@ -298,11 +292,7 @@ def retrieval_mode() -> str:
     probe that never loads the model — so labeling a response can't force
     an expensive model init on requests where no ranking ran.
     """
-    return "hybrid" if embedding_capability() else "lexical_only"
-
-
-def _tokenize(text: str) -> list[str]:
-    return _TOKEN_RE.findall((text or "").lower())
+    return "hybrid" if (builtin_capability() if builtin else embedding_capability()) else "lexical_only"
 
 
 _TOKEN_MEMO: ContextVar[dict[str, tuple[list[str], frozenset[str]]] | None] = ContextVar("_TOKEN_MEMO", default=None)
@@ -440,7 +430,8 @@ def rank_chunks(
     *,
     k: int = 10,
     q_vec: Any = _Q_VEC_UNSET,
-    relevance_floor: bool | None = None,
+    relevance_floor: bool = True,
+    builtin_vectors: bool = False,
 ) -> tuple[list[tuple[float, dict[str, Any]]], str]:
     """Score+rank a candidate chunk set (the #756 hybrid pipeline).
 
@@ -488,11 +479,11 @@ def rank_chunks(
     # Keep only candidates with a real signal (raw, not normalized — the
     # degenerate all-zero-becomes-uniform case in `_minmax_normalize` must
     # never resurrect a chunk with no actual lexical or vector match).
-    if relevance_floor_enabled() if relevance_floor is None else relevance_floor:
+    if relevance_floor:
         content_terms = q_terms - _QUERY_STOP_TOKENS
         lex_content = _lexical_scores(content_terms, texts)
         min_lexical = _float_setting("min_lexical", _DEFAULT_MIN_LEXICAL)
-        min_cosine = _float_setting("min_cosine", _DEFAULT_MIN_COSINE)
+        min_cosine = _float_setting("min_cosine", builtin_min_cosine() if builtin_vectors else default_min_cosine())
         if q_vec is None:
             relevant = [lex_content[i] > 0 for i in range(len(chunks))]
         else:
@@ -801,17 +792,19 @@ def _lexical_shortlist_ids(chunks: list[dict[str, Any]], query: str, *, limit: i
     return {chunks[i].get("id") for i in ranked[:limit]}
 
 
-def reaches_collections(scope: ReadScope) -> bool:
+def reaches_collections(scope: RetrievalScope) -> bool:
     readable = scope.accessible_collection_ids
     return readable is None or bool(readable)
 
 
 def _search_with_meta(
-    scope: ReadScope,
+    scope: RetrievalScope,
     query: str,
     *,
     k: int = 10,
     path_prefix: str | None = None,
+    formats: list[str] | None = None,
+    body_only: bool = False,
 ) -> dict[str, Any]:
     """``search()``'s full contract, including the candidate-set metadata
     ``search()`` itself folds into ``SearchResults.capped``.
@@ -890,7 +883,7 @@ def _search_with_meta(
     # smaller of the two. With the defaults the second never binds.
     cap = min(_max_candidate_chunks(), _search_max_chunks())
     try:
-        body_chunks = chunks_repo.search_candidates(scope, query, limit=cap, path_prefix=path_prefix)
+        body_chunks = chunks_repo.search_candidates(scope, query, limit=cap, path_prefix=path_prefix, formats=formats)
     except sa.exc.OperationalError as exc:
         if not exceeded_statement_bound(exc):
             raise
@@ -907,7 +900,11 @@ def _search_with_meta(
     # cannot possibly trigger the fallback (bare stopwords/extensions)
     # doesn't pay for the extra bounded query.
     terms = list(_content_terms(query))[:_MAX_FILENAME_TERMS]
-    name_chunks = chunks_repo.search_by_filename(scope, terms, limit=cap, path_prefix=path_prefix) if terms else []
+    name_chunks = (
+        chunks_repo.search_by_filename(scope, terms, limit=cap, path_prefix=path_prefix, formats=formats)
+        if terms and not body_only
+        else []
+    )
     name_capped = len(name_chunks) >= cap
     truncated = body_capped or name_capped
     # WHICH path filled the cap, because the two mean opposite things to a
@@ -1006,16 +1003,18 @@ def _search_with_meta(
     # `fallback_pool` (body candidates + filename candidates), and
     # `_load_pool_names` resolves names for exactly that pool — never an
     # unbounded full corpus listing.
-    top, confidence, filename_ids = apply_filename_fallback(
-        fallback_pool,
-        query,
-        _filename,
-        top,
-        confidence,
-        k=k,
-        prepare=_load_pool_names,
-        body_unavailable=body_timed_out and not body_chunks,
-    )
+    filename_ids: set = set()
+    if not body_only:
+        top, confidence, filename_ids = apply_filename_fallback(
+            fallback_pool,
+            query,
+            _filename,
+            top,
+            confidence,
+            k=k,
+            prepare=_load_pool_names,
+            body_unavailable=body_timed_out and not body_chunks,
+        )
 
     source_urls = source_urls_for_files(scope, (ch.get("file_id") for _score, ch in top))
     results: list[dict[str, Any]] = []
@@ -1059,25 +1058,28 @@ def _search_with_meta(
 
 
 def search_with_meta(
-    scope: ReadScope,
+    scope: RetrievalScope,
     query: str,
     *,
     k: int = 10,
     path_prefix: str | None = None,
+    formats: list[str] | None = None,
+    body_only: bool = False,
 ) -> dict[str, Any]:
     reset = _TOKEN_MEMO.set({})
     try:
-        return _search_with_meta(scope, query, k=k, path_prefix=path_prefix)
+        return _search_with_meta(scope, query, k=k, path_prefix=path_prefix, formats=formats, body_only=body_only)
     finally:
         _TOKEN_MEMO.reset(reset)
 
 
 def search(
-    scope: ReadScope,
+    scope: RetrievalScope,
     query: str,
     *,
     k: int = 10,
     path_prefix: str | None = None,
+    formats: list[str] | None = None,
 ) -> SearchResults:
     """Return up to ``k`` ranked chunks the scope can read, with citations.
 
@@ -1093,5 +1095,5 @@ def search(
     calls :func:`search_with_meta` directly. Propagates
     :class:`SearchQueryTooBroad` exactly like ``search_with_meta``.
     """
-    meta = search_with_meta(scope, query, k=k, path_prefix=path_prefix)
+    meta = search_with_meta(scope, query, k=k, path_prefix=path_prefix, formats=formats)
     return SearchResults(meta["results"], capped=bool(meta["truncated"]))

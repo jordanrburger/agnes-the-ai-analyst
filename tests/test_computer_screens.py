@@ -183,9 +183,6 @@ def test_an_image_without_the_browser_is_reported_and_checked_once_per_image(mon
     assert screens.image_has_browser(computer) is expected
     assert guest.calls == 1
     assert screens.image_has_browser({**computer, "status": "hibernated"}) is None
-    monkeypatch.setattr("src.computers.config.logins_enabled", lambda: True)
-    assert screens.image_has_browser(computer) is expected
-    assert guest.calls == 2
     screens.forget_browser_check("c1")
     assert screens.image_has_browser(computer) is expected
-    assert guest.calls == 3
+    assert guest.calls == 2

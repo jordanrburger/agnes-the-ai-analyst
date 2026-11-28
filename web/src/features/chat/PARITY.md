@@ -182,14 +182,14 @@ No @mentions or mode chips exist on the Jinja page.
 ### "+" menu and upload dialogs
 
 - [x] "+" button "Upload a file" opens the menu — `#chat-plus-btn`, `#chat-plus-menu` (decided: the design-system trigger is named "Add to message"; Artifact shows when `GET /api/artifacts` answers)
-- [x] Menu items with hints: Data file, Skill / Agent / Plugin, Image / Document, Artifact (when artifacts are on), Previous upload — `#chat-plus-menu`
+- [x] Menu items, one line with an icon, in two groups: Upload files (direct file picker, routed like a drop), From another chat, Artifact (when artifacts are on) | Spreadsheet to query, Skill, agent or plugin, Connections (when connections are on) — `#chat-plus-menu` (changed 2026-11: grouped one-line items; Data file + Image / Document merged into Upload files)
 - [x] Menu keyboard: Up/Down, Enter/Space, Escape — plus-menu keydown
 - [x] Dialogs close on ✕, Cancel/Close and Escape — generic dialog helpers, `data-close-upload`
 - [x] Data file dialog: description, "only available in this conversation" note, drop zone (click, Enter, drop), CSV/Parquet/Excel, 20 MB, chosen file name — `#chat-upload-data-overlay`
-- [x] Data file: "Save as queryable table" and optional "Table name"; Upload disabled until a file is chosen; error line — `#chat-data-register`, `#chat-data-table-name`, `#chat-data-submit`
+- [x] Spreadsheet to query ("Add a spreadsheet to query"): "Query it like a table" (ticked by default) and optional "Table name"; Upload disabled until a file is chosen; error line — `#chat-data-register`, `#chat-data-table-name`, `#chat-data-submit`
 - [x] Store dialog: type tiles Skill / Agent / Plugin, ZIP or `.skill` drop zone, 50 MB, link to the full upload page — `#chat-upload-store-overlay`
-- [x] Store options: "Save to my Library" (locked on), "Add to my agents", "Share with everyone in the organization"; "Save to Library" button; error line — `#chat-store-library`, `#chat-store-stack`, `#chat-store-share`, `#chat-store-submit`
-- [x] Image / document dialog with instance accept list and hint, 20 MB — `#chat-upload-media-overlay` (accept list and hint arrive as the `chat_media_upload` bootstrap field)
+- [x] Store options: "Save to your Library" (locked on; named after where it lands, Plugins when that destination is on), "Add to my agents", "Share with everyone in the organization"; "Save to Library" button (same naming); error line — `#chat-store-library`, `#chat-store-stack`, `#chat-store-share`, `#chat-store-submit`
+- [x] Image / document dialog with instance accept list and hint, 20 MB — `#chat-upload-media-overlay` (accept list and hint arrive as the `chat_media_upload` bootstrap field; since 2026-11 the + menu uploads directly with that accept list, and the dialog only opens from an older Home handoff)
 - [x] Previous uploads dialog: "Loading…", empty copy, rows "Use here" / "Already here" / "Attaching…", error — `#chat-upload-existing-overlay`
 - [x] Artifact picker: search by title or owner or paste a link, "Loading…", empty copy, rows Attach / Attached, "Attach the pasted link", Enter attaches a pasted link — `#chat-artifact-overlay`, `chat_artifact_picker.js`
 - [x] Artifact picker limits: "That artifact is already attached.", "At most 5 artifacts per message — remove one first." — chat.js dialog 5
@@ -200,9 +200,7 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Drag and drop a file onto the page — `ChatAttachments` `_onDrop`
 - [x] Attachment chips with upload progress and "Remove {name}" — `#chat-attachments`, `ChatAttachments`
 - [x] Limits: "Up to N attachments per message.", "{file} is over the 20 MB attachment limit.", "Too large — max 20 MB per attachment." — `ChatAttachments`
-- [x] Upload failure toast "{file}: …" / "{file}: upload failed." — `ChatAttachments` (decided: a delivery warning from the server is a toast at upload time, not a note under the chip; a co-drive refusal waits for slice 5)
-- [x] PDF conversion badge: Converting to PDF, Converted to PDF, PDF conversion failed, Not converted to PDF, PDF conversion unavailable — `chat_conversion_badge.js`
-- [x] PDF conversion badge as a StatusMark, one shape per state: Converting to PDF (spinner, info), Converted to PDF (no shape, success), PDF conversion failed (octagon, destructive), Not converted to PDF and PDF conversion unavailable (triangle, warning); no tinted pill — `chat_conversion_badge.js` (#5341) (React: `ConversionMark` over `StatusMark`)
+- [x] Upload failure toast "{file}: …" / "{file}: upload failed." — `ChatAttachments` (decided: a delivery warning from the server is a toast at upload time, not a note under the chip)
 - [x] Attachments carried into a newly created conversation; "Attachments from the previous conversation were left behind." — `_carryUploadsToChat`, `_uploadIdsToCarry`
 - [x] Sent user message shows its upload chips — `_uploadChipsNode`
 - [x] Attached artifact chips (title · vN) in the composer and on the sent message — `#chat-artifact-chips`, `_artifactChipsNode`, `_decorateArtifactChips`
@@ -225,7 +223,7 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Suggested actions and agent picker
 
-- [x] "Suggested actions" under an answer; a click fills the composer, held while the answer streams — `renderNextActions`, `_holdComposer`, `_releaseComposer` (decided: chips disabled while the answer streams instead of a composer lock; the composer reconnect hold is the PromptInput busy state)
+- [x] "Suggested actions" under an answer; a click sends it (a suggestion with blanks, or the pencil's "Edit before asking", fills the composer instead), held while the answer streams — `renderNextActions`, `_holdComposer`, `_releaseComposer` (decided: chips disabled while the answer streams instead of a composer lock; the composer reconnect hold is the PromptInput busy state)
 - [x] Accepting a suggestion is recorded on send — `_recordNextActionAccept` (decided: recorded when the send is handed to the session, not after the socket confirms)
 - [x] Agent picker: the hero identity is a button opening a listbox — `#chat-agent-select-btn`, `_renderAgentSelectMenu` (shown above the composer on the new-chat state until the slice 6 hero takes it; a single agent renders as static identity)
 - [x] "Filter agents" input — `#chat-agent-select-filter` (decided: always shown, it carries the typed search)
@@ -373,15 +371,9 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Earlier conversation bar "Earlier conversation · read only" with "Back to current" — `#chat-readonly-bar`, `_publishAgentConversation`
 - [x] Side panes (deck, agent panel, preview) share the layout track — `_syncAgentPanelTrack`, `_syncDeckPaneTrack` (one `useSidePane` track, one kind open at a time; decided, new look only (`useLookNext`; the current look keeps 42%): `ChatLayout` sizes the pane by kind, previews (artifact, deck, app) at half the chat area and details (citation, files, agent) at 400px, keeps a dragged width per kind for the session, lines the pane's first row up with the 56px thread header without a hairline, widens the conversation's side gutter to 24px while a pane is open, and below 1280px holds the rail in icon mode while a preview is open, the same `data-rail-hold` the agent builder uses)
 
-## Slice 5 — co-presence and voice
+## Slice 5 — voice
 
-### Co-presence
-
-- [x] Participant roster from `session_participants` — `renderParticipants`, `renderCoPresence` (React: `useParticipants` renders the frame like Jinja; neither head gets one today because no server code sends `session_participants` — the frame is declared in `app/chat/frames.py` only)
-- [x] "Co-drive" pill — `renderCoPresence`
 - [x] Sender email on messages from another participant — `renderMessage` (`msg-sender-attr`) (`MessageBubble` `author`, already in `UserMessage`)
-- [x] Attachments off in co-drive: "Attachments aren't available in a co-drive session — the shared sandbox can't reach your workspace." — `ChatAttachments.setCoDrive`
-- [x] A co-driver's frames never settle this tab's pending message — `handleFrame` (the stream settles a submit only on the ack, nack or error carrying this tab's own `client_msg_id`; tested)
 
 ### Voice
 
@@ -470,12 +462,12 @@ Ticked only once React /chat renders it through her patterns on AIKit (agreed on
 - [x] Answer action row: Copy, Save as artifact, Make it an agent, thumbs (React: `AnswerFooter` fills AIKit `AnswerActions` `extraActions`, drawn right after Copy; hand-off through the same `agnes.newArtifact.draft` and `agnes.agentBuilder.brief` keys the Artifacts and Agents pages read, `answerHandoff.ts`)
 - [x] "How I got this": SQL, filters, documents (decided: folded into the answer's single process line, the AIKit step group above the text, whose step details show the raw query and results; the "Filtered by" line and the trail's own links to search hits, tables and terms are dropped, documents and tables stay reachable from the Sources row; steps parsed from the answer's tool calls by `trailSteps.ts`, the port of `chat_answer_trail.js`; still derives the source chips)
 - [x] Source chips built from what Agnes queried (React: `trailSteps.derivedClaims` merged into the declared claims before AIKit `AnswerSources`)
-- [x] Files as cards (React: every composer upload is an AIKit `AttachmentChip` card — `status` for uploading/failed, the PDF conversion `StatusMark` or the file size in `trailing`)
+- [x] Files as cards (React: every composer upload is an AIKit `AttachmentChip` card — `status` for uploading/failed, the file size in `trailing`)
 - [x] @ mentions (React: AIKit `PromptInput` `mentions`; tables from `/api/catalog/tables`, artifacts from `/api/artifacts`, people for admins from `/api/users`; the pick inserts the `@Label [kind:id]` token the Jinja head writes, `mentions.ts`)
 - [x] Ask anywhere (⇧⌘O) with its context chip (React: her `AskPalette` island is already mounted by the rail on `/chat`; the sent question's "About" chip is parsed by `askContextBlock.ts` and drawn as a `ResourceChip` link)
 - [x] Failed answers that read calmly and survive a reload (React: a `turn_failed` history marker becomes a notice in `chatErrorCopy` words with Retry, and live error notices offer Retry too; `chatErrorRetryable` is the Jinja rule)
 - [x] Her `Composer` theming our `PromptInput`, and `AskPalette` (React: `AskPalette` is in; `PromptInput` wears her `Composer` box through `shellClassName={composerShellClass}` from `patterns/Composer`, inside her `AiBeam`, whose ready ring follows `onFocusChange`; @keboola/design 15.1)
-- [x] #5341 status language (React: every chat use of `StatusMark`, `Note` and `StateView` was re-checked against #5341 and already uses its words and shapes: conversion marks over `StatusMark`, loading and failure states over `StateView`; the new trail marks a failed step with `StatusMark` tone `failed`)
+- [x] #5341 status language (React: every chat use of `StatusMark`, `Note` and `StateView` was re-checked against #5341 and already uses its words and shapes: loading and failure states over `StateView`; the new trail marks a failed step with `StatusMark` tone `failed`)
 
 ## Flip gate — new-look layout (Evgeniia)
 
@@ -497,7 +489,7 @@ Ticked only once React /chat renders it through her patterns on AIKit (agreed on
 - [x] How I got this and Assumptions open as light panels with a hairline instead of filled cards
 - [x] The composer is the Composer pill: the new-look AIKit input override in `look-next.css` skips `.composer-shell > form`, so the beam follows its corners
 
-- [x] One process line above the answer instead of a step row between sentences and a second "How I got this" list: every tool step of the answer in one AIKit `InlineStepGroup`, live while it streams
+- [x] No step list in the answer: while the agent works, one status line in its own words names the running step (`liveStatus`); a finished answer lists no steps (superseded the one `InlineStepGroup` process line, TEAG-2864)
 - [x] Assumptions: "N assumptions" in the footer row; only the ones made on Agnes's own judgment carry a mark
 - [x] A failed turn reads as one line in the reading column with Retry and Details (`ChatInlineNotice`), and the failed answer above it drops its action row
 - [x] Pending approvals and questions dock above the composer (all of them, capped and announced politely, `ChatDock`); once decided they stay in the thread as a record
@@ -505,7 +497,7 @@ Ticked only once React /chat renders it through her patterns on AIKit (agreed on
 ## Decided changes from the chat audit (Evgeniia, 30 Oct)
 
 - [x] Before the first words the thinking orb and a quiet activity line show instead of the plain spinner (`ChatThinking`)
-- [x] A finished answer's step line drops its status mark; a failed or declined run keeps it (AIKit `InlineStepGroup statusMark`)
+- [x] A finished answer shows a step line only when its run ended on a failed step or a step came back with a definition warning (`ProgressLine`; superseded the `InlineStepGroup statusMark` line, TEAG-2864)
 - [x] Sources and assumptions are one quiet line, "N sources · N not checked · N assumptions"; the list shows on hover, focus, click or tap, grouped into used, named, named but not checked, and assumptions; a source opens its detail in the side panel, which stays for details only (`ChatFootHover`, `ChatSourceList`; AIKit `AnswerSources` stays for the classic look)
 - [x] Files an answer made are cards that open the preview, with download and save on hover (`ChatFileCards`)
 

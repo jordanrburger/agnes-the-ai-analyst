@@ -11,9 +11,6 @@ admin_data_request_app = typer.Typer(help="List and resolve Data Requests, the d
 
 def _fail(resp) -> None:
     detail = error_detail_object(resp)
-    if resp.status_code == 404 and isinstance(detail, dict) and detail.get("code") == "cant_answer_reports_disabled":
-        typer.echo("Error: Can't-Answer Reports are turned off on this instance.", err=True)
-        raise typer.Exit(1)
     if isinstance(detail, dict) and detail.get("code") == "data_request_source_hints_disabled":
         typer.echo("Error: tracking data requests in progress is turned off on this instance.", err=True)
         raise typer.Exit(1)
@@ -72,7 +69,13 @@ def show(
         typer.echo(f'Lives in: {place or "?"}{used_by}  "{hint["quote"]}"')
     for report in data["request_reports"]:
         tables = f"  tables: {', '.join(report['table_ids'])}" if report["table_ids"] else ""
-        typer.echo(f"- {report.get('reporter') or report['user_id']} via {report['surface']}: {report['question']}{tables}")
+        who = report.get("reporter") or report.get("user_id")
+        if report.get("found_by_session_analysis"):
+            typer.echo(f"- Found by session analysis{f' ({who})' if who else ''}: {report['question']}{tables}")
+        else:
+            typer.echo(f"- {who} via {report['surface']}: {report['question']}{tables}")
+        if report.get("conversation_url"):
+            typer.echo(f"  conversation: {report['conversation_url']}")
         if report["detail"]:
             typer.echo(f"  {report['detail']}")
 

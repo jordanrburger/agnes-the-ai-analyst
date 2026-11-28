@@ -1,5 +1,5 @@
 import type { JsonValue } from '../../api/chatFrames'
-import { textingStyleOn, writtenStatus } from './textingStyle'
+import { writtenStatus } from './textingStyle'
 
 const TOOL_LABELS: Readonly<Record<string, string>> = {
   Bash: 'Running a command',
@@ -24,7 +24,6 @@ const TOOL_LABELS: Readonly<Record<string, string>> = {
   fact_neighbors: 'Following related topics',
   fact_edges: 'Following related topics',
   fact_claims: 'Reading the evidence',
-  delegate_to_agent: 'Handing this to another agent',
 }
 
 const BASH_COMMAND_LABELS: readonly (readonly [string, string])[] = [
@@ -55,6 +54,7 @@ const STEP_PAST: Readonly<Record<string, string>> = {
   Sampling: 'Sampled',
   Copying: 'Copied',
   Handing: 'Handed',
+  Asking: 'Asked',
   Buying: 'Bought',
   Browsing: 'Browsed',
   Syncing: 'Synced',
@@ -98,13 +98,24 @@ const STEP_LABELS: Readonly<Record<string, readonly [string, string]>> = {
   monitoring_findings: ['Checking what changed', 'Checked what changed'],
   crm_forecast: ['Reading the CRM forecast', 'Read the CRM forecast'],
   crm_pipeline_summary: ['Reading the sales pipeline', 'Read the sales pipeline'],
-  hand_off_to_agent: ['Handing this to another agent', 'Handed this to another agent'],
   agent_ask: ['Asking another agent', 'Asked another agent'],
+  message_agent: ['Messaging another agent', 'Messaged another agent'],
   report_cant_answer: ['Noting a gap in the data', 'Noted a gap in the data'],
   flag_semantic_issue: ['Flagging a definition problem', 'Flagged a definition problem'],
   effective_access: ['Checking who can see this', 'Checked who can see this'],
   data_app_deploy: ['Publishing a data app', 'Published a data app'],
   workflow_run: ['Starting a workflow', 'Started a workflow'],
+  workflow_show: ['Reading the workflow', 'Read the workflow'],
+  workflow_dsl: ['Reading the workflow language', 'Read the workflow language'],
+  workflow_edit_preview: ['Checking the change', 'Checked the change'],
+  workflow_validate: ['Checking the workflow', 'Checked the workflow'],
+  workflow_update: ['Saving a new version', 'Saved a new version'],
+  workflow_readiness: ['Checking what blocks activation', 'Checked what blocks activation'],
+  workflow_run_show: ['Reading the run', 'Read the run'],
+  workflow_runs: ['Reading recent runs', 'Read recent runs'],
+  workflow_template_get: ['Reading a template', 'Read a template'],
+  tool_docs: ['Reading how a tool works', 'Read how a tool works'],
+  ToolSearch: ['Getting tools ready', 'Got tools ready'],
   search: ['Searching', 'Searched'],
   fetch: ['Opening a page', 'Opened a page'],
   artifact_create: ['Creating an artifact', 'Created an artifact'],
@@ -271,10 +282,7 @@ export const stepLabels = (tool: string, args: Record<string, JsonValue>): StepL
   const definition = DEFINITION_LOOKUPS[bareName(tool)]
   if (definition) return definition
   const settled = settledLabels(tool, args)
-  const written =
-    DESCRIBED_TOOLS.has(plainToolName(tool)) && textingStyleOn()
-      ? writtenStatus(args['description'])
-      : ''
+  const written = DESCRIBED_TOOLS.has(plainToolName(tool)) ? writtenStatus(args['description']) : ''
   return written ? { ...settled, present: written } : settled
 }
 
@@ -286,6 +294,10 @@ const settledLabels = (tool: string, args: Record<string, JsonValue>): StepLabel
   if (table) {
     const subject = tableWords(table)
     return { present: `Looking up ${subject}`, past: `Looked up ${subject}` }
+  }
+  if (bare === 'message_agent') {
+    const to = typeof args['to'] === 'string' ? args['to'].trim() : ''
+    if (to) return { present: `Messaging ${to}`, past: `Messaged ${to}` }
   }
   const fixed = STEP_LABELS[bare]
   if (fixed) return { present: fixed[0], past: fixed[1] }

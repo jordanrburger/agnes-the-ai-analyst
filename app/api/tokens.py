@@ -22,10 +22,11 @@ from app.auth.dependencies import (
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import TELEMETRY_SCOPE, TOKEN_SCOPES_CLAIM
 from app.auth.super_admin import guard_protected_account
+from app.api._plain_name import PLAIN_NAME_MAX_LENGTH, plain_name, server_plain_name
 from app.cursor import MAX_OFFSET
 
+from src.audit_context import mark_audit_written
 from src.audit_helpers import log_safe
-from src.plain_text import is_plain_text, to_plain_text
 from src.repositories import (
     access_token_repo,
     client_sessions_repo,
@@ -38,7 +39,7 @@ MAX_PAT_TTL_DAYS = 365
 DEFAULT_PAT_TTL_DAYS = 90
 _MAX_PAT_TTL_SECONDS = MAX_PAT_TTL_DAYS * 86400
 SELF_SERVICE_SCOPES = frozenset({"general", "bootstrap-analyst"})
-TOKEN_NAME_MAX_LENGTH = 200
+TOKEN_NAME_MAX_LENGTH = PLAIN_NAME_MAX_LENGTH
 
 router = APIRouter(prefix="/auth/tokens", tags=["tokens"])
 admin_router = APIRouter(prefix="/auth/admin/tokens", tags=["tokens-admin"])
@@ -70,7 +71,7 @@ class CreateTokenRequest(BaseModel):
 
 
 def server_token_name(text: str) -> str:
-    return " ".join(to_plain_text(text).split())[:TOKEN_NAME_MAX_LENGTH].strip()
+    return server_plain_name(text, TOKEN_NAME_MAX_LENGTH)
 
 
 MAX_ACTIVE_TELEMETRY_TOKENS = 20
@@ -141,6 +142,10 @@ def _audit(conn, actor: str, action: str, target: str, params=None):
         pass
 
 
+def _repeat_revoke_needs_no_audit_row() -> None:
+    mark_audit_written()
+
+
 def _row_to_item(row: dict) -> TokenListItem:
     return TokenListItem(
         id=row["id"],
@@ -188,15 +193,7 @@ def mint_pat(
     without a second token pipeline. Callers are responsible for their own
     authorization gate and audit call; this function only mints.
     """
-    if len(payload.name.strip()) > TOKEN_NAME_MAX_LENGTH:
-        raise HTTPException(status_code=422, detail=f"name must be at most {TOKEN_NAME_MAX_LENGTH} characters")
-    if not is_plain_text(payload.name):
-        raise HTTPException(
-            status_code=422,
-            detail="name must be plain text: no line breaks, tabs, control or invisible formatting characters",
-        )
-    if not payload.name.replace("\u200d", "").strip():
-        raise HTTPException(status_code=400, detail="name is required")
+    plain_name(payload.name, TOKEN_NAME_MAX_LENGTH)
     if payload.surface not in ("all", "stack"):
         raise HTTPException(status_code=400, detail="surface must be 'all' or 'stack'")
     if payload.expires_in_days is None and payload.ttl_seconds is None and payload.scope != TELEMETRY_SCOPE:
@@ -405,9 +402,12 @@ async def revoke_token(
     row = repo.get_by_id(token_id)
     if not row or row["user_id"] != user["id"]:
         raise HTTPException(status_code=404, detail="Token not found")
-    repo.revoke(token_id)
+    revoked = repo.revoke(token_id)
     disable_push_devices(token_id, "token_revoked")
-    _audit(conn, user["id"], "token.revoke", token_id)
+    if revoked:
+        _audit(conn, user["id"], "token.revoke", token_id)
+    else:
+        _repeat_revoke_needs_no_audit_row()
 
 
 # Admin — list & revoke tokens across users (for incident response)
@@ -445,6 +445,9 @@ async def admin_revoke_token(
     if not row:
         raise HTTPException(status_code=404, detail="Token not found")
     guard_protected_account(row["user_id"], user, conn)
-    repo.revoke(token_id)
+    revoked = repo.revoke(token_id)
     disable_push_devices(token_id, "token_revoked_by_admin")
-    _audit(conn, user["id"], "token.admin_revoke", token_id, {"owner_id": row["user_id"]})
+    if revoked:
+        _audit(conn, user["id"], "token.admin_revoke", token_id, {"owner_id": row["user_id"]})
+    else:
+        _repeat_revoke_needs_no_audit_row()

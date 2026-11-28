@@ -36,8 +36,8 @@ MAX_CC = 5
 _SUBJECT_FORBIDDEN = re.compile(r"[\x00-\x1f\x7f]")
 _BODY_FORBIDDEN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _SEND_REF = re.compile(r"^\$([a-z][a-z0-9_]*)\.output$")
-FOOTER = "Sent by {instance} on behalf of {name}."
-REPLIES_FOOTER = FOOTER + " Replies are also received by {instance}."
+FOOTER = "Sent by a workflow in {instance} on behalf of {name}."
+REPLIES_FOOTER = "Sent by a workflow in {instance} on behalf of {name}. Replies go to {name} and to {instance}."
 
 
 def canonical(addresses: list[str]) -> list[str]:
@@ -306,6 +306,8 @@ class EmailSend:
             return SendResult(
                 "unknown", output=known, provider_ref=provider_ref, error=outcome.detail, response_digest=digest
             )
+        if outcome.status == "not_sent":
+            return SendResult("not_sent", error=outcome.detail, response_digest=digest)
         return SendResult("rejected", error=outcome.detail, response_digest=digest)
 
 

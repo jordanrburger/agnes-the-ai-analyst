@@ -7,6 +7,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.chat.client_surface import UNKNOWN_SURFACE
+
 MAX_ANSWERS = 4096
 MAX_PENDING = 1024
 
@@ -24,9 +26,11 @@ class _Answer:
     sender: str
     key: str | None
     fingerprint: str
+    surface: str
     result: asyncio.Future = field(default_factory=lambda: asyncio.get_running_loop().create_future())
     sent: bool = False
     closed: bool = False
+    reopened: bool = False
 
 
 @dataclass(frozen=True)
@@ -68,6 +72,10 @@ class CardAnswers:
     def _get(self, card: Card) -> _Answer | None:
         return self._pending.get(card) or self._held.get(card) or self._settled.get(card)
 
+    def winning_surface(self, card: Card) -> str | None:
+        entry = self._get(card)
+        return entry.surface if entry is not None and entry.sent else None
+
     async def replay(self, card: Card, *, sender: str, key: str | None, fingerprint: str) -> Answered | None:
         prior = self._get(card)
         if prior is None or key is None or prior.key != key or prior.sender != sender.strip().lower():
@@ -84,6 +92,7 @@ class CardAnswers:
         key: str | None,
         fingerprint: str,
         deliver: Callable[[], Awaitable[Any]],
+        surface: str = UNKNOWN_SURFACE,
     ) -> Answered:
         sender = sender.strip().lower()
         while True:
@@ -98,7 +107,7 @@ class CardAnswers:
                 return Answered(TAKEN, first)
         if len(self._pending) >= self._pending_limit:
             return Answered(BUSY)
-        entry = _Answer(sender=sender, key=key, fingerprint=fingerprint)
+        entry = _Answer(sender=sender, key=key, fingerprint=fingerprint, surface=surface)
         self._pending[card] = entry
         token = _SENDING.set((card, entry))
         try:
@@ -118,7 +127,7 @@ class CardAnswers:
             entry.result.set_result(result)
         if self._pending.get(card) is entry:
             del self._pending[card]
-        if release:
+        if release or entry.reopened:
             return
         if _uncertain(result):
             if not entry.closed:
@@ -128,6 +137,15 @@ class CardAnswers:
         self._settled.move_to_end(card)
         while len(self._settled) > self._limit:
             self._settled.popitem(last=False)
+
+    def reopen(self, chat_id: str, request_id: str) -> None:
+        for kind in ("approval", "question"):
+            card = (chat_id, kind, request_id)
+            self._settled.pop(card, None)
+            self._held.pop(card, None)
+            pending = self._pending.get(card)
+            if pending is not None:
+                pending.reopened = True
 
     def card_closed(self, chat_id: str, request_id: str) -> None:
         for kind in ("approval", "question"):

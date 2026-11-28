@@ -26,6 +26,7 @@ from src.data_apps.identity import (
 )
 from src.data_apps.views import (
     VIEWS_FILE,
+    HARD_MAX_ROW_LIMIT,
     VIEWS_FILE_MAX_BYTES,
     ViewsDeclaration,
     ViewsError,
@@ -139,12 +140,34 @@ def _problem_detail(exc: ViewsError) -> str:
     return ", ".join(parts)
 
 
+_SYNC_HOW = (
+    "data_app_agent_access_sync, `agnes app agent-access {slug} --sync` or Sync description in the app's Agents section"
+)
+_NEXT_STEPS = {
+    "off": "Agent access is off. The app's owner or an Admin turns it on with data_app_agent_access_set, "
+    "`agnes app agent-access {slug} --on` or the app's Agents section.",
+    "needs_description": "Fix agnes-config/views.json as `problems` says, deploy the app (the file is read from its "
+    "deployed version), then sync it with " + _SYNC_HOW + ".",
+    "needs_sync": "The deployed description changed since the last sync. Sync it with " + _SYNC_HOW + ".",
+    "ready": "",
+}
+_UNSUPPORTED_STEP = (
+    "Agent access works only for a deployed hosted app, not a draft or a linked app. Publish the draft and use the "
+    "app's own slug."
+)
+
+
+def next_step(slug: str, status: str) -> str:
+    return _NEXT_STEPS.get(status, "").format(slug=slug)
+
+
 def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
     if unsupported_row(row):
         return {
             "app": row["slug"],
             "enabled": False,
             "status": "off",
+            "next_step": _UNSUPPORTED_STEP,
             "problems": [],
             "synced_at": None,
             "about": "",
@@ -153,6 +176,7 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
             "views": [],
             "tabs": [],
             "actions": [],
+            "ui_targets": [],
             "allowed_agents": None,
             "_sha": None,
             "_declaration": None,
@@ -164,7 +188,14 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
     sha: str | None = None
     try:
         raw = _read_manifest(row)
-        if raw is None:
+        if raw is None and row.get("repo_mode") == "external":
+            problems.append(
+                {
+                    "code": "manifest_external_repo",
+                    "detail": "An app hosted from an external repository has no description Agnes can read.",
+                }
+            )
+        elif raw is None:
             problems.append(
                 {"code": "manifest_missing", "detail": f"{VIEWS_FILE} is missing from the app's deployed version."}
             )
@@ -191,6 +222,7 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
         "app": row["slug"],
         "enabled": enabled,
         "status": status,
+        "next_step": next_step(str(row["slug"]), status),
         "problems": problems,
         "synced_at": synced_at.isoformat() if synced_at else None,
         "about": declaration.about if declaration else "",
@@ -199,6 +231,7 @@ def agent_access_state(row: Mapping[str, Any]) -> dict[str, Any]:
         "views": [v.public() for v in declaration.views] if declaration else [],
         "tabs": [t.public() for t in declaration.tabs] if declaration else [],
         "actions": [a.public() for a in declaration.actions] if declaration else [],
+        "ui_targets": [t.public() for t in declaration.ui_targets] if declaration else [],
         "allowed_agents": _allowed_agent_details(stored.get("allowed_agent_ids")),
         "_sha": sha,
         "_declaration": declaration,
@@ -261,15 +294,18 @@ def set_agent_access(
     if agents is not UNSET and agents is not None:
         from src.repositories import agents_repo
 
-        ids = list(dict.fromkeys(str(a) for a in agents))
-        missing = [
-            i
-            for i in ids
-            if (agent := agents_repo().get_runnable_by_slug(user_id, i)) is None or agent.get("deleted_at") is not None
-        ]
+        refs = list(dict.fromkeys(str(a) for a in agents))
+        resolved: list[str] = []
+        missing: list[str] = []
+        for ref in refs:
+            agent = agents_repo().get_runnable_by_slug(user_id, ref)
+            if agent is None or agent.get("deleted_at") is not None:
+                missing.append(ref)
+            else:
+                resolved.append(str(agent["id"]))
         if missing:
             raise ViewAccessError("agent_not_found", 422, {"agents": missing})
-        agents = ids
+        agents = list(dict.fromkeys(resolved))
     if agents is not UNSET:
         _repo().set_allowed_agents(str(row["id"]), agents, user_id)
     if enabled is not None:
@@ -294,6 +330,7 @@ def list_views(row: Mapping[str, Any], declaration: ViewsDeclaration) -> dict[st
         "views": [v.public() for v in declaration.views],
         "tabs": [t.public() for t in declaration.tabs],
         "actions": [a.public() for a in declaration.actions],
+        "ui_targets": [t.public() for t in declaration.ui_targets],
         "untrusted_data": True,
         "notice": UNTRUSTED_NOTICE,
     }
@@ -442,12 +479,15 @@ def run_action(
     caller: Any,
     *,
     declaration: ViewsDeclaration,
+    require_read_only: bool = False,
 ) -> tuple[dict[str, Any], ActingIdentity]:
     from app.auth.data_app_viewer import VIEWER_HEADER, mint_viewer_assertion
 
     action = declaration.get_action(action_name)
     if action is None:
         raise ViewAccessError("action_not_found", 404, {"action": action_name})
+    if require_read_only and not action.read_only:
+        raise ViewAccessError("action_not_read_only", 409, {"action": action_name})
     path, payload = bind_action(action, parameters)
     if row.get("state") != "running":
         raise ViewAccessError("app_not_running", 409, {"state": row.get("state")})
@@ -460,7 +500,7 @@ def run_action(
     headers.update(mapped)
     url = f"http://agnes-dataapp-{row['slug']}:8888{path}"
     options: dict[str, Any] = {"headers": headers}
-    if action.method == "DELETE":
+    if action.method in ("DELETE", "GET"):
         options["params"] = payload
     else:
         options["json"] = payload
@@ -504,7 +544,27 @@ def run_action(
         "untrusted_data": True,
         "notice": ACTION_NOTICE,
     }
+    if action.read_only and result["ok"] and not truncated:
+        table = _tabular(body)
+        if table is not None:
+            result["table"] = table
     return result, identity
+
+
+def _tabular(body: Any) -> dict[str, Any] | None:
+    rows = body.get("rows") if isinstance(body, dict) else body
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
+        return None
+    columns: list[str] = []
+    for r in rows[:HARD_MAX_ROW_LIMIT]:
+        columns.extend(str(k) for k in r if str(k) not in columns)
+    kept = rows[:HARD_MAX_ROW_LIMIT]
+    return {
+        "columns": columns,
+        "rows": [[_json_safe(r.get(c)) for c in columns] for r in kept],
+        "row_count": len(kept),
+        "truncated": len(rows) > len(kept),
+    }
 
 
 def _json_safe(value: Any) -> Any:
@@ -569,3 +629,26 @@ def run_view(
         },
         identity,
     )
+
+
+def handoff_apps_for(user: Mapping[str, Any], source_agent_id: str, target_agent_id: str, app_slug: str) -> list[str]:
+    from src.repositories import data_apps_repo
+
+    if source_agent_id == target_agent_id:
+        return []
+    row = data_apps_repo().get_by_slug(app_slug)
+    if not row or row.get("trashed_at") or unsupported_row(row):
+        return []
+    stored = _repo().get(str(row["id"]))
+    if not stored or not stored.get("enabled"):
+        return []
+    allowed = {str(i) for i in stored.get("allowed_agent_ids") or []}
+    if source_agent_id not in allowed or target_agent_id not in allowed:
+        return []
+    slugs: list[str] = []
+    try:
+        if caller_can_reach_app(user, row):
+            slugs.append(str(row["slug"]))
+    except ViewAccessError:
+        pass
+    return slugs

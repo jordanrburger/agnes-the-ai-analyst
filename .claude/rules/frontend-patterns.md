@@ -48,7 +48,7 @@ only its first few items behind "Show N more", or whose items open from a
 one-line summary to their detail (what `<details>` would do in HTML), is
 `CollapsibleList` from the barrel, placed in a section body. A vertical list that picks one item beside its detail (the
 chosen item filled, opening its description; arrow keys move the choice) is
-`ChoiceList` from the barrel. A table whose
+`ChoiceList` from the barrel. A control that sets when something runs on its own (an agent's routine, a workflow's start) is `CadenceEditor` from `patterns/CadenceEditor`: the feature maps its own schedule text to the `Cadence` model (`patterns/cadence.ts`) and back, writes the preview and the Custom help, and never builds a schedule picker of its own (review only; no guard). A table whose
 rows are edited in place and saved together (a mode per row, a name, a
 schedule only some rows use) is `EditableRows` from the barrel: `choice`
 (a few options as a toggle group), `select` (a filterable option list, whose
@@ -176,8 +176,8 @@ A new pattern or an extension comes with its own story and a row in the
 catalogue (`web/src/patterns/README.md`). Decision D47 records this ladder. The catalogue row is enforced by
 `web/src/patterns/catalogue-coverage.test.ts`, the story by
 `web/src/patterns/stories-coverage.test.ts` and published at
-<https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → *Patterns
-Storybook*). Changing an
+<https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → _Patterns
+Storybook_). Changing an
 existing archetype re-verifies every page already built on it in the same
 change, since every consumer shares the one implementation.
 
@@ -194,12 +194,16 @@ The full reasoning is D30 and D31 in `frontend-decisions.md`; the short form:
 - **Status by urgency.** Needs you, then failed, then running, then ready; a run in progress shows beside a more urgent status, never instead of it.
 - **A feed of runs or events** is `ActivityList` `layout="feed"` (D36): sticky period headers, one `ListRow` per event, consecutive identical items folded into one danger row, a listbox with one Tab stop and ↑/↓. Never a page's own grouping, fold or period code.
 - **A time or a date** is formatted by `web/src/patterns/moment.ts` (D35): `momentText`, `relativeAgo`, `periodLabel`, `groupByPeriod`; never `toLocaleTimeString`, `toLocaleDateString` or `Intl.DateTimeFormat` outside the patterns (`ux-dates.test.ts` enforces it).
-- **A panel beside the content** is `SidePanel` `docked` (D37): one header row (section `tabs` on the left, a `bar` of actions, Close), a fixed header over a scrolling body; on a phone the same props open the overlay sheet.
+- **A panel beside the content** is `SidePanel` `docked` (D37): one header row (section `tabs` on the left, a `bar` of actions, Close), a fixed header over a scrolling body; on a phone the same props open the overlay sheet. The workflow designer's dock is the one exception (D93).
 - **A clickable row** (a run, an event, a schedule, a search result) is `ListRow` (D34): grows with its content, hover, selected and focus cover the whole row; never a `Button` with row content (one line, 36px at most) or a native `<button>`. An action such as Run now is its `action`, beside the row, never inside it. `list-row-guard.test.ts` rejects a `<Button` whose class names a row in features and routes; its baseline may only shrink.
 - **Status as a dot and a word** is `StatusMark`, with its words from `statusWords.ts` (D32): never a hand-drawn dot, a page's own colour map, a status glyph imported outside `web/src/patterns` or a new word for a state that already has one; map a run with `runStatus(status, report_kind)`.
 - **Empty sections** fold into one line ("No schedules · Add schedule", "Works with nothing yet · Attach data or skills"); the add action is there only for someone who can change it, and the section is left out when there is nothing to say and nothing to add.
 - **Query results** (sample rows, a preview of what someone sees) are `ResultTable`: arbitrary columns, cells a policy or edit changed marked with the primary dot and named for screen readers; never a hand-built table or a `<pre>` of rows.
 - **No machine values.** Cron, ids, slugs and ISO times go through a formatter and show raw only on hover; times are in the reader's clock.
+
+## Menus open on release
+
+A dropdown menu is `OverflowMenu`, or `DropdownMenu` from `web/src/patterns/DropdownMenu` when the menu is not a list of actions (a picker, a status switch). Never `DropdownMenu` from `@keboola/design`: its trigger opens on a touch press, which iPhone Safari closes again when the finger lifts, while the pattern's opens a tap on release and keeps the mouse press and the keyboard. `web/src/patterns/dropdown-imports-guard.test.ts` enforces it.
 
 ## Filters come from the patterns
 
@@ -250,6 +254,10 @@ archetype: the build reads each route's archetype (the same reading the
 archetype guard uses) and renders the matching skeleton to HTML. A bespoke
 screen gets the generic one unless the build plugin
 (`web/src/build-plugins/page-skeleton.ts`) names its own, as the inbox does.
+The classic Home skeleton follows how the visitor's last Home ended
+(`web/src/patterns/homeShape.ts`, remembered in the browser): Start here, or the
+sections. A build-time inline script picks it before first paint, so its Start
+here sizes mirror the `StartHere` pattern and change with it.
 The router shows `PageSkeleton` while a page's code loads; a route whose layout
 outlives the page (a secondary nav) sets its own `pendingComponent` that keeps
 that layout, as `/admin/server-config` does.
@@ -262,7 +270,15 @@ box, an oversized empty state, a default-blue link or a heading glued to the
 text under it is a pattern defect — fix it in `web/src/patterns/patterns.css`
 so every page gets it. `web/gates/layout.spec.ts` (`pnpm --dir web
 gates:layout`) fails on all four on every React page (`docs/frontend-spa.md` →
-*Spacing and frames*, `heading-typography` in `.claude/rules/ux-principles.md`).
+_Spacing and frames_, `heading-typography` in `.claude/rules/ux-principles.md`).
+
+## A user page and its admin twin render one shared list
+
+When a user page and an admin page list the same records (Apps and Admin › Apps, Workflows and Admin › Service workflows), both render one list built once in the feature folder: a component that is an `IndexPage` root (`WorkflowsList`), or a hook that returns `{ props, search, body }` for a route-owned `IndexPage` (`useAppsList`). Register the pair in `web/src/build-plugins/shared-lists.ts` (`SHARED_LISTS`: `name`, `kind`, `export`, `module`, `user`, `admin`); that one table is the registry the archetype guard and the route-archetype build plugin read.
+
+What differs between the two pages goes through slots, never an `if admin` or a boolean switch inside the list: `title` and `subtitle`, `views` (items with their `href` and `keep`, supplied by the route), `extraFacets`, `extraColumns`, `primaryAction`, row and panel actions (`rowMenu`, `panel`), `messages` (`empty`, and `off` or `disabled`), and extra sections or dialogs. The layout, search, filters, sort and selection live in the URL search of the route, the same way on both pages. A new twin pair builds the list once and registers it before the second page exists.
+
+`web/src/patterns/archetype-guard.test.ts` enforces it: each registered route imports the shared list and renders it as its root, renders no list-building element or call of its own (`ArtifactCard`, `DisplayMenu`, `ViewTabs`, `FacetFilter`, `SearchBox`, `IndexBody`, `columns`, `useQuery`), a route that imports a shared list must be registered, an admin page whose user counterpart is registered must be too, and no unregistered route renders the list card.
 
 ## Bespoke is rare
 

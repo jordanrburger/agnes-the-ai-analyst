@@ -18,9 +18,9 @@ from sqlalchemy.exc import IntegrityError
 
 from app.chat.audit import write_audit
 from app.chat.workdir import user_root_dir
-from app.instance_config import get_instance_id
+from app.instance_config import get_instance_brand, get_instance_id
 from app.version import APP_VERSION
-from src.computers.config import enabled, settings
+from src.computers.config import browser_enabled, enabled, settings
 from src.computers.errors import ComputerError
 from src.computers.runner_client import (
     ComputersRunnerClient,
@@ -124,6 +124,19 @@ def _image(client: ComputersRunnerClient | None, kind: str) -> str:
         return wanted
     with _runner_errors():
         published = [str(alias) for alias in client.probe().get("images") or []]
+    return _published_image(published, wanted, kind)
+
+
+def image_published(probe: dict) -> bool:
+    s = settings()
+    if s.image_pinned:
+        return True
+    kind = s.kind if s.kind in ("vm", "container") else ("vm" if probe.get("kvm") else "container")
+    published = [str(alias) for alias in probe.get("images") or []]
+    return _published_image(published, _flavour(s.image, kind), kind) in published
+
+
+def _published_image(published: list[str], wanted: str, kind: str) -> str:
     if wanted in published:
         return wanted
     release = _release(APP_VERSION)
@@ -200,6 +213,8 @@ def _spec(computer: dict, image: str) -> dict:
         "env": env,
         "shares": [{"source": str(root), "path": str(root), "readonly": False}],
         "labels": {"computer": computer["id"], "owner": computer["owner_user_id"], "instance": get_instance_id()},
+        "brand": get_instance_brand(),
+        "launcher": browser_enabled(),
     }
 
 
@@ -252,28 +267,29 @@ def _check_limit(owner_user_id: str) -> None:
         raise _limit_error()
 
 
-FALLBACK_SANDBOX = "so this conversation runs in a temporary sandbox without the computer's files"
-
-
-def fallback_message(code: str) -> str:
+def start_failure_message(code: str) -> str:
     if code == "computer_capacity":
         return (
-            f"The host that runs computers is already running as many as it allows, {FALLBACK_SANDBOX}. "
-            "Start a new conversation once one of them has gone to sleep, or ask an admin to raise the limit."
+            "Your computer could not start: the host that runs computers is already running as many as it allows. "
+            "Try again once one of them has gone to sleep, or ask an admin to raise the limit."
         )
     if code == "computers_runner_unavailable":
         return (
-            f"The host that runs computers is not reachable right now, {FALLBACK_SANDBOX}. "
-            "Start a new conversation in a few minutes, and tell an admin if it keeps happening."
+            "Your computer could not start: the host that runs computers is not reachable right now. "
+            "Try again in a few minutes, and tell an admin if it keeps happening."
         )
     if code == "computer_not_ready":
+        return "Your computer did not get ready in time. Try again in a minute."
+    if code == "computer_plugins_not_cleared":
         return (
-            f"Your computer did not get ready in time, {FALLBACK_SANDBOX}. "
-            "Start a new conversation in a minute to use it."
+            "Your computer could not be prepared with your current plugins. Try again in a minute, "
+            "and tell an admin if it keeps happening."
         )
+    if code == "computer_limit_per_owner":
+        return f"Your computer could not start: {_limit_error().message}"
     return (
-        f"Your computer could not start, {FALLBACK_SANDBOX}. "
-        "Open it on the Computers page to check it, then start a new conversation; tell an admin if it keeps failing."
+        "Your computer could not start. Open it on the Computers page to check it, then try again; "
+        "tell an admin if it keeps failing."
     )
 
 
@@ -640,9 +656,9 @@ def view_url(computer: dict, path: str = "") -> str:
     if any(ch in path for ch in ("\\", "?", "#", "\x00", "%")) or any(segment in (".", "..") for segment in segments):
         raise ComputerError(400, "bad_view_path", "That is not a valid screen path.")
     port = VIEW_PORT
-    from src.computers.config import screens_enabled
+    from src.computers.config import browser_enabled
 
-    if screens_enabled():
+    if browser_enabled():
         from src.computers.screens import view_port_index
 
         index, rest = view_port_index(path)

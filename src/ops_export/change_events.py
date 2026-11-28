@@ -70,6 +70,7 @@ CHANGE_KINDS: dict[str, str] = {
     "memory.proposal_cosign": "memory_review",
     "memory.proposal_statement_edited": "memory_review",
     "memory.proposal_retargeted": "memory_review",
+    "memory.autopilot_run": "memory_review",
     "memory.proposals_merged": "memory_review",
     "memory.item_retire": "memory_review",
     "memory.item_restored": "memory_review",

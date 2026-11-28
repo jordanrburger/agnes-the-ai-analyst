@@ -15,6 +15,7 @@ from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.read_scope import get_read_scope
 from app.auth.super_admin import guard_protected_account, require_transcript_access
 from app.instance_config import (
+    get_connect_page_enabled,
     get_knowledge_enabled,
     get_mcp_connector_ui_enabled,
     get_named_browse_destinations_enabled,
@@ -58,7 +59,8 @@ def how_it_works_page(
 
     from app.web.agent_registry import get_agent
 
-    target = f"/home?tool={quote(tool)}" if tool and get_agent(tool) else "/home"
+    base = "/connect" if get_connect_page_enabled() else "/home"
+    target = f"{base}?tool={quote(tool)}" if tool and get_agent(tool) else base
     return RedirectResponse(target, status_code=302)
 
 
@@ -81,7 +83,7 @@ async def me_ai_connector_page(
     if not get_mcp_connector_ui_enabled():
         return RedirectResponse("/", status_code=302)
 
-    return RedirectResponse("/home#connect", status_code=302)
+    return RedirectResponse("/connect" if get_connect_page_enabled() else "/home#connect", status_code=302)
 
 
 @router.get("/me/mcp", response_class=HTMLResponse)
@@ -773,8 +775,8 @@ def profile_session_download(
         target = (user_dir / filename).resolve()
         try:
             target.relative_to(user_dir)
-        except ValueError:
-            raise HTTPException(status_code=404, detail="Not found")
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Not found") from exc
         if target.is_file():
             if _viewed_as_with_sensitivity(user):
                 from services.session_pipeline.lib import parse_jsonl

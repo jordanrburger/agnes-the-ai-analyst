@@ -32,10 +32,11 @@ default.
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from contextvars import ContextVar
-from typing import Optional, TypeVar
+from typing import Any, Optional, TypeVar
 
 ELEVATION_COOKIE = "agnes_elevation"
 
@@ -55,17 +56,27 @@ _elevation_caller: ContextVar[Optional[str]] = ContextVar("agnes_elevation_calle
 _T = TypeVar("_T")
 
 
-def run_unnarrowed(fn: Callable[[], _T]) -> _T:
+def _clear_narrowing() -> None:
     from app.auth import admin_gate, view_as
 
+    admin_gate._closed_subject.set(None)
+    view_as._active.set(None)
+    _elevation_paused.set(False)
+    _elevation_caller.set(None)
+
+
+def run_unnarrowed(fn: Callable[[], _T]) -> _T:
     def isolated() -> _T:
-        admin_gate._closed_subject.set(None)
-        view_as._active.set(None)
-        _elevation_paused.set(False)
-        _elevation_caller.set(None)
+        _clear_narrowing()
         return fn()
 
     return contextvars.copy_context().run(isolated)
+
+
+async def run_unnarrowed_async(make: Callable[[], Coroutine[Any, Any, _T]]) -> _T:
+    context = contextvars.copy_context()
+    context.run(_clear_narrowing)
+    return await asyncio.create_task(make(), context=context)
 
 
 def default_elevation() -> str:
@@ -143,7 +154,7 @@ def elevation_paused(subject_user_id: Optional[str] = None) -> bool:
 
     The pause is a person pausing THEIR OWN god-mode, so it must only apply to
     authorization questions asked about that person. ``can_access`` is also
-    called about OTHER users — the co-drive invite checks the invitee's access,
+    called about OTHER users — an admin page checks another user's access,
     not the caller's — and consulting the caller's pause there told an admin
     their admin colleague "lacks chat access" while the colleague's own
     permissions were untouched (Devin Review on #1146).
@@ -173,15 +184,7 @@ def elevation_paused(subject_user_id: Optional[str] = None) -> bool:
     return caller is None or caller == subject_user_id
 
 
-def admin_bypass_paused(subject_user_id: Optional[str] = None) -> bool:
-    from app.switches import switch_value
-
-    if not bool(switch_value("admin_pause_covers_reads")):
-        return False
-    return elevation_paused(subject_user_id)
-
-
-def admin_reach(subject, conn=None, *, rolling_out: bool = False) -> bool:
+def admin_reach(subject, conn=None) -> bool:
     from app.auth.access import is_user_admin
     from app.auth.session_principal import PRINCIPAL_TYPES
     from src.rbac import _credential_surface
@@ -196,4 +199,4 @@ def admin_reach(subject, conn=None, *, rolling_out: bool = False) -> bool:
         user_id = subject or ""
     if not user_id or not is_user_admin(user_id, conn):
         return False
-    return not (admin_bypass_paused(user_id) if rolling_out else elevation_paused(user_id))
+    return not elevation_paused(user_id)

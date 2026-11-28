@@ -800,6 +800,20 @@ def test_a_password_set_since_the_page_loaded_refuses_renewal(data_client, reade
     assert response.json()["error"] == "password_required"
 
 
+def test_a_password_set_since_the_page_loaded_stops_data_calls(data_client, reader_state):
+    pub = reader_state["artifact"]
+    pub.update(visibility="public")
+    token = _token(pub)
+    pub.update(password_hash="x", password_epoch=1)
+    for method, path in (("GET", "/data"), ("GET", "/data/revenue"), ("POST", "/data/refresh")):
+        response = data_client.request(method, f"/p/{SHARE}{path}", headers=_auth(token))
+        assert response.status_code == 403, path
+        assert response.json()["error"] == "password_required"
+    assert data_client.get(f"/p/{SHARE}/data", headers=_auth(_token(pub))).status_code == 200
+    pub["owner_user_id"] = READER
+    assert data_client.get(f"/p/{SHARE}/data", headers=_auth(token)).status_code == 200
+
+
 def test_a_token_minted_after_unlocking_is_renewed(data_client, reader_state):
     pub = reader_state["artifact"]
     pub.update(visibility="public", password_hash="x", password_epoch=2)

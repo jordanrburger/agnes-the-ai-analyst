@@ -4,6 +4,7 @@ import type { ApiClient } from '../../api/client'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
 import { workflowError } from './errors'
+import { ALL_OF } from './keys'
 import type { WorkflowTask } from './types'
 
 export function useAnswerTask(api: ApiClient, refresh: readonly (readonly unknown[])[]) {
@@ -16,7 +17,12 @@ export function useAnswerTask(api: ApiClient, refresh: readonly (readonly unknow
     onSuccess: async (_result, { task }) => {
       setProblems((current) => ({ ...current, [task.id]: '' }))
       toast.success('Answer sent')
-      await Promise.all(refresh.map((key) => queryClient.invalidateQueries({ queryKey: key })))
+      await Promise.all([
+        ...(task.artifact_id
+          ? [queryClient.invalidateQueries({ queryKey: ALL_OF(task.artifact_id) })]
+          : []),
+        ...refresh.map((key) => queryClient.invalidateQueries({ queryKey: key })),
+      ])
     },
     onError: async (error: unknown, { task }) => {
       setProblems((current) => ({ ...current, [task.id]: workflowError(error) }))

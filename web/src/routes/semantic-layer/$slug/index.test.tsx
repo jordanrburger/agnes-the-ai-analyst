@@ -170,7 +170,7 @@ describe('SemanticModelOverviewRoute', () => {
   it('links back to the definitions list', async () => {
     mount()
     await screen.findByRole('heading', { level: 1, name: 'Acme Model' })
-    expect(screen.getByRole('link', { name: /Definitions/ }).getAttribute('href')).toBe(
+    expect(screen.getByRole('link', { name: /Semantic layer/ }).getAttribute('href')).toBe(
       '/semantic-layer',
     )
   })

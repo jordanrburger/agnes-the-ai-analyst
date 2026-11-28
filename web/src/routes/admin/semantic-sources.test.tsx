@@ -87,7 +87,6 @@ function mount(overrides: Record<string, Handler> = {}, vaultToken = false) {
       ? {
           switches: {
             plugins_destination: false,
-            agents_inbox_next: false,
             semantic_source_vault_token: true,
           },
         }
@@ -178,6 +177,10 @@ describe('SemanticSourcesPage', () => {
       adapter: 'native',
       config: { repo_url: 'https://example.com/repo.git', glob: 'semantic/**/*.yaml' },
       enabled: true,
+      include_models: null,
+      exclude_models: [],
+      exclude_objects: {},
+      sync_interval_hours: 6,
     })
   })
 

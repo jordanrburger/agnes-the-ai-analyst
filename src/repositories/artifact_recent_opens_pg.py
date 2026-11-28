@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import datetime
 from typing import Any
 
@@ -195,8 +196,9 @@ class ArtifactRecentOpensPgRepository:
         include_everyone: bool,
         principal_ids: list[str],
         principal_agent_id: str | None,
+        brain_ids: Collection[str] = (),
     ) -> list[dict[str, Any]]:
-        from src.repositories.artifacts_pg import ArtifactsPgRepository
+        from src.repositories.artifacts_pg import _HEAD_VERSION_JOIN, _VERIFIABLE_NUMBERS_SQL, ArtifactsPgRepository
 
         visible, params, _personal = ArtifactsPgRepository._list_view_where(
             user_id,
@@ -212,6 +214,8 @@ class ArtifactRecentOpensPgRepository:
             watching=False,
             principal_ids=principal_ids,
             principal_agent_id=principal_agent_id,
+            brain_ids=brain_ids,
+            with_brain=True,
         )
         params.update({"uid": user_id, "days": days, "limit": limit})
         where = "r.user_id = :uid AND r.last_opened_at > now() - make_interval(days => CAST(:days AS INTEGER))"
@@ -220,16 +224,43 @@ class ArtifactRecentOpensPgRepository:
             params["after_at"], params["after_id"] = after
         sql = f"""
             SELECT r.artifact_id, r.last_opened_at, r.title_seen, r.opened_share_id,
-                   p.title, p.share_id, p.status, p.updated_at, u.name AS owner_name, u.email AS owner_email
+                   p.title, p.share_id, p.status, p.updated_at, u.name AS owner_name, u.email AS owner_email,
+                   {_VERIFIABLE_NUMBERS_SQL} AS verifiable_numbers
               FROM artifact_recent_opens r
               JOIN artifacts p ON p.id = r.artifact_id
               LEFT JOIN users u ON u.id = p.owner_user_id
+              {_HEAD_VERSION_JOIN}
              WHERE {where} AND {visible}
              ORDER BY r.last_opened_at DESC, r.artifact_id DESC
              LIMIT :limit
         """
         with self._engine.connect() as conn:
             return [dict(row) for row in conn.execute(sa.text(sql), params).mappings().all()]
+
+    def changed_by_others(self, user_id: str, artifact_ids: list[str], *, grace_seconds: int = 60) -> set[str]:
+        if not artifact_ids:
+            return set()
+        sql = """
+            SELECT r.artifact_id
+              FROM artifact_recent_opens r
+             WHERE r.user_id = :uid
+               AND r.artifact_id = ANY(CAST(:ids AS TEXT[]))
+               AND (EXISTS (SELECT 1 FROM artifact_versions v
+                              JOIN artifacts a ON a.id = v.artifact_id
+                             WHERE v.artifact_id = r.artifact_id
+                               AND (a.head_mode IS DISTINCT FROM 'pinned' OR v.number = a.head_version)
+                               AND v.finalized_at > r.last_opened_at + make_interval(secs => :grace)
+                               AND v.author_user_id IS DISTINCT FROM r.user_id)
+                    OR EXISTS (SELECT 1 FROM artifact_page_versions pv
+                                 JOIN artifact_pages cp ON cp.id = pv.page_id
+                                WHERE cp.artifact_id = r.artifact_id AND cp.kind = 'page'
+                                  AND cp.trashed_at IS NULL
+                                  AND pv.finalized_at > r.last_opened_at + make_interval(secs => :grace)
+                                  AND pv.author_user_id IS DISTINCT FROM r.user_id))
+        """
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), {"uid": user_id, "ids": artifact_ids, "grace": grace_seconds})
+            return {str(row[0]) for row in rows}
 
     def prune_older_than(self, server_days: int, *, batch: int = 5000) -> int:
         effective = _EFFECTIVE_DAYS.format(user_days="p.recent_opens_retention_days")

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import pytest
 import sqlalchemy as sa
 
@@ -42,7 +44,7 @@ def _chunk_statements(engine) -> list[str]:
     seen: list[str] = []
 
     def record(conn, cursor, statement, parameters, context, executemany):
-        if "corpus_chunks" in statement:
+        if "corpus_chunks" in statement and not statement.lstrip().startswith("SELECT EXISTS"):
             seen.append(statement)
 
     sa.event.listen(engine, "before_cursor_execute", record)
@@ -71,3 +73,36 @@ def test_a_mixed_corpus_packages_only_the_chunks_of_files_outside_sharepoint(pg_
 
     assert summary["errors"] == [] and summary["built"] == [cid]
     assert load_state()[cid]["chunks"] == 2
+
+
+def test_a_corpus_whose_sharepoint_chunks_exceed_the_cap_still_packages_its_other_chunks(pg_state, monkeypatch):
+    from src.knowledge_packaging import load_state, run_packaging_pass
+
+    monkeypatch.setattr("src.knowledge_packaging.max_chunks", lambda: 3)
+    cid = _seed([("sharepoint", 5), ("non_sharepoint", 2)])
+    statements = _chunk_statements(pg_state)
+
+    summary = run_packaging_pass()
+
+    assert summary["errors"] == [] and summary["built"] == [cid]
+    assert load_state()[cid]["chunks"] == 2
+    assert statements and all("sp_origin <> 'sharepoint'" in s for s in statements)
+
+
+def test_a_corpus_over_the_cap_is_withdrawn_after_counting_only_cap_plus_one_chunks(pg_state, monkeypatch):
+    from src.knowledge_packaging import load_state, run_packaging_pass
+
+    monkeypatch.setattr("src.knowledge_packaging.max_chunks", lambda: 3)
+    cid = _seed([("sharepoint", 2), ("non_sharepoint", 6)])
+    statements = _chunk_statements(pg_state)
+
+    summary = run_packaging_pass()
+
+    assert summary["errors"] == [] and summary["skipped_too_large"] == [cid]
+    entry = load_state()[cid]
+    assert entry["chunks_at_least"] == 4 and "chunks" not in entry
+    assert len(statements) == 1
+    count_sql = re.sub(r"%\(\w+\)s|:\w+", "?", statements[0])
+    after_limit = re.split(r"\bLIMIT\b", count_sql, flags=re.IGNORECASE)[-1]
+    assert re.search(r"COUNT\(\*\)\s+FROM\s*\(", count_sql, re.IGNORECASE)
+    assert after_limit.count(")") > after_limit.count("(")

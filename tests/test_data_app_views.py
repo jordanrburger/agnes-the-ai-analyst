@@ -159,7 +159,11 @@ class TestActionDeclaration:
             ({"identity_headers": {"authorization": "x"}}, "identity_header_name_invalid"),
             ({"identity_headers": {"x-user": "{password}"}}, "identity_header_value_invalid"),
             ({"identity_headers": {"x-user": "r\u00f4le {email}"}}, "identity_header_value_invalid"),
-            ({"actions": [{"name": "a", "description": "d", "method": "GET", "path": "/x"}]}, "action_method_invalid"),
+            (
+                {"actions": [{"name": "a", "description": "d", "method": "GET", "path": "/x"}]},
+                "action_get_requires_read_only",
+            ),
+            ({"actions": [{"name": "a", "description": "d", "method": "HEAD", "path": "/x"}]}, "action_method_invalid"),
             ({"actions": [{"name": "a", "description": "d", "path": "/a/../b"}]}, "action_path_invalid"),
             ({"actions": [{"name": "a", "description": "d", "path": "//evil.example"}]}, "action_path_invalid"),
             ({"actions": [{"name": "a", "description": "d", "path": "/a/{x}"}]}, "action_path_undeclared_parameter"),
@@ -262,6 +266,64 @@ class TestAgentAllowlist:
         assert views_service.agent_is_allowed(row, "ag2")
         store["a1"]["allowed_agent_ids"] = []
         assert not views_service.agent_is_allowed(row, "ag1")
+
+
+class TestAgentHandoffApproval:
+    ROW = {"id": "a1", "slug": "demo"}
+
+    def _wire(self, monkeypatch, store, reach=True):
+        from src import repositories
+
+        monkeypatch.setattr(views_service, "_repo", lambda: _FakeAccessRepo(store))
+        monkeypatch.setattr(
+            repositories,
+            "data_apps_repo",
+            lambda: SimpleNamespace(get_by_slug=lambda slug: dict(self.ROW) if slug == self.ROW["slug"] else None),
+        )
+        monkeypatch.setattr(views_service, "caller_can_reach_app", lambda user, row: reach)
+        monkeypatch.setattr(views_service, "_read_manifest", lambda row: None)
+
+    def test_only_agents_on_the_list_skip_the_card(self, monkeypatch):
+        store = {"a1": {"enabled": True, "allowed_agent_ids": ["ag1", "ag2"]}}
+        self._wire(monkeypatch, store)
+        user = {"id": "u1"}
+        assert views_service.handoff_apps_for(user, "ag1", "ag2", "demo") == ["demo"]
+        assert views_service.handoff_apps_for(user, "ag1", "ag3", "demo") == []
+        assert views_service.handoff_apps_for(user, "ag3", "ag2", "demo") == []
+        assert views_service.handoff_apps_for(user, "ag1", "ag1", "demo") == []
+
+    def test_a_conversation_bound_to_another_app_keeps_the_card(self, monkeypatch):
+        store = {"a1": {"enabled": True, "allowed_agent_ids": ["ag1", "ag2"]}}
+        self._wire(monkeypatch, store)
+        assert views_service.handoff_apps_for({"id": "u1"}, "ag1", "ag2", "other") == []
+
+    def test_a_caller_who_cannot_reach_the_app_or_agent_access_that_is_off_keeps_the_card(self, monkeypatch):
+        store = {"a1": {"enabled": True, "allowed_agent_ids": ["ag1", "ag2"]}}
+        self._wire(monkeypatch, store, reach=False)
+        assert views_service.handoff_apps_for({"id": "u1"}, "ag1", "ag2", "demo") == []
+        self._wire(monkeypatch, store, reach=True)
+        store["a1"]["enabled"] = False
+        assert views_service.handoff_apps_for({"id": "u1"}, "ag1", "ag2", "demo") == []
+
+    def test_the_policy_only_covers_a_named_agent_ask(self, monkeypatch):
+        from app.chat import approval_policy
+        from src import repositories
+
+        monkeypatch.setattr(
+            repositories,
+            "agents_repo",
+            lambda: SimpleNamespace(get_runnable_by_slug=lambda uid, slug: {"id": "ag2", "slug": slug}),
+        )
+        monkeypatch.setattr(views_service, "handoff_apps_for", lambda user, src, tgt, app: ["demo"])
+        user = {"id": "u1"}
+        assert approval_policy.agent_handoff_apps("agent_ask", {"slug": "cfo", "prompt": "q"}, user, "ag1", "demo") == [
+            "demo"
+        ]
+        assert approval_policy.agent_handoff_apps("agent_ask", {"prompt": "q"}, user, "ag1", "demo") == []
+        assert approval_policy.agent_handoff_apps("agent_ask", {"slug": "cfo"}, user, None, "demo") == []
+        assert approval_policy.agent_handoff_apps("agent_ask", {"slug": "cfo"}, None, "ag1", "demo") == []
+        assert approval_policy.agent_handoff_apps("agent_ask", {"slug": "cfo"}, user, "ag1", None) == []
+        assert approval_policy.agent_handoff_apps("data_app_delete", {"slug": "cfo"}, user, "ag1", "demo") == []
 
 
 class TestBinding:
@@ -696,6 +758,7 @@ class TestAgentAccessRoutes:
         h = _auth("u1", "owner@test.com")
         off = api.get("/api/data-apps/demo/agent-access", headers=h).json()
         assert off["status"] == "off" and off["enabled"] is False and off["synced_at"] is None
+        assert "data_app_agent_access_set" in off["next_step"]
         on = api.put("/api/data-apps/demo/agent-access", json={"enabled": True}, headers=h).json()
         assert on["status"] == "needs_sync"
         synced = api.post("/api/data-apps/demo/agent-access/sync", headers=h).json()
@@ -705,6 +768,7 @@ class TestAgentAccessRoutes:
             "app",
             "enabled",
             "status",
+            "next_step",
             "problems",
             "synced_at",
             "about",
@@ -713,6 +777,7 @@ class TestAgentAccessRoutes:
             "views",
             "tabs",
             "actions",
+            "ui_targets",
             "allowed_agents",
         }
 
@@ -726,6 +791,24 @@ class TestAgentAccessRoutes:
         assert every["allowed_agents"] is None
         refused = api.put("/api/data-apps/demo/agent-access", json={"allowed_agents": ["no-such-agent"]}, headers=h)
         assert refused.status_code == 422
+        from src import repositories
+
+        agents = {
+            "finance": {"id": "ag-finance", "slug": "finance"},
+            "ag-finance": {"id": "ag-finance", "slug": "finance"},
+        }
+        monkeypatch.setattr(
+            repositories,
+            "agents_repo",
+            lambda: SimpleNamespace(
+                get_runnable_by_slug=lambda uid, ref: agents.get(ref),
+                get_by_ids=lambda ids, include_managed: {i: agents[i] for i in ids if i in agents},
+            ),
+        )
+        by_slug = api.put(
+            "/api/data-apps/demo/agent-access", json={"allowed_agents": ["finance", "ag-finance"]}, headers=h
+        ).json()
+        assert by_slug["allowed_agents"] == [{"id": "ag-finance", "slug": "finance", "name": "ag-finance"}]
         assert api.put("/api/data-apps/demo/agent-access", json={}, headers=h).status_code == 422
 
     def test_a_stranger_cannot_set_the_agent_list(self, api, monkeypatch):
@@ -783,6 +866,93 @@ class TestAgentAccessRoutes:
         assert claims["via"] == "agent_action"
         assert json.loads(seen["body"]) == {"amount": 12.5}
 
+    def test_a_read_only_get_action_answers_rows_as_a_table(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        from src.repositories import data_apps_repo
+
+        app = data_apps_repo().get_by_slug("demo")
+        data_apps_repo().update(app["id"], service_token_id="tok")
+        data_apps_repo().set_state(app["id"], "running")
+        api.manifest[0] = _actions_file(
+            actions=[
+                {
+                    "name": "kpis",
+                    "description": "Live KPIs",
+                    "method": "GET",
+                    "path": "/api/kpis",
+                    "read_only": True,
+                    "parameters": [{"name": "entity", "type": "string"}],
+                }
+            ]
+        )
+        seen: dict = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.update(method=request.method, url=str(request.url))
+            return httpx.Response(200, json={"rows": [{"entity": "A", "kpi": 1}, {"entity": "B", "kpi": 2}]})
+
+        monkeypatch.setattr(
+            views_service, "_action_client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+        )
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        r = api.post(
+            "/api/data-apps/demo/actions/kpis/call",
+            json={"parameters": {"entity": "A"}, "require_read_only": True},
+            headers=h,
+        )
+        assert r.status_code == 200, r.text
+        out = r.json()
+        assert seen["method"] == "GET" and seen["url"].endswith("/api/kpis?entity=A")
+        assert out["table"] == {
+            "columns": ["entity", "kpi"],
+            "rows": [["A", 1], ["B", 2]],
+            "row_count": 2,
+            "truncated": False,
+        }
+
+    def test_a_paged_read_goes_to_the_app_every_time_and_nothing_is_stored(self, api, monkeypatch, tmp_path):
+        _switch(monkeypatch, True)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        from src.repositories import data_apps_repo
+
+        app = data_apps_repo().get_by_slug("demo")
+        data_apps_repo().update(app["id"], service_token_id="tok")
+        data_apps_repo().set_state(app["id"], "running")
+        api.manifest[0] = _actions_file(
+            actions=[
+                {
+                    "name": "entities",
+                    "description": "Entities, paged",
+                    "method": "GET",
+                    "path": "/api/entities",
+                    "read_only": True,
+                    "parameters": [{"name": "offset", "type": "number"}, {"name": "limit", "type": "number"}],
+                }
+            ]
+        )
+        calls: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            q = dict(request.url.params)
+            calls.append(q)
+            offset, limit = int(q["offset"]), int(q["limit"])
+            rows = [{"n": i, "g": "a" if i % 2 else "b"} for i in range(offset, min(offset + limit, 10))]
+            return httpx.Response(200, json={"rows": rows})
+
+        monkeypatch.setattr(
+            views_service, "_action_client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+        )
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        call = {"parameters": {"offset": 4, "limit": 4}, "require_read_only": True}
+        first = api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h).json()
+        assert first["table"]["row_count"] == 4 and first["table"]["columns"] == ["n", "g"]
+        assert "snapshot" not in first
+        api.post("/api/data-apps/demo/actions/entities/call", json=call, headers=h)
+        assert len(calls) == 2
+        assert not (tmp_path / "app_snapshots").exists()
+
     def test_a_name_with_an_accent_is_percent_encoded_in_the_headers(self, api, monkeypatch):
         _switch(monkeypatch, True)
         from src.repositories import data_apps_repo, users_repo
@@ -833,6 +1003,7 @@ class TestAgentAccessRoutes:
             headers=h,
         )
         assert r.status_code == 409 and r.json()["detail"]["error"] == "app_waking"
+        assert r.json()["detail"]["retry_after_seconds"] == 30 and "asleep" in r.json()["detail"]["message"]
         assert r.headers["retry-after"] == "30"
         assert woken == ["demo"]
         from src.repositories import audit_repo
@@ -843,6 +1014,51 @@ class TestAgentAccessRoutes:
         params = json.loads(params) if isinstance(params, str) else params
         assert params["refusal"] == "app_waking" and params["action"] == "post-entry"
         assert rows[0]["result"] == "denied" and "parameters" not in params
+
+    def test_an_app_that_is_still_starting_answers_app_starting_with_the_retry_hint(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        from src.repositories import data_apps_repo
+
+        app = data_apps_repo().get_by_slug("demo")
+        data_apps_repo().set_state(app["id"], "deploying")
+        api.manifest[0] = _actions_file()
+        woken: list[str] = []
+
+        async def wake(row):
+            woken.append(row["slug"])
+
+        monkeypatch.setattr("app.api.data_apps_proxy._trigger_wake", wake)
+        monkeypatch.setattr("app.api.data_apps.settle_readiness", lambda row: ("deploying", False))
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        r = api.post(
+            "/api/data-apps/demo/actions/post-entry/call",
+            json={"parameters": {"account": "A", "amount": 1}},
+            headers=h,
+        )
+        detail = r.json()["detail"]
+        assert r.status_code == 409 and detail["error"] == "app_starting"
+        assert detail["retry_after_seconds"] == 30 and "30 seconds" in detail["message"]
+        assert r.headers["retry-after"] == "30"
+        assert woken == []
+
+    def test_a_stopped_app_says_the_owner_has_to_start_it_and_not_to_retry(self, api, monkeypatch):
+        _switch(monkeypatch, True)
+        from src.repositories import data_apps_repo
+
+        app = data_apps_repo().get_by_slug("demo")
+        data_apps_repo().set_state(app["id"], "stopped")
+        api.manifest[0] = _actions_file()
+        h = _auth("u1", "owner@test.com")
+        _open(api, h)
+        r = api.post(
+            "/api/data-apps/demo/actions/post-entry/call",
+            json={"parameters": {"account": "A", "amount": 1}},
+            headers=h,
+        )
+        detail = r.json()["detail"]
+        assert r.status_code == 409 and detail["error"] == "app_not_running"
+        assert "do not retry" in detail["message"]
 
     def test_an_app_being_stopped_or_deployed_is_not_flipped_to_running(self, api, monkeypatch):
         _switch(monkeypatch, True)
@@ -861,7 +1077,7 @@ class TestAgentAccessRoutes:
             json={"parameters": {"account": "A", "amount": 1}},
             headers=h,
         )
-        assert r.status_code == 409 and r.json()["detail"]["error"] == "app_waking"
+        assert r.status_code == 409 and r.json()["detail"]["error"] == "app_starting"
         assert settled == []
 
     def test_a_woken_app_that_is_ready_answers_the_same_call(self, api, monkeypatch):

@@ -19,16 +19,41 @@ def _fail(resp) -> None:
     raise typer.Exit(1)
 
 
+def _transfer_failure(resp, slug: str, to: str) -> str | None:
+    try:
+        detail = resp.json().get("detail")
+    except (ValueError, AttributeError):
+        return None
+    code = detail.get("error") if isinstance(detail, dict) else detail
+    sentences = {
+        "already_owner": f"{to} already owns {slug}, so there is nothing to transfer.",
+        "operation_in_progress": f"{slug} is being deployed, stopped or restored right now. Try again in a minute.",
+        "unknown_user": f"{to} is not an active person on this instance. Check the address and try again.",
+        "linked_app_has_no_owner_to_transfer": f"{slug} is a linked app and has no owner to transfer.",
+        "use_parent_app_slug": f"{slug} is a draft. Transfer its parent app instead; its drafts move with it.",
+    }
+    return sentences.get(code) if isinstance(code, str) else None
+
+
 @admin_data_apps_app.command("usage")
 def usage(
     limit: int = typer.Option(50, "--limit", min=1, help="Max apps to show"),
     days: int | None = typer.Option(
         None, "--days", min=1, max=365, help="Count opens in the last N days (default: all time)"
     ),
+    service: bool = typer.Option(
+        False, "--service", help="Only service apps: hosted apps bound to a service account, with the account"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
-    """List every app with its owner, state, how long it has gone unused and its opens."""
-    resp = api_get(_API + "/usage", params={"days": days} if days else None)
+    """List every app with its owner, state, how long it has gone unused and its opens.
+
+    Service apps are listed here and in Admin > Apps; a person's own app list shows one only when it is shared
+    with them. Server-only: apps and their usage are server app-state, never pulled locally, so there is no
+    --scope; text output ends with `source: server`.
+    """
+    params = {**({"days": days} if days else {}), **({"service": "true"} if service else {})}
+    resp = api_get(_API + "/usage", params=params or None)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -37,16 +62,20 @@ def usage(
         typer.echo(json.dumps({**body, "apps": apps}, indent=2, default=str))
         return
     if not apps:
-        typer.echo("No apps on this instance.")
+        typer.echo("No service apps on this instance." if service else "No apps on this instance.")
+        typer.echo("source: server")
         return
-    typer.echo(f"{'SLUG':24s} {'OWNER':28s} {'STATE':10s} {'UNUSED':>7s} {'OPENS':>6s} {'PEOPLE':>6s}")
+    typer.echo(f"{'SLUG':24s} {'OWNER':28s} {'STATE':10s} {'UNUSED':>7s} {'OPENS':>6s} {'PEOPLE':>6s}  RUNS AS")
     for a in apps:
         opens = "-" if a.get("opens_total") is None else str(a["opens_total"])
         people = "-" if a.get("opens_unique") is None else str(a["opens_unique"])
         idle = "-" if a.get("idle_days") is None else f"{a['idle_days']}d"
         state = "in trash" if a.get("trashed_at") else a["state"]
-        typer.echo(f"{a['slug']:24s} {a['owner_email']:28s} {state:10s} {idle:>7s} {opens:>6s} {people:>6s}")
-    typer.echo(f"{len(apps)} of {body['total']} apps.")
+        account = a.get("service_account") or {}
+        runs_as = account.get("name") or account.get("id") or ""
+        typer.echo(f"{a['slug']:24s} {a['owner_email']:28s} {state:10s} {idle:>7s} {opens:>6s} {people:>6s}  {runs_as}")
+    typer.echo(f"{len(apps)} of {body['total']} {'service apps' if service else 'apps'}.")
+    typer.echo("source: server")
 
 
 @admin_data_apps_app.command("transfer")
@@ -78,7 +107,18 @@ def transfer(
             typer.echo(f"Failed: {detail.get('message')}", err=True)
             typer.echo("Resend with --confirm-owner-data-access to transfer anyway.", err=True)
             raise typer.Exit(1)
+    if resp.status_code == 503:
+        typer.echo(
+            "Failed: an app credential could not be revoked. The owner is unchanged and the app may already be "
+            "stopped; run the same command again to finish.",
+            err=True,
+        )
+        raise typer.Exit(1)
     if resp.status_code != 200:
+        sentence = _transfer_failure(resp, slug, to)
+        if sentence:
+            typer.echo(f"Failed: {sentence}", err=True)
+            raise typer.Exit(1)
         _fail(resp)
     body = resp.json()
     if as_json:

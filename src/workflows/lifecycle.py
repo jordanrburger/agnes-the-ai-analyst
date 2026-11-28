@@ -77,13 +77,18 @@ def handover_in(
     from src.repositories.workflow_triggers_pg import drop_for_handover_in as drop_trigger_in
 
     drop_trigger_in(conn, artifact_id)
-    return {
+    result = {
         "authority_epoch": epoch,
         "approvals_voided": authority.void_open_approvals_in(conn, artifact_id, roots),
         "tasks_voided": authority.void_open_tasks_in(conn, artifact_id, roots),
         "consents_lapsed": authority.lapse_consents_in(conn, artifact_id),
         "deputies_removed": authority.clear_deputies_in(conn, artifact_id),
     }
+    from src.workflows.engine.jobs import kick_run
+
+    for root in roots:
+        kick_run(root)
+    return result
 
 
 def _refuse_instance_owner_change(conn: Connection, artifact_id: str, new_owner_user_id: str) -> None:
@@ -101,7 +106,7 @@ def _refuse_instance_owner_change(conn: Connection, artifact_id: str, new_owner_
             status_code=409,
             detail={
                 "error": "instance_workflow_owner_fixed",
-                "message": "an instance workflow stays owned by Agnes; create a new workflow instead",
+                "message": "a service workflow stays owned by Agnes; create a new workflow instead",
             },
         )
     new_owner = (

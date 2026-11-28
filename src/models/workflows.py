@@ -67,7 +67,7 @@ INVOCATION_STATES: tuple[str, ...] = (
     "outcome_unknown",
     "cancelled",
 )
-ATTEMPT_STATES: tuple[str, ...] = ("claimed", "sent", "accepted", "rejected", "unknown")
+ATTEMPT_STATES: tuple[str, ...] = ("claimed", "sent", "accepted", "rejected", "unknown", "not_sent")
 RECEIPT_STATES: tuple[str, ...] = (
     "sent",
     "accepted",
@@ -178,6 +178,9 @@ class WorkflowActivation(Base):
     )
     retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    skipped_slot_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    skipped_slot_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    skipped_slots: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
 
     __table_args__ = (
         ForeignKeyConstraint(
@@ -298,6 +301,12 @@ class WorkflowRun(Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    blocked_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    blocked_code: Mapped[str | None] = mapped_column(String, nullable=True)
+    tick_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lost_ticks: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    previous_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    previous_success_recorded: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
     __table_args__ = (
         ForeignKeyConstraint(["root_run_id"], ["workflow_runs.id"], ondelete="CASCADE", name="fk_workflow_runs_root"),
@@ -369,7 +378,21 @@ class WorkflowRun(Base):
             "replayed_from_run_id",
             postgresql_where=text("replayed_from_run_id IS NOT NULL"),
         ),
+        Index(
+            "ix_workflow_runs_live_finished",
+            "artifact_id",
+            text("finished_at DESC"),
+            postgresql_where=text("parent_run_id IS NULL AND mode = 'live'"),
+        ),
     )
+
+
+class WorkflowRunHistory(Base):
+    __tablename__ = "workflow_run_history"
+
+    artifact_id: Mapped[str] = mapped_column(String, primary_key=True)
+    last_finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_succeeded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class WorkflowStepRun(Base):
@@ -596,6 +619,7 @@ class WorkflowHumanTask(Base):
     assignee_user_id: Mapped[str] = mapped_column(String, nullable=False)
     authority_epoch: Mapped[int] = mapped_column(Integer, nullable=False)
     task: Mapped[str] = mapped_column(Text, nullable=False)
+    task_parts: Mapped[list[dict[str, str]] | None] = mapped_column(JSONB, nullable=True)
     output_schema: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     schema_digest: Mapped[str] = mapped_column(String, nullable=False)
     state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'open'"))

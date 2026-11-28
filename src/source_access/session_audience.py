@@ -10,12 +10,10 @@ from src.source_access.session_origin import (
     AGENT_EXCHANGE_ORIGIN,
     ALLOWED_ORIGINS,
     LEGACY_SURFACE_ORIGINS,
-    REFUSED_ORIGINS,
 )
 
 logger = logging.getLogger(__name__)
 
-SHARED_ORIGIN = "shared"
 
 REPOSITORY_FULL_ORIGINS: frozenset[str] = frozenset({"session", "user_pat", "schedule"})
 REPOSITORY_ORIGINS: frozenset[str] = REPOSITORY_FULL_ORIGINS | {"slack_dm", "teams_dm"}
@@ -230,13 +228,6 @@ def refuse_if_private(session_id: str, user_id: str | None = None) -> None:
         raise session_private_refusal(user_id, session_id)
 
 
-def mark_shared(session_id: str, user_id: str | None = None) -> None:
-    from src.repositories import chat_session_repo
-
-    if not chat_session_repo().mark_shared(session_id, SHARED_ORIGIN, keep=tuple(sorted(REFUSED_ORIGINS))):
-        raise session_private_refusal(user_id, session_id)
-
-
 def _same_person(a: str | None, b: str | None) -> bool:
     return bool(a) and bool(b) and a.strip().lower() == b.strip().lower()
 
@@ -315,6 +306,29 @@ def repository_touched_ids(session_ids: list[str]) -> set[str]:
     except Exception:  # noqa: BLE001
         logger.warning("session audience: could not read which sessions read a Personal Knowledge Repository")
         return set(wanted)
+
+
+def private_ids(session_ids: list[str]) -> set[str]:
+    wanted = [sid for sid in dict.fromkeys(session_ids) if sid]
+    if not wanted:
+        return set()
+    from src.repositories import chat_session_repo, use_pg
+
+    if not use_pg():
+        return set()
+    try:
+        return set(chat_session_repo().private_ids(wanted))
+    except Exception:  # noqa: BLE001
+        logger.warning("session audience: could not read which sessions are private")
+        return set(wanted)
+
+
+def withheld_from_admins_ids(session_ids: list[str]) -> set[str]:
+    return repository_touched_ids(session_ids) | private_ids(session_ids)
+
+
+def withheld_from_admins(session_id: str | None) -> bool:
+    return repository_touched(session_id) or is_private(session_id)
 
 
 def mark_repository_touched(session_ids: list[str]) -> None:

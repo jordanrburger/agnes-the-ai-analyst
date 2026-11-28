@@ -8,11 +8,11 @@ import typer
 from cli.client import api_delete, api_get, api_post, api_put
 
 recent_app = typer.Typer(
-    help="List the artifacts you recently opened in a browser.",
+    help="List the artifacts you recently opened in a browser or the iPhone app.",
     invoke_without_command=True,
 )
 
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f​-‏ -‮⁦-⁩]")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]")
 
 
 def _fail(resp) -> None:
@@ -42,9 +42,9 @@ def recent_list(
     cursor: str | None = typer.Option(None, "--cursor", help="The next_cursor of the previous page"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List the artifacts you recently opened in a browser, newest first.
+    """List the artifacts you recently opened in a browser or the iPhone app.
 
-    Only you see this history; opens through the CLI or an agent do not count. Server-only: the history is per-user server app-state, never pulled locally, so there is no --scope.
+    Newest first. Opens in the iPhone app count from the app version that counts them. Only you see this history; opens through the CLI or an agent do not count. Server-only: the history is per-user server app-state, never pulled locally, so there is no --scope.
     """
     if ctx.invoked_subcommand is not None:
         return

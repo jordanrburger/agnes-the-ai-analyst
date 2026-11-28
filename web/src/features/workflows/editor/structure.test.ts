@@ -5,6 +5,7 @@ import type { ContractView, EditOp, EditorCatalogue } from '../types'
 import type { Control } from './fields'
 import { stepTitles } from './ops'
 import {
+  dropSlots,
   freshBranchName,
   kindMenu,
   moveTargets,
@@ -51,7 +52,7 @@ const CATALOGUE: EditorCatalogue = {
       service: 'Apps',
       service_icon: 'app',
       description: 'Starts one job.',
-      reason: 'Only an instance workflow runs a job of an app.',
+      reason: 'Only a service workflow runs a job of an app.',
     },
   ],
 }
@@ -174,7 +175,7 @@ describe('the kind menu behind a +', () => {
     expect(groups.slice(0, 4).every((item) => !item.disabled && item.icon)).toBe(true)
     expect(groups[4]).toMatchObject({
       disabled: true,
-      disabledReason: 'Only an instance workflow runs a job of an app.',
+      disabledReason: 'Only a service workflow runs a job of an app.',
     })
     expect(labels(groups[4]!.items ?? [])).toEqual(['Run a job of an app'])
     const [email, slack, linear] = [groups[1]!, groups[2]!, groups[3]!].map(
@@ -189,7 +190,83 @@ describe('the kind menu behind a +', () => {
     expect(onPick).toHaveBeenLastCalledWith('switch')
   })
 
-  it('offers an instance workflow only its job, and only in its own list', () => {
+  it('adds one group per connection binding with its tools, which insert a tool step', () => {
+    const onPick = vi.fn()
+    const tool = {
+      name: 'search',
+      description: 'Finds.',
+      schema: {},
+      readOnly: true,
+      mayCall: true,
+    }
+    const menu = kindMenu({
+      catalogue: CATALOGUE,
+      loading: false,
+      contracts: CONTRACTS,
+      instance: false,
+      root: true,
+      connectionTools: new Map([
+        [
+          'crm',
+          { binding: 'crm', connection: 'c', state: 'ready', personalLogin: true, tools: [tool] },
+        ],
+      ]),
+      onPick,
+    })
+    const groups = menu[2]!.items ?? []
+    expect(labels(groups).at(-2)).toBe('Tools of Crm')
+    const leaf = groups.at(-2)!.items![0]!
+    expect(leaf.label).toBe('search')
+    leaf.onSelect?.()
+    expect(onPick).toHaveBeenLastCalledWith('call', undefined, { binding: 'crm', tool })
+  })
+
+  it('marks only a tool that changes something, cuts its text to a sentence and keeps a loading or hidden connection as a disabled group', () => {
+    const tools = [
+      {
+        name: 'search',
+        description: 'Finds. More words.',
+        schema: {},
+        readOnly: true,
+        mayCall: true,
+      },
+      { name: 'create', description: 'Opens one.', schema: {}, readOnly: false, mayCall: true },
+      { name: 'drop', description: '', schema: {}, readOnly: false, mayCall: false },
+    ]
+    const menu = kindMenu({
+      catalogue: CATALOGUE,
+      loading: false,
+      contracts: CONTRACTS,
+      instance: false,
+      root: true,
+      connectionTools: new Map([
+        ['crm', { binding: 'crm', connection: 'c', state: 'ready', personalLogin: true, tools }],
+        [
+          'hr',
+          { binding: 'hr', connection: 'h', state: 'loading', personalLogin: false, tools: [] },
+        ],
+        [
+          'ops',
+          { binding: 'ops', connection: 'o', state: 'hidden', personalLogin: false, tools: [] },
+        ],
+      ]),
+      onPick: vi.fn(),
+    })
+    const groups = menu[2]!.items ?? []
+    const crm = groups.find((group) => group.label === 'Tools of Crm')!
+    expect(crm.items!.map((item) => item.description)).toEqual([
+      'Finds.',
+      'Opens one. Needs an approval before it runs.',
+      'Needs an approval before it runs.',
+    ])
+    expect(crm.items![2]).toMatchObject({ disabled: true })
+    const hr = groups.find((group) => group.label === 'Tools of Hr')!
+    const ops = groups.find((group) => group.label === 'Tools of Ops')!
+    expect(hr).toMatchObject({ disabled: true, disabledReason: 'Loading the tools…' })
+    expect(ops.disabledReason).toMatch(/connection you can’t see/)
+  })
+
+  it('offers a service workflow only its job, and only in its own list', () => {
     const onPick = vi.fn()
     const ready = { ...CATALOGUE, unavailable_actions: [] }
     const base = { catalogue: ready, loading: false, contracts: CONTRACTS, onPick }
@@ -204,7 +281,7 @@ describe('the kind menu behind a +', () => {
     expect(kindMenu({ ...base, instance: true, root: false })).toEqual([
       expect.objectContaining({
         disabled: true,
-        disabledReason: 'An instance workflow keeps all its steps in one list.',
+        disabledReason: 'A service workflow keeps all its steps in one list.',
       }),
     ])
     expect(kindMenu({ ...base, contracts: [], instance: true, root: true })[0]).toMatchObject({
@@ -227,7 +304,7 @@ describe('the ⋯ menu of a step', () => {
   it('moves a step within its list and says why at the ends', () => {
     const first = actions()
     const menu = stepMenu('draft', places.get('draft'), titles, first)
-    expect(labels(menu)).toEqual(['Move up', 'Move down', 'Move to…', 'Delete'])
+    expect(labels(menu)).toEqual(['Move earlier', 'Move later', 'Move to…', 'Delete'])
     expect(menu[0]).toMatchObject({
       disabled: true,
       disabledReason: '“Draft summary” is already the first step here.',
@@ -287,6 +364,17 @@ describe('the places a step can move to', () => {
     expect(both.some((target) => target.group === 'In “Right”')).toBe(false)
     expect(both.some((target) => target.label === 'After “Decide”')).toBe(false)
     expect(both.some((target) => target.label === 'After “Both”')).toBe(false)
+  })
+
+  it('offers a drag the places Move to… offers, and none for a branch its fork cannot lose', () => {
+    const model = diagramModel(DEFINITION, { edit: true })
+    const places = placesOf(DEFINITION)
+    const titles = stepTitles(DEFINITION)
+    expect(dropSlots(model.slots, DEFINITION, 'draft', places.get('draft'))).toEqual(
+      moveTargets(model.slots, DEFINITION, 'draft', titles).map((target) => target.id),
+    )
+    expect(dropSlots(model.slots, DEFINITION, 'left', places.get('left'))).toEqual([])
+    expect(dropSlots(model.slots, DEFINITION, 'gone', places.get('gone'))).toEqual([])
   })
 })
 

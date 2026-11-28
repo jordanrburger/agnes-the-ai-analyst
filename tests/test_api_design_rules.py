@@ -82,7 +82,6 @@ _VERBS = frozenset(
 _VERB_PATH_ALLOWLIST = frozenset(
     {
         "/api/admin/product-events/export",
-        "/api/v1/agent-exchanges/send",
         "/api/v1/computers/{computer_id}/reset",
         "/api/artifacts/{artifact_id}/sheet/import",
         "/api/artifacts/{artifact_id}/sheet/reset",
@@ -99,6 +98,7 @@ _VERB_PATH_ALLOWLIST = frozenset(
         "/api/admin/session-analysis/run",
         # State transitions on governance resources
         "/api/metric-approvals/{metric_id}/revoke",
+        "/api/admin/artifact-data-approvals/{approval_id}/revoke",
         "/api/certified-queries/{query_id}/certification/revoke",
         # Memory-domain suggestion lifecycle — pending → approved/rejected
         # state-machine. Approve also creates the real memory_domains row as
@@ -318,6 +318,8 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         # existed. GET on the same path lists the caller's own uploads.
         "/api/chat/uploads",
         "/api/chat/{chat_id}/question-offer",
+        "/api/data-apps/{slug}/ui-commands",
+        "/api/chat/{chat_id}/decision-offer",
         "/api/admin/semantic-coverage/drafter-access",
         # Config upserts — update existing config, not create a new resource
         "/api/admin/server-config",
@@ -449,6 +451,9 @@ _PUBLIC_ADMIN_MUTATING: frozenset[str] = frozenset(
 )
 
 
+_RESOURCE_GRANT_GATED_ADMIN_PATHS: frozenset[str] = frozenset({"/api/admin/data-packages/access-requests/decision"})
+
+
 def test_admin_endpoints_all_require_admin(shared_app):
     from fastapi.routing import APIRoute
 
@@ -482,6 +487,8 @@ def test_admin_endpoints_all_require_admin(shared_app):
         if not route.path.startswith("/api/admin/"):
             continue
         if route.path in _PUBLIC_ADMIN_MUTATING and route.methods.isdisjoint({"GET", "HEAD", "OPTIONS"}):
+            continue
+        if route.path in _RESOURCE_GRANT_GATED_ADMIN_PATHS:
             continue
         gates = _ADMIN_GATES + _READ_ONLY_GATES if route.methods <= {"GET", "HEAD"} else _ADMIN_GATES
         if not _has_require_admin(route.dependant, gates):

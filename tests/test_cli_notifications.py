@@ -222,3 +222,20 @@ def test_delete_says_why_work_that_needs_you_stays(calls):
     result = runner.invoke(app, ["notifications", "delete", "needs"])
     assert result.exit_code == 1
     assert "still needs you" in result.output
+
+
+def test_show_prints_one_item_and_its_origin(monkeypatch):
+    monkeypatch.setattr(
+        mod,
+        "api_get",
+        lambda path, **kw: (
+            _resp(200, {**_ITEM, "deadline": "2026-10-06T10:10:00+00:00"})
+            if path == "/api/notifications/n1"
+            else _resp(404, {"detail": "notification_not_found"})
+        ),
+    )
+    shown = runner.invoke(app, ["notifications", "show", "n1"])
+    assert shown.exit_code == 0 and "Jana mentioned you" in shown.output and "2026-10-06T10:10" in shown.output
+    assert shown.output.rstrip().endswith("source: server")
+    assert json.loads(runner.invoke(app, ["notifications", "show", "n1", "--json"]).output)["source"] == "server"
+    assert runner.invoke(app, ["notifications", "show", "gone"]).exit_code == 1

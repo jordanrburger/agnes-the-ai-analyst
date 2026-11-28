@@ -20,6 +20,15 @@ IMPACT_PROPOSAL_COUNTS = (
 ROUTES_WINDOW_DAYS = 30
 ROUTE_FIELDS = ("model", "cascade_model", "source", "escalations", "format_failures")
 GRAPH_READS_WINDOW_DAYS = 90
+GRAPH_READ_ACTIONS = ("graph.search", "graph.neighbors", "graph.claims", "graph.edges", "graph.aggregate")
+GRAPH_COVERAGE_COUNTS = (
+    "units",
+    "flagged_units",
+    "rows",
+    "rows_quoted",
+    "rows_tied",
+    "second_pass_documents",
+)
 NODE_COUNTS = ("attributed", "attributed_succeeded", "unattributed", "unattributed_succeeded")
 
 
@@ -131,6 +140,32 @@ def _chat_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     return _columns(row), [row]
 
 
+def _ontology_summary() -> dict[str, Any]:
+    from connectors.sharepoint.facts_extraction import _ontology_models
+    from connectors.sharepoint.facts_ontology import ontology_vocabulary, render_ontology
+    from connectors.sharepoint.facts_prompt import (
+        attribute_detail_enabled,
+        prompt_fingerprint,
+        resolve_extraction_prompt,
+        system_prompt_in_force,
+    )
+
+    models = _ontology_models()
+    if not models:
+        return {"ontology_models": 0, "ontology_node_types": 0, "ontology_edge_types": 0, "ontology_fingerprint": ""}
+    node_types, edge_types = ontology_vocabulary(models)
+    prompt_text, _origin = resolve_extraction_prompt()
+    system_prompt = system_prompt_in_force(
+        prompt_text, render_ontology(models, attribute_detail=attribute_detail_enabled())
+    )
+    return {
+        "ontology_models": len(models),
+        "ontology_node_types": len(node_types),
+        "ontology_edge_types": len(edge_types),
+        "ontology_fingerprint": prompt_fingerprint(system_prompt),
+    }
+
+
 def _graph_size_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     from app.switches import switch_value
     from src.repositories import ops_export_repo
@@ -141,12 +176,37 @@ def _graph_size_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
         **dict.fromkeys(("nodes", "edges", "claims", "documents_with_claims"), 0),
         **totals,
         "graph_enabled": enabled,
+        **_ontology_summary(),
     }
     return _columns(row), [row]
 
 
+def _graph_coverage_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from app.switches import switch_value
+    from src.repositories import ops_export_repo
+
+    repo = ops_export_repo()
+    totals = repo.graph_coverage_totals()
+    with_claims = repo.graph_size_totals()["documents_with_claims"] if switch_value("graph") else 0
+    row = {
+        "documents_total": totals["documents_total"],
+        "documents_extracted": totals["documents_extracted"],
+        "documents_with_claims": with_claims,
+        **{name: totals[name] for name in GRAPH_COVERAGE_COUNTS},
+    }
+    return _columns(row), [row]
+
+
+def _graph_onboarding_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from src.repositories import ops_export_repo
+
+    return _listed(
+        ops_export_repo().graph_onboarding(actions=tuple(change_events.CHANGE_KINDS), reads=GRAPH_READ_ACTIONS)
+    )
+
+
 def _search_index_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
-    from src.ingest.embeddings import EMBED_DIM, embedding_model_name
+    from src.ingest.embeddings import embedding_dimension, embedding_model_name
     from src.repositories import ops_export_repo
 
     stats = ops_export_repo().search_index_stats()
@@ -154,12 +214,19 @@ def _search_index_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
         "pgvector_installed": stats["pgvector_installed"],
         "postgres_major": stats["postgres_major"],
         "embedding_model": embedding_model_name(),
-        "embedding_dimension": EMBED_DIM,
+        "embedding_dimension": embedding_dimension(),
         "chunks_total_estimate": stats["chunks_total_estimate"],
         "chunks_embedded_estimate": stats["chunks_embedded_estimate"],
         "artifact_sections_embedded_percent": stats["artifact_sections_embedded_percent"],
     }
     return _columns(row), [row]
+
+
+def _fast_path_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from src.corporate_memory.fast_path_report import fast_path_daily
+
+    first_day = datetime.now(UTC).date() - timedelta(days=GRAPH_READS_WINDOW_DAYS - 1)
+    return _listed(fast_path_daily(since=datetime.combine(first_day, time.min, tzinfo=UTC)))
 
 
 def _graph_reads_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
@@ -205,8 +272,14 @@ def read_instance_table(
         return _chat_table()
     if table == "graph_size":
         return _graph_size_table()
+    if table == "graph_coverage":
+        return _graph_coverage_table()
+    if table == "graph_onboarding":
+        return _graph_onboarding_table()
     if table == "graph_reads_daily":
         return _graph_reads_table()
+    if table == "fast_path_daily":
+        return _fast_path_table()
     if table == "search_index":
         return _search_index_table()
     if table in change_events.TABLES:

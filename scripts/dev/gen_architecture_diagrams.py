@@ -483,7 +483,7 @@ def figure_poster() -> str:
             (
                 "role: gateway",
                 [
-                    "ChatManager — sessions, turns, streaming sink, copresence",
+                    "ChatManager — sessions, turns, streaming sink",
                     "routing lease chat:{id} names the replica owning a sandbox",
                     "outbound replay stream + monotonic seq → reconnect w/ last_seq",
                     "inbound stream forwards commands to the owning replica",
@@ -551,7 +551,7 @@ def figure_poster() -> str:
     p.row(
         [
             (
-                "sandbox   Docker | kai-agent",
+                "sandbox   Docker",
                 [
                     "one per chat or agent session",
                     "workspace = the caller's stack:",

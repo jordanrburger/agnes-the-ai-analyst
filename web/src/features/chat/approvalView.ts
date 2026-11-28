@@ -39,6 +39,7 @@ export const APPROVAL_RECORD: Readonly<Record<ApprovalDecision, string>> = {
   timeout: 'Expired',
   cancelled: 'Not answered',
   unattended: 'Nobody could answer',
+  superseded: 'Not answered, you sent a new message',
 }
 
 export const STEP_APPROVAL: Readonly<Record<ApprovalDecision | 'waiting', string>> = {
@@ -49,6 +50,7 @@ export const STEP_APPROVAL: Readonly<Record<ApprovalDecision | 'waiting', string
   timeout: 'approval timed out',
   unattended: 'denied — nobody could answer',
   cancelled: 'not answered',
+  superseded: 'not answered, you sent a new message',
 }
 
 export const REFUSED_STEP: Readonly<Partial<Record<ApprovalDecision | 'waiting', string>>> = {

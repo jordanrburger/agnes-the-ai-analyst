@@ -1,4 +1,5 @@
 import { formatNumber } from './numberFormat'
+import { pluralize } from './pluralize'
 import {
   linkPath,
   METRICS,
@@ -40,6 +41,7 @@ export interface ExportCard {
   photo?: string
   dots?: readonly (string | null)[]
   dotsMore?: number
+  counts?: { people: number; agents: number; open: boolean }
 }
 
 export interface ExportKeyRow {
@@ -356,13 +358,12 @@ export function layoutToSvg(source: ExportSource): string {
   for (const link of links) {
     const on = ink.has(link.to)
     parts.push(
-      `<path d="${linkPath(link)}" fill="none" stroke="${on ? palette.accent : palette.borderStrong}" stroke-width="${on ? 2.5 : 1.5}" stroke-linejoin="round"/>`,
+      `<path d="${linkPath(link)}" fill="none" stroke="${on ? palette.accent : palette.borderStrong}" stroke-width="${on ? 1.5 : 1}" stroke-linejoin="round"/>`,
     )
   }
   for (const box of layout.boxes) {
     if (box.kind === 'more') {
       parts.push(
-        `<rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="10" fill="none" stroke="${palette.border}" stroke-dasharray="4 3"/>`,
         text(
           box.x + 12,
           box.y + box.h / 2 + 4,
@@ -375,19 +376,19 @@ export function layoutToSvg(source: ExportSource): string {
     }
     const card = cards.get(box.id)
     if (!card) continue
-    const fill = card.you ? palette.selected : card.accent ? palette.accentSoft : palette.surface
-    const stroke = ink.has(box.id) ? palette.accent : palette.border
+    const small = compact || box.h < m.cardH
+    const slim = box.h <= m.slimH
+    const fill = palette.surface
+    const stroke = card.you ? palette.accent : palette.borderStrong
     if (card.muted) parts.push('<g opacity="0.45">')
     parts.push(
-      `<rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="10" fill="${fill}" stroke="${stroke}"/>`,
+      slim
+        ? `<rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="10" fill="none"/>`
+        : `<rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="10" fill="${fill}" stroke="${stroke}"${card.you ? ' stroke-width="1.5"' : ''}/>`,
     )
-    if (card.unit)
-      parts.push(
-        `<rect x="${box.x}" y="${box.y + 8}" width="4" height="${box.h - 16}" rx="2" fill="${card.unit}"/>`,
-      )
-    const face = compact ? 28 : 36
+    const face = slim ? 20 : small ? 28 : 36
     const faceX = box.x + 14 + face / 2
-    const faceY = box.y + (compact ? box.h / 2 : 14 + face / 2)
+    const faceY = box.y + (small ? box.h / 2 : 14 + face / 2)
     if (card.photo) {
       const clip = `face-${escapeXml(box.id).replace(/[^a-zA-Z0-9_-]/g, '_')}`
       parts.push(
@@ -397,20 +398,30 @@ export function layoutToSvg(source: ExportSource): string {
     } else
       parts.push(
         `<circle cx="${faceX}" cy="${faceY}" r="${face / 2}" fill="${palette.border}"/>`,
-        `<text x="${faceX}" y="${faceY + 4}" font-size="${compact ? 11 : 12}" font-weight="600" text-anchor="middle" fill="${palette.text}">${escapeXml(card.initials)}</text>`,
+        `<text x="${faceX}" y="${faceY + 4}" font-size="${slim ? 9 : small ? 11 : 12}" font-weight="600" text-anchor="middle" fill="${palette.text}">${escapeXml(card.initials)}</text>`,
+      )
+    if (card.unit)
+      parts.push(
+        `<circle cx="${faceX}" cy="${faceY}" r="${face / 2 + 3}" fill="none" stroke="${card.unit}" stroke-width="2"/>`,
       )
     const left = box.x + 14 + face + 10
     const room = box.x + box.w - 10 - left
-    const titleY = box.y + (compact ? 22 : 26)
+    const titleY = box.y + (slim ? box.h / 2 + 4 : small ? box.h / 2 - 7 : 26)
     const strip = dotStrip(card, box.x + box.w - 10, titleY, palette)
     const titleRoom = strip.width > 0 ? room - strip.width - 14 : room
     parts.push(text(left, titleY, fitText(card.title, titleRoom, 13), 13, palette.text, 600))
     parts.push(...strip.parts)
-    if (card.sub)
+    if (card.sub && !slim)
       parts.push(
-        text(left, box.y + (compact ? 38 : 44), fitText(card.sub, room, 12), 12, palette.muted),
+        text(
+          left,
+          box.y + (small ? box.h / 2 + 9 : 44),
+          fitText(card.sub, room, 12),
+          12,
+          palette.muted,
+        ),
       )
-    if (card.note && !compact)
+    if (card.note && !small)
       parts.push(
         text(
           left,
@@ -420,6 +431,21 @@ export function layoutToSvg(source: ExportSource): string {
           card.noteTone ? palette.warning : palette.muted,
         ),
       )
+    if (card.counts) {
+      const words = [
+        card.counts.people > 0 ? formatNumber(card.counts.people) : '',
+        card.counts.agents > 0 ? pluralize(card.counts.agents, 'agent', 'agents') : '',
+      ]
+        .filter(Boolean)
+        .join(' + ')
+      const pillW = Math.max(24, Array.from(words).length * 11 * 0.6 + 14)
+      const pillX = box.x + box.w / 2 - pillW / 2
+      const pillY = box.y + box.h - 10
+      parts.push(
+        `<rect x="${pillX}" y="${pillY}" width="${pillW}" height="20" rx="10" fill="${card.counts.open ? palette.surface : palette.text}" stroke="${card.counts.open ? palette.borderStrong : palette.text}"/>`,
+        `<text x="${box.x + box.w / 2}" y="${pillY + 14}" font-size="11" font-weight="500" text-anchor="middle" fill="${card.counts.open ? palette.muted : palette.surface}">${escapeXml(words)}</text>`,
+      )
+    }
     if (card.muted) parts.push('</g>')
   }
   if (source.key && source.key.rows.length > 0)

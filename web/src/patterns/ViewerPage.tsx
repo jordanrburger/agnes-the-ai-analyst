@@ -185,12 +185,13 @@ export interface ViewerResize {
 
 const STAGE_MIN = 360
 
-function fit(width: Width, handle: HTMLElement, next: number): number {
+function fit(width: Width, handle: HTMLElement, next: number): number | null {
   const panel = handle.parentElement
   const shown = panel?.getBoundingClientRect().width ?? 0
   const stage = panel?.parentElement?.querySelector('.viewer-page__stage')?.getBoundingClientRect()
   const room = stage && stage.width > 0 ? shown + stage.width - STAGE_MIN : Infinity
-  return clamp(width, Math.min(next, Math.max(width.min, room)))
+  if (room < width.min) return null
+  return clamp(width, Math.min(next, room))
 }
 
 function useWidth(width: Width): ViewerResize {
@@ -202,14 +203,17 @@ function useWidth(width: Width): ViewerResize {
     },
     [],
   )
-  const commit = (handle: HTMLElement, next: number) => {
-    const value = fit(width, handle, next)
+  const save = (value: number) => {
     setPx(value)
     try {
       window.localStorage.setItem(width.key, String(value))
     } catch {
       return
     }
+  }
+  const commit = (handle: HTMLElement, next: number) => {
+    const value = fit(width, handle, next)
+    if (value !== null) save(value)
   }
   const shownWidth = (handle: HTMLElement) =>
     Math.round(handle.parentElement?.getBoundingClientRect().width || px)
@@ -223,12 +227,14 @@ function useWidth(width: Width): ViewerResize {
   }
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!drag.current) return
-    drag.current.last = fit(
+    const next = fit(
       width,
       event.currentTarget,
       drag.current.px + (event.clientX - drag.current.x) * width.grows,
     )
-    setPx(drag.current.last)
+    if (next === null) return
+    drag.current.last = next
+    setPx(next)
   }
   const end = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!drag.current) return
@@ -270,7 +276,7 @@ function useWidth(width: Width): ViewerResize {
         onPointerCancel={end}
         onLostPointerCapture={end}
         onKeyDown={onKeyDown}
-        onDoubleClick={(event) => commit(event.currentTarget, width.start)}
+        onDoubleClick={(event) => save(fit(width, event.currentTarget, width.start) ?? width.start)}
       />
     ),
   }
@@ -479,21 +485,25 @@ export function ViewerPage<T>({
                 onPanelChange(null)
               }}
               title={active.label}
-              tabs={{
-                label: 'Side panel',
-                value: active.value,
-                onChange: (value) => onPanelChange(value),
-                items: tabs.map((t) => ({
-                  value: t.value,
-                  label: t.count ? (
-                    <>
-                      {t.label} <span className="viewer-page__tab-count">{t.count}</span>
-                    </>
-                  ) : (
-                    t.label
-                  ),
-                })),
-              }}
+              tabs={
+                tabs.length > 1
+                  ? {
+                      label: 'Side panel',
+                      value: active.value,
+                      onChange: (value) => onPanelChange(value),
+                      items: tabs.map((t) => ({
+                        value: t.value,
+                        label: t.count ? (
+                          <>
+                            {t.label} <span className="viewer-page__tab-count">{t.count}</span>
+                          </>
+                        ) : (
+                          t.label
+                        ),
+                      })),
+                    }
+                  : undefined
+              }
               footer={active.footer}
             >
               {active.body}

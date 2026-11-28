@@ -278,7 +278,7 @@ def facts_type_map(
 @graph_app.command("facets")
 def facts_facets(
     types: Optional[str] = typer.Option(
-        None, "--types", help="Comma-separated fact types (default: client, industry, service_offering, doc_type)"
+        None, "--types", help="Comma-separated fact types (default: the first types of the instance ontology)"
     ),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="Max values per type"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),

@@ -15,13 +15,38 @@ import json
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
+
+from src.process_restart import (
+    OUTCOME_RETURNED,
+    TARGET_SCHEDULER,
+    TURN_LOOKBACK_SECONDS,
+    awaits_return,
+    turn_held_by_other,
+)
 
 # One key for every restart request: the cooldown check and the insert are
 # serialised across processes, so two concurrent clicks cannot both pass.
 _ADVISORY_LOCK_KEY = "agnes.process_restart_requests"
+_TURN_LOCK_KEY = "agnes.process_restart_turn"
+_LOCK_TIMEOUT = sa.text("SET LOCAL lock_timeout = '2s'")
 
 _COLUMNS = "id, target, lane, requested_by, requested_at, acks"
+
+_APPEND_ACK = sa.text(
+    """
+    UPDATE process_restart_requests
+    SET acks = acks || jsonb_build_array(
+        CAST(:entry AS jsonb)
+        || jsonb_build_object('acknowledged_at', to_jsonb(clock_timestamp()))
+    )
+    WHERE id = :id
+    """
+)
+
+
+def _append_ack(conn: Connection, request_id: int, entry: dict[str, Any]) -> int:
+    return conn.execute(_APPEND_ACK, {"id": request_id, "entry": json.dumps(entry)}).rowcount or 0
 
 
 def _row(row: Any) -> dict[str, Any]:
@@ -126,17 +151,83 @@ class ProcessRestartRequestsPgRepository:
         """Append one process's answer (``acknowledged_at`` stamped by the
         database). ``False`` when the request does not exist."""
         with self._engine.begin() as conn:
-            result = conn.execute(
+            return _append_ack(conn, request_id, entry) > 0
+
+    def claim_turn(self, request_id: int, entry: dict[str, Any], *, turn_timeout_seconds: float) -> bool | None:
+        """Append ``entry`` (a ``restarting`` answer) unless another app
+        process holds the turn on any recent request. A transaction-scoped
+        advisory lock serialises claimers; a claimer that finds it taken is
+        refused and tries again on its next poll. ``None`` when the request
+        does not exist or is too old to be claimed. The scheduler's own
+        restarts do not take part."""
+        with self._engine.begin() as conn:
+            if not conn.execute(
+                sa.text("SELECT pg_try_advisory_xact_lock(hashtext(:k))"), {"k": _TURN_LOCK_KEY}
+            ).scalar():
+                return False
+            conn.execute(_LOCK_TIMEOUT)
+            claimable = conn.execute(
+                sa.text(
+                    """
+                    SELECT 1 FROM process_restart_requests
+                    WHERE id = :id AND requested_at > clock_timestamp() - make_interval(secs => :max_age)
+                    FOR UPDATE
+                    """
+                ),
+                {"id": request_id, "max_age": TURN_LOOKBACK_SECONDS - 2 * turn_timeout_seconds},
+            ).first()
+            if claimable is None:
+                return None
+            rows = conn.execute(
+                sa.text(
+                    """
+                    SELECT acks, clock_timestamp() AS now FROM process_restart_requests
+                    WHERE requested_at > clock_timestamp() - make_interval(secs => :lookback)
+                      AND target <> :scheduler
+                    """
+                ),
+                {"lookback": TURN_LOOKBACK_SECONDS, "scheduler": TARGET_SCHEDULER},
+            ).all()
+            if any(
+                turn_held_by_other(list(r.acks or []), entry["process_id"], now=r.now, timeout_s=turn_timeout_seconds)
+                for r in rows
+            ):
+                return False
+            appended = conn.execute(
                 sa.text(
                     """
                     UPDATE process_restart_requests
                     SET acks = acks || jsonb_build_array(
                         CAST(:entry AS jsonb)
-                        || jsonb_build_object('acknowledged_at', to_jsonb(CURRENT_TIMESTAMP))
+                        || jsonb_build_object('acknowledged_at', to_jsonb(clock_timestamp()))
                     )
-                    WHERE id = :id
+                    WHERE id = :id AND requested_at > clock_timestamp() - make_interval(secs => :max_age)
                     """
                 ),
-                {"id": request_id, "entry": json.dumps(entry)},
-            )
-        return (result.rowcount or 0) > 0
+                {
+                    "id": request_id,
+                    "entry": json.dumps(entry),
+                    "max_age": TURN_LOOKBACK_SECONDS - 2 * turn_timeout_seconds,
+                },
+            ).rowcount
+        return True if appended else None
+
+    def report_returned(self, process_id: str) -> list[int]:
+        """Answer ``returned`` on every recent request where ``process_id``
+        took its turn and has not answered since; returns their ids."""
+        with self._engine.begin() as conn:
+            conn.execute(_LOCK_TIMEOUT)
+            rows = conn.execute(
+                sa.text(
+                    """
+                    SELECT id, acks FROM process_restart_requests
+                    WHERE requested_at > clock_timestamp() - make_interval(secs => :lookback)
+                    ORDER BY id
+                    """
+                ),
+                {"lookback": TURN_LOOKBACK_SECONDS},
+            ).all()
+            ids = [int(r.id) for r in rows if awaits_return(list(r.acks or []), process_id)]
+            for request_id in ids:
+                _append_ack(conn, request_id, {"process_id": process_id, "outcome": OUTCOME_RETURNED})
+        return ids

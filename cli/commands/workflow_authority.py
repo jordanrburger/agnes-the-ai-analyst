@@ -48,7 +48,10 @@ def workflow_readiness(
     ),
     no_probe: bool = typer.Option(False, "--no-probe", help="Skip the live check of the connections."),
     acknowledge: list[str] = typer.Option(
-        [], "--acknowledge", help="pair_id of a disclosure to acknowledge; repeatable."
+        [],
+        "--acknowledge",
+        help="Id of a destination to acknowledge (ack_..., one per destination; a pair_... id covers one pair); "
+        "repeatable.",
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -106,8 +109,17 @@ def _echo_readiness(body: dict[str, Any]) -> None:
             where = f" {check['path']}" if check["path"] else ""
             typer.echo(f"  {_STATUS_MARK[check['status']]}{where}: {check['message']} [{check['code']}]")
             _echo_fix(check)
-    for pair in body["disclosure"]["acknowledgements_required"]:
-        typer.echo(f"  acknowledge with --acknowledge {pair['pair_id']}: {pair['text']}")
+    disclosure = body.get("disclosure") or {}
+    for item in disclosure.get("acknowledgements") or disclosure.get("acknowledgements_required") or []:
+        ack = item.get("acknowledgement_id") or item.get("pair_id")
+        typer.echo(f"  acknowledge with --acknowledge {ack}: {item['text']}")
+
+
+def _not_activated_reason(readiness: dict[str, Any]) -> str:
+    pending = (readiness.get("disclosure") or {}).get("acknowledgements_required") or []
+    if pending and not readiness.get("blocking_count"):
+        return "confirm each destination listed below with --acknowledge <ack_id>, then activate again."
+    return "fix the checks listed below, then activate again."
 
 
 def _echo_fix(check: dict[str, Any]) -> None:
@@ -129,7 +141,10 @@ def workflow_activate(
         None, "--version", min=1, help="The version to activate; the latest by default."
     ),
     acknowledge: list[str] = typer.Option(
-        [], "--acknowledge", help="pair_id of a disclosure to acknowledge; repeatable."
+        [],
+        "--acknowledge",
+        help="Id of a destination to acknowledge (ack_..., one per destination; a pair_... id covers one pair); "
+        "repeatable.",
     ),
     note: str | None = typer.Option(
         None, "--note", help="Why this version is activated (at most 500 characters; visible to readers)."
@@ -138,6 +153,13 @@ def workflow_activate(
         None,
         "--expected-active",
         help="The current_activation_id readiness showed, or 'none' if nothing was active; refused if it moved.",
+    ),
+    grant_job: str | None = typer.Option(
+        None,
+        "--grant-job",
+        metavar="APP/JOB",
+        help="Service workflows (admins): grant this job of this app in the same step, so the version that was "
+        "active never runs with a grant it does not start.",
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -148,6 +170,12 @@ def workflow_activate(
     payload: dict[str, Any] = {"acknowledged": list(acknowledge)}
     if version is not None:
         payload["version"] = version
+    if grant_job is not None:
+        app, _, job = grant_job.partition("/")
+        if not app or not job:
+            typer.echo("--grant-job takes APP/JOB, for example wf-demo-sync/sync.", err=True)
+            raise typer.Exit(2)
+        payload["job_grant"] = {"app": app, "job": job}
     if note is not None:
         payload["note"] = note
     if expected_active is not None:
@@ -158,15 +186,19 @@ def workflow_activate(
         and isinstance(resp.json().get("detail"), dict)
         and resp.json()["detail"].get("readiness")
     ):
-        if _print(resp.json()["detail"]["readiness"], as_json):
+        readiness = resp.json()["detail"]["readiness"]
+        if _print(readiness, as_json):
             raise typer.Exit(1)
-        _echo_readiness(resp.json()["detail"]["readiness"])
+        typer.echo(f"Not activated: {_not_activated_reason(readiness)}")
+        _echo_readiness(readiness)
         raise typer.Exit(1)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
     if _print(body, as_json):
         return
+    if grant_job is not None:
+        typer.echo(f"Granted job {grant_job.partition('/')[2]} of app {grant_job.partition('/')[0]}.")
     typer.echo(
         f"Activated v{body['version_number']} ({body['definition_digest']}), authority epoch {body['authority_epoch']}"
     )
@@ -188,7 +220,7 @@ def workflow_grant_job(
     job: str = typer.Argument(..., metavar="JOB", help="The job's name in the app's jobs.json."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Grant an instance workflow the one service app job it may start (admins)."""
+    """Grant a service workflow the one service app job it may start (admins)."""
     resp = api_put(f"/api/workflows/{artifact_id}/job-grant", json={"app": app, "job": job})
     if resp.status_code != 200:
         _fail(resp)
@@ -199,7 +231,7 @@ def workflow_grant_job(
 
 @workflow_app.command("revoke-job", rich_help_panel="Admin")
 def workflow_revoke_job(artifact_id: str = _WORKFLOW):
-    """Revoke an instance workflow's job grant (admins).
+    """Revoke a service workflow's job grant (admins).
 
     New runs can no longer start the job.
     """

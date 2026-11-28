@@ -28,7 +28,7 @@ import json
 import os
 import re
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
-from typing import Any
+from typing import Any, Literal
 
 import pydantic
 import pydantic_core
@@ -459,7 +459,7 @@ def protect_knowledge_content(payload: dict, *, search: bool = False) -> dict:
                 **hit,
                 **{
                     field: fence_untrusted(hit[field])
-                    for field in (*SEARCH_TEXT_FIELDS, "filename", "section_path", "section", "title", "name")
+                    for field in (*SEARCH_TEXT_FIELDS, "filename", "path", "section_path", "section", "title", "name")
                     if isinstance(hit.get(field), str) and hit[field]
                 },
             }
@@ -1196,7 +1196,9 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
     "artifact_render": "Create A Browser Render Of A Page",
+    "brain_page": "Read A Brain Page",
     "monitoring_sets": "List Indicator Sets",
+    "admin_scheduled_jobs": "List Built-in Jobs",
     "monitoring_set_get": "Read An Indicator Set",
     "monitoring_set_save": "Update An Indicator Set",
     "monitoring_set_delete": "Delete An Indicator Set",
@@ -1212,14 +1214,21 @@ TITLE_OVERRIDES: dict[str, str] = {
     "monitoring_snooze": "Update Finding Snooze",
     "monitoring_delivered": "Update Finding Delivery Receipts",
     "connection_offer": "Show A Connection Card In Chat",
+    "package_access_offer": "Show A Package Access Card In Chat",
     "connections_list": "List Connections For This Chat",
     "artifact_space_curate": "Update Space Organization",
     "artifact_space_map": "Read Space Map",
+    "artifact_review": "List Artifacts For Clean-up Review",
+    "artifact_review_trash": "Move Artifacts To The Trash",
     "artifact_page_convert_media": "Update Inline Media Of An Artifact Page",
     "artifact_edit": "Update An Artifact With Edit Operations",
     "artifact_outline": "Read The Editable Text Of An Artifact Version",
     "artifact_part_read": "Read One Part Of A Composed Artifact Version",
     "artifact_lock": "Update The Look Lock Of A Composed Artifact",
+    "artifact_working_copy_get": "Read The Caller's Working Copy Of An Artifact",
+    "artifact_working_copy_publish": "Publish The Caller's Working Copy Of An Artifact",
+    "artifact_working_copy_discard": "Delete The Caller's Working Copy Of An Artifact",
+    "artifact_working_copy_restore": "Restore A Revision Of The Caller's Working Copy",
     "artifact_page_reserve_ids": "Get Reserved Ids For New Artifact Pages",
     "workflow_activate": "Activate A Workflow",
     "workflow_restore": "Restore A Workflow Version",
@@ -1244,7 +1253,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "directory_unit": "Read A Unit Of The Directory",
     "admin_directory_sync_status": "Read The Directory Sync Status",
     "admin_directory_sync_run": "Run The Directory Sync Now",
-    "directory_search": "Search People And Agents In The Directory",
+    "directory_search": "Search People, Agents And Absences In The Directory",
     "directory_units": "Read The Units Of The Directory",
     "directory_reporting_lines": "Read The Reporting Lines",
     "directory_groups": "List The Groups In The Directory",
@@ -1312,27 +1321,12 @@ TITLE_OVERRIDES: dict[str, str] = {
     "wallet_access_share": "Update Purchased Access Sharing",
     "wallet_access_usage": "Get Purchased Access Usage",
     "post_to_conversation": "Report To A Person's Conversation",
+    "message_agent": "Send A Message To Another Agent",
     "task_continue": "Open Or Continue A Task For A Subject",
     "agent_task_list": "List My Agent's Tasks",
-    "ask_colleague_agent": "Ask Another Person's Agent",
     "colleagues_find": "Find A Colleague In Agnes",
-    "channel_reply_propose": "Propose A Reply To Another Person's Agent",
-    "channel_reply_send": "Answer Another Person's Agent",
-    "channel_thread_wait": "Wait For A New Message In A Channel Thread",
     "my_sharing_rules_get": "Read What I May Share With Other People's Agents",
     "my_sharing_rules_set": "Set What I May Share With Other People's Agents",
-    "agent_exchanges_list": "List Questions Between My Agents And Others'",
-    "agent_exchange_get": "Read A Question Between Agents",
-    "agent_exchange_answer": "Approve Or Decline A Reply To Another Person's Agent",
-    "agent_exchange_reply": "Send My Owner's Answer To Another Person's Agent",
-    "agent_exchange_withdraw": "Withdraw A Question I Asked Another Person's Agent",
-    "hand_off_to_agent": "Hand Work To Another Of My Owner's Agents",
-    "agent_handoffs_list": "List Work Handed Between My Owner's Agents",
-    "agent_handoff_chains_list": "List My Chains Of Handed-Off Agent Work",
-    "agent_handoff_chain_get": "Show One Chain Of Handed-Off Agent Work",
-    "agent_handoff_chain_stop": "Stop A Chain Of Handed-Off Agent Work",
-    "agent_handoff_deny": "Decline A Handoff Waiting For My Permission",
-    "agent_handoff_permissions_list": "List Which Of My Agents May Hand Work To Which",
     "approval_level_get": "Get How Much My Agents May Do Without Asking",
     "ask_contact": "Ask A Contact A Question About My Task",
     "task_wait": "Pause My Task Until A Later Time",
@@ -1345,6 +1339,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "my_settings_undo": "Apply The Previous Version Of My Agent's Setup",
     "agent_settings_update": "Update An Agent's Settings For Its Owner",
     "agent_settings_undo": "Restore An Agent's Settings Before A Change Made In This Chat",
+    "agent_settings_withdraw": "Withdraw A Settings Change Proposed In This Chat",
     "agent_creation_undo": "Delete An Agent Just Made In This Chat",
     "agent_settings_get": "Read An Agent's Settings And What Each Accepts",
     "agent_responsibilities_propose": "Propose What This Agent Answers For",
@@ -1363,7 +1358,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_runs": "List An Agent's Runs",
     "agent_attention": "List Runs Waiting On You",
     "agent_schedules": "List Your Scheduled Runs",
-    "agent_schedule_propose": "Propose A Schedule Change For The Owner To Apply",
+    "agent_schedule_propose": "Create Or Change This Agent's Schedules",
     "agent_schedule_list": "List This Agent's Schedules And Proposals",
     "agent_computer": "Show The Computer An Agent Works On",
     "computer_request_person": "Ask Your Owner To Take Over The Computer",
@@ -1438,7 +1433,14 @@ TITLE_OVERRIDES: dict[str, str] = {
     "data_app_query_cost": "Get Data App Query Cost",
     "data_app_views_list": "List Data App Views",
     "data_app_view_read": "Read Data App View",
+    "data_app_signals": "List Data App Signals",
+    "data_app_signals_publish": "Publish Data App Signals",
+    "data_app_signals_follow": "Set Data App Signals",
+    "data_app_signals_refresh": "Refresh Data App Signals",
     "data_app_action_call": "Run A Data App Action",
+    "data_app_ui_command": "Run A Data App Screen Step",
+    "data_app_action_read": "Read Through A Data App Action",
+    "data_app_ui_step": "Run A Safe Data App Screen Step",
     "data_app_agent_info": "Get Data App Agent Info",
     "data_app_secret_unset": "Remove Data App Secret",
     "data_app_readiness": "Check Data App Readiness",
@@ -1719,6 +1721,9 @@ def progressive_tool(
         open_world: True when the tool reaches systems outside Agnes, so its
             effects cannot be enumerated up front.
         title: Override the auto-derived human-readable title.
+        content_origin: Where the tool's result text comes from. ``agnes`` is
+            Agnes's own data; ``web``, ``exchange`` and ``connector`` are
+            content written outside Agnes.
     """
 
     def tool(
@@ -1728,8 +1733,12 @@ def progressive_tool(
         idempotent: bool | None = None,
         open_world: bool = False,
         title: str | None = None,
+        content_origin: Literal["agnes", "web", "exchange", "connector"] | None = None,
     ) -> Callable[[Callable], Callable]:
         def decorate(fn: Callable) -> Callable:
+            TOOL_CONTENT_ORIGIN[fn.__name__] = content_origin or ("web" if open_world else "agnes")
+            if open_world and content_origin is None:
+                OPEN_WORLD_WITHOUT_ORIGIN.add(fn.__name__)
             full = inspect.cleandoc(fn.__doc__ or "").strip()
             summary, has_more = summarize_docstring(full)
             description = summary or fn.__name__
@@ -1755,16 +1764,16 @@ def progressive_tool(
     return tool
 
 
+TOOL_CONTENT_ORIGIN: dict[str, str] = {}
+OPEN_WORLD_WITHOUT_ORIGIN: set[str] = set()
+
 DEFAULT_PASSTHROUGH_MAX_CHARS = 100_000
 MIN_PASSTHROUGH_MAX_CHARS = 1_000
 
 
 def passthrough_max_chars() -> int:
     from app.instance_config import get_value
-    from app.switches import switch_value
 
-    if not switch_value("mcp_passthrough_cap"):
-        return 0
     try:
         configured = int(get_value("mcp", "passthrough_max_chars", default=DEFAULT_PASSTHROUGH_MAX_CHARS))
     except (TypeError, ValueError):

@@ -1306,14 +1306,8 @@ class TestAConnectionSignInIsNamed:
 
         return run
 
-    @pytest.mark.parametrize(
-        ("plugins", "href"),
-        [
-            (False, "/library?view=connections&sel=mcp_source%3Anotion"),
-            (True, "/plugins?sel=mcp_source%3Anotion"),
-        ],
-    )
-    def test_an_expired_sign_in_is_named_with_its_fix(self, reach, statuses, monkeypatch, plugins, href):
+    @pytest.mark.parametrize("plugins", [False, True])
+    def test_an_expired_sign_in_is_named_with_its_fix(self, reach, statuses, monkeypatch, plugins):
         monkeypatch.setattr("app.instance_config.get_plugins_destination_enabled", lambda: plugins)
         statuses([{"id": "notion", "name": "Notion", "has_secret": False, "stored": True}])
         out = reach(
@@ -1323,14 +1317,14 @@ class TestAConnectionSignInIsNamed:
             scope={"a1": [{"item_type": "connection", "item_id": "notion"}]},
         )
         assert out["revenue"]["connection_issues"] == [
-            {"name": "Notion", "state": "expired", "href": href}
+            {"name": "Notion", "state": "expired", "href": "/settings/connections?source=notion"}
         ]
 
     @pytest.mark.parametrize(
         ("stored", "state", "href"),
         [
             (False, "not_connected", "/api/mcp/sources/slack/oauth/authorize"),
-            (True, "expired", "/library?view=connections&sel=mcp_source%3Aslack"),
+            (True, "expired", "/settings/connections?source=slack"),
         ],
     )
     def test_only_a_never_connected_oauth_source_links_straight_to_sign_in(

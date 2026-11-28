@@ -55,7 +55,7 @@ def test_help_for_the_whole_command_tree_needs_none_of_the_packages_the_app_edit
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_NO_UPDATE_CHECK", "1")
 
-    with app_edition_exclusions_blocked(fresh_modules=True) as attempts:
+    with app_edition_exclusions_blocked(fresh_modules=True, only_current_thread=True) as attempts:
         import cli.main as fresh_main
 
         root = get_command(fresh_main.app)
@@ -76,6 +76,7 @@ def test_help_for_the_whole_command_tree_needs_none_of_the_packages_the_app_edit
         (["query", "select 1", "--format", "json"], "query", True),
         (["query", "select 1", "-f", "json"], "query", True),
         (["admin", "group", "list", "--json"], "admin group list", True),
+        (["profile", "remove", "work", "--json"], "profile remove", True),
         (["query", "--", "--json"], "query", False),
     ],
 )
@@ -113,6 +114,10 @@ def test_the_commands_the_app_runs_and_every_help_page_are_not_refused(app_bundl
     code, out, _ = _run_main(monkeypatch, capsys, "status", "--json")
     assert code == 0
     assert json.loads(out)["signed_in"] is False
+
+    code, out, _ = _run_main(monkeypatch, capsys, "profile", "list", "--json")
+    assert code == 0
+    assert "profiles" in json.loads(out)
 
     code, _, _ = _run_main(monkeypatch, capsys, "query", "--help")
     assert code == 0

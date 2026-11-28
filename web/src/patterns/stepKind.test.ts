@@ -14,7 +14,6 @@ describe('stepKind', () => {
     ['mcp__agnes__artifact_create', '', 'artifacts'],
     ['mcp__agnes__data_app_deploy', '', 'apps'],
     ['mcp__agnes__agnes_data_app_preview', '', 'apps'],
-    ['delegate_to_agent', '', 'agents'],
     ['Skill', '', 'skills'],
     ['mcp__agnes__wallet_paid_fetch', '', 'wallet'],
     ['mcp__agnes__knowledge_digest_get', '', 'knowledge'],
@@ -61,9 +60,8 @@ describe('stepKind', () => {
     expect(stepKind('mcp__agnes-wallet__paid_fetch')).toBe('wallet')
   })
 
-  it('reads Kai host tools and native delegation as built in', () => {
+  it('reads Kai host tools as built in', () => {
     expect(stepKind('mcp__host__query')).toBe('data')
     expect(stepKind('mcp__host__remember')).toBe('memory')
-    expect(stepKind('mcp__agnes-delegation__delegate_to_agent')).toBe('agents')
   })
 })

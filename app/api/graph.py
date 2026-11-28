@@ -275,14 +275,39 @@ class GraphAggregateOut(BaseModel):
     units: Optional[List[GraphAggregateUnit]] = None
 
 
-DEFAULT_FACET_TYPES = ("client", "industry", "service_offering", "doc_type")
+DEFAULT_FACET_COUNT = 4
+MAX_FACET_TYPES = 12
+
+
+def configured_facet_types() -> list[str]:
+    from app.instance_config import get_value
+
+    configured = get_value("graph", "facet_types", default=None)
+    if isinstance(configured, (list, tuple)):
+        return [str(t) for t in configured][:MAX_FACET_TYPES]
+    return []
+
+
+def ontology_facet_types() -> list[str]:
+    from src.repositories.graph_resolution_pg import ontology_vocabulary
+
+    try:
+        vocabulary = ontology_vocabulary()
+    except Exception:
+        logger.warning("graph facets: ontology types unavailable, no default facets", exc_info=True)
+        return []
+    return [t for t in vocabulary.node_types if t not in vocabulary.person_types]
+
+
+def default_facet_types() -> list[str]:
+    return configured_facet_types() or ontology_facet_types()[:DEFAULT_FACET_COUNT]
 
 
 @router.get("/facets")
 def facts_facets(
     types: Optional[str] = Query(
         default=None,
-        description="Comma-separated fact types to facet on. Defaults to the Library's four.",
+        description="Comma-separated fact types to facet on. Defaults to the first types of the instance's own ontology.",
         max_length=200,
     ),
     limit_per_type: int = Query(default=50, ge=1, le=200),
@@ -291,9 +316,9 @@ def facts_facets(
     """Filterable entity values per type, with a document count each — what
     the Library's filter menu offers instead of hand-entered tags.
 
-    The vocabulary comes from the extraction pass (client, industry, service
-    offering, document type), so it is maintained by ingestion rather than by
-    somebody remembering to tag a file.
+    The vocabulary comes from the extraction pass and the instance's own
+    ontology, so it is maintained by ingestion rather than by somebody
+    remembering to tag a file.
 
     Gated exactly as :func:`facts_search` is: a facet lists only subjects
     this caller could reach, and each `document_count` counts only documents
@@ -302,17 +327,23 @@ def facts_facets(
     collection they cannot open. Response: ``{"facets": {type: [{"subject_id",
     "label", "document_count"}]}}``.
     """
-    wanted = [t.strip() for t in types.split(",") if t.strip()] if types else list(DEFAULT_FACET_TYPES)
-    if not wanted:
+    requested = [t.strip() for t in types.split(",") if t.strip()] if types else []
+    if types and not requested:
         raise HTTPException(status_code=422, detail="no facet types requested")
-    if len(wanted) > 12:
-        raise HTTPException(status_code=422, detail="too many facet types (max 12)")
+    if len(requested) > MAX_FACET_TYPES:
+        raise HTTPException(status_code=422, detail=f"too many facet types (max {MAX_FACET_TYPES})")
+    repo = graph_repo()
+    wanted = requested or default_facet_types()
+    if not wanted:
+        return {"facets": {}}
     try:
-        facets = graph_repo().facet_values(scope, types=wanted, limit_per_type=limit_per_type)
+        facets = repo.facet_values(scope, types=wanted, limit_per_type=limit_per_type)
     except GraphQueryTimeout as exc:
-        raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)})
+        raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)}) from exc
     except LibraryReadTimeoutMisconfigured as exc:
         raise HTTPException(status_code=503, detail={"reason": exc.reason, "hint": str(exc)}) from None
+    if not requested:
+        facets = {t: values for t, values in facets.items() if values}
     turn_marks.note_graph_result(scope, facets)
     return {"facets": facets}
 
@@ -341,7 +372,7 @@ def facts_type_map(scope: ReadScope = Depends(get_read_scope)) -> Dict[str, Any]
     try:
         counts, edge_counts = type_map_counts(graph_repo(), scope)
     except GraphQueryTimeout as exc:
-        raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)})
+        raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)}) from exc
     except LibraryReadTimeoutMisconfigured as exc:
         raise HTTPException(status_code=503, detail={"reason": exc.reason, "hint": str(exc)}) from None
     return {
@@ -393,11 +424,11 @@ def facts_search(
             include_claims=body.include_claims,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except GraphQueryTimeout as exc:
         # Typed + hinted (command-ux.md): the repository's message IS the
         # next step. Never a bare 500 carrying the driver text.
-        raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)})
+        raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)}) from exc
     user_id, _email = identity_for_audit(user)
     log_safe(
         user_id=user_id,
@@ -436,8 +467,8 @@ def facts_neighbors(
             limit=body.limit,
             include_claims=body.include_claims,
         )
-    except SubjectNotFound:
-        raise HTTPException(status_code=404, detail="fact_not_found")
+    except SubjectNotFound as exc:
+        raise HTTPException(status_code=404, detail="fact_not_found") from exc
     user_id, _email = identity_for_audit(user)
     log_safe(
         user_id=user_id,
@@ -485,9 +516,9 @@ def facts_edges(
             include_claims=body.include_claims,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except GraphQueryTimeout as exc:
-        raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)})
+        raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)}) from exc
     user_id, _email = identity_for_audit(user)
     log_safe(
         user_id=user_id,
@@ -522,15 +553,15 @@ def facts_aggregate(
     try:
         result = graph_repo().aggregate(scope, graph_aggregate.parse_spec(body.model_dump(by_alias=True)))
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except graph_aggregate.AggregateBusy as exc:
         raise HTTPException(
             status_code=429, detail={"reason": exc.reason, "hint": str(exc)}, headers={"Retry-After": "5"}
-        )
+        ) from exc
     except graph_aggregate.AggregateUnavailable as exc:
-        raise HTTPException(status_code=409, detail={"reason": exc.reason, "hint": str(exc)})
+        raise HTTPException(status_code=409, detail={"reason": exc.reason, "hint": str(exc)}) from exc
     except GraphQueryTimeout as exc:
-        raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)})
+        raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)}) from exc
     user_id, _email = identity_for_audit(user)
     log_safe(
         user_id=user_id,
@@ -580,10 +611,10 @@ def facts_claims(
     # repo read method filters by the caller (spec §5), tested S1-S6.
     try:
         result = graph_repo().claims(scope, subject_id, limit=limit)
-    except SubjectNotFound:
-        raise HTTPException(status_code=404, detail="fact_not_found")
+    except SubjectNotFound as err:
+        raise HTTPException(status_code=404, detail="fact_not_found") from err
     except GraphQueryTimeout as exc:
-        raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)})
+        raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)}) from exc
     user_id, _email = identity_for_audit(user)
     log_safe(
         user_id=user_id,
@@ -1061,19 +1092,19 @@ def _facts_ingest_core(body: GraphIngestRequest, user, *, run_orphan_sweep: bool
             run_orphan_sweep=run_orphan_sweep,
         )
     except IngestBatchTooLarge as exc:
-        raise HTTPException(status_code=413, detail=exc.detail)
+        raise HTTPException(status_code=413, detail=exc.detail) from exc
     except IngestDocumentExceedsClaimCap as exc:
         raise HTTPException(
             status_code=422,
             detail={"reason": "document_exceeds_claim_cap", "doc_id": exc.doc_id, "count": exc.count},
-        )
+        ) from exc
     except IngestUnresolvedDocIds as exc:
-        raise HTTPException(status_code=400, detail={"reason": "unresolved_doc_ids", "doc_ids": exc.unresolved})
+        raise HTTPException(status_code=400, detail={"reason": "unresolved_doc_ids", "doc_ids": exc.unresolved}) from exc
     except IngestReservedStableId as exc:
         raise HTTPException(
             status_code=400,
             detail={"reason": "reserved_source_stable_id", "stable_ids": exc.stable_ids},
-        )
+        ) from exc
 
     user_id, _email = identity_for_audit(user)
     log_safe(

@@ -33,6 +33,7 @@ function tools(): BindingTools {
   return {
     kinds: ['agent', 'person', 'email'],
     create: vi.fn(),
+    put: vi.fn(),
     change: vi.fn(),
     add: vi.fn(),
     remove: vi.fn(),

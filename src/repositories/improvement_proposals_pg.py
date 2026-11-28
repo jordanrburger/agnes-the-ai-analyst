@@ -32,6 +32,8 @@ EVIDENCE_KIND_RECHECK = "recheck"
 EVIDENCE_KIND_REVIEWER = "reviewer"
 EVIDENCE_KIND_PROMOTION = "promotion"
 PROMOTION_WITHDRAWN = "promotion_withdrawn"
+SIGNAL_WITHDRAWN = "signal_withdrawn"
+DIRECT_SIGNAL_KEY = "direct_signal_id"
 EVIDENCE_KINDS = (
     "signal",
     "legacy_item",
@@ -231,6 +233,17 @@ def _lock_live_promotions(conn: Connection, evidence: Sequence[dict]) -> None:
     for key in sorted(promoted):
         if not _promotion_live(conn, promoted[key]):
             raise ValueError(PROMOTION_WITHDRAWN)
+    direct = sorted({str(item[DIRECT_SIGNAL_KEY]) for item in evidence if item.get(DIRECT_SIGNAL_KEY)})
+    if direct:
+        signals = MemorySignal.__table__
+        live = conn.execute(
+            sa.select(signals.c.id)
+            .where(signals.c.id.in_(direct), signals.c.withdrawn_at.is_(None))
+            .order_by(signals.c.id)
+            .with_for_update()
+        ).all()
+        if len(live) != len(direct):
+            raise ValueError(SIGNAL_WITHDRAWN)
 
 
 def statement_fingerprint(text: Any) -> str:
@@ -255,8 +268,8 @@ def _evidence_key(evidence: dict[str, Any]) -> str:
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:32]
 
 
-def _captured_by(column: Any, conversation_end: datetime, earlier_ends: bool) -> Any:
-    return column <= conversation_end if earlier_ends else column == conversation_end
+def _captured_by(column: Any, conversation_end: datetime) -> Any:
+    return column <= conversation_end
 
 
 class ImprovementProposalsPgRepository:
@@ -360,6 +373,9 @@ class ImprovementProposalsPgRepository:
             self._refresh_support(c, proposal_id)
             return self._get(c, proposal_id)
 
+    def lock_live_evidence(self, evidence: Sequence[dict], *, conn: Connection) -> None:
+        _lock_live_promotions(conn, evidence)
+
     def add_evidence(self, proposal_id: str, evidence: Sequence[dict], *, conn: Connection | None = None) -> int:
         with self._conn(conn) as c:
             _lock_live_promotions(c, evidence)
@@ -417,14 +433,13 @@ class ImprovementProposalsPgRepository:
         conn: Connection,
         keep: Callable[[dict[str, Any]], bool] | None = None,
         subjects: Mapping[tuple[str, str], str | None] | None = None,
-        earlier_ends: bool = False,
     ) -> dict[str, list[dict[str, Any]]]:
         evidence = self._evidence
         candidates = sa.and_(
             evidence.c.source == source,
             evidence.c.thread_id == thread_id,
             evidence.c.evidence_kind == EVIDENCE_KIND_SIGNAL,
-            _captured_by(evidence.c.conversation_end, conversation_end, earlier_ends),
+            _captured_by(evidence.c.conversation_end, conversation_end),
             evidence.c.withdrawn_at.is_(None),
         )
         conn.execute(
@@ -452,8 +467,7 @@ class ImprovementProposalsPgRepository:
                 values = {field: replacement.get(field) for field in _REPOINTED_FIELDS}
                 values["statement"] = values["statement"] or ""
                 values["evidence_quote"] = values["evidence_quote"] or ""
-                if earlier_ends:
-                    values["conversation_end"] = conversation_end
+                values["conversation_end"] = conversation_end
                 if row["kept_reason"] is None and all(values[field] == row[field] for field in values):
                     continue
                 values["kept_reason"] = None
@@ -467,7 +481,7 @@ class ImprovementProposalsPgRepository:
                     )
                     held.pop(row["evidence_key"], None)
                     held[new_key] = {"id": row["id"], "withdrawn": False}
-                elif holder["withdrawn"] and earlier_ends and row["conversation_end"] != conversation_end:
+                elif holder["withdrawn"] and row["conversation_end"] != conversation_end:
                     conn.execute(
                         sa.update(evidence).where(evidence.c.id == row["id"]).values(withdrawn_at=sa.func.now())
                     )
@@ -514,7 +528,6 @@ class ImprovementProposalsPgRepository:
         conversation_end: datetime,
         conn: Connection,
         reader: MemoryReader,
-        earlier_ends: bool = False,
     ) -> list[dict[str, Any]]:
         reader.require_organisation()
         evidence = self._evidence
@@ -526,7 +539,7 @@ class ImprovementProposalsPgRepository:
                 evidence.c.source == source,
                 evidence.c.thread_id == thread_id,
                 evidence.c.evidence_kind == EVIDENCE_KIND_SIGNAL,
-                _captured_by(evidence.c.conversation_end, conversation_end, earlier_ends),
+                _captured_by(evidence.c.conversation_end, conversation_end),
                 evidence.c.withdrawn_at.is_(None),
                 evidence.c.kept_reason.is_not(None),
             )
@@ -1271,9 +1284,13 @@ class ImprovementProposalsPgRepository:
         evaluations = MemoryCheckEvaluation.__table__
         status = self._latest_check(evaluations.c.status)
         reason = self._latest_check(evaluations.c.reason)
+        needs_person = proposals.c.payload[NEEDS_PERSON_KEY].astext
+        undecided = proposals.c.status.notin_((STATUS_APPLIED, STATUS_REJECTED))
         return sa.case(
             (proposals.c.target_kind != TARGET_KIND_MEMORY, "not_checked"),
             (sa.or_(proposals.c.status == STATUS_EVALUATING, status == "running"), "checking"),
+            (sa.and_(needs_person == "recheck_failed", undecided), "failed"),
+            (sa.and_(needs_person.is_not(None), undecided), "could_not_check"),
             (
                 sa.and_(
                     proposals.c.status.in_((STATUS_APPLIED, STATUS_REJECTED)),
@@ -1483,6 +1500,43 @@ class ImprovementProposalsPgRepository:
             )
         )
 
+    def rejected_by(self, decided_by: str, *, target_kind: str, reader: MemoryReader) -> list[str]:
+        reader.require_organisation()
+        proposals = self._proposals
+        stmt = (
+            sa.select(proposals.c.id)
+            .where(
+                proposals.c.status == STATUS_REJECTED,
+                proposals.c.decided_by == decided_by,
+                proposals.c.target_kind == target_kind,
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.decided_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [str(row.id) for row in conn.execute(stmt)]
+
+    def reopen_rejected(self, proposal_id: str, *, decided_by: str) -> bool:
+        proposals = self._proposals
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.update(proposals)
+                .where(
+                    proposals.c.id == proposal_id,
+                    proposals.c.status == STATUS_REJECTED,
+                    proposals.c.decided_by == decided_by,
+                )
+                .values(
+                    status=STATUS_DRAFTED,
+                    decided_by=None,
+                    decision_note=None,
+                    policy_decision=None,
+                    decided_at=None,
+                    updated_at=sa.func.now(),
+                )
+            )
+        return result.rowcount > 0
+
     def requeue_with_payload(
         self, proposal_id: str, *, payload: dict[str, Any], directive_findings: list[dict], conn: Connection
     ) -> None:
@@ -1640,7 +1694,6 @@ class ImprovementProposalsPgRepository:
         max_evaluations: int,
         reader: MemoryReader,
         target_kinds: Collection[str] = CHECKED_TARGET_KINDS,
-        recovering: bool = False,
         uncounted_reasons: Collection[str] = (),
     ) -> list[dict]:
         reader.require_organisation()
@@ -1654,14 +1707,14 @@ class ImprovementProposalsPgRepository:
             .limit(1)
             .scalar_subquery()
         )
-        skipped = {*uncounted_reasons, *((waiting_reason,) if recovering else ())}
+        skipped = {*uncounted_reasons, waiting_reason}
         counted = (
             sa.and_(own, sa.or_(evaluations.c.reason.is_(None), evaluations.c.reason.not_in(sorted(skipped))))
             if skipped
             else own
         )
         evaluated = sa.select(sa.func.count()).select_from(evaluations).where(counted).scalar_subquery()
-        unflagged = proposals.c.payload[NEEDS_PERSON_KEY].astext.is_(None) if recovering else sa.true()
+        unflagged = proposals.c.payload[NEEDS_PERSON_KEY].astext.is_(None)
         stmt = (
             sa.select(proposals.c.id, proposals.c.status)
             .where(
@@ -1876,6 +1929,42 @@ class ImprovementProposalsPgRepository:
                     proposals.c.target_id == item_id,
                     proposals.c.payload["conflict_item_ids"].contains([item_id]),
                 ),
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def open_for_targets(self, target_ids: Sequence[str], *, reader: MemoryReader) -> list[dict]:
+        reader.require_organisation()
+        wanted = list(dict.fromkeys(target_ids))
+        if not wanted:
+            return []
+        proposals = self._proposals
+        stmt = (
+            sa.select(proposals)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.status.in_(OPEN_STATUSES),
+                proposals.c.target_id.in_(wanted),
+                reader.proposal_clause(proposals),
+            )
+            .order_by(proposals.c.created_at, proposals.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def by_ids(self, proposal_ids: Sequence[str], *, reader: MemoryReader) -> list[dict]:
+        wanted = [pid for pid in dict.fromkeys(proposal_ids) if pid]
+        if not wanted:
+            return []
+        proposals = self._proposals
+        stmt = (
+            sa.select(proposals)
+            .where(
+                proposals.c.id.in_(wanted),
+                proposals.c.target_kind != TARGET_KIND_DATA_REQUEST,
                 reader.proposal_clause(proposals),
             )
             .order_by(proposals.c.created_at, proposals.c.id)

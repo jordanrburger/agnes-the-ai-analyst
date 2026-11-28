@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from app.api.broker import _route_depends_on
+from app.auth.admin_routes import route_depends_on as _route_depends_on
 from app.auth.access import require_admin
 from app.auth.super_admin import (
     INTERNAL_DATA_RIGHTS,
@@ -192,11 +192,13 @@ ADMIN_CHECKS_WITHOUT_PRIVATE_CONTENT: dict[str, str] = {
     "app/api/artifacts_admin.py:precheck": "the same re-check under the lock, moved into the shared transfer helper",
     "app/api/artifacts_handover.py:_transfer_one": "moves through guard_ownership_transfer and returns an outcome, an error and warning codes, never a title; titles come from the read-aware title view",
     "app/api/artifacts_handover.py:precheck": "the same re-check under the lock for each artifact of a bulk reassign",
-    "app/api/collections.py:_maybe_auto_share_admin_upload": "the admin's own upload",
     "app/api/data_apps.py:_require_owner_or_admin": "delete, no content returned",
     "app/api/data_apps.py:_require_admin_for_size": "runtime size of the caller's app",
+    "app/api/data_apps.py:_require_admin_for_sleep_setting": "idle timeout and sleep mode of an app the caller already edits, no content returned",
     "app/api/data_apps.py:_collaborator_subject": "data identity of an app the caller already edits",
     "app/api/data_apps.py:list_data_apps": "rows are filtered by can_view_data_app",
+    "app/api/data_apps.py:opens_in_admin": "only says whether an app the caller may open has its page under Admin; "
+    "grants nothing and returns no content",
     "app/api/data_apps.py:create_data_app": "quota for the caller's own app",
     "app/api/data_apps.py:_refuse_taken_slug": "answers only that a slug is taken, no content returned",
     "app/api/data_apps.py:_trash_visible_to": "decides who sees a trashed app's row; admin_reach is the elevation-aware check",
@@ -208,9 +210,11 @@ ADMIN_CHECKS_WITHOUT_PRIVATE_CONTENT: dict[str, str] = {
     "app/artifacts/page_context.py:page_context": "page flags on an artifact the read gate admitted",
     "app/artifacts/page_context.py:_data_panel": "page flags on an artifact the read gate admitted",
     "app/artifacts/watch_delivery.py:_subscriber_level": "goes through effective_level, which applies the reach rule",
-    "app/chat/approval_actions.py:_group_label": "labels for the caller's own approval card",
+    "app/chat/approval_actions.py:_group_target": "labels for the caller's own approval card",
     "app/chat/approval_actions.py:_user_label": "labels for the caller's own approval card",
     "app/chat/workspace_prompt.py:resolve_prompt_user": "the caller's own workspace prompt",
+    "app/chat/workflow_designer.py:_session_owner": "only sets the designer session owner's admin flag; "
+    "require_designer_access reads the workflow through effective_level, which applies the reach rule",
     "app/api/sharing.py:list_share_targets": "group names the caller may share into",
     "app/api/sharing.py:_refuse_if_trashed_data_app": "refuses a share change on a trashed app, no content returned",
     "app/api/sharing.py:_locked_groups": "group names on an item _require_owned admitted",

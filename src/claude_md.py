@@ -46,6 +46,7 @@ from app.instance_config import (
     get_sync_interval,
 )
 from src.chat_icons import CHAT_INLINE_ICON_NAMES
+from src.how_to_talk import HOW_TO_TALK, HOW_TO_TALK_INTRO
 from src.prompt_render import make_prompt_env
 
 logger = logging.getLogger(__name__)
@@ -266,10 +267,10 @@ def _company_decisions_enabled() -> bool:
         return False
 
 
-def _cant_answer_reports_enabled() -> bool:
-    from app.switches import switch_value
+def _cant_answer_reports_available() -> bool:
+    from src.repositories import use_pg
 
-    return bool(switch_value("cant_answer_reports"))
+    return bool(use_pg())
 
 
 def _metric_governance_enabled() -> bool:
@@ -284,16 +285,10 @@ def _answer_card_enabled() -> bool:
     return bool(switch_value("answer_card"))
 
 
-def _texting_style_enabled() -> bool:
-    from app.switches import switch_value
+def _data_app_agent_access_enabled() -> bool:
+    from app.instance_config import get_agent_data_app_access_enabled
 
-    return bool(switch_value("texting_style"))
-
-
-def _short_answers_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("short_answers"))
+    return get_agent_data_app_access_enabled()
 
 
 def _quick_choices_enabled() -> bool:
@@ -302,26 +297,29 @@ def _quick_choices_enabled() -> bool:
     return bool(switch_value("quick_choices"))
 
 
+def _agent_opens_ready() -> bool:
+    from src.agent_chat_setup.switch import opens_ready
+
+    return opens_ready()
+
+
 def _agent_chat_setup_enabled() -> bool:
     from src.agent_chat_setup.switch import available
 
     return available()
 
 
+def _settings_card_rails() -> str:
+    from app.api.agent_settings_outcomes import enabled
+    from app.chat.agent_profile import SETTINGS_CARD_RAILS
+
+    return SETTINGS_CARD_RAILS if enabled() else ""
+
+
 def _chief_of_staff_enabled() -> bool:
     from src.chief_of_staff.provisioning import enabled
 
     return enabled()
-
-
-def _tool_search_enabled() -> bool:
-    try:
-        from app.chat.tool_search import tool_search_enabled
-
-        return tool_search_enabled()
-    except Exception:
-        logger.exception("CLAUDE.md render: chat tool search could not be resolved; leaving it out")
-        return False
 
 
 def _graph_enabled() -> bool:
@@ -548,13 +546,19 @@ def build_claude_md_context(
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
         "graph": {"enabled": graph_enabled and _graph_enabled()},
-        "cant_answer_reports": {"enabled": _cant_answer_reports_enabled()},
+        "cant_answer_reports": {"enabled": _cant_answer_reports_available()},
         "metric_governance": {"enabled": _metric_governance_enabled()},
-        "short_answers": {"enabled": _short_answers_enabled()},
-        "texting_style": {"enabled": _texting_style_enabled()},
+        "how_to_talk": HOW_TO_TALK,
+        "short_answers": {"enabled": False},
+        "texting_style": {"enabled": False},
+        "data_app_agent_access": {"enabled": _data_app_agent_access_enabled()},
         "answer_card": {"enabled": _answer_card_enabled()},
         "quick_choices": {"enabled": _quick_choices_enabled()},
-        "agent_chat_setup": {"enabled": _agent_chat_setup_enabled()},
+        "agent_chat_setup": {
+            "enabled": _agent_chat_setup_enabled(),
+            "opens_ready": _agent_opens_ready(),
+            "card_rails": _settings_card_rails(),
+        },
         "chief_of_staff": {"enabled": _chief_of_staff_enabled()},
         "collections": _collections_for_user(conn, user=reader),
         "marketplaces": _marketplaces_for_user(conn, reader),
@@ -572,7 +576,7 @@ def build_claude_md_context(
         "data_overview": {"shipped": bool(data_overview)},
         "user_memory": {"enabled": _user_memory_enabled()},
         "company_decisions": {"enabled": _company_decisions_enabled()},
-        "tool_search": {"enabled": is_sandbox and has_cli and _tool_search_enabled()},
+        "tool_search": {"enabled": is_sandbox and has_cli},
         # The inline icon vocabulary the chat UI renders (#1503) — the
         # template's "Icons — never emoji" rule lists exactly these names, so
         # the model is only ever told about icons that actually render.
@@ -715,6 +719,22 @@ def _with_checked_facts_rule(rendered: str) -> str:
     return rendered.rstrip("\n") + "\n" + CHECKED_FACTS_RULE
 
 
+HOW_TO_TALK_HEADING = "## How to talk"
+
+HOW_TO_TALK_RULE = f"""
+---
+
+{HOW_TO_TALK_HEADING}
+
+{HOW_TO_TALK}"""
+
+
+def _with_how_to_talk_rule(rendered: str) -> str:
+    if HOW_TO_TALK_HEADING in rendered and HOW_TO_TALK_INTRO in rendered:
+        return rendered
+    return rendered.rstrip("\n") + "\n" + HOW_TO_TALK_RULE
+
+
 PERSONAL_INSTRUCTIONS_IMPORT = "@.claude/CLAUDE.local.md"
 
 PERSONAL_INSTRUCTIONS_RULE = f"""
@@ -805,4 +825,6 @@ def render_claude_md(
     # for the open-period date-bound rule — see PERIOD_BOUND_RULE.
     if not content:
         return rendered
-    return _with_personal_instructions(_with_checked_facts_rule(_with_period_bound_rule(_with_locale_rule(rendered))))
+    return _with_personal_instructions(
+        _with_how_to_talk_rule(_with_checked_facts_rule(_with_period_bound_rule(_with_locale_rule(rendered))))
+    )

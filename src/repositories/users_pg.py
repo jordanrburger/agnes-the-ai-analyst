@@ -17,12 +17,14 @@ from sqlalchemy.engine import Engine
 # both backends run the same SQL and the contract test asserts identical
 # structure, so reimplementing the fold here would be two chances to drift.
 from src.repositories.users import _DUPLICATE_SQL, SlackIdentityConflictError, _group_case_variants
+from src.request_memo import memoized_repo_read
 
 
 class UsersPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
+    @memoized_repo_read("users")
     def get_by_id(self, user_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(sa.text("SELECT * FROM users WHERE id = :id"), {"id": user_id}).mappings().first()
@@ -406,6 +408,11 @@ class UsersPgRepository:
                 sa.text(f"UPDATE users SET {set_clause} WHERE id = :user_id"),
                 {**updates, "user_id": id},
             )
+            if updates.get("active") is False or updates.get("deactivated_at") is not None:
+                from src.repositories.artifact_data_approvals_pg import lapse_for_account_in, lapse_for_person_in
+
+                lapse_for_person_in(conn, id)
+                lapse_for_account_in(conn, id)
 
     def consume_reset_token(self, *, email: str, token: str, cutoff, consume_id: str) -> str | None:
         """Atomically consume a password-reset token (PG sibling of the DuckDB
@@ -570,6 +577,27 @@ class UsersPgRepository:
                 {"now": datetime.now(UTC), "user_id": user_id},
             )
             conn.execute(
+                sa.text(
+                    "UPDATE oauth_access_tokens SET revoked_at = :now WHERE subject = :user_id AND revoked_at IS NULL"
+                ),
+                {"now": datetime.now(UTC), "user_id": user_id},
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE oauth_refresh_tokens SET revoked_at = COALESCE(revoked_at, :now), rotated_at = NULL "
+                    "WHERE subject = :user_id AND (revoked_at IS NULL OR rotated_at IS NOT NULL)"
+                ),
+                {"now": datetime.now(UTC), "user_id": user_id},
+            )
+            conn.execute(
+                sa.text("DELETE FROM mcp_user_oauth_tokens WHERE user_id = :user_id"),
+                {"user_id": user_id},
+            )
+            conn.execute(
+                sa.text("DELETE FROM mcp_user_secrets WHERE user_id = :user_id"),
+                {"user_id": user_id},
+            )
+            conn.execute(
                 sa.text("DELETE FROM users WHERE id = :user_id"),
                 {"user_id": user_id},
             )
@@ -731,6 +759,10 @@ class UsersPgRepository:
                 sa.text("UPDATE users SET artifact_audience_group_ids = CAST(:g AS JSONB) WHERE id = :id"),
                 {"g": json.dumps(list(group_ids)) if group_ids is not None else None, "id": user_id},
             )
+            if not group_ids:
+                from src.repositories.artifact_data_approvals_pg import lapse_for_account_in
+
+                lapse_for_account_in(conn, user_id)
 
     def artifact_audience(self, user_id: str) -> list[str] | None:
         """The account's audience, or ``None`` when it may not back an

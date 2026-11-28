@@ -1,3 +1,4 @@
+import type { ApiClient } from '../../api/client'
 import { ChatThinking, chatColumn } from '../../patterns'
 import { JumpToLatest } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -13,12 +14,15 @@ import {
 } from './AssistantMessage'
 import type { Citations } from './citation'
 import { ContextClearedDivider } from './ContextClearedDivider'
+import { AdminChangeDoneRow } from './AdminChangeDoneRow'
 import type { DecisionHandlers } from './DecisionView'
 import type { FileChipsContext } from './FileChips'
 import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
-import { questionBefore } from './answerHandoff'
+import { askedBefore, questionBefore, replyAfter } from './answerHandoff'
+import type { DocumentPreview } from './documentPreview'
 import type { PinToHome } from './pinHome'
 import { NoticeRow } from './NoticeRow'
+import { openSetupIndex } from './openSetup'
 import type { OpenDataApp } from './DataAppRows'
 import type { NotesContext } from './notesContext'
 import { END, placeRuns, postedRunId } from './runCards'
@@ -28,13 +32,13 @@ import { standingByMessage } from './standing'
 import { StandingLine } from './StandingLine'
 import { useProgressive } from './useProgressive'
 import { useStickToBottom } from './useStickToBottom'
-import { textingStyleOn } from './textingStyle'
 import { waitingOn } from './waitingOn'
 import type { ScheduleProposalsClient } from '../schedule-proposals/api'
 import type { SettingsChangesClient } from '../settings-changes/api'
 import type { ConversationalAgentsClient } from '../conversational-agents/api'
 import type { ChatConnectionsClient } from '../chat-connections/api'
 import type { WorkflowRunCardClient } from '../workflow-run-card/api'
+import type { PackageAccessClient } from '../package-access/api'
 import { UserMessage, type Viewer } from './UserMessage'
 import { PICKED_PREFIX } from '../chat-connections/pickedCards'
 
@@ -55,21 +59,26 @@ export interface TranscriptProps {
   onContinue: (() => void) | null
   onFeedback: SendFeedback
   onAskAgain: (() => void) | null
+  onAskAgainMessage?: ((clientMsgId: string) => void) | null
   decisionHandlers: DecisionHandlers
   notes: NotesContext
   suggest: Suggest | null
+  setupChoices?: boolean
   artifactCards: ArtifactCards | null
   scheduleProposals?: ScheduleProposalsClient
   settingsChanges?: SettingsChangesClient
   conversationalAgents?: ConversationalAgentsClient
   chatConnections?: ChatConnectionsClient
   workflowRunCards?: WorkflowRunCardClient
+  packageAccess?: PackageAccessClient
   fileChips: FileChipsContext | null
   citations: Citations | null
+  documentPreview?: DocumentPreview
   paneErrored: ReadonlySet<string>
   onOpenApp?: OpenDataApp
   pinToHome?: PinToHome
   runCards?: readonly RunCardView[]
+  runCardApi?: ApiClient
   onRunDetails?: (runId: string) => void
   onBadAnswer?: SendBadAnswer
   canFixAnswer?: boolean
@@ -107,7 +116,9 @@ const itemKey = (item: TranscriptItem | undefined) =>
       ? item.notice.id
       : item.kind === 'cleared'
         ? `cleared-${item.cleared.id}`
-        : item.message.id
+        : item.kind === 'admin_change_done'
+          ? `admin-change-done-${item.requestId}`
+          : item.message.id
     : ''
 
 const lastClearedIndex = (items: readonly TranscriptItem[]) => {
@@ -131,21 +142,26 @@ export const Transcript = ({
   onContinue,
   onFeedback,
   onAskAgain,
+  onAskAgainMessage = null,
   decisionHandlers,
   notes,
   suggest,
+  setupChoices = false,
   artifactCards,
   scheduleProposals,
   settingsChanges,
   conversationalAgents,
   chatConnections,
   workflowRunCards,
+  packageAccess,
   fileChips,
   citations,
+  documentPreview,
   paneErrored,
   onOpenApp,
   pinToHome,
   runCards = [],
+  runCardApi,
   onRunDetails,
   onBadAnswer,
   canFixAnswer = false,
@@ -220,19 +236,22 @@ export const Transcript = ({
       .flatMap(([, entries]) => entries)
       .flatMap((entry) => {
         const view = viewByKey.get(entry.key)
-        return view ? [<RunCardSlot key={`run-${entry.key}`} view={view} />] : []
+        return view ? [<RunCardSlot key={`run-${entry.key}`} view={view} api={runCardApi} />] : []
       })
   const thinking = state.turnInFlight && !isAnswering(state) && waitingOn(state) === null
   const waiting = state.activity?.kind === 'tool_input' ? null : waitingLabel
   const newest = state.items.at(-1)
   const ownStatus =
-    textingStyleOn() &&
     newest?.kind === 'message' &&
     newest.message.role === 'assistant' &&
     newest.message.streaming === true
   const shown = state.items.slice(from)
   const lastUser = lastIndexOf(state.items, 'user')
   const lastAnswer = lastIndexOf(state.items, 'assistant')
+  const setupAt = useMemo(
+    () => (setupChoices ? openSetupIndex(state.items) : -1),
+    [setupChoices, state.items],
+  )
   const anchor = useRef({ first: '', height: 0 })
   const wasAnswering = useRef(false)
   const answerLive = isAnswering(state)
@@ -285,8 +304,12 @@ export const Transcript = ({
           key={itemKey(item)}
           expanded={expanded}
           onToggle={index === clearedAt ? toggleEarlier : null}
+          reason={item.cleared.reason}
         />
       )
+    }
+    if (item.kind === 'admin_change_done') {
+      return <AdminChangeDoneRow key={itemKey(item)} item={item} />
     }
     if (item.kind === 'notice') {
       return (
@@ -300,7 +323,9 @@ export const Transcript = ({
               ? null
               : item.notice.resendId
                 ? () => onRetry(item.notice.resendId ?? '')
-                : onAskAgain
+                : item.notice.askAgainId && onAskAgainMessage
+                  ? () => onAskAgainMessage(item.notice.askAgainId ?? '')
+                  : onAskAgain
           }
         />
       )
@@ -309,14 +334,7 @@ export const Transcript = ({
     if (message.role === 'user')
       return (
         <Fragment key={message.id}>
-          <UserMessage
-            message={message}
-            viewer={viewer}
-            onRetry={onRetry}
-            onDiscard={onDiscard}
-            client={notes.client}
-            chatId={notes.chatId}
-          />
+          <UserMessage message={message} viewer={viewer} onRetry={onRetry} onDiscard={onDiscard} />
           {(standing.get(message.persistedId ?? message.id) ?? []).map((event) => (
             <StandingLine key={event.revisionId} event={event} context={notes} />
           ))}
@@ -346,9 +364,12 @@ export const Transcript = ({
             })()
           }
           question={message.producerRunId ? '' : questionBefore(state.items, index)}
+          asked={message.producerRunId ? '' : askedBefore(state.items, index)}
+          replyAfter={replyAfter(state.items, index)}
           decisions={state.decisions}
           decisionHandlers={decisionHandlers}
           suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
+          setupSuggest={index === setupAt && suggest ? suggest : undefined}
           viewAsk={viewAsk}
           artifactCards={artifactCards ?? undefined}
           scheduleProposals={scheduleProposals}
@@ -356,9 +377,11 @@ export const Transcript = ({
           conversationalAgents={conversationalAgents}
           chatConnections={chatConnections}
           workflowRunCards={workflowRunCards}
+          packageAccess={packageAccess}
           chatId={notes.chatId ?? undefined}
           fileChips={fileChips ?? undefined}
           citations={citations ?? undefined}
+          documentPreview={documentPreview}
           paneErrored={paneErrored}
           onOpenApp={onOpenApp}
           pinToHome={pinToHome}

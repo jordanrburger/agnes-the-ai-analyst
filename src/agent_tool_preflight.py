@@ -176,6 +176,14 @@ TOOLSET_TEXT: dict[str, tuple[str, str]] = {
         "This tool needs approval and will be refused on an API run unless it is approved in advance.",
         "The agent's owner can approve it for the agent.",
     ),
+    "interactive_approval_required": (
+        "This tool needs your approval in chat each time it runs.",
+        "Use this tool in an Agnes chat.",
+    ),
+    "personal_sign_in_required": (
+        "Sending a Slack message requires a Slack connection that signs in with your own account.",
+        "Use a personal Slack connection that lets you sign in yourself.",
+    ),
     "approval_ambiguous": (
         "More than one tool answers to this name, so it cannot be approved in advance.",
         "An admin can rename one of the tools.",
@@ -214,7 +222,7 @@ TOOLSET_TEXT: dict[str, tuple[str, str]] = {
 }
 
 
-Engine = Literal["kai", "docker", "unknown"]
+Engine = Literal["docker", "unknown"]
 Surface = Literal["interactive", "api"]
 Check = Literal["ok", "failed", "not_supported"]
 Status = Literal["available", "limited", "unavailable"]
@@ -268,11 +276,7 @@ def toolset_text(code: str, source_name: str | None = None) -> tuple[str, str]:
 
 
 def current_engine() -> str:
-    from app.chat.config import load_chat_config
-    from app.chat.kai_engine_files import is_engine_sandbox
-    from app.secrets import _state_dir
-
-    return "kai" if is_engine_sandbox(load_chat_config(_state_dir() / "instance.yaml")) else "docker"
+    return "docker"
 
 
 def _now() -> str:
@@ -310,11 +314,11 @@ def resolve_agent_toolset(
     except Exception:
         logger.warning("tool check: could not tell which engine agent %s runs on", agent.get("id"), exc_info=True)
         return _terminal("unknown", surface, "failed", "check_failed", shown_user)
-    if resolved_engine not in ("kai", "docker"):
+    if resolved_engine != "docker":
         return _terminal("unknown", surface, "not_supported", "not_supported", shown_user)
     from app.auth.run_identity import AgentRunIdentityError
 
-    engine_name: Engine = "kai" if resolved_engine == "kai" else "docker"
+    engine_name: Engine = "docker"
     try:
         out = _resolve_engine(engine_name, agent, evaluated_user_id, surface, viewer, authority)
     except AgentRunIdentityError as exc:
@@ -332,21 +336,6 @@ class _Membership:
     skipped: dict[str, str]
     asks_approval: Callable[[dict[str, Any], dict[str, Any] | None], bool]
     approval_frame: Callable[[dict[str, Any], dict[str, Any] | None], str]
-    approval_engine: bool
-
-
-def _kai_membership(agent: dict[str, Any], authority: Any) -> _Membership:
-    from app.api.mcp.tools_generator import http_members, passthrough_catalog, passthrough_mcp_tool
-
-    catalog = passthrough_catalog()
-    members = {row["tool_id"]: row for row in http_members(catalog, authority)}
-    return _Membership(
-        members=members,
-        skipped=dict(catalog.skipped),
-        asks_approval=lambda row, _source: not passthrough_mcp_tool(row).annotations.read_only_hint,
-        approval_frame=lambda row, _source: f"mcp__host__{row['exposed_name']}",
-        approval_engine=True,
-    )
 
 
 def _docker_membership(agent: dict[str, Any], authority: Any) -> _Membership:
@@ -362,7 +351,6 @@ def _docker_membership(agent: dict[str, Any], authority: Any) -> _Membership:
         skipped={**listing.skipped, **rejected},
         asks_approval=lambda row, source: read_only(_docker_approval_frame(row, source)) != row["tool_id"],
         approval_frame=_docker_approval_frame,
-        approval_engine=False,
     )
 
 
@@ -428,15 +416,14 @@ def _resolve_engine(
     engine: Engine, agent: dict[str, Any], person_id: str, surface: Surface, viewer: str, authority: Any
 ) -> ToolsetOut:
     from app.api.mcp_policy import connection_scope_ids, passthrough_access_verdict, passthrough_forward_verdict
-    from app.auth.run_identity import DOCKER_BROKER, KAI_ENGINE, diagnostic_authority, run_shape
+    from app.auth.run_identity import DOCKER_BROKER, diagnostic_authority, run_shape
     from src.repositories import mcp_sources_repo, tool_registry_repo
     from src.repositories.tool_registry import PASSTHROUGH
 
     agent_id = str(agent["id"])
     if authority is None:
-        transport = KAI_ENGINE if engine == "kai" else DOCKER_BROKER
-        authority = diagnostic_authority(agent, person_id, run_shape(agent, person_id, transport))
-    membership = (_kai_membership if engine == "kai" else _docker_membership)(agent, authority)
+        authority = diagnostic_authority(agent, person_id, run_shape(agent, person_id, DOCKER_BROKER))
+    membership = _docker_membership(agent, authority)
     members = membership.members
     sources = {source["id"]: source for source in mcp_sources_repo().list_all()}
     rows = tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=False)
@@ -504,7 +491,7 @@ def _person_is_admin(person_id: str) -> bool:
     from app.auth.elevation import admin_reach
     from app.switches import switch_value
 
-    return bool(person_id) and bool(switch_value("connection_agent_tool_grants")) and admin_reach(person_id, rolling_out=True)
+    return bool(person_id) and bool(switch_value("connection_agent_tool_grants")) and admin_reach(person_id)
 
 
 def _admin_callable(rows: list[dict[str, Any]], sources: dict[str, dict[str, Any]]) -> frozenset:
@@ -574,9 +561,19 @@ def _row_status(
 ) -> tuple[Status, str | None, bool]:
     if not member:
         return "unavailable", _unavailable_code(row, source, authority, skipped, access_verdict), False
-    refusal = access_verdict(row, authority) or forward_verdict(row, source, authority, agent_id)
+    from app.chat.slack_post_approval import is_slack_post
+
+    refusal = access_verdict(row, authority)
     if refusal is not None:
         return "limited", refusal.code, False
+    slack_post = source is not None and is_slack_post(source, row)
+    if slack_post and surface == "api":
+        return "limited", "interactive_approval_required", False
+    refusal = forward_verdict(row, source, authority, agent_id)
+    if refusal is not None:
+        return "limited", refusal.code, False
+    if slack_post:
+        return "available", None, True
     if not membership.asks_approval(row, source):
         return "available", None, False
     if surface != "api":
@@ -584,10 +581,9 @@ def _row_status(
     from app.chat.tool_approvals import approved_grant_key_for_frame, tool_approval_keys_for_frame
 
     frame = membership.approval_frame(row, source)
-    engine = membership.approval_engine
-    if approved_grant_key_for_frame(frame, agent_id, engine=engine) is not None:
+    if approved_grant_key_for_frame(frame, agent_id) is not None:
         return "available", None, False
-    if not tool_approval_keys_for_frame(frame, agent_id, engine=engine):
+    if not tool_approval_keys_for_frame(frame, agent_id):
         return "limited", "approval_ambiguous", False
     return "limited", "approval_required", False
 
@@ -680,6 +676,7 @@ POLICY_CODES = frozenset(
         "mutating_not_allowed",
         "mutating_not_allowed_for_you",
         "approval_required",
+        "interactive_approval_required",
         "approval_ambiguous",
     }
 )

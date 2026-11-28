@@ -4,8 +4,8 @@ import {
   definitionProblems,
   issueText,
   lineOfPath,
+  emptyDraft,
   staleBaseHead,
-  starterDefinition,
   unreadableYaml,
 } from './definitionCheck'
 
@@ -87,8 +87,11 @@ describe('problem text', () => {
   })
 
   it('puts a short goal on the goal line and a long one in the description', () => {
-    expect(starterDefinition('Check costs: weekly')).toContain('goal: "Check costs: weekly"')
-    const long = starterDefinition('x'.repeat(501))
+    expect(emptyDraft('Check costs: weekly', 'check-costs')).toBe(
+      'workflow: "check-costs"\ngoal: "Check costs: weekly"\ntrigger: manual\ndo: []\n',
+    )
+    expect(emptyDraft('g', '2026')).toContain('workflow: "2026"')
+    const long = emptyDraft('x'.repeat(501), 'x')
     expect(long).toContain('goal: "Say in one sentence')
     expect(long).toContain(`description: "${'x'.repeat(501)}"`)
   })

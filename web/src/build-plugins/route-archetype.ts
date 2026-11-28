@@ -1,4 +1,5 @@
 import ts from 'typescript'
+import { SHARED_LISTS } from './shared-lists'
 
 interface RootElement {
   tag: string
@@ -63,6 +64,47 @@ export function rootAttributes(source: string): Set<string> {
   return new Set(rootElements(source).flatMap((element) => element.attributes))
 }
 
+export function usedNames(source: string): Set<string> {
+  const sf = ts.createSourceFile(
+    'route.tsx',
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  )
+  const names = new Set<string>()
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node))
+      names.add(node.tagName.getText(sf))
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression))
+      names.add(node.expression.text)
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return names
+}
+
+export function importedNames(source: string): Map<string, string> {
+  const sf = ts.createSourceFile(
+    'route.tsx',
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  )
+  const imports = new Map<string, string>()
+  for (const node of sf.statements)
+    if (
+      ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      node.importClause?.namedBindings &&
+      ts.isNamedImports(node.importClause.namedBindings)
+    )
+      for (const el of node.importClause.namedBindings.elements)
+        imports.set((el.propertyName ?? el.name).text, node.moduleSpecifier.text)
+  return imports
+}
+
 export function archetypeBindings(source: string): Map<string, string> {
   const sf = ts.createSourceFile(
     'route.tsx',
@@ -85,6 +127,23 @@ export function archetypeBindings(source: string): Map<string, string> {
     )
       for (const el of node.importClause.namedBindings.elements)
         bindings.set(el.name.text, (el.propertyName ?? el.name).text)
+    if (
+      ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      node.importClause?.namedBindings &&
+      ts.isNamedImports(node.importClause.namedBindings)
+    ) {
+      const specifier = node.moduleSpecifier.text
+      for (const el of node.importClause.namedBindings.elements) {
+        const shared = SHARED_LISTS.find(
+          (list) =>
+            list.kind === 'component' &&
+            list.export === (el.propertyName ?? el.name).text &&
+            specifier.endsWith(`/${list.module}`),
+        )
+        if (shared) bindings.set(el.name.text, 'IndexPage')
+      }
+    }
     if (
       (ts.isFunctionDeclaration(node) ||
         ts.isClassDeclaration(node) ||

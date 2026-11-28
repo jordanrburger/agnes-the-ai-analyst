@@ -452,3 +452,27 @@ def test_a_subpage_and_its_review_frame_follow_the_embeds_switch(client, world, 
         assert "frame-src https://docs.google.com/spreadsheets/ https://docs.google.com/document/;" in csp
         assert f'data-mode="{mode}"' in response.text
         assert 'data-google="on"' in response.text
+
+
+def test_a_comment_says_when_its_passage_no_longer_matches_what_readers_see(client, world):
+    from tests.db_pg.test_artifacts_reader_pg import MARKDOWN, QUOTE
+
+    share = world["share"]
+    created = client.post(
+        f"/p/{share}/comments", headers=world["commenter"], json={"version": 2, "exact": QUOTE, "body": "which?"}
+    )
+    assert created.status_code == 201, created.text
+    before = client.get(f"/p/{share}/comments", headers=world["commenter"]).json()["threads"][0]
+    world["service"].submit_version(
+        actor={"id": OWNER, "level": "owner"},
+        artifact_id=world["member"]["id"],
+        content={"markdown": MARKDOWN.replace("eleven", "twelve")},
+        note=None,
+        base_version=2,
+        title=None,
+        design_system_ref=None,
+    )
+    after = client.get(f"/p/{share}/comments", headers=world["commenter"]).json()["threads"][0]
+
+    assert (before["anchor_stale"], after["anchor_stale"]) == (False, True)
+    assert "resolution" not in after

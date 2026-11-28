@@ -1,7 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AppLink, IndexPage, LoadMore, Note, SectionTabs, ViewTabs } from '../../../../patterns'
+import { AppLink, IndexPage, LoadMore, Note, ViewTabs } from '../../../../patterns'
+import { autopilotOn } from '../../../../features/improvement/autopilot'
 import { improvementApi } from '../../../../features/improvement/api'
 import { WAITING_STATUSES } from '../../../../features/improvement/format'
 import {
@@ -19,7 +20,6 @@ import {
 } from '../../../../features/improvement/itemList'
 import {
   IMPROVEMENT_PATH,
-  improvementTabs,
   REVIEW_GUIDE_MENU,
   itemPath,
   ITEMS_PATH,
@@ -33,6 +33,7 @@ import type {
 } from '../../../../features/improvement/types'
 import { UnclampedSubtitle } from '../../../../features/improvement/UnclampedSubtitle'
 import { pluralize } from '../../../../patterns/pluralize'
+import { ImprovementTabs } from '../../../../features/improvement/ImprovementTabs'
 
 const PROPOSAL_PAGE = 200
 
@@ -192,7 +193,7 @@ function ItemsRoute() {
           </Note>
         ) : undefined
       }
-      tabs={<SectionTabs items={improvementTabs(bootstrap, ITEMS_PATH)} />}
+      tabs={<ImprovementTabs api={api} bootstrap={bootstrap} path={ITEMS_PATH} />}
       views={
         <ViewTabs
           views={ITEM_VIEWS.map((v) => ({
@@ -214,19 +215,23 @@ function ItemsRoute() {
         />
       }
       search={{
-        label: 'Search corporate memory',
-        placeholder: 'Search corporate memory',
+        label: 'Search company memory',
+        placeholder: 'Search company memory',
         value: term,
         onChange: setTerm,
         server: true,
       }}
-      facets={{
-        label: 'Filter items',
-        list: itemFacets(domains.data ?? [], itemFacetCounts(firstPage, domains.data ?? [])),
-        selection,
-        onChange: setSelection,
-        noun: 'item',
-      }}
+      facets={
+        autopilotOn()
+          ? undefined
+          : {
+              label: 'Filter items',
+              list: itemFacets(domains.data ?? [], itemFacetCounts(firstPage, domains.data ?? [])),
+              selection,
+              onChange: setSelection,
+              noun: 'item',
+            }
+      }
       query={{
         data: rows,
         isPending: items.isPending,
@@ -240,7 +245,7 @@ function ItemsRoute() {
         rowKey: (row) => row.id,
         onRowActivate: open,
         messages: {
-          loading: 'Loading corporate memory',
+          loading: 'Loading company memory',
           empty: view === 'active' ? emptyActive : 'No item has been retired.',
           nothingFound: view === 'active' && domainNames.length && !term ? emptyActive : undefined,
           failed:

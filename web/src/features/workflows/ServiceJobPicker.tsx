@@ -8,6 +8,7 @@ import type { WorkflowsApi } from './api'
 import { workflowError } from './errors'
 import type { ServiceApp } from './instanceJob'
 import { APP_JOBS_KEY, SERVICE_APPS_KEY } from './keys'
+import { workflowPage } from './paths'
 import type { AppJobChoices } from './editor/fields'
 import type { AppJob, WorkflowShow } from './types'
 
@@ -216,12 +217,23 @@ export function useAppJobChoices(
         return (
           <>
             {`Not granted: ${may}. `}
-            <AppLink href={`/workflows/${encodeURIComponent(id)}?tab=settings#workflow-job-grant`}>
+            <AppLink href={`${workflowPage(id, true)}?tab=settings#workflow-job-grant`}>
               {grant ? 'Change job…' : 'Grant job…'}
             </AppLink>
           </>
         )
       },
+      appHelp: (help: string, picked: string): ReactNode =>
+        picked && apps.data?.some((row) => row.slug === picked) ? (
+          <>
+            {`${help} `}
+            <AppLink href={`/apps/detail/${encodeURIComponent(picked)}#environment`} external>
+              Open app settings
+            </AppLink>
+          </>
+        ) : (
+          help
+        ),
     }
   }, [app, apps.data, apps.isPending, jobs.data, jobs.isPending, known, grant, id])
 }

@@ -5,6 +5,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 
+from app.auth.admin_gate import verified_admin_change
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 
@@ -21,7 +22,7 @@ ASK_FOR_A_CARD = (
     "or the share tool, so the person gets an approval card. A script cannot do it on its own."
 )
 ASK_IN_WEB_UI = "Ask the person to do it in the web UI."
-_AGENT_TOKEN_TYPES = frozenset({"agent_pat", "agent_session", "co_session"})
+_AGENT_TOKEN_TYPES = frozenset({"agent_pat", "agent_session"})
 
 
 def _key(session_id: str, turn_id: str) -> str:
@@ -98,6 +99,11 @@ def require_person_ok(request: Request, user: Any, *, what: str, resource: str, 
     from src.audit_helpers import log_safe
 
     if not approval_level.enabled() or not is_agent_credential(request, user):
+        return
+    from app.auth.dependencies import _request_credential
+
+    mark = verified_admin_change(request, _request_credential(request)[1], bound=True)
+    if mark is not None and mark.get("policy") == "ask" and mark.get("approved") is True:
         return
     session_id = credential_chat_session_id(request)
     if session_id is not None and take_person_ok(session_id):

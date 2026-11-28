@@ -376,6 +376,32 @@ def test_a_paused_schedule_does_not_fire_and_fires_once_after_resume(world):
     assert _dispatch_if_due(dict(due), datetime.now(UTC)) is False
 
 
+def test_a_schedule_of_a_deactivated_owner_starts_no_run_and_resumes(world):
+    from app.api.agent_schedules import _dispatch_if_due
+    from src.repositories import agent_schedules_repo, jobs_repo, users_repo
+
+    schedules = agent_schedules_repo()
+    schedule_id = str(uuid.uuid4())
+    schedules.create(
+        id=schedule_id, agent_id=world.agent_id, name="morning", schedule="cron 0 7 * * 1-5", prompt="brief me"
+    )
+    past = datetime.now(UTC) - timedelta(days=3)
+    assert schedules.claim_for_run(schedule_id, schedules.get(schedule_id)["last_run_at"], past) is True
+    due = schedules.get(schedule_id)
+    jobs_before = len(jobs_repo().list(limit=100))
+
+    users_repo().update(id="analyst1", active=False)
+    assert _dispatch_if_due(dict(due), datetime.now(UTC)) is False
+    skipped = schedules.get(schedule_id)
+    assert skipped["last_status"] == "owner_deactivated"
+    assert skipped["last_run_at"] == due["last_run_at"]
+    assert len(jobs_repo().list(limit=100)) == jobs_before
+
+    users_repo().update(id="analyst1", active=True)
+    assert _dispatch_if_due(dict(skipped), datetime.now(UTC)) is True
+    assert schedules.get(schedule_id)["last_status"] == "enqueued"
+
+
 def test_cli_pause_and_resume(world, cli_client_both, monkeypatch):
     from src.repositories import agents_repo
 

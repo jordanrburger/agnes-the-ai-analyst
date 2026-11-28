@@ -177,7 +177,6 @@ def test_publishing_a_chat_file_does_not_stall_the_event_loop(monkeypatch, tmp_p
     doc.write_text("# report")
     monkeypatch.setattr(chat_session_files, "_owned_session_or_404", lambda req, cid, user: user)
     monkeypatch.setattr(chat_session_files, "_chat_config", lambda req: None)
-    monkeypatch.setattr(chat_session_files, "_files_source", lambda cfg: "local")
     monkeypatch.setattr(chat_session_files, "_resolve_file_or_404", lambda email, cid, rel: doc)
     monkeypatch.setattr(chat_session_files, "log_safe", lambda **kw: None)
     monkeypatch.setattr(artifacts, "_service", lambda: _SlowPublish())

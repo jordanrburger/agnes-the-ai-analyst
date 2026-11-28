@@ -137,7 +137,7 @@ Who: everyone. Gate: only needs Postgres app-state (no switch). Doc: notificatio
 What: `agnes` CLI sets up a local workspace where Claude Code (or Codex) works on real data copied down per your access; installs skills/plugins and keeps everything current.
 - `agnes init/pull/query/push/catalog/update`; SessionStart hook updates, SessionEnd uploads session; per-profile multi-instance; Codex support (hooks trust once; same workspace); /agnes-private off-record; token login ~90 days; `agnes admin`, `agnes agent`, `agnes artifact`, `agnes stack`
 - Windows/macOS/Linux; macOS client app exists (clients/macos) - UNCERTAIN user-facing detail
-Who: A. Gate: none (claude_http_mcp OFF extra; mcp_fast_start_windows OFF). Docs: cli-and-claude-code.md, using-agnes-from-codex.md, getting-started.md. Paths: /how-it-works#cli, /setup-advanced, /cli/auth/start.
+Who: A. Gate: none (claude_http_mcp OFF extra; mcp_fast_start_windows ON). Docs: cli-and-claude-code.md, using-agnes-from-codex.md, getting-started.md. Paths: /how-it-works#cli, /setup-advanced, /cli/auth/start.
 
 ### 3.14 MCP connector (use Agnes inside Claude, Cursor, VS Code, ChatGPT)
 What: One connector URL (/api/mcp/http, OAuth 2.1 remote MCP) gives your own AI assistant the same data, definitions, skills and permissions; per-user auth.
@@ -162,7 +162,7 @@ Docs: privacy-and-your-data.md, admin-access.md. Paths: /privacy, /me/profile, /
 - People/groups/tokens; Access simulate; Data sources/Tables/Packages/Semantic sources/Sync; Marketplaces, MCP sources, Store moderation, Studio, News, Digests; Server config, Prompts, Instance secrets, DB backend; Audit, Telemetry, Sessions, Session analysis, Chat runners, Adoption; Wallet admin; API docs
 Docs: admin-guide.md, admin-access.md (audience: admin).
 
-Switch defaults ON: onboarding, agent_profiles, mcp_connector_ui, guardrails, chat_approvals, chat_bootstrap_marketplace, web_journey_metrics, chat_stream_block_sealing, library_show_unverified_trust, wallet_intent_check, mcp_session_pool, chat_broker_admin_reads, chat_foundation_mcp_enabled, mcp_source_url_runtime_enforce.
+Switch defaults ON: onboarding, agent_profiles, mcp_connector_ui, guardrails, chat_approvals, chat_bootstrap_marketplace, web_journey_metrics, chat_stream_block_sealing, library_show_unverified_trust, wallet_intent_check, mcp_session_pool, chat_broker_admin_reads.
 Switch defaults OFF (user-facing): chat, artifacts, artifacts_list_preview, data_apps, wallet, voice_calls, studio, news, knowledge_digests, contribute_skill, store_moderation, issue_reports, chat_data_overview, chat_user_memory, session_analysis(+_clustering), corporate_memory_v2, graph, sharepoint, extraction_facts, access_policies, agent_inbound_triggers, agent_run_cancel, agent_job_durable_runs, named_browse_destinations, rail_library_bands, activity_leaderboard, claude_http_mcp.
 NOTE: `chat` default is OFF in switches.py ("New feature - off by default") although docs/README present chat as core; real instances likely enable it. A front page must be capability-aware (rendered per instance) or phrase features as "where enabled".
 

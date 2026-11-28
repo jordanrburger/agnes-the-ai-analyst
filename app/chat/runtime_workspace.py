@@ -46,8 +46,6 @@ def workspace_dir(session) -> Path:
     from app.chat.workdir import session_dir_for
     from app.utils import get_data_dir
 
-    if getattr(session, "is_co_session", False):
-        return get_data_dir() / "ephemeral_sessions" / session.id
     if getattr(session, "channel_thread_id", None):
         return get_data_dir() / "channel_sessions" / session.id
     from app.chat.action_mode import is_action_mode_session
@@ -418,91 +416,4 @@ def import_workspace_archive(session, repo, archive: Path, *, background: bool =
     )
     if not background:
         restore_workspace(session.id, workspace_dir(session), revision=before)
-    return len(files)
-
-
-async def export_engine_workspace(
-    session, repo, *, base_url: str, token: str, expected_files: dict[str, str] | None = None, transport=None
-) -> int:
-    from app.chat.kai_engine_files import fetch_engine_dir, fetch_engine_file_bytes
-
-    if expected_files is None:
-        raise WorkspaceTransferError(
-            "Kai's file browser does not expose a complete workspace. Import a complete workspace archive "
-            "or provide a trusted full path/checksum manifest from the quiesced sandbox."
-        )
-    expected_files = {_relative(name): digest for name, digest in expected_files.items()}
-    before, history_cursor, history_count = _capture_history(repo, session)
-
-    async def collect():
-        files = {}
-        queue = [""]
-        seen = set()
-        total = 0
-        while queue:
-            directory = queue.pop()
-            if directory in seen or len(seen) >= 10000:
-                raise WorkspaceTransferError("Workspace listing is cyclic or exceeds the directory limit")
-            seen.add(directory)
-            entries = await fetch_engine_dir(
-                base_url=base_url, chat_id=session.id, token=token, path=directory, transport=transport
-            )
-            if entries is None:
-                raise WorkspaceTransferError("Kai cannot export this workspace; the source must remain available")
-            for entry in entries:
-                name = _relative(entry.get("path") or str(PurePosixPath(directory) / entry["name"]))
-                if str(PurePosixPath(name).parent) != (directory or "."):
-                    raise WorkspaceTransferError("Kai returned an inconsistent workspace path")
-                if name.split("/")[0] in managed_roots():
-                    continue
-                if entry.get("type") == "dir":
-                    queue.append(name)
-                    continue
-                if entry.get("type") != "file":
-                    raise WorkspaceTransferError("Unsupported workspace entry")
-                data = await fetch_engine_file_bytes(
-                    base_url=base_url,
-                    chat_id=session.id,
-                    path=name,
-                    token=token,
-                    max_bytes=100 * 1024 * 1024,
-                    transport=transport,
-                )
-                if data is None:
-                    raise WorkspaceTransferError("A workspace file disappeared during export")
-                total += len(data)
-                if len(files) >= 10000 or total > 100 * 1024 * 1024:
-                    raise WorkspaceTransferError(
-                        "Workspace exceeds the transfer budget; no partial export was published"
-                    )
-                files[name] = data
-        return files
-
-    files = await collect()
-    visible_files = dict(files)
-    for name in expected_files:
-        if name not in files and name.split("/")[0] not in managed_roots():
-            data = await fetch_engine_file_bytes(
-                base_url=base_url,
-                chat_id=session.id,
-                path=name,
-                token=token,
-                max_bytes=100 * 1024 * 1024,
-                transport=transport,
-            )
-            if data is None:
-                raise WorkspaceTransferError("A manifest file cannot be exported")
-            files[name] = data
-    expected_files = {
-        name: digest for name, digest in expected_files.items() if name.split("/")[0] not in managed_roots()
-    }
-    if len(files) > 10000 or sum(map(len, files.values())) > 100 * 1024 * 1024:
-        raise WorkspaceTransferError("Workspace exceeds the transfer budget")
-    if {name: hashlib.sha256(data).hexdigest() for name, data in files.items()} != expected_files:
-        raise WorkspaceTransferError("Kai workspace does not match the complete source manifest")
-    second_listing = await collect()
-    if second_listing != visible_files or before != revision(repo, session):
-        raise WorkspaceTransferError("Workspace changed during export; quiesce the source and retry")
-    save_workspace(session.id, files, revision=before, history_cursor=history_cursor, history_count=history_count)
-    restore_workspace(session.id, workspace_dir(session), revision=before)
     return len(files)

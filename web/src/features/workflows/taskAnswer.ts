@@ -1,3 +1,5 @@
+import { formatNumber } from '../../patterns/numberFormat'
+
 export type TaskFieldKind = 'text' | 'choice' | 'number' | 'integer' | 'boolean' | 'json'
 
 export interface TaskField {
@@ -99,4 +101,177 @@ export function buildAnswer(fields: TaskField[], values: Record<string, TaskValu
     }
   }
   return { answer }
+}
+
+export interface TaskDecision {
+  field: string
+  kind: 'boolean' | 'choice' | 'named'
+  choices: readonly string[]
+  note: string | undefined
+}
+
+export const MAX_CHOICE_BUTTONS = 5
+
+const DECISION_WORDS = new Set(['approve', 'approval', 'approved', 'ok', 'okay'])
+
+function decides(field: TaskField): boolean {
+  if (field.kind === 'boolean') return true
+  return (
+    field.kind === 'choice' &&
+    field.required &&
+    field.choices.length >= 2 &&
+    field.choices.length <= MAX_CHOICE_BUTTONS
+  )
+}
+
+export function namesADecision(step: string | undefined): boolean {
+  if (!step) return false
+  return step
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .some((word) => DECISION_WORDS.has(word))
+}
+
+export function decisionOf(fields: TaskField[], step?: string): TaskDecision | undefined {
+  const deciding = fields.filter(decides)
+  const flag = deciding.length === 1 ? deciding[0] : undefined
+  if (!flag) {
+    const only = fields.length === 1 ? fields[0] : undefined
+    return only && only.name === 'answer' && only.kind === 'text' && namesADecision(step)
+      ? { field: only.name, kind: 'named', choices: [], note: undefined }
+      : undefined
+  }
+  if (fields.length > 2) return undefined
+  const kind = flag.kind === 'boolean' ? 'boolean' : 'choice'
+  const note = fields.find((field) => field !== flag)
+  if (!note) return { field: flag.name, kind, choices: flag.choices, note: undefined }
+  return note.kind === 'text' && !note.required
+    ? { field: flag.name, kind, choices: flag.choices, note: note.name }
+    : undefined
+}
+
+export function takesNote(decision: TaskDecision): boolean {
+  return decision.kind === 'named' || decision.note !== undefined
+}
+
+export function decisionAnswer(
+  decision: TaskDecision,
+  value: boolean | string,
+  note: string,
+): Record<string, unknown> {
+  const text = note.trim()
+  if (decision.kind === 'named') {
+    const word = value === true ? 'Approved' : 'Rejected'
+    return { [decision.field]: text ? `${word}: ${text}` : word }
+  }
+  return decision.note && text
+    ? { [decision.field]: value, [decision.note]: text }
+    : { [decision.field]: value }
+}
+
+export function choiceLabel(choice: string): string {
+  const text = choice.replace(/[_-]+/g, ' ').trim()
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : choice
+}
+
+export function choiceLabels(choices: readonly string[]): string[] {
+  const labels = choices.map(choiceLabel)
+  return new Set(labels).size === labels.length ? labels : [...choices]
+}
+
+function count(text: string, mark: string): number {
+  return text.split(mark).length - 1
+}
+
+function splitsLink(line: string, next: string): boolean {
+  return (
+    /\]\(\s*$/.test(line) ||
+    /^\s*\)/.test(next) ||
+    (count(line, '[') > count(line, ']') && /\]\(/.test(next))
+  )
+}
+
+const BLOCK_START = /^(\s*([-*+]\s|\d+[.)]\s|[|>#]|```|~~~|\[[^\]]+\]:)| {4}|\t)/
+
+const FENCE = /^[ \t>]*(?:`{3}|~{3})/m
+
+export function withLineBreaks(source: string): string {
+  if (FENCE.test(source)) return source
+  const lines = source.replace(/\r\n?/g, '\n').split('\n')
+  return lines
+    .map((line, index) => {
+      const next = lines[index + 1]
+      if (
+        next === undefined ||
+        line.trim() === '' ||
+        next.trim() === '' ||
+        BLOCK_START.test(line) ||
+        BLOCK_START.test(next) ||
+        splitsLink(line, next) ||
+        line.endsWith('  ') ||
+        line.endsWith('\\')
+      )
+        return line
+      return `${line}\\`
+    })
+    .join('\n')
+}
+
+export type TaskPart = { text: string } | { label: string; value: string }
+
+export function taskPartsOf(parts: unknown): TaskPart[] | null {
+  if (!Array.isArray(parts) || parts.length === 0) return null
+  const out: TaskPart[] = []
+  for (const part of parts) {
+    if (part === null || typeof part !== 'object') return null
+    const item = part as { text?: unknown; label?: unknown; value?: unknown }
+    if (typeof item.label === 'string' && typeof item.value === 'string') {
+      out.push({ label: item.label, value: item.value })
+    } else if (typeof item.text === 'string') {
+      out.push({ text: item.text })
+    } else {
+      return null
+    }
+  }
+  return out
+}
+
+export interface AnswerRow {
+  label: string
+  value: string
+  kind: 'text' | 'markdown' | 'json'
+}
+
+const MAX_ANSWER_ROWS = 20
+
+function scalarText(value: string | number | boolean | null): string {
+  if (value === null) return '—'
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No'
+  return typeof value === 'number' ? formatNumber(value) : value
+}
+
+export function answerRows(output: unknown, agentText?: ReadonlySet<string>): AnswerRow[] | null {
+  if (output === null || typeof output !== 'object' || Array.isArray(output)) return null
+  const entries = Object.entries(output as Record<string, unknown>)
+  if (entries.length === 0 || entries.length > MAX_ANSWER_ROWS) return null
+  const rows: AnswerRow[] = []
+  for (const [name, value] of entries) {
+    const label = humanise(name)
+    if (typeof value === 'string' && agentText?.has(name) && value.trim() !== '') {
+      rows.push({ label, value, kind: 'markdown' })
+    } else if (
+      value === null ||
+      typeof value === 'string' ||
+      typeof value === 'number' ||
+      typeof value === 'boolean'
+    ) {
+      rows.push({ label, value: scalarText(value), kind: 'text' })
+    } else if (agentText) {
+      rows.push({ label, value: JSON.stringify(value, null, 2), kind: 'json' })
+    } else {
+      return null
+    }
+  }
+  return rows
 }

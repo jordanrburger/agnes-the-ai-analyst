@@ -200,7 +200,8 @@ def preview(reader_client, reader_state, monkeypatch):
     from app.api import artifacts_reader
 
     row = {"id": "wc_1", "title": "Draft", "artifact_id": None, "page_id": None, "markdown": "# Hi"}
-    monkeypatch.setattr(artifacts_reader, "_preview_code_row", lambda code, wc: row)
+    monkeypatch.setattr(artifacts_reader, "_preview_ticket", lambda code, wc: ({}, {}))
+    monkeypatch.setattr(artifacts_reader, "_preview_code_row", lambda redeemed, wc: row)
     monkeypatch.setattr(
         "src.artifacts.page_design.render_page",
         lambda *args, **kwargs: SimpleNamespace(html="<html><body>draft</body></html>"),

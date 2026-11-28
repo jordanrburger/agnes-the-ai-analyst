@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.instance_config import get_public_url, get_session_analysis_failure_issues_config
+from app.instance_config import get_public_link_base, get_session_analysis_failure_issues_config
 from app.version import APP_VERSION
 from src.audit_helpers import log_safe
 from src.repositories import (
@@ -55,7 +55,7 @@ def run(*, now: datetime | None = None) -> dict[str, Any]:
             known_tool_names(),
             state_changing_tools(),
         )
-        base_url = get_public_url()
+        base_url = get_public_link_base()
         taken = links.attached_to_open_issues(SYSTEM_REPORTER_ID, SIGNALS_SURFACE, filing_failure_types(), since)
         filed = appended = 0
         for cluster in clusters.values():
@@ -311,14 +311,12 @@ def _mirror_report(row: dict[str, Any], *, base_url: str) -> None:
     from app.services.issue_notifier import notify_issue_filed
     from app.services.support_sender import deliver_report
 
-    if super_admin_mode():
-        return
-
-    try:
-        if notify_issue_filed(row, public_base_url=base_url):
-            issue_reports_repo().mark_webhook_delivered(row["id"])
-    except Exception:
-        logger.exception("operator mirror failed for issue %s", row["id"])
+    if not super_admin_mode():
+        try:
+            if notify_issue_filed(row, public_base_url=base_url):
+                issue_reports_repo().mark_webhook_delivered(row["id"])
+        except Exception:
+            logger.exception("operator mirror failed for issue %s", row["id"])
     try:
         deliver_report(row["id"])
     except Exception:

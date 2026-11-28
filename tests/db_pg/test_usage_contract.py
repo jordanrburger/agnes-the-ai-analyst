@@ -608,6 +608,15 @@ def test_activity_token_groups_price_each_session_on_its_start_day(usage_repo):
     ]
     assert {g[0] for g in _groups(repo, since, None)} == {"uid-erin", "uid-olaf"}
     assert repo.activity_token_groups(since, []) == []
+    until = sorted((g["session"], g["day"]) for g in repo.activity_token_groups(since, ["uid-erin"], start.date()))
+    assert until == [("tg/a.jsonl", "2026-09-20"), ("tg/span.jsonl", "2026-09-15")]
+    starts = repo.adoption_session_days(since, start.date())
+    assert sorted((r["user_id"] or "", r["username"], r["day"], r["sessions"], r["input"]) for r in starts) == [
+        ("", "erin", "2026-09-20", 1, 7),
+        ("uid-erin", "erin", "2026-09-20", 1, 10),
+        ("uid-olaf", "olaf", "2026-09-20", 1, 5),
+    ]
+    assert repo.adoption_session_days(since, start.date() - timedelta(days=1)) == []
 
 
 def test_tokens_top_sessions_orders_by_total(usage_repo):
@@ -2943,9 +2952,9 @@ def test_a_session_counts_on_every_day_from_start_to_end(usage_repo):
     row = repo.summary_active_days_by_user(since, user_id="u-olga")[0]
     assert (row["active_days"], row["sessions"], row["tokens"]) == (3, 1, 42)
     assert repo.summary_activity_by_day("u-olga", since) == [
-        {"day": "2026-09-01", "sessions": 1, "prompts": 0},
-        {"day": "2026-09-02", "sessions": 1, "prompts": 0},
-        {"day": "2026-09-03", "sessions": 1, "prompts": 0},
+        {"day": "2026-09-01", "sessions": 1, "prompts": 0, "tokens": 42},
+        {"day": "2026-09-02", "sessions": 1, "prompts": 0, "tokens": 0},
+        {"day": "2026-09-03", "sessions": 1, "prompts": 0, "tokens": 0},
     ]
 
 

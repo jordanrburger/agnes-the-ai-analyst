@@ -59,7 +59,7 @@ import { NEEDS_CHAT, NoNumbersYet } from './NoNumbersYet'
 import { SuggestedNumbers } from './SuggestedNumbers'
 import { candidateKey, candidateTileQuery, metricTileKey, tileQuery } from './livePins'
 import { NUMBERS_ID, suggestedNumbers } from './model'
-import { useSettledHeight } from './lastShape'
+import { lastShape, rememberShape, useSettledHeight } from './lastShape'
 import { keepAcronyms } from '../../patterns/titleText'
 import {
   calm,
@@ -955,6 +955,42 @@ export function inOrder(list: HomePinList, ids: string[]): HomePinList {
   return { ...list, pins }
 }
 
+export function pinOrderToRestore(saved: string[], current: string[]): string[] | null {
+  const kept = saved.filter((id) => current.includes(id))
+  const next = [...kept, ...current.filter((id) => !kept.includes(id))]
+  return next.every((id, index) => id === current[index]) ? null : next
+}
+
+export function usePinOrderSnapshot(client: Client) {
+  const queryClient = useQueryClient()
+  const restore = useMutation({
+    mutationKey: PIN_ORDER_KEY,
+    scope: { id: 'home-pin-order' },
+    meta: { success: { inPlace: true } },
+    mutationFn: (ids: string[]) => client.reorder(ids),
+    onMutate: async (ids) => {
+      await queryClient.cancelQueries({ queryKey: PINS_KEY })
+      queryClient.setQueryData<HomePinList>(PINS_KEY, (old) => (old ? inOrder(old, ids) : old))
+    },
+    onSuccess: (data) => {
+      if (queryClient.isMutating({ mutationKey: PIN_ORDER_KEY }) > 1) return
+      queryClient.setQueryData<HomePinList>(PINS_KEY, (old) => keepValues(data, old))
+    },
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: PINS_KEY })
+      toast.error('Could not put your numbers back in their order. Try again.')
+    },
+  })
+  const take = () => queryClient.getQueryData<HomePinList>(PINS_KEY)?.pins.map((pin) => pin.id)
+  const putBack = (saved: string[] | undefined) => {
+    const current = take()
+    const next = saved && current ? pinOrderToRestore(saved, current) : null
+    if (next) restore.mutate(next)
+    return next !== null
+  }
+  return { take, putBack }
+}
+
 export function NumberSearch({ q, onCommit }: { q: string; onCommit: (value: string) => void }) {
   const [open, setOpen] = useState(q !== '')
   const [focusTo, setFocusTo] = useState<'input' | 'toggle' | null>(null)
@@ -1261,6 +1297,14 @@ export function Tiles({
   const numbersSettled =
     !pins.isPending && tiles.every((tile) => !tile.isPending) && (!monitoring || monitoring.settled)
   const stable = useSettledHeight<HTMLDivElement>('numbers', numbersSettled)
+  const [loadingCells] = useState(() =>
+    Math.min(Math.max(lastShape('numbers:cells') ?? ROW, 1), ROW),
+  )
+  useEffect(() => {
+    if (!numbersSettled || numberSearch) return
+    const grid = filled > 0 ? stable.ref.current?.querySelector('.metric-tile-grid') : null
+    rememberShape('numbers:cells', grid ? Math.min(Math.max(grid.children.length, 1), ROW) : ROW)
+  }, [numbersSettled, numberSearch, filled, addTile, stable.ref])
   return (
     <div ref={stable.ref} style={stable.style}>
       <LandingSection
@@ -1310,9 +1354,14 @@ export function Tiles({
               }
             />
           )}
-        {pins.isPending ? (
+        {pins.isPending ||
+        (monitoring &&
+          !monitoring.settled &&
+          (filled === 0 ||
+            (numberSearch &&
+              shownCells.length + shownExtras.length + shownSuggested.length === 0))) ? (
           <MetricTileGrid label="Your numbers">
-            {[0, 1, 2, 3].map((i) => (
+            {Array.from({ length: loadingCells }, (_, i) => (
               <MetricTile key={i} label="Loading" state={{ kind: 'loading' }} />
             ))}
           </MetricTileGrid>

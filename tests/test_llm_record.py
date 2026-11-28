@@ -48,6 +48,25 @@ def test_batch_pricing_halves_every_term():
     assert rec.cost_usd == round(call_cost_usd(model="claude-haiku-4-5", batch=True, **_USAGE), 6)
 
 
+def test_one_hour_cache_writes_are_priced_at_twice_the_input_rate():
+    usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_creation_tokens": 1_000_000}
+    common = dict(
+        kind="generation",
+        context=LlmCallContext(),
+        provider="anthropic",
+        upstream="vertex",
+        model_requested="claude-opus-5-5",
+        model_response=None,
+        latency_ms=1,
+        status="ok",
+    )
+    five_minutes = build_record(usage=usage, **common)
+    one_hour = build_record(usage={**usage, "cache_creation_1h_tokens": 1_000_000}, **common)
+    assert five_minutes.cost_usd == 5.0
+    assert one_hour.cost_usd == 8.0
+    assert one_hour.priced_as["cache_write_1h_tokens"] == 1_000_000
+
+
 def test_usage_from_anthropic_reads_the_cache_fields():
     class _U:
         input_tokens = 10

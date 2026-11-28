@@ -58,7 +58,7 @@ async def test_connection(_user: dict = Depends(require_admin)) -> BigQueryTestC
             "kind": exc.kind,
             "message": exc.message,
             **(exc.details or {}),
-        })
+        }) from exc
 
     try:
         client = bq.client()
@@ -68,7 +68,7 @@ async def test_connection(_user: dict = Depends(require_admin)) -> BigQueryTestC
             "kind": exc.kind,
             "message": exc.message,
             **(exc.details or {}),
-        })
+        }) from exc
 
     started = time.monotonic()
     try:
@@ -79,18 +79,18 @@ async def test_connection(_user: dict = Depends(require_admin)) -> BigQueryTestC
             "kind": exc.kind,
             "message": exc.message,
             **(exc.details or {}),
-        })
+        }) from exc
     except Exception as exc:
         # Fall through to upstream error — covers unexpected exception
         # types from the BQ client library.
         raise HTTPException(status_code=502, detail={
             "kind": "bq_upstream_error",
             "message": str(exc),
-        })
+        }) from exc
 
     try:
         job.result(timeout=_QUERY_TIMEOUT_SECONDS)
-    except concurrent.futures.TimeoutError:
+    except concurrent.futures.TimeoutError as err:
         # Best-effort cancel — the BQ job keeps running on BQ side until
         # it sees the cancel or hits BQ's own timeout. Swallow any cancel
         # failure (we already failed; layering a cancel error is noise).
@@ -108,7 +108,7 @@ async def test_connection(_user: dict = Depends(require_admin)) -> BigQueryTestC
                 "BigQuery did not respond in 10s. Check network and SA "
                 "permissions. The job was best-effort cancelled."
             ),
-        })
+        }) from err
     except BqAccessError as exc:
         # Rare: BqAccessError surfacing from the polling loop (e.g.
         # auth_failed mid-flight).
@@ -116,12 +116,12 @@ async def test_connection(_user: dict = Depends(require_admin)) -> BigQueryTestC
             "kind": exc.kind,
             "message": exc.message,
             **(exc.details or {}),
-        })
+        }) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail={
             "kind": "bq_upstream_error",
             "message": str(exc),
-        })
+        }) from exc
 
     elapsed_ms = int((time.monotonic() - started) * 1000)
     return BigQueryTestConnectionResponse(

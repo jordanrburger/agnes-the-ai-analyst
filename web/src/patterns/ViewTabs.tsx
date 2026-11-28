@@ -1,4 +1,5 @@
-import { Button, DropdownMenu, Tooltip, TooltipProvider } from '@keboola/design'
+import { Button, Tooltip, TooltipProvider } from '@keboola/design'
+import { DropdownMenu } from './DropdownMenu'
 import { Check, ChevronDown, Layers, Pencil, Plus } from '@keboola/design/icons'
 import { useRouter } from '@tanstack/react-router'
 import {
@@ -10,6 +11,7 @@ import {
   type RefObject,
 } from 'react'
 import { AppLink } from './AppLink'
+import { formatNumber } from './numberFormat'
 import { GooPill } from './Segmented'
 import { useLookNext } from './look'
 import { useNarrow } from './useNarrow'
@@ -77,7 +79,7 @@ function ViewLabel({ view }: { view: ViewTab }) {
       </span>
       {view.count !== undefined && (
         <span className="tab-strip__n" data-tone={view.countTone}>
-          {view.count}
+          {formatNumber(view.count)}
         </span>
       )}
       {view.changed && <ChangedDot name={view.label} />}

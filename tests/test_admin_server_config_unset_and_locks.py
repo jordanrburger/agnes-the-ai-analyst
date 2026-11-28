@@ -80,12 +80,15 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
         "workflow_shared_agents",
         "workflow_web_reads",
         "workflow_phone_calls",
+        "data_app_in_agnes_view",
+        "app_nav_pins",
         "memory_decision_effects",
         "improvement_review_counts",
         "improvement_five_tabs",
         "memory_curator_tools",
         "memory_group_scoped_knowledge",
         "keboola_export_full_refresh",
+        "agents_inbox_next_enabled",
         "vertex_request_labels",
         "admin_queue_skips_linked_reports",
         "issue_reply_follow_up",
@@ -102,6 +105,7 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
         "new_version_notice",
         "product_events_unfinished_turns",
         "product_events_access_denials",
+        "claude_enterprise_analytics",
     ],
 )
 def test_a_retired_feature_switch_left_in_the_overlay_is_ignored_hidden_and_clearable(seeded_app, key):
@@ -197,7 +201,6 @@ def test_locked_switch_set_covers_the_reported_switches():
     assert {
         "agent_inbound_triggers",
         "agent_profiles",
-        "kai_broker_mcp_enabled",
     } <= set(LOCKED_SECTION_SWITCHES)
 
 

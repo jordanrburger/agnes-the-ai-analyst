@@ -1,4 +1,6 @@
-import { DropdownMenu, SearchInput } from '@keboola/design'
+import { SearchInput } from '@keboola/design'
+import { AppLink } from './AppLink'
+import { DropdownMenu } from './DropdownMenu'
 import { IconButton } from './IconButton'
 import { EllipsisIcon } from '@keboola/design/icons'
 import {
@@ -38,6 +40,7 @@ export interface OverflowMenuProps {
   align?: 'start' | 'end'
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  header?: ReactNode
 }
 
 function described(items: readonly OverflowMenuItem[], base?: string): string | undefined {
@@ -179,13 +182,9 @@ function Item({
   if (item.href && !item.disabled) {
     return (
       <DropdownMenu.Item asChild className={className}>
-        {item.external ? (
-          <a href={item.href} target="_blank" rel="noopener noreferrer">
-            {item.label}
-          </a>
-        ) : (
-          <a href={item.href}>{item.label}</a>
-        )}
+        <AppLink href={item.href} external={item.external}>
+          {item.label}
+        </AppLink>
       </DropdownMenu.Item>
     )
   }
@@ -315,6 +314,7 @@ export function OverflowMenu({
   align = 'end',
   open: openProp,
   onOpenChange,
+  header,
 }: OverflowMenuProps) {
   const keepFocus = useRef(false)
   const [ownOpen, setOwnOpen] = useState(false)
@@ -323,7 +323,7 @@ export function OverflowMenu({
     setOwnOpen(next)
     onOpenChange?.(next)
   }
-  if (items.length === 0) return null
+  if (items.length === 0 && !header) return null
   const safe = items.filter((item) => !item.danger)
   const danger = items.filter((item) => item.danger)
   return (
@@ -344,6 +344,8 @@ export function OverflowMenu({
           keepFocus.current = false
         }}
       >
+        {header}
+        {header && items.length > 0 && <DropdownMenu.Separator />}
         <Entries
           items={safe}
           onKeepFocus={() => {

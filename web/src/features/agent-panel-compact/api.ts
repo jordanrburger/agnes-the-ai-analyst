@@ -11,6 +11,7 @@ type ApprovalLevel = components['schemas']['AgentApprovalLevel']['effective']
 export interface AsksBefore {
   level: ApprovalLevel | null
   effective: ApprovalLevel
+  limit: ApprovalLevel
 }
 
 export interface AgentSettings {
@@ -42,9 +43,11 @@ const agentFieldsOf = (row: unknown): Omit<AgentSettings, 'asksBefore'> => {
 const asksBeforeOf = ({
   level,
   effective,
+  limit,
 }: components['schemas']['AgentApprovalLevel']): AsksBefore => ({
   level: level ?? null,
   effective,
+  limit,
 })
 
 const switchedOff = (error: unknown) => error instanceof ApiError && error.status === 404

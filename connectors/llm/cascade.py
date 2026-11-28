@@ -87,6 +87,7 @@ class CascadeExtractor:
         timeout_s: float | None = None,
         max_attempts: int | None = None,
         before_attempt: Callable[[], None] | None = None,
+        disable_thinking: bool = False,
     ) -> dict:
         call = self._call
         call.usage, call.usage_by_model, call.escalated, call.answered = None, {}, False, self._primary
@@ -101,6 +102,7 @@ class CascadeExtractor:
                 timeout_s=timeout_s,
                 max_attempts=max_attempts,
                 before_attempt=before_attempt,
+                **({"disable_thinking": True} if disable_thinking else {}),
             )
         except (LLMFormatError, LLMRefusalError):
             self._settle(self._primary)
@@ -128,6 +130,7 @@ class CascadeExtractor:
                     timeout_s=remaining,
                     max_attempts=max_attempts,
                     before_attempt=before_attempt,
+                    **({"disable_thinking": True} if disable_thinking else {}),
                 )
             call.answered = self._secondary
             return answer

@@ -198,10 +198,7 @@ def _actor(repo: ChatRepository, chat_id: str, sender_email: str) -> WebSubmitAc
     ):
         raise EarlyAdmissionRefused("actor_access_revoked")
     email = str(user["email"])
-    if session.user_email.casefold() != email.casefold() and not any(
-        participant.left_at is None and participant.user_email.casefold() == email.casefold()
-        for participant in repo.get_session_participants(chat_id)
-    ):
+    if session.user_email.casefold() != email.casefold():
         raise EarlyAdmissionRefused("actor_access_revoked")
     return WebSubmitActor(str(user["id"]), email, session)
 
@@ -222,6 +219,12 @@ def _check_context(repo: ChatRepository, actor: WebSubmitActor, dispatch_options
         if not isinstance(selection, dict) or selection.keys() - {"target"}:
             raise EarlyAdmissionRefused("actor_access_revoked")
         resolve_selection_target(actor.session, user, selection.get("target"))
+    reply = dispatch_options.get("reply_to")
+    if reply is not None:
+        from app.chat.reply_context import turn_allowed
+
+        if not isinstance(reply, dict) or not turn_allowed(repo, actor.session.id, actor.email, reply.get("turn_id")):
+            raise EarlyAdmissionRefused("actor_access_revoked")
     run_id = dispatch_options.get("reply_to_run_id")
     if run_id is not None and run_for_reply(repo, actor.session.id, actor.email, run_id) is None:
         raise EarlyAdmissionRefused("actor_access_revoked")
@@ -304,6 +307,7 @@ async def admit_user_message(
     request_digest: str,
     dispatch_options: dict[str, JsonValue],
     other_active_chat_ids: tuple[str, ...] = (),
+    awaiting_answer_chat_ids: tuple[str, ...] = (),
 ) -> Admission:
     from app.chat.manager import (
         UserMessageClaimBusy,
@@ -389,6 +393,7 @@ async def admit_user_message(
                     max_pending=ADMISSION_MAX_PENDING,
                     concurrency_limit=concurrency_cap_for(config, actor.email),
                     other_active_chat_ids=other_active_chat_ids,
+                    awaiting_answer_chat_ids=awaiting_answer_chat_ids,
                 )
                 mark_admission("transaction_returned_committed")
             except BaseException as exc:

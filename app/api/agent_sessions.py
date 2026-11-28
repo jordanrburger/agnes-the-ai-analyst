@@ -103,6 +103,7 @@ from app.chat.agent_conversations import (
     refuse_agent_thread,
 )
 from app.chat.artifact_chat import is_artifact_bound
+from app.chat.client_surface import CLIENT_HEADER, client_surface
 from app.chat.context_clear import ContextClearRefused, is_clear_command
 from app.chat.manager import (
     APPROVAL_DECISIONS,
@@ -422,7 +423,7 @@ def require_session_principal(
 ) -> SessionRuntimePrincipal:
     """Auth dependency for every `/api/v1/sessions/{id}/...` route.
 
-    A co-session (`SessionPrincipal`) credential carries no single owner
+    A restricted-principal credential carries no single owner
     identity — hard-denied, same posture as
     `require_agent_runtime_principal`. Every other failure (session
     missing, agent missing/deleted, wrong caller, agent PAT bound to a
@@ -454,9 +455,8 @@ def require_session_principal(
     IS NULL`` — a Slack DM, a headless ``run_one_shot`` without an agent, a
     web row created before ``_resolve_agent_id`` landed — is driveable by
     its CREATOR (``session.user_email == user["email"]``), with
-    ``principal.agent = None``. Three exclusions come first and are not
-    negotiable: a CO-session (different authority model — the broker mints a
-    participant-intersection JWT), an agent PAT (an agent credential must
+    ``principal.agent = None``. Two exclusions come first and are not
+    negotiable: an agent PAT (an agent credential must
     never drive a session outside its binding, and ``/api/v1/sessions/`` is
     in ``_AGENT_PAT_ALLOWED_PREFIXES``), and any non-creator. No default
     agent is substituted and no persona/memories are materialized: the
@@ -473,12 +473,6 @@ def require_session_principal(
     pat_agent_id = agent_id_from_request(request)
 
     if session.agent_id is None:
-        # SOLO agent-less session: the creator, and only the creator, may
-        # drive it. Ordered deliberately — a co-session and an agent PAT are
-        # refused BEFORE the creator comparison, so neither can be reached by
-        # a caller who happens to also be the creator.
-        if session.is_co_session:
-            raise HTTPException(status_code=404, detail={"code": "session_not_found"})
         if pat_agent_id is not None:
             raise HTTPException(status_code=404, detail={"code": "session_not_found"})
         if session.user_email != user["email"]:
@@ -544,14 +538,6 @@ async def create_agent_session(
     manager = get_current_chat_manager()
     if manager is None:
         raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
-    # This endpoint's contract — "run as THIS agent" — holds on every
-    # provider: the native ones read the persona/memories the manager
-    # materializes into the session workspace, and the embedded kai-agent
-    # engine receives the same three artifacts in its workspace tarball
-    # (`app/api/kai.py::_agent_workspace_members`) with a scoped agent's tool
-    # authority enforced live at `/api/kai/mcp` (`_mint_mcp_access_token`).
-    # The 503 guard that used to refuse self-credentialed providers here
-    # predates both halves and must not come back — a static test pins that.
     try:
         session = await manager.create_session(
             user_email=user["email"],
@@ -943,12 +929,12 @@ async def post_session_message(
     except SessionRuntimeUnavailable as exc:
         await _release_lease()
         raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from exc
-    except SessionNotFound:
+    except SessionNotFound as err:
         # attach() raised before seating the sink (see its docstring: every
         # branch that seats the sink returns immediately after) — nothing to
         # detach.
         await _release_lease()
-        raise HTTPException(status_code=404, detail={"code": "session_not_found"})
+        raise HTTPException(status_code=404, detail={"code": "session_not_found"}) from err
     except Exception:
         await _release_lease()
         raise
@@ -1095,8 +1081,7 @@ async def answer_session_approval(
     and the same key with a different answer is a `409
     idempotency_key_reused`. An id the session is NOT holding — already
     resolved, never raised, or a question id sent to this route — reports
-    `outcome: "failed", reason: "unknown_request"`, on the native runner and
-    the embedded engine alike (`ChatManager._card_is_open`) — see
+    `outcome: "failed", reason: "unknown_request"` (`ChatManager._card_is_open`) — see
     `_answer_response`'s docstring for what `failed` does and does not mean.
     That refusal cannot fire for an answer that merely arrives EARLY: the
     runner's gate registers its pending future before emitting the card, and
@@ -1121,6 +1106,7 @@ async def answer_session_approval(
             by_person=is_person_credential(request, principal.user),
             by_agent=is_agent_credential(request, principal.user),
             idempotency_key=idempotency_key or None,
+            answered_from=client_surface(request.headers.get(CLIENT_HEADER)),
         )
     except SessionNotFound:
         # Defensive only — neither `deliver_approval_decision` nor
@@ -1146,6 +1132,7 @@ async def answer_session_question(
     session_id: str,
     request_id: str,
     body: QuestionAnswerBody,
+    request: Request,
     principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
     idempotency_key: str | None = _IDEMPOTENCY_KEY,
 ) -> dict:
@@ -1194,6 +1181,7 @@ async def answer_session_question(
             dismissed=wants_dismiss,
             sender_email=principal.user["email"],
             idempotency_key=idempotency_key or None,
+            answered_from=client_surface(request.headers.get(CLIENT_HEADER)),
         )
     except SessionNotFound:
         # Defensive only — see the matching comment in answer_session_approval.
@@ -1316,8 +1304,7 @@ async def _harvest_before_kill(manager: Any, session_id: str) -> None:
     turn-end harvest runs (spec 2026-09-15). That is what makes the two paths
     agree on the three things this route used to get wrong on its own:
     artifacts belong to the SESSION's creator (not the agent's owner, and not
-    the deleting actor), an engine-backed handle is read through the engine
-    adapter rather than skipped, and the remaining per-session budget is
+    the deleting actor), and the remaining per-session budget is
     respected instead of a fresh per-call cap.
 
     No-ops (never raises) when the manager has no such helper — a fake or a

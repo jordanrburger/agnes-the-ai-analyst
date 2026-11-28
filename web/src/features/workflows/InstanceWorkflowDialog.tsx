@@ -19,6 +19,7 @@ import {
   type Starts,
 } from './instanceJob'
 import { LIST_KEY } from './keys'
+import { workflowPage } from './paths'
 import { readinessHref } from './readiness'
 import { useServiceJobs } from './ServiceJobPicker'
 
@@ -121,8 +122,8 @@ function InstanceWorkflowForm({
       onClose()
       void navigate({
         href: created.granted
-          ? readinessHref(created.id, null)
-          : `/workflows/${encodeURIComponent(created.id)}?tab=settings`,
+          ? readinessHref(created.id, null, true)
+          : `${workflowPage(created.id, true)}?tab=settings`,
       })
     },
     onError: (error) => setFailed(`Nothing was saved: ${workflowError(error)}`),
@@ -143,7 +144,7 @@ function InstanceWorkflowForm({
   return (
     <DialogShell
       open
-      title="New instance workflow"
+      title="New service workflow"
       onDismiss={onClose}
       dirty={forms.dirty}
       error={failed}
@@ -174,7 +175,7 @@ function InstanceWorkflowForm({
         ? forms.body(
             {
               id: 'instance-workflow',
-              title: 'Instance workflow',
+              title: 'Service workflow',
               fields: [
                 ...picker.fields,
                 {

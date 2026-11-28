@@ -36,11 +36,6 @@ from app.chat.profiles import (
 
 logger = logging.getLogger(__name__)
 
-#: Where ``ChatManager.create_session`` shares a profiled session's slug and
-#: its create-time context (``{"profile", "context"}``, JSON) with every other
-#: process: a second gateway attaching the session, and the api process that
-#: packs the ``kai-agent`` workspace (``GET /api/kai/workspace``). Spawn-time
-#: only, expires with the manager's TTL.
 PROFILE_KV_PREFIX = "chat:profile:"
 
 #: Longest artifact title the chat's "Discussing: <title> (vN)" line carries
@@ -277,8 +272,6 @@ class _DataAppDiscussContext:
 
 
 def _data_app_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> str:
-    from fastapi import HTTPException
-
     from app.api.data_apps import (
         _feature_gate,
         _get_row_or_404,
@@ -287,12 +280,8 @@ def _data_app_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> 
         _require_data_app_authoring,
     )
     from app.chat.session_principal_guard import deny_principal
-    from app.instance_config import get_data_app_discuss_chat_enabled
 
     deny_principal(user)
-
-    if not get_data_app_discuss_chat_enabled():
-        raise HTTPException(status_code=404, detail="data_app_discuss_chat_disabled")
 
     ctx = _DataAppDiscussContext(**context)
     _require_data_app_authoring(user)
@@ -313,10 +302,12 @@ class _DataAppAskContext:
         class _Model(BaseModel):
             data_app_slug: str = Field(min_length=1, max_length=64)
             tab_id: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
+            question: str | None = Field(default=None, max_length=2000)
 
         parsed = _Model(**raw)
         self.data_app_slug = parsed.data_app_slug
         self.tab_id = parsed.tab_id
+        self.question = parsed.question
 
 
 def _data_app_ask_context(context: dict[str, Any], user: dict[str, Any]) -> str:
@@ -324,13 +315,13 @@ def _data_app_ask_context(context: dict[str, Any], user: dict[str, Any]) -> str:
 
     from app.api.data_apps import _feature_gate, _get_row_or_404
     from app.chat.session_principal_guard import deny_principal
-    from app.instance_config import get_data_app_in_agnes_view_enabled
+    from app.instance_config import get_agent_data_app_access_enabled
     from src.data_apps import views_service
 
     deny_principal(user)
 
     ctx = _DataAppAskContext(**context)
-    if not get_data_app_in_agnes_view_enabled() or not views_service.switch_enabled():
+    if not get_agent_data_app_access_enabled():
         raise HTTPException(status_code=404, detail="data_app_ask_disabled")
     _feature_gate()
     row = _get_row_or_404(ctx.data_app_slug, user=user)
@@ -422,13 +413,9 @@ def resolve_session_profile(
     """The static profile ``session`` runs under — its persona with the
     session's own context appended — or ``None`` for an unprofiled session.
 
-    The single resolution BOTH delivery paths use: the native providers'
-    spawn (``ChatManager._spawn_live``, which materializes the result into the
-    session directory) and the ``kai-agent`` workspace tarball
-    (``app/api/kai.py::_build_workspace_archive``), which that engine reads
-    instead of any directory. They used to disagree — the tarball never
-    consulted the profile at all, so every Studio, builder and Discuss session
-    ran as a plain chat there.
+    The resolution the native providers' spawn uses
+    (``ChatManager._spawn_live``, which materializes the result into the
+    session directory).
 
     Sources, first hit wins: the caller's in-process hints (``slug`` /
     ``context`` — the creating gateway's own dictionaries), then the shared
@@ -521,8 +508,17 @@ def profile_subject_summary(
     text only), truncated to :data:`SUBJECT_TITLE_MAX`, and never into a
     prompt. Cosmetic, so it never raises.
     """
-    if profile not in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, DATA_APP_DISCUSS_SLUG) or not subject:
+    if (
+        profile not in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, DATA_APP_DISCUSS_SLUG, DATA_APP_ASK_SLUG)
+        or not subject
+    ):
         return None
+    if profile == DATA_APP_ASK_SLUG:
+        from app.instance_config import get_agent_data_app_access_enabled
+
+        if not get_agent_data_app_access_enabled():
+            return None
+        return _data_app_ask_subject_summary(subject, user)
     if profile == DATA_APP_DISCUSS_SLUG:
         return _data_app_subject_summary(subject, user)
     try:
@@ -567,6 +563,29 @@ def profile_subject_summary(
         return None
 
 
+def _data_app_ask_subject_summary(subject: str, user: Any) -> dict[str, Any] | None:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
+        return None
+    try:
+        from app.api.data_apps import _get_row_or_404
+        from src.data_apps import views_service
+
+        row = _get_row_or_404(subject, user=user)
+        if not views_service.caller_can_reach_app(user, row):
+            return None
+    except Exception:
+        logger.warning(
+            "chat: could not summarise the subject %s of a %s session", subject, DATA_APP_ASK_SLUG, exc_info=True
+        )
+        return None
+    title = str(row.get("name") or subject)
+    if len(title) > SUBJECT_TITLE_MAX:
+        title = title[: SUBJECT_TITLE_MAX - 1] + "…"
+    return {"kind": "data_app_ask", "title": title, "url": f"/apps/view/{subject}"}
+
+
 def _data_app_subject_summary(subject: str, user: Any) -> dict[str, Any] | None:
     from app.auth.session_principal import PRINCIPAL_TYPES
 
@@ -580,10 +599,7 @@ def _data_app_subject_summary(subject: str, user: Any) -> dict[str, Any] | None:
             _require_app_editor,
             _require_data_app_authoring,
         )
-        from app.instance_config import get_data_app_discuss_chat_enabled
 
-        if not get_data_app_discuss_chat_enabled():
-            return None
         _require_data_app_authoring(user)
         _feature_gate()
         row = _get_row_or_404(subject)

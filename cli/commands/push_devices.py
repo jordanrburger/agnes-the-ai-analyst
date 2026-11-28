@@ -36,6 +36,7 @@ def devices_list(json: bool = typer.Option(False, "--json", help="Emit raw JSON"
     for device in devices:
         typer.echo(
             f"{device['id']}  {device['environment']}  {device['topic']}  last seen {str(device['last_seen_at'])[:16]}"
+            f"  {'only what needs you' if device.get('alert_level') == 'needs_you' else 'everything'}"
         )
     typer.echo("source: server")
 

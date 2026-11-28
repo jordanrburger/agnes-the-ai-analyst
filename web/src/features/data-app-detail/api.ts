@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, errorDetail, fieldErrors, rawDetail, unwrap } from '../../api/errors'
 import type {
+  AppSignals,
   BroadShareConfirmation,
   DataAppCollaborators,
   DataAppDeployment,
@@ -121,6 +122,8 @@ export function asCollaboratorConfirmation(error: unknown): string | null {
   return null
 }
 
+const DEPLOYMENTS_LIST_LIMIT = 200
+
 export function dataAppDetailApi(api: ApiClient) {
   return {
     collaborators: (slug: string): Promise<DataAppCollaborators> =>
@@ -147,11 +150,18 @@ export function dataAppDetailApi(api: ApiClient) {
           body: payload,
         }),
       ),
-    deploy: (slug: string, isDraft: boolean): Promise<DataAppDeployResult> =>
+    deploy: (slug: string, isDraft: boolean, sha?: string | null): Promise<DataAppDeployResult> =>
       unwrap(
         api.POST('/api/data-apps/{slug}/deploy', {
           params: { path: { slug } },
-          body: isDraft ? { mode: 'dev' } : {},
+          body: isDraft ? { mode: 'dev' } : sha ? { sha } : {},
+        }),
+      ),
+    start: (slug: string, sha: string): Promise<DataAppDeployResult> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/deploy', {
+          params: { path: { slug } },
+          body: { sha },
         }),
       ),
     stop: (slug: string): Promise<DataAppStopResult> =>
@@ -201,10 +211,14 @@ export function dataAppDetailApi(api: ApiClient) {
           params: { path: { slug: parentSlug, draft_slug: draftSlug } },
         }),
       ),
-    readiness: (slug: string): Promise<DataAppReadiness> =>
+    readiness: (
+      slug: string,
+      opts: { serving?: boolean; signal?: AbortSignal } = {},
+    ): Promise<DataAppReadiness> =>
       unwrap(
         api.GET('/api/data-apps/{slug}/readiness', {
-          params: { path: { slug } },
+          params: { path: { slug }, query: opts.serving ? { serving: true } : undefined },
+          signal: opts.signal,
         }) as unknown as Promise<{ data?: DataAppReadiness; error?: unknown; response: Response }>,
       ),
     secrets: (slug: string): Promise<DataAppSecretsList> =>
@@ -223,17 +237,22 @@ export function dataAppDetailApi(api: ApiClient) {
         }),
       ),
     deployments: (slug: string): Promise<DataAppDeploymentsList> =>
-      unwrap(api.GET('/api/data-apps/{slug}/deployments', { params: { path: { slug } } })),
+      unwrap(
+        api.GET('/api/data-apps/{slug}/deployments', {
+          params: { path: { slug }, query: { limit: DEPLOYMENTS_LIST_LIMIT } },
+        }),
+      ),
     deploymentDetail: (slug: string, deploymentId: string): Promise<DataAppDeploymentDetail> =>
       unwrap(
         api.GET('/api/data-apps/{slug}/deployments/{deployment_id}', {
           params: { path: { slug, deployment_id: deploymentId } },
         }),
       ),
-    rollback: (slug: string, deploymentId: string): Promise<DataAppDeployResult> =>
+    rollback: (slug: string, deploymentId: string, approve = false): Promise<DataAppDeployResult> =>
       unwrap(
         api.POST('/api/data-apps/{slug}/deployments/{deployment_id}/rollback', {
           params: { path: { slug, deployment_id: deploymentId } },
+          body: { approve },
         }),
       ),
     approveDeployment: (slug: string, deploymentId: string): Promise<DataAppDeployment> =>
@@ -268,6 +287,33 @@ export function dataAppDetailApi(api: ApiClient) {
           error?: unknown
           response: Response
         }>,
+      ),
+    signals: (slug: string): Promise<AppSignals> =>
+      unwrap(
+        api.GET('/api/data-apps/{slug}/signals', {
+          params: { path: { slug } },
+        } as never) as unknown as Promise<{
+          data?: AppSignals
+          error?: unknown
+          response: Response
+        }>,
+      ),
+    setSignalsFollow: (slug: string, kinds: string[] | null): Promise<AppSignals> =>
+      unwrap(
+        api.PUT('/api/data-apps/{slug}/signals/follow', {
+          params: { path: { slug } },
+          body: { kinds },
+        } as never) as unknown as Promise<{
+          data?: AppSignals
+          error?: unknown
+          response: Response
+        }>,
+      ),
+    refreshSignals: (slug: string): Promise<unknown> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/signals/snapshots', {
+          params: { path: { slug } },
+        } as never) as unknown as Promise<{ data?: unknown; error?: unknown; response: Response }>,
       ),
     agentAccess: (slug: string): Promise<AgentAccess> =>
       unwrap(
