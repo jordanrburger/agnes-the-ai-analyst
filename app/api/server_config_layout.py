@@ -1027,6 +1027,15 @@ FIELDS: dict[str, _Field] = {
         "deletes them, once the Background job retention switch is on. Queued and running jobs and "
         "agent runs stay. 0 keeps them forever.",
     },
+    "retention.extraction_runs_days": {
+        "label": "Keep extraction run details for",
+        "area": "privacy",
+        "group": "Retention",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How long to keep the detail of every extraction run before the hourly cleanup replaces it with "
+        "one summary row per day. The newest runs of each source stay. 0 keeps everything.",
+    },
     "retention.web_journeys_days": {
         "label": "Keep chat timing samples for",
         "area": "privacy",

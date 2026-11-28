@@ -8840,6 +8840,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "save applies at the next run without a restart."
             ),
         },
+        "extraction_runs_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": (
+                "How many days to keep the detail of every extraction run (SharePoint crawls and their shards) "
+                "before the hourly extraction-runs-prune job deletes it and keeps one summary row per day, "
+                "connection, status and phase (runs, files, tokens, estimated cost). The newest runs of each "
+                "connection are always kept. 0 = keep everything. Read fresh on every run, so a save applies at "
+                "the next run without a restart."
+            ),
+        },
         "web_journeys_days": {
             "kind": "int",
             "default": 90,

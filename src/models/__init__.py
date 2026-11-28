@@ -152,7 +152,7 @@ from src.models.agent_connection_sign_ins import AgentConnectionSignIn
 from src.models.content_system_example_imports import ContentSystemExampleImport
 from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark
-from src.models.extraction import ExtractionRun
+from src.models.extraction import ExtractionRun, ExtractionRunDay
 from src.models.extraction_conditions import ExtractionCondition
 from src.models.extraction_coverage import ExtractionCoverage
 from src.models.graph_collection_stats import (
@@ -646,6 +646,7 @@ __all__ = [
     "ExtractionCondition",
     "ExtractionCoverage",
     "ExtractionRun",
+    "ExtractionRunDay",
     "Node",
     "NodeAlias",
     "NodeAliasFileSource",
