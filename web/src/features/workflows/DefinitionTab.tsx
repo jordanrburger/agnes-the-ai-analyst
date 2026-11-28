@@ -4,8 +4,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   CodeBlock,
-  DebouncedSearchInput,
   IndexBody,
+  ListSearch,
   StateView,
   StatusMark,
   Timestamp,
@@ -22,6 +22,7 @@ import { SavedVersionNote } from './SavedVersionNote'
 import type { WorkflowShow, WorkflowVersion } from './types'
 import { useVersionTest } from './useVersionTest'
 import { useDesignerVersion } from './WorkflowDesigner'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 function versionLabel(version: WorkflowVersion, active: number | null | undefined): string {
   return `Version ${version.version_number}${version.version_number === active ? ' (active)' : ''}`
@@ -93,10 +94,6 @@ export function DefinitionTab({
       setNext(page.versions_next_before ?? null)
     },
   })
-  const [term, setTerm] = useState('')
-  useEffect(() => {
-    if (term !== '' && nextBefore !== null && !more.isPending && !more.isError) more.mutate()
-  }, [term, nextBefore, more])
   const versions = useMemo(() => {
     const seen = new Set<number>()
     return [...show.versions, ...extra].filter((v) => {
@@ -105,6 +102,13 @@ export function DefinitionTab({
       return true
     })
   }, [show.versions, extra])
+  const { term: typed, setTerm } = useUrlSearchTerm('versions_q', {
+    count: nextBefore === null ? versions.length : undefined,
+  })
+  const term = typed.trim()
+  useEffect(() => {
+    if (term !== '' && nextBefore !== null && !more.isPending && !more.isError) more.mutate()
+  }, [term, nextBefore, more])
   const shown = picked ?? latestNumber
   useDesignerVersion(shown)
   const versionTest = useVersionTest(client, show)
@@ -154,7 +158,10 @@ export function DefinitionTab({
       term,
     ),
   )
-  const filterable = versions.length > QUICK_FILTER_THRESHOLD || nextBefore !== null
+  const filterable =
+    versions.length > QUICK_FILTER_THRESHOLD ||
+    nextBefore !== null ||
+    (typed !== '' && versions.length > 0)
   const startEditing = () => {
     if (shown === null || current.yaml === undefined) return
     setSaved(null)
@@ -198,18 +205,21 @@ export function DefinitionTab({
       )}
       <SectionCard id="workflow-versions" title="Versions" meta={`${versions.length} saved`}>
         {filterable && (
-          <DebouncedSearchInput
-            q={term}
-            label="Find a version"
+          <ListSearch
+            count={versions.length}
+            noun={{ one: 'version', other: 'versions' }}
             placeholder="Find a version"
-            onCommit={setTerm}
+            value={typed}
+            onChange={setTerm}
           />
         )}
         <IndexBody
           columns={columns}
           rows={filtered}
           rowKey={(v) => String(v.version_number)}
-          state={term !== '' && filtered.length === 0 ? 'nothing_found' : 'ready'}
+          state={
+            term !== '' && versions.length > 0 && filtered.length === 0 ? 'nothing_found' : 'ready'
+          }
           selectedKey={shown === null ? null : String(shown)}
           onRowActivate={(v) => setPicked(v.version_number)}
           rowActions={{

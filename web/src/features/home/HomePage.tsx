@@ -24,6 +24,7 @@ export interface HomePageProps {
   support: SupportPart[]
   installed: boolean
   tool: string | null
+  searching: boolean
   connectPage: boolean
 }
 
@@ -50,10 +51,11 @@ function HomeView({
   support,
   installed,
   tool,
+  searching,
   connectPage,
 }: HomePageProps & { data: HomeData }) {
   const hash = useRouterState({ select: (state) => state.location.hash })
-  const deepLinked = hash === 'connect' || hash === 'cli' || tool !== null
+  const deepLinked = hash === 'connect' || hash === 'cli' || tool !== null || searching
   const reload = () => window.location.reload()
   const markOnboarded = async () => {
     await client.setOnboarded(true, 'self_acknowledged')

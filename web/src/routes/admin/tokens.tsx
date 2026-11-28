@@ -16,6 +16,7 @@ import { computeStatus, rowStatusClass } from '../../features/tokens/status'
 import { sortTokens } from '../../features/tokens/sort'
 import type { AdminToken, TokenSort, TokenStatusFilter } from '../../features/tokens/types'
 import { humanError } from '../../api/errorMessages'
+import { termParams, useUrlSearchTerm } from '../../patterns/listState'
 
 const SUBTITLE =
   'Personal access tokens across all users — for incident response and offboarding. ' +
@@ -25,8 +26,8 @@ const SUBTITLE =
 
 const QUERY_KEY = ['admin-tokens'] as const
 
-function validateSearch(raw: Record<string, unknown>): { user?: string } {
-  return typeof raw.user === 'string' && raw.user !== '' ? { user: raw.user } : {}
+function validateSearch(raw: Record<string, unknown>): { q?: string; user?: string } {
+  return termParams(raw, ['q', 'user'])
 }
 
 export const Route = createFileRoute('/admin/tokens')({
@@ -40,8 +41,17 @@ function AdminTokensRoute() {
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<TokenStatusFilter>('all')
   const [sort, setSort] = useState<TokenSort>({ key: 'created_at', dir: 'desc' })
+  const { term: owner, setTerm: setOwner } = useUrlSearchTerm()
   const { user } = Route.useSearch()
-  const [owner, setOwner] = useState(user ?? '')
+  const navigate = Route.useNavigate()
+  useEffect(() => {
+    if (!user) return
+    void navigate({
+      search: ({ user: legacy, ...rest }) => ({ ...rest, q: rest.q ?? legacy }),
+      replace: true,
+      resetScroll: false,
+    })
+  }, [user, navigate])
   const [revoking, setRevoking] = useState<AdminToken | null>(null)
   const [writing, setWriting] = useState<readonly string[]>([])
   const beginWrite = (id: string) => setWriting((current) => [...current, id])

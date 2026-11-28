@@ -45,6 +45,7 @@ import { TopicPanel, useTopics } from '../../features/admin-session-analysis/top
 import { useHistory, useSnapshots } from '../../features/admin-session-analysis/history'
 import { DetailPage, StateView } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 function needsPostgres(error: unknown): boolean {
   return error instanceof ApiError && error.status === 501
@@ -65,7 +66,7 @@ function SessionAnalysisRoute() {
   const [openTopic, setOpenTopic] = useState<Topic | null>(null)
   const [prompt, setPrompt] = useState(false)
   const [confirmingRun, setConfirmingRun] = useState(false)
-  const [changesTerm, setChangesTerm] = useState('')
+  const { term: changesTerm, setTerm: setChangesTerm } = useUrlSearchTerm('changes_q')
 
   const status = useQuery({
     queryKey: ['admin-session-analysis', 'status'],
