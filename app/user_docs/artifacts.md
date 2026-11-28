@@ -443,7 +443,8 @@ goes away when you publish or discard the working copy.
   newer version exists it says "v3 pinned, v4 available" and **Use v4** switches.
   A design system without a dark look is shown light, even on a dark screen.
   Opened in Agnes, a page with a dark look follows your Agnes theme (light, dark,
-  or your screen's when you chose System); opened on its own link, it follows your screen.
+  or your screen's when you chose System), in the reading view, on its Pages and when
+  you compare versions; a change of theme shows the next time you open it.
   **None** removes it. **Preview** and the published page use exactly this look.
   If you publish through the CLI or an agent, they can name a different design
   system than the header: Agnes refuses that (`design_system_conflict`) instead of

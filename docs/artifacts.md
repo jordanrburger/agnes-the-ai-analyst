@@ -5473,7 +5473,7 @@ link**; the created thread and reply carry `url`. A link grants no access.
   (`/_static/view-bridge.js`, see *The viewer's frame bridge* under *Security
   model*). A view frame never follows the artifact. The viewer adds `scheme=light` or `scheme=dark`,
   the app's theme for that person (the early frame in `_artifact_open_frame.html` adds it from the page's
-  resolved `data-theme`). Every version and Page embed with a known `scheme`, not only an inert preview,
+  resolved `data-theme`, and the artifact page's compare dialog adds it too). Every version and Page embed with a known `scheme`, not only an inert preview,
   loads `/_static/preview-scheme.js` first, which pins the document's `prefers-color-scheme` to it, so the
   canvas follows the app's theme rather than the operating system's. The scheme is not part of a frame's
   key: a theme change applies the next time the artifact opens, so switching it never mints another code or
