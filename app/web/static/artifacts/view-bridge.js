@@ -384,24 +384,39 @@
     return bottom;
   }
 
-  function highestEdge(parent, depth) {
+  function textTop(node) {
+    if (!/\S/.test(node.nodeValue || "")) { return 0; }
+    var range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getBoundingClientRect().top;
+  }
+
+  function contentTop(parent, depth, budget) {
     var top = 0;
-    for (var i = 0; i < parent.children.length; i++) {
-      var el = parent.children[i];
-      var style = window.getComputedStyle(el);
-      if (style.display === "none" || style.position === "fixed" || style.position === "absolute" || agnesOwned(el)) { continue; }
-      var edge = style.display === "contents" ?
-        (depth < 32 ? highestEdge(el, depth + 1) : 0) :
-        el.getBoundingClientRect().top;
-      if (edge < top) { top = edge; }
+    for (var node = parent.firstChild; node; node = node.nextSibling) {
+      if (node.nodeType === 3) {
+        top = Math.min(top, textTop(node));
+        continue;
+      }
+      if (node.nodeType !== 1 || budget.left <= 0) { continue; }
+      budget.left -= 1;
+      var style = window.getComputedStyle(node);
+      if (style.display === "none" || style.position === "fixed" || style.position === "absolute" || agnesOwned(node)) { continue; }
+      var box = node.getBoundingClientRect();
+      if (box.width || box.height) { top = Math.min(top, box.top); }
+      if (depth < 32 && visibleOverflow(style)) { top = Math.min(top, contentTop(node, depth + 1, budget)); }
     }
     return top;
   }
 
   function aboveOrigin() {
     var body = document.body;
-    if (!body || !body.children.length) { return 0; }
-    return Math.ceil(Math.max(0, -(highestEdge(body, 0) + (window.pageYOffset || 0))));
+    if (!body || !body.firstChild) { return 0; }
+    var range = document.createRange();
+    range.selectNodeContents(body);
+    if (range.getBoundingClientRect().top + (window.pageYOffset || 0) >= 0) { return 0; }
+    var top = contentTop(body, 0, { left: FIT_SCAN_MAX });
+    return Math.ceil(Math.max(0, -(top + (window.pageYOffset || 0))));
   }
 
   function contentHeight() {
