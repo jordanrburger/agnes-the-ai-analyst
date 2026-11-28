@@ -1812,12 +1812,12 @@ class ArtifactsPgRepository:
                 first = max(1, min(int(ann_sections), _ANN_MAX_SECTIONS))
                 for ann in dict.fromkeys((first, _ANN_MAX_SECTIONS)):
                     conn.execute(sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(max(100, ann))})
-                    sql = _semantic_candidates_sql(where, dims, pages=include_pages, index_model=index_model)
-                    rows = conn.execute(sa.text(sql), {**params, "ann": ann}).mappings().all()
+                    statement = _semantic_candidates_sql(where, dims, pages=include_pages, index_model=index_model)
+                    rows = conn.execute(sa.text(statement), {**params, "ann": ann}).mappings().all()
                     if sum(1 for r in rows if r["in_top"] and r["rn"] == 1) >= params["limit"]:
                         return _semantic_entries(rows)
-            sql = _semantic_candidates_sql(where, None, pages=include_pages, index_model=index_model)
-            rows = conn.execute(sa.text(sql), params).mappings().all()
+            statement = _semantic_candidates_sql(where, None, pages=include_pages, index_model=index_model)
+            rows = conn.execute(sa.text(statement), params).mappings().all()
         return _semantic_entries(rows)
 
     def _nearby_where(self, user_id: str, scope: dict[str, Any]) -> tuple[str, dict[str, Any]]:

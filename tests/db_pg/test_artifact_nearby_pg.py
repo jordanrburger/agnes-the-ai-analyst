@@ -1332,3 +1332,34 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
     theirs, found = answers()[1]
     assert theirs["data"] == []
     assert shared not in {i for i, _ in found}
+
+
+def test_template_sections_do_not_crowd_out_a_target_on_the_one_index(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    import sqlalchemy as sa
+
+    from src.artifacts import links, nearby
+    from src.repositories import artifact_search_sections_repo, artifacts_repo
+
+    sections = artifact_search_sections_repo()
+    if not sections.enable_vector():
+        pytest.skip("pgvector is not installed on the test Postgres server")
+    _model(monkeypatch, _config())
+    _switches_on(monkeypatch, "better_search", "artifact_search_index")
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    source = _create(c, me, "Field guide", f"One|alpha{FILLER}")
+    copied = _create(c, me, "Copied header", f"Head|alpha{FILLER}")
+    target = _create(c, me, "Open notes", f"Here|beta{FILLER}")
+    _indexed(source, copied, target)
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_search_sections SET template = TRUE WHERE artifact_id = :i"), {"i": copied}
+        )
+    sections.sync_search_index([copied])
+    links.ensure_search_vector_indexes()
+    monkeypatch.setattr(nearby, "ANN_FIRST", 1)
+    monkeypatch.setattr(nearby, "ANN_WIDE", 1)
+
+    body = _nearby(c, me, source).json()
+    assert body["index"]["status"] == "ok"
+    assert [item["artifact_id"] for item in body["data"]] == [target]
