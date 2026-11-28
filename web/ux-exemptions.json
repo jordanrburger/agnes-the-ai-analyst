@@ -1724,41 +1724,5 @@
     }
   },
   "truncated-text-can-be-read": {},
-  "field-errors-at-the-field": {
-    "features/admin-agents/decisions.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
-    },
-    "features/artifact-detail/CommentsSection.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
-    },
-    "features/artifact-detail/SummarySection.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
-    },
-    "features/chat/collab/useCollabMenu.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
-    },
-    "features/decisions/actions.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
-    },
-    "features/personal-agent/StandingInstructions.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
-    },
-    "features/workflows/WebhookTriggerSection.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: server errors show in one form-level message, not at the field."
-    }
-  }
+  "field-errors-at-the-field": {}
 }
