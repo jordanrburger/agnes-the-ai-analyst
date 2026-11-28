@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import type { AgentIndexRow } from '../../features/agents-list/model'
@@ -24,6 +24,10 @@ vi.mock('../../patterns/toast', async (original) => ({
 
 const conversation = (name: string) =>
   screen.findByRole('region', { name: `Conversation with ${name}` })
+
+beforeAll(async () => {
+  await import('../../features/agents-list/AgentChat')
+})
 
 beforeEach(() => {
   toastMock.mockReset()
