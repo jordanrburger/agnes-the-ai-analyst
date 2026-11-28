@@ -760,8 +760,8 @@ CURSOR = {"paging": {"cursor_arg": "after", "next_cursor_path": "next"}, "max_pa
 
 @pytest.mark.parametrize(
     ("paging", "run_bytes", "upstream_calls"),
-    [({}, None, 1), (CURSOR, None, 2), ({}, 60, 2)],
-    ids=["shared", "cursor_paged_unshared", "past_the_byte_budget_unshared"],
+    [({}, None, 1), (CURSOR, None, 1), ({}, 60, 2)],
+    ids=["shared", "cursor_paged_shared", "past_the_byte_budget_unshared"],
 )
 def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_audits_each_entry(
     svc, repos, live, joined, registry, runner, monkeypatch, paging, run_bytes, upstream_calls
