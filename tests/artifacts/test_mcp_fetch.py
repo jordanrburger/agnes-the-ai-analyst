@@ -1569,8 +1569,9 @@ def _cursor_transport(pages: int = 3, fail_on: int | None = None):
     return transport, sent
 
 
-def _passthrough(transport, audit: list):
+def _passthrough(transport, audit: list, gated: list):
     async def call(tool_id, arguments, ctx, before_dispatch=None):
+        gated.append(dict(arguments))
         held = await before_dispatch() if before_dispatch is not None else None
         if held is not None:
             return held
@@ -1595,6 +1596,7 @@ def _passthrough(transport, audit: list):
 def _entry(dispatch, fetches, transport, allowance: int | None = None):
     audit: list = []
     charged: list = []
+    gated: list = []
 
     def budget(key, cap):
         if allowance is not None and len(charged) >= allowance:
@@ -1605,17 +1607,23 @@ def _entry(dispatch, fetches, transport, allowance: int | None = None):
     token = run_dispatch._ACTIVE.set(dispatch)
     try:
         with run_dispatch.reused() as reused:
-            run = _run(fetches, _passthrough(transport, audit), budget=budget)
+            run = _run(fetches, _passthrough(transport, audit, gated), budget=budget)
     finally:
         run_dispatch._ACTIVE.reset(token)
-    return run, audit, charged, reused
+    return run, audit, charged, reused, gated
+
+
+def _walking(identity=_signed_in):
+    return SharedDispatch(identity, source=lambda _tool_id: CRM)
 
 
 def test_two_entries_walking_the_same_cursor_fetch_read_the_upstream_once_and_each_audit_their_pages():
     transport, sent = _cursor_transport(3)
-    dispatch = SharedDispatch(_signed_in)
-    first, first_audit, first_charged, first_reused = _entry(dispatch, [_cursor_fetch()], transport)
-    second, second_audit, second_charged, second_reused = _entry(dispatch, [_cursor_fetch(name="other")], transport)
+    dispatch = _walking()
+    first, first_audit, first_charged, first_reused, _gated = _entry(dispatch, [_cursor_fetch()], transport)
+    second, second_audit, second_charged, second_reused, _gated = _entry(
+        dispatch, [_cursor_fetch(name="other")], transport
+    )
     assert len(sent) == 3
     assert first.fetches["issues"].complete
     assert second.fetches["other"].rows == first.fetches["issues"].rows == ((1, None), (2, None), (3, None))
@@ -1626,7 +1634,7 @@ def test_two_entries_walking_the_same_cursor_fetch_read_the_upstream_once_and_ea
 
 def test_a_follower_of_a_failed_walk_walks_alone_from_page_one_with_its_own_cursors():
     transport, sent = _cursor_transport(3, fail_on=2)
-    dispatch = SharedDispatch(_signed_in)
+    dispatch = _walking()
     run = _entry(dispatch, [_cursor_fetch(), _cursor_fetch(name="twin")], transport)[0]
     assert run.fetches["issues"].kind == UPSTREAM_ERROR
     assert run.fetches["twin"].rows == ((1, None), (2, None), (3, None))
@@ -1636,7 +1644,7 @@ def test_a_follower_of_a_failed_walk_walks_alone_from_page_one_with_its_own_curs
 def test_a_cursor_walk_under_another_credential_is_walked_again():
     transport, sent = _cursor_transport(3)
     credential = {"u1": "oauth-token-1"}
-    dispatch = SharedDispatch(lambda _source, user_id: credential.get(user_id))
+    dispatch = _walking(lambda _source, user_id: credential.get(user_id))
     first = _entry(dispatch, [_cursor_fetch()], transport)[0]
     credential["u1"] = "oauth-token-2"
     second = _entry(dispatch, [_cursor_fetch()], transport)[0]
@@ -1647,19 +1655,19 @@ def test_a_cursor_walk_under_another_credential_is_walked_again():
 
 def test_an_incomplete_cursor_walk_is_not_shared():
     transport, sent = _cursor_transport(3)
-    dispatch = SharedDispatch(_signed_in)
+    dispatch = _walking()
     first = _entry(dispatch, [_cursor_fetch(max_pages=2)], transport)[0]
     _entry(dispatch, [_cursor_fetch(max_pages=2)], transport)
     assert (first.fetches["issues"].complete, first.fetches["issues"].reason) == (False, "page_cap")
     assert len(sent) == 4 and not dispatch._walks and dispatch._stored == 0
 
 
-def test_a_rejected_replay_charges_no_budget_and_writes_no_audit_row():
+def test_a_rejected_replay_reaches_no_gate_charges_no_budget_and_writes_no_audit_row():
     transport, sent = _cursor_transport(3)
     credential = {"u1": "oauth-token-1"}
-    dispatch = SharedDispatch(lambda _source, user_id: credential.get(user_id))
+    dispatch = _walking(lambda _source, user_id: credential.get(user_id))
     _entry(dispatch, [_cursor_fetch()], transport)
     credential["u1"] = "oauth-token-2"
-    run, audit, charged, _reused = _entry(dispatch, [_cursor_fetch()], transport, allowance=3)
+    run, audit, charged, _reused, gated = _entry(dispatch, [_cursor_fetch()], transport, allowance=3)
     assert run.fetches["issues"].kind == "ok" and run.fetches["issues"].complete
-    assert len(sent) == 6 and len(charged) == 3 and len(audit) == 3
+    assert len(sent) == 6 and len(charged) == 3 and len(audit) == 3 and len(gated) == 3

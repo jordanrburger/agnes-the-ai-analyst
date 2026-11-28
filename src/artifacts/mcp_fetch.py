@@ -819,16 +819,10 @@ async def _page(
                 max(0, state.limits.max_fetch_bytes - tally.bytes),
                 max(0, state.limits.max_run_bytes - state.run_bytes),
             )
+            page_ctx = replace(ctx, max_response_bytes=page_cap, executor=state.pool, sessions=state.sessions)
+            await run_dispatch.admit_page(tool_id, arguments, page_ctx)
             with run_dispatch.unshared() if "cursor_arg" in (spec.paging or {}) else contextlib.nullcontext():
-                try:
-                    outcome = await call(
-                        tool_id,
-                        arguments,
-                        replace(ctx, max_response_bytes=page_cap, executor=state.pool, sessions=state.sessions),
-                        before_dispatch=run_dispatch.deferred(reserve),
-                    )
-                except run_dispatch.ReplayHeld as held:
-                    outcome = held.outcome
+                outcome = await call(tool_id, arguments, page_ctx, before_dispatch=reserve)
         _check_deadline(state)
         wait = state.retry_wait(outcome)
         if wait is None:

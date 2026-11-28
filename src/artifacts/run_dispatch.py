@@ -13,10 +13,12 @@ from typing import Any, Awaitable, Callable, Iterator, NamedTuple, TypeVar
 Forward = Callable[..., Awaitable[Any]]
 R = TypeVar("R")
 Identity = Callable[[dict[str, Any], str], str | None]
+SourceOf = Callable[[str], dict[str, Any] | None]
 
 _KEYED = ("caller_user_id", "caller_agent_id", "reader_credential_only", "max_text_bytes")
 _SOURCE_REVISION = ("url", "auth_method", "scope", "enabled", "updated_at")
 _PER_CALLER = frozenset({*_KEYED, "sessions"})
+_PAGE_CONTEXT = ("agent_id", "reader_credential_only", "reader_only", "max_response_bytes")
 _UTF8_MAX = 4
 _RETAINED_FACTOR = 7
 _NOT_SHARED = object()
@@ -34,13 +36,8 @@ class WalkRestart(BaseException):
     pass
 
 
-class ReplayHeld(BaseException):
-    def __init__(self, outcome: Any) -> None:
-        super().__init__("the replayed page was held before dispatch")
-        self.outcome = outcome
-
-
 class _Page(NamedTuple):
+    page_key: str
     key: str
     result: Any
     fetched_at: datetime
@@ -59,11 +56,25 @@ def _credential_identity(source: dict[str, Any], user_id: str) -> str | None:
     return credential_identity(source, user_id)
 
 
+def _tool_source(tool_id: str) -> dict[str, Any] | None:
+    from src.repositories import mcp_sources_repo, tool_registry_repo
+
+    tool = tool_registry_repo().get(tool_id)
+    return mcp_sources_repo().get(tool["source_id"]) if tool is not None else None
+
+
+def _utf8(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+
 class SharedDispatch:
-    def __init__(self, identity: Identity = _credential_identity, max_bytes: int | None = None) -> None:
+    def __init__(
+        self, identity: Identity = _credential_identity, max_bytes: int | None = None, source: SourceOf = _tool_source
+    ) -> None:
         self._lock = threading.Lock()
         self._calls: dict[str, Future] = {}
         self._identity = identity
+        self._source = source
         self._max_bytes = max_bytes
         self._stored = 0
         self._waiting: dict[str, int] = {}
@@ -203,6 +214,42 @@ class SharedDispatch:
                 del self._calls[key]
                 self._waiting.pop(key, None)
 
+    def _page_credential(self, tool_id: str, user_id: str) -> tuple[dict[str, Any], str] | None:
+        source = self._source(tool_id)
+        if not isinstance(source, dict) or not source.get("id"):
+            return None
+        credential = self._identity(source, user_id)
+        return (source, credential) if credential else None
+
+    async def page_key(self, tool_id: str, arguments: Any, ctx: Any) -> str | None:
+        user_id = getattr(getattr(ctx, "authority", None), "user_id", None)
+        if not user_id:
+            return None
+        try:
+            found = await asyncio.to_thread(self._page_credential, tool_id, str(user_id))
+        except Exception:
+            return None
+        if found is None:
+            return None
+        source, credential = found
+        try:
+            return json.dumps(
+                [
+                    str(source["id"]),
+                    [str(source.get(name)) for name in _SOURCE_REVISION],
+                    credential,
+                    tool_id,
+                    arguments or {},
+                    str(user_id),
+                    *(getattr(ctx, name, None) for name in _PAGE_CONTEXT),
+                ],
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            )
+        except (TypeError, ValueError):
+            return None
+
     async def _key(self, source: Any, tool_name: str, arguments: Any, kwargs: dict[str, Any]) -> str | None:
         source_id = source.get("id") if isinstance(source, dict) else None
         user_id = kwargs.get("caller_user_id")
@@ -236,26 +283,31 @@ class SharedDispatch:
 
 class _Recording:
     def __init__(self, dispatch: SharedDispatch, key: str, pending: Future) -> None:
-        self._dispatch = dispatch
+        self.dispatch = dispatch
         self._key = key
         self._pending = pending
         self._pages: list[_Page] = []
         self._reserved = 0
         self._spoiled = False
+        self._page_key: str | None = None
+
+    def admit(self, page_key: str | None) -> None:
+        self._page_key = page_key
 
     async def forward(
         self, forward: Forward, source: dict[str, Any], tool_name: str, arguments: Any, kwargs: dict[str, Any]
     ) -> Any:
-        key = None if self._spoiled else await self._dispatch._key(source, tool_name, arguments, kwargs)
+        page_key, self._page_key = self._page_key, None
+        key = None if self._spoiled else await self.dispatch._key(source, tool_name, arguments, kwargs)
         result = await forward(source, tool_name, arguments, **kwargs)
         if self._spoiled:
             return result
-        if key is None or getattr(result, "is_error", False) or getattr(result, "too_large", False):
+        if key is None or page_key is None or getattr(result, "is_error", False) or getattr(result, "too_large", False):
             self._spoil()
             return result
         fetched_at = datetime.now(UTC)
-        size = _retained_bytes(result)
-        if not self._dispatch._reserve(size):
+        size = _retained_bytes(result) + _utf8(key) + _utf8(page_key)
+        if not self.dispatch._reserve(size):
             self._spoil()
             return result
         self._reserved += size
@@ -264,43 +316,41 @@ class _Recording:
         except Exception:
             self._spoil()
             return result
-        self._pages.append(_Page(key, kept, fetched_at))
+        self._pages.append(_Page(page_key, key, kept, fetched_at))
         return result
 
     def _spoil(self) -> None:
         self._spoiled = True
         self._pages = []
-        self._dispatch._release(self._reserved)
+        self.dispatch._release(self._reserved)
         self._reserved = 0
 
     def finish(self, published: bool) -> None:
         kept = published and not self._spoiled and bool(self._pages)
         if not kept:
             self._spoil()
-            with self._dispatch._lock:
-                if self._dispatch._walks.get(self._key) is self._pending:
-                    del self._dispatch._walks[self._key]
+            with self.dispatch._lock:
+                if self.dispatch._walks.get(self._key) is self._pending:
+                    del self.dispatch._walks[self._key]
         self._pending.set_result(tuple(self._pages) if kept else None)
 
 
 class _Replay:
     def __init__(self, dispatch: SharedDispatch, pages: tuple[_Page, ...]) -> None:
-        self._dispatch = dispatch
+        self.dispatch = dispatch
         self._pages = pages
         self._next = 0
-        self.reserve: Callable[[], Awaitable[Any]] | None = None
+
+    def admit(self, page_key: str | None) -> None:
+        if page_key is None or self._next >= len(self._pages) or self._pages[self._next].page_key != page_key:
+            raise WalkRestart("the shared walk does not match this fetch")
 
     async def forward(
         self, forward: Forward, source: dict[str, Any], tool_name: str, arguments: Any, kwargs: dict[str, Any]
     ) -> Any:
-        reserve, self.reserve = self.reserve, None
-        key = await self._dispatch._key(source, tool_name, arguments, kwargs)
+        key = await self.dispatch._key(source, tool_name, arguments, kwargs)
         if key is None or self._next >= len(self._pages) or self._pages[self._next].key != key:
             raise WalkRestart("the shared walk does not match this fetch")
-        if reserve is not None:
-            held = await reserve()
-            if held is not None:
-                raise ReplayHeld(held)
         page = self._pages[self._next]
         self._next += 1
         reused = _REUSED.get()
@@ -309,16 +359,10 @@ class _Replay:
         return await asyncio.to_thread(copy.deepcopy, page.result)
 
 
-def deferred(reserve: Callable[[], Awaitable[Any]]) -> Callable[[], Awaitable[Any]]:
+async def admit_page(tool_id: str, arguments: Any, ctx: Any) -> None:
     walk = _WALK.get()
-    if not isinstance(walk, _Replay):
-        return reserve
-    walk.reserve = reserve
-
-    async def later() -> None:
-        return None
-
-    return later
+    if walk is not None:
+        walk.admit(await walk.dispatch.page_key(tool_id, arguments, ctx))
 
 
 def active() -> SharedDispatch | None:
