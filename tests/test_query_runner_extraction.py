@@ -229,3 +229,25 @@ def test_a_timeout_interrupts_an_internal_table_statement_the_same_way(orders):
     analytics = _interrupted_detail(orders, f"SELECT {_ENDLESS}, (SELECT count(*) FROM orders)", admin)
     internal = _interrupted_detail(orders, f"SELECT {_ENDLESS}, (SELECT count(*) FROM agnes_sessions)", admin)
     assert internal == analytics
+
+
+def test_a_grant_revoked_between_two_runs_of_one_refresh_refuses_the_second(orders):
+    from fastapi import HTTPException
+
+    from src.artifacts.data_reads import read_fresh
+    from src.artifacts.query_runner import CatalogRunner
+    from src.repositories import user_group_members_repo
+
+    runner = CatalogRunner()
+
+    @read_fresh
+    def refresh():
+        first = runner.run("SELECT id FROM orders ORDER BY id", user=orders["reader"], max_rows=10, timeout_s=30)
+        user_group_members_repo().remove_user_from_all_groups("u_reader")
+        with pytest.raises(HTTPException) as refused:
+            runner.run("SELECT amount FROM orders", user=orders["reader"], max_rows=10, timeout_s=30)
+        return first, refused.value
+
+    first, refused = refresh()
+    assert [row[0] for row in first.rows] == ["1", "2", "3"]
+    assert refused.status_code == 403
