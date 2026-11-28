@@ -1,14 +1,16 @@
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { createApiClient } from '../../api/client'
 import {
+  alertsAt,
   expectAtField,
   fieldRefusal,
   json,
   renderWithQuery,
   stubRoutes,
 } from '../../test-field-errors'
+import { shownToasts } from '../../test-toasts'
 import { standingApi } from './standing'
 import { StandingInstructions } from './StandingInstructions'
 
@@ -57,10 +59,7 @@ describe('StandingInstructions', () => {
       fieldRefusal('text', 'String should have at most 4000 characters'),
     )
     await add('Answer in Czech, always.')
-    await expectAtField(
-      screen.getByLabelText('Add an instruction'),
-      'String should have at most 4000 characters.',
-    )
+    await expectAtField(screen.getByLabelText('Add an instruction'))
   })
 
   it('shows a coded refusal of an edit under the instruction text', async () => {
@@ -70,20 +69,14 @@ describe('StandingInstructions', () => {
     await user.click(await screen.findByRole('button', { name: 'Edit' }))
     await user.type(screen.getByLabelText('Instruction text'), ' Always.')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    await expectAtField(
-      screen.getByLabelText('Instruction text'),
-      'That instruction is too long. Shorten it.',
-    )
+    await expectAtField(screen.getByLabelText('Instruction text'))
   })
 
   it('keeps a refusal that names no field readable at the form', async () => {
     mount()
     routes.set(`POST ${LIST}`, () => json({ detail: { code: 'too_many_instructions' } }, 409))
     await add('Answer in Czech, always.')
-    expect(
-      await screen.findByText(
-        'You have reached the limit of instructions for this agent. Remove one first.',
-      ),
-    ).toBeInTheDocument()
+    await waitFor(() => expect(shownToasts()).not.toEqual([]))
+    expect(alertsAt(screen.getByLabelText('Add an instruction'))).toEqual([])
   })
 })

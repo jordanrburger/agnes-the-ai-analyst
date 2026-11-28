@@ -145,12 +145,12 @@ export function useShareDecisions({
   const actions: PendingActions = {
     busy,
     onApprove: (row, request, preview) => {
-      mutation.reset()
+      if (!mutation.isPending) mutation.reset()
       setTyped('')
       setStep({ kind: 'approve', row, request, preview })
     },
     onDecline: (row, request) => {
-      mutation.reset()
+      if (!mutation.isPending) mutation.reset()
       setReason('')
       setStep({ kind: 'decline', row, request })
     },

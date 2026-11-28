@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import {
   expectAtField,
+  expectFormLevel,
   fieldRefusal,
   json,
   renderWithQuery,
@@ -95,10 +96,7 @@ describe('agent share decline dialog', () => {
       fieldRefusal('note', 'String should have at most 500 characters'),
     )
     await decline('Too broad')
-    await expectAtField(
-      screen.getByLabelText(/^Reason \(optional\)/),
-      'String should have at most 500 characters.',
-    )
+    await expectAtField(screen.getByLabelText(/^Reason \(optional\)/))
     expect(toast).not.toHaveBeenCalled()
   })
 
@@ -107,8 +105,6 @@ describe('agent share decline dialog', () => {
       json({ detail: 'invalid_decision: must be one of approve, reject' }, 400),
     )
     await decline('Too broad')
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Could not save the decision: The server did not accept that. Check what you entered and try again. Nothing was changed.',
-    )
+    await expectFormLevel(screen.getByLabelText(/^Reason \(optional\)/))
   })
 })

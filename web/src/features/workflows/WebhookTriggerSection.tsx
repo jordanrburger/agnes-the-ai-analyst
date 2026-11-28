@@ -102,8 +102,8 @@ export function WebhookTriggerSection({ api, show }: { api: ApiClient; show: Wor
     setSenderSecret('')
     setProvider('agnes')
     setProblem(undefined)
-    arm.reset()
-    rotate.reset()
+    if (!arm.isPending) arm.reset()
+    if (!rotate.isPending) rotate.reset()
   }
   const fail = (error: unknown) => {
     setSenderSecret('')

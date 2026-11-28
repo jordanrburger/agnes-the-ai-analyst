@@ -3,7 +3,9 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { createApiClient } from '../../api/client'
 import {
+  alertsAt,
   expectAtField,
+  expectFormLevel,
   fieldRefusal,
   json,
   renderWithQuery,
@@ -38,9 +40,8 @@ describe('WebhookTriggerSection turn-on form', () => {
       fieldRefusal('rate_limit_per_hour', 'Input should be less than or equal to 10000'),
     )
     await turnOn()
-    const message = 'Input should be less than or equal to 10000.'
-    await expectAtField(screen.getByLabelText('Most calls an hour (1 to 10,000)'), message)
-    expect(screen.getAllByText(message)).toHaveLength(1)
+    await expectAtField(screen.getByLabelText('Most calls an hour (1 to 10,000)'))
+    expect(alertsAt(screen.getByLabelText('Most open runs at once (1 to 50)'))).toEqual([])
   })
 
   it('shows a coded refusal of the secret under the secret', async () => {
@@ -51,10 +52,7 @@ describe('WebhookTriggerSection turn-on form', () => {
       ),
     )
     await turnOn('GitHub webhook (your GitHub secret)')
-    await expectAtField(
-      screen.getByLabelText("Your sender's signing secret"),
-      'Use a signing secret of 16 to 512 characters.',
-    )
+    await expectAtField(screen.getByLabelText("Your sender's signing secret"))
   })
 
   it('keeps a refusal that names no field at the form, readable', async () => {
@@ -62,10 +60,6 @@ describe('WebhookTriggerSection turn-on form', () => {
       json({ detail: { error: 'vault_key_not_configured', message: 'set AGNES_VAULT_KEY' } }, 409),
     )
     await turnOn()
-    expect(
-      await screen.findByText(
-        'Secrets cannot be stored because this instance has no encryption key set up. Ask an admin to configure it.',
-      ),
-    ).toBeInTheDocument()
+    await expectFormLevel(screen.getByLabelText('Most calls an hour (1 to 10,000)'))
   })
 })

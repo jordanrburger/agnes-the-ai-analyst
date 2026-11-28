@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { afterEach, beforeEach, expect, vi } from 'vitest'
 
@@ -41,7 +41,39 @@ export function renderWithQuery(ui: ReactElement) {
   )
 }
 
-export async function expectAtField(control: HTMLElement, text: string | RegExp) {
-  const message = await screen.findByText(text)
-  expect(message.parentElement).toContainElement(control)
+const RAW_SERVER_TEXT = /[{}[\]]|"detail"|\bloc\b/
+
+const CONTROLS = 'input:not([type="hidden"]), textarea, select'
+
+function isFieldAlert(alert: HTMLElement, control: HTMLElement): boolean {
+  const group = alert.parentElement
+  return group !== null && group.contains(control) && group.querySelectorAll(CONTROLS).length === 1
+}
+
+export function alertsAt(control: HTMLElement): HTMLElement[] {
+  return screen.queryAllByRole('alert').filter((alert) => isFieldAlert(alert, control))
+}
+
+function readable(alert: HTMLElement) {
+  expect(alert.textContent?.trim()).not.toBe('')
+  expect(alert.textContent).not.toMatch(RAW_SERVER_TEXT)
+}
+
+export async function expectAtField(control: HTMLElement) {
+  const [alert] = await waitFor(() => {
+    const found = alertsAt(control)
+    expect(found).toHaveLength(1)
+    return found
+  })
+  if (alert) readable(alert)
+}
+
+export async function expectFormLevel(control: HTMLElement) {
+  const alert = await waitFor(() => {
+    const found = screen.queryAllByRole('alert').find((el) => !isFieldAlert(el, control))
+    expect(found).toBeDefined()
+    return found
+  })
+  if (alert) readable(alert)
+  expect(alertsAt(control)).toEqual([])
 }

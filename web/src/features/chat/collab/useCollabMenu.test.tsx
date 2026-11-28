@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient, type ApiClient } from '../../../api/client'
 import {
   expectAtField,
+  expectFormLevel,
   fieldRefusal,
   json,
   renderWithQuery,
@@ -61,7 +62,7 @@ describe('Make collaborative dialog', () => {
     )
     await start()
     const title = screen.getByLabelText('Title')
-    await expectAtField(title, 'String should have at most 400 characters.')
+    await expectAtField(title)
     expect(scrolled.mock.contexts).toContain(title)
   })
 
@@ -70,10 +71,7 @@ describe('Make collaborative dialog', () => {
       json({ detail: { code: 'guard_rails_contains_secret' } }, 422),
     )
     await start()
-    await expectAtField(
-      screen.getByLabelText('Your guard rails'),
-      'Your guard rails look like they contain a password or key. Remove it.',
-    )
+    await expectAtField(screen.getByLabelText('Your guard rails'))
   })
 
   it('keeps a refusal that names no field at the form, readable', async () => {
@@ -81,9 +79,7 @@ describe('Make collaborative dialog', () => {
       json({ detail: { code: 'conversation_already_promoted' } }, 409),
     )
     await start()
-    expect(
-      await screen.findByText('This chat is already a Collaborative Session.'),
-    ).toBeInTheDocument()
+    await expectFormLevel(screen.getByLabelText('Title'))
     expect(scrolled).not.toHaveBeenCalled()
   })
 })

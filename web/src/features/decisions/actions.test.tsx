@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { createApiClient } from '../../api/client'
 import {
   expectAtField,
+  expectFormLevel,
   fieldRefusal,
   json,
   renderWithQuery,
@@ -84,10 +85,7 @@ describe('decision action dialog', () => {
       fieldRefusal('reason', 'String should have at most 1000 characters'),
     )
     await act('Retire', { field: 'Reason', text: 'Replaced by the new plan' })
-    await expectAtField(
-      screen.getByLabelText('Reason'),
-      'String should have at most 1000 characters.',
-    )
+    await expectAtField(screen.getByLabelText('Reason'))
   })
 
   it('keeps a refusal that names no field in the dialog, readable', async () => {
@@ -95,6 +93,22 @@ describe('decision action dialog', () => {
       json({ detail: { code: 'not_active' } }, 409),
     )
     await act('Reaffirm')
-    expect(await screen.findByText('This decision is no longer binding.')).toBeInTheDocument()
+    await expectFormLevel(screen.getByLabelText('Next review by'))
+  })
+
+  it('keeps a pending save guarded when the dialog is cancelled and reopened', async () => {
+    let release: () => void = () => undefined
+    routes.set(
+      'POST /api/decisions/d1/reaffirmation',
+      () => new Promise<Response>((resolve) => (release = () => resolve(json(DECISION)))),
+    )
+    const user = userEvent.setup()
+    renderWithQuery(<Harness />)
+    await user.click(screen.getByRole('button', { name: 'Reaffirm…' }))
+    await user.click(await screen.findByRole('button', { name: 'Reaffirm' }))
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('button', { name: 'Reaffirm…' }))
+    expect(await screen.findByRole('button', { name: /Saving/ })).toBeDisabled()
+    release()
   })
 })

@@ -330,6 +330,11 @@ const MESSAGES: Record<string, Message> = {
   capability_evidence_not_found: 'This question is no longer open.',
   capability_evidence_decided: 'You already answered this. Reload the Inbox to see it.',
   invalid_content: (info) => sentence(info.message) || 'Check what you entered and try again.',
+  vault_key_invalid:
+    'Secrets cannot be stored because the encryption key on this instance is not valid. Ask an admin to fix it.',
+  too_large: (info) =>
+    [sentence(info.message), sentence(info.hint)].filter(Boolean).join(' ') ||
+    'That is too large for the server to accept.',
   invalid_secret: 'Use a signing secret of 16 to 512 characters.',
   secret_not_allowed:
     'Only GitHub, Linear and Jira signatures use your own secret. Pick one of them or let Agnes make the secret.',

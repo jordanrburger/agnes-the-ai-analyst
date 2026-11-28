@@ -172,7 +172,7 @@ export function useDecisionActions(
 
   const open = (action: DecisionAction) => {
     setValue('')
-    mutation.reset()
+    if (!mutation.isPending) mutation.reset()
     setAsking(action)
   }
   const actions = decisionActions(row, userId, client)

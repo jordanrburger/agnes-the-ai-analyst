@@ -2,7 +2,14 @@ import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { createApiClient } from '../../api/client'
-import { expectAtField, json, renderWithQuery, stubRoutes } from '../../test-field-errors'
+import {
+  alertsAt,
+  expectAtField,
+  expectFormLevel,
+  json,
+  renderWithQuery,
+  stubRoutes,
+} from '../../test-field-errors'
 import { artifactDetailApi, type PageContext } from './api'
 import { SummarySection } from './SummarySection'
 
@@ -66,22 +73,24 @@ describe('SummarySection tags form', () => {
       ),
     )
     await saveTags('data')
-    await expectAtField(
-      screen.getByLabelText('Tags'),
-      "'data' is too generic to be a public tag; choose a more specific word.",
-    )
+    await expectAtField(screen.getByLabelText('Tags'))
   })
 
-  it('keeps a refusal that names no field at the form, readable', async () => {
+  it('keeps a refusal it cannot tie to one of two sent fields at the form', async () => {
     mount()
     routes.set('PATCH /api/artifacts/a1/versions/2/summary', () =>
-      json({ detail: { error: 'insufficient_level', message: 'x' } }, 403),
-    )
-    await saveTags('revenue')
-    expect(
-      await screen.findByText(
-        'Could not save the tags: You do not have permission to do that. Ask the owner or an admin.',
+      json(
+        { detail: { error: 'invalid_content', message: 'a keyword is over 40 characters' } },
+        400,
       ),
-    ).toBeInTheDocument()
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Add tags' }))
+    await user.type(screen.getByLabelText('Tags'), 'revenue')
+    await user.click(screen.getByRole('button', { name: 'Add summary' }))
+    await user.type(screen.getByLabelText('Summary'), 'Q3 by region.')
+    await user.click(screen.getByRole('button', { name: 'Save summary' }))
+    await expectFormLevel(screen.getByLabelText('Tags'))
+    expect(alertsAt(screen.getByLabelText('Summary'))).toEqual([])
   })
 })

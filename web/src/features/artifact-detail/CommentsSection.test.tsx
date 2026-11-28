@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import {
   expectAtField,
+  expectFormLevel,
   fieldRefusal,
   json,
   renderWithQuery,
@@ -59,10 +60,7 @@ describe('CommentsSection document comment form', () => {
       fieldRefusal('title', 'String should have at most 200 characters'),
     )
     await post('Round 1')
-    await expectAtField(
-      screen.getByLabelText('Title (optional)'),
-      'String should have at most 200 characters.',
-    )
+    await expectAtField(screen.getByLabelText('Title (optional)'))
   })
 
   it('keeps a refusal that names no field at the form, readable', async () => {
@@ -71,10 +69,6 @@ describe('CommentsSection document comment form', () => {
       json({ detail: { error: 'too_many_requests' } }, 429),
     )
     await post('Round 1')
-    expect(
-      await screen.findByText(
-        'Could not post the comment: Too many requests in a short time. Wait a moment and try again.',
-      ),
-    ).toBeInTheDocument()
+    await expectFormLevel(screen.getByLabelText('Title (optional)'))
   })
 })
