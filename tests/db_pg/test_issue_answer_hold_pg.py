@@ -696,9 +696,13 @@ def test_a_participants_escalate_is_recorded_as_theirs_and_routes_like_the_repor
     _solved(env, issue_id)
     path = f"/api/issues/{issue_id}"
     assert client.post(f"{path}/participants", json={"email": "part@test.com"}, headers=env["admin"]).is_success
-    asked = client.post(f"{path}/escalate", headers=auth(create_access_token("part1", "part@test.com")))
+    participant_auth = auth(create_access_token("part1", "part@test.com"))
+    asked = client.post(f"{path}/escalate", headers=participant_auth)
     assert asked.status_code == 200 and asked.json()["report"]["status"] == "open", asked.text
-    assert answer_hold(issue_id)["outcome"] == "participant_asked"
+    again = client.post(f"{path}/escalate", headers=participant_auth)
+    assert again.status_code == 409 and again.json()["detail"]["outcome"] == "participant_asked", again.text
+    staff = client.get(path, headers=env["admin"]).json()["answer_hold"]
+    assert (staff["state"], staff["outcome"]) == ("routed", "participant_asked")
 
 
 def test_a_verdict_is_refused_from_a_responder_and_without_a_waiting_hold(env):
