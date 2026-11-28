@@ -391,32 +391,39 @@
     return range.getBoundingClientRect().top;
   }
 
-  function contentTop(parent, depth, budget) {
+  function contentTop(body) {
     var top = 0;
-    for (var node = parent.firstChild; node; node = node.nextSibling) {
-      if (node.nodeType === 3) {
-        top = Math.min(top, textTop(node));
-        continue;
+    var left = FIT_SCAN_MAX;
+    var queue = [body];
+    for (var q = 0; q < queue.length; q++) {
+      for (var node = queue[q].firstChild; node; node = node.nextSibling) {
+        if (node.nodeType === 3) {
+          top = Math.min(top, textTop(node));
+          continue;
+        }
+        if (node.nodeType !== 1) { continue; }
+        if (left <= 0) { return { top: top, complete: false }; }
+        left -= 1;
+        var style = window.getComputedStyle(node);
+        if (style.display === "none" || style.position === "fixed" || style.position === "absolute" || agnesOwned(node)) { continue; }
+        var box = node.getBoundingClientRect();
+        if (box.width || box.height) { top = Math.min(top, box.top); }
+        if (style.display === "contents" || visibleOverflow(style)) { queue.push(node); }
       }
-      if (node.nodeType !== 1 || budget.left <= 0) { continue; }
-      budget.left -= 1;
-      var style = window.getComputedStyle(node);
-      if (style.display === "none" || style.position === "fixed" || style.position === "absolute" || agnesOwned(node)) { continue; }
-      var box = node.getBoundingClientRect();
-      if (box.width || box.height) { top = Math.min(top, box.top); }
-      if (depth < 32 && visibleOverflow(style)) { top = Math.min(top, contentTop(node, depth + 1, budget)); }
     }
-    return top;
+    return { top: top, complete: true };
   }
 
   function aboveOrigin() {
     var body = document.body;
     if (!body || !body.firstChild) { return 0; }
+    var scrolled = window.pageYOffset || 0;
     var range = document.createRange();
     range.selectNodeContents(body);
-    if (range.getBoundingClientRect().top + (window.pageYOffset || 0) >= 0) { return 0; }
-    var top = contentTop(body, 0, { left: FIT_SCAN_MAX });
-    return Math.ceil(Math.max(0, -(top + (window.pageYOffset || 0))));
+    var rangeTop = range.getBoundingClientRect().top;
+    var scan = contentTop(body);
+    var top = scan.complete ? scan.top : Math.min(scan.top, rangeTop);
+    return Math.ceil(Math.max(0, -(top + scrolled)));
   }
 
   function contentHeight() {
