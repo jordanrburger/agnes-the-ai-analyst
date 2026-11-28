@@ -396,18 +396,28 @@
     return Math.ceil(bottom);
   }
 
+  var followTimer = null;
+  function followAfterResize() {
+    if (followTimer !== null) { window.clearTimeout(followTimer); }
+    followTimer = null;
+    window.removeEventListener("resize", followAfterResize);
+    attempt(followTarget);
+  }
+
   function reportFit() {
     fitFrame = 0;
-    attempt(followTarget);
-    if (!fitAsked || !document.body) { return; }
+    if (!fitAsked || !document.body) { attempt(followTarget); return; }
     var height = attempt(contentHeight) || 0;
     var fits = !fitUnsafe && height > 0 && height <= FIT_MAX_HEIGHT;
     var message = { type: "pub-height", h: height, fit: fits };
     if (!fits) { message.why = fitUnsafe || "size"; }
     var key = JSON.stringify(message);
-    if (key === fitSent) { return; }
+    if (key === fitSent) { attempt(followTarget); return; }
     fitSent = key;
     post(message);
+    if (!fitView || followTimer !== null) { return; }
+    window.addEventListener("resize", followAfterResize);
+    followTimer = window.setTimeout(followAfterResize, FOLLOW_RESIZE_MS);
   }
 
   function scheduleFit() {
@@ -481,6 +491,7 @@
   }
 
   var FOLLOW_MS = 3000;
+  var FOLLOW_RESIZE_MS = 400;
   var touched = false;
   var enteredOnce = false;
 
