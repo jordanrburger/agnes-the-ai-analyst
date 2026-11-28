@@ -1,6 +1,6 @@
 # field-errors-at-the-field
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** An error about one field, from the browser's checks or from the server, shows next to that field; a message for the whole form is only for an error that belongs to no field.
 
