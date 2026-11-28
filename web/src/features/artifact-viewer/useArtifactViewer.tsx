@@ -1757,7 +1757,7 @@ export function useArtifactViewer(
           wantedPage === pageVersion
         : !onPage && (request.version ?? head) === showing)
     if (presentingRef.current && !slide) {
-      if (section && inShown) pageScroll.forgetResume()
+      if (inShown && !thread) pageScroll.forgetResume()
       leavePresenting()
     }
     if (request.share !== data.share_id) {

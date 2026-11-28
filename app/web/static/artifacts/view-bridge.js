@@ -398,6 +398,7 @@
 
   function reportFit() {
     fitFrame = 0;
+    attempt(followTarget);
     if (!fitAsked || !document.body) { return; }
     var height = attempt(contentHeight) || 0;
     var fits = !fitUnsafe && height > 0 && height <= FIT_MAX_HEIGHT;
@@ -449,6 +450,7 @@
   function askFit() {
     if (fitAsked) { return; }
     fitAsked = true;
+    installFit();
     if (document.readyState === "complete") { watchFit(); }
     else { window.addEventListener("load", watchFit, { once: true }); }
   }
@@ -478,9 +480,31 @@
     }
   }
 
+  var FOLLOW_MS = 3000;
+  var touched = false;
+  var enteredOnce = false;
+
+  function hashTarget() {
+    var raw = String(window.location.hash || "").slice(1);
+    if (!raw || !SECTION.test(raw)) { return null; }
+    var name = attempt(function () { return decodeURIComponent(raw); }) || raw;
+    return document.getElementById(name) || document.getElementsByName(name)[0] || null;
+  }
+  var following = null;
+  function followTarget() {
+    if (!fitView || !following || Date.now() > following.until || !following.el.isConnected) { following = null; return; }
+    var box = following.el.getBoundingClientRect();
+    if (Math.abs(box.top - following.top) < 1) { return; }
+    following.top = box.top;
+    scrollInto(box.top, box.bottom, following.block, false);
+  }
+
+  ["touchstart", "pointerdown", "wheel", "keydown"].forEach(function (name) {
+    window.addEventListener(name, function () { following = null; touched = true; }, { capture: true, passive: true });
+  });
+
   function fitIntoView(options) {
     var result = nativeIntoView.apply(this, arguments);
-    if (!fitView) { return result; }
     var box = this.getBoundingClientRect();
     var block = "start";
     var smooth = false;
@@ -490,7 +514,8 @@
     } else if (options === false) {
       block = "end";
     }
-    scrollInto(box.top, box.bottom, block, smooth);
+    following = { el: this, block: block, top: box.top, until: Date.now() + FOLLOW_MS };
+    if (fitView) { scrollInto(box.top, box.bottom, block, smooth); }
     return result;
   }
 
@@ -529,18 +554,44 @@
     }
   }
 
+  function installFit() {
+    window.scrollTo = fitScrollTo;
+    window.scroll = fitScrollTo;
+    window.scrollBy = fitScrollBy;
+    Element.prototype.scrollIntoView = fitIntoView;
+  }
+
+  function handoffTarget() {
+    if (following && Date.now() <= following.until && following.el.isConnected && following.block === "start") { return following.el; }
+    return !touched && !following && !enteredOnce ? hashTarget() : null;
+  }
+
+  function handoffOffset() {
+    var y = Math.max(0, Math.round(window.pageYOffset || 0));
+    var target = enteredOnce ? (following && following.block === "start" && Date.now() <= following.until ? following.el : null) : handoffTarget();
+    if (!target) { return y; }
+    return Math.max(0, Math.round(target.getBoundingClientRect().top + (window.pageYOffset || 0)));
+  }
+
   function setFit(message) {
     var on = message.on === true && isFinite(message.top) && isFinite(message.bottom);
+    var entering = on && !fitView;
     fitView = on ? { top: Number(message.top), bottom: Number(message.bottom) } : null;
+    if (entering) {
+      var target = handoffTarget();
+      enteredOnce = true;
+      if (target) {
+        var box = target.getBoundingClientRect();
+        following = { el: target, block: "start", top: box.top, until: Date.now() + FOLLOW_MS };
+        scrollInto(box.top, box.bottom, "start", false);
+      }
+    }
     attempt(rebaseChrome);
     attempt(function () {
       document.dispatchEvent(new CustomEvent("agnes:fit-view", { detail: fitView ? { top: fitView.top, bottom: fitView.bottom } : null }));
     });
     if (!on && typeof message.y === "number" && isFinite(message.y) && message.y > 0) { settleAt(message.y); }
-    window.scrollTo = fitScrollTo;
-    window.scroll = fitScrollTo;
-    window.scrollBy = fitScrollBy;
-    Element.prototype.scrollIntoView = fitIntoView;
+    installFit();
   }
 
   window.addEventListener("click", function (event) {
@@ -561,7 +612,7 @@
     if (!message || typeof message !== "object") { return; }
     if (message.type === "pub-fit-ask") { askFit(); }
     else if (message.type === "pub-fit") { setFit(message); }
-    else if (message.type === "pub-fit-prepare") { post({ type: "pub-fit-from", y: Math.max(0, Math.round(window.pageYOffset || 0)) }); }
+    else if (message.type === "pub-fit-prepare") { post({ type: "pub-fit-from", y: handoffOffset() }); }
   });
 
   announce(false);
