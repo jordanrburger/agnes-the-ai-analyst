@@ -1,6 +1,6 @@
 # truncated-text-can-be-read
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** Text cut with an ellipsis can be read in full: its whole value shows when the pointer rests on it, and a person never has to guess what a shortened name, path or line says.
 
