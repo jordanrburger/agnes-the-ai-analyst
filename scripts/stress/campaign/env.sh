@@ -6,7 +6,7 @@
 : "${STRESS_REMOTE_DIR:?STRESS_REMOTE_DIR is not set (work directory under the login home on both hosts)}"
 : "${STRESS_RUNS_DIR:?STRESS_RUNS_DIR is not set (local directory for run results)}"
 STRESS_DETACH_SECONDS=${STRESS_DETACH_SECONDS:-20}
-[[ "$STRESS_REMOTE_DIR" =~ ^[A-Za-z0-9._-]+$ && "$STRESS_REMOTE_DIR" != "." && "$STRESS_REMOTE_DIR" != ".." ]] \
+[[ "$STRESS_REMOTE_DIR" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "$STRESS_REMOTE_DIR" != "." && "$STRESS_REMOTE_DIR" != ".." ]] \
   || { echo "STRESS_REMOTE_DIR must be a plain directory name" >&2; exit 1; }
 for path in "$STRESS_TARGET_APP_DIR" "$STRESS_TARGET_STATE_DIR"; do
   [[ "$path" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "$path must be an absolute path of letters, digits, dot, dash, underscore and slash" >&2; exit 1; }

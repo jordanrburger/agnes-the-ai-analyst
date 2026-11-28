@@ -47,22 +47,23 @@ T_RUN="$STATE_DIR/runs/$NAME"
 LOCK="$REMOTE/campaign.lock"
 OWNER="$NAME-$$-$(date +%s)"
 MINE_OUT="[r]uns/${NAME//./\\.}/"
-MINE="${STRESS_REMOTE_DIR//./\\.}/.*$MINE_OUT"
+ESC_DIR=${STRESS_REMOTE_DIR//./\\.}
+MINE="/$ESC_DIR/.*$MINE_OUT"
 log() { echo "$(date -u +%FT%TZ) $*" | tee -a "$R/timeline.txt"; }
 compose() { tg "cd $STRESS_TARGET_APP_DIR && sudo docker compose $1"; }
 snapshot() { compose "ps -a --format '{{.Name}} {{.Status}} {{.Image}}'" > "$R/$1"; }
-stop_side_load() { lg "pkill -f '$STRESS_REMOTE_DIR/[c]oncurrent_load.py .*$MINE_OUT' ; true"; }
-stop_monitors() { tg "sudo sh -c 'for p in $T_RUN/sampler.pid $T_RUN/health.pid $T_RUN/caddy.pid; do [ -f \$p ] || continue; kill \$(cat \$p) 2>/dev/null; sleep 1; kill -0 \$(cat \$p) 2>/dev/null && exit 1; rm -f \$p; done; exit 0'"; }
+stop_side_load() { lg "pkill -f -- '/$ESC_DIR/[c]oncurrent_load\.py .*$MINE_OUT' ; true"; }
+stop_monitors() { tg "sudo sh -c 'failed=0; for p in $T_RUN/sampler.pid $T_RUN/health.pid $T_RUN/caddy.pid; do [ -f \$p ] || continue; pid=\$(cat \$p); case \"\$pid\" in \"\"|*[!0-9]*) failed=1; continue ;; esac; kill \$pid 2>/dev/null; sleep 1; if kill -0 \$pid 2>/dev/null; then failed=1; else rm -f \$p; fi; done; exit \$failed'"; }
 release_lock() {
   lg "if [ ! -e $LOCK ]; then exit 0; elif [ \"\$(cat $LOCK/owner 2>/dev/null)\" = $OWNER ]; then rm -rf $LOCK; else exit 1; fi" \
     || { echo "could not release $LOCK on the generator; remove it by hand once no run is active" >&2; return 1; }
 }
 RESERVED=0
-generator_idle() { lg "pgrep -f '$MINE' >/dev/null; [ \$? -eq 1 ]"; }
+generator_idle() { lg "pgrep -f -- '$MINE' >/dev/null; [ \$? -eq 1 ]"; }
 abort() {
   log "aborted: $*"
   if [ "$RESERVED" = 1 ]; then
-    for _ in 1 2 3 4 5 6; do lg "pkill -f '$MINE' ; true"; generator_idle && break; sleep 5; done
+    for _ in 1 2 3 4 5 6; do lg "pkill -f -- '$MINE' ; true"; generator_idle && break; sleep 5; done
     stop_monitors || { log "the target monitors may still run; $LOCK stays held, stop them and remove it by hand"; exit 1; }
     generator_idle || { log "this run's generator processes did not stop; $LOCK stays held, stop them and remove it by hand"; exit 1; }
   fi
@@ -165,17 +166,18 @@ while [ "$REMAINING" -gt 0 ]; do
 done
 log "load window over"
 stop_side_load
-side_load_idle() { lg "pgrep -f '$STRESS_REMOTE_DIR/[c]oncurrent_load.py .*$MINE_OUT' >/dev/null; [ \$? -eq 1 ]"; }
+side_load_idle() { lg "pgrep -f -- '/$ESC_DIR/[c]oncurrent_load\.py .*$MINE_OUT' >/dev/null; [ \$? -eq 1 ]"; }
 for _ in $(seq 1 12); do side_load_idle && break; sleep 5; stop_side_load; done
 side_load_idle || abort "the side load did not stop"
 GEN_DONE=0
 for _ in $(seq 1 30); do lg "test -f $REMOTE/$G_RUN/otlp.exit" && { GEN_DONE=1; break; }; sleep 10; done
 [ "$GEN_DONE" = 1 ] || abort "otlp_ingest.py did not finish within 300 s of its end"
 sleep "$SETTLE"
+MONITORS_STOPPED=1
 tg "sudo sh -c 'kill -0 \$(cat $T_RUN/caddy.pid)'" || { log "the Caddy log follower died during the run"; CADDY_DIED=1; }
 tg "sudo sh -c 'kill -0 \$(cat $T_RUN/health.pid)'" || echo health_poller_died >> "$R/collection-errors.txt"
 tg "sudo sh -c 'kill -0 \$(cat $T_RUN/sampler.pid)'" || echo sampler_died >> "$R/collection-errors.txt"
-stop_monitors
+stop_monitors || { MONITORS_STOPPED=0; log "the target monitors could not be confirmed stopped"; }
 collect_error() { echo "$1" >> "$R/collection-errors.txt"; log "could not collect $1"; }
 target_sudo ledger_dump.sh "$T0" > "$R/ledger.csv" || collect_error ledger
 target_sudo admin_api.sh "$STRESS_TARGET_HOST" GET "/api/admin/telemetry/health?window=1h" > "$R/health-1h.json" \
@@ -204,7 +206,12 @@ for f in otlp.jsonl otlp.err otlp.exit mcp.jsonl mcp.err heavy.jsonl heavy.err; 
 done
 trap - INT TERM
 LOCK_OK=0
-release_lock || LOCK_OK=1
+if [ "$MONITORS_STOPPED" = 1 ]; then
+  release_lock || LOCK_OK=1
+else
+  log "$LOCK stays held until the target monitors are stopped by hand"
+  LOCK_OK=1
+fi
 python3 "$STRESS_TOOLS_DIR/analyze_run.py" "$R" > "$R/analysis.json"
 ANALYSIS=$?
 GEN_EXIT=$(cat "$R/otlp.exit" 2>/dev/null)
