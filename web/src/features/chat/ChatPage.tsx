@@ -206,7 +206,6 @@ import { flushDeletes } from './userNotes'
 import { statusLine, waitingOnHandoff, withLiveWork } from '../agent-conversation/model'
 import { useAgentConversationHost, useHostRequest } from '../agent-conversation/host'
 import { AgentProblemsNote } from '../agent-conversation/AgentProblemsNote'
-import { noteRunIds } from '../agents-list/useAgentProblems'
 import { fetchAgentDetail } from '../agents-list/agentQueries'
 import { isRecipient, rowStatus } from '../agents-list/model'
 import type { ScheduleRow } from '../agent-schedules/types'
@@ -811,13 +810,7 @@ export const ChatPage = ({
     [hostRunDetails, panelAgent, backgroundRuns, openSidePane],
   )
   const openRunFacts = useCallback((runId: string) => openRunDetails(runId, true), [openRunDetails])
-  const noteRuns = useMemo(
-    () =>
-      panelInParent && !isTopic
-        ? noteRunIds(host?.agent ?? null, host?.schedules ?? NO_SCHEDULES)
-        : NO_RUNS,
-    [panelInParent, isTopic, host?.agent, host?.schedules],
-  )
+  const [noteRuns, setNoteRuns] = useState<ReadonlySet<string>>(NO_RUNS)
   const runCards = useRunCards({
     client,
     agentRef: runsAgent,
@@ -2049,7 +2042,9 @@ export const ChatPage = ({
             />
           </div>
         )}
-        {panelInParent && pageAgent && !isTopic && <AgentProblemsNote api={api} admin={admin} />}
+        {panelInParent && pageAgent && !isTopic && (
+          <AgentProblemsNote api={api} admin={admin} onCovered={setNoteRuns} />
+        )}
         {chatId && (
           <div
             className="tw:mx-auto tw:flex tw:w-full tw:flex-col tw:gap-2 tw:px-4 tw:pt-2 tw:empty:hidden chat-gutter"

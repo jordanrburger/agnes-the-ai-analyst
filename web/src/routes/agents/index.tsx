@@ -984,10 +984,16 @@ function AgentsRoute() {
   const [shownRun, setShownRun] = useState<{ id: string; n: number } | null>(null)
   const [detail, setDetail] = useState<{ agentId: string; runId: string } | null>(null)
   const closeDetail = useCallback(() => setDetail(null), [])
+  const reopenDetail = useCallback(
+    (value: { agentId: string; runId: string }) => setDetail(value),
+    [],
+  )
   useHistoryStep(
     '__agentRunDetail',
     !agentPanel.docked && agentPanel.open && detail !== null,
     closeDetail,
+    reopenDetail,
+    detail ?? undefined,
   )
   useEffect(() => {
     setShownRun((current) =>

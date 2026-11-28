@@ -17,11 +17,12 @@ const commitPendingEdit = () => {
   if (active instanceof HTMLElement && active.closest('[data-side-panel]')) active.blur()
 }
 
-export function useHistoryStep(
+export function useHistoryStep<T = true>(
   step: string,
   open: boolean,
   close: () => void,
-  reopen?: () => void,
+  reopen?: (value: T) => void,
+  value?: T,
 ) {
   const openRef = useRef(open)
   openRef.current = open
@@ -29,18 +30,21 @@ export function useHistoryStep(
   closeRef.current = close
   const reopenRef = useRef(reopen)
   reopenRef.current = reopen
-  const [reloaded] = useState(() => stepState()[step] === true)
+  const valueRef = useRef(value)
+  valueRef.current = value
+  const [reloaded] = useState(() => stepState()[step] != null)
   useEffect(() => {
     if (reloaded) window.history.back()
   }, [reloaded])
   useEffect(() => {
     const onPop = () => {
-      const marked = stepState()[step] === true
+      const stored = stepState()[step]
+      const marked = stored != null
       if (!marked && openRef.current) {
         commitPendingEdit()
         closeRef.current()
       } else if (marked && !openRef.current) {
-        if (reopenRef.current) reopenRef.current()
+        if (reopenRef.current) reopenRef.current(stored as T)
         else window.history.back()
       }
     }
@@ -49,11 +53,16 @@ export function useHistoryStep(
   }, [step])
   useEffect(() => {
     if (!open) return
-    if (!stepState()[step]) window.history.pushState({ ...stepState(), [step]: true }, '')
+    if (stepState()[step] == null)
+      window.history.pushState({ ...stepState(), [step]: valueRef.current ?? true }, '')
     return () => {
-      if (stepState()[step]) window.history.back()
+      if (stepState()[step] != null) window.history.back()
     }
   }, [step, open])
+  useEffect(() => {
+    if (!open || value === undefined || stepState()[step] == null) return
+    window.history.replaceState({ ...stepState(), [step]: value }, '')
+  }, [step, open, value])
 }
 
 export function useAgentPanel(startsOpen = true, dockQuery?: string) {

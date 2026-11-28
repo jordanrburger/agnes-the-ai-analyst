@@ -67,8 +67,7 @@ function usePanelSettled(
           ((PANEL_KEYS.has(String(query.queryKey[0])) &&
             (query.queryKey[1] === agentId || query.queryKey[1] === slug)) ||
             (query.queryKey[0] === 'agent-panel-files' &&
-              sessionId !== null &&
-              query.queryKey[1] === sessionId)),
+              (sessionId === null || query.queryKey[1] === sessionId))),
       }).length > 0,
     [queryClient, agentId, slug, sessionId],
   )
