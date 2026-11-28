@@ -71,22 +71,17 @@ describe('routes keep each list search in the URL', () => {
 
 describe('a panel search ends when another record opens in the panel', () => {
   it.each([
-    ['/agents/?open=a-1&topics_q=x&runs_q=x&q=bot', '/agents/', 'open', ['topics_q', 'runs_q']],
-    ['/admin/access/?open=g-1&members_q=x&q=fin', '/admin/access/', 'open', ['members_q']],
-    [
-      '/admin/access/resources?resource=r-1&holders_q=x',
-      '/admin/access/resources',
-      'resource',
-      ['holders_q'],
-    ],
-    ['/inbox?item=n-1&people_q=x', '/inbox', 'item', ['people_q']],
-    ['/library/?map=open&map_q=x', '/library/', 'map', ['map_q']],
-  ] as const)('%s', (href, to, scope, params) => {
+    ['/agents/?open=a-1&topics_q=x&runs_q=x&q=bot', 'open', ['topics_q', 'runs_q']],
+    ['/admin/access/?open=g-1&members_q=x&q=fin', 'open', ['members_q']],
+    ['/admin/access/resources?resource=r-1&holders_q=x', 'resource', ['holders_q']],
+    ['/inbox?item=n-1&people_q=x', 'item', ['people_q']],
+    ['/library/?map=open&map_q=x', 'map', ['map_q']],
+  ] as const)('%s', (href, scope, params) => {
     const router = routerAt(href)
-    const same = router.buildLocation({ to, search: (prev: object) => ({ ...prev }) }).search
+    const same = router.buildLocation({ to: '.', search: (prev: object) => ({ ...prev }) }).search
     for (const param of params) expect(same).toHaveProperty(param, 'x')
     const moved = router.buildLocation({
-      to,
+      to: '.',
       search: (prev: object) => ({ ...prev, [scope]: 'other' }),
     }).search
     for (const param of params) expect(moved).not.toHaveProperty(param)
