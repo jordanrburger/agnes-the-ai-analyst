@@ -639,6 +639,7 @@ function MadeByCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
         {owner}
       </span>
     )
+  const agentLine = owner === 'You' ? 'Your agent' : `${owner}’s agent`
   return (
     <div className="tw:flex tw:min-w-0 tw:flex-col">
       <span className="tw:flex tw:min-w-0 tw:items-center tw:gap-1.5 tw:text-sm">
@@ -647,8 +648,8 @@ function MadeByCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
           {row.created_by_agent_name}
         </span>
       </span>
-      <span className="tw:truncate tw:text-xs" style={{ color: T.textMuted }}>
-        {owner === 'You' ? 'Your agent' : `${owner}’s agent`}
+      <span className="tw:truncate tw:text-xs" title={agentLine} style={{ color: T.textMuted }}>
+        {agentLine}
       </span>
     </div>
   )

@@ -17,6 +17,5 @@
 
 **Known gaps:**
 
-- 7 files with 8 truncations are `debt`: their content is more than one expression (an icon and a name, a conditional), so the full text needs composing.
 - `title` shows on pointer hover, not on keyboard focus of non-focusable text; `Truncated` is the fuller answer and a later step.
 - Truncation inside `web/src/patterns` (`TitleCell`, `ListRow`) and through CSS classes other than the Tailwind ones is not scanned.
