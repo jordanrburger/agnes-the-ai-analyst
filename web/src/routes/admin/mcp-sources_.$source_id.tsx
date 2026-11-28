@@ -224,6 +224,7 @@ function McpSourceDetailRoute() {
   })
 
   const introspect = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: () => client.classify(source_id),
     onSuccess: setProposals,
     onError: (e) => toast(`Introspect failed: ${errorMessage(e, 'unknown error')}`, 'error'),

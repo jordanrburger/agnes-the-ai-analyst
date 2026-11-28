@@ -344,6 +344,7 @@ function AdminUsersRoute() {
   })
 
   const mint = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: ({ account, request }: { account: ServiceAccount; request: MintRequest }) =>
       accountsClient.mintToken(account.id, request),
     onMutate: () => setMintError(null),

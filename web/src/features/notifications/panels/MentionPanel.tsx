@@ -146,7 +146,7 @@ export function MentionPanel({
     retry: false,
   })
   const reply = useMutation({
-    meta: { errorShownInline: true },
+    meta: { success: { inPlace: true }, errorShownInline: true },
     mutationFn: (body: string) => client.reply(artifactId, threadId ?? thread.data?.id ?? '', body),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: key }),
   })

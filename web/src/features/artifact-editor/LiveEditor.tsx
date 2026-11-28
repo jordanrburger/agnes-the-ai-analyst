@@ -1415,7 +1415,7 @@ export function LiveEditor({
       }
       leave()
     },
-    meta: { errorShownInline: true },
+    meta: { success: 'Unpublished changes discarded.', errorShownInline: true },
   })
 
   const blocker = useBlocker({

@@ -84,6 +84,7 @@ export function DefinitionTab({
   }, [show.active_activation_id])
   const nextBefore = next === undefined ? (show.versions_next_before ?? null) : next
   const more = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: async () => {
       const requestedFor = generation.current
       return { page: await client.show(show.artifact_id, null, nextBefore), requestedFor }

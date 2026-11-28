@@ -39,6 +39,7 @@ function PersonalAgentRoute() {
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: agentKeys.status })
   const pause = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (paused: boolean) => api.update({ paused }),
     onSuccess: refresh,
     onError: (e) => toast.error(failureText(e)),

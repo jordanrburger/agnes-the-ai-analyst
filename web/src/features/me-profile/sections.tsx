@@ -27,6 +27,7 @@ export type AccessQuery = {
 function ElevationBody({ profile, api }: { profile: Profile; api: MeProfileApi }) {
   const paused = profile.elevation_paused
   const toggle = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: () => api.setElevation(!paused),
     onSuccess: () => {
       window.location.reload()

@@ -108,6 +108,7 @@ export function useReportActionPage({
   const stale = reportVersion != null && headVersion != null && reportVersion !== headVersion
 
   const prepare = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (target: ActionEntity) =>
       client.prepare(artifactId, actionId, reportVersion ?? target.version, results),
     onSuccess: (out) => {
