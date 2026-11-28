@@ -210,6 +210,8 @@ export function DesignSystemCard({
 }) {
   const lookNext = useLookNext()
   const { label, title } = dateText(row.updated_at, undefined, lookNext)
+  const owner = ownerOf(row, lookNext)
+  const updated = `Updated ${label}`
   return (
     <div className="tw:flex tw:h-full tw:flex-col tw:gap-2">
       {row.swatches ? (
@@ -256,9 +258,13 @@ export function DesignSystemCard({
           {row.description}
         </p>
       )}
-      <span className="tw:mt-auto tw:truncate tw:text-xs" style={{ color: T.textMuted }}>
-        <span title={title}>Updated {label}</span>
-        {ownerOf(row, lookNext) && ` · ${ownerOf(row, lookNext)}`}
+      <span
+        className="tw:mt-auto tw:truncate tw:text-xs"
+        title={owner ? `${updated} · ${owner}` : updated}
+        style={{ color: T.textMuted }}
+      >
+        <span title={title}>{updated}</span>
+        {owner && ` · ${owner}`}
       </span>
     </div>
   )
