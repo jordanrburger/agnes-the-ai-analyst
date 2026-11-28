@@ -370,18 +370,25 @@
     return isFinite(n) ? n : 0;
   }
 
+  function lowestEdge(parent, depth) {
+    var bottom = 0;
+    for (var i = 0; i < parent.children.length; i++) {
+      var el = parent.children[i];
+      var style = window.getComputedStyle(el);
+      if (style.display === "none" || style.position === "fixed" || agnesOwned(el)) { continue; }
+      var edge = style.display === "contents" ?
+        (depth < 32 ? lowestEdge(el, depth + 1) : 0) :
+        el.getBoundingClientRect().bottom + px(style.marginBottom);
+      if (edge > bottom) { bottom = edge; }
+    }
+    return bottom;
+  }
+
   function contentHeight() {
     var root = document.documentElement;
     var body = document.body;
     if (!body || !body.children.length) { return root.scrollHeight; }
-    var bottom = 0;
-    for (var i = 0; i < body.children.length; i++) {
-      var el = body.children[i];
-      var style = window.getComputedStyle(el);
-      if (style.display === "none" || style.position === "fixed" || agnesOwned(el)) { continue; }
-      var edge = el.getBoundingClientRect().bottom + px(style.marginBottom);
-      if (edge > bottom) { bottom = edge; }
-    }
+    var bottom = lowestEdge(body, 0);
     var b = window.getComputedStyle(body);
     var r = window.getComputedStyle(root);
     bottom += px(b.paddingBottom) + px(b.borderBottomWidth) + px(b.marginBottom) +
@@ -431,7 +438,8 @@
         }
         rescanSoon();
         scheduleFit();
-      }).observe(document.body, { childList: true, subtree: true });
+        if (fitView) { attempt(rebaseChrome); }
+      }).observe(document.documentElement, { childList: true, subtree: true });
     }
     document.addEventListener("load", scheduleFit, true);
     if (document.fonts && document.fonts.ready) { document.fonts.ready.then(scheduleFit, function () { return null; }); }
@@ -502,9 +510,32 @@
     window.setTimeout(finish, 600);
   }
 
+  var pinned = [];
+  function rebaseChrome() {
+    var height = window.innerHeight;
+    for (var p = 0; p < pinned.length; p++) { pinned[p].el.style.transform = pinned[p].base; }
+    pinned = [];
+    if (!fitView) { return; }
+    var chrome = document.querySelectorAll("[data-agnes-chrome]");
+    for (var i = 0; i < chrome.length; i++) {
+      var el = chrome[i];
+      if (el.parentElement !== document.body && el.parentElement !== document.documentElement) { continue; }
+      if (window.getComputedStyle(el).position !== "fixed") { continue; }
+      var rect = el.getBoundingClientRect();
+      var shift = rect.top + rect.height / 2 < height / 2 ? fitView.top : fitView.bottom - height;
+      var base = el.style.transform;
+      pinned.push({ el: el, base: base });
+      el.style.transform = (base ? base + " " : "") + "translateY(" + Math.round(shift) + "px)";
+    }
+  }
+
   function setFit(message) {
     var on = message.on === true && isFinite(message.top) && isFinite(message.bottom);
     fitView = on ? { top: Number(message.top), bottom: Number(message.bottom) } : null;
+    attempt(rebaseChrome);
+    attempt(function () {
+      document.dispatchEvent(new CustomEvent("agnes:fit-view", { detail: fitView ? { top: fitView.top, bottom: fitView.bottom } : null }));
+    });
     if (!on && typeof message.y === "number" && isFinite(message.y) && message.y > 0) { settleAt(message.y); }
     window.scrollTo = fitScrollTo;
     window.scroll = fitScrollTo;

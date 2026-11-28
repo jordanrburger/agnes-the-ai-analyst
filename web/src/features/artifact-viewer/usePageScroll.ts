@@ -22,7 +22,7 @@ export interface PageScroll {
   active: boolean
   height: number | null
   track: (inner: FrameRef) => FrameRef
-  restore: (y: number) => void
+  restore: (y: number, target: HTMLIFrameElement | null) => void
 }
 
 function reducedMotion(): boolean {
@@ -43,9 +43,11 @@ function viewportOf(frame: HTMLIFrameElement): PageViewport {
 
 export function usePageScroll({
   eligible,
+  holding,
   onOffset,
 }: {
   eligible: boolean
+  holding: boolean
   onOffset: (y: number) => void
 }): PageScroll {
   const touch = useNarrow(PAGE_SCROLL_QUERY)
@@ -70,6 +72,9 @@ export function usePageScroll({
   const onOffsetRef = useRef(onOffset)
   onOffsetRef.current = onOffset
   const lastY = useRef(0)
+  const resume = useRef<number | null>(null)
+  const holdingRef = useRef(holding)
+  holdingRef.current = holding
   const shownIn = useRef<HTMLIFrameElement | null>(null)
 
   const latest = useRef<HTMLIFrameElement | null>(null)
@@ -90,6 +95,7 @@ export function usePageScroll({
     setReport(null)
     setLooping(false)
     setFrom(null)
+    resume.current = null
     guard.reset()
   }, [frame, guard])
 
@@ -145,7 +151,12 @@ export function usePageScroll({
       shownIn.current = null
       if (!left || left !== frame) return
       const y = lastY.current
-      postToFrame(left, { type: 'pub-fit', on: false, y })
+      if (holdingRef.current) {
+        resume.current = y
+        postToFrame(left, { type: 'pub-fit', on: false })
+      } else {
+        postToFrame(left, { type: 'pub-fit', on: false, y })
+      }
       onOffsetRef.current(y)
       window.scrollTo({ top: 0, behavior: 'instant' })
       return
@@ -156,7 +167,9 @@ export function usePageScroll({
     pending.current = null
     const fresh = held && Date.now() - held.at < RESTORE_WINDOW_MS ? held.y : null
     const start = fromRef.current ?? 0
-    const y = start > 0 ? start : (fresh ?? 0)
+    const resumed = resume.current
+    resume.current = null
+    const y = resumed ?? (start > 0 ? start : (fresh ?? 0))
     const view = viewportOf(frame)
     const top = scrollTarget(view, { top: y, bottom: y, block: 'start', smooth: false }) ?? 0
     window.scrollTo({ top: y > 0 ? top : 0, behavior: 'instant' })
@@ -183,7 +196,11 @@ export function usePageScroll({
   }, [active, frame])
 
   const restore = useCallback(
-    (y: number) => {
+    (y: number, target: HTMLIFrameElement | null) => {
+      if (target !== frame) {
+        postToFrame(target, { type: 'pub-scroll-to', y })
+        return
+      }
       if (activeRef.current) {
         postToFrame(frame, { type: 'pub-scroll-to', y })
         return

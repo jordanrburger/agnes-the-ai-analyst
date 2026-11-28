@@ -1253,7 +1253,9 @@ export function useArtifactViewer(
   const [bpMarks, setBpMarks] = useState<{ marks: BpMark[]; edge: number | null } | null>(null)
   const scrollFeed = useMemo(() => new ScrollFeed(), [])
   const pageScroll = usePageScroll({
-    eligible: !presenting && !comparing && (narrow || (panel === null && !contentsOpen)),
+    eligible:
+      !presenting && !comparing && (narrow || (panel === null && !(contentsOpen && hasContents))),
+    holding: presenting,
     onOffset: (y) => {
       scrolled.current = y
       scrollFeed.set(0)
@@ -1471,7 +1473,7 @@ export function useArtifactViewer(
       ...frameExtraRef.current,
     })
     if (scrollTo.current !== null) {
-      pageScroll.restore(scrollTo.current)
+      pageScroll.restore(scrollTo.current, frameRef.current)
       scrollTo.current = null
     }
     if (pendingReveal.current) {
