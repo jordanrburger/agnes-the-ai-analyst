@@ -42,7 +42,7 @@ export function ServerSection({
   pending,
   onChoose,
 }: ServerSectionProps) {
-  const { term, setTerm } = useUrlSearchTerm('servers_q')
+  const { term, setTerm } = useUrlSearchTerm('servers_q', { count: servers?.length })
   const chosen = servers?.find((server) => server.id === chosenId)
   const body = () => {
     if (failed)

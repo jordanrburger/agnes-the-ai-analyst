@@ -48,7 +48,10 @@ export function GroupMembers({
     queryFn: () => client.members(group.id),
     enabled: !group.is_everyone,
   })
-  const { term, setTerm } = useUrlSearchTerm('members_q', { pin: { open: group.id } })
+  const { term, setTerm } = useUrlSearchTerm('members_q', {
+    pin: { open: group.id },
+    count: members.isSuccess ? members.data.length : undefined,
+  })
   const [adding, setAdding] = useState<{ email: string; invite: boolean } | null>(null)
   const [removing, setRemoving] = useState<GroupMember | null>(null)
   const [outside, setOutside] = useState<{ email: string; message: string } | null>(null)

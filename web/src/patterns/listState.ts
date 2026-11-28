@@ -61,9 +61,13 @@ export function useListState(
 export interface UrlSearchTermOptions {
   enabled?: boolean
   pin?: Record<string, string | undefined>
+  count?: number
 }
 
-export function useUrlSearchTerm(param = 'q', { enabled = true, pin }: UrlSearchTermOptions = {}) {
+export function useUrlSearchTerm(
+  param = 'q',
+  { enabled = true, pin, count }: UrlSearchTermOptions = {},
+) {
   const router = useRouter()
   const latestPin = useRef(pin)
   useEffect(() => {
@@ -101,6 +105,12 @@ export function useUrlSearchTerm(param = 'q', { enabled = true, pin }: UrlSearch
     [router, param],
   )
   const { term, setTerm } = useListState(search, update, enabled)
+  const emptied = enabled && count === 0 && search.q !== undefined
+  useEffect(() => {
+    if (!emptied) return
+    setTerm('')
+    update({ q: undefined })
+  }, [emptied, setTerm, update])
   return { term, setTerm, committed: search.q ?? '' }
 }
 

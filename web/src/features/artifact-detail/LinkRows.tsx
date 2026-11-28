@@ -16,7 +16,7 @@ export function LinkRows({
   onRemove?: (row: LinkItem) => void
   param: string
 }) {
-  const { term, setTerm } = useUrlSearchTerm(param)
+  const { term, setTerm } = useUrlSearchTerm(param, { count: rows.length })
   const searchable = rows.length > QUICK_FILTER_THRESHOLD || (term !== '' && rows.length > 0)
   const shown = searchable ? rows.filter((row) => matchesAllTerms([row.title], term)) : rows
   return (

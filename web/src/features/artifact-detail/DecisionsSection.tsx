@@ -72,7 +72,7 @@ export function DecisionsSection({
   const [drafts, setDrafts] = useState<{ version: number; drafts: DecisionDraft[] } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [open, setOpen] = useState<Set<string>>(new Set())
-  const { term, setTerm } = useUrlSearchTerm('decisions_q')
+  const { term, setTerm } = useUrlSearchTerm('decisions_q', { count: data.data.length })
   const [showAll, setShowAll] = useState(false)
   const [flash, setFlash] = useState<string | null>(null)
   const [reviewing, setReviewing] = useState<number | null>(null)

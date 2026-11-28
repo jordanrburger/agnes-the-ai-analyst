@@ -102,7 +102,11 @@ export function TopicTree({
     queryFn: () => conversationApi.doneTopics(agentId),
     retry: false,
   })
-  const { term, setTerm } = useUrlSearchTerm('topics_q')
+  const { term, setTerm } = useUrlSearchTerm('topics_q', {
+    count: done.isPending
+      ? undefined
+      : topics.filter((t) => !t.closed_at).length + (done.data?.length ?? 0),
+  })
   const allOpen = topics.filter((t) => !t.closed_at)
   const allDone = done.data ?? []
   const [hiddenFor, setHiddenFor] = useState<string | null>(null)

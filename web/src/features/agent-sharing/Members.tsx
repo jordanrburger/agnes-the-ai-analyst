@@ -31,9 +31,9 @@ function MemberRow({ member, owner }: { member: Member; owner: boolean }) {
 
 export const PEOPLE_PARAM = 'people_q'
 
-export function usePeopleSearch() {
+export function usePeopleSearch(count?: number) {
   const inline = useContext(InlineSidePanelContext)
-  return { ...useUrlSearchTerm(PEOPLE_PARAM, { enabled: inline }), inline }
+  return { ...useUrlSearchTerm(PEOPLE_PARAM, { enabled: inline, count }), inline }
 }
 
 /** The people in the requested group: the whole list for a small one, search and a
@@ -46,7 +46,9 @@ export function Members({
   client: ReturnType<typeof adminAgentsApi>
 }) {
   const query = useGroupMembers(client, item.request.group_id, true)
-  const { term: search, setTerm: setSearch } = usePeopleSearch()
+  const { term: search, setTerm: setSearch } = usePeopleSearch(
+    query.isSuccess ? memberView(query.data, item.row.owner_id ?? null).ordered.length : undefined,
+  )
   const [all, setAll] = useState(false)
   if (query.isPending) return <StateView state="loading" message="Loading people…" />
   if (query.isError)

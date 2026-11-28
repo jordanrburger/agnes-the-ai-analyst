@@ -94,11 +94,6 @@ export function DefinitionTab({
       setNext(page.versions_next_before ?? null)
     },
   })
-  const { term: typed, setTerm } = useUrlSearchTerm('versions_q')
-  const term = typed.trim()
-  useEffect(() => {
-    if (term !== '' && nextBefore !== null && !more.isPending && !more.isError) more.mutate()
-  }, [term, nextBefore, more])
   const versions = useMemo(() => {
     const seen = new Set<number>()
     return [...show.versions, ...extra].filter((v) => {
@@ -107,6 +102,13 @@ export function DefinitionTab({
       return true
     })
   }, [show.versions, extra])
+  const { term: typed, setTerm } = useUrlSearchTerm('versions_q', {
+    count: nextBefore === null ? versions.length : undefined,
+  })
+  const term = typed.trim()
+  useEffect(() => {
+    if (term !== '' && nextBefore !== null && !more.isPending && !more.isError) more.mutate()
+  }, [term, nextBefore, more])
   const shown = picked ?? latestNumber
   useDesignerVersion(shown)
   const versionTest = useVersionTest(client, show)

@@ -111,9 +111,15 @@ export function WorkingCopiesSection({
   const queryClient = useQueryClient()
   const [asking, setAsking] = useState<WorkingCopySummary | null>(null)
   const [showAll, setShowAll] = useState(false)
-  const { term, setTerm, committed } = useUrlSearchTerm('copies_q', { enabled: !compact })
-  const [expanded, setExpanded] = useState(committed !== '')
   const list = useMyWorkingCopies(client)
+  const all = (list.data?.pages.flatMap((page) => page.data) ?? []).filter(
+    (row) => row.access_lost || hasUnpublishedChanges(row),
+  )
+  const { term, setTerm, committed } = useUrlSearchTerm('copies_q', {
+    enabled: !compact,
+    count: list.isSuccess && !list.hasNextPage ? all.length : undefined,
+  })
+  const [expanded, setExpanded] = useState(committed !== '')
   const remove = useMutation({
     mutationFn: (row: WorkingCopySummary) =>
       row.kind === 'html' && row.artifact_id
@@ -127,9 +133,6 @@ export function WorkingCopiesSection({
     },
     meta: { errorShownInline: true },
   })
-  const all = (list.data?.pages.flatMap((page) => page.data) ?? []).filter(
-    (row) => row.access_lost || hasUnpublishedChanges(row),
-  )
   if (all.length === 0) return null
   const filtering = term.trim() !== ''
   const rows = filtering

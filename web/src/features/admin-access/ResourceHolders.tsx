@@ -73,7 +73,7 @@ export function ResourceHolders({
   refresh,
 }: ResourceHoldersProps) {
   const [revoking, setRevoking] = useState<Holder | null>(null)
-  const { term, setTerm } = useUrlSearchTerm('holders_q')
+  const { term, setTerm } = useUrlSearchTerm('holders_q', { count: row.holders.length })
   const holders = term.trim()
     ? row.holders.filter((holder) => matchesAllTerms(holder.name, term.trim()))
     : row.holders
