@@ -59,6 +59,15 @@ describe('action labels', () => {
     expect(screen.getByText(/^Asked/).textContent).toMatch(/· expires .+ · sent exactly as shown$/)
   })
 
+  it('names a row only when it sends exactly the destination it names', () => {
+    show(
+      { artifact: 'art-2', markdown: 'x' },
+      { destination_titles: { artifact: 'Staged list prices' } },
+    )
+    expect(screen.getByText('art-2')).toBeInTheDocument()
+    expect(screen.queryByTitle('art-1')).toBeNull()
+  })
+
   it('keeps the id on hover when the reader cannot open the artifact', () => {
     show({ markdown: 'x' })
     expect(screen.getByText(/^Publishes a new version/).textContent).toBe(
