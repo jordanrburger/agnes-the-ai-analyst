@@ -17,6 +17,7 @@ import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentConversationHost, AgentMenuActions } from '../agent-conversation/host'
 import type { PanelConversation, PanelFileAction } from '../agent-conversation/model'
 import { AGENT_PANEL_TOGGLE } from '../chat/AgentPanelButton'
+import { ChatLoading } from '../chat/ChatLoading'
 import { StateView } from '../../patterns'
 import { LeaveGuard } from '../../patterns/leaveGuard'
 import { DISCARD_EDITS } from './unsavedEdits'
@@ -194,7 +195,7 @@ const KeptConversation = memo(function KeptConversation({
       }
       inert={!active}
     >
-      <Suspense fallback={<StateView state="loading" message="Loading conversation…" />}>
+      <Suspense fallback={<ChatLoading />}>
         <AgentChat
           api={api}
           bootstrap={bootstrap}

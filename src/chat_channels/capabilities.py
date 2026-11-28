@@ -32,7 +32,6 @@ CHANNEL_CAPABILITIES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("POST", re.compile(r"^/api/v1/channel-seat/collab/message-session$")),
     ("POST", re.compile(r"^/api/v1/channel-seat/collab/requests$")),
     ("POST", re.compile(r"^/api/v1/channel-seat/collab/requests/[^/]+/done$")),
-    ("POST", re.compile(r"^/api/v1/agent-handoffs$")),
 )
 
 CHANNEL_TICKET_SCOPES = frozenset({"main", "llm"})

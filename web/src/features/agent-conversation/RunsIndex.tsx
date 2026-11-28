@@ -19,6 +19,7 @@ import {
   SCHEDULE_FACET,
   type IndexRun,
 } from './runIndex'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const runId = (run: IndexRun) => run.id
 const RECENT = 5
@@ -51,12 +52,12 @@ export function RunsIndex({
   onMore: () => void
   state: 'loading' | 'error' | 'ready'
 }) {
-  const [all, setAll] = useState(false)
+  const { term, setTerm } = useUrlSearchTerm('runs_q')
+  const [all, setAll] = useState(term.trim() !== '')
   const selectedAt = selectedId ? runs.findIndex((r) => r.id === selectedId) : -1
   useEffect(() => {
     if (selectedAt >= RECENT) setAll(true)
   }, [selectedAt])
-  const [term, setTerm] = useState('')
   const menu = useFacetMenu()
   const sentinel = useRef<HTMLDivElement>(null)
 

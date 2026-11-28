@@ -9,7 +9,7 @@ people actually use, and it left no row at all while ``GET
 /api/v1/agents/{slug}/usage`` happily counted its tokens, so the two
 metering surfaces disagreed and an agent used daily read as an agent that
 had never run. A ``delegation`` still gets NO row and is not claimed to:
-``ChatManager.handle_delegation`` spawns its child session directly rather
+a child session in another agent's conversation is created directly rather
 than through that queue, so it has neither a dispatch nor a close seam to
 hook. The trigger kind is reserved below and every read surface already
 accepts it, so wiring it later adds rows without changing any contract. Wave

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { clockWords } from '../../patterns/cadence'
-import { activationConsequences, otherChangesText, stepChangeText } from './activationCopy'
+import {
+  activationConsequences,
+  activationHeadline,
+  otherChangesText,
+  stepChangeText,
+} from './activationCopy'
 import {
   canResume,
   consentRequestsFor,
@@ -454,10 +459,28 @@ describe('triggerText for schedules', () => {
     )
   })
 
-  it('names the target version schedule in the activation consequence', () => {
-    const lines = activationConsequences(null, { trigger: { schedule: 'cron 0 7 * * 1' } }, null)
-    expect(lines).toContain(
-      `Scheduled runs (Mondays at ${clockWords('07:00')}, UTC) will use this version.`,
+  it('names the target version schedule and its steps in the activation headline', () => {
+    const target = { trigger: { schedule: 'cron 0 7 * * 1' }, do: [{ brief: { agent: 'a' } }] }
+    expect(activationHeadline({ returning: false, instance: false, target })).toBe(
+      `This version will run with your rights: 1 step, Mondays at ${clockWords('07:00')} (UTC) and when you press Run now. A later version has to be activated again.`,
+    )
+  })
+})
+
+describe('activationHeadline', () => {
+  it('counts nested steps and says how the version starts', () => {
+    expect(activationHeadline({ returning: false, instance: false, target: DEFINITION_V2 })).toBe(
+      'This version will run with your rights: 4 steps, every 3 hours (counted from activation) and when you press Run now. A later version has to be activated again.',
+    )
+  })
+
+  it('names the form start, the instance limit and a return without the later-version line', () => {
+    const target = { trigger: { form: {} }, do: [{ ask: { human: 'x' } }] }
+    expect(activationHeadline({ returning: true, instance: true, target })).toBe(
+      'Newer versions stay saved. This earlier version will run as Agnes: 1 step, when someone fills in its form. It may only start its granted job.',
+    )
+    expect(activationHeadline({ returning: false, instance: false, target: undefined })).toBe(
+      'This version will run with your rights. A later version has to be activated again.',
     )
   })
 })
@@ -474,6 +497,16 @@ describe.each([
   })
 })
 
+describe('stepChangeText with titles', () => {
+  it('names the step by its title', () => {
+    const titles = new Map([['ap_match', 'AP match: catch invoice errors']])
+    expect(stepChangeText({ name: 'ap_match', change: 'added' }, titles)).toBe(
+      'New step: AP match: catch invoice errors',
+    )
+    expect(stepChangeText({ name: 'brief', change: 'changed' }, titles)).toBe('Changed step: Brief')
+  })
+})
+
 describe('otherChangesText', () => {
   it('names the settings as the page does', () => {
     expect(otherChangesText(['trigger', 'max_budget'])).toBe(
@@ -487,14 +520,7 @@ const HOOKED = { trigger: { webhook: true } }
 const MANUAL = { trigger: { manual: true } }
 
 describe.each([
-  [
-    'nothing active, schedule',
-    null,
-    SCHEDULED,
-    null,
-    [/Scheduled runs \(every 3 hours, counted from activation\) will use this version/],
-    [/Runs of version/],
-  ],
+  ['nothing active, schedule', null, SCHEDULED, null, [], [/Runs of version/, /Scheduled runs/]],
   [
     'nothing active, webhook',
     null,
@@ -509,8 +535,8 @@ describe.each([
     2,
     SCHEDULED,
     HOOKED,
-    [/Runs of version 2/, /webhook will no longer start/, /Scheduled runs \(/],
-    [/schedule of version/],
+    [/Runs of version 2/, /webhook will no longer start/],
+    [/schedule of version/, /Scheduled runs/],
   ],
   [
     'active schedule to manual',
@@ -525,8 +551,8 @@ describe.each([
     2,
     SCHEDULED,
     SCHEDULED,
-    [/Runs of version 2/, /Scheduled runs \(/],
-    [/no longer start/],
+    [/Runs of version 2/],
+    [/no longer start/, /Scheduled runs/],
   ],
 ])('activationConsequences: %s', (_name, active, target, was, present, absent) => {
   it('lists only what applies', () => {

@@ -7,6 +7,7 @@ import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentsListApi } from '../agents-list/api'
 import type { AgentIndexRow } from '../agents-list/model'
 import { AgentPanel } from './AgentPanel'
+import { InRouter } from '../../test-router'
 
 const AGENT = {
   id: 'a1',
@@ -108,22 +109,24 @@ function mount(extra: Partial<Parameters<typeof AgentPanel>[0]> = {}, runs = RUN
   } as unknown as AgentsListApi
   const onSelectRun = vi.fn()
   render(
-    <QueryClientProvider client={new QueryClient()}>
-      <AgentPanel
-        agent={AGENT}
-        brand="Agnes"
-        schedules={[SCHEDULE]}
-        schedulesLoading={false}
-        client={client}
-        runStopping={{ enabled: false, offText: '' }}
-        scheduleClient={{ runNow: vi.fn() } as unknown as AgentSchedulesApi}
-        onSchedulesChanged={() => undefined}
-        onClose={() => undefined}
-        onSelectRun={onSelectRun}
-        onDetailRun={() => undefined}
-        {...extra}
-      />
-    </QueryClientProvider>,
+    <InRouter>
+      <QueryClientProvider client={new QueryClient()}>
+        <AgentPanel
+          agent={AGENT}
+          brand="Agnes"
+          schedules={[SCHEDULE]}
+          schedulesLoading={false}
+          client={client}
+          runStopping={{ enabled: false, offText: '' }}
+          scheduleClient={{ runNow: vi.fn() } as unknown as AgentSchedulesApi}
+          onSchedulesChanged={() => undefined}
+          onClose={() => undefined}
+          onSelectRun={onSelectRun}
+          onDetailRun={() => undefined}
+          {...extra}
+        />
+      </QueryClientProvider>
+    </InRouter>,
   )
   return { onSelectRun, client }
 }

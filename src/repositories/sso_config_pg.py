@@ -28,6 +28,7 @@ from sqlalchemy.engine import Engine
 
 from app.auth.sso_presets import ENTRA, normalize_issuer, preset_of, provider_type_of, uses_issuer
 from app.secrets_vault import decrypt_optional, encrypt_secret
+from src.request_memo import memoized_repo_read
 
 _SINGLETON_ID = "default"
 
@@ -48,6 +49,7 @@ class SsoConfigPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
+    @memoized_repo_read("sso_config")
     def get_config(self) -> dict[str, Any] | None:
         """The config row WITHOUT the secret column, or ``None`` when unset.
 

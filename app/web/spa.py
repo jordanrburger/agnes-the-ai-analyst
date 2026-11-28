@@ -113,7 +113,7 @@ from app.web.router import _build_context
 from app.web.shell_templates import templates
 from app.web.static_assets import static_url
 from src.corporate_memory.scope import MemoryReader
-from src.request_memo import ensure_request_memo, read_memo_scope
+from src.request_memo import ensure_request_memo
 from src.service_accounts import is_service_account, service_accounts_v2_enabled
 
 log = logging.getLogger(__name__)
@@ -324,18 +324,6 @@ def _collaborative_sessions_available() -> bool:
     return get_agent_profiles_enabled() and channels_enabled() and collaborative_sessions_enabled()
 
 
-def _agent_handoffs_available() -> bool:
-    from src.agent_handoffs.settings import enabled
-
-    return get_agent_profiles_enabled() and enabled()
-
-
-def _agent_handoff_chains_available() -> bool:
-    from src.agent_handoffs.settings import chains_enabled
-
-    return get_agent_profiles_enabled() and chains_enabled()
-
-
 def _people_enabled() -> bool:
     from src.people.switch import people_enabled
 
@@ -404,8 +392,6 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "chat_channels": _chat_channels_available,
     "collaborative_sessions": _collaborative_sessions_available,
     "chat_admin_writes": _chat_admin_writes_available,
-    "agent_handoffs": _agent_handoffs_available,
-    "agent_handoff_chains": _agent_handoff_chains_available,
     "agent_workflows_authoring": workflow_authoring_available,
     "telemetry_health": _telemetry_health_enabled,
     "service_accounts_v2": service_accounts_v2_enabled,
@@ -2876,7 +2862,6 @@ async def serve_page(
 async def spa_catch_all(
     request: Request,
     user: dict | None = Depends(get_optional_user),
-    _memo: None = Depends(read_memo_scope),
 ) -> Response:
     path = request.url.path
     if request.scope.get("agnes_artifacts_host"):

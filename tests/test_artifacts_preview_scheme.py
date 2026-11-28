@@ -46,9 +46,17 @@ def _scheme_pins(body: str) -> tuple[list[str | None], list[str | None]]:
     return pins, early
 
 
-@pytest.mark.parametrize("scheme", ["light", "dark"])
-def test_an_inert_preview_is_pinned_to_the_requested_scheme(reader_client, scheme):
-    response = reader_client.get(f"/p/{SHARE}/v/1/embed?inert=1&scheme={scheme}")
+@pytest.mark.parametrize(
+    ("query", "scheme"),
+    [
+        ("inert=1&scheme=light", "light"),
+        ("inert=1&scheme=dark", "dark"),
+        ("scheme=dark", "dark"),
+        ("inert=0&scheme=light", "light"),
+    ],
+)
+def test_an_embed_is_pinned_to_the_requested_scheme(reader_client, query, scheme):
+    response = reader_client.get(f"/p/{SHARE}/v/1/embed?{query}")
     assert response.status_code == 200
     pins, early = _scheme_pins(response.text)
     assert pins == [scheme]
@@ -57,9 +65,9 @@ def test_an_inert_preview_is_pinned_to_the_requested_scheme(reader_client, schem
 
 @pytest.mark.parametrize(
     "query",
-    ["scheme=light", "inert=1", "inert=1&scheme=sepia", "inert=0&scheme=dark", "inert=1&scheme=Dark"],
+    ["inert=1", "inert=1&scheme=sepia", "scheme=", "inert=1&scheme=Dark"],
 )
-def test_the_scheme_pin_needs_an_inert_preview_and_a_known_scheme(reader_client, query):
+def test_the_scheme_pin_needs_a_known_scheme(reader_client, query):
     response = reader_client.get(f"/p/{SHARE}/v/1/embed?{query}")
     assert response.status_code == 200
     assert _scheme_pins(response.text)[0] == []

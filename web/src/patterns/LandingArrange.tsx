@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom'
-import { Button, DropdownMenu } from '@keboola/design'
+import { Button } from '@keboola/design'
+import { DropdownMenu } from './DropdownMenu'
 import { Check, EyeOff, GripVertical } from '@keboola/design/icons'
 import {
   useCallback,

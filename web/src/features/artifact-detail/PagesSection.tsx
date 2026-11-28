@@ -23,6 +23,7 @@ import { TreeIndent } from '../artifact-editor/TreeIndent'
 import { spaceReaderHref } from './model'
 import { KEYS, type ArtifactDetailApi, type PageSource, type SpacePage } from './api'
 import { humanError } from '../../api/errorMessages'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 const HTML_EDIT_UNAVAILABLE =
   'HTML Page editing is disabled. Ask an admin to enable it, then reopen this Page.'
@@ -425,6 +426,7 @@ export function PagesSection({
   spacePath,
   viewHints,
   onSelectPage,
+  searchInUrl = true,
 }: {
   client: ArtifactDetailApi
   artifactId: string
@@ -437,12 +439,13 @@ export function PagesSection({
   spacePath: string[]
   viewHints: Record<string, string>
   onSelectPage: (pageId: string | undefined) => void
+  searchInUrl?: boolean
 }) {
   const readerHref = (url: string | null | undefined) =>
     spaceReaderHref(url, readerUrl, spacePath.at(-1), spacePath, viewHints)
   const cache = useQueryClient()
   const webEditor = useRouteContext({ from: '__root__' }).bootstrap.artifacts?.web_editor === true
-  const [search, setSearch] = useState('')
+  const { term: search, setTerm: setSearch } = useUrlSearchTerm('pages_q', { enabled: searchInUrl })
   const [draft, setDraft] = useState<Draft | null>(null)
   const [removing, setRemoving] = useState<SpacePage | null>(null)
   const editPage = useMutation({

@@ -107,6 +107,12 @@ export interface ArtifactDetailSearch {
   space_limit?: string
   space_q?: string
   q?: string
+  decisions_q?: string
+  pages_q?: string
+  space_items_q?: string
+  related_q?: string
+  references_q?: string
+  referenced_by_q?: string
 }
 
 type Prompt = 'rename' | 'password' | null

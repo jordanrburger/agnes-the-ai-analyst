@@ -59,12 +59,19 @@ said. You need:
    channel, email or person is involved.
 5. **Outputs.** What leaves the process and where it goes. A destination is
    always named in advance; it is never decided by an agent while running.
+   The `note` of `artifact.update` is the new version's note: a short fixed
+   text such as `note: Weekly brief`. A step's output goes in `markdown`,
+   never in `note`; a note over 200 characters is cut short.
 6. **Approvals.** For each outside write: none, an agent, a person, or both.
    Ask the user; do not choose `none` for them on anything that reaches other
    people unless they say so. A person's OK is the approval on the write itself
    (`approval: person($bindings.<who>)`): one decision, one click on the exact
    content. Never add a person step that asks the same person to approve the
-   same thing before or after that write.
+   same thing before or after that write. A person step that asks for a yes
+   or no where no write carries the approval gets
+   `output_schema: {approved: bool, "note?": string}`: the person then gets
+   Approve and Reject, and later steps read `$<step>.output.approved`. Never
+   ask for a decision as a text field.
 7. **Failure and repeats.** What if a read fails, what if the same item shows
    up twice (dedupe), and an upper bound for any loop.
 
@@ -131,6 +138,8 @@ YAML or JSON. Keep it small.
   to start from a form: flat shorthand fields only, and nobody in `by` may also be a
   `person(...)` approver), `bindings`, `do` (ordered `{name: body}` steps; names are unique and
   become references like `$read.output`).
+- Bind an agent by its slug, never by its id: `{agent: default}` for the owner's
+  default agent, `{agent: <slug>}` for another of their agents.
 - Step kinds: `agent` (a named agent works on a `task` with read-only `tools`
   and a typed `output_schema`), `call` (one action from the contract list with
   `input` and, for writes, an explicit `approval`), `human`, `workflow`, `by`
@@ -159,6 +168,14 @@ YAML or JSON. Keep it small.
   `[]` or `{}`, so say what the message looks like when the result is empty. Never tell the user a workflow
   cannot compose its own text, or lacks any other capability, before you have
   read `workflow_dsl` for it.
+- A `human` step's `task` is the card the person reads before answering:
+  one or two sentences saying what to decide, then one line per value they
+  need, written `Label: $<step>.output.<field>` (each such line shows as a
+  labelled row and long values are shortened), the summary first and only the
+  values the decision needs; never paste whole outputs. A pick between a few
+  options is `output_schema: {decision: [<option>, <option>], "note?": string}`
+  (two to five options, one button each); a text answer is only for a
+  question the person answers in words.
 - A write needs `approval`: `none`, `agent`, `person`, or a combination.
 - `phone.call` (only when `workflow_dsl` lists it) has an agent ring a person: `to` is a `phone` binding in
   international form, `agent` an `agent` binding, `questions` one to five questions, `brief` and `language` (`cs` or
@@ -231,7 +248,7 @@ Give the user, in their language:
 3. The definition itself only when the user asks for it, as a fenced YAML
    block. Chat answers are Markdown only: never write HTML tags such as
    `<details>`. Once a save has succeeded, name the saved version and say the
-   definition is on the Definition tab.
+   definition is on the Versions tab, where its readiness is shown too.
 
 Ask whether to save it. Apply their changes and validate again.
 

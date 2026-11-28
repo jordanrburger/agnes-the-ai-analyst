@@ -1,6 +1,6 @@
 # external-links-say-so
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** A link that opens another site or a new tab says so the same way everywhere: it carries the ↗ mark, tells a screen reader it opens a new tab, and never opens a new tab without it.
 
@@ -17,6 +17,6 @@
 
 **Known gaps:**
 
-- 32 files with 48 findings are `debt`: 45 uses of the design system's `Link` (each becomes `<AppLink external>`, checked by eye because the design-system `Link` also styles the text) and three new tabs set through an object (`target: '_blank'`): the Artifacts title link, a marketplace quarantine action and the issue Markdown links.
+- None in routes and features: the debt closed at 0 in TEAG-3056. An icon-only button whose icon fills its whole box (the chat file chip's Library button, an app's open button), and a link laid over a whole preview (a chat artifact card's thumbnail), pass `externalMark={false}` and keeps the screen-reader text, as `ListRow` `newTab` does. A new tab set through an object goes through a flag the pattern owns (`AppLink` `external`, `Note` actions' `external`), so no object sets `target: '_blank'` itself.
 - A new tab opened from script (`window.open`) is review only.
 - An `aria-label` on an external `AppLink` gets " (opens in a new tab)" appended unless it already says "new tab".

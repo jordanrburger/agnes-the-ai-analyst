@@ -1,6 +1,6 @@
 # truncated-text-can-be-read
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** Text cut with an ellipsis can be read in full: its whole value shows when the pointer rests on it, and a person never has to guess what a shortened name, path or line says.
 
@@ -17,6 +17,5 @@
 
 **Known gaps:**
 
-- 7 files with 8 truncations are `debt`: their content is more than one expression (an icon and a name, a conditional), so the full text needs composing.
 - `title` shows on pointer hover, not on keyboard focus of non-focusable text; `Truncated` is the fuller answer and a later step.
 - Truncation inside `web/src/patterns` (`TitleCell`, `ListRow`) and through CSS classes other than the Tailwind ones is not scanned.

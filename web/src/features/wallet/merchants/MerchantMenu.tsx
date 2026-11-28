@@ -1,4 +1,3 @@
-import { useRouter } from '@tanstack/react-router'
 import type { Merchant } from '../api/merchants'
 import { RowMenu, type RowMenuItem } from '../ui'
 import { purchasesHref } from './search'
@@ -29,11 +28,9 @@ export interface MerchantMenuProps {
 }
 
 export function MerchantMenu({ merchant, canControl, pending, onAction }: MerchantMenuProps) {
-  const router = useRouter()
   const href = purchasesHref(merchant.id)
   const items: RowMenuItem[] = [
     ...merchantActions(merchant, canControl).map((action) => ({
-      key: action,
       label: MERCHANT_ACTION_LABEL[action],
       pending,
       onSelect: () => onAction(action),
@@ -41,9 +38,8 @@ export function MerchantMenu({ merchant, canControl, pending, onAction }: Mercha
     ...(href
       ? [
           {
-            key: 'purchases',
             label: 'View purchases',
-            onSelect: () => void router.navigate({ href }),
+            href,
           },
         ]
       : []),

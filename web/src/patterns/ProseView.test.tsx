@@ -205,7 +205,7 @@ describe('ProseView — document', () => {
 
   it('opens an absolute link in a new tab without an opener', () => {
     view('[docs](https://example.com/x)')
-    const link = screen.getByRole('link', { name: 'docs' })
+    const link = screen.getByRole('link', { name: /^docs\b/ })
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
   })

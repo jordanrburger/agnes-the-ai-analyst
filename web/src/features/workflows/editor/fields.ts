@@ -310,11 +310,19 @@ function noBindingsHelp(help: string, options: SelectOption[], creatable = false
     : `${help} This workflow has no binding of a kind this field takes yet.`
 }
 
-export function plainValue(key: string, value: unknown, definition: Definition): string {
+export function plainValue(
+  key: string,
+  value: unknown,
+  definition: Definition,
+  source?: Obj,
+): string {
   if (key === 'approval') return describeApproval(value)?.title ?? 'No approval'
   if (key.startsWith('trigger.')) return triggerText(definition)
   if (key === 'output_schema' || key.endsWith('.output_schema'))
-    return answerFields(value) || 'One text field'
+    return (
+      answerFields(value) ||
+      (key === 'output_schema' && source && 'agent' in source ? 'None yet' : 'One text field')
+    )
   if (key === 'consents' && Array.isArray(value)) return pluralize(value.length, 'consent')
   if (key === 'tests' && Array.isArray(value)) return pluralize(value.length, 'test')
   if (typeof value === 'string') return value
@@ -681,7 +689,7 @@ function bindingControl(
     bindingField({
       name,
       label: base.label,
-      help: sharedHelp(name, noBindingsHelp(base.help, options, !!ctx.bindings), ctx),
+      help: sharedHelp(name, base.help, ctx),
       required: base.required,
       options,
       kinds,
@@ -1619,12 +1627,23 @@ function triggerControl(field: EditorField, ctx: ControlContext): Control {
   }
 }
 
-function outputControl(field: EditorField, current: unknown, ctx: ControlContext): Control {
+const NO_ANSWER_FIELDS = {
+  agent: 'None yet. Add at least one: an agent step says what it answers with.',
+  other: 'None yet, so the answer is one text field.',
+}
+
+function outputControl(
+  field: EditorField,
+  current: unknown,
+  source: Obj,
+  ctx: ControlContext,
+): Control {
+  const agent = 'agent' in source
   if (flatRows(current) === null)
     return readonly(
       field.key,
       field.label,
-      answerFields(current) || 'One text field',
+      answerFields(current) || (agent ? 'None yet' : 'One text field'),
       `Fields inside fields, or lists of anything but text, are not edited here. ${YAML_ONLY_HELP}`,
     )
   const name = fieldName(field.key)
@@ -1635,7 +1654,7 @@ function outputControl(field: EditorField, current: unknown, ctx: ControlContext
         name,
         label: field.label,
         help: field.help,
-        empty: 'None yet, so the answer is one text field.',
+        empty: agent ? NO_ANSWER_FIELDS.agent : NO_ANSWER_FIELDS.other,
         problems: ctx.problems(field.key),
       }),
     ],
@@ -1693,7 +1712,7 @@ export function fieldControls(field: EditorField, source: Obj, ctx: ControlConte
         ? conditionControls(field, source, ctx)
         : [refControl(field.key, field, ctx, false, true)]
     case 'output_fields':
-      return [outputControl(field, current, ctx)]
+      return [outputControl(field, current, source, ctx)]
     case 'approval':
       return [approvalControl(field, source, ctx)]
     case 'service_app':
@@ -1840,7 +1859,7 @@ const SETTINGS_GROUPS: readonly {
   description?: string
   keys: string[]
 }[] = [
-  { id: 'about', title: 'About', keys: ['workflow', 'goal', 'description'] },
+  { id: 'about', title: 'About', keys: ['goal', 'description', 'workflow'] },
   {
     id: 'limits',
     title: 'Limits',

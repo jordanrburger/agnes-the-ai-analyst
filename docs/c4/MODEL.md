@@ -1219,7 +1219,6 @@ Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly a
   - → `gwTurnHandoff` Turn handoff and model credentials — Reads the turn record; keyless upstream credentials [in-process]
   - → `gwAgentRuns` Agent runs — Admits or updates a same-profile background run; revalidates fixed worker policy and root/child budget authority before physical dispatch [in-process]
   - → `gwChatChannels` Chat Channels — Refuses a channel seat's ticket unless its turn still qualifies; mints the seat credential [in-process]
-  - → `gwAgentExchanges` Agent exchanges and handoffs — Refuses every write from a run that prepares an answer for another person's agent and from an agent it consults [in-process]
   - → `apiAppFactory` App factory and process roles — Replays agnes API and MCP calls in-process under a minted session token [ASGI]
   - → `apiDataApps` Hosted data apps — Data-app control-plane replay [in-process]
   - → `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — Sandbox repository route: the owner's clone and push, with the writer lease held for the run [in-process]
@@ -2259,15 +2258,15 @@ The /api/chat REST and WebSocket routes (sessions, streaming, uploads, session f
 
 *Component · FastAPI, SSE*
 
-The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switch on every call becomes an agent_run job through the agent_job_protocol outbox and a synchronous call waits for it; otherwise it runs on the local ChatManager or is queued as an agent_response job), multi-turn sessions streamed as AG-UI SSE, each person's private main conversation with an agent (opened, read and marked read through /api/v1/agents/{agent_id}/conversation, paged newest first, never archived or deleted), the person's topics with an agent (created, renamed, closed and reopened through /api/v1/agents/{agent_id}/topics and /api/v1/agent-threads/{session_id}) and the running agent's own post into a conversation or topic (POST /api/v1/agent-posts, idempotent through a receipt), answers to a session's approval and question cards (POST /api/v1/sessions/{id}/approvals/{request_id} and /questions/{request_id}, first answer wins, optional Idempotency-Key), run reads and attention, and depth-1 delegation that spawns the delegate under the original caller's identity. A coordination lease serializes turns per session.
+The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switch on every call becomes an agent_run job through the agent_job_protocol outbox and a synchronous call waits for it; otherwise it runs on the local ChatManager or is queued as an agent_response job), multi-turn sessions streamed as AG-UI SSE, each person's private main conversation with an agent (opened, read and marked read through /api/v1/agents/{agent_id}/conversation, paged newest first, never archived or deleted), the person's topics with an agent (created, renamed, closed and reopened through /api/v1/agents/{agent_id}/topics and /api/v1/agent-threads/{session_id}) and the running agent's own post into a conversation or topic (POST /api/v1/agent-posts, idempotent through a receipt), answers to a session's approval and question cards (POST /api/v1/sessions/{id}/approvals/{request_id} and /questions/{request_id}, first answer wins, optional Idempotency-Key), run reads and attention, and the running agent's own message to another agent's conversation (POST /api/v1/agent-messages, which opens or finds the receiving conversation under the right person's identity and queues one agent-message-deliver job). A coordination lease serializes turns per session.
 
 - Uses:
-  - → `gwChatManager` ChatManager — create_session, turns, cancel and handle_delegation [in-process]
+  - → `gwChatManager` ChatManager — create_session, turns and cancel [in-process]
   - → `coordination` Coordination backend — Per-session turn lease [in-process or Redis]
   - → `appState` App state — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - → `apiBroker` Secret broker — Flushes the broker usage ledger before reporting an agent's monthly usage [in-process]
   - → `apiLlmObservability` LLM observability and cost — Reconciles run costs and usage from scoped physical call records [in-process]
-  - → `wkRuntime` Job runtime — Queues an asynchronous response as an agent_response job [job queue]
+  - → `wkRuntime` Job runtime — Queues an asynchronous response as an agent_response job, and an agent message as an agent-message-deliver job [job queue]
   - → `gwAgentRuns` Agent runs — Opens and closes agent runs, dispatches durable agent jobs, runs one-shot turns through the headless and SSE sinks, validates structured output [in-process]
   - → `objectStore` Object store — Downloads a session's harvested artifacts [S3]
   - → `cliSharedContracts` CLI and server shared contracts — Transcript-part caps [in-process]
@@ -2314,11 +2313,11 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - ← `apiUsage` Usage and sessions admin API — Chat debug, tail and kill on the local ChatManager [in-process]
   - ← `apiSessionPipeline` Session pipeline — Exports stale web-chat sessions to JSONL transcripts [in-process]
   - ← `gwChatApi` Chat API — Starts sessions, sends turns, streams frames [in-process]
-  - ← `gwAgentSessions` Agent sessions API — create_session, turns, cancel and handle_delegation [in-process]
+  - ← `gwAgentSessions` Agent sessions API — create_session, turns and cancel [in-process]
   - ← `gwChatChannels` Chat Channels — Spawns a thread's seat and runs one turn through a buffering sink [in-process]
   - ← `gwAgentRuns` Agent runs — Attaches headless and streaming sinks for one turn [in-process]
   - ← `gwSlackBot` Slack bot — Runs a direct message or mention as a chat turn [in-process]
-  - ← `wkRuntime` Job runtime — agent_response runs a turn on the live ChatManager [in-process]
+  - ← `wkRuntime` Job runtime — agent_response and agent-message-deliver run a turn on the live ChatManager [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Runs the agent turn on the live ChatManager [in-process]
   - ← `wkMemoryChecks` Corporate memory checks — Runs each check attempt as a headless one-shot turn on the live ChatManager [in-process]
 
@@ -2336,7 +2335,6 @@ Team conversations with one shared agent, behind the chat_channels switch: chann
 - Used by:
   - ← `apiBroker` Secret broker — Refuses a channel seat's ticket unless its turn still qualifies; mints the seat credential [in-process]
   - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — Runs on channels, threads and turns; a session is a channel with member-session threads [in-process]
-  - ← `gwAgentExchanges` Agent exchanges and handoffs — Creates the Agent Channel of two people and posts questions, answers and withdrawals into its threads [in-process]
 
 ##### Contributed channels and Collaborative Sessions — `gwContributedChannels`
 
@@ -2361,18 +2359,14 @@ Decides each use of a lent harness against the lender's guard rails before it ru
 - Used by:
   - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — Every use of a lent harness and every gated data read [in-process]
 
-##### Agent exchanges and handoffs — `gwAgentExchanges`
+##### Sharing Rules and colleagues — `gwSharingRules`
 
 *Component · FastAPI, Python*
 
-Questions between people's agents and handoffs between one person's own agents, behind the agent_exchanges and agent_handoffs switches, under /api/v1/agent-exchanges, /api/v1/agent-thread-waits, /api/v1/colleagues and /api/v1/agent-handoffs. Only a person who set Sharing Rules can be asked. A question goes into the Agent Channel of the two people, a Chat Channel created on first use, and becomes an agent task of the answering person's agent whose run has the agent_exchange origin: it only reads, every write is refused at the broker for it and for any agent it consults, and the Personal Knowledge Repository refuses it. Every reply waits for its owner's OK unless the owner chose otherwise. A waiting asker gets status notes and the reply in its conversation; closing the asking topic withdraws its open questions. A handoff becomes an agent task of another agent of the same owner and its result is posted back where it was handed off.
+What a person allows their agents to share when another person's agent sends them a message, under /api/v1/me/agent-exchange-policy and /api/v1/own-sharing-rules, and the lookup of colleagues under /api/v1/colleagues. A person who set Sharing Rules names who may message them, which of their other agents the answering agent may consult and what it may share and what never, and whether every reply waits for their OK. The rules are stored in agent_exchange_policies.
 
 - Uses:
-  - → `gwChatChannels` Chat Channels — Creates the Agent Channel of two people and posts questions, answers and withdrawals into its threads [in-process]
-  - → `appState` App state — agent_exchange_policies, agent_channels, agent_exchanges, agent_thread_watches, agent_handoffs and the agent tasks that answer and wait [SQL]
-- Used by:
-  - ← `apiBroker` Secret broker — Refuses every write from a run that prepares an answer for another person's agent and from an agent it consults [in-process]
-  - ← `wkProductJobs` Agent, support, voice and wallet jobs — Posts exchange status notes, wakes waiting tasks and delivers finished handoffs in agent-task-sweep [in-process]
+  - → `appState` App state — agent_exchange_policies [SQL]
 
 ##### Routing lease — `gwRouting`
 
@@ -2639,7 +2633,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiArtifactsLiveData` Artifacts live data — artifacts-refresh under a per-artifact lease [in-process]
   - → `wkMonitoring` Indicator evaluation — Dispatches sweep and evaluation jobs with current lease claims [in-process]
   - → `gwAgentRuns` Agent runs — Closes agent_runs rows at the terminal seam [in-process]
-  - → `gwChatManager` ChatManager — agent_response runs a turn on the live ChatManager [in-process]
+  - → `gwChatManager` ChatManager — agent_response and agent-message-deliver run a turn on the live ChatManager [in-process]
   - → `apiTelemetry` Metrics, logging and debug panels — Claim, failure, duration and running-job metrics [in-process]
   - → `coordination` Coordination backend — Per-job leases such as artifacts-refresh [in-process or Redis]
   - → `wkProductJobs` Agent, support, voice and wallet jobs — agent_run, agent-job-sweep, agent-schedule-result-post, support-sync, support-pull, issue-triage and its sweep, voice and wallet jobs [in-process]
@@ -2672,7 +2666,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - ← `apiOnboarding` Onboarding and self-service API — Refresh my access marks the caller's Membership Snapshot due now and queues the users part [job queue]
   - ← `apiOpsExport` Ops export admin and provisioning — Queues the first run and manual runs as ops-export jobs [job queue]
   - ← `apiPeople` People API — A Correction Report and its decision queue admin-queue-notifications [job queue]
-  - ← `gwAgentSessions` Agent sessions API — Queues an asynchronous response as an agent_response job [job queue]
+  - ← `gwAgentSessions` Agent sessions API — Queues an asynchronous response as an agent_response job, and an agent message as an agent-message-deliver job [job queue]
   - ← `wkOrchestrator` SyncOrchestrator — Queues analytics-rebuild when the BigQuery attach URL drifts [job queue]
 
 ##### Agent, support, voice and wallet jobs — `wkProductJobs`
@@ -2683,7 +2677,6 @@ Handlers for agent_run (a durable agent run on the agent lane, registered only o
 
 - Uses:
   - → `gwChatManager` ChatManager — Runs the agent turn on the live ChatManager [in-process]
-  - → `gwAgentExchanges` Agent exchanges and handoffs — Posts exchange status notes, wakes waiting tasks and delivers finished handoffs in agent-task-sweep [in-process]
   - → `apiNotify` Notifications and operator mirrors — Retries undelivered support reports and comments [in-process]
   - → `supportTracker` Support tracker — Fetches support changes for an instance the tracker cannot reach (support-pull) [HTTPS + shared secret]
   - → `apiIssues` Issue reports and support mirror — Applies fetched support changes through the receiver's code [in-process]
@@ -3244,7 +3237,7 @@ Legacy session-collector job that copies home-directory transcripts into /data/u
 capability-evidence, every six hours while the people switch is on: asks the receivers of work by a holder who declared a Capability, through the Inbox and at most two questions per receiver per run, proposes Capabilities from confirmed evidence grouped by Conversation Topic, and marks Capabilities stale and then retired. Reads ids, states and timestamps of existing records only, never a conversation's text, and never a private session's topic.
 
 - Uses:
-  - → `appState` App state — capabilities and capability_evidence; reads help_records, artifact_reads, agent_questions, agent_exchanges, delegations, memory items, certification requests, chat_message_feedback and session_topic_assignments; writes capability_evidence Inbox items to notifications_inbox [SQL]
+  - → `appState` App state — capabilities and capability_evidence; reads help_records, artifact_reads, agent_questions, delegations, memory items, certification requests, chat_message_feedback and session_topic_assignments; writes capability_evidence Inbox items to notifications_inbox [SQL]
 
 ##### Record Route sweep — `wkGraphRecords`
 
@@ -3811,7 +3804,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwSlackBot` Slack bot — Slack binding codes and audit rows [SQL]
   - ← `gwVoice` Voice call endpoints — voice_calls rows [SQL]
   - ← `gwContributedChannels` Contributed channels and Collaborative Sessions — chat_channel_contributions, guard rails, invitations, member requests, tool calls and artifact grants [SQL]
-  - ← `gwAgentExchanges` Agent exchanges and handoffs — agent_exchange_policies, agent_channels, agent_exchanges, agent_thread_watches, agent_handoffs and the agent tasks that answer and wait [SQL]
+  - ← `gwSharingRules` Sharing Rules and colleagues — agent_exchange_policies [SQL]
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
   - ← `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge_repository_files, \_chunks and \_links rows and indexed_sha [SQL]
   - ← `wkPush` Push delivery — Devices, delivery ledger, pending Inbox notifications, artifacts, workflows and agents for access checks, PATs, sessions and the signing keys in the vault [SQL]
@@ -3838,7 +3831,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkMemoryCapture` Corporate memory capture — memory_signals with their claim leases, improvement proposals, memory_items and detection runs [SQL]
   - ← `wkMemoryChecks` Corporate memory checks — memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget [SQL]
   - ← `wkSessionAnalysis` Session facet analysis — Chat sessions and messages, facets, topics and export watermarks [SQL]
-  - ← `wkCapabilityEvidence` Capability evidence — capabilities and capability_evidence; reads help_records, artifact_reads, agent_questions, agent_exchanges, delegations, memory items, certification requests, chat_message_feedback and session_topic_assignments; writes capability_evidence Inbox items to notifications_inbox [SQL]
+  - ← `wkCapabilityEvidence` Capability evidence — capabilities and capability_evidence; reads help_records, artifact_reads, agent_questions, delegations, memory items, certification requests, chat_message_feedback and session_topic_assignments; writes capability_evidence Inbox items to notifications_inbox [SQL]
   - ← `wkGraphRecords` Record Route sweep — Tables, metrics and artifacts it reads, and the Claims and source anchors it writes [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]

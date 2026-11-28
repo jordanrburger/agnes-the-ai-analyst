@@ -22,7 +22,6 @@ public enum ActivityLabel {
     "graph_edges": "Following related topics", "graph_claims": "Reading the evidence",
     "fact_search": "Looking through company knowledge", "fact_neighbors": "Following related topics",
     "fact_edges": "Following related topics", "fact_claims": "Reading the evidence",
-    "delegate_to_agent": "Handing this to another agent",
   ]
 
   static let stepPast: Set<String> = [
@@ -46,8 +45,8 @@ public enum ActivityLabel {
     "skills": "Checking available skills", "chat_skills": "Checking available skills",
     "skill_read": "Reading a skill", "monitoring_brief": "Checking what changed",
     "monitoring_findings": "Checking what changed", "crm_forecast": "Reading the CRM forecast",
-    "crm_pipeline_summary": "Reading the sales pipeline", "hand_off_to_agent": "Handing this to another agent",
-    "agent_ask": "Asking another agent", "report_cant_answer": "Noting a gap in the data",
+    "crm_pipeline_summary": "Reading the sales pipeline",
+    "agent_ask": "Asking another agent", "message_agent": "Messaging another agent", "report_cant_answer": "Noting a gap in the data",
     "flag_semantic_issue": "Flagging a definition problem", "effective_access": "Checking who can see this",
     "data_app_deploy": "Publishing a data app", "workflow_run": "Starting a workflow", "search": "Searching",
     "fetch": "Opening a page", "artifact_create": "Creating an artifact",

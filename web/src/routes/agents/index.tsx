@@ -1,6 +1,4 @@
 import { retryWhileServerIsAway } from '../../api/queryClient'
-import { handoffsApi } from '../../features/agent-handoffs/api'
-import { handoffPermissionsApi } from '../../features/agent-handoffs/permissionsApi'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -128,6 +126,7 @@ import {
 import { applyFacets } from '../../patterns/facets'
 import { matchesAllTerms } from '../../patterns/quickFilter'
 import { humanError } from '../../api/errorMessages'
+import { clearWhenChanged } from '../../patterns/listState'
 
 type AgentsSearch = {
   q?: string
@@ -150,6 +149,8 @@ type AgentsSearch = {
   drawer?: string
   tpl?: string
   category?: string
+  topics_q?: string
+  runs_q?: string
 }
 
 function validateSearch(raw: Record<string, unknown>): AgentsSearch {
@@ -177,6 +178,8 @@ function validateSearch(raw: Record<string, unknown>): AgentsSearch {
     'drawer',
     'tpl',
     'category',
+    'topics_q',
+    'runs_q',
   ] as const) {
     const value = pick(key)
     if (value) out[key] = value
@@ -185,6 +188,7 @@ function validateSearch(raw: Record<string, unknown>): AgentsSearch {
 }
 
 export const Route = createFileRoute('/agents/')({
+  search: { middlewares: [clearWhenChanged('open', ['topics_q', 'runs_q'])] },
   validateSearch,
   component: AgentsRoute,
 })
@@ -253,13 +257,6 @@ function AgentsRoute() {
     }
   }
   const client = useMemo(() => agentsListApi(api), [api])
-  const handoffsOn = bootstrap.flags?.guards.agent_handoff_chains === true
-  const handoffs = useMemo(() => (handoffsOn ? handoffsApi(api) : undefined), [api, handoffsOn])
-  const handoffPermissionsOn = bootstrap.flags?.guards.agent_handoffs === true
-  const handoffPermissions = useMemo(
-    () => (handoffPermissionsOn ? handoffPermissionsApi(api) : undefined),
-    [api, handoffPermissionsOn],
-  )
   const queryClient = useQueryClient()
   const connectionMarks = bootstrap.switches?.agent_chat_setup === true
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
@@ -1669,8 +1666,6 @@ function AgentsRoute() {
         }}
         client={client}
         panelApi={panelApi}
-        handoffs={handoffs}
-        handoffPermissions={handoffPermissions}
         sessionId={panelSession}
         conversation={panelConversation}
         open={agentPanel.open}
@@ -1691,8 +1686,6 @@ function AgentsRoute() {
         client={client}
         runStopping={runStopping}
         scheduleClient={scheduleClient}
-        handoffs={handoffs}
-        handoffPermissions={handoffPermissions}
         connectionMarks={connectionMarks}
         onSchedulesChanged={() => {
           badgeTouched.current = true

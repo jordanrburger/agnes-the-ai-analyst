@@ -6350,6 +6350,167 @@
         "title": "AdoptionTopUsersResponse",
         "type": "object"
       },
+      "AdoptionUsageResponse": {
+        "properties": {
+          "by": {
+            "enum": [
+              "person",
+              "day"
+            ],
+            "title": "By",
+            "type": "string"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionUsageRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "since": {
+            "title": "Since",
+            "type": "string"
+          },
+          "until": {
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "by",
+          "next_cursor",
+          "rows"
+        ],
+        "title": "AdoptionUsageResponse",
+        "type": "object"
+      },
+      "AdoptionUsageRow": {
+        "properties": {
+          "cache_read_tokens": {
+            "title": "Cache Read Tokens",
+            "type": "integer"
+          },
+          "cache_write_tokens": {
+            "title": "Cache Write Tokens",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "prompts": {
+            "title": "Prompts",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "name",
+          "email",
+          "input_tokens",
+          "output_tokens",
+          "cache_read_tokens",
+          "cache_write_tokens",
+          "tokens",
+          "prompts",
+          "sessions",
+          "cost_usd"
+        ],
+        "title": "AdoptionUsageRow",
+        "type": "object"
+      },
       "AdoptionUserDay": {
         "properties": {
           "active_hours": {
@@ -7268,110 +7429,6 @@
         "title": "AgentContentGrants",
         "type": "object"
       },
-      "AgentExchangeCard": {
-        "description": "A decision brief: the answers the owner can send to another person's agent.",
-        "properties": {
-          "choices": {
-            "items": {
-              "$ref": "#/components/schemas/AgentExchangeChoice"
-            },
-            "title": "Choices",
-            "type": "array"
-          },
-          "edit_prefix": {
-            "title": "Edit Prefix",
-            "type": "string"
-          },
-          "edit_text": {
-            "title": "Edit Text",
-            "type": "string"
-          },
-          "labels": {
-            "$ref": "#/components/schemas/AgentExchangeCardLabels"
-          },
-          "lang": {
-            "title": "Lang",
-            "type": "string"
-          }
-        },
-        "required": [
-          "lang",
-          "choices",
-          "edit_prefix",
-          "edit_text",
-          "labels"
-        ],
-        "title": "AgentExchangeCard",
-        "type": "object"
-      },
-      "AgentExchangeCardLabels": {
-        "description": "The card's words in the owner's language.",
-        "properties": {
-          "btn_cancel": {
-            "title": "Btn Cancel",
-            "type": "string"
-          },
-          "btn_decline": {
-            "title": "Btn Decline",
-            "type": "string"
-          },
-          "btn_edit": {
-            "title": "Btn Edit",
-            "type": "string"
-          },
-          "btn_send": {
-            "title": "Btn Send",
-            "type": "string"
-          },
-          "btn_send_edited": {
-            "title": "Btn Send Edited",
-            "type": "string"
-          },
-          "card_answered": {
-            "title": "Card Answered",
-            "type": "string"
-          },
-          "card_status": {
-            "title": "Card Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "card_status",
-          "card_answered",
-          "btn_send",
-          "btn_edit",
-          "btn_decline",
-          "btn_send_edited",
-          "btn_cancel"
-        ],
-        "title": "AgentExchangeCardLabels",
-        "type": "object"
-      },
-      "AgentExchangeChoice": {
-        "description": "One answer the owner can send to another person's agent with one click.",
-        "properties": {
-          "answer": {
-            "title": "Answer",
-            "type": "string"
-          },
-          "label": {
-            "title": "Label",
-            "type": "string"
-          },
-          "text": {
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "answer",
-          "label",
-          "text"
-        ],
-        "title": "AgentExchangeChoice",
-        "type": "object"
-      },
       "AgentFindingQualification": {
         "properties": {
           "checked_at": {
@@ -7467,208 +7524,6 @@
           "editable"
         ],
         "title": "AgentFindingRules",
-        "type": "object"
-      },
-      "AgentHandoffCard": {
-        "description": "A permission request or the chain line a handoff post carries.",
-        "properties": {
-          "chain": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AgentHandoffChain"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "handoff_id": {
-            "title": "Handoff Id",
-            "type": "string"
-          },
-          "permission": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AgentHandoffPermission"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "handoff_id"
-        ],
-        "title": "AgentHandoffCard",
-        "type": "object"
-      },
-      "AgentHandoffChain": {
-        "description": "The agents a piece of work passed through, in order, and where it stands.",
-        "properties": {
-          "agents": {
-            "items": {
-              "$ref": "#/components/schemas/AgentHandoffChainAgent"
-            },
-            "title": "Agents",
-            "type": "array"
-          },
-          "chain_id": {
-            "title": "Chain Id",
-            "type": "string"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "steps": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/AgentHandoffChainStep"
-            },
-            "title": "Steps",
-            "type": "array"
-          },
-          "stoppable": {
-            "title": "Stoppable",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "chain_id",
-          "agents",
-          "status",
-          "stoppable"
-        ],
-        "title": "AgentHandoffChain",
-        "type": "object"
-      },
-      "AgentHandoffChainAgent": {
-        "description": "One agent in a chain of handed-off work; ``openable`` is false for one this reader cannot open.",
-        "properties": {
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "openable": {
-            "title": "Openable",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "openable"
-        ],
-        "title": "AgentHandoffChainAgent",
-        "type": "object"
-      },
-      "AgentHandoffChainStep": {
-        "description": "Where one handoff in a chain stands, by the agent it was handed to.",
-        "properties": {
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "to_agent_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "To Agent Id"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "title": "AgentHandoffChainStep",
-        "type": "object"
-      },
-      "AgentHandoffPermission": {
-        "description": "Whether this reader allowed one agent to hand work to another.",
-        "properties": {
-          "from_agent": {
-            "title": "From Agent",
-            "type": "string"
-          },
-          "from_agent_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "From Agent Id"
-          },
-          "from_agent_owner": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "From Agent Owner"
-          },
-          "goal": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Goal"
-          },
-          "other_owner": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Other Owner"
-          },
-          "state": {
-            "title": "State",
-            "type": "string"
-          },
-          "to_agent": {
-            "title": "To Agent",
-            "type": "string"
-          },
-          "to_agent_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "To Agent Id"
-          }
-        },
-        "required": [
-          "state",
-          "from_agent",
-          "to_agent"
-        ],
-        "title": "AgentHandoffPermission",
         "type": "object"
       },
       "AgentIndexCounts": {
@@ -8023,6 +7878,55 @@
         "title": "AgentListingResponse",
         "type": "object"
       },
+      "AgentMessageBody": {
+        "properties": {
+          "message": {
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          },
+          "to": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "message"
+        ],
+        "title": "AgentMessageBody",
+        "type": "object"
+      },
+      "AgentMessageOut": {
+        "properties": {
+          "conversation_id": {
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "to": {
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "to",
+          "conversation_id",
+          "note"
+        ],
+        "title": "AgentMessageOut",
+        "type": "object"
+      },
       "AgentOut": {
         "properties": {
           "id": {
@@ -8176,8 +8080,7 @@
               "enum": [
                 "about",
                 "schedules",
-                "instructions",
-                "handoffs"
+                "instructions"
               ],
               "type": "string"
             },
@@ -8488,16 +8391,6 @@
           "answered_late": {
             "title": "Answered Late",
             "type": "boolean"
-          },
-          "exchange": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AgentExchangeCard"
-              },
-              {
-                "type": "null"
-              }
-            ]
           },
           "expires_at": {
             "anyOf": [
@@ -13190,6 +13083,21 @@
             "title": "Created At",
             "type": "string"
           },
+          "destination_titles": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The title of each destination in content.destination that is an artifact the reader can open, keyed like content.destination. A destination the reader cannot open has no entry; null when none has one.",
+            "title": "Destination Titles"
+          },
           "evidence_digest": {
             "title": "Evidence Digest",
             "type": "string"
@@ -13202,6 +13110,14 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "markdown_fields": {
+            "description": "The fields of content.payload.input that the action's contract declares as Markdown (artifact.update's markdown), so a client may show a rendered preview of them beside the exact text.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Markdown Fields",
+            "type": "array"
           },
           "origins": {
             "anyOf": [
@@ -13387,6 +13303,21 @@
             "title": "Created At",
             "type": "string"
           },
+          "destination_titles": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The title of each destination in content.destination that is an artifact the reader can open, keyed like content.destination. A destination the reader cannot open has no entry; null when none has one.",
+            "title": "Destination Titles"
+          },
           "evidence_digest": {
             "title": "Evidence Digest",
             "type": "string"
@@ -13399,6 +13330,14 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "markdown_fields": {
+            "description": "The fields of content.payload.input that the action's contract declares as Markdown (artifact.update's markdown), so a client may show a rendered preview of them beside the exact text.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Markdown Fields",
+            "type": "array"
           },
           "origins": {
             "anyOf": [
@@ -28564,6 +28503,12 @@
             ],
             "description": "How the caller edits it with the web editor switch on; null when they cannot edit it from the web."
           },
+          "has_pages": {
+            "default": false,
+            "description": "It has a published subpage besides its home page that is not in the trash; false when trashed or when knowledge spaces are off.",
+            "title": "Has Pages",
+            "type": "boolean"
+          },
           "is_admin": {
             "title": "Is Admin",
             "type": "boolean"
@@ -28572,6 +28517,18 @@
             "default": false,
             "description": "Agnes Brain publishes it (a Brain Space or Brain Page) and the brain_pages switch is on: a Brain Page carries Suggested changes for people who may decide them and a source note beside each sentence, and readers can suggest text.",
             "title": "Is Brain",
+            "type": "boolean"
+          },
+          "is_space": {
+            "default": false,
+            "description": "It is a Space; false when trashed.",
+            "title": "Is Space",
+            "type": "boolean"
+          },
+          "knowledge_spaces_enabled": {
+            "default": false,
+            "description": "The artifact_knowledge_spaces switch is on; false when trashed.",
+            "title": "Knowledge Spaces Enabled",
             "type": "boolean"
           },
           "last_read": {
@@ -28637,6 +28594,12 @@
               }
             ],
             "description": "Who can open it, for the bar's sharing mark; null when it could not be read."
+          },
+          "space_reader_enabled": {
+            "default": false,
+            "description": "The Space reader is on (artifact_knowledge_spaces and artifact_space_reader); false when trashed.",
+            "title": "Space Reader Enabled",
+            "type": "boolean"
           },
           "status_bars": {
             "anyOf": [
@@ -37267,45 +37230,6 @@
         "title": "CertifiedQueryUpdateBody",
         "type": "object"
       },
-      "ChainAgent": {
-        "properties": {
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "openable": {
-            "title": "Openable",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "openable"
-        ],
-        "title": "ChainAgent",
-        "type": "object"
-      },
-      "ChainListOut": {
-        "properties": {
-          "data": {
-            "items": {
-              "$ref": "#/components/schemas/ChainOut"
-            },
-            "title": "Data",
-            "type": "array"
-          }
-        },
-        "required": [
-          "data"
-        ],
-        "title": "ChainListOut",
-        "type": "object"
-      },
       "ChainObservation": {
         "properties": {
           "balance_usd": {
@@ -37354,131 +37278,6 @@
           "observed_at"
         ],
         "title": "ChainObservation",
-        "type": "object"
-      },
-      "ChainOut": {
-        "properties": {
-          "agents": {
-            "items": {
-              "$ref": "#/components/schemas/ChainAgent"
-            },
-            "title": "Agents",
-            "type": "array"
-          },
-          "chain_id": {
-            "title": "Chain Id",
-            "type": "string"
-          },
-          "session_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Session Id"
-          },
-          "status": {
-            "enum": [
-              "working",
-              "waiting_for_permission",
-              "done",
-              "failed",
-              "denied",
-              "stopped",
-              "queued"
-            ],
-            "title": "Status",
-            "type": "string"
-          },
-          "steps": {
-            "items": {
-              "$ref": "#/components/schemas/ChainStep"
-            },
-            "title": "Steps",
-            "type": "array"
-          },
-          "stoppable": {
-            "title": "Stoppable",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "chain_id",
-          "agents",
-          "status",
-          "stoppable",
-          "steps"
-        ],
-        "title": "ChainOut",
-        "type": "object"
-      },
-      "ChainStep": {
-        "properties": {
-          "created_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created At"
-          },
-          "finished_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Finished At"
-          },
-          "from_agent": {
-            "title": "From Agent",
-            "type": "string"
-          },
-          "goal": {
-            "title": "Goal",
-            "type": "string"
-          },
-          "handoff_id": {
-            "title": "Handoff Id",
-            "type": "string"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "to_agent": {
-            "title": "To Agent",
-            "type": "string"
-          },
-          "to_agent_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "To Agent Id"
-          }
-        },
-        "required": [
-          "handoff_id",
-          "from_agent",
-          "to_agent",
-          "goal",
-          "status"
-        ],
-        "title": "ChainStep",
         "type": "object"
       },
       "ChangesOut": {
@@ -38644,11 +38443,6 @@
       },
       "ChatChannelRailChannelOut": {
         "properties": {
-          "agent_channel": {
-            "default": false,
-            "title": "Agent Channel",
-            "type": "boolean"
-          },
           "blocked": {
             "title": "Blocked",
             "type": "boolean"
@@ -40120,16 +39914,6 @@
       "ChatMessage": {
         "description": "One persisted message; ``sources``, ``files`` and ``artifacts`` ride assistant rows only.",
         "properties": {
-          "agent_handoff": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AgentHandoffCard"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "agent_question": {
             "anyOf": [
               {
@@ -40244,6 +40028,16 @@
           "role": {
             "title": "Role",
             "type": "string"
+          },
+          "sender_agent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SenderAgent"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sender_email": {
             "anyOf": [
@@ -47199,6 +46993,19 @@
           },
           "report": {
             "$ref": "#/components/schemas/ConnectorReportRef"
+          },
+          "responder": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The responder an `escalate` answer routed the report to, as on the feed; null with `solved` or when it cannot be read.",
+            "title": "Responder"
           },
           "verdict": {
             "title": "Verdict",
@@ -62361,30 +62168,6 @@
         "title": "DefinitionUsagePackage",
         "type": "object"
       },
-      "DelegateRequest": {
-        "properties": {
-          "agent": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Agent"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          }
-        },
-        "required": [
-          "message"
-        ],
-        "title": "DelegateRequest",
-        "type": "object"
-      },
       "DeletedCount": {
         "properties": {
           "deleted": {
@@ -70416,640 +70199,6 @@
         "title": "EventWebhookSecretOut",
         "type": "object"
       },
-      "ExchangeAnswerBody": {
-        "properties": {
-          "text": {
-            "maxLength": 4000,
-            "minLength": 1,
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "text"
-        ],
-        "title": "ExchangeAnswerBody",
-        "type": "object"
-      },
-      "ExchangeAnswerOut": {
-        "properties": {
-          "decision": {
-            "enum": [
-              "ok",
-              "no",
-              "guidance"
-            ],
-            "title": "Decision",
-            "type": "string"
-          },
-          "exchange_id": {
-            "title": "Exchange Id",
-            "type": "string"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          },
-          "status": {
-            "enum": [
-              "accepted",
-              "late",
-              "ignored"
-            ],
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "exchange_id",
-          "decision"
-        ],
-        "title": "ExchangeAnswerOut",
-        "type": "object"
-      },
-      "ExchangeAskBody": {
-        "properties": {
-          "agent": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Agent"
-          },
-          "colleague_email": {
-            "maxLength": 320,
-            "minLength": 2,
-            "title": "Colleague Email",
-            "type": "string"
-          },
-          "question": {
-            "maxLength": 4000,
-            "minLength": 1,
-            "title": "Question",
-            "type": "string"
-          },
-          "thread_id": {
-            "default": "",
-            "maxLength": 100,
-            "title": "Thread Id",
-            "type": "string"
-          },
-          "wait_until": {
-            "default": "",
-            "maxLength": 64,
-            "title": "Wait Until",
-            "type": "string"
-          },
-          "why": {
-            "maxLength": 2000,
-            "minLength": 1,
-            "title": "Why",
-            "type": "string"
-          }
-        },
-        "required": [
-          "colleague_email",
-          "question",
-          "why"
-        ],
-        "title": "ExchangeAskBody",
-        "type": "object"
-      },
-      "ExchangeAskOut": {
-        "properties": {
-          "answering_agent": {
-            "title": "Answering Agent",
-            "type": "string"
-          },
-          "asked": {
-            "title": "Asked",
-            "type": "string"
-          },
-          "channel_id": {
-            "title": "Channel Id",
-            "type": "string"
-          },
-          "exchange_id": {
-            "title": "Exchange Id",
-            "type": "string"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "status": {
-            "const": "asked",
-            "title": "Status",
-            "type": "string"
-          },
-          "thread_id": {
-            "title": "Thread Id",
-            "type": "string"
-          },
-          "thread_title": {
-            "default": "",
-            "title": "Thread Title",
-            "type": "string"
-          },
-          "url": {
-            "title": "Url",
-            "type": "string"
-          },
-          "waiting": {
-            "title": "Waiting",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "status",
-          "exchange_id",
-          "channel_id",
-          "thread_id",
-          "url",
-          "asked",
-          "answering_agent",
-          "waiting",
-          "message"
-        ],
-        "title": "ExchangeAskOut",
-        "type": "object"
-      },
-      "ExchangeDetailOut": {
-        "properties": {
-          "answered_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Answered At"
-          },
-          "answered_by": {
-            "anyOf": [
-              {
-                "enum": [
-                  "agent_alone",
-                  "approved",
-                  "person"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Answered By"
-          },
-          "answerer": {
-            "title": "Answerer",
-            "type": "string"
-          },
-          "answerer_agent": {
-            "title": "Answerer Agent",
-            "type": "string"
-          },
-          "asker": {
-            "title": "Asker",
-            "type": "string"
-          },
-          "asker_agent": {
-            "title": "Asker Agent",
-            "type": "string"
-          },
-          "awaiting_your_answer": {
-            "default": false,
-            "title": "Awaiting Your Answer",
-            "type": "boolean"
-          },
-          "channel_id": {
-            "title": "Channel Id",
-            "type": "string"
-          },
-          "consulted": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Consulted",
-            "type": "array"
-          },
-          "created_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created At"
-          },
-          "direction": {
-            "enum": [
-              "asked",
-              "answered"
-            ],
-            "title": "Direction",
-            "type": "string"
-          },
-          "draft": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Draft"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "next_checkin_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Checkin At"
-          },
-          "next_try_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Try At"
-          },
-          "options": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Options",
-            "type": "array"
-          },
-          "question": {
-            "title": "Question",
-            "type": "string"
-          },
-          "reasoning": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reasoning"
-          },
-          "reply": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reply"
-          },
-          "state": {
-            "title": "State",
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "queued",
-              "running",
-              "retrying",
-              "waiting_for_approval",
-              "stalled",
-              "expired",
-              "answered",
-              "declined",
-              "cancelled"
-            ],
-            "title": "Status",
-            "type": "string"
-          },
-          "status_text": {
-            "default": "",
-            "title": "Status Text",
-            "type": "string"
-          },
-          "thread_id": {
-            "title": "Thread Id",
-            "type": "string"
-          },
-          "updated_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated At"
-          },
-          "url": {
-            "title": "Url",
-            "type": "string"
-          },
-          "waiting_since": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Waiting Since"
-          },
-          "why": {
-            "title": "Why",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "direction",
-          "state",
-          "channel_id",
-          "thread_id",
-          "url",
-          "asker",
-          "asker_agent",
-          "answerer",
-          "answerer_agent",
-          "question",
-          "why",
-          "consulted",
-          "status"
-        ],
-        "title": "ExchangeDetailOut",
-        "type": "object"
-      },
-      "ExchangeListOut": {
-        "properties": {
-          "data": {
-            "items": {
-              "$ref": "#/components/schemas/ExchangeOut"
-            },
-            "title": "Data",
-            "type": "array"
-          }
-        },
-        "required": [
-          "data"
-        ],
-        "title": "ExchangeListOut",
-        "type": "object"
-      },
-      "ExchangeOut": {
-        "properties": {
-          "answered_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Answered At"
-          },
-          "answered_by": {
-            "anyOf": [
-              {
-                "enum": [
-                  "agent_alone",
-                  "approved",
-                  "person"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Answered By"
-          },
-          "answerer": {
-            "title": "Answerer",
-            "type": "string"
-          },
-          "answerer_agent": {
-            "title": "Answerer Agent",
-            "type": "string"
-          },
-          "asker": {
-            "title": "Asker",
-            "type": "string"
-          },
-          "asker_agent": {
-            "title": "Asker Agent",
-            "type": "string"
-          },
-          "awaiting_your_answer": {
-            "default": false,
-            "title": "Awaiting Your Answer",
-            "type": "boolean"
-          },
-          "channel_id": {
-            "title": "Channel Id",
-            "type": "string"
-          },
-          "consulted": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Consulted",
-            "type": "array"
-          },
-          "created_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created At"
-          },
-          "direction": {
-            "enum": [
-              "asked",
-              "answered"
-            ],
-            "title": "Direction",
-            "type": "string"
-          },
-          "draft": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Draft"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "next_checkin_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Checkin At"
-          },
-          "next_try_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Try At"
-          },
-          "options": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Options",
-            "type": "array"
-          },
-          "question": {
-            "title": "Question",
-            "type": "string"
-          },
-          "reply": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reply"
-          },
-          "state": {
-            "title": "State",
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "queued",
-              "running",
-              "retrying",
-              "waiting_for_approval",
-              "stalled",
-              "expired",
-              "answered",
-              "declined",
-              "cancelled"
-            ],
-            "title": "Status",
-            "type": "string"
-          },
-          "status_text": {
-            "default": "",
-            "title": "Status Text",
-            "type": "string"
-          },
-          "thread_id": {
-            "title": "Thread Id",
-            "type": "string"
-          },
-          "updated_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated At"
-          },
-          "url": {
-            "title": "Url",
-            "type": "string"
-          },
-          "waiting_since": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Waiting Since"
-          },
-          "why": {
-            "title": "Why",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "direction",
-          "state",
-          "channel_id",
-          "thread_id",
-          "url",
-          "asker",
-          "asker_agent",
-          "answerer",
-          "answerer_agent",
-          "question",
-          "why",
-          "consulted",
-          "status"
-        ],
-        "title": "ExchangeOut",
-        "type": "object"
-      },
       "ExchangePolicyBody": {
         "properties": {
           "accept_from": {
@@ -71138,74 +70287,6 @@
           }
         },
         "title": "ExchangePolicyBody",
-        "type": "object"
-      },
-      "ExchangeReplyBody": {
-        "properties": {
-          "decline": {
-            "default": false,
-            "title": "Decline",
-            "type": "boolean"
-          },
-          "text": {
-            "default": "",
-            "maxLength": 8000,
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "title": "ExchangeReplyBody",
-        "type": "object"
-      },
-      "ExchangeReplyOut": {
-        "properties": {
-          "exchange_id": {
-            "title": "Exchange Id",
-            "type": "string"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "sent",
-              "declined"
-            ],
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "exchange_id",
-          "message"
-        ],
-        "title": "ExchangeReplyOut",
-        "type": "object"
-      },
-      "ExchangeWithdrawOut": {
-        "properties": {
-          "exchange_id": {
-            "title": "Exchange Id",
-            "type": "string"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "status": {
-            "const": "withdrawn",
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "exchange_id",
-          "message"
-        ],
-        "title": "ExchangeWithdrawOut",
         "type": "object"
       },
       "ExecutionPolicyOut": {
@@ -81470,454 +80551,6 @@
           "reason"
         ],
         "title": "HandRequestOut",
-        "type": "object"
-      },
-      "HandoffBody": {
-        "properties": {
-          "agent": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Agent",
-            "type": "string"
-          },
-          "context": {
-            "default": "",
-            "maxLength": 8000,
-            "title": "Context",
-            "type": "string"
-          },
-          "goal": {
-            "maxLength": 8000,
-            "minLength": 1,
-            "title": "Goal",
-            "type": "string"
-          }
-        },
-        "required": [
-          "agent",
-          "goal"
-        ],
-        "title": "HandoffBody",
-        "type": "object"
-      },
-      "HandoffCandidateOut": {
-        "properties": {
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "owner": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Owner"
-          }
-        },
-        "required": [
-          "id",
-          "name"
-        ],
-        "title": "HandoffCandidateOut",
-        "type": "object"
-      },
-      "HandoffListOut": {
-        "properties": {
-          "data": {
-            "items": {
-              "$ref": "#/components/schemas/HandoffView"
-            },
-            "title": "Data",
-            "type": "array"
-          }
-        },
-        "required": [
-          "data"
-        ],
-        "title": "HandoffListOut",
-        "type": "object"
-      },
-      "HandoffOut": {
-        "properties": {
-          "agent": {
-            "title": "Agent",
-            "type": "string"
-          },
-          "handoff_id": {
-            "title": "Handoff Id",
-            "type": "string"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "session_id": {
-            "title": "Session Id",
-            "type": "string"
-          },
-          "status": {
-            "enum": [
-              "handed_off",
-              "needs_permission"
-            ],
-            "title": "Status",
-            "type": "string"
-          },
-          "waiting": {
-            "title": "Waiting",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "status",
-          "handoff_id",
-          "agent",
-          "session_id",
-          "waiting",
-          "message"
-        ],
-        "title": "HandoffOut",
-        "type": "object"
-      },
-      "HandoffPairOut": {
-        "properties": {
-          "allowed_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Allowed At"
-          },
-          "from_agent": {
-            "title": "From Agent",
-            "type": "string"
-          },
-          "from_agent_id": {
-            "title": "From Agent Id",
-            "type": "string"
-          },
-          "to_agent": {
-            "title": "To Agent",
-            "type": "string"
-          },
-          "to_agent_id": {
-            "title": "To Agent Id",
-            "type": "string"
-          },
-          "to_agent_owner": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "To Agent Owner"
-          }
-        },
-        "required": [
-          "from_agent_id",
-          "from_agent",
-          "to_agent_id",
-          "to_agent"
-        ],
-        "title": "HandoffPairOut",
-        "type": "object"
-      },
-      "HandoffPermissionAllowOut": {
-        "properties": {
-          "allowed_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Allowed At"
-          },
-          "from_agent": {
-            "title": "From Agent",
-            "type": "string"
-          },
-          "from_agent_id": {
-            "title": "From Agent Id",
-            "type": "string"
-          },
-          "started": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Started",
-            "type": "array"
-          },
-          "to_agent": {
-            "title": "To Agent",
-            "type": "string"
-          },
-          "to_agent_id": {
-            "title": "To Agent Id",
-            "type": "string"
-          },
-          "to_agent_owner": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "To Agent Owner"
-          }
-        },
-        "required": [
-          "from_agent_id",
-          "from_agent",
-          "to_agent_id",
-          "to_agent",
-          "started"
-        ],
-        "title": "HandoffPermissionAllowOut",
-        "type": "object"
-      },
-      "HandoffPermissionBody": {
-        "properties": {
-          "from_agent": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "From Agent",
-            "type": "string"
-          },
-          "to_agent": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "To Agent",
-            "type": "string"
-          }
-        },
-        "required": [
-          "from_agent",
-          "to_agent"
-        ],
-        "title": "HandoffPermissionBody",
-        "type": "object"
-      },
-      "HandoffPermissionListOut": {
-        "properties": {
-          "candidates": {
-            "items": {
-              "$ref": "#/components/schemas/HandoffCandidateOut"
-            },
-            "title": "Candidates",
-            "type": "array"
-          },
-          "data": {
-            "items": {
-              "$ref": "#/components/schemas/HandoffPairOut"
-            },
-            "title": "Data",
-            "type": "array"
-          },
-          "waiting": {
-            "items": {
-              "$ref": "#/components/schemas/HandoffWaitingOut"
-            },
-            "title": "Waiting",
-            "type": "array"
-          }
-        },
-        "required": [
-          "data",
-          "waiting",
-          "candidates"
-        ],
-        "title": "HandoffPermissionListOut",
-        "type": "object"
-      },
-      "HandoffView": {
-        "properties": {
-          "created_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created At"
-          },
-          "finished_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Finished At"
-          },
-          "from_agent": {
-            "title": "From Agent",
-            "type": "string"
-          },
-          "goal": {
-            "title": "Goal",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "origin": {
-            "enum": [
-              "chat",
-              "channel",
-              "unattended"
-            ],
-            "title": "Origin",
-            "type": "string"
-          },
-          "result": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Result"
-          },
-          "session_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Session Id"
-          },
-          "status": {
-            "enum": [
-              "queued",
-              "working",
-              "retrying",
-              "done",
-              "failed",
-              "waiting_for_permission",
-              "denied"
-            ],
-            "title": "Status",
-            "type": "string"
-          },
-          "status_text": {
-            "title": "Status Text",
-            "type": "string"
-          },
-          "to_agent": {
-            "title": "To Agent",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "from_agent",
-          "to_agent",
-          "origin",
-          "goal",
-          "status",
-          "status_text"
-        ],
-        "title": "HandoffView",
-        "type": "object"
-      },
-      "HandoffWaitingOut": {
-        "properties": {
-          "created_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created At"
-          },
-          "from_agent": {
-            "title": "From Agent",
-            "type": "string"
-          },
-          "from_agent_id": {
-            "title": "From Agent Id",
-            "type": "string"
-          },
-          "goal": {
-            "title": "Goal",
-            "type": "string"
-          },
-          "handoff_id": {
-            "title": "Handoff Id",
-            "type": "string"
-          },
-          "origin": {
-            "enum": [
-              "chat",
-              "channel",
-              "unattended"
-            ],
-            "title": "Origin",
-            "type": "string"
-          },
-          "to_agent": {
-            "title": "To Agent",
-            "type": "string"
-          },
-          "to_agent_id": {
-            "title": "To Agent Id",
-            "type": "string"
-          },
-          "to_agent_owner": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "To Agent Owner"
-          }
-        },
-        "required": [
-          "handoff_id",
-          "from_agent_id",
-          "from_agent",
-          "to_agent_id",
-          "to_agent",
-          "goal",
-          "origin"
-        ],
-        "title": "HandoffWaitingOut",
         "type": "object"
       },
       "HarnessConnectionOut": {
@@ -120353,29 +118986,6 @@
         "title": "PerUserSecretCoverage",
         "type": "object"
       },
-      "PermissionDecisionOut": {
-        "properties": {
-          "changed": {
-            "title": "Changed",
-            "type": "boolean"
-          },
-          "handoff_id": {
-            "title": "Handoff Id",
-            "type": "string"
-          },
-          "state": {
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "handoff_id",
-          "state",
-          "changed"
-        ],
-        "title": "PermissionDecisionOut",
-        "type": "object"
-      },
       "PermissionRefreshJob": {
         "properties": {
           "deduped": {
@@ -124690,71 +123300,6 @@
           "content"
         ],
         "title": "PromptPutRequest",
-        "type": "object"
-      },
-      "ProposeBody": {
-        "properties": {
-          "decision": {
-            "default": "",
-            "maxLength": 1000,
-            "title": "Decision",
-            "type": "string"
-          },
-          "draft": {
-            "maxLength": 8000,
-            "minLength": 1,
-            "title": "Draft",
-            "type": "string"
-          },
-          "options": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 3,
-            "title": "Options",
-            "type": "array"
-          },
-          "reasoning": {
-            "maxLength": 3000,
-            "minLength": 1,
-            "title": "Reasoning",
-            "type": "string"
-          }
-        },
-        "required": [
-          "draft",
-          "reasoning"
-        ],
-        "title": "ProposeBody",
-        "type": "object"
-      },
-      "ProposeOut": {
-        "properties": {
-          "exchange_id": {
-            "title": "Exchange Id",
-            "type": "string"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "question_id": {
-            "title": "Question Id",
-            "type": "string"
-          },
-          "status": {
-            "const": "proposed",
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "exchange_id",
-          "question_id",
-          "message"
-        ],
-        "title": "ProposeOut",
         "type": "object"
       },
       "ProposeScheduleRequest": {
@@ -139099,6 +137644,11 @@
             ],
             "title": "Agent Slug"
           },
+          "applied_in_turn": {
+            "default": false,
+            "title": "Applied In Turn",
+            "type": "boolean"
+          },
           "before": {
             "anyOf": [
               {
@@ -139227,6 +137777,22 @@
           "timezone": {
             "title": "Timezone",
             "type": "string"
+          },
+          "undoable": {
+            "default": false,
+            "title": "Undoable",
+            "type": "boolean"
+          },
+          "undone_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undone At"
           }
         },
         "required": [
@@ -145748,53 +144314,6 @@
         "title": "SemanticSourcesRefreshResult",
         "type": "object"
       },
-      "SendBody": {
-        "properties": {
-          "sources": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 10,
-            "title": "Sources",
-            "type": "array"
-          },
-          "text": {
-            "maxLength": 8000,
-            "minLength": 1,
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "text"
-        ],
-        "title": "SendBody",
-        "type": "object"
-      },
-      "SendOut": {
-        "properties": {
-          "exchange_id": {
-            "title": "Exchange Id",
-            "type": "string"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "status": {
-            "const": "sent",
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "exchange_id",
-          "message"
-        ],
-        "title": "SendOut",
-        "type": "object"
-      },
       "SendSessionMessageBody": {
         "properties": {
           "input": {
@@ -145823,6 +144342,24 @@
           "input"
         ],
         "title": "SendSessionMessageBody",
+        "type": "object"
+      },
+      "SenderAgent": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "SenderAgent",
         "type": "object"
       },
       "SenderCounts": {
@@ -166924,110 +165461,6 @@
         "title": "ThreadOut",
         "type": "object"
       },
-      "ThreadWaitBody": {
-        "properties": {
-          "after_seq": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "After Seq"
-          },
-          "note": {
-            "default": "",
-            "maxLength": 4000,
-            "title": "Note",
-            "type": "string"
-          },
-          "thread_id": {
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Thread Id",
-            "type": "string"
-          },
-          "until": {
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Until",
-            "type": "string"
-          }
-        },
-        "required": [
-          "thread_id",
-          "until"
-        ],
-        "title": "ThreadWaitBody",
-        "type": "object"
-      },
-      "ThreadWaitOut": {
-        "properties": {
-          "arrived": {
-            "description": "Messages that already arrived after `after_seq`; the task then continues at once.",
-            "title": "Arrived",
-            "type": "integer"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "note": {
-            "title": "Note",
-            "type": "string"
-          },
-          "replayed": {
-            "title": "Replayed",
-            "type": "boolean"
-          },
-          "resumed_at_once": {
-            "default": false,
-            "title": "Resumed At Once",
-            "type": "boolean"
-          },
-          "state": {
-            "title": "State",
-            "type": "string"
-          },
-          "task_id": {
-            "title": "Task Id",
-            "type": "string"
-          },
-          "thread_id": {
-            "title": "Thread Id",
-            "type": "string"
-          },
-          "timezone": {
-            "title": "Timezone",
-            "type": "string"
-          },
-          "until": {
-            "title": "Until",
-            "type": "string"
-          },
-          "until_local": {
-            "title": "Until Local",
-            "type": "string"
-          }
-        },
-        "required": [
-          "task_id",
-          "until",
-          "until_local",
-          "timezone",
-          "note",
-          "state",
-          "replayed",
-          "message",
-          "thread_id",
-          "arrived"
-        ],
-        "title": "ThreadWaitOut",
-        "type": "object"
-      },
       "TileCandidate": {
         "properties": {
           "artifact_id": {
@@ -171361,6 +169794,33 @@
           "status"
         ],
         "title": "UndoOut",
+        "type": "object"
+      },
+      "UndoScheduleProposalOut": {
+        "properties": {
+          "proposal": {
+            "$ref": "#/components/schemas/ScheduleProposalOut"
+          },
+          "schedule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "undone": {
+            "title": "Undone",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "proposal",
+          "undone"
+        ],
+        "title": "UndoScheduleProposalOut",
         "type": "object"
       },
       "UnfreezeBody": {
@@ -185134,6 +183594,21 @@
             "title": "Task",
             "type": "string"
           },
+          "task_parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WorkflowTaskPart"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The same task split into passages and labelled values, in order, when its template has `Label: $ref` lines; null for a task without them or one opened before this was recorded.",
+            "title": "Task Parts"
+          },
           "test_run": {
             "title": "Test Run",
             "type": "boolean"
@@ -185178,6 +183653,48 @@
           "data"
         ],
         "title": "WorkflowTaskList",
+        "type": "object"
+      },
+      "WorkflowTaskPart": {
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The label of a value, from a `Label: $ref` line of the task.",
+            "title": "Label"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A passage of the task, Markdown; untrusted text.",
+            "title": "Text"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The value under that label, Markdown; untrusted text.",
+            "title": "Value"
+          }
+        },
+        "title": "WorkflowTaskPart",
         "type": "object"
       },
       "WorkflowTemplateDetailOut": {
@@ -190733,6 +189250,157 @@
           }
         },
         "summary": "Adoption Top Users",
+        "tags": [
+          "admin-adoption"
+        ]
+      }
+    },
+    "/api/admin/adoption/usage": {
+      "get": {
+        "description": "Every person's tokens, prompts, sessions and cost for the UTC calendar\ndays ``since`` to ``until`` (both inclusive, at most 92 days; ``until``\ndefaults to today). ``by=day`` returns one row per person and day. A\nperson's numbers for a range ending today equal their ``top-users`` row\nfor the same days; ``cost_usd`` is null when the usage cannot be priced.\nRows are ordered by day and person; at most ``limit`` per call, and\n``next_cursor``, passed as ``after``, reads the next page (null on the\nlast one). ``429`` while two reports are being built, ``404`` while the\nadoption usage export switch is off.",
+        "operationId": "adoption_usage_api_admin_adoption_usage_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "since",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Since",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "by",
+            "required": false,
+            "schema": {
+              "default": "person",
+              "enum": [
+                "person",
+                "day"
+              ],
+              "title": "By",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10000,
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionUsageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": {
+                    "error": "adoption_usage_export_disabled",
+                    "message": "..."
+                  }
+                }
+              }
+            },
+            "description": "The adoption usage export is switched off on this instance."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "detail": {
+                    "error": "busy",
+                    "message": "..."
+                  }
+                }
+              }
+            },
+            "description": "Two usage reports are being built; try again shortly."
+          }
+        },
+        "summary": "Adoption Usage",
         "tags": [
           "admin-adoption"
         ]
@@ -305073,76 +303741,10 @@
         ]
       }
     },
-    "/api/v1/agent-exchanges": {
-      "get": {
-        "description": "Questions between agents, newest first, each with where it stands now: `status` (`queued`: their agent has not started; `running`: it is working on the answer; `retrying`: it could not start and tries again at `next_try_at`; `waiting_for_approval`: an answer waits for its owner's OK since `waiting_since`; `stalled`; `expired`: no answer within `agent_exchanges.wait_days`; `answered` with the `reply`, `answered_at` and `answered_by`; `declined`; `cancelled`), a sentence saying the same (`status_text`) and a link to the thread. With a person's own sign-in: the questions their agents asked and the ones their answering agent got. From an agent's run: the questions this agent asked and, for its owner's chat, the ones waiting for its owner (`direction: answered`, with the proposed `draft` once there is one).",
-        "operationId": "list_agent_exchanges_api_v1_agent_exchanges_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ExchangeListOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Agent Exchanges",
-        "tags": [
-          "agent-exchanges"
-        ]
-      },
+    "/api/v1/agent-messages": {
       "post": {
-        "description": "Ask another person's agent a question (`colleague_email` takes their email or their name as written, such as \"Tom\u00e1\u0161\" or \"Luk\u00e1\u0161e\"; `409 colleague_ambiguous` lists `candidates`): from a live session of the asking agent's owner, or as a person with your own sign-in or personal access token (the CLI, an MCP client). From an agent session the question and `why` are posted under the agent's name; as a person they are posted under your own name, and the reply reaches your conversation with `agent` (a slug or id of your agent; default the agent that answers for you, else your default agent). Either way they go into the Agent Channel of the two people (created on first use, both are members), in a new thread or in `thread_id`. The other person's answering agent answers as its own owner within their Sharing Rules, by itself or, when it must or its owner chose `approval: always`, only after its owner answers ok. From a run that holds a task the task waits on the thread and this run must stop (`waiting: true`), until the reply or `wait_until` (an ISO time or `16:00`, `30m`), whichever comes first, else `agent_exchanges.wait_days`; otherwise the reply is posted into the owner's conversation with the agent the moment it lands, and until then a short note there says how it stands, first after `agent_exchanges.checkin_minutes`, then less often. `404 colleague_not_found|thread_not_found`, `409 colleague_not_accepting|colleague_agent_unavailable|exchange_pending_in_thread|exchange_thread_limit|exchange_from_answer_run|exchange_from_repository_session` (a conversation that read your Personal Knowledge Repository cannot ask another person's agent; ask from a new conversation), `403 colleague_not_accepting_from_you|exchange_owner_only`, `429 exchange_daily_limit|colleague_agent_budget_exhausted`, `422 question_required|why_required|colleague_is_you`.",
-        "operationId": "ask_colleague_agent_api_v1_agent_exchanges_post",
+        "description": "Send a message to another agent from the running agent's conversation, asynchronously: the call returns at once and the reply, if any, arrives later as a new message in the calling conversation. `to` is an agent (slug, id or name) the person owns or may use, a colleague's agent, or a colleague by name or email (their own agent answers when their Sharing Rules allow it); when the calling conversation was opened by another agent's message, `to` naming that agent replies into its conversation. The receiving agent sees the message as if its person wrote it, marked as from the sending agent. The sender is the calling session, never the body. Refusals: `422 to_required|message_empty|message_too_long`, `403 requires_agent_session`, `409 agent_not_runnable` (with `candidates`) / `colleague_not_accepting` / `colleague_ambiguous` / `session_private` / `companion_session` / `agent_paused` / `budget_exhausted`, `429 agent_message_limit` / `recipient_busy`.",
+        "operationId": "send_agent_message_api_v1_agent_messages_post",
         "parameters": [
           {
             "in": "header",
@@ -305165,73 +303767,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ExchangeAskBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ExchangeAskOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Ask Colleague Agent",
-        "tags": [
-          "agent-exchanges"
-        ]
-      }
-    },
-    "/api/v1/agent-exchanges/propose": {
-      "post": {
-        "description": "Propose the reply to another person's agent, from the run that prepares it, and ask the owner to decide. `decision` names what the owner must decide or tell (a decision brief); `options` are up to three other concrete answers the owner can pick with one click. The owner gets a card with the question, the reason, the decision, the proposed text and what was checked; `ok` posts exactly this text into the thread, `no` declines, anything else continues the task with the owner's guidance. This run then yields. `409 propose_requires_exchange_task|no_open_question`, `422 draft_required|reasoning_required|draft_too_long`.",
-        "operationId": "propose_reply_api_v1_agent_exchanges_propose_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ProposeBody"
+                "$ref": "#/components/schemas/AgentMessageBody"
               }
             }
           },
@@ -305242,7 +303778,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProposeOut"
+                  "$ref": "#/components/schemas/AgentMessageOut"
                 }
               }
             },
@@ -305265,1056 +303801,9 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Propose Reply",
+        "summary": "Send Agent Message",
         "tags": [
-          "agent-exchanges"
-        ]
-      }
-    },
-    "/api/v1/agent-exchanges/send": {
-      "post": {
-        "description": "Answer another person's agent directly, from the run that prepares the answer, when its owner chose `approval: when_needed`. The text and its `sources` are posted into the Agent Channel thread under the answering agent's name, marked as answered without asking the owner, the owner's topic gets a copy, and the task ends. `409 approval_required` when the owner wants to approve every reply or this run read data only the owner may see (use `channel_reply_propose`), `409 send_requires_exchange_task|no_open_question|exchange_waiting_for_owner`, `422 text_required|text_too_long|source_too_long`.",
-        "operationId": "send_reply_api_v1_agent_exchanges_send_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SendBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SendOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Send Reply",
-        "tags": [
-          "agent-exchanges"
-        ]
-      }
-    },
-    "/api/v1/agent-exchanges/{exchange_id}": {
-      "get": {
-        "description": "One question between agents with where it stands now (`status`, `status_text`, as in the list) and the reply once it was sent. While a reply waits for your ok (`awaiting_your_answer`), the answering owner also gets the proposed `draft` and what the agent checked (`reasoning`); the asking side never sees a draft. From an agent's run only a question this agent asked or one waiting for its owner. Anyone else gets `404 exchange_not_found`.",
-        "operationId": "get_agent_exchange_api_v1_agent_exchanges__exchange_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "exchange_id",
-            "required": true,
-            "schema": {
-              "title": "Exchange Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ExchangeDetailOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Agent Exchange",
-        "tags": [
-          "agent-exchanges"
-        ]
-      }
-    },
-    "/api/v1/agent-exchanges/{exchange_id}/answer": {
-      "post": {
-        "description": "Decide on the reply your agent proposed to another person's agent, as the owner, with your own sign-in or personal access token (never an agent's credential). `ok` (also `yes`, `ano`, `send`) posts exactly the proposed text into the Agent Channel thread; `no` (also `ne`, `decline`) tells the other side you chose not to share it; anything else is guidance and your agent prepares a new draft. `404 exchange_not_found` for anyone but the answering owner, `409 exchange_not_waiting_for_you` when no draft waits.",
-        "operationId": "answer_agent_exchange_api_v1_agent_exchanges__exchange_id__answer_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "exchange_id",
-            "required": true,
-            "schema": {
-              "title": "Exchange Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ExchangeAnswerBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ExchangeAnswerOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Answer Agent Exchange",
-        "tags": [
-          "agent-exchanges"
-        ]
-      }
-    },
-    "/api/v1/agent-exchanges/{exchange_id}/reply": {
-      "post": {
-        "description": "Send the owner's answer to another person's agent from the owner's live chat with the agent that answers for them, after the owner said in that chat what to answer or to send the proposed draft. `text` is posted into the Agent Channel thread exactly as given, marked as approved by the owner, and must be the owner's own words from that chat, the proposed draft or an option after the owner's ok, or a wording the agent showed there and the owner confirmed (`409 reply_not_verbatim` otherwise); `decline: true` tells the other side the owner will not share it. Closes the question card and the answering task. Only the owner's own live chat (`403 exchange_owner_only`, `409 reply_requires_owner_chat`); `404 exchange_not_found` for a question not waiting for this agent's owner, `409 exchange_already_answered`, `422 text_required|text_too_long`.",
-        "operationId": "reply_from_owner_chat_api_v1_agent_exchanges__exchange_id__reply_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "exchange_id",
-            "required": true,
-            "schema": {
-              "title": "Exchange Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ExchangeReplyBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ExchangeReplyOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Reply From Owner Chat",
-        "tags": [
-          "agent-exchanges"
-        ]
-      }
-    },
-    "/api/v1/agent-exchanges/{exchange_id}/withdraw": {
-      "post": {
-        "description": "Withdraw a question you or your agent asked another person's agent while it still waits for an answer, for example when you no longer need it. The question closes, the notes on how it stands stop, the other side's answering task and approval card close, and a line in the Agent Channel thread says it was withdrawn. With your own sign-in, or from your agent's run (only a question this agent asked for you). `404 exchange_not_found` for anyone else, `409 exchange_already_closed` once it was answered, declined or withdrawn.",
-        "operationId": "withdraw_agent_exchange_api_v1_agent_exchanges__exchange_id__withdraw_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "exchange_id",
-            "required": true,
-            "schema": {
-              "title": "Exchange Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ExchangeWithdrawOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Withdraw Agent Exchange",
-        "tags": [
-          "agent-exchanges"
-        ]
-      }
-    },
-    "/api/v1/agent-handoff-chains": {
-      "get": {
-        "description": "Your chains of handed-off work, newest first (`limit`, default 20), narrowed to those started in one conversation (`session_id`) or those one agent took part in (`agent_id`): which agents passed the work on (`agents`, in order, with `openable` false for an agent you cannot open), each step and where the chain stands. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.",
-        "operationId": "list_chains_api_v1_agent_handoff_chains_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "session_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 200,
-                  "minLength": 1,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Session Id"
-            }
-          },
-          {
-            "in": "query",
-            "name": "agent_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 200,
-                  "minLength": 1,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Agent Id"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 20,
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChainListOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Chains",
-        "tags": [
-          "agent-handoffs"
-        ]
-      }
-    },
-    "/api/v1/agent-handoff-chains/{chain_id}": {
-      "get": {
-        "description": "One chain of handed-off work: the agents in order, each step and where it stands. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.",
-        "operationId": "get_chain_api_v1_agent_handoff_chains__chain_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "chain_id",
-            "required": true,
-            "schema": {
-              "title": "Chain Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChainOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Chain",
-        "tags": [
-          "agent-handoffs"
-        ]
-      }
-    },
-    "/api/v1/agent-handoff-chains/{chain_id}/stop": {
-      "post": {
-        "description": "Stop a whole chain of handed-off work: every agent still working on it or waiting in it stops, handoffs waiting for your permission are dropped, and a note says what was stopped. Only the person the chain works for; anyone else gets `404 handoff_chain_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoff_chains`.",
-        "operationId": "stop_chain_api_v1_agent_handoff_chains__chain_id__stop_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "chain_id",
-            "required": true,
-            "schema": {
-              "title": "Chain Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChainOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Stop Chain",
-        "tags": [
-          "agent-handoffs"
-        ]
-      }
-    },
-    "/api/v1/agent-handoff-permissions": {
-      "get": {
-        "description": "The pairs of agents you allowed to hand work to each other (`data`, each with `allowed_at`, and `to_agent_owner`: the owner's name when the agent is someone else's), and handoffs waiting for you to allow them (`waiting`). With `agent_id` (an agent you may use, by id or slug), only the pairs where that agent hands work on, plus `candidates`: the agents it may still be allowed to hand work to, which are other agents of the same owner that you may use, and, with `agent_handoff_chains` on and the agent your own, the agents shared with you (each with `owner`). A permission is yours alone and is dropped when the handing agent changes owner. `404 handoff_agent_not_found` for an agent you cannot use. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoffs`.",
-        "operationId": "list_handoff_permissions_api_v1_agent_handoff_permissions_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "agent_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 200,
-                  "minLength": 1,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Agent Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HandoffPermissionListOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Handoff Permissions",
-        "tags": [
-          "agent-handoffs"
-        ]
-      },
-      "post": {
-        "description": "Allow, ahead of time, one agent (`from_agent`, id or slug) to hand work to another (`to_agent`), so its handoffs to it, unattended ones included, start without asking. The other agent must be another agent of the same owner that you may use, or, with `agent_handoff_chains` on and `from_agent` your own, any agent you may use, an agent shared with you included (`403 handoff_agent_not_yours`, `404 handoff_agent_not_found`, `422 handoff_to_self`); without `agent_handoff_chains` only the handing agent's owner can allow (`403 handoff_owner_only`). Handoffs between the two that wait for you start now (`started`). Needs a web session or a full-surface personal token (`agnes agent handoff-permission allow`); a Claude connector, a CLI login token and an agent run cannot allow. Needs `agent_handoffs`.",
-        "operationId": "allow_handoff_pair_api_v1_agent_handoff_permissions_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HandoffPermissionBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HandoffPermissionAllowOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Allow Handoff Pair",
-        "tags": [
-          "agent-handoffs"
-        ]
-      }
-    },
-    "/api/v1/agent-handoff-permissions/{from_agent_id}/{to_agent_id}": {
-      "delete": {
-        "description": "Take back your permission for one agent to hand work to another: its next handoff to it asks you again, and an unattended run waits for your answer. `404 handoff_permission_not_found` when there is none. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can. Needs `agent_handoffs`.",
-        "operationId": "revoke_handoff_pair_api_v1_agent_handoff_permissions__from_agent_id___to_agent_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "from_agent_id",
-            "required": true,
-            "schema": {
-              "title": "From Agent Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "to_agent_id",
-            "required": true,
-            "schema": {
-              "title": "To Agent Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Revoke Handoff Pair",
-        "tags": [
-          "agent-handoffs"
-        ]
-      }
-    },
-    "/api/v1/agent-handoffs": {
-      "get": {
-        "description": "Work handed between one person's agents, newest first, with where each stands (`status`: `queued`, `working`, `retrying`, `done` with the `result`, `failed`, `waiting_for_permission`, `denied`) and the conversation the result goes to. From an agent's run: the handoffs this agent made or got, for its owner only. With a person's own sign-in: all handoffs between their agents.",
-        "operationId": "list_handoffs_api_v1_agent_handoffs_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 20,
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HandoffListOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Handoffs",
-        "tags": [
-          "agent-handoffs"
-        ]
-      },
-      "post": {
-        "description": "Hand work to another agent and carry on, from a run of the handing agent. The other agent is another agent of the handing agent's owner; with `agent_handoff_chains` on, the person the run works for must also be able to use it, and the person's own agent may also hand off to an agent someone shared with them. `agent` is the other agent's slug, id or name; `goal` says what to do and what done looks like; `context` is what it needs to know. The other agent works on it in the background as a task, as the owner, and its result is posted into the conversation where it was handed off (the owner's private conversation with the handing agent when that was a channel). From a run that holds a task, or an unattended run, the task waits for the result and continues with it (`waiting: true`): stop the run. An unattended run (scheduled, webhook, API or task) hands off only between two agents the person allowed: without that permission it answers `409 handoff_needs_permission` with the `handoff_id`, `waiting` and a `message`, the person is asked to allow it, and a waiting task continues once they decide; `409 handoff_permission_changed` when the person took the permission back while the handoff started (try again). Only the owner can hand work off: a turn someone else started is refused (`403 handoff_owner_only`). `404 handoff_agent_not_found` (with `candidates`), `403 handoff_agent_not_yours`, `422 handoff_to_self|goal_required|goal_too_long`, `409 handoff_agent_unavailable|handoff_depth_exceeded|handoff_from_answer_run`, `429 handoff_limit_open|handoff_daily_limit|handoff_budget_exhausted`. With `agent_handoff_chains` on: the target may be another agent of the handing agent's own owner that the person may use, or, from the person's own agent, any agent they may use (an agent shared with them included; someone else's shared agent never hands off to the person's agents), handed-off work may be handed on, a first handoff between two agents answers `status: needs_permission` until the person allows it, and `409 handoff_loop|handoff_chain_too_long|handoff_chain_stopped`.",
-        "operationId": "hand_off_api_v1_agent_handoffs_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HandoffBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HandoffOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Hand Off",
-        "tags": [
-          "agent-handoffs"
-        ]
-      }
-    },
-    "/api/v1/agent-handoffs/{handoff_id}/allow": {
-      "post": {
-        "description": "Allow, once, an agent to hand work to another agent you use; this handoff starts now and later ones between the same two agents start without asking. Only the person the handoff works for, with their own sign-in; anyone else gets `404 handoff_not_found`. A handoff already decided answers `changed: false`. `409 handoff_agent_unavailable` when you can no longer use the receiving agent. Needs a web session or a full-surface personal token (`agnes agent handoff allow`); a Claude connector, a CLI login token and an agent run cannot allow.",
-        "operationId": "allow_handoff_api_v1_agent_handoffs__handoff_id__allow_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "handoff_id",
-            "required": true,
-            "schema": {
-              "title": "Handoff Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PermissionDecisionOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Allow Handoff",
-        "tags": [
-          "agent-handoffs"
-        ]
-      }
-    },
-    "/api/v1/agent-handoffs/{handoff_id}/deny": {
-      "post": {
-        "description": "Refuse a handoff that waits for your permission; nothing is handed over, and an agent task waiting for it continues without it. Only the person the handoff works for; anyone else gets `404 handoff_not_found`. With `agent_surface_parity` on, the person may also use the CLI token or their Claude connector; an agent run never can.",
-        "operationId": "deny_handoff_api_v1_agent_handoffs__handoff_id__deny_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "handoff_id",
-            "required": true,
-            "schema": {
-              "title": "Handoff Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PermissionDecisionOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Deny Handoff",
-        "tags": [
-          "agent-handoffs"
+          "agent-messages"
         ]
       }
     },
@@ -306757,7 +304246,7 @@
     },
     "/api/v1/agent-schedule-proposals": {
       "post": {
-        "description": "Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`), `pause`, `resume` or `delete` (each needs `schedule_id`). Nothing changes: the proposal is inert until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted; a default agent is refused only where its chat cannot show scheduled runs, and a schedule confirmed from a default agent's chat reports its runs into that chat), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one.",
+        "description": "Record a change to this agent's schedules that the agent proposes for its owner, from inside the owner's live web chat: `action` is `create` (default; needs `name`, `schedule`, `prompt`), `update` (needs `schedule_id` and at least one of `name`, `schedule`, `prompt`, `timezone`), `pause`, `resume` or `delete` (each needs `schedule_id`). When the owner's approval level for this agent is Everything or Everything except critical (and the autonomous agent switch is on), the change is applied at once in the same transaction and the answer has `status: \"applied\"`, `applied_in_turn: true` and `undoable: true`: the chat shows it with Undo (`POST /api/v1/schedule-proposals/{id}/undo`). Otherwise (Always ask) the answer has `status: \"pending\"` and nothing changes until the owner presses the action button on the card in the chat or on the page at `confirm_url`. The agent and the owner come from the session, never from the body. A new schedule's time zone is the one given, else the owner's, else the instance default; an update keeps the schedule's own time zone unless one is given. `403 not_your_agent` for anyone but the agent's owner, `403 human_turn_required` for a scheduled, triggered, delegated, API or channel run, `409 agent_is_draft` / `agent_paused` / `default_agent` (a paused agent can still have schedules paused or deleted; a default agent is refused only where its chat cannot show scheduled runs, and a schedule confirmed from a default agent's chat reports its runs into that chat), `409 schedule_name_exists` (with the existing schedule's id and terms: propose an `update` of it), `409 no_change`, `409 schedule_already_paused` / `schedule_not_paused`, `409 schedule_management_disabled` (only `create` is allowed while the autonomous agent switch is off), `404 schedule_not_found`, `429 too_many_pending_proposals`; an applied change can also be refused with `400 schedule_limit`, `409 schedule_name_taken` or `409 schedule_changed`, and then nothing was recorded. A newer proposal for the same schedule replaces older pending ones; sending the same proposal again within two minutes returns the pending one.",
         "operationId": "propose_schedule_api_v1_agent_schedule_proposals_post",
         "parameters": [
           {
@@ -306823,7 +304312,7 @@
     },
     "/api/v1/agent-schedule-proposals/schedules": {
       "get": {
-        "description": "This agent's own schedules (id, name, cadence, time zone, prompt, paused or not, next and last run) and its recent schedule proposals with their state (`pending`, `applied`, `declined`, `expired`, `superseded`), for the agent to read before it proposes any change, so it uses the real `schedule_id`. Admitted exactly like `POST /api/v1/agent-schedule-proposals`: the agent's owner in an open turn of their own web chat; `409 schedule_management_disabled` while the autonomous agent switch is off.",
+        "description": "This agent's own schedules (id, name, cadence, time zone, prompt, paused or not, next and last run) and its recent schedule proposals with their state (`pending`, `applied`, `declined`, `expired`, `superseded`, `undone`), for the agent to read before it proposes any change, so it uses the real `schedule_id`. Admitted exactly like `POST /api/v1/agent-schedule-proposals`: the agent's owner in an open turn of their own web chat; `409 schedule_management_disabled` while the autonomous agent switch is off.",
         "operationId": "list_agent_schedules_api_v1_agent_schedule_proposals_schedules_get",
         "parameters": [
           {
@@ -308422,72 +305911,6 @@
         "summary": "Update Agent Template From Agent",
         "tags": [
           "agents"
-        ]
-      }
-    },
-    "/api/v1/agent-thread-waits": {
-      "post": {
-        "description": "Pause the task this run holds until `until` or until someone else writes in the channel thread, whichever comes first, and end this run. Messages that already arrived after `after_seq` resume it at once. The owner must be a member of the thread's channel (`404 thread_not_found`) and able to read it now (`409 channel_sealed`, `channel_scope_not_shared`, `chat_access_denied`); `409 wait_requires_task`, `422 until_*` as for `task_wait`.",
-        "operationId": "wait_on_thread_api_v1_agent_thread_waits_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ThreadWaitBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ThreadWaitOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Wait On Thread",
-        "tags": [
-          "agent-exchanges"
         ]
       }
     },
@@ -313168,83 +310591,6 @@
         "summary": "Start Agent Computer",
         "tags": [
           "computers"
-        ]
-      }
-    },
-    "/api/v1/agents/{slug}/delegate": {
-      "post": {
-        "description": "Delegate the current turn's ``message`` to agent ``slug``, or to ``agent``\nfrom the body when given (a name may hold a ``/`` the path cannot carry).\n\nReturns ``ChatManager.handle_delegation``'s result dict verbatim \u2014\n``{\"status\": \"ok\"|\"denied\"|\"degraded\", \"reason\": str | None,\n\"agent_slug\": str, \"answer\": str | None, \"message\": str | None}``. A\ndenial or degrade is a normal `200` response body, not an HTTP error:\nthe caller (agent A's own delegation tool) is expected to read\n``status``/``reason`` and continue the turn on its own judgment \u2014 see\nthe module docstring.",
-        "operationId": "delegate_to_agent_api_v1_agents__slug__delegate_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DelegateRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Delegate To Agent Api V1 Agents  Slug  Delegate Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Delegate To Agent",
-        "tags": [
-          "agent-runtime"
         ]
       }
     },
@@ -320224,7 +317570,7 @@
     },
     "/api/v1/colleagues": {
       "get": {
-        "description": "People on this instance matching a name or email, best match first: their name, email and whether their agent can be asked with `POST /api/v1/agent-exchanges` (`can_be_asked`). Matching ignores case and accents and tolerates inflected names (\"Tom\u00e1\u0161e\" finds Tom\u00e1\u0161). Use it to find a colleague inside Agnes before looking anywhere else.",
+        "description": "People on this instance matching a name or email, best match first: their name, email and whether their agent takes messages from other people's agents (`can_be_asked`). Matching ignores case and accents and tolerates inflected names (\"Tom\u00e1\u0161e\" finds Tom\u00e1\u0161). Use it to find a colleague inside Agnes before looking anywhere else.",
         "operationId": "find_colleagues_api_v1_colleagues_get",
         "parameters": [
           {
@@ -320285,7 +317631,7 @@
         },
         "summary": "Find Colleagues",
         "tags": [
-          "agent-exchanges"
+          "sharing-rules"
         ]
       }
     },
@@ -323896,7 +321242,7 @@
         },
         "summary": "Delete My Policy",
         "tags": [
-          "agent-exchanges"
+          "sharing-rules"
         ]
       },
       "get": {
@@ -323950,7 +321296,7 @@
         },
         "summary": "Get My Policy",
         "tags": [
-          "agent-exchanges"
+          "sharing-rules"
         ]
       },
       "put": {
@@ -324014,7 +321360,7 @@
         },
         "summary": "Put My Policy",
         "tags": [
-          "agent-exchanges"
+          "sharing-rules"
         ]
       }
     },
@@ -327454,7 +324800,7 @@
         },
         "summary": "Get Own Sharing Rules",
         "tags": [
-          "agent-exchanges"
+          "sharing-rules"
         ]
       },
       "put": {
@@ -327518,7 +324864,7 @@
         },
         "summary": "Put Own Sharing Rules",
         "tags": [
-          "agent-exchanges"
+          "sharing-rules"
         ]
       }
     },
@@ -327602,7 +324948,7 @@
     },
     "/api/v1/schedule-proposals/{proposal_id}": {
       "get": {
-        "description": "One schedule proposal an agent made for the caller: its `action` (`create`, `update`, `pause`, `resume`, `delete`), the exact terms before and after, the next run times after the change in its time zone, whether the schedule `stale`d since the proposal and its state (`pending`, `applied`, `declined`, `expired` or `superseded`). Anyone but the owner gets `404 proposal_not_found`.",
+        "description": "One schedule proposal an agent made for the caller: its `action` (`create`, `update`, `pause`, `resume`, `delete`), the exact terms before and after, the next run times after the change in its time zone, whether the schedule `stale`d since the proposal and its state (`pending`, `applied`, `declined`, `expired`, `superseded` or `undone`), whether it was applied at once in the owner's turn (`applied_in_turn`) and whether Undo can still apply (`undoable`). Anyone but the owner gets `404 proposal_not_found`.",
         "operationId": "get_schedule_proposal_api_v1_schedule_proposals__proposal_id__get",
         "parameters": [
           {
@@ -327790,6 +325136,71 @@
           }
         },
         "summary": "Decline Schedule Proposal",
+        "tags": [
+          "agent-schedule-proposals"
+        ]
+      }
+    },
+    "/api/v1/schedule-proposals/{proposal_id}/undo": {
+      "post": {
+        "description": "Undo a schedule change applied from a proposal, at once in the owner's live turn or after a confirm: a created schedule is deleted, a change gets its earlier terms back, a pause is resumed and a resume paused, a deleted schedule is created again from the terms it had (as a new schedule with a new id). It is one transaction that checks the schedule is still exactly as the change left it. Only the owner's own browser session can do this: a chat or agent sandbox credential, a personal access token and an MCP connector token are all refused. Undoing twice returns the recorded outcome and changes nothing more. `409 schedule_changed` when the schedule was edited, paused, resumed or deleted after the change, `409 proposal_not_undoable` for a proposal that was not applied, `409 schedule_name_taken`, `409 schedule_management_disabled`, `400 schedule_limit`.",
+        "operationId": "undo_schedule_proposal_api_v1_schedule_proposals__proposal_id__undo_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UndoScheduleProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Undo Schedule Proposal",
         "tags": [
           "agent-schedule-proposals"
         ]
@@ -328319,7 +325730,7 @@
     },
     "/api/v1/sessions/{session_id}/files": {
       "get": {
-        "description": "List the files an agent session produced.\n\nThe key a SYNCHRONOUS `agent_ask` / `POST /api/v1/agents/{slug}/responses`\nanswer hands back is its `session_id` (a `200` carries no `job_id`), so\nthis is the route that reaches a quick answer's files; the job-keyed\n`GET /api/v1/jobs/{job_id}/files` serves the same listing for a\nbackground run. Same two sources and the same `SessionFilesResponse` shape.\nOwner-only: 404 uniformly for an unknown session, someone else's session,\nand (agent-PAT caller) a session of a different agent. Exempt from audit\n(`exempt:self`) like the job listing: filenames and sizes only.\n\nFiles of sessions this one delegated to (`delegate_to_agent`) are listed\ntoo, each entry carrying the `session_id` it lives in; download or link\nsuch a file with that id. An entry of the session itself has no\n`session_id`. Delegated sessions are discoverable on the Postgres backend\nonly.",
+        "description": "List the files an agent session produced.\n\nThe key a SYNCHRONOUS `agent_ask` / `POST /api/v1/agents/{slug}/responses`\nanswer hands back is its `session_id` (a `200` carries no `job_id`), so\nthis is the route that reaches a quick answer's files; the job-keyed\n`GET /api/v1/jobs/{job_id}/files` serves the same listing for a\nbackground run. Same two sources and the same `SessionFilesResponse` shape.\nOwner-only: 404 uniformly for an unknown session, someone else's session,\nand (agent-PAT caller) a session of a different agent. Exempt from audit\n(`exempt:self`) like the job listing: filenames and sizes only.\n\nFiles of sessions opened from this one in another agent are listed\ntoo, each entry carrying the `session_id` it lives in; download or link\nsuch a file with that id. An entry of the session itself has no\n`session_id`. Delegated sessions are discoverable on the Postgres backend\nonly.",
         "operationId": "list_agent_session_files_api_v1_sessions__session_id__files_get",
         "parameters": [
           {

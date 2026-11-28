@@ -1181,6 +1181,39 @@ def test_inspect_and_cancel_never_trust_a_read_only_agent(svc, monkeypatch):
         engine_runs.cancel_run(user=principal, caller_user_id=OWNER, run_id=root)
 
 
+def test_each_step_names_its_agent_text_fields_from_its_own_runs_definition(svc):
+    from src.repositories import workflows_repo
+    from src.workflows.engine import runs as engine_runs
+
+    child_text = """
+workflow: text-child
+goal: "g"
+trigger: {manual: true}
+bindings:
+  reviewer: {agent: reviewer}
+do:
+  - draft: {agent: $bindings.reviewer, task: "i", output_schema: {page: any, n: int}}
+"""
+    child, _ = _save(svc, child_text)
+    digest = workflows_repo().get_version(child["artifact_id"], 1)["digest"]
+    parent_text = f"""
+workflow: text-parent
+goal: "g"
+trigger: {{manual: true}}
+bindings:
+  reviewer: {{agent: reviewer}}
+do:
+  - sub: {{workflow: "{child["artifact_id"]}", digest: "{digest}"}}
+  - draft: {{agent: $bindings.reviewer, task: "d", output_schema: {{page: string, n: int}}}}
+"""
+    _, activation = _save(svc, parent_text)
+    root = _root(activation)
+    assert _drive(root, Scripted(outputs={"draft": {"page": "# Brief\n\n- one", "n": 2}})).state == "succeeded"
+    shown = engine_runs.inspect_run(user={"id": OWNER}, caller_user_id=OWNER, run_id=root)
+    fields = {(s["run_id"] == root, s["step_path"]): s["agent_text_fields"] for s in shown["steps"]}
+    assert fields == {(True, "sub"): None, (True, "draft"): ["page"], (False, "draft"): []}
+
+
 def test_a_whole_tree_inspection_needs_editor_rights_on_every_workflow_in_it(svc, monkeypatch):
     from src.repositories import workflows_repo
     from src.workflows.engine import runs as engine_runs

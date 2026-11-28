@@ -42,10 +42,12 @@ from src.repositories.usage import (
     _merge_frequency,
     _merge_top_tables,
     _registry_identity_keys,
+    _session_day_rows,
     _sessions_series,
     _slow_actions_from_raw,
     _token_group_rows,
     _top_skill_row,
+    _until_end,
 )
 from src.repositories.usage_turns_pg import _TOKEN_COLUMNS, TURN_DAY_AGGREGATES
 
@@ -429,7 +431,7 @@ class UsagePgRepository:
             WHERE user_id IS NOT NULL {{user_filter}}
         ),
         windowed AS (
-            SELECT * FROM owned WHERE GREATEST(started_at, COALESCE(ended_at, started_at)) >= :since
+            SELECT * FROM owned WHERE GREATEST(started_at, COALESCE(ended_at, started_at)) >= :since {{until_filter}}
         ),
         turn_days AS (
             SELECT
@@ -496,7 +498,7 @@ class UsagePgRepository:
                     CAST((w.started_at AT TIME ZONE 'UTC') AS DATE),
                     LEAST(
                         CAST((GREATEST(w.started_at, COALESCE(w.ended_at, w.started_at)) AT TIME ZONE 'UTC') AS DATE),
-                        CAST(:today AS DATE)
+                        CAST(:until AS DATE)
                     )
                 ) AS end_day,
                 w.started_at >= :since AS in_window,
@@ -533,7 +535,7 @@ class UsagePgRepository:
                 CASE WHEN s.prompts_known THEN d.prompts ELSE 0 END AS prompts
             FROM turn_days d
             JOIN summaries s ON s.session = d.session AND s.has_turns
-            WHERE d.day >= CAST(:since_day AS DATE) AND d.day <= CAST(:today AS DATE)
+            WHERE d.day >= CAST(:since_day AS DATE) AND d.day <= CAST(:until AS DATE)
             UNION ALL
             SELECT
                 s.user_id,
@@ -574,25 +576,36 @@ class UsagePgRepository:
     """
 
     def _active_session_days(
-        self, since: datetime, user_id: str | None = None, *, user_ids: Sequence[str] | None = None
+        self,
+        since: datetime,
+        user_id: str | None = None,
+        *,
+        user_ids: Sequence[str] | None = None,
+        until: date | None = None,
     ) -> tuple[str, dict]:
-        params = _activity_params(since, user_id)
+        params = _activity_params(since, user_id, until)
         if user_ids is not None:
             params["user_ids"] = list(user_ids)
             user_filter = "AND user_id = ANY(CAST(:user_ids AS text[]))"
         else:
             user_filter = "" if user_id is None else "AND user_id = :user_id"
-        return self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter, active=_ACTIVE_FROM_TOKEN_GROUPS), params
+        until_filter = "" if until is None else "AND started_at < :until_end"
+        ctes = self._ACTIVE_SESSION_DAYS.format(
+            user_filter=user_filter, until_filter=until_filter, active=_ACTIVE_FROM_TOKEN_GROUPS
+        )
+        return ctes, params
 
     def _activity_read(self, sql: str, params: dict) -> Sequence:
         with self._engine.begin() as conn:
             conn.execute(sa.text("SET LOCAL jit = off"))
             return conn.execute(sa.text(sql), params).fetchall()
 
-    def activity_token_groups(self, since: datetime, user_ids: Sequence[str] | None = None) -> list[dict]:
+    def activity_token_groups(
+        self, since: datetime, user_ids: Sequence[str] | None = None, until: date | None = None
+    ) -> list[dict]:
         if user_ids is not None and not user_ids:
             return []
-        ctes, params = self._active_session_days(since, user_ids=user_ids)
+        ctes, params = self._active_session_days(since, user_ids=user_ids, until=until)
         return _token_group_rows(self._activity_read(f"WITH {ctes} {_TOKEN_GROUPS}", params))
 
     def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
@@ -1950,6 +1963,25 @@ class UsagePgRepository:
             }
             for r in rows
         ]
+
+    def adoption_session_days(self, since: datetime, until: date) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    f"""SELECT MAX(user_id), MAX(username), CAST((started_at AT TIME ZONE 'UTC') AS DATE) AS day,
+                               COUNT(*),
+                               COALESCE(SUM(user_messages), 0),
+                               COALESCE(SUM(input_tokens), 0),
+                               COALESCE(SUM(output_tokens), 0),
+                               COALESCE(SUM(cache_read_tokens), 0),
+                               COALESCE(SUM(cache_creation_tokens), 0)
+                          FROM usage_session_summary
+                          WHERE started_at >= :since AND started_at < :until_end AND {self.REAL_SESSION_PREDICATE}
+                          GROUP BY COALESCE(user_id, username), day"""
+                ),
+                {"since": since, "until_end": _until_end(until)},
+            ).fetchall()
+        return _session_day_rows(rows)
 
     def adoption_top_skills(self, since: datetime, limit: int = 10) -> list[dict]:
         with self._engine.connect() as conn:

@@ -21,15 +21,22 @@ Preferred, from the desktop app's Browser pane: `preview_start` with
 `scripts/launch.sh`, which, from nothing:
 
 1. refuses to start if port `9100` is already listening — that instance is
-   not yours to drive;
+   not yours to drive, and if another launch already holds the run dir:
+   the launcher keeps an exclusive lock on `launch.lock` for as long as it runs,
+   so two sessions on the default port never share one Postgres directory. The
+   second one waits or sets `AGNES_VERIFY_PORT=auto`, and does not run cleanup;
 2. installs and builds the React bundle (`pnpm install --frozen-lockfile &&
    pnpm build` in `web/`, through `corepack` when it is on `PATH` so the
    repository's pinned pnpm runs rather than a global one; about 10 s; skip with
    `AGNES_VERIFY_SKIP_WEB_BUILD=1` only when `web/` is untouched and a bundle
    exists) — without it every React page renders "The web application bundle
-   is not built";
+   is not built"; a `web/node_modules` that is a link to
+   another checkout is unlinked first, so the install never purges that
+   checkout's modules;
 3. creates a private Postgres cluster under the run dir (`initdb`, TCP only on
-   `127.0.0.1:55100`, trust auth) and the `agnes` database;
+   `127.0.0.1:55100`, trust auth) and the `agnes` database; a `state/pg` whose
+   `initdb` did not finish (no `pg.ready` mark and never started) is emptied and
+   initialised again;
 4. writes `instance.yaml` to a private `CONFIG_DIR`: `server.public_url`, and
    Artifacts on with the local-disk object store and reader host
    `artifacts.localhost`;
@@ -128,8 +135,8 @@ Ready means usable, not just listening: poll `GET /api/health` until it
 answers (about 6-10 s on a warm venv), then run Doctor. A schema that is not
 at head means migrations failed; read `state/migrate.log`.
 
-Prerequisites: the shared `.venv` (a fresh worktree gets it from
-`scripts/dev/worktree-link-shared.sh <worktree>`), `postgresql@18` from
+Prerequisites: the shared `.venv` (in a fresh worktree `launch.sh` links it
+with `scripts/dev/worktree-link-shared.sh`), `postgresql@18` from
 Homebrew on `PATH`, `pnpm` (corepack). Docker is not used: Docker Desktop is
 quit externally on some laptops and the compose stack is slower to iterate on.
 
@@ -202,8 +209,10 @@ make it pass, and never report a path you skipped as verified through another.
    the evidence is still listed.
 
 Never kill by process name; other worktrees run uvicorn too. Run cleanup after
-every failed attempt as well, so a broken run does not strand Postgres on its
-port. The web bundle built under `app/web/static/spa/` is gitignored and stays.
+every failed attempt of your own as well, so a broken run does not strand
+Postgres on its port. After an "in use by another launch" refusal there is
+nothing to clean: cleanup refuses a run dir another checkout launched or a
+launch still holds. The web bundle built under `app/web/static/spa/` is gitignored and stays.
 
 ## Keeping the map honest
 

@@ -195,17 +195,6 @@ SWEEP: dict[str, SweptFlag] = {
             MarkerProbe("analyst_a", "/home", 'id="rail-report-issue"', spa_marker='"can_report_issue":true'),
         ),
     ),
-    "agent_exchanges": SweptFlag(
-        ("features", "agent_exchanges_enabled"),
-        (StatusProbe("analyst_a", "/api/v1/agent-exchanges", (404,), (200, 501), off_code="agent_exchanges_disabled"),),
-        surface_needs_on=("agent_profiles", *AUTONOMOUS_AGENT_SWITCHES, "chat_channels"),
-    ),
-    "agent_handoffs": SweptFlag(
-        ("features", "agent_handoffs_enabled"),
-        (StatusProbe("analyst_a", "/api/v1/agent-handoffs", (404,), (200, 501), off_code="agent_handoffs_disabled"),),
-        surface_needs_on=("agent_profiles", *AUTONOMOUS_AGENT_SWITCHES),
-    ),
-    "agent_handoff_chains": SweptFlag(("features", "agent_handoff_chains")),
     "unsaved_changes_guard": SweptFlag(("features", "unsaved_changes_guard")),
     "mutation_success_toast": SweptFlag(("features", "mutation_success_toast")),
     "admin_apps_status_marks": SweptFlag(("features", "admin_apps_status_marks")),
@@ -296,7 +285,6 @@ SWEEP: dict[str, SweptFlag] = {
     ),
     "grok_bot_skills": SweptFlag(("features", "grok_bot_skills")),
     "telemetry_opt_in": SweptFlag(("features", "telemetry_opt_in")),
-    "chat_tool_search": SweptFlag(("features", "chat_tool_search")),
     "activity_skills": SweptFlag(("features", "activity_skills")),
     "everyone_plugins_automatic": SweptFlag(("features", "everyone_plugins_automatic")),
     "mcp_display_names": SweptFlag(("features", "mcp_display_names")),
@@ -307,6 +295,18 @@ SWEEP: dict[str, SweptFlag] = {
     "diagram_full_screen": SweptFlag(("features", "diagram_full_screen")),
     "package_quality_report": SweptFlag(("features", "package_quality_report")),
     "package_access_requests": SweptFlag(("features", "package_access_requests"), (PackageTableAccessProbe("admin"),)),
+    "adoption_usage_export": SweptFlag(
+        ("features", "adoption_usage_export"),
+        (
+            StatusProbe(
+                "admin",
+                "/api/admin/adoption/usage?since=2026-01-01&until=2026-01-01",
+                (404,),
+                (200,),
+                off_code="adoption_usage_export_disabled",
+            ),
+        ),
+    ),
     "google_chat_notifications": SweptFlag(
         ("google_chat", "enabled"),
         (StatusProbe("admin", "/api/admin/google-chat", (404,), (200,), off_code="google_chat_disabled"),),
@@ -617,6 +617,9 @@ SWEEP: dict[str, SweptFlag] = {
     "otlp_grouped_drain": SweptFlag(("features", "otlp_grouped_drain")),
     "knowledge_repository_sharing": SweptFlag(
         ("features", "knowledge_repository_sharing"), inert_while_off=("knowledge_repository",)
+    ),
+    "knowledge_repository_search_index": SweptFlag(
+        ("features", "knowledge_repository_search_index"), inert_while_off=("knowledge_repository",)
     ),
     "knowledge_repository_capture": SweptFlag(
         ("features", "knowledge_repository_capture"), inert_while_off=("knowledge_repository",)

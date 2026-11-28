@@ -1,4 +1,4 @@
-import { Checkbox, Link, TextInput } from '@keboola/design'
+import { Checkbox, TextInput } from '@keboola/design'
 import { IconButton } from '../../patterns/IconButton'
 import { AppLink } from '../../patterns/AppLink'
 import { startLastWorking } from './lastWorking'
@@ -20,6 +20,7 @@ import { useLookNext } from '../../patterns/look'
 import type { DataAppDetail } from './types'
 import { DeployConfirm } from './DeployConfirm'
 import { pluralize } from '../../patterns/pluralize'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 export interface DataAppHeaderActions {
   primaryAction?: ReactNode
@@ -161,7 +162,9 @@ export function useDataAppHeaderActions(
   const openButton = (variant: 'primary' | 'secondary') =>
     canOpenApp(app) ? (
       <IconButton asChild variant={variant} label="Open the app in a new tab">
-        <Link href={app.url}>Open ↗</Link>
+        <AppLink href={app.url} external className={TEXT_LINK}>
+          Open
+        </AppLink>
       </IconButton>
     ) : undefined
   const secondaryAction = openButton('secondary')

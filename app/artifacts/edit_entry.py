@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -63,7 +64,15 @@ def _sheet_entry(artifact: dict, page: dict | None) -> EditEntry | None:
     return EditEntry(state="edit", route="sheet")
 
 
-def page_edit_entry(app: Any, user: Any, artifact: dict, level: str | None, page_id: str) -> EditEntry | None:
+def page_edit_entry(
+    app: Any,
+    user: Any,
+    artifact: dict,
+    level: str | None,
+    page_id: str,
+    *,
+    may_start_chat: Callable[[], bool] | None = None,
+) -> EditEntry | None:
     from src.repositories import artifact_pages_repo
 
     if not at_least(level, "manage"):
@@ -71,10 +80,18 @@ def page_edit_entry(app: Any, user: Any, artifact: dict, level: str | None, page
     page = artifact_pages_repo().get(artifact["id"], page_id)
     if page is None or page.get("trashed_at") is not None or page.get("head_version") is None:
         return None
-    return edit_entry(app, user, artifact, level, page)
+    return edit_entry(app, user, artifact, level, page, may_start_chat=may_start_chat)
 
 
-def edit_entry(app: Any, user: Any, artifact: dict, level: str | None, page: dict | None = None) -> EditEntry | None:
+def edit_entry(
+    app: Any,
+    user: Any,
+    artifact: dict,
+    level: str | None,
+    page: dict | None = None,
+    *,
+    may_start_chat: Callable[[], bool] | None = None,
+) -> EditEntry | None:
     from app.api.chat import user_may_start_chat
     from app.instance_config import artifact_chat_enabled
     from app.switches import switch_value
@@ -100,7 +117,7 @@ def edit_entry(app: Any, user: Any, artifact: dict, level: str | None, page: dic
         return None
     if route == "editor":
         return EditEntry(state="edit", draft_saved_at=_iso(draft_at))
-    if not user_may_start_chat(app, user):
+    if not (may_start_chat() if may_start_chat is not None else user_may_start_chat(app, user)):
         return None
     if artifact_chat_enabled() and artifact.get("chat_enabled"):
         named = None if page is None else {"id": page["id"], "title": prompt_title(page.get("title"))}

@@ -1,4 +1,4 @@
-import { Button, Checkbox, FormGroup, Label, Link, RadioGroup } from '@keboola/design'
+import { Button, Checkbox, FormGroup, Label, RadioGroup } from '@keboola/design'
 import { useState } from 'react'
 import { DialogShell } from '../../patterns'
 import { toast } from '../../patterns/toast'
@@ -7,6 +7,8 @@ import type { ApiClient } from '../../api/client'
 import { STORE_ACCEPT, STORE_MAX_BYTES, storeError, storeHome, storeSavedCopy } from './uploadCopy'
 import { useStoreHomeLabel } from './useStoreHome'
 import { UploadDropZone } from './UploadDropZone'
+import { AppLink } from '../../patterns/AppLink'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 const KINDS: readonly { kind: StoreKind; label: string; hint: string }[] = [
   { kind: 'skill', label: 'Skill', hint: 'Folder with SKILL.md' },
@@ -65,7 +67,10 @@ export const StoreUploadDialog = ({
         <p>
           Drop a ZIP (or .skill file) and it lands in your {home.name}, private to you. It goes
           through the same automated validation as{' '}
-          <Link href="/store/new">the full upload page</Link>.
+          <AppLink href="/store/new" className={TEXT_LINK}>
+            the full upload page
+          </AppLink>
+          .
         </p>
       }
       actions={

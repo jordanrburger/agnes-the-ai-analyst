@@ -12,6 +12,7 @@ import {
   useArtifactViewer,
 } from '../../../features/artifact-viewer/useArtifactViewer'
 import { searchFlag } from '../../../searchParams'
+import { termParams } from '../../../patterns/listState'
 
 export const Route = createFileRoute('/artifacts/$artifact_id/')({
   validateSearch: (raw: Record<string, unknown>): ArtifactDetailSearch => ({
@@ -40,6 +41,14 @@ export const Route = createFileRoute('/artifacts/$artifact_id/')({
     ...(typeof raw.return === 'string' ? { return: raw.return } : {}),
     ...(typeof raw.q === 'string' && raw.q.trim() ? { q: raw.q.slice(0, 200) } : {}),
     ...(searchFlag(raw.edit) ? { edit: true } : {}),
+    ...termParams(raw, [
+      'decisions_q',
+      'pages_q',
+      'space_items_q',
+      'related_q',
+      'references_q',
+      'referenced_by_q',
+    ]),
   }),
   remountDeps: ({ params }) => params.artifact_id,
   component: ArtifactRoute,

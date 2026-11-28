@@ -13,8 +13,7 @@ from src.models.access_policy_revisions import AccessPolicyRevision
 from src.models.admin_queue_notification_state import AdminQueueNotificationState
 from src.models.agent_notify_outbox import AgentNotifyOutbox
 from src.models.agent_credentials import AgentCredential
-from src.models.agent_exchanges import AgentChannel, AgentExchange, AgentExchangePolicy, AgentThreadWatch
-from src.models.agent_handoffs import AgentHandoff, AgentHandoffPermission
+from src.models.sharing_rules import AgentExchangePolicy
 from src.models.agent_execution_profiles import AgentExecutionProfile
 from src.models.computers import Computer, ComputerAssignment, ComputerLogin, ComputerRecording
 from src.models.render import ArtifactPreview, RenderEvidence, RenderJob
@@ -493,13 +492,8 @@ __all__ = [
     "AccessPolicyRevision",
     "Agent",
     "AgentArtifact",
-    "AgentChannel",
     "AgentCredential",
-    "AgentExchange",
     "AgentExchangePolicy",
-    "AgentHandoff",
-    "AgentHandoffPermission",
-    "AgentThreadWatch",
     "AgentExecutionProfile",
     "Computer",
     "ComputerAssignment",

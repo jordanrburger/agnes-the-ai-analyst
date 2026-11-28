@@ -14,7 +14,7 @@ const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
 
 const NOT_DEBT = new Set(['not-a-page', 'url-backed'])
 
-const DEBT_CEILING = 65
+const DEBT_CEILING = 0
 
 interface Exemption {
   kind: string

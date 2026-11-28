@@ -442,6 +442,9 @@ goes away when you publish or discard the working copy.
   shows, so the look does not change when the design system is updated; when a
   newer version exists it says "v3 pinned, v4 available" and **Use v4** switches.
   A design system without a dark look is shown light, even on a dark screen.
+  Opened in Agnes, a page with a dark look follows your Agnes theme (light, dark,
+  or your screen's when you chose System), in the reading view, on its Pages and when
+  you compare versions; a change of theme shows the next time you open it.
   **None** removes it. **Preview** and the published page use exactly this look.
   If you publish through the CLI or an agent, they can name a different design
   system than the header: Agnes refuses that (`design_system_conflict`) instead of
@@ -2293,6 +2296,13 @@ the window waits for **Play**. A password-protected public link asks for its pas
 inside the viewer: **Enter password** opens the password page, and once it is
 unlocked you are back in the viewer.
 
+On a phone or tablet the whole page scrolls with the artifact, so the browser's
+toolbar can hide while you read, as it does on other sites. An artifact whose
+layout depends on the screen height, or that has parts pinned in place while
+the rest scrolls, keeps scrolling inside its own frame instead, so its layout
+never breaks; so does any artifact while a side panel is open beside it on a
+tablet, and while it is presented.
+
 An artifact with live data shows when its data was last updated next to the
 **Live data** mark; that menu has **Refresh data**, or says when the next
 refresh may run when the author limits how often it refreshes, how a refresh
@@ -2583,8 +2593,6 @@ chat history like any other.
 - **Every write asks.** {{ brand }} can comment, reply or publish a new
   version from this conversation, but each write waits for your
   **approval** first — there is no *Allow for session* here.
-- **No handing off to other agents.** A conversation about an artifact answers
-  on its own; it does not pass your question to another agent.
 - **The Editor's settings follow the conversation.** If an agent is pinned
   to the artifact, {{ brand }} answers with that agent's instructions,
   including the format and structure it asks for. When

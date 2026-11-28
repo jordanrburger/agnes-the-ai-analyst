@@ -135,6 +135,7 @@ class ResourceGrantsPgRepository:
         self,
         resource_type: Optional[str] = None,
         group_id: Optional[str] = None,
+        resource_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         where: List[str] = []
         params: Dict[str, Any] = {}
@@ -144,6 +145,9 @@ class ResourceGrantsPgRepository:
         if group_id:
             where.append("g.group_id = :gid")
             params["gid"] = group_id
+        if resource_id:
+            where.append("g.resource_id = :rid")
+            params["rid"] = resource_id
         where_sql = ("WHERE " + " AND ".join(where)) if where else ""
 
         # `g.source` rides this read too — it is the one the Access overview

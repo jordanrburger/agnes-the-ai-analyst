@@ -81,7 +81,6 @@ from src.observability.llm_error_reason import classify_error_reason
 from src.observability.llm_record import LlmCallRecord, build_record
 from src.agent_action_policy import is_action_mode_session
 from src.agent_scope_intersection import agent_is_passthrough
-from src.agent_exchanges import guard as exchange_guard
 from src.source_access import outside_text
 from src.audit_context import broker_replay
 from src.audit_helpers import log_safe
@@ -790,14 +789,6 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
             client_kind="broker",
         )
         raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
-    if await asyncio.to_thread(exchange_guard.refuses_replay, row.get("session_id"), method, match_path):
-        log_safe(
-            action="broker_exchange_answer_write_rejected",
-            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
-            result="denied",
-            client_kind="broker",
-        )
-        raise HTTPException(status_code=403, detail=exchange_guard.REFUSAL_CODE)
 
     # Admin mutations are never brokered — refuse before touching identity,
     # regardless of whether the resolved identity is itself an admin. The
@@ -1075,18 +1066,6 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
         )
         answers = outside_text.refusal_response(outside_refused)
         return JSONResponse(answers if len(answers) > 1 else answers[0])
-    refused = await asyncio.to_thread(
-        exchange_guard.refused_tool_calls, request.app, row.get("session_id"), await request.body()
-    )
-    if refused:
-        log_safe(
-            action="broker_exchange_answer_write_rejected",
-            params={"tools": [name for _id, name in refused if name][:10], "session_id": row.get("session_id")},
-            result="denied",
-            client_kind="broker",
-        )
-        answers = exchange_guard.refusal_response(refused)
-        return JSONResponse(answers if len(answers) > 1 else answers[0])
     from app.api import sandbox_foundation
 
     token = await asyncio.to_thread(sandbox_foundation._mint_mcp_access_token, row["session_id"], native_sandbox=True)
@@ -1176,8 +1155,6 @@ async def data_apps_git_broker(
     reason to revisit, not a reason to stream today.
     """
     _require_scope(row, "data_apps")
-    if await asyncio.to_thread(exchange_guard.refuses_session, row.get("session_id")):
-        raise HTTPException(status_code=403, detail=exchange_guard.REFUSAL_CODE)
     if await asyncio.to_thread(outside_text.session_id_is_outside_text, row.get("session_id")):
         raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
 
@@ -1327,8 +1304,6 @@ async def data_apps_broker(request: Request, row: Dict[str, Any] = Depends(requi
     pure defense-in-depth against relying on "it happens to 404".
     """
     _require_scope(row, "data_apps")
-    if await asyncio.to_thread(exchange_guard.refuses_session, row.get("session_id")):
-        raise HTTPException(status_code=403, detail=exchange_guard.REFUSAL_CODE)
     if await asyncio.to_thread(outside_text.session_id_is_outside_text, row.get("session_id")):
         raise HTTPException(status_code=403, detail=outside_text.REFUSAL_CODE)
     body = await request.json()

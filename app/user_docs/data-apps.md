@@ -673,8 +673,8 @@ app bound to a service account also gets the account's
 any, such as reporting a problem to every admin. The command runs in the app's code
 directory after the app's
 `keboola-config/setup.sh`. A run reaches the internet only through the same
-proxy as the app, which allows any public host and refuses private networks;
-a list of hosts for one app is not available yet.
+proxy as the app, which allows any public host on ports 443 and 80 and refuses
+private networks; a list of hosts for one app is not available yet.
 
 A job runs on its schedule while the app is running or asleep, not while it
 is stopped or failed, and **Run now** is refused then too. A new job first

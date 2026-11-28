@@ -185,7 +185,6 @@ def _outside_family(name: str) -> bool:
     return (
         "fetch" in name
         or name.startswith("computer_")
-        or name.startswith("agent_exchange")
         or name == "agent_ask"
         or name.startswith("apify_")
     )

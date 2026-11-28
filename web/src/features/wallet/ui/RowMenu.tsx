@@ -1,13 +1,8 @@
-import { Button, DropdownMenu } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { Ellipsis } from '@keboola/design/icons'
+import { OverflowMenu, type OverflowMenuItem } from '../../../patterns/OverflowMenu'
 
-export interface RowMenuItem {
-  key: string
-  label: string
-  onSelect: () => void
-  pending?: boolean
-  danger?: boolean
-}
+export type RowMenuItem = OverflowMenuItem & { pending?: boolean }
 
 export interface RowMenuProps {
   label: string
@@ -15,26 +10,17 @@ export interface RowMenuProps {
 }
 
 export function RowMenu({ label, items }: RowMenuProps) {
-  if (items.length === 0) return null
   return (
-    <DropdownMenu modal={false}>
-      <DropdownMenu.Trigger asChild>
+    <OverflowMenu
+      label={label}
+      items={items.map(({ pending, ...item }) =>
+        pending ? { ...item, disabled: true, disabledReason: 'Saving…' } : item,
+      )}
+      trigger={
         <Button type="button" variant="invisible" size="icon-xs" aria-label={label} title={label}>
           <Ellipsis aria-hidden size={16} />
         </Button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end">
-        {items.map((item) => (
-          <DropdownMenu.Item
-            key={item.key}
-            disabled={item.pending}
-            style={item.danger ? { color: 'var(--ds-accent-danger-ink)' } : undefined}
-            onSelect={item.onSelect}
-          >
-            {item.label}
-          </DropdownMenu.Item>
-        ))}
-      </DropdownMenu.Content>
-    </DropdownMenu>
+      }
+    />
   )
 }

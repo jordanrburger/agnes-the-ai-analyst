@@ -6,6 +6,7 @@ export const DESIGNER_PARAM = 'designer'
 export const ASK_PARAM = 'ask'
 export const WORKFLOW_SAVED_MESSAGE = 'agnes:workflow-saved'
 export const WORKFLOW_TURN_END_MESSAGE = 'agnes:workflow-turn-end'
+export const WORKFLOW_RENAMED_MESSAGE = 'agnes:workflow-renamed'
 
 const firstAsks = new Map<string, string>()
 

@@ -19,6 +19,7 @@ Each audit-failure test monkeypatches AuditRepository.log to raise and asserts
 the endpoint still returns the normal success status (audit failure is invisible
 to caller).
 """
+import json
 from unittest.mock import MagicMock
 import pytest
 
@@ -312,6 +313,20 @@ class TestQueryLocalAudit:
         assert row[0] == "admin1"
         assert row[1] == "query.local"
         assert row[3] == "success"
+        activity = c.get(
+            "/api/admin/activity",
+            params={"trail": "audit", "action_prefix": "query.local", "since_minutes": 10, "limit": 1},
+            headers=admin_user,
+        )
+        assert activity.status_code == 200, activity.text
+        params = activity.json()["rows"][0]["params"]
+        if isinstance(params, str):
+            params = json.loads(params)
+        steps = ["access_ms", "connect_ms", "gate_ms", "execute_ms", "serialize_ms", "validate_ms"]
+        for key in [*steps, "thread_cpu_ms"]:
+            assert isinstance(params[key], int) and params[key] >= 0, (key, params)
+        assert "inputs_ms" not in params
+        assert sum(params[key] for key in steps) <= params["duration_ms"] + 1, params
         mem_conn.close()
 
     def test_query_local_audit_failure_invisible(self, seeded_app, admin_user, mock_extract_factory, monkeypatch):

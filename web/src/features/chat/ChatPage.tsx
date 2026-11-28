@@ -7,6 +7,7 @@ import { ChatDock, chatColumn, SidePanel, useNarrow } from '../../patterns'
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type { ApiClient } from '../../api/client'
 import { nearbyOn } from '../nearby/nearby'
 import { StateView } from '../../patterns'
@@ -59,11 +60,13 @@ import { RunCard } from '../agent-conversation/RunCard'
 import { useAgentConversation } from './useAgentConversation'
 import { useAppPreview } from './useAppPreview'
 import {
+  CLEARING_LABEL,
   talkedSinceClear,
   useDesignerAsks,
   useReportStartOver,
   useStartOverSend,
   useWorkflowBridge,
+  withoutPendingClear,
 } from './useWorkflowBridge'
 import { CLEAR_COMMAND, type StartOverState } from './workflowPropose'
 import { cannotContinue } from './useWorkflowSession'
@@ -210,6 +213,7 @@ import { StatusMark } from '../../patterns'
 import { ConversationHistory } from './ConversationHistory'
 import type { Bootstrap } from '../../bootstrap'
 import { waitingOn } from './waitingOn'
+import { ChatLoading } from './ChatLoading'
 
 type UserMemory = NonNullable<Bootstrap['user_memory']>
 
@@ -244,7 +248,6 @@ export interface ChatPageProps {
   agentFirstPrompts?: boolean
   agentChatSetup?: boolean
   agentOpensReady?: boolean
-  handoffChains?: boolean
   quickChoices?: boolean
   questionOffers?: boolean
   decisionOffers?: boolean
@@ -374,7 +377,6 @@ export const ChatPage = ({
   agentFirstPrompts = false,
   agentChatSetup = false,
   agentOpensReady = false,
-  handoffChains = false,
   quickChoices = false,
   questionOffers = false,
   decisionOffers = false,
@@ -865,7 +867,9 @@ export const ChatPage = ({
   const setReply = composerContext.setReply
   const replyTo = useCallback(
     (target: BubbleTarget) => {
-      setReply({ turnId: target.turnId, text: clipExcerpt(target.text), author: agent.label })
+      flushSync(() =>
+        setReply({ turnId: target.turnId, text: clipExcerpt(target.text), author: agent.label }),
+      )
       textareaRef.current?.focus()
     },
     [setReply, agent.label],
@@ -1560,12 +1564,16 @@ export const ChatPage = ({
   const lastQuestion = history[history.length - 1]
   const askAgain = lastQuestion && !readOnly ? () => session.send(lastQuestion) : null
   const failedNotice = failedTurnNotice(picked.state, row?.status, askAgain, brand)
+  const shownItems = proposeEdits ? withoutPendingClear(picked.state.items) : picked.state.items
+  const clearing = shownItems !== picked.state.items
   const shownState = failedNotice
     ? {
         ...picked.state,
-        items: [...picked.state.items, { kind: 'notice' as const, notice: failedNotice }],
+        items: [...shownItems, { kind: 'notice' as const, notice: failedNotice }],
       }
-    : picked.state
+    : clearing
+      ? { ...picked.state, items: shownItems }
+      : picked.state
 
   const collab = useCollabMenu({ api, chatId: readOnly ? null : chatId, title })
   const pageMenu = host && pageAgent ? agentPageMenu(pageAgent, host.actions) : []
@@ -1672,8 +1680,6 @@ export const ChatPage = ({
       history={history}
       api={api}
       canMentionPeople={admin}
-      canMentionAgents={handoffChains}
-      selfAgentId={agentId ?? landingAgent?.id ?? null}
       brand={brand}
       chatId={chatId}
       sessions={sessions.data ?? []}
@@ -2143,11 +2149,7 @@ export const ChatPage = ({
           </div>
         )}
         {contentLoading && !handingOff ? (
-          <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
-            <div className="chat-gutter tw:mx-auto tw:w-full tw:px-4 tw:pt-4" style={chatColumn}>
-              <StateView state="loading" message="Loading conversation…" />
-            </div>
-          </div>
+          <ChatLoading />
         ) : mode === 'designer' ? (
           <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
             <DesignerLanding
@@ -2229,7 +2231,9 @@ export const ChatPage = ({
           <Transcript
             chatKey={chatId}
             state={handingOff && handoffState ? handoffState : shownState}
-            waitingLabel={startingComputer ? STARTING_COMPUTER_LABEL : null}
+            waitingLabel={
+              startingComputer ? STARTING_COMPUTER_LABEL : clearing ? CLEARING_LABEL : null
+            }
             identity={{
               seed: agent.seed,
               isDefault: agent.isDefault,

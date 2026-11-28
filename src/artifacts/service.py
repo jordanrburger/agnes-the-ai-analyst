@@ -3245,8 +3245,8 @@ class ArtifactsService:
 
         groups = {
             row["group_id"]
-            for row in resource_grants_repo().list_all(resource_type="artifact")
-            if row.get("resource_id") == artifact_id and row.get("group_id")
+            for row in resource_grants_repo().list_all(resource_type="artifact", resource_id=artifact_id)
+            if row.get("group_id")
         }
         groups.update(row["group_id"] for row in self.repo.grants_for(artifact_id) if row.get("group_id"))
         return sorted(groups)
@@ -3903,7 +3903,7 @@ class ArtifactsService:
         — then only the caller's own threads come back, and an anonymous
         caller gets none.
         """
-        from app.artifacts.access import at_least, may_comment, may_see_all_comments
+        from app.artifacts.access import at_least, may_comment
 
         artifact = self._require(artifact_id)
         if status is not None:
@@ -3912,6 +3912,53 @@ class ArtifactsService:
             _one_of("kind", kind, COMMENT_KINDS)
         if origin is not None:
             _one_of("origin", origin, COMMENT_ORIGINS)
+        level, scope_page, excluded, author, scope = self._comment_visibility(actor, artifact, page_id, all_pages)
+        user_id = self._user_id(actor, required=False)
+        guest = guest_of(actor)
+        if guest is not None:
+            open_for_you = guest_may_comment(guest, artifact)
+        else:
+            open_for_you = bool(user_id) and may_comment(level, artifact) and artifact.get("status") != "trashed"
+        if author is None:
+            rows, counts = [], dict.fromkeys(COMMENT_STATUSES, 0)
+        else:
+            rows = self.comments.list_threads(
+                artifact_id,
+                version_number=version_number,
+                status=status,
+                kind=kind,
+                origin=origin,
+                page_id=scope_page,
+                exclude_page_ids=excluded,
+                **author,
+            )
+            counts = self.comments.counts(artifact_id, page_id=scope_page, exclude_page_ids=excluded, **author)
+        return {
+            "data": self._with_author_names(rows),
+            "scope": scope,
+            "counts": counts,
+            "may_comment": open_for_you,
+            # An Editor moves any thread (addressed / dismissed / reopen).
+            "may_moderate": bool(user_id) and at_least(level, "manage"),
+        }
+
+    def comment_counts(
+        self, *, actor: Any, artifact_id: str, page_id: str | None = None, all_pages: bool = False
+    ) -> dict:
+        """The ``counts`` :meth:`list_comments` returns for the same caller and
+        page scope, without loading threads, replies or author names."""
+        artifact = self._require(artifact_id)
+        _level, scope_page, excluded, author, _scope = self._comment_visibility(actor, artifact, page_id, all_pages)
+        if author is None:
+            return dict.fromkeys(COMMENT_STATUSES, 0)
+        return self.comments.counts(artifact_id, page_id=scope_page, exclude_page_ids=excluded, **author)
+
+    def _comment_visibility(
+        self, actor: Any, artifact: dict, page_id: str | None, all_pages: bool
+    ) -> tuple[str | None, str | None, tuple[str, ...], dict[str, str] | None, str]:
+        from app.artifacts.access import at_least, may_see_all_comments
+
+        artifact_id = artifact["id"]
         scope_page: str | None = None
         if not (all_pages and self._pages_enabled()):
             scope_page = self._comment_page(artifact, page_id).canonical_id
@@ -3922,66 +3969,16 @@ class ArtifactsService:
             excluded = tuple(hidden)
         elif scope_page in hidden and not at_least(level, "manage"):
             raise NotFound("Page not found")
-        user_id = self._user_id(actor, required=False)
         guest = guest_of(actor)
         own_id = self._comment_author_id(actor)
         own_guest = guest.guest_id if guest is not None else None
-        if guest is not None:
-            open_for_you = guest_may_comment(guest, artifact)
-        else:
-            open_for_you = bool(user_id) and may_comment(level, artifact) and artifact.get("status") != "trashed"
         if may_see_all_comments(level, artifact):
-            rows = self.comments.list_threads(
-                artifact_id,
-                version_number=version_number,
-                status=status,
-                kind=kind,
-                origin=origin,
-                page_id=scope_page,
-                exclude_page_ids=excluded,
-            )
-            counts = self.comments.counts(artifact_id, page_id=scope_page, exclude_page_ids=excluded)
-            scope = "all"
-        elif own_id:
-            rows = self.comments.list_threads(
-                artifact_id,
-                version_number=version_number,
-                status=status,
-                kind=kind,
-                author_user_id=own_id,
-                origin=origin,
-                page_id=scope_page,
-                exclude_page_ids=excluded,
-            )
-            counts = self.comments.counts(
-                artifact_id, author_user_id=own_id, page_id=scope_page, exclude_page_ids=excluded
-            )
-            scope = "own"
-        elif own_guest:
-            rows = self.comments.list_threads(
-                artifact_id,
-                version_number=version_number,
-                status=status,
-                kind=kind,
-                author_guest_id=own_guest,
-                origin=origin,
-                page_id=scope_page,
-                exclude_page_ids=excluded,
-            )
-            counts = self.comments.counts(
-                artifact_id, author_guest_id=own_guest, page_id=scope_page, exclude_page_ids=excluded
-            )
-            scope = "own"
-        else:
-            rows, counts, scope = [], dict.fromkeys(COMMENT_STATUSES, 0), "own"
-        return {
-            "data": self._with_author_names(rows),
-            "scope": scope,
-            "counts": counts,
-            "may_comment": open_for_you,
-            # An Editor moves any thread (addressed / dismissed / reopen).
-            "may_moderate": bool(user_id) and at_least(level, "manage"),
-        }
+            return level, scope_page, excluded, {}, "all"
+        if own_id:
+            return level, scope_page, excluded, {"author_user_id": own_id}, "own"
+        if own_guest:
+            return level, scope_page, excluded, {"author_guest_id": own_guest}, "own"
+        return level, scope_page, excluded, None, "own"
 
     def comment_image_uploader(self, *, actor: Any, artifact: dict) -> str:
         self._refuse_if_trashed(artifact)

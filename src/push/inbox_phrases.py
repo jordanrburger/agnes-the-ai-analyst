@@ -72,7 +72,6 @@ PHRASES: dict[str, Phrase] = {
     "agent_question": Phrase(AGENTS, "Needs your answer"),
     "agent_question_expired": Phrase(AGENTS, "A question expired"),
     "agent_question_late_answer": Phrase(AGENTS, "A late answer arrived"),
-    "agent_exchange_reply": Phrase(AGENTS, "Another agent replied"),
     "agent_share_decision": Phrase(AGENTS, "Your sharing request was answered"),
     "agent_share_declined": Phrase(AGENTS, "Your sharing request was declined"),
     "agent_share_changed": Phrase(AGENTS, "Sharing changed"),
