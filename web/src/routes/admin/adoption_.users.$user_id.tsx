@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { ADOPTION_WINDOWS, type AdoptionWindow } from '../../features/admin-adoption/api'
 import { adoptionUserApi, type AdoptionUserDetail } from '../../features/admin-adoption-user/api'
 import {

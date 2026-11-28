@@ -1,5 +1,4 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useState } from 'react'
 import { toast } from '../../patterns/toast'
 import { IndexPage } from '../../patterns'
 import { useCertificationQueue } from '../../features/metrics/useCertificationQueue'

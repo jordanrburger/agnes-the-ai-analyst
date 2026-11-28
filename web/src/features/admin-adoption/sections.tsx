@@ -1,7 +1,6 @@
 import { AppLink } from '../../patterns/AppLink'
 import { PersonAvatar } from '../../patterns/PersonAvatar'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   IndexBody,

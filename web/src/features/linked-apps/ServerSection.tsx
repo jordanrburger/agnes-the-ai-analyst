@@ -1,6 +1,5 @@
 import { AppLink } from '../../patterns/AppLink'
 import { Button } from '@keboola/design'
-import { useState } from 'react'
 import { ListSearch, Note, StateView, matchesAllTerms } from '../../patterns'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
 import type { Server } from './lister'
