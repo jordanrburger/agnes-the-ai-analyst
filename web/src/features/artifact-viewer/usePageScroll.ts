@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNarrow } from '../../patterns/useNarrow'
 import { frameMessage, postToFrame } from './bridge'
+import { wakePageScroll } from './pageWake'
 import {
   PAGE_SCROLL_QUERY,
   fitFrom,
@@ -181,6 +182,7 @@ export function usePageScroll({
     const view = viewportOf(frame)
     const top = scrollTarget(view, { top: y, bottom: y, block: 'start', smooth: false }) ?? 0
     window.scrollTo({ top: y > 0 ? top : 0, behavior: 'instant' })
+    wakePageScroll()
     let pendingFrame = 0
     const tell = () => {
       pendingFrame = 0
@@ -204,6 +206,9 @@ export function usePageScroll({
   }, [active, frame])
 
   const height = active && report ? report.height : null
+  useEffect(() => {
+    if (height !== null) wakePageScroll()
+  }, [height])
   useLayoutEffect(() => {
     const waiting = resumeAt.current
     if (waiting === null || height === null || !frame || height < waiting.y) return
