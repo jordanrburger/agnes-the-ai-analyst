@@ -11,6 +11,9 @@ OVERLAY=$HERE/replicas.yml
 B=$STATE/backup
 cd "$APP"
 APP_REAL=$(pwd -P)
+for f in .env Caddyfile docker-compose*.yml; do
+  [ ! -L "$f" ] || { echo "$APP/$f is a symlink; the campaign setup only handles regular files" >&2; exit 1; }
+done
 if [ ! -e "$STATE" ]; then
   mkdir -p "$(dirname "$STATE")"
   mkdir -m 700 "$STATE"
@@ -46,15 +49,13 @@ json.dump({"state": "present" if path.exists() else "absent", "text": path.read_
   touch "$B.partial/complete"
   mv "$B.partial" "$B"
 fi
-for f in .env Caddyfile docker-compose*.yml; do
-  [ ! -L "$f" ] || { echo "$APP/$f is a symlink; the campaign setup only handles regular files" >&2; exit 1; }
-done
-PRE=$(mktemp -d)
+PRE=$(mktemp -d "$APP_REAL/.stress-pre.XXXXXX")
 cp -p .env Caddyfile docker-compose*.yml "$PRE"/
 roll_back() {
-  rm -f docker-compose*.yml
-  cp -p "$PRE"/.env "$PRE"/Caddyfile "$PRE"/docker-compose*.yml .
-  echo "setup failed before any container changed; the files from before this setup are back (snapshot kept in $PRE)" >&2
+  for f in docker-compose*.yml; do [ -e "$PRE/$f" ] || rm -f "$f"; done
+  for f in "$PRE"/.env "$PRE"/Caddyfile "$PRE"/docker-compose*.yml; do mv -f "$f" .; done
+  rmdir "$PRE" 2>/dev/null || true
+  echo "setup failed before any container changed; the files from before this setup are back" >&2
 }
 trap 'roll_back' EXIT
 set_key() {

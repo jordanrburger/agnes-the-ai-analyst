@@ -381,7 +381,13 @@ def containers(run: Run) -> dict[str, Any]:
         usage, usage_from = lifetime_span(own, name, "usage_usec", run.load_start)
         lifetimes = {s["started"] for s in samples}
         previous_lifetime = next(
-            (r["c"][name]["started"] for r in reversed(before_load) if name in r["c"]),
+            (
+                r["c"][name]["started"]
+                for r in reversed(before_load)
+                if name in r["c"]
+                and r["c"][name]["started"] != samples[0]["started"]
+                and not r["c"][name]["started"].startswith("0001-")
+            ),
             None,
         )
         first_began = started_at(samples[0]["started"])
