@@ -408,8 +408,9 @@
 
   function contentHeight() {
     var root = document.scrollingElement || document.documentElement;
-    var box = document.documentElement.getBoundingClientRect().height;
-    return Math.ceil(root.scrollHeight > root.clientHeight ? Math.max(root.scrollHeight, box) : box);
+    var box = Math.ceil(document.documentElement.getBoundingClientRect().height);
+    if (!fitUnsafe && root.scrollHeight > Math.max(root.clientHeight, box) + 1) { fitUnsafe = "outside"; }
+    return box;
   }
 
   var scrollLock = null;
