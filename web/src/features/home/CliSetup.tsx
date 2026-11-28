@@ -1,12 +1,12 @@
 import { Button, ButtonInline, Collapsible } from '@keboola/design'
 import { useId, useState, type ReactNode } from 'react'
-import { errorDetail } from '../../api/errors'
-import { CodeBlock, ConfirmAction, CopyValue, DialogShell, Note, StateView } from '../../patterns'
+import { CodeBlock, ConfirmAction, CopyValue, DialogShell, Note } from '../../patterns'
 import { AppLink } from '../../patterns/AppLink'
 import { copyText } from '../../patterns/useCopy'
 import type { HomeApi } from './api'
 import { ClaudeCodeInstall } from './ClaudeCodeInstall'
 import { Callout, Code, Keys, OsCommand, OsTabs, StepMarker, useOs } from './parts'
+import { loadFailureReason } from '../../api/errorMessages'
 
 export const MASK = '••••••••••••••••••••'
 const AUTO_FLAGS =
@@ -58,8 +58,9 @@ export function CliSetup({
     try {
       await onMarkOnboarded()
     } catch (err) {
-      setMarkError(`Couldn't mark you as onboarded: ${errorDetail(err)}. Try again.`)
+      setMarkError(`Couldn't mark you as onboarded. ${loadFailureReason(err)}`)
       setMarking(false)
+      setConfirmClose(false)
     }
   }
 
@@ -113,7 +114,16 @@ export function CliSetup({
               <Code>agnes onboard</Code> finishes.
             </Note>
           </div>
-          {markError ? <StateView state="failed" message={markError} /> : null}
+          {markError ? (
+            <Note
+              tone="neutral"
+              icon="danger"
+              role="alert"
+              action={{ label: 'Try again', onClick: () => void mark() }}
+            >
+              {markError}
+            </Note>
+          ) : null}
           <ConfirmAction
             open={confirmClose}
             title="Mark yourself as onboarded?"

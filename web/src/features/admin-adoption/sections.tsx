@@ -7,6 +7,7 @@ import {
   InfoTip,
   KpiTiles,
   ListSearch,
+  LoadFailed,
   StateView,
   matchesAllTerms,
   type Column,
@@ -27,6 +28,7 @@ import {
   type AdoptionWindow,
 } from './api'
 import { formatNumber, formatUsd as dollars } from '../../patterns/numberFormat'
+import { loadFailureReason } from '../../api/errorMessages'
 
 const PEOPLE = { one: 'person', other: 'people' }
 const SKILLS = { one: 'skill', other: 'skills' }
@@ -99,7 +101,7 @@ function Trends({ api }: { api: ApiClient }) {
     queryFn: () => adoptionApi(api).series(),
   })
   if (query.isPending) return <StateView state="loading" message="Loading trends…" />
-  if (query.isError) return <StateView state="failed" message="Failed to load trends." />
+  if (query.isError) return <LoadFailed what="the trends" query={query} />
   return <KpiTiles label="Daily trends" tiles={trendTiles(query.data)} columns={3} />
 }
 
@@ -144,8 +146,9 @@ function SkillsTable({
         loading: 'Loading skills…',
         empty: 'No skill usage in this window.',
         nothingFound: 'No skills match.',
-        failed: 'Failed to load skills.',
+        failed: `Couldn't load the skills. ${loadFailureReason(query.error)}`,
       }}
+      onRetry={() => void query.refetch()}
     />
   )
 }
@@ -249,8 +252,9 @@ function UsersTable({
         loading: 'Loading users…',
         empty: 'No activity in this window.',
         nothingFound: 'No users match.',
-        failed: 'Failed to load users.',
+        failed: `Couldn't load the users. ${loadFailureReason(query.error)}`,
       }}
+      onRetry={() => void query.refetch()}
     />
   )
 }

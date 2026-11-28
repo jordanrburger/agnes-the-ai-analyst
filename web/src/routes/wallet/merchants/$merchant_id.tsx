@@ -12,7 +12,7 @@ import {
 import type { Merchant } from '../../../features/wallet/api/merchants'
 import { merchantName } from '../../../features/wallet/merchants/status'
 import { useWalletShell } from '../../../features/wallet/shell/useWalletShell'
-import { DetailPage, StateView } from '../../../patterns'
+import { DetailPage, LoadFailed, StateView } from '../../../patterns'
 
 export const Route = createFileRoute('/wallet/merchants/$merchant_id')({
   component: WalletMerchantRoute,
@@ -47,7 +47,7 @@ function WalletMerchantRoute() {
       sections={merchantSections}
       aside={merchantAside}
       loading="Loading merchant…"
-      failed={<StateView state="failed" message="Failed to load this merchant." />}
+      failed={<LoadFailed what="this merchant" query={query} />}
       notFound={<StateView state="not_found" message={MERCHANT_NOT_FOUND} />}
     >
       {controls.dialogs}

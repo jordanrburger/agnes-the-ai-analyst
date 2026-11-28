@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { detailBackFor } from '../../bootstrap'
-import { DetailPage, StateView } from '../../patterns'
+import { DetailPage, LoadFailed, StateView } from '../../patterns'
 import { connectionDetailApi } from '../../features/connection-detail/api'
 import {
   asideSections,
@@ -61,7 +61,7 @@ function ConnectionDetailRoute() {
       sections={mainSections}
       aside={asideSections}
       loading="Loading connection…"
-      failed={<StateView state="failed" message="Failed to load this connection." />}
+      failed={<LoadFailed what="this connection" query={query} />}
       notFound={<StateView state="not_found" message="This connection no longer exists." />}
     />
   )

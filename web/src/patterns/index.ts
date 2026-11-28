@@ -491,6 +491,7 @@ export {
   type SideNavProps,
 } from './SideNavPage'
 export { OutcomeView, type OutcomeViewProps } from './OutcomeView'
+export { LoadFailed, type FailedQuery, type LoadFailedProps } from './LoadFailed'
 export {
   KeyHints,
   listKeyHints,

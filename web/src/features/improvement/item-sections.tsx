@@ -4,6 +4,7 @@ import {
   FactList,
   FactStrip,
   IndexBody,
+  LoadFailed,
   Note,
   StateView,
   type Column,
@@ -138,7 +139,7 @@ const USAGE_COLUMNS: Column<Usage>[] = [
 
 function usageBody(usage: UseQueryResult<UsageResponse>) {
   if (usage.isPending) return <StateView state="loading" message="Loading usage" />
-  if (usage.isError) return <StateView state="failed" message="Could not load the usage." />
+  if (usage.isError) return <LoadFailed what="the usage" query={usage} />
   const { totals, usage: rows } = usage.data
   if (totals.conversations === 0) return <StateView state="empty" message={NO_USAGE} />
   return (

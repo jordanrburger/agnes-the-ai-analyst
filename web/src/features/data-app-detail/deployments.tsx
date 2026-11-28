@@ -22,6 +22,7 @@ import {
   FactList,
   IconButton,
   IndexBody,
+  LoadFailed,
   Note,
   StateView,
   Timestamp,
@@ -528,7 +529,7 @@ function DeploymentDetailDialog({
       {detail.isPending ? (
         <StateView state="loading" message="Loading deployment…" />
       ) : detail.isError || !data ? (
-        <StateView state="failed" message={humanError(detail.error)} />
+        <LoadFailed what="this deployment" query={detail} />
       ) : (
         <DeploymentDetailBody detail={data} app={app} canChat={canChat} shaOf={shaOf} />
       )}
@@ -644,15 +645,19 @@ export function DeploymentsSection({
           ? 'Newest first. A draft records no commit, so there is nothing to roll back to.'
           : 'Newest first. Roll back to any earlier version that deployed. Approve a version in its details to mark it as safe to go back to, and add a note to warn people off one.'}
       </p>
-      <IndexBody
-        columns={columns}
-        rows={rows}
-        rowKey={(d) => d.id}
-        state={list.isPending ? 'loading' : 'ready'}
-        tableClassName="ds-table"
-        messages={{ loading: 'Loading…', empty: 'No deployments yet.' }}
-        view="table"
-      />
+      {list.isError && !list.data ? (
+        <LoadFailed what="the deployments" query={list} />
+      ) : (
+        <IndexBody
+          columns={columns}
+          rows={rows}
+          rowKey={(d) => d.id}
+          state={list.isPending ? 'loading' : 'ready'}
+          tableClassName="ds-table"
+          messages={{ loading: 'Loading…', empty: 'No deployments yet.' }}
+          view="table"
+        />
+      )}
       {detailId && (
         <DeploymentDetailDialog
           api={api}

@@ -11,7 +11,16 @@ import {
   TextInput,
 } from '@keboola/design'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { CopyValue, ListSearch, LongList, StateView, matchesAllTerms } from '../../patterns'
+import {
+  CopyValue,
+  ListSearch,
+  LoadFailed,
+  LongList,
+  Note,
+  StateView,
+  matchesAllTerms,
+  type FailedQuery,
+} from '../../patterns'
 import { McpIcon } from './McpIcon'
 import { endpointParams, paramErrors, resolveEndpoint } from './catalog'
 import { TUNING_HINT } from './connectCopy'
@@ -175,7 +184,7 @@ export interface EnableStepProps {
   entry: CatalogEntry
   groups: Group[] | undefined
   isPending: boolean
-  failed: boolean
+  failed: FailedQuery | undefined
   selected: ReadonlySet<string>
   onChange: (next: ReadonlySet<string>) => void
   allowWrites: boolean
@@ -198,10 +207,10 @@ export function EnableStep({
   if (isPending) return <StateView state="loading" message="Loading groups…" />
   if (failed) {
     return (
-      <StateView
-        state="failed"
-        message="Couldn't load groups. You can enable it from the source's page instead."
-      />
+      <>
+        <LoadFailed what="the groups" query={failed} />
+        <Note tone="neutral">You can also enable it from the source's page.</Note>
+      </>
     )
   }
   if (!groups || groups.length === 0) {

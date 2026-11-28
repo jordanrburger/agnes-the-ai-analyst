@@ -9,6 +9,7 @@ import {
   FactList,
   Note,
   SidePanel,
+  LoadFailed,
   StateView,
   Timestamp,
   type Fact,
@@ -109,8 +110,7 @@ function Extraction({
     onError: (error) => toast.error(`Could not re-extract: ${errorDetail(error)}`),
   })
   if (query.isPending) return <StateView state="loading" message="Loading the extraction…" />
-  if (query.isError)
-    return <StateView state="failed" message="Could not load the extraction disclosure." />
+  if (query.isError) return <LoadFailed what="the extraction disclosure" query={query} />
   const data = query.data
   if (data.state === 'faithful') {
     return (

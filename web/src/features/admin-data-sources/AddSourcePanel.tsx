@@ -7,6 +7,7 @@ import {
   ChoiceList,
   FactList,
   LogoOrMonogram,
+  LoadFailed,
   Note,
   PanelSteps,
   StateView,
@@ -1170,11 +1171,7 @@ export function AddSourcePanel({
         {projects.isPending && (
           <StateView state="loading" message="Loading your Keboola projects…" />
         )}
-        {projects.isError && (
-          <Note tone="warn">
-            Could not load your Keboola projects, so adding tables to one is not offered right now.
-          </Note>
-        )}
+        {projects.isError && <LoadFailed what="your Keboola projects" query={projects} />}
         {tokenless > 0 && (
           <Note tone="neutral">
             {browsable.length === 0
@@ -1294,7 +1291,7 @@ export function AddSourcePanel({
               rowExtra={rowExtra}
             />
           ) : (
-            <StateView state="failed" message="Connect a project first." />
+            <StateView state="empty" message="Go back and connect a project first." />
           )}
         </>
       ),
@@ -1370,7 +1367,7 @@ export function AddSourcePanel({
         }}
       />
     ) : (
-      <StateView state="failed" message="Register tables first." />
+      <StateView state="empty" message="Go back and register tables first." />
     ),
     submitLabel: bundleLabel(plan),
     busyLabel: 'Creating packages…',

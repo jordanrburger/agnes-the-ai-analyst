@@ -2,7 +2,7 @@ import { Button } from '@keboola/design'
 import { AppLink } from '../../patterns/AppLink'
 import { Plus } from '@keboola/design/icons'
 import { useState } from 'react'
-import { ConfirmAction, Note, StateView } from '../../patterns'
+import { ConfirmAction, LoadFailed, Note, StateView } from '../../patterns'
 import { BuilderSection } from '../../patterns/BuilderShell'
 import { IconButton } from '../../patterns/IconButton'
 import { ConnectionSignIn, WithheldList } from './ConnectionSignIn'
@@ -112,11 +112,7 @@ export function CapabilitiesSection({
 
   const body = (() => {
     if (ingredients.pluginsFailed)
-      return (
-        <Note tone="danger">
-          Could not load the marketplace right now — try reloading the page.
-        </Note>
-      )
+      return <LoadFailed what="the marketplace" query={ingredients.pluginsQuery} />
     if (nothing) {
       if (plugins === null || connections === null)
         return <StateView state="loading" message="Loading tools…" />

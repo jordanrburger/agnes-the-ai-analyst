@@ -1,11 +1,11 @@
 import { useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
-import { humanError } from '../../api/errorMessages'
 import {
   ChartTile,
   FactList,
   KpiTiles,
+  LoadFailed,
   LongList,
   StateView,
   Timestamp,
@@ -25,10 +25,6 @@ const USAGE_DAYS = 14
 
 const TRACKING_HELP =
   'Records who opened the app and when, at most once per person per 15 minutes, never what they did in it. Only the owner, collaborators and admins see who opened it, and people who use the app should be told that their opens are recorded.'
-
-function errMessage(error: unknown): string {
-  return humanError(error)
-}
 
 function pluralOpens(n: number): string {
   return pluralize(n, 'open')
@@ -135,7 +131,7 @@ export function UsageSection({
   const report = usage.isPending ? (
     <StateView state="loading" message="Loading usage…" />
   ) : usage.isError ? (
-    <StateView state="failed" message={errMessage(usage.error)} />
+    <LoadFailed what="the usage" query={usage} />
   ) : usage.data.summary.opens > 0 ? (
     <UsageReport usage={usage.data} />
   ) : (

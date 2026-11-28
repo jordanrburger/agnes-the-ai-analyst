@@ -6,6 +6,7 @@ import {
   IndexBody,
   KpiTiles,
   Note,
+  LoadFailed,
   StateView,
   type Column,
   type DetailSection,
@@ -67,8 +68,7 @@ function NeedsFixing({ api }: { api: ApiClient }) {
     queryFn: () => dashboardApi(api).signals(),
   })
   if (query.isPending) return <StateView state="loading" message="Checking instance health…" />
-  if (query.isError)
-    return <StateView state="failed" message="Instance health could not be checked." />
+  if (query.isError) return <LoadFailed what="the instance health" query={query} />
   return (
     <SignalTiles
       label="Needs fixing"

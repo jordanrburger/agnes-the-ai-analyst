@@ -8,6 +8,7 @@ import {
   type DetailSection,
   type OverflowMenuItem,
   type PageHeaderStatus,
+  type FailedQuery,
   type QueryLike,
 } from '../../../patterns'
 import {
@@ -56,7 +57,7 @@ const NOT_FOUND = new ApiError(PERSON_NOT_FOUND, 404)
 const USAGE_NOTE =
   'Usage counts purchases by purchase date, UTC; pending means reserved or signed and not yet settled. What is left is not guaranteed: Spending Mandates, merchant limits and the wallet balance also limit what an agent can spend.'
 
-export function usePersonRecord(userId: string): QueryLike<PersonRecord> {
+export function usePersonRecord(userId: string): QueryLike<PersonRecord> & FailedQuery {
   const api = useWalletApi()
   const valid = validId(userId) !== undefined
   const allowances = useQuery({
@@ -79,41 +80,53 @@ export function usePersonRecord(userId: string): QueryLike<PersonRecord> {
     queryFn: () => peopleApi(api).get(userId),
     enabled: valid,
   })
-  if (!valid) return { data: undefined, isPending: false, isError: true, error: NOT_FOUND }
-  if (allowances.isPending) return { data: undefined, isPending: true, isError: false, error: null }
+  const refetch = () =>
+    Promise.all([
+      allowances.refetch(),
+      mandates.refetch(),
+      purchases.refetch(),
+      directory.refetch(),
+    ])
+  if (!valid) return { refetch, data: undefined, isPending: false, isError: true, error: NOT_FOUND }
+  if (allowances.isPending)
+    return { refetch, data: undefined, isPending: true, isError: false, error: null }
   const allowance = allowances.data?.find((a) => a.user.id === userId) ?? null
   if (allowance)
     return {
+      refetch,
       data: { person: allowance.user, allowance, funding: true },
       isPending: false,
       isError: false,
       error: null,
     }
   if (allowances.isError)
-    return { data: undefined, isPending: false, isError: true, error: allowances.error }
+    return { refetch, data: undefined, isPending: false, isError: true, error: allowances.error }
   const funder =
     mandates.data?.mandates[0]?.funding_user ?? purchases.data?.purchases[0]?.funding_user
   if (funder)
     return {
+      refetch,
       data: { person: funder, allowance: null, funding: true },
       isPending: false,
       isError: false,
       error: null,
     }
   if (mandates.isPending || purchases.isPending)
-    return { data: undefined, isPending: true, isError: false, error: null }
+    return { refetch, data: undefined, isPending: true, isError: false, error: null }
   if (directory.data)
     return {
+      refetch,
       data: { person: directory.data, allowance: null, funding: false },
       isPending: false,
       isError: false,
       error: null,
     }
-  if (directory.isPending) return { data: undefined, isPending: true, isError: false, error: null }
+  if (directory.isPending)
+    return { refetch, data: undefined, isPending: true, isError: false, error: null }
   const missing = directory.error instanceof ApiError && directory.error.status === 404
   const failed = (missing ? null : directory.error) ?? mandates.error ?? purchases.error
-  if (failed) return { data: undefined, isPending: false, isError: true, error: failed }
-  return { data: undefined, isPending: false, isError: true, error: NOT_FOUND }
+  if (failed) return { refetch, data: undefined, isPending: false, isError: true, error: failed }
+  return { refetch, data: undefined, isPending: false, isError: true, error: NOT_FOUND }
 }
 
 function Usage({

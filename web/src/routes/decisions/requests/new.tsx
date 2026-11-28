@@ -11,7 +11,7 @@ import {
 } from '../../../features/decisions/requests'
 import { improvementApi } from '../../../features/improvement/api'
 import type { OpenQuestion } from '../../../features/improvement/types'
-import { StateView } from '../../../patterns'
+import { LoadFailed } from '../../../patterns'
 import { FormPage, type FormSection, type FormValues } from '../../../patterns/FormPage'
 import { toast } from '../../../patterns/toast'
 import { useKnowledgeBack } from '../../../features/knowledge/tabs'
@@ -187,7 +187,7 @@ function NewDecisionRequestRoute() {
       })}
       sections={(data) => [section(data)]}
       loading="Loading the request form"
-      failed={<StateView state="failed" message={'Failed to load the request form.'} />}
+      failed={<LoadFailed what="the request form" query={query} />}
     />
   )
 }
