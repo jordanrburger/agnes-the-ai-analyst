@@ -14,6 +14,7 @@ entry = next((s for s in SWITCHES if s.name == key), None)
 if entry is None or entry.kind != "bool" or tuple(entry.config_keys) != ("features", key):
     raise SystemExit(f"{key} is not a boolean features.{key} switch in this image")
 with overlay_write_lock:
+    previous = overlay_path().read_text() if overlay_path().exists() else None
     if value == "unset":
         raw = yaml.safe_load(overlay_path().read_text()) or {}
         (raw.get("features") or {}).pop(key, None)
@@ -24,6 +25,11 @@ features = load_raw_overlay().get("features") or {}
 if value == "unset" and key in features:
     raise SystemExit(f"{key} is still set in the overlay")
 if value != "unset" and bool(switch_value(key)) is not (value == "true"):
-    raise SystemExit(f"{key} is not effectively {value}; an environment override may win")
+    with overlay_write_lock:
+        if previous is None:
+            overlay_path().unlink(missing_ok=True)
+        else:
+            replace_overlay_file(overlay_path(), previous)
+    raise SystemExit(f"{key} is not effectively {value}; an environment override may win; the overlay was put back")
 print("features", features)
 '

@@ -52,7 +52,10 @@ fi
 PRE=$(mktemp -d "$APP_REAL/.stress-pre.XXXXXX")
 cp -p .env Caddyfile docker-compose*.yml "$PRE"/
 roll_back() {
-  for f in docker-compose*.yml; do [ -e "$PRE/$f" ] || rm -f "$f"; done
+  if [ -f "$PRE.created" ]; then
+    while read -r f; do if [ -n "$f" ]; then rm -f "./$f"; fi; done < "$PRE.created"
+  fi
+  rm -f "$PRE.created" "$PRE.manifest"
   for f in "$PRE"/.env "$PRE"/Caddyfile "$PRE"/docker-compose*.yml; do mv -f "$f" .; done
   rmdir "$PRE" 2>/dev/null || true
   echo "setup failed before any container changed; the files from before this setup are back" >&2
@@ -66,12 +69,12 @@ CID=$(docker create "$REPO:$TAG")
 TMP=$(mktemp -d)
 docker cp "$CID:/opt/agnes-host/." "$TMP/"
 docker rm "$CID" >/dev/null
-touch "$B/installed-files.txt"
-for f in "$TMP"/docker-compose*.yml; do
+touch "$B/installed-files.txt" "$PRE.created" "$PRE.manifest"
+for f in "$TMP"/docker-compose*.yml docker-compose.stress-replicas.yml; do
   name=$(basename "$f")
-  [ -e "$B/$name" ] || grep -qx "$name" "$B/installed-files.txt" || echo "$name" >> "$B/installed-files.txt"
+  [ -e "$name" ] || echo "$name" >> "$PRE.created"
+  [ -e "$B/$name" ] || grep -qx "$name" "$B/installed-files.txt" || echo "$name" >> "$PRE.manifest"
 done
-grep -qx docker-compose.stress-replicas.yml "$B/installed-files.txt" || echo docker-compose.stress-replicas.yml >> "$B/installed-files.txt"
 cp "$TMP"/docker-compose*.yml .
 cp "$TMP/Caddyfile" Caddyfile
 rm -rf "$TMP"
@@ -88,7 +91,8 @@ grep -q '^COMPOSE_FILE=.*docker-compose.stress-replicas.yml' .env \
 docker compose --profile tls config -q || { echo "the campaign compose configuration does not validate" >&2; exit 1; }
 docker compose --profile tls pull -q --ignore-buildable
 trap - EXIT
-rm -rf "$PRE"
+sort -u "$PRE.manifest" >> "$B/installed-files.txt"
+rm -rf "$PRE" "$PRE.created" "$PRE.manifest"
 STANDALONE=$(docker ps -aq --filter "label=com.docker.compose.project.working_dir=$APP" --filter label=com.docker.compose.service=app)
 if [ -n "$STANDALONE" ]; then
   echo "$STANDALONE" | xargs docker stop -t 90 >/dev/null
