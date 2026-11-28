@@ -817,7 +817,7 @@ async def _page(
     while True:
         slot_wait_started = time.monotonic()
         async with slots:
-            mcp_call_timings.carry("page_slot_ms", time.monotonic() - slot_wait_started)
+            slot_waited = time.monotonic() - slot_wait_started
             _check_deadline(state)
             page_cap = min(
                 state.limits.max_fetch_bytes,
@@ -826,6 +826,7 @@ async def _page(
             )
             page_ctx = replace(ctx, max_response_bytes=page_cap, executor=state.pool, sessions=state.sessions)
             await run_dispatch.admit_page(tool_id, arguments, page_ctx)
+            mcp_call_timings.carry("page_slot_ms", slot_waited)
             with run_dispatch.unshared() if "cursor_arg" in (spec.paging or {}) else contextlib.nullcontext():
                 outcome = await call(tool_id, arguments, page_ctx, before_dispatch=reserve)
         _check_deadline(state)
