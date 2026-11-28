@@ -177,25 +177,16 @@ def _file_text(args: dict) -> str:
     return "\n".join(v for key in keys for v in _strings(args.get(key)))
 
 
-def _registered_as_mail_tool(name: str) -> bool:
-    from app.api.mcp.tools_generator import passthrough_catalog
-
-    try:
-        row = passthrough_catalog().serveable.get(name)
-    except Exception:
-        logger.debug("approval level: passthrough catalog lookup failed; treating the call as critical", exc_info=True)
+def _sends_mail(name: str) -> bool:
+    if name in _OUTBOUND_MAIL_TOOLS:
         return True
-    if row is None:
-        return False
-    return row.get("original_name") in _OUTBOUND_MAIL_TOOLS
+    return "gmail" in name.lower() and any(name.endswith(f"_{tool}") for tool in _OUTBOUND_MAIL_TOOLS)
 
 
 def is_critical(tool: Any, arguments: dict | None, command: Any = None) -> bool:
     name = bare_name(tool)
     args = arguments if isinstance(arguments, dict) else None
-    if name in _CRITICAL_TOOLS or name in _OUTBOUND_MAIL_TOOLS:
-        return True
-    if isinstance(tool, str) and tool.startswith("mcp__") and _registered_as_mail_tool(name):
+    if name in _CRITICAL_TOOLS or _sends_mail(name):
         return True
     if name == _PASSWORD_TOOL:
         return args is None or _truthy(args.get("clear"))
