@@ -251,3 +251,62 @@ def test_a_grant_revoked_between_two_runs_of_one_refresh_refuses_the_second(orde
     first, refused = refresh()
     assert [row[0] for row in first.rows] == ["1", "2", "3"]
     assert refused.status_code == 403
+
+
+def test_live_data_runs_skip_the_semantic_advisory_the_route_still_returns(orders, monkeypatch):
+    from src.artifacts.query_runner import CatalogRunner
+
+    asked: list[str] = []
+    advisory = {"status": "warning", "issues": []}
+
+    def validate(sql, user, conn, *, target_engine="duckdb"):
+        asked.append(sql)
+        return advisory
+
+    monkeypatch.setattr("app.api.semantic_models.semantic_validation_for_query", validate)
+    result = CatalogRunner().run("SELECT id FROM orders", user=orders["reader"], max_rows=10, timeout_s=30)
+    assert len(result.rows) == 3
+    assert result.semantic_validation is None
+    assert asked == []
+
+    body = _post(orders, "SELECT id FROM orders").json()
+    assert body["semantic_validation"] == advisory
+    assert len(asked) == 1
+
+
+def test_one_run_reads_each_private_collection_owner_once_and_keeps_nothing(orders, monkeypatch):
+    from src import request_memo
+    from src.artifacts.data_reads import read_fresh
+    from src.artifacts.query_runner import CatalogRunner
+    from src.repositories import file_corpora_repo, users_repo
+
+    owners = {f"u_owner{n}" for n in range(3)}
+    for owner in sorted(owners):
+        users_repo().create(id=owner, email=f"{owner}@example.com", name=owner)
+        file_corpora_repo().create(name=owner, slug=f"private-{owner}", description=None, created_by=owner)
+
+    repo_class = type(users_repo())
+    real_get = repo_class.get_by_id
+    fetched: list[str] = []
+
+    def counting(self, user_id, *args, **kwargs):
+        fetched.append(user_id)
+        return real_get(self, user_id, *args, **kwargs)
+
+    monkeypatch.setattr(repo_class, "get_by_id", counting)
+    admin = {"id": "admin1", "email": "admin@test.com"}
+
+    @read_fresh
+    def refresh():
+        runs = []
+        for _ in range(2):
+            fetched.clear()
+            CatalogRunner().run("SELECT id FROM orders", user=admin, max_rows=10, timeout_s=30)
+            runs.append([user_id for user_id in fetched if user_id in owners])
+        return runs, request_memo.active()
+
+    runs, memo_left = refresh()
+    for owner_reads in runs:
+        assert set(owner_reads) == owners
+        assert len(owner_reads) <= len(owners)
+    assert memo_left is False

@@ -6,6 +6,7 @@ import logging
 import re
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -268,6 +269,34 @@ _inspections: contextvars.ContextVar[dict[str, _Inspection] | None] = contextvar
 )
 
 
+_INSPECTED_MAX_ENTRIES = 512
+_INSPECTED_MAX_SQL_BYTES = 16384
+_inspected: OrderedDict[str, _Inspection] = OrderedDict()
+_INSPECTED_LOCK = threading.Lock()
+
+
+def _cacheable_text(sql: str) -> bool:
+    return len(sql) <= _INSPECTED_MAX_SQL_BYTES and len(sql.encode("utf-8", "surrogatepass")) <= _INSPECTED_MAX_SQL_BYTES
+
+
+def _remembered(sql: str) -> _Inspection | None:
+    with _INSPECTED_LOCK:
+        found = _inspected.get(sql)
+        if found is not None:
+            _inspected.move_to_end(sql)
+        return found
+
+
+def _remember(sql: str, inspection: _Inspection) -> None:
+    if not isinstance(inspection.parsed, ParsedSql):
+        return
+    with _INSPECTED_LOCK:
+        _inspected[sql] = inspection
+        _inspected.move_to_end(sql)
+        while len(_inspected) > _INSPECTED_MAX_ENTRIES:
+            _inspected.popitem(last=False)
+
+
 @contextmanager
 def inspection_scope() -> Iterator[None]:
     token = _inspections.set({})
@@ -281,12 +310,17 @@ def _inspect(sql: str) -> _Inspection:
     memo = _inspections.get()
     if memo is not None and sql in memo:
         return memo[sql]
-    try:
-        document = _serialize(sql)
-    except Exception as exc:
-        _warn_serialize_failure(exc)
-        raise _SerializeFailed from exc
-    inspection = _Inspection(_parsed(sql, document), _base_table_names(document))
+    cacheable = _cacheable_text(sql)
+    inspection = _remembered(sql) if cacheable else None
+    if inspection is None:
+        try:
+            document = _serialize(sql)
+        except Exception as exc:
+            _warn_serialize_failure(exc)
+            raise _SerializeFailed from exc
+        inspection = _Inspection(_parsed(sql, document), _base_table_names(document))
+        if cacheable:
+            _remember(sql, inspection)
     if memo is not None:
         memo[sql] = inspection
     return inspection
