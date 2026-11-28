@@ -26,10 +26,11 @@ const FAILED = 'That didn’t work. Try again.'
 
 const SIGN_IN_FAILED = 'Sign-in didn’t finish. Try again.'
 
+const returnedConnected = (sourceId: string | null | undefined): boolean =>
+  Boolean(sourceId) && returnParams().get('connected') === sourceId
+
 const justConnected = (sourceId: string | null | undefined): boolean =>
-  Boolean(sourceId) &&
-  returnParams().get('connected') === sourceId &&
-  returnParams().get('attached') === '1'
+  returnedConnected(sourceId) && returnParams().get('attached') === '1'
 
 const signInFailed = (sourceId: string | null | undefined): boolean =>
   Boolean(sourceId) &&
@@ -89,6 +90,15 @@ export const ConnectionOfferCard = ({
   liveHref.current = current.href ?? liveHref.current
   const retry = useRef<() => void>(() => openConnect(liveHref.current))
   const liveSource = current.source_id
+  const refetch = live.refetch
+  const agentId = card.agent_id ?? null
+  const reread = useRef('')
+  useEffect(() => {
+    if (!liveSource || reread.current === liveSource || !returnedConnected(liveSource)) return
+    reread.current = liveSource
+    void refetch()
+    host?.onConnectionsChanged(agentId)
+  }, [liveSource, refetch, host, agentId])
   useEffect(() => {
     if (!liveSource || liveSource === card.source_id) return
     if (justConnected(liveSource)) setUndoable(true)
