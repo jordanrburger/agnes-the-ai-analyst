@@ -290,7 +290,7 @@
   }
   var FIT_SCAN_MAX = 6000;
   var FIT_MAX_HEIGHT = 200000;
-  var VIEWPORT_UNIT = /(^|[^a-z0-9_-])-?[0-9.]+(d|s|l)?vh\b/i;
+  var VIEWPORT_UNIT = /(^|[^a-z0-9_-])-?[0-9.]+(d|s|l)?(vh|vb|vmin|vmax)\b/i;
   var LAYOUT_PROPS = ["height", "min-height", "max-height", "block-size", "min-block-size", "max-block-size",
     "top", "bottom", "inset", "inset-block", "inset-block-start", "inset-block-end", "flex-basis",
     "grid-template-rows", "grid-auto-rows"];
@@ -346,11 +346,12 @@
   function rulesKind(rules) {
     for (var i = 0; i < rules.length; i++) {
       var rule = rules[i];
-      var nested = rule.cssRules && rule.cssRules.length ? rulesKind(rule.cssRules) : "";
+      var inner = rule.styleSheet ? attempt(function () { return rule.styleSheet.cssRules; }) : rule.cssRules;
+      var nested = inner && inner.length ? rulesKind(inner) : "";
       if (nested) { return nested; }
       if (!rule.style) { continue; }
       var selector = String(rule.selectorText || "");
-      if (/agnes|pub-|rv-/i.test(selector)) { continue; }
+      if (/[.#](agnes|pub-|rv-)/i.test(selector)) { continue; }
       var kind = declarationKind(rule.style, function () { return selectsRoot(selector); });
       if (kind) { return kind; }
     }
@@ -358,7 +359,7 @@
   }
 
   function authorStyleKind() {
-    var sheets = document.styleSheets;
+    var sheets = Array.prototype.slice.call(document.styleSheets).concat(document.adoptedStyleSheets || []);
     for (var i = 0; i < sheets.length; i++) {
       var owner = sheets[i].ownerNode;
       if (owner && owner.nodeType === 1 && owner.hasAttribute("data-agnes-chrome")) { continue; }
@@ -484,7 +485,12 @@
         if (fitView) { attempt(rebaseChrome); }
       }).observe(document.documentElement, { childList: true, subtree: true });
     }
-    new MutationObserver(recheckFit).observe(document.documentElement,
+    new MutationObserver(function (records) {
+      for (var r = 0; r < records.length; r++) {
+        var target = records[r].target;
+        if (target !== document.documentElement && !agnesOwned(target)) { recheckFit(); return; }
+      }
+    }).observe(document.documentElement,
       { attributes: true, subtree: true, attributeFilter: ["open", "hidden", "class", "style"] });
     ["load", "transitionend", "animationend"].forEach(function (name) {
       document.addEventListener(name, recheckFit, true);

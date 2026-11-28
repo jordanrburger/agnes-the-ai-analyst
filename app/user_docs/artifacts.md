@@ -2297,11 +2297,14 @@ inside the viewer: **Enter password** opens the password page, and once it is
 unlocked you are back in the viewer.
 
 On a phone or tablet the whole page scrolls with the artifact, so the browser's
-toolbar can hide while you read, as it does on other sites. An artifact whose
-layout depends on the screen height, or that has parts pinned in place while
-the rest scrolls, keeps scrolling inside its own frame instead, so its layout
-never breaks; so does any artifact while a side panel is open beside it on a
-tablet, and while it is presented.
+toolbar can hide while you read, as it does on other sites. This works for
+artifacts with a simple layout. An artifact whose layout depends on the screen
+height, that has parts pinned in place while the rest scrolls, that sets the
+height of its page or uses percentage heights, that has a box which clips or
+scrolls its own content, or that has collapsible sections or dialogs keeps
+scrolling inside its own frame instead, so none of its content is cut off; so
+does any artifact while a side panel is open beside it on a tablet, and while
+it is presented.
 
 An artifact with live data shows when its data was last updated next to the
 **Live data** mark; that menu has **Refresh data**, or says when the next
