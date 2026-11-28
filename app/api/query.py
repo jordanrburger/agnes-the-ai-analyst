@@ -2213,7 +2213,7 @@ class _StepTimings:
 
     def audit_params(self) -> dict[str, int]:
         params = {step: int(seconds * 1000) for step, seconds in self._seconds.items()}
-        params["cpu_ms"] = max(0, int((time.thread_time() - self._cpu_started) * 1000))
+        params["thread_cpu_ms"] = max(0, int((time.thread_time() - self._cpu_started) * 1000))
         return params
 
 

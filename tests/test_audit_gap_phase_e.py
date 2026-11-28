@@ -69,20 +69,6 @@ def _last_audit_row(action):
         conn.close()
 
 
-def _last_audit_params(action):
-    import json
-
-    conn = get_system_db()
-    try:
-        raw = conn.execute(
-            "SELECT params FROM audit_log WHERE action = ? ORDER BY timestamp DESC LIMIT 1",
-            [action],
-        ).fetchone()[0]
-        return json.loads(raw) if isinstance(raw, str) else raw
-    finally:
-        conn.close()
-
-
 # ---------------------------------------------------------------------------
 # catalog.list
 # ---------------------------------------------------------------------------
@@ -326,9 +312,15 @@ class TestQueryLocalAudit:
         assert row[0] == "admin1"
         assert row[1] == "query.local"
         assert row[3] == "success"
-        params = _last_audit_params("query.local")
+        activity = c.get(
+            "/api/admin/activity",
+            params={"trail": "audit", "action_prefix": "query.local", "since_minutes": 10, "limit": 1},
+            headers=admin_user,
+        )
+        assert activity.status_code == 200, activity.text
+        params = activity.json()["rows"][0]["params"]
         steps = ["access_ms", "connect_ms", "gate_ms", "execute_ms", "serialize_ms", "validate_ms"]
-        for key in [*steps, "cpu_ms"]:
+        for key in [*steps, "thread_cpu_ms"]:
             assert isinstance(params[key], int) and params[key] >= 0, (key, params)
         assert "inputs_ms" not in params
         assert sum(params[key] for key in steps) <= params["duration_ms"] + 1, params
