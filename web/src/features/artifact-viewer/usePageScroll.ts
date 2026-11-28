@@ -72,13 +72,15 @@ export function usePageScroll({
   const lastY = useRef(0)
   const shownIn = useRef<HTMLIFrameElement | null>(null)
 
+  const latest = useRef<HTMLIFrameElement | null>(null)
   const wrappers = useRef(new WeakMap<FrameRef, FrameRef>())
   const track = useCallback((inner: FrameRef) => {
     const known = wrappers.current.get(inner)
     if (known) return known
     const wrapped: FrameRef = (node) => {
       inner(node)
-      setFrame(node)
+      latest.current = node
+      queueMicrotask(() => setFrame(latest.current))
     }
     wrappers.current.set(inner, wrapped)
     return wrapped
