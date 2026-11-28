@@ -1694,8 +1694,15 @@ An entry may also carry `"reader_filters": ["country"]` and
   same arguments, under the same reader credential, reaches the upstream once and
   each entry gets its own copy of the answer; every entry still runs its own
   admission, gate, budget reservation, redaction and audit row. A call that fails,
-  answers with an error or is over the size limit is not shared, nor is any page
-  of a cursor-paged fetch. One refresh keeps at most `max_fetch_run_bytes` of
+  answers with an error or is over the size limit is not shared. A cursor-paged
+  fetch is shared as a whole: when several entries declare the same fetch (same
+  source, tool, resolved arguments, paging and extraction), the first walks the
+  pages and records each raw answer, and the others replay that walk page by
+  page through their own checks. A walk is kept only when it finished complete;
+  a follower whose call for a page differs from the recorded one (another
+  credential, another byte allowance) walks the whole fetch again from page one
+  with its own cursors, so a cursor is never sent upstream by an entry that did
+  not receive it. One refresh keeps at most `max_fetch_run_bytes` of
   shared answers, each charged seven times its size; an answer that does not
   fit still reaches the calls already waiting for it but is not kept, and once
   the store is full new calls go to the upstream unshared. An input built
