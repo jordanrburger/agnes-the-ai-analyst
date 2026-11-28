@@ -48,6 +48,7 @@ export function scrollTarget(view: PageViewport, request: ScrollIntoRequest): nu
           : null
       : request.block
   if (block === null) return null
+  if (block === 'start' && request.top <= 0) return 0
   const delta =
     block === 'start'
       ? top - view.barBottom
@@ -66,6 +67,11 @@ export function heightReport(message: Record<string, unknown>): HeightReport | n
   const height = Math.ceil(message.h)
   if (height <= 0 || height > MAX_HEIGHT) return { height: 0, fit: false }
   return { height, fit: message.fit === true }
+}
+
+export function fitFrom(message: Record<string, unknown>): number | null {
+  if (message.type !== 'pub-fit-from' || !finite(message.y)) return null
+  return Math.max(0, Math.round(message.y))
 }
 
 export function scrollIntoRequest(message: Record<string, unknown>): ScrollIntoRequest | null {

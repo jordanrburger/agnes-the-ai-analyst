@@ -1643,8 +1643,10 @@
     }
     if (data.type === "pub-reveal" && typeof data.tid === "string") { reveal(data.tid); }
     if (data.type === "pub-fit" && event.source === window.parent && event.origin === ORIGIN) {
+      var wasFit = fitView !== null;
       fitView = data.on === true && isFinite(data.top) && isFinite(data.bottom) ?
         { top: Number(data.top), bottom: Number(data.bottom) } : null;
+      if (!wasFit && fitView && lastReveal && Date.now() - lastReveal.at < REVEAL_REPLAY_MS) { reveal(lastReveal.tid); }
     }
     if (data.type === "pub-config" && event.source === window.parent && event.origin === ORIGIN) {
       mayComment = data.comment === true;
@@ -1878,7 +1880,10 @@
   }
 
   var revealTimer = null;
+  var lastReveal = null;
+  var REVEAL_REPLAY_MS = 3000;
   function reveal(tid) {
+    lastReveal = { tid: tid, at: Date.now() };
     var marks = document.querySelectorAll(MARKS);
     var hits = [];
     for (var i = 0; i < marks.length; i++) {

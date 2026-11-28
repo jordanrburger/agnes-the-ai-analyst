@@ -1254,7 +1254,6 @@ export function useArtifactViewer(
   const scrollFeed = useMemo(() => new ScrollFeed(), [])
   const pageScroll = usePageScroll({
     eligible: !presenting && !comparing && (narrow || (panel === null && !contentsOpen)),
-    offset: () => scrolled.current,
     onOffset: (y) => {
       scrolled.current = y
       scrollFeed.set(0)

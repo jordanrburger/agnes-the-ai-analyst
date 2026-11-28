@@ -486,9 +486,26 @@
     return result;
   }
 
+  function settleAt(y) {
+    var done = false;
+    function apply() {
+      if (done || fitView) { return; }
+      nativeScrollTo.call(window, 0, y);
+    }
+    function finish() {
+      apply();
+      done = true;
+      window.removeEventListener("resize", apply);
+    }
+    apply();
+    window.addEventListener("resize", apply);
+    window.setTimeout(finish, 600);
+  }
+
   function setFit(message) {
     var on = message.on === true && isFinite(message.top) && isFinite(message.bottom);
     fitView = on ? { top: Number(message.top), bottom: Number(message.bottom) } : null;
+    if (!on && typeof message.y === "number" && isFinite(message.y) && message.y > 0) { settleAt(message.y); }
     window.scrollTo = fitScrollTo;
     window.scroll = fitScrollTo;
     window.scrollBy = fitScrollBy;
@@ -513,6 +530,7 @@
     if (!message || typeof message !== "object") { return; }
     if (message.type === "pub-fit-ask") { askFit(); }
     else if (message.type === "pub-fit") { setFit(message); }
+    else if (message.type === "pub-fit-prepare") { post({ type: "pub-fit-from", y: Math.max(0, Math.round(window.pageYOffset || 0)) }); }
   });
 
   announce(false);
