@@ -1869,42 +1869,6 @@
       "reason": "The search sits inside a table or list an answer drew in the chat; it belongs to that one answer in the transcript, not to a page, and ends when the person leaves the chat."
     }
   },
-  "truncated-text-can-be-read": {
-    "features/admin-server-config/BrandPreview.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: truncated text whose full value is not a plain expression yet."
-    },
-    "features/artifacts-filters/columns.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: truncated text whose full value is not a plain expression yet."
-    },
-    "features/artifacts-filters/DesignSystems.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: truncated text whose full value is not a plain expression yet."
-    },
-    "features/artifacts-filters/TagsField.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: truncated text whose full value is not a plain expression yet."
-    },
-    "features/dashboard/IssueDetails.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: truncated text whose full value is not a plain expression yet."
-    },
-    "features/library-classic/DraftsGroup.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: truncated text whose full value is not a plain expression yet."
-    },
-    "features/library/DraftsGroup.tsx": {
-      "kind": "debt",
-      "count": 1,
-      "reason": "Written before the principle: truncated text whose full value is not a plain expression yet."
-    }
-  },
+  "truncated-text-can-be-read": {},
   "field-errors-at-the-field": {}
 }

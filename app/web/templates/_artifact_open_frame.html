@@ -8,8 +8,10 @@
     };
     if (identityNow() !== open.identity) return;
     const hints = ['pub-data', 'pub-data-progress', 'pub-data-disconnected'];
+    const scheme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
     const early = {
       ...open.frame,
+      src: `${open.frame.src}&scheme=${scheme}`,
       artifact: open.artifact,
       identity: open.identity,
       hash: open.hash,
