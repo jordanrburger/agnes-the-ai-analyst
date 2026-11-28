@@ -65,6 +65,15 @@ function Source({ item, now, onOpen }: { item: RunCardItem; now: number; onOpen:
   )
 }
 
+function SplitMeta({ word, children }: { word: string; children: ReactNode }) {
+  return (
+    <p className="run-card__meta run-card__meta--split">
+      <span>{word}</span>
+      <span className="run-card__meta-from">{children}</span>
+    </p>
+  )
+}
+
 function Runs({
   items,
   now,
@@ -188,12 +197,14 @@ function Question({ card, on, api }: { card: RunCardData; on: RunCardHandlers; a
   const oneClick = useCardFix(api, item)
   const asked = (item.error && item.error.text) || item.summary || ''
   return (
-    <Note tone="warn" actions={questionActions(item, on, card.live, oneClick)}>
+    <Note
+      tone="warn"
+      actions={card.covered ? undefined : questionActions(item, on, card.live, oneClick)}
+    >
       <div className="run-card__note">
-        <p className="run-card__meta">
-          {`${STATUS_WORDS['needs-you']} · `}
+        <SplitMeta word={STATUS_WORDS['needs-you']}>
           <Source item={item} now={card.now} onOpen={() => on.onDetails(item.run_id)} />
-        </p>
+        </SplitMeta>
         <h3 className="run-card__title">
           {plainPreview(item.headline || item.schedule_name || 'A run needs you')}
         </h3>
@@ -213,8 +224,9 @@ function failedActions(card: RunCardData, on: RunCardHandlers, oneClick: CardFix
     actions.push({ label: fix.label, href: fix.href, target: '_top' })
   if (last.schedule_id && last.schedule_name && card.live && !fix && !card.busy)
     actions.push({ label: 'Run again', onClick: () => on.onRunAgain(last) })
-  if (card.items.length > 1)
-    actions.push({ label: card.expanded ? 'Hide the runs' : 'Show the runs', onClick: on.onToggle })
+  const toggle = { label: card.expanded ? 'Hide the runs' : 'Show the runs', onClick: on.onToggle }
+  if (card.covered) return card.items.length > 1 ? [toggle] : []
+  if (card.items.length > 1) actions.push(toggle)
   return actions
 }
 
@@ -232,10 +244,9 @@ function Failed({ card, on, api }: { card: RunCardData; on: RunCardHandlers; api
         {multiple ? (
           <Meta word={failedWord(card.items, card.now)} rest={name} />
         ) : (
-          <p className="run-card__meta">
-            {`${STATUS_WORDS.failed} · `}
+          <SplitMeta word={STATUS_WORDS.failed}>
             <Source item={last} now={card.now} onOpen={() => on.onDetails(last.run_id)} />
-          </p>
+          </SplitMeta>
         )}
         <h3 className="run-card__title">{reason || `${name} did not finish`}</h3>
         {fix && !fix.href ? <p className="run-card__text">{`To fix: ${fix.label}`}</p> : null}
@@ -348,7 +359,11 @@ function Live({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
   return (
     <Note
       tone="warn"
-      actions={canStop ? [{ label: 'Stop', onClick: () => setConfirming(true) }] : undefined}
+      actions={
+        canStop && !card.covered
+          ? [{ label: 'Stop', onClick: () => setConfirming(true) }]
+          : undefined
+      }
     >
       <div className="run-card__note">
         <Meta word={STATUS_WORDS.stuck} rest={ran} />

@@ -124,7 +124,9 @@ export function RunDetail({
         </div>
       )}
       {facts ? null : <h3 className="agent-panel-run__title">{runTitle(run, schedule, owner)}</h3>}
-      {headline && !facts ? <p className="agent-panel-run__headline">{headline}</p> : null}
+      {headline && !facts && (!failed || headline.trim() !== (error?.text ?? '').trim()) ? (
+        <p className="agent-panel-run__headline">{headline}</p>
+      ) : null}
       {!facts && findings && findings.trim() !== (headline ?? '').trim() ? (
         <div className="agent-panel-run__findings">
           <ProseBlock source={findings} />
@@ -141,32 +143,17 @@ export function RunDetail({
           ))}
         </ul>
       ) : null}
-      {facts ? (
-        <>
-          <p className="agent-panel-run__facts-line">
-            {[
-              runTone(reported).label,
-              took ?? (run.status === 'running' && run.started_at ? elapsed(run.started_at) : null),
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </p>
-          {review.length > 0 ? (
-            <FactList layout="columns" label="Review of its answer" facts={review} />
-          ) : null}
-        </>
-      ) : (
-        <FactList
-          layout="columns"
-          facts={[
-            { label: 'Status', value: runTone(reported).label },
-            ...(took || (run.status === 'running' && run.started_at)
-              ? [{ label: 'Duration', value: took ?? elapsed(run.started_at!) }]
-              : []),
-            ...review,
-          ]}
-        />
-      )}
+      <p className="agent-panel-run__facts-line">
+        {[
+          runTone(reported).label,
+          took ?? (run.status === 'running' && run.started_at ? elapsed(run.started_at) : null),
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+      </p>
+      {review.length > 0 ? (
+        <FactList layout="columns" label="Review of its answer" facts={review} />
+      ) : null}
       {failed && facts ? (
         <div className="agent-panel-run__fixes">
           {issue ? (
