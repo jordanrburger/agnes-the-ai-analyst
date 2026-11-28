@@ -132,12 +132,7 @@ export function usePageScroll({
       const next = heightReport(msg)
       if (next) {
         const shown = reportRef.current
-        if (
-          activeRef.current &&
-          shown &&
-          next.fit &&
-          guard.note(shown.height, next.height, next.reader)
-        ) {
+        if (activeRef.current && shown && next.fit && guard.note(shown.height, next.height)) {
           setLooping(true)
           return
         }
