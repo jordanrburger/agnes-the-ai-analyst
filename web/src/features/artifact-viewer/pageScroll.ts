@@ -12,6 +12,7 @@ export interface PageViewport {
 export interface HeightReport {
   height: number
   fit: boolean
+  reader: boolean
 }
 
 export interface ScrollIntoRequest {
@@ -65,8 +66,9 @@ function finite(value: unknown): value is number {
 export function heightReport(message: Record<string, unknown>): HeightReport | null {
   if (message.type !== 'pub-height' || !finite(message.h)) return null
   const height = Math.ceil(message.h)
-  if (height <= 0 || height > MAX_HEIGHT) return { height: 0, fit: false }
-  return { height, fit: message.fit === true }
+  const reader = message.reader === true
+  if (height <= 0 || height > MAX_HEIGHT) return { height: 0, fit: false, reader }
+  return { height, fit: message.fit === true, reader }
 }
 
 export function fitFrom(message: Record<string, unknown>): number | null {
@@ -90,7 +92,7 @@ export function scrollIntoRequest(message: Record<string, unknown>): ScrollIntoR
 }
 
 export interface LoopGuard {
-  note: (applied: number, next: number) => boolean
+  note: (applied: number, next: number, reader?: boolean) => boolean
   reset: () => void
 }
 
@@ -98,9 +100,9 @@ export function loopGuard(): LoopGuard {
   let growth = 0
   let streak = 0
   return {
-    note: (applied, next) => {
+    note: (applied, next, reader = false) => {
       const grew = next - applied
-      if (grew <= 0) {
+      if (grew <= 0 || reader) {
         streak = 0
         growth = 0
         return false

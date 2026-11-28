@@ -32,6 +32,13 @@ describe('loopGuard', () => {
     expect(guard.note(1032, 1048)).toBe(true)
   })
 
+  it('lets a reader open equal sections one after another', () => {
+    const guard = loopGuard()
+    expect(guard.note(1000, 1300, true)).toBe(false)
+    expect(guard.note(1300, 1600, true)).toBe(false)
+    expect(guard.note(1600, 1900, true)).toBe(false)
+  })
+
   it('lets content that grows by different amounts through', () => {
     const guard = loopGuard()
     expect(guard.note(1000, 1300)).toBe(false)
@@ -45,6 +52,7 @@ describe('heightReport', () => {
     expect(heightReport({ type: 'pub-height', h: 500_000, fit: true })).toEqual({
       height: 0,
       fit: false,
+      reader: false,
     })
   })
 })

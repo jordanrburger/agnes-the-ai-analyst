@@ -384,6 +384,26 @@
     return bottom;
   }
 
+  function highestEdge(parent, depth) {
+    var top = 0;
+    for (var i = 0; i < parent.children.length; i++) {
+      var el = parent.children[i];
+      var style = window.getComputedStyle(el);
+      if (style.display === "none" || style.position === "fixed" || agnesOwned(el)) { continue; }
+      var edge = style.display === "contents" ?
+        (depth < 32 ? highestEdge(el, depth + 1) : 0) :
+        el.getBoundingClientRect().top - px(style.marginTop);
+      if (edge < top) { top = edge; }
+    }
+    return top;
+  }
+
+  function aboveOrigin() {
+    var body = document.body;
+    if (!body || !body.children.length) { return 0; }
+    return Math.ceil(Math.max(0, -(highestEdge(body, 0) + (window.pageYOffset || 0))));
+  }
+
   function contentHeight() {
     var root = document.documentElement;
     var body = document.body;
@@ -461,13 +481,20 @@
     attempt(followTarget);
   }
 
+  var READER_MS = 1500;
+  var readerAt = 0;
+  ["touchstart", "pointerdown", "keydown", "click"].forEach(function (name) {
+    window.addEventListener(name, function () { readerAt = Date.now(); }, { capture: true, passive: true });
+  });
+
   function reportFit() {
     fitFrame = 0;
     if (!fitAsked || !document.body) { attempt(followTarget); return; }
     if (!fitUnsafe && attempt(ownScroller)) { fitUnsafe = "scroller"; }
-    var height = Math.max(attempt(contentHeight) || 0, attempt(renderedHeight) || 0);
+    var height = Math.max(attempt(contentHeight) || 0, attempt(renderedHeight) || 0) + (attempt(aboveOrigin) || 0);
     var fits = !fitUnsafe && height > 0 && height <= FIT_MAX_HEIGHT;
     var message = { type: "pub-height", h: height, fit: fits };
+    if (Date.now() - readerAt < READER_MS) { message.reader = true; }
     if (!fits) { message.why = fitUnsafe || "size"; }
     var key = JSON.stringify(message);
     if (key === fitSent) { attempt(followTarget); return; }
