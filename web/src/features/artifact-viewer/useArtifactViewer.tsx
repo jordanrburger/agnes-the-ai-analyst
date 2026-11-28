@@ -40,6 +40,7 @@ import {
   takeSnapshot,
 } from './earlyFrame'
 import { accessRequestHref, embedSrc, pageFrameKey, readingFrameKey } from './embed'
+import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import { GuestsDialog } from './GuestsDialog'
 import { READING_FRAME_SANDBOX, readerOrigin } from './frames'
 import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
@@ -302,6 +303,7 @@ export function useArtifactViewer(
   const narrow = useNarrow('(max-width: 767px)')
   const queryClient = useQueryClient()
   const [early] = useState(() => (enabled ? matchEarlyFrame(id, window.location) : null))
+  const scheme = useMotionEnv().dark ? 'dark' : 'light'
   const [adopted, setAdopted] = useState<HTMLIFrameElement | null>(null)
   const prepared = useMemo(
     () =>
@@ -2630,6 +2632,7 @@ export function useArtifactViewer(
                   reading: true,
                   utm: campaign,
                   lang,
+                  scheme,
                   hash: documentHash(window.location.hash),
                 })
               }
@@ -2770,6 +2773,7 @@ export function useArtifactViewer(
                   reading: true,
                   utm: campaign,
                   lang,
+                  scheme,
                   hash: documentHash(window.location.hash),
                   onTicket: (value) => setTicket({ key: `${showing}`, value }),
                 },
