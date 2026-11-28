@@ -140,7 +140,9 @@ def parse_quantiles(text: str, flag: str) -> tuple[tuple[float, int], ...]:
     try:
         knots = tuple((float(u), int(v)) for u, v in (part.split(":") for part in str(text).split(",")))
     except ValueError:
-        raise SystemExit(f"{flag} must be comma-separated quantile:bytes pairs, e.g. 0:1000,0.5:7000,1:400000")
+        raise SystemExit(
+            f"{flag} must be comma-separated quantile:bytes pairs, e.g. 0:1000,0.5:7000,1:400000"
+        ) from None
     us = [u for u, _ in knots]
     sizes = [v for _, v in knots]
     if (
@@ -1186,7 +1188,7 @@ def check_target(args: argparse.Namespace) -> str:
     try:
         parsed.port
     except ValueError:
-        raise SystemExit("--base-url has an invalid port")
+        raise SystemExit("--base-url has an invalid port") from None
     host = (parsed.hostname or "").lower()
     if parsed.scheme not in ("http", "https") or not host:
         raise SystemExit("--base-url must be an http(s) URL with a host")
@@ -1249,7 +1251,7 @@ def build_steps(args: argparse.Namespace) -> list[Step]:
         try:
             rates = [float(part) for part in str(args.steps).split(",") if part.strip()]
         except ValueError:
-            raise SystemExit("--steps must be comma-separated numbers")
+            raise SystemExit("--steps must be comma-separated numbers") from None
         if not rates:
             raise SystemExit("--steps must list at least one rate")
         seconds = args.step_seconds

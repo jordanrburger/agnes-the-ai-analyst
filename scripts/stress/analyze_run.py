@@ -347,7 +347,9 @@ def lifetime_span(rows: list[dict[str, Any]], name: str, key: str, window_start:
 
 def containers(run: Run) -> dict[str, Any]:
     low, high = run.load_start.timestamp(), run.load_end.timestamp()
-    rows = [r for r in jsonl(run.dir / "sampler.jsonl") if low <= r["t"] <= high]
+    every_row = jsonl(run.dir / "sampler.jsonl")
+    rows = [r for r in every_row if low <= r["t"] <= high]
+    before_load = [r for r in every_row if r["t"] < low]
     if len(rows) < 3:
         return {}
     measured = sorted(
@@ -377,7 +379,13 @@ def containers(run: Run) -> dict[str, Any]:
         samples = [r["c"][name] for r in own]
         periods = lifetime_delta(own, name, "nr_periods", run.load_start)
         usage, usage_from = lifetime_span(own, name, "usage_usec", run.load_start)
-        lifetimes = sorted({s["started"] for s in samples})
+        lifetimes = {s["started"] for s in samples}
+        previous_lifetime = next(
+            (r["c"][name]["started"] for r in reversed(before_load) if name in r["c"]),
+            None,
+        )
+        if previous_lifetime is not None:
+            lifetimes.add(previous_lifetime)
         result[name] = {
             "cgroup": all(s.get("cgroup", True) for s in samples),
             "cores": round(usage / 1e6 / max(1.0, own[-1]["t"] - usage_from), 2),
@@ -494,6 +502,12 @@ def analyze(directory: Path) -> dict[str, Any]:
         missing.append("health_coverage")
     if out.get("gen_interrupted"):
         missing.append("generator_interrupted")
+    try:
+        snapshot = json.loads((run.dir / "health-1h.json").read_text())
+    except (OSError, ValueError):
+        snapshot = None
+    if not (isinstance(snapshot, dict) and isinstance(snapshot.get("freshness"), dict)):
+        missing.append("health_snapshot")
     collection_errors = run.dir / "collection-errors.txt"
     if collection_errors.exists() and collection_errors.read_text().strip():
         missing.extend(f"collect:{line}" for line in collection_errors.read_text().split())
