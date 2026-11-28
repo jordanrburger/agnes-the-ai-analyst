@@ -95,6 +95,22 @@ def test_a_requested_job_limits_the_run_to_its_proposals(job, chat_runtime, monk
     assert seen["proposal_ids"] == ["prop_1", "prop_2"]
 
 
+def test_a_requested_job_waits_for_a_check_run_in_progress(job, chat_runtime, monkeypatch):
+    from app.worker.registry import Deferred
+    from src.corporate_memory.check_runner import RUN_IN_PROGRESS
+
+    monkeypatch.setattr("app.auth.system_users.ensure_memory_check_runner_user", lambda: None)
+    monkeypatch.setattr("app.worker.kinds_corporate_memory._build_extractor", lambda: object())
+    monkeypatch.setattr(job, "_catalog", lambda _runner: object())
+    monkeypatch.setattr("src.corporate_memory.check_runner.run_checks", lambda **kwargs: dict(RUN_IN_PROGRESS))
+    waited = job.run_corporate_memory_checks({"proposal_ids": ["prop_1"]})
+    assert isinstance(waited, Deferred) and waited.payload == {"proposal_ids": ["prop_1"], "busy_waits": 1}
+    assert (
+        job.run_corporate_memory_checks({"proposal_ids": ["prop_1"], "busy_waits": job.BUSY_WAITS}) == RUN_IN_PROGRESS
+    )
+    assert job.run_corporate_memory_checks({}) == RUN_IN_PROGRESS
+
+
 def test_the_catalog_lists_registered_tables_and_metrics(monkeypatch):
     from types import SimpleNamespace
 

@@ -22,6 +22,7 @@ const entry = (patch: Partial<CatalogEntry>): CatalogEntry => ({
   connected_source_id: null,
   connected_enabled: null,
   verified_note: null,
+  endpoint_params: [],
   ...patch,
 })
 
@@ -74,7 +75,7 @@ const WRITE_TOOL: DiscoveredTool = {
   readOnly: false,
 }
 const GROUPS = [
-  { id: 'g-all', name: 'Everyone' },
+  { id: 'g-all', name: 'Everyone', is_system: true },
   { id: 'g-eng', name: 'Engineering' },
 ] as Group[]
 
@@ -101,10 +102,12 @@ function fakeClient(patch: Partial<McpSourcesApi> = {}): Client {
     create: vi.fn(async () => 'new-id'),
     setSecret: vi.fn(async () => undefined),
     introspect: vi.fn(async () => [READ_TOOL, WRITE_TOOL]),
-    registerTool: vi.fn(async () => undefined),
-    adoptExistingTool: vi.fn(async () => undefined),
     groups: vi.fn(async () => GROUPS),
-    grant: vi.fn(async () => ({ granted: 1, alreadyGranted: 0, total: 1, adminOnly: 1 })),
+    enable: vi.fn(async () => ({
+      access: {},
+      discovery: { attempted: true, listed: 2, registered: 2 },
+      grants: { added: 2, removed: 0, updated: 0 },
+    })),
     registerOAuthClient: vi.fn(async () => ({ source_id: 'new-id' })),
     setOAuthClient: vi.fn(async () => undefined),
   } as unknown as McpSourcesApi
@@ -244,7 +247,7 @@ describe('browsing the catalog', () => {
 })
 
 describe('connecting a server that needs no credentials', () => {
-  it('registers it, lets the admin pick tools, then groups, then confirms what happened', async () => {
+  it('registers it, tests the connection, enables it for Everyone and reports the tools found', async () => {
     const client = fakeClient()
     const { onClose, onChanged } = mount(client)
     await openForm('Fetch')
@@ -254,7 +257,7 @@ describe('connecting a server that needs no credentials', () => {
     ).toHaveAttribute('href', 'https://linear.app/docs')
     await click('Connect')
 
-    await screen.findByText('Fetch: choose tools')
+    await screen.findByText('Enable Fetch')
     expect(client.create).toHaveBeenCalledWith({
       name: 'fetch',
       transport: 'http',
@@ -265,34 +268,21 @@ describe('connecting a server that needs no credentials', () => {
     })
     expect(client.introspect).toHaveBeenCalledWith('new-id')
     expect(client.setSecret).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Everyone' })).toBeChecked())
+    expect(screen.getByRole('checkbox', { name: 'Engineering' })).not.toBeChecked()
+    expect(screen.getByRole('switch', { name: 'Allow write tools' })).not.toBeChecked()
 
-    const read = screen.getByRole('checkbox', { name: /list_issues/ })
-    const write = screen.getByRole('checkbox', { name: /create_issue/ })
-    expect(read).toBeChecked()
-    expect(write).not.toBeChecked()
-    expect(screen.getByText('writes')).toBeInTheDocument()
-    expect(screen.getByText('1 of 2 on')).toBeInTheDocument()
-
-    await click('Continue')
-    await screen.findByText('Fetch: who can use it?')
-    expect(client.registerTool).toHaveBeenCalledTimes(1)
-    expect(client.registerTool).toHaveBeenCalledWith('new-id', READ_TOOL)
-
-    await userEvent.click(await screen.findByRole('checkbox', { name: 'Engineering' }))
-    await click('Grant access')
-    await screen.findByText(/1 tool registered and shared with 1 group/)
-    expect(client.grant).toHaveBeenCalledWith('new-id', 'g-eng')
+    await click('Enable')
+    await screen.findByText('Enabled for Everyone. 2 tools found.')
+    expect(client.enable).toHaveBeenCalledWith('new-id', ['g-all'], false)
+    expect(
+      screen.getByText('Write tools are off. Turn them on from the source page.'),
+    ).toBeInTheDocument()
     expect(setupProgress()).toEqual([
       ['Connect', 'complete', false],
-      ['Choose tools', 'complete', false],
-      ['Who can use it', 'complete', false],
+      ['Enable', 'complete', false],
       ['Done', 'active', true],
     ])
-    expect(
-      screen.getByText(
-        "1 write tool stays admin-only until you allow it one by one from the source's page.",
-      ),
-    ).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Open Fetch' })).toHaveAttribute(
       'href',
       '/admin/mcp-sources/new-id',
@@ -311,97 +301,46 @@ describe('connecting a server that needs no credentials', () => {
     expect(screen.queryByRole('list', { name: 'Setup progress' })).toBeNull()
 
     await openForm('Fetch')
-    const current = () =>
-      within(screen.getByRole('list', { name: 'Setup progress' }))
-        .getAllByRole('listitem')
-        .find(
-          (item) =>
-            item.querySelector('[aria-current="step"]') || item.matches('[aria-current="step"]'),
-        )
-    expect(current()).toHaveTextContent('Connect')
+    expect(setupProgress()[0]).toEqual(['Connect', 'active', true])
 
     await click('Connect')
-    await screen.findByText('Fetch: choose tools')
-    expect(current()).toHaveTextContent('Choose tools')
+    await screen.findByText('Enable Fetch')
+    expect(setupProgress()[1]).toEqual(['Enable', 'active', true])
   })
 
-  it('turns every tool on or off together, never writes by accident', async () => {
-    mount(fakeClient())
-    await openForm('Fetch')
-    await click('Connect')
-    await screen.findByText('Fetch: choose tools')
-    await click('None')
-    expect(screen.getByText('0 of 2 on')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('checkbox', { name: /create_issue/ }))
-    expect(screen.getByText('1 of 2 on')).toBeInTheDocument()
-    await click('Read-only tools')
-    expect(screen.getByRole('checkbox', { name: /create_issue/ })).not.toBeChecked()
-    expect(screen.getByRole('checkbox', { name: /list_issues/ })).toBeChecked()
-  })
-
-  it('filters a long tool list', async () => {
-    const many = Array.from({ length: 14 }, (_, i) => ({
-      ...READ_TOOL,
-      name: `tool_${i}`,
-      description: i === 3 ? 'finds invoices' : 'does a thing',
-    }))
-    mount(fakeClient({ introspect: vi.fn(async () => many) }))
-    await openForm('Fetch')
-    await click('Connect')
-    await screen.findByText('Fetch: choose tools')
-    await userEvent.type(screen.getByLabelText('Filter tools'), 'invoices')
-    expect(screen.getByRole('checkbox', { name: /tool_3/ })).toBeInTheDocument()
-    expect(screen.queryByRole('checkbox', { name: /tool_4/ })).toBeNull()
-  })
-
-  it('shows no tool filter for a short list', async () => {
-    mount(fakeClient())
-    await openForm('Fetch')
-    await click('Connect')
-    await screen.findByText('Fetch: choose tools')
-    expect(screen.queryByLabelText('Filter tools')).toBeNull()
-  })
-
-  it('keeps the source but registers nothing when every tool is left off, and says so', async () => {
+  it('sends the groups picked and the write switch', async () => {
     const client = fakeClient()
     mount(client)
     await openForm('Fetch')
     await click('Connect')
-    await screen.findByText('Fetch: choose tools')
-    await click('None')
-    await click('Continue')
-    expect(await screen.findByText(/No tools are turned on yet/)).toBeInTheDocument()
-    expect(client.registerTool).not.toHaveBeenCalled()
-    expect(client.groups).not.toHaveBeenCalled()
+    await screen.findByText('Enable Fetch')
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Everyone' })).toBeChecked())
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Everyone' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Engineering' }))
+    await userEvent.click(screen.getByRole('switch', { name: 'Allow write tools' }))
+    await click('Enable')
+    await screen.findByText('Enabled for Engineering. 2 tools found.')
+    expect(client.enable).toHaveBeenCalledWith('new-id', ['g-eng'], true)
+    expect(screen.getByText('Write tools are allowed.')).toBeInTheDocument()
   })
 
-  it('does not grant until a group is picked, and lets the admin skip with a clear result', async () => {
+  it('does not enable until a group is picked', async () => {
     const client = fakeClient()
     mount(client)
     await openForm('Fetch')
     await click('Connect')
-    await screen.findByText('Fetch: choose tools')
-    await click('Continue')
-    await screen.findByRole('checkbox', { name: 'Everyone' })
-    await click('Grant access')
-    expect(await screen.findByText('Pick at least one group, or skip for now.')).toBeInTheDocument()
-    expect(client.grant).not.toHaveBeenCalled()
-    await click('Skip for now')
-    expect(await screen.findByText(/no group can use Fetch yet/)).toBeInTheDocument()
-    expect(setupProgress()).toEqual([
-      ['Connect', 'complete', false],
-      ['Choose tools', 'complete', false],
-      ['Who can use it', 'upcoming', false],
-      ['Done', 'active', true],
-    ])
+    await screen.findByText('Enable Fetch')
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Everyone' })).toBeChecked())
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Everyone' }))
+    await click('Enable')
+    expect(await screen.findByText('Pick at least one group, or finish later.')).toBeInTheDocument()
+    expect(client.enable).not.toHaveBeenCalled()
   })
 
   it('points at the Access page when no groups exist yet', async () => {
     mount(fakeClient({ groups: vi.fn(async () => []) }))
     await openForm('Fetch')
     await click('Connect')
-    await screen.findByText('Fetch: choose tools')
-    await click('Continue')
     expect(await screen.findByText(/No groups exist yet/)).toBeInTheDocument()
     expect(
       screen.getByRole('link', { name: /^Open Access\s?\(opens in a new tab\)$/ }),
@@ -425,115 +364,99 @@ describe('connecting a server that needs no credentials', () => {
     expect(screen.queryByRole('button', { name: '← All servers' })).toBeNull()
 
     await click('Connect')
-    await screen.findByText('Fetch: choose tools')
+    await screen.findByText('Enable Fetch')
     expect(client.create).toHaveBeenCalledTimes(1)
   })
 
-  it('says a connected server reported no tools, and keeps it', async () => {
-    mount(fakeClient({ introspect: vi.fn(async () => []) }))
-    await openForm('Fetch')
-    await click('Connect')
-    expect(await screen.findByText(/It didn't report any tools/)).toBeInTheDocument()
-    expect(setupProgress()).toEqual([
-      ['Connect', 'complete', false],
-      ['Choose tools', 'upcoming', false],
-      ['Who can use it', 'upcoming', false],
-      ['Done', 'active', true],
-    ])
-  })
-
-  it('reports a registration failure with how many tools made it, and resumes', async () => {
-    const registerTool = vi
-      .fn()
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new ApiError('database is locked', 500))
-      .mockResolvedValue(undefined)
-    const client = fakeClient({
-      introspect: vi.fn(async () => [
-        READ_TOOL,
-        { ...READ_TOOL, name: 'two' },
-        { ...READ_TOOL, name: 'three' },
-      ]),
-      registerTool,
-    })
-    mount(client)
-    await openForm('Fetch')
-    await click('Connect')
-    await screen.findByText('Fetch: choose tools')
-    await click('Continue')
-    expect(
-      await screen.findByText(/Registered 1 of 3 tools, then it failed: database is locked/),
-    ).toBeInTheDocument()
-    await click('Continue')
-    await screen.findByText('Fetch: who can use it?')
-    expect(registerTool).toHaveBeenCalledTimes(5)
-  })
-
-  it('adopts a tool that is already registered, and reports a reserved name', async () => {
-    const registerTool = vi
-      .fn()
-      .mockRejectedValueOnce(new ApiError('tool_id_exists', 409, [], 'tool_id_exists'))
-      .mockRejectedValueOnce(new ApiError('tool_name_reserved', 409, [], 'tool_name_reserved'))
-      .mockResolvedValue(undefined)
-    const adoptExistingTool = vi.fn(async () => undefined)
-    const client = fakeClient({
-      adoptExistingTool,
-      introspect: vi.fn(async () => [
-        READ_TOOL,
-        { ...READ_TOOL, name: 'query' },
-        { ...READ_TOOL, name: 'three' },
-      ]),
-      registerTool,
-    })
-    mount(client, [], 'Acme')
-    await openForm('Fetch')
-    await click('Connect')
-    await screen.findByText('Fetch: choose tools')
-    await click('Continue')
-    await screen.findByText('Fetch: who can use it?')
-    expect(screen.getByText(/2 tools registered/)).toBeInTheDocument()
-    expect(adoptExistingTool).toHaveBeenCalledWith('new-id', READ_TOOL)
-    await userEvent.click(await screen.findByRole('checkbox', { name: 'Everyone' }))
-    await click('Grant access')
-    expect(
-      await screen.findByText(/query was not registered because Acme reserves/),
-    ).toBeInTheDocument()
-  })
-
-  it('stops when an already registered tool belongs to another source', async () => {
-    const registerTool = vi
-      .fn()
-      .mockRejectedValue(new ApiError('tool_id_exists', 409, [], 'tool_id_exists'))
-    const adoptExistingTool = vi.fn(async () => {
-      throw new Error('list_issues is already registered on another source')
-    })
+  it('says when the server reported no tools, and keeps it', async () => {
     mount(
-      fakeClient({ introspect: vi.fn(async () => [READ_TOOL]), registerTool, adoptExistingTool }),
+      fakeClient({
+        enable: vi.fn(async () => ({
+          discovery: { attempted: true, listed: 0, registered: 0 },
+        })) as never,
+      }),
     )
     await openForm('Fetch')
     await click('Connect')
-    await screen.findByText('Fetch: choose tools')
-    await click('Continue')
+    await screen.findByText('Enable Fetch')
+    await click('Enable')
+    expect(await screen.findByText(/It didn't report any tools yet/)).toBeInTheDocument()
+  })
+
+  it('says when the tool list could not be read, with the reason', async () => {
+    mount(
+      fakeClient({
+        enable: vi.fn(async () => ({
+          discovery: { attempted: true, error: 'upstream timed out', listed: 0, registered: 0 },
+        })) as never,
+      }),
+    )
+    await openForm('Fetch')
+    await click('Connect')
+    await screen.findByText('Enable Fetch')
+    await click('Enable')
     expect(
-      await screen.findByText(
-        /Registered 0 of 1 tools, then it failed: list_issues is already registered on another source/,
-      ),
+      await screen.findByText(/The tool list could not be read: upstream timed out/),
     ).toBeInTheDocument()
   })
 
-  it('refuses to go on when every selected tool has a reserved name', async () => {
-    const registerTool = vi
-      .fn()
-      .mockRejectedValue(new ApiError('tool_name_reserved', 409, [], 'tool_name_reserved'))
-    mount(fakeClient({ introspect: vi.fn(async () => [READ_TOOL]), registerTool }))
+  it('stays on the step with the reason when enabling fails', async () => {
+    mount(fakeClient({ enable: vi.fn().mockRejectedValue(new ApiError('boom', 500)) as never }))
     await openForm('Fetch')
     await click('Connect')
-    await screen.findByText('Fetch: choose tools')
-    await click('Continue')
-    expect(
-      await screen.findByText(/None of the selected tools could be registered: list_issues/),
-    ).toBeInTheDocument()
-    expect(screen.getByText('Fetch: choose tools')).toBeInTheDocument()
+    await screen.findByText('Enable Fetch')
+    await click('Enable')
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.getByText('Enable Fetch')).toBeInTheDocument()
+  })
+})
+
+describe('connecting a server whose address needs a value from the admin', () => {
+  const SNOW = entry({
+    slug: 'snowflake',
+    name: 'Snowflake',
+    category: 'Data',
+    description: 'Warehouse.',
+    endpoint: 'https://{account}.snowflakecomputing.com/api/v2/mcp',
+    auth_type: 'bearer',
+    endpoint_params: [
+      {
+        key: 'account',
+        label: 'Account identifier',
+        placeholder: 'xy12345',
+        help: 'Found in your Snowflake account menu.',
+      },
+    ],
+  })
+
+  it('asks for it before Connect, shows the error at the field, and substitutes it into the endpoint', async () => {
+    const client = fakeClient({ catalog: vi.fn(async () => [SNOW]) })
+    mount(client)
+    await openForm('Snowflake')
+    expect(screen.getByText('Found in your Snowflake account menu.')).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('API token', { exact: true }), 'tok')
+    await click('Connect')
+    expect(await screen.findByText('Enter account identifier.')).toBeInTheDocument()
+    expect(client.create).not.toHaveBeenCalled()
+
+    await userEvent.type(screen.getByLabelText('Account identifier'), 'xy12345')
+    expect(screen.queryByText('Enter account identifier.')).toBeNull()
+    await click('Connect')
+    await screen.findByText('Enable Snowflake')
+    expect(client.create).toHaveBeenCalledWith(
+      expect.objectContaining({ url: 'https://xy12345.snowflakecomputing.com/api/v2/mcp' }),
+    )
+  })
+
+  it('refuses a value that cannot be part of an address', async () => {
+    const client = fakeClient({ catalog: vi.fn(async () => [SNOW]) })
+    mount(client)
+    await openForm('Snowflake')
+    await userEvent.type(screen.getByLabelText('API token', { exact: true }), 'tok')
+    await userEvent.type(screen.getByLabelText('Account identifier'), 'a/b')
+    await click('Connect')
+    expect(await screen.findByText(/only letters, digits and hyphens/)).toBeInTheDocument()
+    expect(client.create).not.toHaveBeenCalled()
   })
 })
 
@@ -553,13 +476,13 @@ describe('connecting a server that needs an API token', () => {
     expect(screen.getByLabelText('API token', { exact: true })).toHaveFocus()
   })
 
-  it('stores the token in the vault before reading the tool list', async () => {
+  it('stores the token in the vault before testing the connection', async () => {
     const client = fakeClient()
     mount(client)
     await openForm('GitHub')
     await userEvent.type(screen.getByLabelText('API token', { exact: true }), '  ghp_secret  ')
     await click('Connect')
-    await screen.findByText('GitHub: choose tools')
+    await screen.findByText('Enable GitHub')
     expect(client.create).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'github', scope: 'shared', auth_method: 'bearer' }),
     )
@@ -587,7 +510,7 @@ describe('connecting a server that needs an API token', () => {
     await userEvent.clear(field)
     await userEvent.type(field, 'right')
     await click('Connect')
-    await screen.findByText('GitHub: choose tools')
+    await screen.findByText('Enable GitHub')
     expect(client.create).toHaveBeenCalledTimes(1)
     expect(client.setSecret).toHaveBeenNthCalledWith(1, 'new-id', 'wrong')
     expect(client.setSecret).toHaveBeenNthCalledWith(2, 'new-id', 'right')
@@ -606,7 +529,7 @@ describe('connecting a server that needs an API token', () => {
     expect(await screen.findByText('vault key not configured')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Remove and close' })).toBeInTheDocument()
     await click('Connect')
-    await screen.findByText('GitHub: choose tools')
+    await screen.findByText('Enable GitHub')
     expect(client.create).toHaveBeenCalledTimes(1)
     expect(setSecret).toHaveBeenCalledTimes(2)
   })
@@ -624,7 +547,7 @@ describe('connecting a server that needs an API token', () => {
     expect(await screen.findByText(/A source named "github" already exists/)).toBeInTheDocument()
     expect(screen.getByText(/Press Connect to add this one as "github_2"/)).toBeInTheDocument()
     await click('Connect')
-    await screen.findByText('GitHub: choose tools')
+    await screen.findByText('Enable GitHub')
     expect(create).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'github_2' }))
   })
 
@@ -639,16 +562,20 @@ describe('connecting a server that needs an API token', () => {
 })
 
 describe('connecting a server that signs each person in with OAuth', () => {
-  it('registers the OAuth client and offers to connect your own account', async () => {
+  it('registers the OAuth client, enables it for Everyone and says people connect themselves', async () => {
     const client = fakeClient()
     const { onChanged } = mount(client)
     await openForm('Linear')
     expect(screen.getByText(/registers itself as an app with Linear/)).toBeInTheDocument()
     await click('Set up sign-in')
-    await screen.findByText('Linear is set up')
+    await screen.findByText('Enable Linear')
+    await click('Enable')
     expect(
-      screen.getByText(/Nobody has signed in yet, so no tools are available/),
+      await screen.findByText(
+        'Enabled for Everyone. People connect from My connections with their own account; its tools appear when the first person signs in.',
+      ),
     ).toBeInTheDocument()
+    expect(client.enable).toHaveBeenCalledWith('new-id', ['g-all'], false)
     expect(client.create).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'linear', scope: 'per_user', auth_method: 'oauth' }),
     )
@@ -660,34 +587,47 @@ describe('connecting a server that signs each person in with OAuth', () => {
     expect(assign).toHaveBeenCalledWith('/api/mcp/sources/new-id/oauth/authorize?origin=admin')
   })
 
-  it("shows the redirect URL to add when people sign in with the instance's Google app", async () => {
+  it('asks for a separate AI agent client when Google refuses to register one', async () => {
+    const detail = {
+      error: 'oauth_discovery_failed',
+      manual_client: true,
+      agent_client: true,
+      message:
+        'oauth_discovery_failed: AgentClientRequired: Google MCP servers accept only an agent client',
+      authorization_endpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
+      token_endpoint: 'https://oauth2.googleapis.com/token',
+      issuer: 'https://accounts.google.com',
+      redirect_uri: 'https://agnes.example/api/mcp/oauth-client/callback',
+    }
     const client = fakeClient({
-      registerOAuthClient: vi.fn(async () => ({
-        source_id: 'new-id',
-        has_client_secret: true,
-        google_sign_in_client: true,
-        redirect_uri: 'https://agnes.example/api/mcp/oauth-client/callback',
-      })),
+      registerOAuthClient: vi.fn(async () => {
+        throw new ApiError(JSON.stringify(detail), 502, [], detail)
+      }),
     })
     mount(client)
     await openForm('Linear')
     await click('Set up sign-in')
-    await screen.findByText('Linear is set up')
+    await screen.findByText('Linear: enter OAuth client details')
+    expect(screen.getByText(/Use this client for an AI-powered agent/)).toBeInTheDocument()
     expect(
       screen.getByText('https://agnes.example/api/mcp/oauth-client/callback'),
     ).toBeInTheDocument()
   })
 
-  it('can be left for later, keeping the registration', async () => {
+  it('can be left for later, keeping the registration, and says it is not enabled yet', async () => {
     const client = fakeClient()
     const { notify, onClose } = mount(client)
     await openForm('Linear')
     await click('Set up sign-in')
-    await screen.findByText('Linear is set up')
-    await click('Done for now')
+    await screen.findByText('Enable Linear')
+    await click('Finish later')
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(client.remove).not.toHaveBeenCalled()
-    expect(notify).toHaveBeenCalledWith(expect.stringContaining('Linear is set up'), 'success')
+    expect(client.enable).not.toHaveBeenCalled()
+    expect(notify).toHaveBeenCalledWith(
+      expect.stringContaining('was added for admins only'),
+      'warning',
+    )
   })
 
   describe('when the authorization server cannot register clients itself', () => {
@@ -738,7 +678,7 @@ describe('connecting a server that signs each person in with OAuth', () => {
 
       await userEvent.type(screen.getByLabelText('Client ID'), 'abc123')
       await click('Save and continue')
-      await screen.findByText('Linear is set up')
+      await screen.findByText('Enable Linear')
       expect(client.setOAuthClient).toHaveBeenCalledWith('new-id', {
         client_id: 'abc123',
         client_secret: '',
@@ -844,7 +784,7 @@ describe('connecting a server that signs each person in with OAuth', () => {
     expect(screen.queryByRole('button', { name: '← All servers' })).toBeNull()
 
     await click('Set up sign-in')
-    await screen.findByText('Linear is set up')
+    await screen.findByText('Enable Linear')
     expect(client.create).toHaveBeenCalledTimes(1)
     expect(onClose).not.toHaveBeenCalled()
     expect(
@@ -869,43 +809,18 @@ describe('connecting a server that signs each person in with OAuth', () => {
 })
 
 describe('closing the panel', () => {
-  it('says what is left to finish when it is closed at the tool step', async () => {
+  it('says it is not enabled yet when it is closed at the enable step', async () => {
     const client = fakeClient()
     const { notify, onClose, onChanged } = mount(client)
     await openForm('Fetch')
     await click('Connect')
-    await screen.findByText('Fetch: choose tools')
+    await screen.findByText('Enable Fetch')
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(onClose).toHaveBeenCalled())
     expect(client.remove).not.toHaveBeenCalled()
     expect(onChanged).toHaveBeenCalled()
     expect(notify).toHaveBeenCalledWith(
-      'Fetch was added with no tools turned on. Open it from the list to choose tools.',
-      'warning',
-    )
-  })
-
-  it('says the same when "Finish later" is used', async () => {
-    const { notify, onClose } = mount(fakeClient())
-    await openForm('Fetch')
-    await click('Connect')
-    await screen.findByText('Fetch: choose tools')
-    await click('Finish later')
-    await waitFor(() => expect(onClose).toHaveBeenCalled())
-    expect(notify).toHaveBeenCalledWith(expect.stringContaining('no tools turned on'), 'warning')
-  })
-
-  it('says nobody can use it yet when it is closed at the group step', async () => {
-    const { notify, onClose } = mount(fakeClient())
-    await openForm('Fetch')
-    await click('Connect')
-    await screen.findByText('Fetch: choose tools')
-    await click('Continue')
-    await screen.findByText('Fetch: who can use it?')
-    await userEvent.keyboard('{Escape}')
-    await waitFor(() => expect(onClose).toHaveBeenCalled())
-    expect(notify).toHaveBeenCalledWith(
-      expect.stringContaining('no group can use it yet'),
+      "Fetch was added but isn't enabled for anyone yet. Open it from the list to enable it.",
       'warning',
     )
   })
@@ -936,7 +851,7 @@ describe('closing the panel', () => {
     expect(screen.getByRole('dialog', { name: 'Connect Fetch' })).toBeInTheDocument()
 
     gate.release('new-id')
-    await screen.findByText('Fetch: choose tools')
+    await screen.findByText('Enable Fetch')
   })
 
   it('removes a source that finishes being created after the panel was closed from the address bar', async () => {
@@ -988,9 +903,7 @@ function setupProgress() {
     .map((item) => {
       const step = item.matches('[data-status]') ? item : item.querySelector('[data-status]')
       return [
-        ['Connect', 'Choose tools', 'Who can use it', 'Done'].find((label) =>
-          item.textContent?.includes(label),
-        ),
+        ['Connect', 'Enable', 'Done'].find((label) => item.textContent?.includes(label)),
         step?.getAttribute('data-status'),
         item.matches('[aria-current="step"]') ||
           item.querySelector('[aria-current="step"]') !== null,

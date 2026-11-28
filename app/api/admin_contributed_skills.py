@@ -65,7 +65,7 @@ def post_contributed_skill(
             grant_group=(body.grant_group or "Admin").strip(),
         )
     except SkillContributionError as e:
-        raise HTTPException(status_code=422, detail=str(e))
+        raise HTTPException(status_code=422, detail=str(e)) from e
     invalidate_etag_cache()
     return result
 

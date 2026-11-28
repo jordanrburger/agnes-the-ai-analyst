@@ -5,19 +5,13 @@ from typing import Any
 from app.chat import approval_level
 from src.agent_chat_setup.check_before import check_before_of
 
-SWITCH = "settings_follow_approval_level"
 ASK_LEVEL = "ask_level"
+ASK_DEFAULT = "ask_default"
 ALWAYS = "always"
 CRITICAL = "critical"
 BROWSER_ONLY = "browser_only"
 BROWSER_ONLY_FIELDS = ("triggers",)
 SCHEDULE_TERMS = ("schedule", "timezone", "prompt")
-
-
-def enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(SWITCH))
 
 
 def level_for(owner: dict[str, Any], agent_id: str) -> str:
@@ -88,6 +82,14 @@ def critical(values: dict[str, Any], current: dict[str, Any]) -> bool:
     return schedules_widen(values, current) or check_before_changes(values, current) or always_asks(values, current)
 
 
+def ask_mark(owner: dict[str, Any], agent_id: str) -> str:
+    from src.agent_chat_setup.switch import opens_ready
+
+    if opens_ready() and not approval_level.level_chosen(str(owner.get("email") or ""), agent_id):
+        return ASK_DEFAULT
+    return ASK_LEVEL
+
+
 def waits(values: dict[str, Any], current: dict[str, Any], level: str, is_critical: bool) -> str | None:
     if always_asks(values, current):
         return ALWAYS
@@ -102,15 +104,15 @@ def waits(values: dict[str, Any], current: dict[str, Any], level: str, is_critic
 
 __all__ = [
     "ALWAYS",
+    "ASK_DEFAULT",
     "ASK_LEVEL",
     "BROWSER_ONLY",
     "BROWSER_ONLY_FIELDS",
     "CRITICAL",
-    "SWITCH",
     "always_asks",
+    "ask_mark",
     "check_before_changes",
     "critical",
-    "enabled",
     "level_for",
     "schedules_widen",
     "waits",

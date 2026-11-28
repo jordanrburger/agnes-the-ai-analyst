@@ -13,6 +13,22 @@ owns it and decides what happens next.
 If a `workflow_*` call answers `404` or `feature_disabled`, workflows are not
 turned on for this instance: say so and stop.
 
+## What you build, and with what
+
+- You build the person's own workflow. Never pass `instance` to a workflow
+  tool and never run `agnes workflow ... --instance`: that is for a service
+  workflow, which only an admin creates, on the Workflows page under Service
+  workflows, and your credential in a chat cannot act for one. If the person
+  asks for a service workflow, say that in one sentence and offer to build it
+  as their own.
+- When a call is refused, tell the person in one plain sentence what it means
+  for them and what they can do next. Never repeat the refusal's wording.
+- Use the workflow tools only. Never open the Computer browser and never run
+  code to design, check or save a workflow.
+- To watch the steps appear as they are built, the person can start from
+  Workflows, then New workflow: it opens an empty workflow in the diagram with
+  the designer beside it. Say so once when they want to see it drawn.
+
 ## When to offer, and how
 
 Offer when the user describes something that repeats or has several steps and
@@ -43,20 +59,38 @@ said. You need:
    channel, email or person is involved.
 5. **Outputs.** What leaves the process and where it goes. A destination is
    always named in advance; it is never decided by an agent while running.
+   The `note` of `artifact.update` is the new version's note: a short fixed
+   text such as `note: Weekly brief`. A step's output goes in `markdown`,
+   never in `note`; a note over 200 characters is cut short.
 6. **Approvals.** For each outside write: none, an agent, a person, or both.
    Ask the user; do not choose `none` for them on anything that reaches other
-   people unless they say so.
+   people unless they say so. A person's OK is the approval on the write itself
+   (`approval: person($bindings.<who>)`): one decision, one click on the exact
+   content. Never add a person step that asks the same person to approve the
+   same thing before or after that write. A person step that asks for a yes
+   or no where no write carries the approval gets
+   `output_schema: {approved: bool, "note?": string}`: the person then gets
+   Approve and Reject, and later steps read `$<step>.output.approved`. Never
+   ask for a decision as a text field.
 7. **Failure and repeats.** What if a read fails, what if the same item shows
    up twice (dedupe), and an upper bound for any loop.
 
-Read the live language first: `workflow_dsl` returns the JSON Schema and the
-action contracts (what each action reads or writes, and which fields are
-destinations). Use only actions listed there. Today they are
+Read the live language first, in two short reads: `workflow_dsl` with `brief`
+true returns the JSON Schema and every action by name, title, effect and one
+line; then `workflow_dsl` with `contracts` set to the names you will use returns
+just those contracts (what each reads or writes, and which fields are
+destinations). Never read every contract in full. Use only actions listed
+there. Today they are
 `linear.read_issues`, `linear.read_comments`, `linear.create_comment`,
-`slack.post_message`, `artifact.update` and `agent.start`, plus `agnes.query`
+`slack.read_messages`, `slack.post_message`, `artifact.update` and `agent.start`, plus `agnes.query`
 and `agnes.search_collection` when the contracts list them (the instance turned
-on data reads): an agent step has no data tool, so read the data in a `call`
-step and pass the result to the agent as `input`. When none of these fits but the person has a connection with a suitable tool,
+on data reads). An agent step reads Agnes data itself when the step names it:
+`data: {tables: [<table id>], collections: [$bindings.<collection>]}`. Choose by
+what the files are, never by the person's words: read a Library folder with
+`collection_get`, and a file whose `processing_detail.kind` is `tabular` (CSV,
+XLSX, Parquet) is a table, so its `derived_table_ids` go in `tables`; only text
+documents go in `collections`. Give each agent step only what its own task
+reads. When none of these fits but the person has a connection with a suitable tool,
 use `tool.read` (only for a tool an admin marked read-only) or `tool.write` (any
 other tool, always with `approval: agent(...)` or `person(...)`): `input:
 {connection: $bindings.<connection binding>, tool: <tool name>, arguments:
@@ -65,14 +99,18 @@ answer. An agent step may also list such a read tool in `tools:` as
 `$bindings.<connection binding>.<tool>` when the agent should choose the
 arguments itself; that agent always reads with the owner's own account, never
 with a connection someone lends, so for a lent connection use a `tool.read`
-step. A workflow that reads with a connection's tool (either way)
-needs `approval: person` on every outside write, as one that reads web pages
-does. Ask the person which tool does the job; never guess a tool's
+step. Ask the person which tool does the job; never guess a tool's
 name.
 `web.fetch` (when listed) reads
 up to five public https pages from domains bound with `web_domain` bindings; the
-urls are written in the workflow or taken from a link an earlier fetch returned,
-and every outside write in such a workflow needs `approval: person`. If the user needs
+urls are written in the workflow or taken from a link an earlier fetch returned.
+Once a workflow reads content someone outside the organization can write, every
+outside write in it needs `approval: person($bindings.<person>)`, because that
+content could steer an agent. That content comes from:
+- web pages, Linear reads, Slack reads and a connection's tools;
+- email replies and phone calls;
+- `$run.input` of a webhook or Jira event trigger.
+Plan a person binding for it from the start. If the user needs
 anything else, say that it is not available yet and describe the closest
 workflow you can build.
 
@@ -92,12 +130,16 @@ validate it and continue as below.
 YAML or JSON. Keep it small.
 
 - `workflow` (name), `goal`, `trigger` (`manual`, `{schedule: "every 3h"}`, a
-  cron, `{schedule: "after 15m"}` (15 minutes after the previous run finished, at
+  cron with the person's time zone, `{schedule: "cron 0 7 * * 1-5", timezone: Europe/Prague}`
+  (clock times stay put across daylight-saving changes; without `timezone` they are UTC;
+  never with `every` or `after`), `{schedule: "after 15m"}` (15 minutes after the previous run finished, at
   least 15; needs `budget.minutes`, at most 10080), `{webhook: true}`, `{event: {jira: issue_created, site: "acme.atlassian.net", project: SUP}}`,
   or `{form: {fields: {title: string, "level?": [low, high]}, by: [$bindings.person]}}`
   to start from a form: flat shorthand fields only, and nobody in `by` may also be a
   `person(...)` approver), `bindings`, `do` (ordered `{name: body}` steps; names are unique and
   become references like `$read.output`).
+- Bind an agent by its slug, never by its id: `{agent: default}` for the owner's
+  default agent, `{agent: <slug>}` for another of their agents.
 - Step kinds: `agent` (a named agent works on a `task` with read-only `tools`
   and a typed `output_schema`), `call` (one action from the contract list with
   `input` and, for writes, an explicit `approval`), `human`, `workflow`, `by`
@@ -126,6 +168,14 @@ YAML or JSON. Keep it small.
   `[]` or `{}`, so say what the message looks like when the result is empty. Never tell the user a workflow
   cannot compose its own text, or lacks any other capability, before you have
   read `workflow_dsl` for it.
+- A `human` step's `task` is the card the person reads before answering:
+  one or two sentences saying what to decide, then one line per value they
+  need, written `Label: $<step>.output.<field>` (each such line shows as a
+  labelled row and long values are shortened), the summary first and only the
+  values the decision needs; never paste whole outputs. A pick between a few
+  options is `output_schema: {decision: [<option>, <option>], "note?": string}`
+  (two to five options, one button each); a text answer is only for a
+  question the person answers in words.
 - A write needs `approval`: `none`, `agent`, `person`, or a combination.
 - `phone.call` (only when `workflow_dsl` lists it) has an agent ring a person: `to` is a `phone` binding in
   international form, `agent` an `agent` binding, `questions` one to five questions, `brief` and `language` (`cs` or
@@ -198,7 +248,7 @@ Give the user, in their language:
 3. The definition itself only when the user asks for it, as a fenced YAML
    block. Chat answers are Markdown only: never write HTML tags such as
    `<details>`. Once a save has succeeded, name the saved version and say the
-   definition is on the Definition tab.
+   definition is on the Versions tab, where its readiness is shown too.
 
 Ask whether to save it. Apply their changes and validate again.
 

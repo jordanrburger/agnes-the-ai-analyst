@@ -160,6 +160,11 @@ CLOSE_REASONS: dict[str, tuple[str, str, str]] = {
         "subprocess_crashed",
         "the sandbox crashed and was not respawned, so this turn ended without an answer",
     ),
+    "runner_lost": (
+        "failed",
+        "subprocess_crashed",
+        "the sandbox crashed mid-turn, so this turn was interrupted and ended without an answer",
+    ),
 }
 
 
@@ -196,7 +201,7 @@ def chat_run_outcome(
        refusals.
     5. **Anything else ended without an answer.** A tool-call-budget stall
        is named as such because it is recoverable and common; everything
-       else (a killed session, a co-driver's message landing mid-turn, a
+       else (a killed session, a message landing mid-turn, a
        delivery that never reached the runner) is ``no_answer``. Both are
        terminal on purpose: nothing else will ever write this row, and a
        run parked ``running`` forever is worse than one that says plainly

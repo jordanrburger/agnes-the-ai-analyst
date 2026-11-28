@@ -14,6 +14,7 @@ __all__ = [
     "deny_in_artifact_conversation",
     "session_is_artifact_conversation",
     "token_is_artifact_conversation",
+    "token_is_chat_session_without_agent_ask",
 ]
 
 AGENT_DELEGATION_TOOL_NAMES: frozenset[str] = frozenset({"agent_ask"})
@@ -44,6 +45,29 @@ def token_is_artifact_conversation(token: str | None) -> bool:
     except Exception:  # noqa: BLE001
         return False
     return session_is_artifact_conversation(payload.get("chat_session_id"))
+
+
+def token_is_chat_session_without_agent_ask(token: str | None) -> bool:
+    if not token:
+        return False
+    try:
+        from app.auth.jwt import verify_token
+
+        payload = verify_token(token.removeprefix("Bearer ").strip()) or {}
+    except Exception:  # noqa: BLE001
+        return False
+    session_id = payload.get("chat_session_id")
+    if not session_id:
+        return False
+    try:
+        from app.chat.profiles import DATA_APP_ASK_SLUG
+        from src.repositories import chat_session_repo
+
+        session = chat_session_repo().get_session(str(session_id))
+    except Exception:
+        logger.exception("chat session lookup failed; hiding agent_ask")
+        return True
+    return session is not None and getattr(session, "profile", None) != DATA_APP_ASK_SLUG
 
 
 def deny_in_artifact_conversation(request: Any) -> None:

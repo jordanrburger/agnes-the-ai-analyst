@@ -39,15 +39,17 @@ class WorkflowHumanTasksPgRepository:
         output_schema: dict[str, Any],
         schema_digest: str,
         expires_at: datetime,
+        task_parts: list[dict[str, str]] | None = None,
     ) -> tuple[dict[str, Any], bool]:
         with self._engine.begin() as conn:
             lock_root(conn, root_run_id)
             inserted = conn.execute(
                 sa.text(
                     "INSERT INTO workflow_human_tasks (id, root_run_id, run_id, step_run_id, step_name, "
-                    "assignee_user_id, authority_epoch, task, output_schema, schema_digest, expires_at) "
+                    "assignee_user_id, authority_epoch, task, task_parts, output_schema, schema_digest, expires_at) "
                     "VALUES (:id, :root, :run, :step_run, :step_name, :assignee, :epoch, :task, "
-                    "CAST(:schema AS JSONB), :digest, :expires) ON CONFLICT (step_run_id) DO NOTHING RETURNING id"
+                    "CAST(:parts AS JSONB), CAST(:schema AS JSONB), :digest, :expires) "
+                    "ON CONFLICT (step_run_id) DO NOTHING RETURNING id"
                 ),
                 {
                     "id": new_id("wht"),
@@ -58,6 +60,7 @@ class WorkflowHumanTasksPgRepository:
                     "assignee": assignee_user_id,
                     "epoch": authority_epoch,
                     "task": task,
+                    "parts": json.dumps(task_parts) if task_parts is not None else None,
                     "schema": json.dumps(output_schema),
                     "digest": schema_digest,
                     "expires": expires_at,
@@ -99,6 +102,8 @@ class WorkflowHumanTasksPgRepository:
         answer: dict[str, Any],
         now: datetime,
         check: Callable[[dict[str, Any]], None],
+        idempotency_key: str | None = None,
+        idempotency_fingerprint: str | None = None,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             root = conn.execute(
@@ -123,9 +128,17 @@ class WorkflowHumanTasksPgRepository:
                 conn.execute(
                     sa.text(
                         "UPDATE workflow_human_tasks SET state = 'answered', answer = CAST(:answer AS JSONB), "
-                        "answered_by_user_id = :by, answered_at = :now WHERE id = :id RETURNING *"
+                        "answered_by_user_id = :by, answered_at = :now, idempotency_key = :ikey, "
+                        "idempotency_fingerprint = :ifp WHERE id = :id RETURNING *"
                     ),
-                    {"id": task_id, "answer": json.dumps(answer), "by": user_id, "now": now},
+                    {
+                        "id": task_id,
+                        "answer": json.dumps(answer),
+                        "by": user_id,
+                        "now": now,
+                        "ikey": idempotency_key,
+                        "ifp": idempotency_fingerprint if idempotency_key else None,
+                    },
                 )
                 .mappings()
                 .one()

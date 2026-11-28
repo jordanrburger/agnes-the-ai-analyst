@@ -1,6 +1,6 @@
 [project]
 name = "agnes-the-ai-analyst"
-version = "2026.47.0"
+version = "2026.48.0"
 description = "Agnes — self-hosted AI harness for organizations: governed data access, agents as an API, skills marketplace, corporate memory, hosted data apps, and agent surfaces (web chat, Slack, MCP, CLI)"
 requires-python = ">=3.11,<3.14"
 license = {file = "LICENSE"}
@@ -139,6 +139,7 @@ server = [
     "resvg-py>=0.5.0",
     "ironcalc==0.9.1+agnes.1; (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'darwin' and platform_machine == 'arm64')",
     "websockets>=13",
+    "regex>=2026.5.9",
     "opentelemetry-sdk>=1.27.0",
     "opentelemetry-exporter-otlp-proto-http>=1.27.0",
     # Web framework (FastAPI). Upper-bounded below 0.137.0: that release
@@ -461,11 +462,12 @@ line-length = 120
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["F", "B006", "B017", "B023"]
+select = ["F", "B006", "B017", "B023", "B904", "PLE", "LOG", "RUF006", "DTZ"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/artifacts/test_summaries_service.py" = ["F811"]
 "tests/db_pg/test_artifact_page_review_pg.py" = ["F811"]
+"tests/db_pg/test_chat_admin_change_middleware_pg.py" = ["F811"]
 "tests/db_pg/test_graph_edges_pg.py" = ["F811"]
 "tests/db_pg/test_graph_merge_api_pg.py" = ["F811"]
 "tests/db_pg/test_graph_file_summary_pg.py" = ["F811"]
@@ -489,7 +491,6 @@ select = ["F", "B006", "B017", "B023"]
 "tests/test_chat_deck_preview_routes.py" = ["F811"]
 "tests/test_data_app_secrets_api.py" = ["F811"]
 "tests/test_data_app_settings_api.py" = ["F811"]
-"tests/test_kai_sandbox_profile_claim.py" = ["F811"]
 "tests/test_route_shadow_compare.py" = ["F811"]
 
 [tool.uv]
@@ -542,4 +543,4 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.agnes]
-released_changelog_sha256 = "c7135d7badeb64656121de8943a42e25e7cee3e4d44e54d0a76e1829f1f9f67c"
+released_changelog_sha256 = "50e207b358cded2c0893528fe72503c3a0e1c43be830137d4beadf844b39733c"

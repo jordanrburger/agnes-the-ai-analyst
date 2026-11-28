@@ -37,6 +37,7 @@ WRITES = {
     "claim_for_evaluation",
     "close_evaluation",
     "close_run",
+    "conversation_claim",
     "create",
     "create_check",
     "create_item",
@@ -61,6 +62,7 @@ WRITES = {
     "exclusive",
     "finish_attempt",
     "finish_evaluation",
+    "give_way_kept_evidence",
     "lease_evaluation",
     "lock",
     "lock_items",
@@ -97,6 +99,7 @@ WRITES = {
     "repoint_decision",
     "request_recheck",
     "requeue_for_evaluation",
+    "reopen_rejected",
     "requeue_with_payload",
     "drop_payload_key",
     "pin_private",
@@ -132,6 +135,8 @@ WRITES = {
     "lock_holders",
     "hold_direct_cap",
     "lock_signal",
+    "lock_live_evidence",
+    "withdraw_unconsumed",
     "claim_note",
 }
 

@@ -28,6 +28,7 @@ implemented; see ``app/api/mcp_policy.py`` and ``app/api/mcp_user_secrets.py``).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -54,7 +55,7 @@ from app.api.mcp_policy import (
     visible_mcp_source_ids,
 )
 from app.auth.access import tool_grant_group_ids
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import credential_chat_session_id, get_current_user
 from app.services.passthrough_call import PassthroughContext, PassthroughOutcome, call_passthrough
 from connectors.mcp.client import call_tool_async
 from src.agent_credentials import AgentCredentialUnavailable
@@ -147,17 +148,19 @@ def source_sign_in(source: dict[str, Any] | None) -> str:
     return "personal_oauth" if (source.get("auth_method") or "").lower() == "oauth" else "personal"
 
 
-def _to_dto(tool: dict[str, Any], source_name: str, sign_in: str = "shared") -> PassthroughToolDTO:
+def _to_dto(tool: dict[str, Any], source: dict[str, Any]) -> PassthroughToolDTO:
+    from app.services.slack_mcp import description
+
     input_schema = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else None
     return PassthroughToolDTO(
         tool_id=tool["tool_id"],
         source_id=tool["source_id"],
-        source_name=source_name,
+        source_name=source["name"],
         exposed_name=tool["exposed_name"],
-        description=tool.get("description"),
+        description=description(source, tool, tool.get("description")),
         input_schema=input_schema,
         mutating=bool(tool.get("mutating")),
-        sign_in=sign_in,
+        sign_in=source_sign_in(source),
     )
 
 
@@ -194,7 +197,7 @@ def docker_listing(authority: CallerAuthority) -> DockerListing:
             skipped[tool["tool_id"]] = "name_collision"
             continue
         taken.add(client_name)
-        entries.append(_to_dto(tool, source["name"], source_sign_in(source)))
+        entries.append(_to_dto(tool, source))
     return DockerListing(entries=entries, skipped=skipped)
 
 
@@ -232,9 +235,8 @@ def _visible_passthrough_tools(
     An ``AgentPrincipal`` (V1d) sees its OWNER's set — with the admin
     short-circuit forced off, so an admin-owned agent never inherits the full
     surface — further narrowed to the MCP sources in its ``connection`` scope
-    when its ``connections_mode`` is ``'selected'``. A co-session principal
-    has no single owner to resolve credentials or grants from and sees
-    nothing. The same ``caller_authority`` / ``connection_scope_ids`` pair
+    when its ``connections_mode`` is ``'selected'``. A principal with no
+    owner has no credentials or grants to resolve and sees nothing. The same ``caller_authority`` / ``connection_scope_ids`` pair
     drives ``enforce_passthrough_access``, so this listing can never advertise
     a tool the call seam would refuse (or hide one it would allow).
     """
@@ -272,6 +274,16 @@ def _visible_passthrough_tools(
     if authority.action_mode:
         by_id = sources if sources is not None else _all_sources_by_id()
         rows = [t for t in rows if uses_personal_login(by_id.get(t.get("source_id")) or {})]
+    if authority.channel_answer:
+        from src.source_access.channel_reach import everyone_tool_ids
+
+        everyone_tools = everyone_tool_ids()
+        by_id = sources if sources is not None else _all_sources_by_id()
+        rows = [
+            t
+            for t in rows
+            if t.get("tool_id") in everyone_tools and not uses_personal_login(by_id.get(t.get("source_id")) or {})
+        ]
     if ignore_agent_policy:
         return rows
     return filter_by_agent_tool_policy(rows, authority)
@@ -294,6 +306,12 @@ def _agents_refusal(tool: dict[str, Any], authority: CallerAuthority, group_ids:
     except MutatingNotAllowed:
         return "mutating_not_allowed"
     return None
+
+
+def callable_passthrough_tools(user: Any) -> list[tuple[dict[str, Any], bool]]:
+    authority = caller_authority(user)
+    group_ids = list(tool_grant_group_ids(authority.user_id)) if authority.user_id and not authority.is_admin else []
+    return [(tool, _may_call(tool, authority, group_ids)) for tool in _visible_passthrough_tools(authority)]
 
 
 def visible_passthrough_sources(user: Any) -> list[dict[str, Any]]:
@@ -382,8 +400,23 @@ def _resolve_agent_or_503(user: dict, request: Request) -> str | None:
         raise HTTPException(status_code=503, detail="agent_identity_unavailable") from None
 
 
+def _listing_as_a_call_sees_it(user: dict, request: Request) -> list:
+    from app.auth.admin_gate import run_with_gate_state
+    from app.auth.dependencies import bearer_token
+    from app.middleware.admin_gate_closed import closed_subject_of
+
+    agent_id = _resolve_agent_or_503(user, request)
+    token = bearer_token(request.headers.get("authorization", ""))
+    subject = closed_subject_of(token) if token and token.count(".") == 2 else None
+
+    def listing() -> list:
+        return docker_listing(agent_call_authority(user, agent_id)).entries
+
+    return listing() if subject is None else run_with_gate_state(subject, listing)
+
+
 @router.get("/tools", response_model=list[PassthroughToolDTO])
-async def list_passthrough_tools(
+def list_passthrough_tools(
     request: Request,
     user: dict = Depends(get_current_user),
 ) -> list[PassthroughToolDTO]:
@@ -395,9 +428,7 @@ async def list_passthrough_tools(
     passthrough agent's owner JWT with a ``chat_session_id`` claim) lists
     under the same restricted authority the call seam gates with.
     """
-    agent_id = _resolve_agent_or_503(user, request)
-    authority = agent_call_authority(user, agent_id)
-    return docker_listing(authority).entries
+    return _listing_as_a_call_sees_it(user, request)
 
 
 @router.get("/instructions", response_model=PassthroughInstructionsDTO)
@@ -411,8 +442,7 @@ def list_passthrough_instructions(
 
     if not mcp_source_instructions.enabled():
         raise HTTPException(status_code=404, detail="not_found")
-    authority = agent_call_authority(user, _resolve_agent_or_503(user, request))
-    entries = docker_listing(authority).entries
+    entries = _listing_as_a_call_sees_it(user, request)
     names = {entry.source_id: entry.source_name for entry in entries}
     rows = [{"source_id": entry.source_id, "exposed_name": entry.exposed_name} for entry in entries]
     visible = mcp_source_instructions.visible_sources(rows, names, prefixed=True)
@@ -440,6 +470,7 @@ _REST_STATUS = {
     "source_unavailable": 409,
     "source_url_refused": 409,
     "upstream_failed": 502,
+    "upstream_rate_limited": 502,
     "upstream_auth_rejected": 502,
     "response_too_large": 502,
 }
@@ -477,13 +508,16 @@ async def invoke_passthrough_tool(
         authority=authority,
         agent_id=agent_id,
         reader_credential_only=authority.action_mode,
+        chat_session_id=credential_chat_session_id(request),
     )
     outcome = await call_passthrough(tool_id, body.arguments, context, call=call_tool_async)
     if not outcome.ok and not (outcome.reason == "tool_error" and outcome.is_error):
         raise _rest_refusal(outcome)
     text, data = outcome.text, outcome.data
     if body.for_model and not outcome.is_error:
-        text, data = cap_passthrough_result(text, data, tool_name=outcome.tool["original_name"])
+        text, data = await asyncio.to_thread(
+            cap_passthrough_result, text, data, tool_name=outcome.tool["original_name"]
+        )
         text = with_image_summary(text, outcome.images, tool_name=outcome.tool["original_name"])
     return InvokeResponse(
         is_error=outcome.is_error,

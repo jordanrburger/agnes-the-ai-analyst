@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
+import { splitViewContext } from './genui/viewContext'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import type { ClientFrame, ServerFrame } from '../../api/chatFrames'
+import type { ClientFrame, ServerFrame, WorkingCopy } from '../../api/chatFrames'
 import type { ApiClient } from '../../api/client'
 import { toast } from '../../patterns/toast'
 import { isSelectionRefusal, selectionRefusalCopy } from './artifactTarget'
@@ -19,6 +20,9 @@ import { browserSocket, chatApi, errorCode, errorStatus, type HistoryPage } from
 import { openMainConversation } from './useAgentLink'
 import {
   chatErrorCopy,
+  chatErrorRetryable,
+  chatLimitCopy,
+  chatLimitOf,
   forbiddenCopy,
   HISTORY_COPY,
   isReadOnlyKind,
@@ -34,6 +38,7 @@ import {
 import { EMPTY_CONTEXT, isEmptyContext, type ComposerContext } from './composerContext'
 import { quoteOf } from './contextSelection'
 import { historyFingerprint } from './fingerprint'
+import { historyKey, takePrefetchedHistory } from './historyCache'
 import { landingApi } from './landingApi'
 import type { Journeys } from './journeys'
 import {
@@ -57,9 +62,16 @@ import {
   type StreamStatus,
 } from './stream'
 import { ModelChoiceRefused } from './modelChoice'
-import { stopProofCandidates, transcriptReducer } from './transcriptReducer'
+import { WorkingCopyMissing } from './workflowPropose'
+import {
+  adminChangeFrames,
+  outsideContentFrame,
+  stopProofCandidates,
+  transcriptReducer,
+} from './transcriptReducer'
 import { uploadsApi, type UploadsApi } from './uploadsApi'
 import {
+  STOP_COPY,
   stopEntries,
   TURN_COPY,
   TURN_OUTCOME_COPY,
@@ -85,6 +97,7 @@ export type ToolsSnapshot = Pick<
   | 'tools_label'
   | 'tools_limited'
   | 'tools_unavailable'
+  | 'tools_scope'
 >
 
 export interface ChatSessionOptions {
@@ -97,6 +110,7 @@ export interface ChatSessionOptions {
   agentConversations?: boolean
   conversationPrewarm?: boolean
   backgroundRuns?: boolean
+  adminChanges?: boolean
   journeys: Journeys
   onCreated: (chatId: string) => void
   onLeave: () => void
@@ -112,7 +126,9 @@ export interface ChatSessionOptions {
   applyModel?: (chatId: string) => Promise<void>
   onRestoreContext: (taken: ComposerContext) => void
   onFrame?: (frame: ServerFrame) => void
+  workingCopy?: () => Promise<WorkingCopy | null>
   openSocket?: OpenSocket
+  createSession?: () => Promise<CreatedSession>
 }
 
 interface PreparedSession {
@@ -141,6 +157,7 @@ export interface ChatSession {
   reconcile: (chatId: string) => Promise<boolean>
   currentChatId: () => string | null
   resend: (clientMsgId: string) => string
+  askAgain: (clientMsgId: string) => void
   discard: (clientMsgId: string) => void
   stop: () => void
   canSteer: boolean
@@ -152,6 +169,16 @@ export interface ChatSession {
   decide: (requestId: string, decision: ApprovalChoice, change?: string) => void
   answer: (requestId: string, answers: Record<string, string>) => void
   dismissQuestion: (requestId: string) => void
+  decideAdminChange: (requestId: string, decision: 'run' | 'decline', digest: string) => void
+  clearOutsideContent: () => Promise<void>
+}
+
+const ADMIN_CHANGE_FAILED_COPY = 'That did not go through. Try again.'
+
+const ADMIN_CHANGE_REFUSED_COPY: Readonly<Record<number, string>> = {
+  404: 'This change is no longer available.',
+  409: 'This change was already decided or has changed since the card showed it.',
+  410: 'This change expired before it was decided.',
 }
 
 const HISTORY_RETRY_MS = 3000
@@ -159,8 +186,6 @@ const BUSY_RETRY_MS = 2000
 const PREWARM_GAP_MS = 20_000
 const PREPARATION_TTL_MS = 50_000
 const TURN_STATE_DEFER_MS = 2000
-
-const historyKey = (chatId: string) => ['chat', 'history', chatId] as const
 
 const isTransient = (error: unknown) => {
   const status = errorStatus(error)
@@ -170,6 +195,20 @@ const isTransient = (error: unknown) => {
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 const newClientMsgId = () => crypto.randomUUID()
+
+const laterTimestamp = (a: string, b: string): boolean => {
+  const byMs = Date.parse(a) - Date.parse(b)
+  return byMs > 0 || (byMs === 0 && a > b)
+}
+
+const latestFirstSeen = (sources: readonly { firstSeenAt?: string }[]): string | undefined =>
+  sources.reduce<string | undefined>(
+    (latest, source) =>
+      source.firstSeenAt && (!latest || laterTimestamp(source.firstSeenAt, latest))
+        ? source.firstSeenAt
+        : latest,
+    undefined,
+  )
 
 const messageText = (state: TranscriptState, clientMsgId: string) => {
   for (const item of state.items) {
@@ -193,15 +232,33 @@ const turnQuestion = (state: TranscriptState, turnId: string) => {
   return last
 }
 
+const failureShown = (state: TranscriptState, turnId: string) => {
+  const at = state.items.findIndex(
+    (item) =>
+      item.kind === 'message' &&
+      item.message.role === 'assistant' &&
+      item.message.turnId === turnId,
+  )
+  if (at === -1) return false
+  for (const item of state.items.slice(at + 1)) {
+    if (item.kind === 'message' && item.message.role === 'user') return false
+    if (item.kind === 'notice' && item.notice.tone !== 'info') return true
+  }
+  return false
+}
+
 const outcomeLine = (
   outcome: string,
   question: string,
   sendAgain: (text: string) => void,
+  shown = false,
 ): StatusLine | null => {
   const text = TURN_OUTCOME_COPY[outcome]
-  if (!text) return null
-  return outcome === 'not_answered' && question.trim()
-    ? { text, tone: 'info', action: { label: 'Send again', run: () => sendAgain(question) } }
+  if (!text || (outcome === 'interrupted' && shown)) return null
+  const label =
+    outcome === 'not_answered' ? 'Send again' : outcome === 'interrupted' ? 'Ask again' : null
+  return label && question.trim()
+    ? { text, tone: 'info', action: { label, run: () => sendAgain(question) } }
     : { text, tone: 'info' }
 }
 
@@ -259,6 +316,7 @@ export const useChatSession = ({
   agentConversations = false,
   conversationPrewarm = false,
   backgroundRuns = false,
+  adminChanges = false,
   journeys,
   onCreated,
   onLeave,
@@ -274,7 +332,9 @@ export const useChatSession = ({
   applyModel,
   onRestoreContext,
   onFrame: onFrameOption,
+  workingCopy,
   openSocket = browserSocket,
+  createSession,
 }: ChatSessionOptions): ChatSession => {
   const client = useMemo(() => chatApi(api), [api])
   const uploads = useMemo(() => uploadsApi(api), [api])
@@ -331,6 +391,7 @@ export const useChatSession = ({
     agentConversations,
     conversationPrewarm,
     backgroundRuns,
+    adminChanges,
     journeys,
     onCreated,
     onLeave,
@@ -346,11 +407,14 @@ export const useChatSession = ({
     applyModel,
     onRestoreContext,
     onFrame: onFrameOption,
+    createSession,
+    workingCopy,
   })
   const created = useRef<string | null>(null)
   const carried = useRef<ChatNotice | null>(null)
   const fallbackAgent = useRef<string | null>(null)
   const fingerprint = useRef('')
+  const adminLoaded = useRef<string | null>(null)
   const recheck = useRef(false)
   const historyFailed = useRef<string | null>(null)
   const olderBusy = useRef(false)
@@ -396,6 +460,7 @@ export const useChatSession = ({
       agentConversations,
       conversationPrewarm,
       backgroundRuns,
+      adminChanges,
       journeys,
       onCreated,
       onLeave,
@@ -411,6 +476,8 @@ export const useChatSession = ({
       applyModel,
       onRestoreContext,
       onFrame: onFrameOption,
+      createSession,
+      workingCopy,
     }
   })
 
@@ -525,6 +592,28 @@ export const useChatSession = ({
     [receiveSteering],
   )
 
+  const loadAdminState = useCallback(async (id: string) => {
+    const { client: current } = live.current
+    try {
+      const [rows, outside] = await Promise.all([
+        current.adminChanges(id),
+        current.outsideContent(id),
+      ])
+      if (!mounted.current || live.current.chatId !== id) return
+      const brandNow = live.current.brand
+      for (const frame of adminChangeFrames(rows))
+        dispatch({ type: 'frame', frame, now: Date.now(), brand: brandNow })
+      dispatch({
+        type: 'frame',
+        frame: outsideContentFrame(outside),
+        now: Date.now(),
+        brand: brandNow,
+      })
+    } catch {
+      if (adminLoaded.current === id) adminLoaded.current = null
+    }
+  }, [])
+
   const applyHistory = useCallback(
     (id: string, page: HistoryPage) => {
       if (live.current.chatId !== id) return
@@ -564,8 +653,12 @@ export const useChatSession = ({
         dispatch({ type: 'history', messages: page.messages, brand: live.current.brand })
       }
       if (!olderLoaded.current) setCursor(page.nextCursor)
+      if (live.current.adminChanges && adminLoaded.current !== id) {
+        adminLoaded.current = id
+        void loadAdminState(id)
+      }
     },
-    [queryClient, reconcileSteering],
+    [queryClient, reconcileSteering, loadAdminState],
   )
 
   const reconcile = useCallback(
@@ -747,8 +840,11 @@ export const useChatSession = ({
         const outcome =
           turn.stop || turn.state === 'stopped'
             ? null
-            : outcomeLine(turn.state, turnQuestion(live.current.state, turn.turn_id), (text) =>
-                sendAgain(turn.turn_id, text),
+            : outcomeLine(
+                turn.state,
+                turnQuestion(live.current.state, turn.turn_id),
+                (text) => sendAgain(turn.turn_id, text),
+                failureShown(live.current.state, turn.turn_id),
               )
         if (outcome) setLine(outcome)
       },
@@ -843,7 +939,11 @@ export const useChatSession = ({
         live.current.journeys.cancel('chat_first_token')
       },
       onSendFailure: (copy) => setLine({ text: copy, tone: 'error' }),
-      onStopCopy: (copy, tone) => setLine({ text: copy, tone }),
+      onStopCopy: (copy, tone) => {
+        if (copy === STOP_COPY.confirmed)
+          setLine((prev) => (prev?.text.startsWith('Stop') ? null : prev))
+        else setLine({ text: copy, tone })
+      },
       onTicket: (id, ticket) => {
         if (ticket.turnStatus) watcher.observe(id, ticket.turnStatus)
       },
@@ -939,7 +1039,10 @@ export const useChatSession = ({
           const done = frame.client_msg_id
           updatePending(id, (list) => list.filter((s) => s.id !== done))
           if (/^artifact/i.test(frame.kind)) giveBackRefused(done)
-          else if (frame.persisted !== false) {
+          else if (
+            frame.persisted !== false &&
+            !(frame.persisted && chatErrorRetryable(frame.kind))
+          ) {
             submitExtras.current.delete(done)
             submitContext.current.delete(done)
           }
@@ -983,8 +1086,11 @@ export const useChatSession = ({
     } else {
       const outcome =
         frame.outcome && frame.outcome !== 'stopped'
-          ? outcomeLine(frame.outcome, turnQuestion(live.current.state, frame.turn_id), (text) =>
-              sendAgain(frame.turn_id, text),
+          ? outcomeLine(
+              frame.outcome,
+              turnQuestion(live.current.state, frame.turn_id),
+              (text) => sendAgain(frame.turn_id, text),
+              failureShown(live.current.state, frame.turn_id),
             )
           : null
       if (outcome) setLine(outcome)
@@ -1111,6 +1217,7 @@ export const useChatSession = ({
     stream.close()
     watcher.stop()
     fingerprint.current = ''
+    adminLoaded.current = null
     recheck.current = false
     historyFailed.current = null
     olderFailed.current = false
@@ -1142,7 +1249,23 @@ export const useChatSession = ({
       setRevalidating(true)
     } else setLoading(true)
     opening.current = chatId
-    readHistory(chatId).then(
+    const fresh = takePrefetchedHistory(queryClient, chatId)
+    const prefetching = queryClient.getQueryState(historyKey(chatId))?.fetchStatus === 'fetching'
+    const first = fresh
+      ? Promise.resolve(fresh)
+      : prefetching
+        ? queryClient
+            .query({
+              queryKey: historyKey(chatId),
+              queryFn: () =>
+                live.current.client.messages(chatId, live.current.newestFirst === true),
+            })
+            .then((page) => {
+              takePrefetchedHistory(queryClient, chatId)
+              return live.current.chatId === chatId ? page : null
+            })
+        : readHistory(chatId)
+    first.then(
       (page) => {
         if (cancelled || !page) return
         opening.current = null
@@ -1241,7 +1364,9 @@ export const useChatSession = ({
       if (warm.timer !== null) clearTimeout(warm.timer)
       prepared.current = null
     }
-    const session = await (warm?.promise ?? live.current.client.create(agent, memoryOff))
+    const session = await (warm?.promise ??
+      live.current.createSession?.() ??
+      live.current.client.create(agent, memoryOff))
     fallbackAgent.current = null
     const id = session.id
     if (live.current.conversationPrewarm && !stream.isRuntimeReady(id)) beginPreparation(id)
@@ -1276,12 +1401,15 @@ export const useChatSession = ({
       context: ComposerContext = EMPTY_CONTEXT,
     ) => {
       let id: string
+      let copy: WorkingCopy | null
       try {
         id = await ensureChat()
         await live.current.applyModel?.(id)
         await carryUploads(uploads, extras, id)
+        copy = (await live.current.workingCopy?.()) ?? null
       } catch (error: unknown) {
-        const typed = stripLines(text, extras.uploads)
+        const stripped = stripLines(text, extras.uploads)
+        const typed = splitViewContext(stripped)?.question ?? stripped
         dispatch({ type: 'discard', clientMsgId })
         dispatch({ type: 'undelivered', clientMsgIds: [clientMsgId] })
         dispatch({ type: 'discard', clientMsgId })
@@ -1306,12 +1434,15 @@ export const useChatSession = ({
         const b = live.current.brand
         const message = errorMessage(error)
         const code = errorCode(error)
-        const refusal = refusalCopy(b, errorStatus(error), code, message)
-        setLine({
-          text: chatErrorCopy(b, message, code || 'session_create_failed'),
-          tone: 'error',
-        })
         live.current.onRestoreDraft(typed)
+        if (code === 'concurrency_cap') {
+          setLine({ text: chatLimitCopy(chatLimitOf(error)), tone: 'warn' })
+          return
+        }
+        const refusal =
+          error instanceof WorkingCopyMissing
+            ? { text: `${error.message} Your question is back in the box.`, tone: 'warn' as const }
+            : refusalCopy(b, errorStatus(error), code, message)
         const noteId = `create-${clientMsgId}`
         notice({
           id: noteId,
@@ -1341,6 +1472,10 @@ export const useChatSession = ({
         ...(context.selection ? { selection: context.selection } : {}),
         ...(context.run ? { runId: context.run.runId } : {}),
         ...(context.about ? { about: context.about.about } : {}),
+        ...(copy ? { workingCopy: copy } : {}),
+        ...(context.reply
+          ? { replyTo: { turnId: context.reply.turnId, text: context.reply.text } }
+          : {}),
       })
     },
     [stream, handleAccess, notice, ensureChat, uploads],
@@ -1366,7 +1501,11 @@ export const useChatSession = ({
           text: body,
           at: new Date().toISOString(),
           artifacts: extras.artifacts.map(artifactLabel),
-          ...(context.selection ? { quote: quoteOf(context.selection) } : {}),
+          ...(context.reply
+            ? { quote: context.reply.text }
+            : context.selection
+              ? { quote: quoteOf(context.selection) }
+              : {}),
           ...(context.about ? { about: context.about.about } : {}),
         })
         deliver(clientMsgId, body, extras, context).catch(() => {})
@@ -1423,6 +1562,19 @@ export const useChatSession = ({
       return text
     },
     [deliver],
+  )
+
+  const askAgain = useCallback(
+    (clientMsgId: string) => {
+      const text = messageText(live.current.state, clientMsgId)
+      const extras = submitExtras.current.get(clientMsgId) ?? EMPTY_TAKEN
+      const context = submitContext.current.get(clientMsgId) ?? EMPTY_CONTEXT
+      if (!text && extras.artifacts.length === 0) return
+      submitExtras.current.delete(clientMsgId)
+      submitContext.current.delete(clientMsgId)
+      send(text, extras, context)
+    },
+    [send],
   )
 
   const discard = useCallback((clientMsgId: string) => {
@@ -1544,6 +1696,49 @@ export const useChatSession = ({
     [sendDecisionFrame],
   )
 
+  const decideAdminChange = useCallback(
+    (requestId: string, decision: 'run' | 'decline', digest: string) => {
+      dispatch({ type: 'decisionSending', requestId, sending: true })
+      void live.current.client.decideAdminChange(requestId, decision, digest).then(
+        (outcome) =>
+          dispatch({
+            type: 'frame',
+            frame: { type: 'admin_change_resolved', request_id: requestId, state: outcome.state },
+            now: Date.now(),
+            brand: live.current.brand,
+          }),
+        (error: unknown) => {
+          dispatch({ type: 'decisionSending', requestId, sending: false })
+          toast.error(ADMIN_CHANGE_REFUSED_COPY[errorStatus(error)] ?? ADMIN_CHANGE_FAILED_COPY, {
+            timeout: 6000,
+          })
+        },
+      )
+    },
+    [],
+  )
+
+  const clearOutsideContent = useCallback(async () => {
+    const id = live.current.chatId
+    if (!id) return
+    try {
+      const { client: current } = live.current
+      const seenUpTo = latestFirstSeen(live.current.state.outsideContent.sources)
+      const outcome = await current.clearOutsideContent(id, seenUpTo)
+      const remaining = outcome.tainted ? await current.outsideContent(id) : null
+      dispatch({
+        type: 'frame',
+        frame: remaining
+          ? outsideContentFrame(remaining)
+          : { type: 'outside_content', tainted: false, sources: [] },
+        now: Date.now(),
+        brand: live.current.brand,
+      })
+    } catch {
+      toast.error(ADMIN_CHANGE_FAILED_COPY, { timeout: 6000 })
+    }
+  }, [])
+
   const prewarm = useCallback(() => {
     const id = live.current.chatId
     if (live.current.state.readOnly) return
@@ -1648,6 +1843,7 @@ export const useChatSession = ({
     reconcile,
     currentChatId,
     resend,
+    askAgain,
     discard,
     stop,
     canSteer,
@@ -1659,5 +1855,7 @@ export const useChatSession = ({
     decide,
     answer,
     dismissQuestion,
+    decideAdminChange,
+    clearOutsideContent,
   }
 }

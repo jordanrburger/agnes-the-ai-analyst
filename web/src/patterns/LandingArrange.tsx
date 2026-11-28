@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom'
-import { Button, DropdownMenu } from '@keboola/design'
+import { Button } from '@keboola/design'
+import { DropdownMenu } from './DropdownMenu'
 import { Check, EyeOff, GripVertical } from '@keboola/design/icons'
 import {
   useCallback,
@@ -24,7 +25,6 @@ export interface LandingArrangeItem {
   width?: LandingWidth
   node: ReactNode
   tools?: ReactNode
-  note?: ReactNode
   loading?: boolean
 }
 
@@ -548,7 +548,6 @@ export function LandingArrange({
                   )}
                 </div>
               )}
-              {item.note && <div className="landing-arrange__flag">{item.note}</div>}
               <div className="landing-arrange__body" aria-busy={item.loading ? true : undefined}>
                 {item.node}
               </div>

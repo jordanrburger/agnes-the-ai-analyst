@@ -59,6 +59,8 @@
   var manifest = null;           /* the last /data answer */
   var cache = {};                /* name -> snapshot */
   var fetchedAt = {};
+  var rowReads = Object.create(null);
+  var disclosureEpoch = 0;
   var VERIFICATION_TTL_MS = 60000;
   var timer = null;
   var pollSeconds = 0;
@@ -90,8 +92,9 @@
   var drafts = {
     port: null, doc: "", restored: false, restoring: false, touched: {}, latest: {},
     custom: {}, customSet: {}, pending: {}, written: {}, writes: {}, observer: null, scheduled: false,
-    state: "", submitKeys: null
+    state: "", submitFields: null
   };
+  var RESPOND_FIELDS = 200;
 
   function draftBytes(text) {
     if (typeof TextEncoder === "function") { return new TextEncoder().encode(text).length; }
@@ -151,6 +154,21 @@
     }, Math.max(wait, 0));
   }
 
+  function dropRowsIfRefused(error) {
+    if (error.code !== "audience_exceeded" || !error.detail || !error.detail.reason) { return; }
+    disclosureEpoch += 1;
+    cache = {};
+    fetchedAt = {};
+  }
+
+  function refusedSince(epoch) {
+    if (epoch === disclosureEpoch) { return null; }
+    var error = helperError("audience_exceeded", "audience_exceeded");
+    error.status = 403;
+    error.detail = {};
+    return error;
+  }
+
   /* Trade the current, still-valid token for a fresh one. Single-flight: a
      second caller while one renewal is out gets the same promise. A refusal
      disconnects for good; a failure retries (retryRenewal). */
@@ -168,6 +186,8 @@
           var error = new Error((body && body.error) || ("http_" + response.status));
           error.status = response.status;
           error.code = (body && body.error) || null;
+          error.detail = body;
+          dropRowsIfRefused(error);
           if (REFUSED[response.status]) { disconnect(); } else { retryRenewal(); }
           throw error;
         }
@@ -199,10 +219,93 @@
     return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
 
-  function respondUrl(input) {
+  function respondUrl(input, ref, fields) {
     var title = input && typeof input.title === "string" && input.title ? input.title : null;
     var payload = { v: 1, title: title, body: input.body, version: isFinite(shownVersion) ? shownVersion : null };
+    if (ref) {
+      payload.ref = ref;
+      payload.page = script.getAttribute("data-page") || "";
+      if (fields) { payload.fields = fields; }
+    }
     return "/p/" + encodeURIComponent(share) + "/respond#" + utf8ToBase64Url(JSON.stringify(payload));
+  }
+
+  function randomHex() {
+    if (!window.crypto || typeof window.crypto.getRandomValues !== "function") { return ""; }
+    var bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    return Array.prototype.map.call(bytes, function (b) { return (b < 16 ? "0" : "") + b.toString(16); }).join("");
+  }
+
+  var SHA_K = [];
+  var SHA_H = [];
+  (function () {
+    for (var n = 2; SHA_K.length < 64; n++) {
+      var prime = true;
+      for (var d = 2; d * d <= n; d++) { if (n % d === 0) { prime = false; break; } }
+      if (!prime) { continue; }
+      if (SHA_H.length < 8) { SHA_H.push((Math.pow(n, 1 / 2) * 4294967296) | 0); }
+      SHA_K.push((Math.pow(n, 1 / 3) * 4294967296) | 0);
+    }
+  })();
+
+  function utf8(text) {
+    if (typeof TextEncoder === "function") { return new TextEncoder().encode(text); }
+    var encoded = encodeURIComponent(text);
+    var out = [];
+    for (var i = 0; i < encoded.length; i++) {
+      if (encoded.charAt(i) === "%") {
+        out.push(parseInt(encoded.substr(i + 1, 2), 16));
+        i += 2;
+      } else {
+        out.push(encoded.charCodeAt(i));
+      }
+    }
+    return out;
+  }
+
+  function rotr(x, n) { return (x >>> n) | (x << (32 - n)); }
+
+  function sha256Hex(text) {
+    var bytes = utf8(text);
+    var length = bytes.length;
+    var total = (((length + 8) >> 6) + 1) * 16;
+    var words = [];
+    for (var z = 0; z < total; z++) { words.push(0); }
+    for (var i = 0; i < length; i++) { words[i >> 2] |= bytes[i] << (24 - (i % 4) * 8); }
+    words[length >> 2] |= 0x80 << (24 - (length % 4) * 8);
+    words[total - 2] = Math.floor(length / 536870912);
+    words[total - 1] = (length * 8) | 0;
+    var h = SHA_H.slice();
+    var w = [];
+    for (var block = 0; block < total; block += 16) {
+      for (var t = 0; t < 64; t++) {
+        if (t < 16) {
+          w[t] = words[block + t];
+        } else {
+          var w15 = w[t - 15];
+          var w2 = w[t - 2];
+          w[t] = (w[t - 16] + (rotr(w15, 7) ^ rotr(w15, 18) ^ (w15 >>> 3)) + w[t - 7] +
+            (rotr(w2, 17) ^ rotr(w2, 19) ^ (w2 >>> 10))) | 0;
+        }
+      }
+      var a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7];
+      for (var r = 0; r < 64; r++) {
+        var t1 = (k + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + SHA_K[r] + w[r]) | 0;
+        var t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+      h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0; h[6] = (h[6] + g) | 0; h[7] = (h[7] + k) | 0;
+    }
+    return h.map(function (part) { return ("0000000" + (part >>> 0).toString(16)).slice(-8); }).join("");
+  }
+
+  function fieldHashes(values) {
+    if (!values) { return null; }
+    var out = {};
+    Object.keys(values).slice(0, RESPOND_FIELDS).forEach(function (key) { out[key] = sha256Hex(values[key]).slice(0, 32); });
+    return out;
   }
 
   function headers() {
@@ -221,6 +324,7 @@
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(payload);
     }
+    var epoch = disclosureEpoch;
     return fetch(url, init).then(function (response) {
       return response.json().catch(function () { return {}; }).then(function (body) {
         if (!response.ok) {
@@ -228,8 +332,11 @@
           error.status = response.status;
           error.code = (body && body.error) || null;
           error.detail = body;
+          dropRowsIfRefused(error);
           throw error;
         }
+        var late = refusedSince(epoch);
+        if (late) { throw late; }
         return body;
       });
     });
@@ -251,10 +358,15 @@
     return ready.then(function () {
       if (disconnected) { throw disconnectedError(); }
       return send(url, method, payload).catch(function (error) {
-        if (!token || disconnected || error.status !== 403 || error.code !== "invalid_data_token") { throw error; }
-        return renew().then(function () { return send(url, method, payload); }, function () { throw error; });
+        if (!token || disconnected || error.status !== 403 || error.code !== "invalid_data_token") { return locked(error); }
+        return renew().then(function () { return send(url, method, payload).catch(locked); }, function () { throw error; });
       });
     });
+  }
+
+  function locked(error) {
+    if (token && error.status === 403 && error.code === "password_required") { disconnect(); }
+    throw error;
   }
 
   function minInterval() {
@@ -262,9 +374,9 @@
     return seconds > 0 ? seconds : 3600;
   }
 
-  function announce() {
+  function announce(reason) {
     for (var i = 0; i < listeners.length; i++) {
-      try { listeners[i](Agnes.freshness()); } catch (err) { /* an author's handler is not our problem */ }
+      try { listeners[i](Agnes.freshness(), reason === "sync" ? "sync" : undefined); } catch (err) { continue; }
     }
   }
 
@@ -392,17 +504,17 @@
     };
   }
 
-  function followRun(name, runKey, maxWaitS) {
-    var key = name + "\u0000" + runKey;
+  function followRun(name, runKey, maxWaitS, epoch) {
+    var key = name + "\u0000" + runKey + "\u0000" + epoch;
     if (!following[key]) {
       var done = function () { delete following[key]; };
-      following[key] = pollRun(name, runKey, maxWaitS);
+      following[key] = pollRun(name, runKey, maxWaitS, epoch);
       following[key].then(done, done);
     }
     return following[key];
   }
 
-  function pollRun(name, runKey, maxWaitS) {
+  function pollRun(name, runKey, maxWaitS, epoch) {
     var started = Date.now();
     var ceilingMs = followCeilingMs(maxWaitS);
     var delay = 500;
@@ -415,6 +527,8 @@
         delay = Math.min(Math.round(delay * 1.5), elapsed < RUN_FAST_POLL_MS ? 5000 : 15000);
       }
       function poll() {
+        var late = refusedSince(epoch);
+        if (late) { reject(late); return; }
         call("/" + encodeURIComponent(name) + "/runs/" + encodeURIComponent(runKey), { method: "GET" }).then(function (body) {
           if (body.status === "ready") { resolve(runResult(body)); return; }
           if (body.status === "failed") {
@@ -516,6 +630,12 @@
     return false;
   }
 
+  function refreshState() {
+    if (typeof CustomEvent === "function") {
+      document.dispatchEvent(new CustomEvent("agnes:data-refreshing", { detail: { refreshing: !!refreshing } }));
+    }
+  }
+
   function emitProgress(progress) {
     for (var i = 0; i < progressListeners.length; i++) {
       try { progressListeners[i](progress); } catch (ignored) { continue; }
@@ -557,6 +677,24 @@
     schedule();
   }
 
+  function copyBody(body) {
+    if (!body || typeof body !== "object") { return body; }
+    return typeof structuredClone === "function" ? structuredClone(body) : JSON.parse(JSON.stringify(body));
+  }
+
+  function readRows(name) {
+    var shared = rowReads[name];
+    if (shared && shared.cache === cache && shared.manifest === manifest) { return shared.promise.then(copyBody); }
+    var promise = call("/" + encodeURIComponent(name), { method: "GET" });
+    var entry = { cache: cache, manifest: manifest, promise: promise };
+    rowReads[name] = entry;
+    var release = function () {
+      if (rowReads[name] === entry) { delete rowReads[name]; }
+    };
+    promise.then(release, release);
+    return promise;
+  }
+
   function queryEntry(name) {
     var queries = (manifest && manifest.queries) || [];
     for (var i = 0; i < queries.length; i++) {
@@ -571,17 +709,18 @@
        has not been run for this reader yet answers 409, which is a request to
        refresh rather than a failure, so that is what happens. */
     data: function (name) {
-      return call("/" + encodeURIComponent(name), { method: "GET" })
+      var epoch = disclosureEpoch;
+      return readRows(name)
         .catch(function (error) {
           if (error.status === 409 && error.code === "refresh_required") {
-            return Agnes.refresh().then(function () {
-              return call("/" + encodeURIComponent(name), { method: "GET" });
-            });
+            return Agnes.refresh().then(function () { return readRows(name); });
           }
           if (error.status === 409 && error.code === "code_review_pending") { followHold(); }
           throw error;
         })
         .then(function (body) {
+          var late = refusedSince(epoch);
+          if (late) { throw late; }
           cache[name] = body;
           fetchedAt[name] = Date.now();
           return body;
@@ -593,6 +732,7 @@
       if (options && options.filters) { payload.filters = options.filters; }
       if (options && options.time_range) { payload.time_range = options.time_range; }
       if (options && options.params) { payload.params = options.params; }
+      var epoch = disclosureEpoch;
       return call("/" + encodeURIComponent(name) + "/runs", { method: "POST", body: payload }).then(function (body) {
         if (body.status === "ready") { return runResult(body); }
         if (body.status === "failed") {
@@ -600,7 +740,11 @@
           failed.detail = body;
           throw failed;
         }
-        return followRun(name, body.run_key, body.max_wait_s);
+        return followRun(name, body.run_key, body.max_wait_s, epoch);
+      }).then(function (result) {
+        var late = refusedSince(epoch);
+        if (late) { throw late; }
+        return result;
       });
     },
 
@@ -657,8 +801,12 @@
           });
         });
       });
-      var settle = function () { refreshing = null; };
+      var settle = function () {
+        refreshing = null;
+        refreshState();
+      };
       refreshing.then(settle, settle);
+      refreshState();
       watchProgress(refreshing);
       return refreshing;
     },
@@ -675,10 +823,16 @@
       var incomplete = false;
       var staleRows = false;
       var refusals = [];
+      var missingColumns = [];
       for (var i = 0; i < queries.length; i++) {
         var q = queries[i];
         if (q.complete === false && !q.refusal) { incomplete = true; }
         if (q.stale) { staleRows = true; }
+        Object.keys(q.missing_columns || {}).forEach(function (input) {
+          q.missing_columns[input].forEach(function (column) {
+            missingColumns.push({ query: q.name, column: input + "." + column });
+          });
+        });
         if (q.refusal && q.refusal.kind) {
           refusals.push({
             query: q.name,
@@ -705,17 +859,18 @@
         oldest_refreshed_at: stalest,
         mode: (manifest && manifest.mode) || "none",
         can_refresh: !disconnected && !!(manifest && manifest.can_refresh),
+        refreshing: !!refreshing,
         next_allowed_at: (manifest && manifest.next_allowed_at) || null,
         last_error: error,
         truncated: truncated,
         incomplete: incomplete,
         stale: staleRows,
         refusals: refusals,
+        missing_columns: missingColumns,
         /* `viewer` data held for this page: `{state, error, message}` —
            awaiting / failed security check, or an unapproved author. */
         held: (manifest && manifest.held) || null,
         numbers: !!(manifest && manifest.numbers),
-        reader_parameters: !!(manifest && manifest.reader_parameters),
         /* The token could not be renewed (access changed, or the page slept
            past its expiry): nothing more will load until a reload. */
         disconnected: disconnected,
@@ -788,14 +943,15 @@
         if (!input || typeof input.body !== "string" || !input.body.trim()) {
           throw helperError("invalid_body", "respond needs a non-empty body");
         }
-        var url = respondUrl(input);
+        var ref = drafts.port && isFinite(shownVersion) ? randomHex() : "";
+        var url = respondUrl(input, ref, ref ? fieldHashes(drafts.submitFields) : null);
         if (url.length > MAX_RESPOND_URL) { throw helperError("too_large", "the answer is too long to send"); }
         var activation = typeof navigator !== "undefined" && navigator.userActivation;
         var gesture = !!(activation && activation.isActive);
         var opened = window.open(url, "_blank");
         if (!opened && !gesture) { throw helperError("popup_blocked", "the confirmation window was blocked"); }
-        if (drafts.submitKeys && drafts.submitKeys.length) { draftPost({ type: "respond-opened", keys: drafts.submitKeys }); }
-        resolve({ opened: true });
+        if (ref) { draftPost({ type: "respond-opened", ref: ref }); }
+        resolve(ref ? { opened: true, ref: ref } : { opened: true });
       });
     },
 
@@ -865,10 +1021,10 @@
     try {
       var novalidate = Element.prototype.hasAttribute.call(form, "novalidate") || submitter.formNoValidate;
       if (!novalidate && !HTMLFormElement.prototype.reportValidity.call(form)) { return; }
-      drafts.submitKeys = drafts.port ? formDraftKeys(form) : null;
+      drafts.submitFields = drafts.port ? formDraftFields(form) : null;
       EventTarget.prototype.dispatchEvent.call(form, submitEvent(submitter));
     } finally {
-      drafts.submitKeys = null;
+      drafts.submitFields = null;
       submitting.splice(submitting.indexOf(form), 1);
     }
   }
@@ -919,7 +1075,10 @@
     if (value !== null && typeof value !== "string") { return; }
     if (Object.prototype.hasOwnProperty.call(drafts.latest, key) && drafts.latest[key] === value) { return; }
     drafts.latest[key] = value;
-    if (value !== null && draftBytes(value) > DRAFT_MAX_VALUE) { draftPost({ type: "draft-skip", key: key }); return; }
+    if (value !== null && draftBytes(value) > DRAFT_MAX_VALUE) {
+      draftPost({ type: "draft-skip", key: key, h: sha256Hex(value).slice(0, 32) });
+      return;
+    }
     if (value === null) { draftPost({ type: "draft-clear", key: key }); } else { draftPost({ type: "draft-set", key: key, value: value }); }
   }
 
@@ -996,10 +1155,12 @@
     });
   }
 
-  function formDraftKeys(form) {
-    return draftControls().filter(function (el) {
+  function formDraftFields(form) {
+    var out = {};
+    draftControls().filter(function (el) {
       return typeof form.contains === "function" && form.contains(el);
-    }).map(draftKey);
+    }).slice(0, RESPOND_FIELDS).forEach(function (el) { out[draftKey(el)] = draftRead(el); });
+    return out;
   }
 
   function unnamedToggle(el) {
@@ -1091,6 +1252,13 @@
     return found;
   }
 
+  function emptied(el, value) {
+    if (value !== "") { return value; }
+    if (el.tagName === "SELECT" && el.multiple) { return "[]"; }
+    if (el.tagName === "INPUT" && unnamedToggle(el)) { return "false"; }
+    return value;
+  }
+
   function applyPending() {
     drafts.scheduled = false;
     var controls = draftControls();
@@ -1102,7 +1270,7 @@
       if (el.isConnected === false) { continue; }
       var done = drafts.written[key] || (drafts.written[key] = []);
       if (done.indexOf(el) !== -1) { continue; }
-      var value = drafts.pending[key];
+      var value = emptied(el, drafts.pending[key]);
       if (draftRead(el) !== value) {
         if (!canHold(el, value)) { continue; }
         drafts.writes[key] = (drafts.writes[key] || 0) + 1;
@@ -1127,6 +1295,7 @@
   function draftRestore(fields) {
     if (drafts.restored) { return; }
     drafts.restored = true;
+    drafts.writes = {};
     Object.keys(fields).forEach(function (key) {
       var value = fields[key];
       if (typeof value !== "string") { return; }
@@ -1150,6 +1319,22 @@
     if (typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") {
       document.dispatchEvent(new CustomEvent("agnes:draft", { detail: {} }));
     }
+  }
+
+  function draftRestoreLate(fields) {
+    if (!drafts.restored) {
+      draftRestore(fields);
+      return;
+    }
+    endRestore();
+    var untouched = {};
+    Object.keys(fields).forEach(function (key) {
+      if (typeof fields[key] !== "string" || drafts.touched[key]) { return; }
+      if (key.indexOf("c:") === 0 && drafts.customSet[key.slice(2)]) { return; }
+      untouched[key] = fields[key];
+    });
+    drafts.restored = false;
+    draftRestore(untouched);
   }
 
   function draftCapture(event) {
@@ -1225,8 +1410,13 @@
     if (!data || typeof data !== "object") { return; }
     if (data.type === "draft-restore" && data.fields && typeof data.fields === "object") {
       draftRestore(data.fields);
+    } else if (data.type === "draft-restore-late" && data.fields && typeof data.fields === "object") {
+      draftRestoreLate(data.fields);
     } else if (data.type === "draft-state" && typeof data.state === "string") {
       drafts.state = data.state;
+    } else if (data.type === "response-saved" && typeof data.ref === "string" && DRAFT_TOKEN.test(data.ref) &&
+        typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") {
+      document.dispatchEvent(new CustomEvent("agnes:response-saved", { detail: { ref: data.ref } }));
     }
   }
 
@@ -1244,7 +1434,7 @@
       document.addEventListener("agnes:data-sync", function () {
         if (disconnected || syncing) { return; }
         cache = {};
-        syncing = loadManifest().then(announce, function () { return null; });
+        syncing = loadManifest().then(function () { announce("sync"); }, function () { return null; });
         syncing.then(function () { syncing = null; });
       });
     }

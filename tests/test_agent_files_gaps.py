@@ -719,43 +719,6 @@ def test_link_reaches_a_deliverable_beyond_the_listing_cap(env):
     assert missing.status_code == 404
 
 
-def test_link_existence_check_on_an_engine_session_opens_and_closes_the_stream(env):
-    from app.api import chat_session_files as csf
-
-    _install_producing_turn(env)
-    session_id = _ask_sync(env)["session_id"]
-    _engine_session(env)
-    closed = {"n": 0}
-
-    class Handle:
-        async def aclose(self):
-            closed["n"] += 1
-
-    async def token(user, chat_id):
-        return "engine-token"
-
-    async def opener(**kwargs):
-        if kwargs["path"] == "outputs/in-sandbox.csv":
-            return iter(()), Handle()
-        return None
-
-    env["monkeypatch"].setattr(csf, "_engine_token", token)
-    env["monkeypatch"].setattr(csf, "open_engine_download", opener)
-    present = env["client"].post(
-        f"/api/v1/sessions/{session_id}/files/link",
-        json={"path": "outputs/in-sandbox.csv"},
-        headers=_auth(env["owner_token"]),
-    )
-    assert present.status_code == 200, present.text
-    assert closed["n"] == 1
-    absent = env["client"].post(
-        f"/api/v1/sessions/{session_id}/files/link",
-        json={"path": "outputs/gone.csv"},
-        headers=_auth(env["owner_token"]),
-    )
-    assert absent.status_code == 404
-
-
 def test_shared_link_for_a_non_outputs_path_answers_the_uniform_404(env):
     from app.auth.agent_file_link import mint_file_link_token
 
@@ -1062,77 +1025,6 @@ def test_g7b_listing_survives_a_broken_child_lookup(env):
     r = env["client"].get(f"/api/v1/sessions/{session_id}/files", headers=_auth(env["owner_token"]))
     assert r.status_code == 200
     assert {f["path"] for f in r.json()["files"]} == {"outputs/deck.pptx", "outputs/notes.csv"}
-
-
-def test_engine_provider_live_false_listing_never_touches_the_engine(env):
-    from app.api import chat_session_files as csf
-
-    _install_producing_turn(env)
-    env["app"].state.chat_config = SimpleNamespace(provider="kai-agent", kai_agent_url="http://engine.invalid")
-    env["repo"].sessions[SYNC_SESSION] = SimpleNamespace(
-        id=SYNC_SESSION, user_email=OWNER_EMAIL, agent_id=env["agent_id"], sandbox_id="sbx-1", private_since=None
-    )
-
-    async def exploding_engine(*args, **kwargs):
-        raise AssertionError("the automatic listing must not call the engine")
-
-    env["monkeypatch"].setattr(csf, "_list_engine_files", exploding_engine)
-    _seed_harvested(env, SYNC_SESSION, "report.csv", SMALL_BYTES)
-    cheap = env["client"].get(
-        f"/api/v1/sessions/{SYNC_SESSION}/files", params={"live": "false"}, headers=_auth(env["owner_token"])
-    )
-    assert cheap.status_code == 200
-    assert "outputs/report.csv" in {f["path"] for f in cheap.json()["files"]}
-    with pytest.raises(AssertionError):
-        env["client"].get(f"/api/v1/sessions/{SYNC_SESSION}/files", headers=_auth(env["owner_token"]))
-
-
-def _engine_session(env):
-    from app.chat import session_files
-
-    env["app"].state.chat_config = SimpleNamespace(provider="kai-agent", kai_agent_url="http://engine.invalid")
-    env["monkeypatch"].setattr(session_files, "_sandbox_id", lambda repo, chat_id: "sbx-1")
-
-
-def test_agent_ask_lists_an_engine_file_the_harvest_has_not_copied_yet(env):
-    from app.api import chat_session_files as csf
-
-    _install_producing_turn(env)
-    _engine_session(env)
-
-    async def engine_listing(user, chat_id, cfg):
-        return csf.SessionFilesResponse(
-            files=[csf.SessionFileEntry(path="outputs/fresh.csv", name="fresh.csv", size_bytes=7)],
-            truncated=False,
-            source="engine",
-        )
-
-    env["monkeypatch"].setattr(csf, "_list_engine_files", engine_listing)
-    body = env["call_tool"]("agent_ask", as_token=env["owner_token"], slug="support-bot", prompt="x")
-    assert "outputs/fresh.csv" in {f["path"] for f in body["files"]}
-
-
-def test_agent_ask_still_lists_harvested_files_when_the_engine_is_unreachable(env):
-    from app.api import chat_session_files as csf
-    from app.chat.kai_engine_files import EngineFilesUnavailable
-
-    _install_producing_turn(env)
-    _engine_session(env)
-
-    async def unreachable(user, chat_id, cfg):
-        raise EngineFilesUnavailable("down")
-
-    calls = {"n": 0}
-
-    async def counting(user, chat_id, cfg):
-        calls["n"] += 1
-        return await unreachable(user, chat_id, cfg)
-
-    env["monkeypatch"].setattr(csf, "_list_engine_files", counting)
-    body = env["call_tool"]("agent_ask", as_token=env["owner_token"], slug="support-bot", prompt="x")
-    assert calls["n"] == 1
-    assert body["session_id"] == SYNC_SESSION
-    assert "outputs/notes.csv" in {f["path"] for f in body["files"]}
 
 
 def test_agent_ask_wrapper_requests_the_live_listing(env):

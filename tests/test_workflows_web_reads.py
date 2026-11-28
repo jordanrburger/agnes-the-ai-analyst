@@ -521,7 +521,7 @@ def test_a_persons_approval_lets_a_web_source_reach_an_artifact_with_an_acknowle
     assert result.disclosure["blocked"] == []
 
 
-def test_web_pages_may_not_reach_a_chat_channel(switches_on):
+def test_web_pages_reach_a_chat_channel_with_an_acknowledgement_and_a_persons_approval(switches_on):
     raw = _base()
     raw["do"].append(
         {
@@ -533,13 +533,30 @@ def test_web_pages_may_not_reach_a_chat_channel(switches_on):
         }
     )
     result = validate_definition(raw)
+    assert result.valid, [i.public() for i in result.errors]
+    assert result.disclosure["blocked"] == []
+    assert any(
+        p["source"]["kind"] == "web" and p["destination"]["kind"] == "slack_channel"
+        for p in result.disclosure["acknowledgements_required"]
+    )
+    raw["do"][-1]["tell"]["approval"] = "agent($bindings.analyst)"
+    assert "web_write_needs_person" in _codes(raw)
+
+
+def test_web_pages_may_not_reach_a_linear_issue(switches_on):
+    raw = _base()
+    raw["bindings"]["ticket"] = {"linear_issue": "TEAG-1"}
+    raw["do"].append(
+        {
+            "note": {
+                "call": "linear.create_comment",
+                "input": {"issue": "$bindings.ticket", "body": "$digest.output.summary"},
+                "approval": "person",
+            }
+        }
+    )
+    result = validate_definition(raw)
     assert any(p["source"]["kind"] == "web" for p in result.disclosure["blocked"])
-
-
-def test_web_disclosure_pairs_reach_an_artifact_or_an_email_only(switches_on):
-    pairs = web_sources.web_disclosure_pairs()
-    assert ("web", "artifact") in pairs and ("web", "slack_channel") not in pairs
-    assert ("web", "email") in pairs
 
 
 def _child(approval: str, *, fetches: bool) -> ResolvedWorkflow:

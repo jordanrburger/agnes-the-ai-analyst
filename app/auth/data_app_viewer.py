@@ -177,6 +177,10 @@ def data_app_role(user_id: str, row: Mapping[str, Any]) -> str:
     return "viewer"
 
 
+def can_manage_data_app(user_id: str, row: Mapping[str, Any]) -> bool:
+    return data_app_role(user_id, row) in ("owner", "admin")
+
+
 def viewer_groups(user_id: str) -> list[str]:
     """Sorted live group names of ``user_id``, cached ``_GROUPS_CACHE_TTL_S``
     seconds per user so an app fetching thirty assets per page load does not
@@ -217,7 +221,12 @@ def viewer_via(user: Mapping[str, Any], via_preview: bool) -> str:
     return "pat" if user.get("token_type") == "pat" else "session"
 
 
-def mint_viewer_assertion(row: Mapping[str, Any], user: Mapping[str, Any], via: str) -> str | None:
+def mint_viewer_assertion(
+    row: Mapping[str, Any],
+    user: Mapping[str, Any],
+    via: str,
+    identity_headers: Mapping[str, str] | None = None,
+) -> str | None:
     """The per-app-signed identity assertion, or ``None`` when the row has no
     ``service_token_id`` yet (a never-deployed app — cannot be ``running``,
     so this is defensive; there is no secret the container could hold).
@@ -249,6 +258,8 @@ def mint_viewer_assertion(row: Mapping[str, Any], user: Mapping[str, Any], via: 
     }
     if user.get("name"):
         payload["name"] = user["name"]
+    if identity_headers:
+        payload["hdr"] = dict(identity_headers)
     if len(groups) > _MAX_GROUPS_IN_ASSERTION:
         payload["groups_truncated"] = True
     return jwt.encode(payload, derive_viewer_secret(slug, token_id), algorithm=ALGORITHM)
@@ -442,6 +453,8 @@ def resolve_viewer_principal(
     owner = users_repo().get_by_id(row.get("owner_user_id") or "")
     if not owner:
         return None, "invalid_token"
+    if owner.get("active") is False:
+        return None, "data_app_owner_deactivated"
     if not can_view_data_app(viewer["id"], row):
         return None, "pat_scope_forbidden"
 

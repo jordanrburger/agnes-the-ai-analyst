@@ -194,6 +194,18 @@ def test_token_requires_selected_modes(mgmt_client, default_agent_id, selected_a
     assert r.status_code == 200 and r.json()["token"].startswith("eyJ")
 
 
+def test_agent_token_name_is_bounded_plain_text_and_not_blank(mgmt_client, selected_agent_id):
+    url = f"/api/v1/agents/{selected_agent_id}/tokens"
+    refused = {name: mgmt_client.post(url, json={"name": name}) for name in ("x" * 201, "ci\u202erepo", "a\nb", "\t", "a\u0000b")}
+    blank = mgmt_client.post(url, json={"name": "\u200d "})
+    accepted = mgmt_client.post(url, json={"name": "  ci \U0001f469\u200d\U0001f4bb  "})
+
+    assert {name: r.status_code for name, r in refused.items()} == dict.fromkeys(refused, 422)
+    assert {r.json()["detail"]["code"] for r in refused.values()} == {"invalid_name"}
+    assert blank.status_code == 400 and blank.json()["detail"]["code"] == "invalid_name"
+    assert accepted.status_code == 200 and accepted.json()["name"] == "ci \U0001f469\u200d\U0001f4bb"
+
+
 # ---------------------------------------------------------------------------
 # Create validation
 # ---------------------------------------------------------------------------
@@ -289,7 +301,7 @@ def test_put_updates_whitelisted_fields(mgmt_client):
 
 def test_put_assigns_and_unassigns_the_agents_computer(mgmt_client, selected_agent_id, monkeypatch):
     from src.computers import service
-    from tests.test_computers_service import FakeClient, FakeRepo
+    from tests.test_computers_service import FakeClient, FakeRepo, make_settings
 
     repo = FakeRepo()
     monkeypatch.setattr("src.computers.config.switch_value", lambda name: name == "computers")
@@ -309,9 +321,20 @@ def test_put_assigns_and_unassigns_the_agents_computer(mgmt_client, selected_age
     assert cleared.status_code == 200 and cleared.json()["computer"] is None
     assert repo.assignment(selected_agent_id) is None
     monkeypatch.setattr(service, "runner_client", FakeClient)
+    at_limit = mgmt_client.put(url, json={"computer": "own"})
+    assert at_limit.status_code == 409 and at_limit.json()["detail"]["code"] == "computer_limit_per_owner"
+    monkeypatch.setattr(service, "settings", lambda: make_settings(max_per_owner=3))
     renamed = mgmt_client.put(url, json={"name": "Invoice Watch", "computer": "own"})
     assert renamed.status_code == 200, renamed.text
     assert repo.get(renamed.json()["computer"])["name"] == "Invoice Watch"
+
+
+def test_put_refuses_a_computer_while_computers_are_off(mgmt_client, selected_agent_id, monkeypatch):
+    monkeypatch.setattr("src.computers.config.switch_value", lambda name: False)
+    url = f"/api/v1/agents/{selected_agent_id}"
+    refused = mgmt_client.put(url, json={"computer": "own"})
+    assert refused.status_code == 404 and refused.json()["detail"] == "computers_disabled"
+    assert mgmt_client.put(url, json={"computer": None}).status_code == 200
 
 
 # ---------------------------------------------------------------------------
@@ -983,9 +1006,7 @@ def test_create_rejects_invalid_status(mgmt_client, status):
 
 @pytest.mark.parametrize("status", ["draft", "ready"])
 def test_create_and_update_accept_valid_status(mgmt_client, status):
-    response = mgmt_client.post(
-        "/api/v1/agents", json={"name": "Valid", "role": "Answers questions", "status": status}
-    )
+    response = mgmt_client.post("/api/v1/agents", json={"name": "Valid", "role": "Answers questions", "status": status})
     assert response.status_code == 201, response.text
     assert response.json()["status"] == status
     agent_id = response.json()["id"]
@@ -1030,9 +1051,13 @@ def _connector_token(mgmt_env, principal="owner"):
 
 
 def _sandbox_token(mgmt_env):
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
     owner = mgmt_env["owner"]
+    session_id = chat_session_repo().create_session(user_email=owner["email"], surface=Surface.WEB).id
     return create_access_token(
-        owner["id"], owner["email"], extra_claims={"scope": "chat", "chat_session_id": "sess-1"}
+        owner["id"], owner["email"], extra_claims={"scope": "chat", "chat_session_id": session_id}
     )
 
 

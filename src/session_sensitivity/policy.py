@@ -69,6 +69,7 @@ class SensitivityConfig:
     http_url: str | None = None
     http_timeout_s: float = 120.0
     http_retries: int = 5
+    http_gzip: bool = False
     actions: Mapping[str, Literal["restrict", "erase", "record", "off"]] = field(
         default_factory=lambda: dict(DEFAULT_ACTIONS)
     )
@@ -79,6 +80,7 @@ class SensitivityConfig:
     quiet_minutes: int = 30
     min_tail_chars: int = 500
     error_after_attempts: int = 24
+    concurrency: int = 8
     builtin_categories: Mapping[str, BuiltinCategory] = field(default_factory=lambda: dict(DEFAULT_BUILTIN_CATEGORIES))
     builtin_questions_version: int = 1
 
@@ -122,8 +124,15 @@ def provider_for(config: SensitivityConfig, deadline: float | None = None) -> Pr
         from src.session_sensitivity.http_provider import HttpProvider, vault_token
 
         return HttpProvider(
-            config.http_url or "", vault_token, config.http_timeout_s, config.http_retries, deadline=deadline
+            config.http_url or "",
+            vault_token,
+            config.http_timeout_s,
+            config.http_retries,
+            deadline=deadline,
+            compress=config.http_gzip,
         )
     from src.session_sensitivity.builtin import BuiltinProvider
 
-    return BuiltinProvider(config)
+    from src.repositories import session_classification_repo
+
+    return BuiltinProvider(config, deadline=deadline, answers=session_classification_repo())

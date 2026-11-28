@@ -125,9 +125,9 @@ def _reachable(access_id: str, caller: WalletCaller) -> tuple[dict | None, bool]
     return None, False
 
 
-def _visible(caller: WalletCaller, adapter: str | None, limit: int, offset: int) -> AccessList:
+def _visible(caller: WalletCaller, adapter: str | None, limit: int, offset: int, q: str | None = None) -> AccessList:
     key = adapter_for(adapter).key if adapter else None
-    rows = wallet_access_repo().list_accesses(adapter=key)
+    rows = wallet_access_repo().list_accesses(adapter=key, q=q)
     rows.sort(key=lambda access: (access["created_at"], access["id"]), reverse=True)
     kept = [access for access, _managed in reachable_accesses(rows, caller)]
     page = kept[offset : offset + limit]
@@ -232,6 +232,11 @@ async def list_access(
     adapter: str | None = Query(None, max_length=64, description="Only this Access Adapter, e.g. apify"),
     limit: int = Query(50, ge=1, le=200, description="Most accesses returned, newest first"),
     offset: int = Query(0, ge=0, le=MAX_OFFSET, description="Accesses to skip; pass the previous page's next_offset"),
+    q: str | None = Query(
+        None,
+        max_length=200,
+        description="Only accesses whose service holds every word, ignoring case and accents",
+    ),
     caller: WalletCaller = Depends(resolve_wallet_caller),
 ):
     """The Purchased Accesses the caller manages (its own owner pair, any status) or may call through
@@ -240,7 +245,7 @@ async def list_access(
     `wallet` switch. Reached by `wallet_access_list` and `agnes wallet access list`; the agents page offers
     the active ones as connections."""
     try:
-        return await asyncio.to_thread(_visible, caller, adapter, limit, offset)
+        return await asyncio.to_thread(_visible, caller, adapter, limit, offset, q)
     except WalletRefused as exc:
         return _error(_refusal_status(exc.code), exc.code.value, exc.detail or None)
 

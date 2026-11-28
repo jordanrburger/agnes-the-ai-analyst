@@ -9,6 +9,7 @@ import {
 import { runStatus, sentenceWord, type StatusTone } from '../../patterns/statusWords'
 import { NOT_PUBLISHED, appStatus as listStatus, isUnpublished } from '../artifacts-filters/appRows'
 import { ownerOf } from '../data-apps-index/types'
+import { HOSTED, HOSTING_LABEL, hostingWord, LINKED } from '../data-apps-index/state'
 import type { DataAppDetail } from './types'
 
 const VISIBILITY_LABEL: Record<DataAppDetail['visibility'], string> = {
@@ -21,15 +22,20 @@ export function sharingReadout(app: DataAppDetail): string {
   return VISIBILITY_LABEL[app.visibility]
 }
 
-export function appState(app: Pick<DataAppDetail, 'state' | 'state_label'>): {
+export function appState(
+  app: Pick<DataAppDetail, 'state' | 'state_label'> & { state_detail?: string | null },
+): {
   tone: StatusTone
   label: string
 } {
   if (app.state === 'running') return { label: 'Running', tone: 'ready' }
   if (app.state === 'failed' || app.state === 'error') return { label: 'Failed', tone: 'failed' }
   if (app.state === 'stopped') return { label: 'Stopped', tone: 'stopped' }
+  if (app.state === 'deploying' && app.state_detail === 'waking')
+    return { label: 'Starting', tone: 'running' }
   if (app.state === 'deploying') return { label: 'Deploying', tone: 'running' }
   if (app.state === 'sleeping') return { label: 'Sleeping', tone: 'paused' }
+  if (app.state === 'created') return { label: NOT_PUBLISHED, tone: 'draft' }
   return { label: sentenceWord(app.state_label || app.state), tone: 'draft' }
 }
 
@@ -38,7 +44,9 @@ export function jobRunMark(status: string): { tone: StatusTone; label: string } 
 }
 
 export function linkedBadge(app: Pick<DataAppDetail, 'kind'>): ReactNode {
-  return app.kind === 'linked' ? <Badge color="gray-inverse">Linked</Badge> : undefined
+  return app.kind === 'linked' ? (
+    <Badge color="gray-inverse">{hostingWord(LINKED)}</Badge>
+  ) : undefined
 }
 
 export function appStatus(app: DataAppDetail): PageHeaderStatus | undefined {
@@ -51,7 +59,7 @@ export function appStatus(app: DataAppDetail): PageHeaderStatus | undefined {
 export function appStatusLabel(app: DataAppDetail): string {
   const status = appStatus(app)
   if (status && 'label' in status) return status.label
-  if (app.kind === 'linked') return 'Linked'
+  if (app.kind === 'linked') return hostingWord(LINKED)
   return !app.state || app.state === 'running' ? 'Ready' : appState(app).label
 }
 
@@ -60,6 +68,10 @@ export function appFacts(app: DataAppDetail): PageHeaderFact[] {
   const facts: PageHeaderFact[] = [
     owner ? { label: 'Owner', value: owner } : { label: 'Source', value: 'Keboola' },
   ]
+  facts.push({
+    label: HOSTING_LABEL,
+    value: hostingWord(app.kind === 'linked' ? LINKED : HOSTED),
+  })
   if (app.data_package_ids.length > 0) {
     facts.push({
       label: 'Data packages',

@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from src.ingest.convert import (
+    DETERMINISTIC_ERROR_CLASSES,
     PAGE_BREAK,
     ConversionError,
     ConvertResult,
@@ -311,6 +312,15 @@ def test_scrambled_content_stream_is_sorted_top_to_bottom_left_to_right(tmp_path
 def test_pdf_without_a_text_layer_is_empty_not_an_error(tmp_path):
     path = tmp_path / "scan.pdf"
     path.write_bytes(_build_pdf([[], []]))
+
+    result = convert_to_markdown(path, "application/pdf")
+
+    assert result == ConvertResult(markdown="", engine="empty")
+
+
+def test_many_blank_pages_do_not_pass_the_text_threshold_on_separators_alone(tmp_path):
+    path = tmp_path / "scan_many_pages.pdf"
+    path.write_bytes(_build_pdf([[]] * 8))
 
     result = convert_to_markdown(path, "application/pdf")
 
@@ -966,6 +976,7 @@ def test_office_file_that_is_not_an_archive_is_a_conversion_error(tmp_path):
     assert not isinstance(excinfo.value, MissingConversionDependency)
     assert excinfo.value.filename == "notes.docx"
     assert "archive" in str(excinfo.value)
+    assert excinfo.value.error_class in DETERMINISTIC_ERROR_CLASSES
 
 
 def test_missing_file_raises_conversion_error(tmp_path):

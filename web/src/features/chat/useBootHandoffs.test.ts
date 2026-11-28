@@ -2,13 +2,25 @@ import { describe, expect, it } from 'vitest'
 import { ApiError } from '../../api/errors'
 import type { PickerAgent } from './api'
 import { agentLinkOutcome, findMainConversation, openMainConversation } from './useAgentLink'
-import { homeFilesShortfall, seededDraft } from './useBootHandoffs'
+import { handoffQuestion, homeFilesShortfall, seededDraft } from './useBootHandoffs'
 
 describe('boot hand-offs', () => {
   it('warns when fewer files arrive than Home counted', () => {
     expect(homeFilesShortfall(2, 2)).toBe('none')
     expect(homeFilesShortfall(1, 2)).toBe('partial')
     expect(homeFilesShortfall(0, 2)).toBe('missing')
+  })
+
+  it('shows the handed-over question straight away only when it will be sent', () => {
+    const ask = { text: 'Why?', files: 0, slot: 'home', about: null, send: false, session: null }
+    expect(handoffQuestion(ask, null, '')).toBe('Why?')
+    expect(handoffQuestion(ask, null, 'my notes')).toBeNull()
+    expect(handoffQuestion({ ...ask, send: true }, null, 'my notes')).toBe('Why?')
+    expect(handoffQuestion({ ...ask, session: 'c1' }, 'c1', '')).toBe('Why?')
+    expect(handoffQuestion(ask, 'c2', '')).toBeNull()
+    expect(handoffQuestion({ ...ask, text: '' }, null, '')).toBeNull()
+    expect(handoffQuestion(null, null, '')).toBeNull()
+    expect(handoffQuestion({ ...ask, draft: true }, null, '')).toBeNull()
   })
 
   it('puts a seeded question above a draft once and never twice', () => {

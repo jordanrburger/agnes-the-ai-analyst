@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 
 from src.observability.llm_context import (
-    WORKLOADS,
     LlmCallContext,
     bind_llm_context,
     current_llm_context,
@@ -65,34 +64,3 @@ def test_context_is_task_local():
 
     assert asyncio.run(_main()) == "extraction"
     assert current_llm_context().workload is None
-
-
-def test_workload_vocabulary_is_the_spec_list():
-    assert WORKLOADS == frozenset(
-        {
-            "chat",
-            "chat_channels",
-            "agent_api",
-            "agent_review",
-            "builder",
-            "extraction",
-            "corporate_memory",
-            "knowledge",
-            "semantic_layer",
-            "anonymization",
-            "ocr",
-            "vision",
-            "auto_title",
-            "readiness",
-            "store_guardrails",
-            "verification",
-            "admin_ask",
-            "session_analysis",
-            "artifacts",
-            "wallet",
-            "personal_agent",
-            "issue_triage",
-            "home",
-            "voice_summary",
-        }
-    )

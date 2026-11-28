@@ -129,11 +129,18 @@ _REQUEST_SUFFIX = "\n</first_message>\n\nTitle:"
 _DELIMITER_TAG = re.compile(r"<\s*/?\s*first_message\s*>", re.IGNORECASE)
 
 
+_ASK_CONTEXT_LINE = re.compile(r"^About the [a-z]+ “[^\n]*” \([a-z_]+ id: [^)\n]*\)[ \t]*(?:\n+|$)")
+
+
+def without_ask_context(user_message: str) -> str:
+    return _ASK_CONTEXT_LINE.sub("", user_message.lstrip(), count=1)
+
+
 def _title_request(user_message: str) -> str:
     """The user turn sent to the model: the (clipped) first message framed as
     quoted data under an explicit instruction — never the bare message, which
     the model reads as addressed to itself (see the module docstring)."""
-    clipped = _DELIMITER_TAG.sub("", user_message[:_MESSAGE_CLIP_CHARS])
+    clipped = _DELIMITER_TAG.sub("", without_ask_context(user_message)[:_MESSAGE_CLIP_CHARS])
     return _REQUEST_PREFIX + clipped + _REQUEST_SUFFIX
 
 
@@ -301,7 +308,7 @@ def fallback_title(user_message: str) -> str | None:
         return None
     line = ""
     attached_name = ""
-    for raw_line in user_message.splitlines():
+    for raw_line in without_ask_context(user_message).splitlines():
         attached = _ATTACHMENT_LINE.match(raw_line)
         if attached:
             attached_name = attached_name or attached.group(1).split(" — ")[0].strip()

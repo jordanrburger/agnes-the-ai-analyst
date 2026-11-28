@@ -5,8 +5,6 @@ The chat feature depends on server-env secrets:
   - ``APPS_RUNNER_TOKEN``  — authenticates the gateway to the apps-runner
                              sidecar that owns the Docker socket (only when
                              ``provider='docker'``).
-  - ``KAI_HOST_JWT_SECRET``— the embedded engine's shared secret (only when
-                             ``provider='kai-agent'``).
   - ``JWT_SECRET_KEY``     — desktop / WS auth tokens are signed with it.
 
 The startup gates in ``app/main.py`` refuse to build ``ChatManager`` when any
@@ -55,9 +53,8 @@ def secret_status(chat_config: Any) -> dict:
     distinctly from "unset and that's fine".
     """
     enabled = bool(getattr(chat_config, "enabled", False))
-    provider = getattr(chat_config, "provider", "kai-agent") or "kai-agent"
+    provider = getattr(chat_config, "provider", "docker") or "docker"
     docker_needed = enabled and provider == "docker"
-    kai_agent_needed = enabled and provider == "kai-agent"
     # In workload_identity mode there is intentionally NO static ANTHROPIC_API_KEY
     # — don't flag it as a missing secret in the admin UI. Same in vertex mode:
     # no Anthropic credential exists at all (Google ADC signs upstream calls).
@@ -90,19 +87,14 @@ def secret_status(chat_config: Any) -> dict:
         google_creds_ok, _ = credentials_resolvable()
 
     secrets = {
+        "chat_provider": {"set": provider == "docker", "required": enabled},
         "anthropic_api_key": {"set": _is_set(ENV_ANTHROPIC), "required": anthropic_key_needed},
         "jwt_secret_key": {"set": jwt_ok, "required": enabled},
-        # Docker provider: the sidecar credential (a real secret) plus the
-        # sandbox image tag. Neither is needed on a kai-agent deployment.
         "apps_runner_token": {"set": _is_set(ENV_APPS_RUNNER_TOKEN), "required": docker_needed},
         "chat_docker_image": {
             "set": bool(getattr(chat_config, "docker_image", None)),
             "required": docker_needed,
         },
-        # kai-agent provider: the shared engine JWT secret is the one boot
-        # requirement (_chat_kai_agent_ok mirrors this) — without it every
-        # session mint 503s, so the admin banner must show it as missing.
-        "kai_host_jwt_secret": {"set": _is_set("KAI_HOST_JWT_SECRET"), "required": kai_agent_needed},
         # Vertex mode: not secrets, but the readiness banner must show a
         # missing project/region/ADC the same way it shows a missing key.
         "vertex_project_id": {
@@ -120,14 +112,6 @@ def secret_status(chat_config: Any) -> dict:
     }
     missing = sorted(k for k, v in secrets.items() if v["required"] and not v["set"])
 
-    # `unmetered_caps` once named the two token-derived caps
-    # (`daily_anthropic_spend_usd`, `max_session_tokens`) as inert under the
-    # kai-agent provider, whose stream carries no usage. Since 0.95.0 the
-    # broker accumulates every engine LLM call's provider-reported usage and
-    # the manager folds it into the turn at persist (app/chat/turn_usage.py),
-    # so both caps meter every provider and the list is always empty. The key
-    # stays for API compatibility; a stale "not enforced" claim here is
-    # exactly what sends an operator chasing the engine when the cap fires.
     unmetered: list[str] = []
 
     return {
@@ -135,12 +119,21 @@ def secret_status(chat_config: Any) -> dict:
         "provider": provider,
         "llm_provider": llm_provider,
         "follows_main": follows_main,
+        "gateway_provider": _gateway_provider(llm_provider),
         "runs_without_claude": runs_without_claude,
         "secrets": secrets,
         "missing": missing,
         "ready": enabled and not missing,
         "unmetered_caps": unmetered,
     }
+
+
+def _gateway_provider(llm_provider: str) -> str | None:
+    from app.chat.llm_gateway import PROVIDER, configured_provider, saved_provider
+
+    if llm_provider != PROVIDER and saved_provider() != PROVIDER:
+        return None
+    return configured_provider() or None
 
 
 def _provider_keys_set() -> bool:
@@ -171,9 +164,8 @@ def _gateway_secrets(llm_provider: str, enabled: bool) -> dict:
 
     needed = enabled and llm_provider == PROVIDER
     shown = llm_provider == PROVIDER or saved_provider() == PROVIDER
-    state = readiness() if shown else {"switch": False, "base_url": False, "key": False}
+    state = readiness() if shown else {"base_url": False, "key": False}
     return {
-        "chat_llm_gateway_switch": {"set": state["switch"], "required": needed},
         "chat_gateway_base_url": {"set": state["base_url"], "required": needed},
         "chat_gateway_api_key": {"set": state["key"], "required": needed},
     }

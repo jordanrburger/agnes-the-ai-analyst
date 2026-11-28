@@ -414,9 +414,9 @@ def resolve_values(specs: list[ParamSpec], values: Any) -> dict[str, Any]:
     return resolved
 
 
-def bind(sql: str, specs: list[ParamSpec], values: Any) -> BoundQuery:
+def bind(sql: str, specs: list[ParamSpec], values: Any, input_bindings: frozenset[str] = frozenset()) -> BoundQuery:
     parsed = parse_template(sql)
-    check_declarations(parsed, specs)
+    check_declarations(parsed, specs, input_bindings)
     resolved = resolve_values(specs, values)
     replacements = {name: _replacement(resolved[name]) for name in parsed.names}
     pieces: list[str] = []
@@ -454,6 +454,21 @@ def definition_snapshot(
     if inputs:
         snapshot["inputs"] = sorted(inputs, key=lambda i: i["name"])
     return snapshot
+
+
+def part_hashes(definition: dict[str, Any]) -> dict[str, str]:
+    parts = {
+        "sql": definition.get("sql"),
+        "parameters": definition.get("parameters") or [],
+        "inputs": definition.get("inputs") or [],
+        "metric": definition.get("metric_id"),
+    }
+    return {
+        name: hashlib.sha256(
+            json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+        ).hexdigest()
+        for name, value in parts.items()
+    }
 
 
 def hash_snapshot(snapshot: dict[str, Any]) -> str:

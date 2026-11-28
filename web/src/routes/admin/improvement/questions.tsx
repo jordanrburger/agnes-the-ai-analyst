@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
 import { toast } from '../../../patterns/toast'
-import { BulkBar, ConfirmAction, IndexPage, SectionTabs, ViewTabs } from '../../../patterns'
+import { BulkBar, ConfirmAction, IndexPage, ViewTabs } from '../../../patterns'
 import { ApiError } from '../../../api/errors'
 import { decisionsApi } from '../../../features/decisions/api'
 import { improvementApi } from '../../../features/improvement/api'
@@ -11,7 +11,6 @@ import { questionAside } from '../../../features/improvement/QuestionPanel'
 import { DecideDialog } from '../../../features/improvement/DecideDialog'
 import { ImprovementsDialog } from '../../../features/improvement/ImprovementsDialog'
 import {
-  improvementTabs,
   REVIEW_GUIDE_MENU,
   QUESTIONS_PATH,
   curatorRoutingOn,
@@ -45,12 +44,13 @@ import type {
 import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 import { humanError } from '../../../api/errorMessages'
 import { pluralize } from '../../../patterns/pluralize'
+import { ImprovementTabs, WAITING_TABS_KEY } from '../../../features/improvement/ImprovementTabs'
 
 const SUBTITLE =
   'What people needed the organisation to have decided or written down, gathered from the conversations that ran into it. An answer goes to Review as a proposal; a question that needs a decision can go to the people who decide.'
 
 const CURATOR_SUBTITLE =
-  'What people needed written down in the domains you curate, gathered from the conversations that ran into it. Admins answer or dismiss these questions; if you know an answer, send it to one of them.'
+  'What people needed written down in the domains you own, gathered from the conversations that ran into it. Admins answer or dismiss these questions; if you know an answer, send it to one of them.'
 
 type QuestionSearch = { view?: QuestionView; open?: string } & ListSearch
 
@@ -128,7 +128,11 @@ function QuestionsRoute() {
     queryKey: ['improvement', 'domains'],
     queryFn: () => client.domains(),
   })
-  const refresh = () => queryClient.invalidateQueries({ queryKey })
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey }),
+      queryClient.invalidateQueries({ queryKey: WAITING_TABS_KEY }),
+    ])
   const openQuestion = (id: string | undefined) =>
     void navigate({ resetScroll: false, search: (prev) => ({ ...prev, open: id }) })
 
@@ -192,7 +196,7 @@ function QuestionsRoute() {
     onSuccess: (confirmed) => {
       setSelected(new Set())
       toast(
-        `Confirmed ${pluralize(confirmed, 'suggested domain')}. Their curators see these questions now.`,
+        `Confirmed ${pluralize(confirmed, 'suggested domain')}. Their domain owners see these questions now.`,
         'success',
       )
       return refresh()
@@ -254,7 +258,7 @@ function QuestionsRoute() {
           ? { label: 'Improvement summary', onClick: () => setImprovementsOpen(true) }
           : undefined
       }
-      tabs={<SectionTabs items={improvementTabs(bootstrap, QUESTIONS_PATH)} />}
+      tabs={<ImprovementTabs api={api} bootstrap={bootstrap} path={QUESTIONS_PATH} />}
       views={
         readOnly ? undefined : (
           <ViewTabs
@@ -321,7 +325,7 @@ function QuestionsRoute() {
         messages: {
           loading: 'Loading open questions',
           empty: readOnly
-            ? 'No open question in the domains you curate. Questions appear here when conversations run into something undecided in these domains.'
+            ? 'No open question in the domains you own. Questions appear here when conversations run into something undecided in these domains.'
             : view === 'open'
               ? 'No open question right now.'
               : view === 'not_question'

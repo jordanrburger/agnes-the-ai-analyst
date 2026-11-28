@@ -6,7 +6,7 @@ service, though, has a handful of AUTHOR exceptions on top of the level:
 "authors see their own comments while comments are hidden", "the version's
 author may edit its summary", "the author may withdraw / delete their own
 comment". Those used to compare the stored ``author_user_id`` with the
-PERSON behind the principal, so a read-scoped co-session or agent saw the
+PERSON behind the principal, so a read-scoped agent saw the
 person's hidden comments and rewrote the person's version summary.
 
 The rule now: a restricted principal gets exactly its intersection level.
@@ -27,7 +27,7 @@ from fastapi.testclient import TestClient
 
 from app.artifacts import access
 from app.auth.dependencies import get_current_user
-from app.auth.session_principal import AgentPrincipal, SessionPrincipal
+from app.auth.session_principal import AgentPrincipal
 from src.artifacts.service import ArtifactsService
 
 ALICE = "u-alice"
@@ -135,15 +135,6 @@ def _agent(intersection: dict | None = None) -> AgentPrincipal:
     )
 
 
-def _co_session(intersection: dict | None = None) -> SessionPrincipal:
-    return SessionPrincipal(
-        session_id="sess-2",
-        participant_user_ids=[ALICE, "u-bob"],
-        participant_emails=["alice@example.com", "bob@example.com"],
-        intersection=intersection or {},
-    )
-
-
 READ = {"artifact": frozenset({ART, "art-by-agent"})}
 
 
@@ -209,7 +200,7 @@ def api(monkeypatch):
     return out
 
 
-MAKERS = pytest.mark.parametrize("make", [_agent, _co_session], ids=["agent", "co-session"])
+MAKERS = pytest.mark.parametrize("make", [_agent], ids=["agent"])
 
 
 @MAKERS
@@ -265,9 +256,6 @@ def test_agent_keeps_authorship_of_its_own_version(api):
     api.repo.rows["art-by-agent"]["created_by_agent_id"] = None  # read level only, via intersection
     r = api.as_(_agent(READ)).patch("/api/artifacts/art-by-agent/versions/1/summary", json={"summary": "agent's"})
     assert r.status_code == 200, r.text
-    # ...but a co-session never inherits an agent's authorship.
-    r = api.as_(_co_session(READ)).patch("/api/artifacts/art-by-agent/versions/1/summary", json={"summary": "x"})
-    assert r.status_code == 403
 
 
 def test_agent_owns_and_sees_everything_on_its_own_publication(api):
@@ -289,7 +277,12 @@ def test_service_level_without_a_precomputed_level_uses_the_principal(api, make)
 
 
 @MAKERS
-def test_list_rows_drop_the_persons_private_metadata(api, make):
+def test_list_rows_drop_the_persons_private_metadata(api, make, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "open_counts" else real(name))
+
     api.repo.list_rows = [
         {
             **_artifact(),

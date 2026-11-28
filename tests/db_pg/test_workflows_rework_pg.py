@@ -258,7 +258,7 @@ def test_an_expired_approval_does_not_repeat_the_block(svc):
     assert [i["state"] for i in _invocations(root)] == ["cancelled"]
 
 
-def test_an_approver_that_cannot_answer_ends_the_run_without_a_repeat(svc, monkeypatch):
+def test_an_approver_that_cannot_answer_holds_the_run_without_a_repeat(svc, monkeypatch):
     from src.repositories import agents_repo
 
     agents_repo().create(id="ag-reviewer", owner_user_id=OWNER, name="Reviewer", slug="reviewer", status="ready")
@@ -270,11 +270,11 @@ def test_an_approver_that_cannot_answer_ends_the_run_without_a_repeat(svc, monke
         raise RuntimeError("model down")
 
     gate = A.WorkflowApprovalGate(runner=broken)
-    result = _tick(root, scripted, gate=gate)
-    assert result.state == "rejected"
+    _tick(root, scripted, gate=gate)
+    assert _state(root) == "waiting_for_approval"
     assert [t[1] for t in scripted.tasks if t[0] == "draft"] == [0]
     (row,) = _approval_rows(root)
-    assert row["state"] == "denied" and row["decision_code"] == "approver_unavailable"
+    assert row["state"] == "pending" and row["decision_code"] == "approver_unavailable"
 
 
 def test_the_repeat_cleans_up_the_whole_previous_round(svc):

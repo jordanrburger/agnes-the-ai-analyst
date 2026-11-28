@@ -1,4 +1,5 @@
 import type { Facet } from '../../patterns'
+import { autopilotOn } from './autopilot'
 import { STATUS_FACET, type StateFacet } from './proposal-columns'
 import { checkState } from './check-state'
 import { domainLabel, label, TARGET_LABELS } from './format'
@@ -18,22 +19,21 @@ const kindOf = (row: ProposalSummary): Kind =>
 
 const withCounts = (counts: Record<string, number> | undefined) => (counts ? { counts } : {})
 
+const checkFacet = (checks: readonly string[], counts: FacetCounts): Facet<ProposalSummary> => ({
+  key: 'check',
+  label: 'Check',
+  values: (row) => [checkState(row).label],
+  order: checks,
+  ...withCounts(counts.check),
+})
+
 const stateFacets = (
   state: StateFacet,
   checks: readonly string[],
   counts: FacetCounts,
 ): Facet<ProposalSummary>[] => {
-  if (state === 'status') return [STATUS_FACET]
   if (state === 'none') return []
-  return [
-    {
-      key: 'check',
-      label: 'Check',
-      values: (row) => [checkState(row).label],
-      order: checks,
-      ...withCounts(counts.check),
-    },
-  ]
+  return autopilotOn() ? [STATUS_FACET] : [STATUS_FACET, checkFacet(checks, counts)]
 }
 
 export function reviewFacets(
@@ -41,7 +41,7 @@ export function reviewFacets(
   kinds: readonly Kind[],
   status: string,
   counts: FacetCounts = {},
-  state: StateFacet = 'check',
+  state: StateFacet,
 ): Facet<ProposalSummary>[] {
   const actions = actionOptions(kinds)
   const checks = checkOptions(kinds, status)
@@ -56,17 +56,21 @@ export function reviewFacets(
       ...withCounts(counts.action),
     },
     ...stateFacets(state, checks, counts),
-    {
-      key: 'domain',
-      label: 'Domain',
-      multi: true,
-      values: (row) =>
-        row.domain_ids.length > 0
-          ? row.domain_ids.map((id) => domainLabel(domains, id))
-          : [NO_DOMAIN_LABEL],
-      order: domainNames,
-      ...withCounts(counts.domain),
-    },
+    ...(autopilotOn()
+      ? []
+      : [
+          {
+            key: 'domain',
+            label: 'Domain',
+            multi: true,
+            values: (row: ProposalSummary) =>
+              row.domain_ids.length > 0
+                ? row.domain_ids.map((id) => domainLabel(domains, id))
+                : [NO_DOMAIN_LABEL],
+            order: domainNames,
+            ...withCounts(counts.domain),
+          },
+        ]),
   ]
   if (kinds.length > 1)
     facets.unshift({

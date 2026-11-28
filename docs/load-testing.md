@@ -172,7 +172,7 @@ that burst. This reads the cgroup's own `cpu.stat` once a second.
 ```bash
 python scripts/stress/watch.py \
     --ssh "<ssh command prefix taking a remote command as its last argument>" \
-    --service app --service kai-agent \
+    --service app \
     --out-dir /path/run-dir \
     --warn-throttle 0.25 --abort-throttle 0.80 --abort-consecutive 10 \
     --abort-file /path/ABORT --duration 2700

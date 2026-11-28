@@ -163,6 +163,21 @@ class ToolRegistryPgRepository:
             )
         return [self._decode_row(dict(r)) for r in rows]
 
+    def list_named(self, source_id: str, original_name: str) -> List[Dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM tool_registry WHERE source_id = :sid AND original_name = :name "
+                        "ORDER BY exposed_name"
+                    ),
+                    {"sid": source_id, "name": original_name},
+                )
+                .mappings()
+                .all()
+            )
+        return [self._decode_row(dict(r)) for r in rows]
+
     def list_by_mode(self, mode: str, *, enabled_only: bool = True) -> List[Dict[str, Any]]:
         sql = "SELECT * FROM tool_registry WHERE mode = :mode"
         params: Dict[str, Any] = {"mode": mode}
@@ -328,3 +343,16 @@ class ToolRegistryPgRepository:
                 params,
             ).first()
         return row is not None
+
+    def mutating_granted_tool_ids_for_groups(self, group_ids: List[str]) -> set:
+        if not group_ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT DISTINCT tool_id FROM tool_grants WHERE group_id = ANY(:gids) "
+                    "AND COALESCE(allow_mutating, FALSE) = TRUE"
+                ),
+                {"gids": list(group_ids)},
+            ).all()
+        return {r[0] for r in rows}

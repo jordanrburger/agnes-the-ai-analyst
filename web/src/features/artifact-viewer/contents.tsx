@@ -1,4 +1,3 @@
-import { Button } from '@keboola/design'
 import { FileTextIcon, FolderIcon, StickyNoteIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useRouter } from '@tanstack/react-router'
@@ -226,11 +225,7 @@ function SpaceMapDialog({
       size="wide"
       title={`Map of ${map.root.title}`}
       onDismiss={onClose}
-      actions={
-        <Button variant="invisible" onClick={onClose}>
-          Close
-        </Button>
-      }
+      actions={null}
     >
       <>
         {map.partial ? (
@@ -275,6 +270,14 @@ export interface ContentsEdit {
   hint?: (pageId: string | null) => string | undefined
   action?: (pageId: string) => ReactNode
   footer?: ReactNode
+}
+
+export function pagesQuery(api: ApiClient, id: string) {
+  return {
+    queryKey: DETAIL_KEYS.contentsPages(id),
+    queryFn: () => artifactDetailApi(api).pages(id),
+    staleTime: 60_000,
+  }
 }
 
 export function Contents({
@@ -327,11 +330,7 @@ export function Contents({
     retry: false,
   })
   const useMap = !!root && !map.isError
-  const pages = useQuery({
-    queryKey: [...DETAIL_KEYS.detail(id), 'contents-pages'],
-    queryFn: () => client.pages(id),
-    enabled: !useMap,
-  })
+  const pages = useQuery({ ...pagesQuery(api, id), enabled: !useMap })
 
   const editable = (item: ContentsItem, page: string | null): ContentsItem =>
     edit

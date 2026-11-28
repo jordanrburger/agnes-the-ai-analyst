@@ -70,11 +70,12 @@ whole chain rather than each end accepting both.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from typing import Any
 
-from src.semantic.dialect import resolve_local_expression
+from src.semantic.dialect import expression_dialects, resolve_local_expression
 
 # Custom_extensions[].vendor_name under which Agnes-specific constraint data
 # travels (contract spec, "Background: Apache Ossie" -> custom_extensions).
@@ -143,8 +144,19 @@ def _word_present(text: str, ident: str) -> bool:
     ident = (ident or "").strip()
     if not ident or not text:
         return False
-    pattern = r"(?<![A-Za-z0-9_])" + re.escape(ident) + r"(?![A-Za-z0-9_])"
-    return re.search(pattern, text, re.IGNORECASE) is not None
+    if len(ident) > _CACHED_IDENT_MAX_LEN:
+        return _compile_word_pattern(ident).search(text) is not None
+    return _cached_word_pattern(ident).search(text) is not None
+
+
+_CACHED_IDENT_MAX_LEN = 200
+
+
+def _compile_word_pattern(ident: str) -> re.Pattern[str]:
+    return re.compile(r"(?<![A-Za-z0-9_])" + re.escape(ident) + r"(?![A-Za-z0-9_])", re.IGNORECASE)
+
+
+_cached_word_pattern = functools.lru_cache(maxsize=8192)(_compile_word_pattern)
 
 
 def detect_used_objects(sql: str, document: dict[str, Any]) -> dict[str, list[str]]:
@@ -399,9 +411,7 @@ def _declared_dialects(metric: dict[str, Any]) -> list[str]:
     expression = metric.get("expression")
     if not isinstance(expression, dict):
         return []
-    dialects = expression.get("dialects") or []
-    if not isinstance(dialects, list):
-        return []
+    dialects = expression_dialects(expression)
     # An entry must carry BOTH a label and an expression body: a label-only
     # entry has no fragment to compose, so counting it would claim the metric
     # runs on that engine when nothing can be built for it — and, for the
@@ -472,8 +482,8 @@ def _declares_unusable_expression(metric: dict[str, Any]) -> bool:
     expression = metric.get("expression")
     if not isinstance(expression, dict):
         return False
-    dialects = expression.get("dialects")
-    if not isinstance(dialects, list) or not dialects:
+    dialects = expression_dialects(expression)
+    if not dialects:
         return False
     return not _declared_dialects(metric)
 

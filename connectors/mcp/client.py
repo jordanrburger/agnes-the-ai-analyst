@@ -451,7 +451,8 @@ def credential_origin(
         try:
             from src.repositories import mcp_user_oauth_tokens_repo
 
-            return "user" if mcp_user_oauth_tokens_repo().get(source_id, caller_user_id) else "none"
+            row = mcp_user_oauth_tokens_repo().get(source_id, caller_user_id)
+            return "user" if row and not row.get("rejected_at") else "none"
         except Exception:
             return "none"
     if auth_method in ("", "none") and not (transport == "stdio" and source.get("auth_secret_env")):
@@ -712,7 +713,7 @@ async def _refresh_oauth_token_with_lease(
         row = tokens_repo.get(source_id, user_id)
     except Exception as exc:
         raise PerUserCredentialUnavailable(source_id) from exc
-    if row is None:
+    if row is None or row.get("rejected_at"):
         return None
     if not _needs_refresh(row):
         return row["access_token"]
@@ -760,7 +761,7 @@ async def _refresh_oauth_token_with_lease(
             fresh = tokens_repo.get(source_id, user_id)
             if fresh is None or not _needs_refresh(fresh):
                 break
-        return fresh["access_token"] if fresh else None
+        return fresh["access_token"] if fresh and not fresh.get("rejected_at") else None
 
     try:
         from app.secrets_vault import VaultKeyNotConfiguredError
@@ -779,7 +780,7 @@ async def _refresh_oauth_token_with_lease(
         # whole grant — silently disconnecting the user (Devin Review on
         # #1124). If the winner-before-us already refreshed, just use it.
         row = tokens_repo.get(source_id, user_id)
-        if row is None:
+        if row is None or row.get("rejected_at"):
             return None
         if not _needs_refresh(row):
             return row["access_token"]
@@ -798,9 +799,10 @@ async def _refresh_oauth_token_with_lease(
                 )
         except OAuthTokenError as exc:
             if is_invalid_grant_error(exc):
-                tokens_repo.delete(source_id, user_id)
+                if not await asyncio.to_thread(tokens_repo.mark_rejected, source_id, user_id):
+                    await asyncio.to_thread(tokens_repo.delete, source_id, user_id)
                 logger.warning(
-                    "mcp oauth refresh invalid_grant for source=%s user=%s; row deleted, re-connect required",
+                    "mcp oauth refresh invalid_grant for source=%s user=%s; sign-in marked rejected, re-connect required",
                     source_id,
                     user_id,
                 )
@@ -886,7 +888,7 @@ async def _resolve_oauth_access_token(
         row = mcp_user_oauth_tokens_repo().get(source_id, caller_user_id)
     except Exception as exc:
         raise PerUserCredentialUnavailable(source_id) from exc
-    if row is None:
+    if row is None or row.get("rejected_at"):
         return None
     if not _needs_refresh(row):
         return row["access_token"]
@@ -1069,11 +1071,16 @@ class _Probe:
     secrets: List[str] = field(default_factory=list)
     session: Any = None
     http_status: Optional[int] = None
+    retry_after: Optional[str] = None
     resolving_credential: bool = False
     started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    credential_at: Optional[datetime] = None
 
     async def on_response(self, response: httpx2.Response) -> None:
-        if response.request.method == "POST" and response.status_code >= 400:
+        if response.request.method != "POST":
+            return
+        self.retry_after = response.headers.get("Retry-After") if response.status_code == 429 else None
+        if response.status_code >= 400:
             self.http_status = response.status_code
 
     def effective_phase(self) -> str:
@@ -1104,6 +1111,43 @@ def _personal_credential(source: Dict[str, Any], caller_user_id: Optional[str], 
     return origin == "none" and (per_user or (source.get("auth_method") or "").lower() == "oauth")
 
 
+_REJECT_AFTER_FRESH_TOKEN = timedelta(minutes=2)
+
+
+def _reject_stored_oauth_sign_in(
+    source: Dict[str, Any],
+    caller_user_id: Optional[str],
+    caller_agent_id: Optional[str],
+    credential_resolved_at: datetime,
+) -> bool:
+    source_id = source.get("id")
+    if not source_id or not caller_user_id or (source.get("auth_method") or "").lower() != "oauth":
+        return False
+    try:
+        if credential_origin(source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id) != "user":
+            return False
+        from src.repositories import mcp_user_oauth_tokens_repo
+
+        repo = mcp_user_oauth_tokens_repo()
+        row = repo.get(source_id, caller_user_id)
+        if row is None:
+            return False
+        written = row.get("updated_at")
+        if written is not None and written.tzinfo is None:
+            written = written.replace(tzinfo=timezone.utc)
+        if written is not None and written > credential_resolved_at:
+            return False
+        if written is not None and credential_resolved_at - written <= _REJECT_AFTER_FRESH_TOKEN:
+            return True
+        if row.get("refresh_token"):
+            repo.mark_expired(source_id, caller_user_id, written_before=credential_resolved_at)
+        else:
+            repo.mark_rejected(source_id, caller_user_id, written_before=credential_resolved_at)
+    except Exception:  # noqa: BLE001
+        logger.warning("could not record the rejected sign-in for source=%s", source_id, exc_info=True)
+    return False
+
+
 async def _observe_failure(
     source: Dict[str, Any],
     probe: _Probe,
@@ -1116,15 +1160,26 @@ async def _observe_failure(
     from src import mcp_source_health
 
     personal = False
+    fresh_refused = False
     if pinned is None and (probe.http_status in (401, 403) or mcp_source_health.is_auth_failure(exc)):
         personal = await asyncio.to_thread(_personal_credential, source, caller_user_id, caller_agent_id)
+        if personal and (probe.http_status or mcp_source_health.http_status_of(exc)) == 401:
+            fresh_refused = await asyncio.to_thread(
+                _reject_stored_oauth_sign_in,
+                source,
+                caller_user_id,
+                caller_agent_id,
+                probe.credential_at or probe.started_at,
+            )
     diag = mcp_source_health.diagnose(
         exc,
         probe.effective_phase(),
         probe.secrets,
         personal_credential=personal,
+        fresh_credential_refused=fresh_refused,
         http_status=probe.http_status,
         credential_failure=probe.resolving_credential,
+        retry_after=mcp_source_health.parse_retry_after(probe.retry_after),
     )
     if diag is None:
         return
@@ -1321,6 +1376,7 @@ async def _open_session(
             source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id
         )
         probe.resolving_credential = False
+        probe.credential_at = datetime.now(timezone.utc)
         if reader_credential_only and not headers:
             raise ReaderCredentialRequired(str(source.get("id") or ""))
         probe.remember_headers(headers)

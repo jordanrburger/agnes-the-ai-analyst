@@ -18,6 +18,8 @@ SOURCE_SURFACE = "session_analysis"
 SIGNALS_SURFACE = "session_analysis_signals"
 UNATTRIBUTED_TOOL = "unknown"
 UNREGISTERED_TOOL = "unregistered_tool"
+UNATTENDED_DENIED = "unattended_denied"
+REFUSED_WRITE_CODES = frozenset({UNATTENDED_DENIED, "not_declared_read_only"})
 _SAFE_SUBJECT = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}\Z")
 
 
@@ -100,10 +102,29 @@ def with_known_tools(row: dict[str, Any], known_tool: Callable[[str], bool]) -> 
     }
 
 
-def group_failures(rows: Iterable[dict[str, Any]], known_tool: Callable[[str], bool]) -> dict[str, FailureCluster]:
+def without_refused_writes(row: dict[str, Any], changes_state: Callable[[str], bool]) -> dict[str, Any]:
+    signatures = row.get("failure_signatures") or {}
+    refused = {tool for tool in signatures.get(UNATTENDED_DENIED, ()) if changes_state(tool)}
+    if not refused:
+        return row
+    kept: dict[str, Any] = {}
+    for code, tools in signatures.items():
+        if code not in REFUSED_WRITE_CODES:
+            kept[code] = tools
+        elif remaining := [tool for tool in tools if tool not in refused]:
+            kept[code] = remaining
+    by_name = row.get("tool_error_count_by_name")
+    if by_name is not None:
+        by_name = {name: count for name, count in by_name.items() if name not in refused}
+    return {**row, "failure_signatures": kept, "tool_error_count_by_name": by_name}
+
+
+def group_failures(
+    rows: Iterable[dict[str, Any]], known_tool: Callable[[str], bool], changes_state: Callable[[str], bool]
+) -> dict[str, FailureCluster]:
     clusters: dict[str, FailureCluster] = {}
     for raw in rows:
-        row = with_known_tools(raw, known_tool)
+        row = with_known_tools(without_refused_writes(raw, changes_state), known_tool)
         for failure_type, subject in _row_clusters(row):
             cluster = clusters.setdefault(
                 cluster_key(failure_type, subject), FailureCluster(failure_type=failure_type, subject=subject)

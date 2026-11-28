@@ -63,6 +63,7 @@ from src.graph_read_bounds import library_read_bound, read_timeout_hint
 from src.ingest.member_identity import is_reserved_member_stable_id
 from src.repositories import graph_resolution_pg as graph_resolution
 from src.sharepoint_access import acl_facets, attr_projection, fact_counts, graph_aggregate, name_search, typed_search
+import src.sharepoint_access.collection_stats as collection_stats
 from src.sharepoint_access.scope import (
     ReadScope,
     Sql,
@@ -1133,6 +1134,8 @@ class GraphPgRepository:
         _bump_corpus_graph_version(corpus_id)
         try:
             with conn.begin_nested():
+                if collection_stats.skip_bump(conn, new_claim_id):
+                    return
                 self._bump_collection_stats_impl(
                     conn,
                     fact_id=fact_id,
@@ -1537,18 +1540,7 @@ class GraphPgRepository:
         collections in sync after a bulk mutation.
 
         Returns ``{"collections_rebuilt": n}``."""
-        if corpus_ids is None:
-            with self._engine.connect() as conn:
-                touched = conn.execute(sa.text("SELECT DISTINCT corpus_id FROM claims")).scalars().all()
-                stale = conn.execute(sa.text("SELECT corpus_id FROM graph_collection_stats")).scalars().all()
-            targets = sorted({*touched, *stale})
-        else:
-            targets = sorted(set(corpus_ids))
-
-        for corpus_id in targets:
-            with self._engine.begin() as conn:
-                self._rebuild_one_collection_stats(conn, corpus_id)
-        return {"collections_rebuilt": len(targets)}
+        return collection_stats.rebuild(self._engine, self._rebuild_one_collection_stats, corpus_ids)
 
     def _rebuild_one_collection_stats(self, conn: Connection, corpus_id: str) -> None:
         """The scoped recompute for ONE collection — see
@@ -2219,7 +2211,7 @@ class GraphPgRepository:
         vis = scope.claim_visible("c")
         best_variant = scope.best_variant("c")
         vis_ec = scope.claim_visible("ec")
-        any_evidence = scope.any_evidence_sql(vis_ec)
+        any_evidence, narrowed = scope.search_evidence(vis_ec, type, bool(filters) and not (q or "").strip())
         vis_c3 = scope.claim_visible("c3")
         is_revealed_sql = "cand.subject_id IN (SELECT subject_id FROM revealed_ids)"
         revealed_or = scope.revealed_or(is_revealed_sql, "c")
@@ -2296,14 +2288,14 @@ class GraphPgRepository:
                 LIMIT :candidate_cap_plus_one
             )"""
         else:
-            candidate_visibility = scope.node_visible("f.id") if not filters else Sql(withheld_sql)
-            params.update(candidate_visibility.params)
+            source, candidate_visibility = scope.search_candidates(len(filters), withheld_sql, narrowed, plan.exact_indexes)
+            params.update(merge_params(source, candidate_visibility))
             page_sql = "" if filters else "ORDER BY f.id LIMIT :limit_plus_one"
             candidates_sql = f"""
             candidates AS MATERIALIZED (
                 SELECT f.id AS subject_id, f.type AS subject_type,
                        CAST(NULL AS INTEGER) AS match_tier, CAST(NULL AS INTEGER) AS alias_len
-                FROM nodes f
+                FROM {source} f
                 WHERE {type_sql}
                   AND {candidate_visibility}{plan.narrowing}
                 {page_sql}
@@ -2342,7 +2334,7 @@ class GraphPgRepository:
                     SELECT 1 FROM corrections co
                     WHERE co.subject_kind = 'edge' AND co.subject_id = e.id
                       AND co.verdict IN ('wrong', 'restricted')
-                )
+                ) {any_evidence.endpoint_filter}
             ),
             {any_evidence.cte}visible AS (
                 SELECT cand.subject_id, cand.subject_type, cand.match_tier, cand.alias_len,

@@ -2,8 +2,7 @@
 
 ``chat_provider`` codifies which engine runs an instance's web-chat sessions
 IN TERRAFORM: the per-VM module field writes ``AGNES_CHAT_PROVIDER`` into the
-app ``.env``, and ``load_chat_config`` resolves env > instance.yaml >
-"kai-agent".
+app ``.env``.
 Without it the provider choice lives only in the hand-edited instance.yaml
 overlay on the data disk — which survives reboots and recreates but not a
 fresh data disk, and is invisible in review.
@@ -57,12 +56,12 @@ def test_tf_allowlist_matches_the_apps_boot_allowlist():
     accept the same set — a value the plan admits but boot refuses turns a
     typo into a VM whose every chat route 503s."""
     vbody = (MODULE / "variables.tf").read_text()
-    tf_values = set(re.findall(r'contains\(\["", "docker", "kai-agent"\][^)]*chat_provider\)', vbody))
+    tf_values = set(re.findall(r'contains\(\["", "docker"\][^)]*chat_provider\)', vbody))
     assert len(tf_values) >= 1, "chat_provider allowlist validation missing"
     prod_block, dev_block = _object_type_blocks(vbody)
     assert "chat_provider" in prod_block and "chat_provider" in dev_block
     app_main = Path("app/main.py").read_text()
-    assert 'not in ("docker", "kai-agent")' in app_main, (
+    assert 'app.state.chat_config.provider != "docker"' in app_main, (
         "app/main.py's provider allowlist changed — update the Terraform validation to match"
     )
 
@@ -76,14 +75,11 @@ def test_docker_provider_provisions_its_own_sandbox_runner():
     up with every chat route 503ing, which is exactly the state a pin is
     supposed to prevent."""
     body = (MODULE / "startup-script.sh.tpl").read_text()
-    # APPS_RUNNER_TOKEN + DOCKER_GID prep and the `apps` compose profile are
-    # shared with data apps and with the kai-agent engine's docker sandbox
-    # backend — any one feature alone must render them.
-    assert body.count('%{ if data_apps_enabled || chat_provider == "docker" || kai_sandbox_gateway_enabled ~}') == 2
+    assert body.count('%{ if data_apps_enabled || chat_provider == "docker" ~}') == 2
     # ... but NOT the app-level data-apps switch: enabling one feature must not
     # surface the other. A docker-chat VM writes the two sidecar keys only.
     docker_env = body.index(
-        '%{ if chat_provider == "docker" || kai_sandbox_gateway_enabled ~}', body.index("%{ if !data_apps_enabled ~}")
+        '%{ if chat_provider == "docker" ~}', body.index("%{ if !data_apps_enabled ~}")
     )
     endif = body.index("%{ endif ~}", docker_env)
     block = body[docker_env:endif]
@@ -228,8 +224,6 @@ _INTERNAL_END = "# --- agnes-internal-url end"
 
 def _render(**overrides) -> str:
     variables = dict(BASE_VARS)
-    # Datadog is off in this scenario and its args are not in BASE_VARS (same
-    # as tests/test_startup_kai_agent_toggle.py::_render_engine).
     variables.update(
         enable_datadog=False,
         datadog_api_key_secret="",
@@ -304,13 +298,8 @@ def test_an_empty_persisted_internal_url_is_re_derived(tmp_path):
     assert out == "LINE=AGNES_INTERNAL_URL=http://app:8000"
 
 
-@pytest.mark.parametrize("provider", ["", "kai-agent"])
-def test_non_docker_providers_get_no_internal_url_line(tmp_path, provider):
-    """The kai-agent engine's sandbox is a remote microVM that egresses from
-    the public internet — a compose service name does not resolve there, and
-    the app's own resolution keeps SERVER_URL first for it. Writing the line
-    anyway would be dead config on every other VM."""
-    rendered = _render(chat_provider=provider)
+def test_non_docker_providers_get_no_internal_url_line(tmp_path):
+    rendered = _render(chat_provider="")
     assert "http://app:8000" not in _internal_url_block(rendered)
     out = _run_block(_internal_url_block(rendered), tmp_path)
     assert out == "LINE="

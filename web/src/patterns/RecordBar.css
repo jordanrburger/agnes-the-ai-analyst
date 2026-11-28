@@ -1,5 +1,4 @@
 .record-bar {
-  --record-bar-height: 48px;
   view-transition-name: record-bar;
   display: flex;
   flex: none;
@@ -125,15 +124,44 @@
 
 .record-bar__actions {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   align-items: center;
   gap: var(--space-1);
+  min-width: 0;
+}
+
+.record-bar__actions > * {
+  flex: none;
+}
+
+.record-bar__actions > .record-bar__tools {
+  flex: 0 1 auto;
 }
 
 .record-bar__tools {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  min-width: 0;
+}
+
+.record-bar__tools > * {
+  flex: none;
+}
+
+.record-bar__tools .status-mark {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40ch;
+}
+
+.record-bar__tools .status-mark__label {
+  white-space: nowrap;
+}
+
+.record-bar__commit {
+  gap: var(--space-1);
+  margin-inline-start: var(--space-2);
 }
 
 .record-bar__panel {

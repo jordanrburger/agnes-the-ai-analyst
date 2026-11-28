@@ -1285,7 +1285,7 @@ def _sso_button(client):
 def test_login_options_offer_sso_button_with_display_name(sso_pg):
     client, _ = sso_pg
     button = _sso_button(client)
-    assert button["label"] == "Sign in with Fabrikam"
+    assert button["label"] == "Continue with Fabrikam"
     assert button["url"].startswith("/auth/sso/login")
 
 

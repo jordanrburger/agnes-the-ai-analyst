@@ -30,6 +30,8 @@ GUARDED: dict[str, tuple[str, str]] = {
     "finalize_version": (SERVICE, "ArtifactsService._write_version"),
     "reattribute_author": (SERVICE, "ArtifactsService.reattribute_merged_author"),
     "reattribute_merged_author": ("src/accounts/references.py", "_artifact_authorship"),
+    "put_certified_lock": (SERVICE, "ArtifactsService._apply_certified_locks"),
+    "delete_certified_locks": (SERVICE, "ArtifactsService._apply_certified_locks"),
 }
 
 
@@ -149,6 +151,7 @@ ACTOR_SITES: dict[str, frozenset[tuple[str, str]]] = {
             ("src/artifacts/composed_publish.py", "ComposedArtifacts.create"),
             ("src/artifacts/working_copies.py", "WorkingCopies._publish_row"),
             ("src/artifacts/sheets/drafts.py", "SheetDrafts.create"),
+            ("src/brain_pages/publish.py", "Publisher.create"),
             ("src/workflows/service.py", "create_workflow"),
         }
     ),

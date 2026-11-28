@@ -27,6 +27,7 @@ class Notification(Base):
             postgresql_where=text("resolved_at IS NULL"),
         ),
         Index("idx_notifications_created", "created_at"),
+        Index("ix_notifications_push_pending", "created_at", "id", postgresql_where=text("push_state = 'pending'")),
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
@@ -43,6 +44,10 @@ class Notification(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     resolution: Mapped[str | None] = mapped_column(Text, nullable=True)
     resolved_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    visible_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    push_state: Mapped[str | None] = mapped_column(String, nullable=True)
+    push_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
 
 
 class NotificationInboxSeen(Base):

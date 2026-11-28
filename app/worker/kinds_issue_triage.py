@@ -57,13 +57,18 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
             return {"skipped": "not_waiting"}
         _deliver(issue_id)
         return {"released": "triage_off"}
+    from app.services.issue_responders import past_reporter, tracker_refusal
+
     confidence, move = None, MOVE_TRIAGE
     restricted = restricted_reason(report)
     if restricted is not None:
         state, responder, reason = "skipped", default_responder(rubric), restricted
     else:
         try:
-            decision = classify(report, rubric)
+            offer_tracker = (
+                all(r.kind != "support_tracker" for r in rubric.responders) or tracker_refusal(report) is None
+            )
+            decision = classify(report, rubric, offer_tracker=offer_tracker)
             state = "decided"
         except Exception as exc:
             if (
@@ -86,8 +91,6 @@ def run(payload: dict[str, Any]) -> dict[str, Any]:
             else f"{REASON_RESPONDER_GONE}: picked `{decision.responder_id}`: {decision.reason}"
         )
         confidence, move = decision.confidence, decision.move
-    from app.services.issue_responders import past_reporter
-
     redirect = past_reporter(rubric, responder, report)
     assigned = triage.assign(
         issue_id,

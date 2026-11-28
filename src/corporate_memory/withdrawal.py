@@ -19,7 +19,6 @@ from src.repositories.memory_signals_pg import signal_key
 from src.session_analysis.record import Message
 from src.session_analysis.signals import USER_EVIDENCE_KINDS
 
-KEEP_QUOTED_SWITCH = "memory_keep_quoted_evidence"
 KEPT_REASON = "quote still in the conversation"
 
 RETIRE_REASON = "its only evidence, a Kai note, was deleted upstream"
@@ -191,14 +190,8 @@ def quoted_in(messages: Sequence[Message], *, min_chars: int) -> Callable[[dict]
     return still_quoted
 
 
-def keep_quoted_on() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value(KEEP_QUOTED_SWITCH))
-
-
 def _pair_superseded(
-    superseded: Sequence[dict], current: Sequence[dict]
+    superseded: Sequence[dict], current: Sequence[dict], *, subject_end: datetime | None = None
 ) -> tuple[dict[tuple[str, str], dict], set[tuple[str, str]]]:
     by_subject = {signal_key(row.get("signal_kind"), row.get("subject")): row for row in current}
     by_kind_and_statement = {
@@ -211,8 +204,9 @@ def _pair_superseded(
     unmatched: set[tuple[str, str]] = set()
     for old in superseded:
         key = (str(old.get("signal_kind") or ""), normalise_statement(old.get("statement")))
+        same_state = subject_end is None or old.get("conversation_end") == subject_end
         match = (
-            by_subject.get(signal_key(old.get("signal_kind"), old.get("subject")))
+            (by_subject.get(signal_key(old.get("signal_kind"), old.get("subject"))) if same_state else None)
             or by_kind_and_statement.get(key)
             or by_statement.get(key[1])
         )
@@ -232,22 +226,21 @@ def reconcile_superseded(
     thread_id: str,
     conversation_end: datetime,
     prompt_version: int,
-    still_quoted: Callable[[dict], bool] | None = None,
+    still_quoted: Callable[[dict], bool],
 ) -> dict[str, Any]:
     proposals = improvement_proposals_repo()
     items = memory_items_repo()
-    if still_quoted is not None:
-        superseded = [
-            *superseded,
-            *proposals.kept_signal_evidence(
-                source=source,
-                thread_id=thread_id,
-                conversation_end=conversation_end,
-                conn=conn,
-                reader=MemoryReader.organisation(),
-            ),
-        ]
-    repoint, withdraw = _pair_superseded(superseded, current)
+    superseded = [
+        *superseded,
+        *proposals.kept_signal_evidence(
+            source=source,
+            thread_id=thread_id,
+            conversation_end=conversation_end,
+            conn=conn,
+            reader=MemoryReader.organisation(),
+        ),
+    ]
+    repoint, withdraw = _pair_superseded(superseded, current, subject_end=conversation_end)
     subjects: dict[tuple[str, str], str | None] = {}
     for old in superseded:
         subjects.setdefault(

@@ -267,3 +267,26 @@ def test_switch_off_answers_404_feature_disabled(cq_env, monkeypatch):
     ):
         assert response.status_code == 404
         assert response.json()["detail"]["code"] == "feature_disabled"
+
+
+def test_certifying_a_query_in_use_queues_its_check_and_never_fails_on_the_queue(cq_env, monkeypatch):
+    client, admin_token, _ = cq_env
+    from src.repositories import certified_queries_repo
+    from src.semantic import certified_query_checks as checks
+
+    query = _owned(client, admin_token)
+    queued: list[str] = []
+    monkeypatch.setattr(checks, "enqueue_check", queued.append)
+    assert _certify(client, admin_token, query).status_code == 200
+    assert queued == []
+
+    monkeypatch.setattr(type(certified_queries_repo()), "swept_query_ids", lambda _self: [query["id"]])
+    assert _certify(client, admin_token, query).status_code == 200
+    newest = certified_queries_repo().newest_active_certifications([query["id"]])[query["id"]]
+    assert queued == [newest["id"]]
+
+    def broken(_certification_id):
+        raise RuntimeError("queue down")
+
+    monkeypatch.setattr(checks, "enqueue_check", broken)
+    assert _certify(client, admin_token, query).status_code == 200

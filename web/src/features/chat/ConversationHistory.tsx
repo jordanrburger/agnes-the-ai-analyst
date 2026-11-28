@@ -1,4 +1,5 @@
-import { Button, DropdownMenu } from '@keboola/design'
+import { Button } from '@keboola/design'
+import { DropdownMenu } from '../../patterns/DropdownMenu'
 import { CheckIcon, HistoryIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { conversationApi } from '../agent-conversation/api'

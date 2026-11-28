@@ -1,4 +1,5 @@
 import type { StatusTone } from '../../patterns'
+import { autopilotOn } from './autopilot'
 import { checkState, checkText, isPending, skillChecked } from './check-state'
 import { nextStep } from './format'
 import { queueOrder } from './proposalList'
@@ -47,7 +48,7 @@ const needsReviewer = (proposal: StatusSubject): boolean =>
   (proposal.target_kind !== 'memory' && !skillChecked(proposal))
 
 const deciderGroup = (proposal: StatusSubject): StatusGroup => {
-  if (needsReviewer(proposal)) return 'input'
+  if (needsReviewer(proposal) || autopilotOn()) return 'input'
   const check = checkState(proposal)
   if (proposal.target_kind === 'skill' && check.kind === 'no_gain') return 'input'
   if (check.failed) return 'fix'
@@ -59,6 +60,7 @@ export const statusGroup = (proposal: StatusSubject): StatusGroup =>
   proposal.can_decide ? deciderGroup(proposal) : 'others'
 
 const checkNote = (proposal: StatusSubject): { note: string; detail?: string } => {
+  if (autopilotOn()) return { note: '' }
   if (proposal.target_kind === 'skill' && !skillChecked(proposal)) return { note: SKILL_CHECK_NOTE }
   if (proposal.target_kind !== 'memory' && proposal.target_kind !== 'skill')
     return { note: SEMANTIC_CHECK_NOTE }

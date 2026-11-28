@@ -14,13 +14,15 @@ The request path never calls BQ.
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from datetime import UTC, datetime
 from typing import Any
 
 import duckdb
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi.encoders import jsonable_encoder
 
 from app.api.v2_cache import TTLCache
 from app.auth.dependencies import _get_db, get_current_user
@@ -474,34 +476,19 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "c
         _stack_package_table_ids(user, conn) if any(r.get("source_type") == "collection" for r in rows) else frozenset()
     )
 
+    from src.access_policy import is_admin_bypass
+
+    bypasses_policy = is_admin_bypass(user)
     parquet_index = LocalParquetIndex()
+    from src.data_package_quality import catalog_quality
+
+    quality_by_table = catalog_quality(user, [r["id"] for r in rows if allowed is None or r["id"] in allowed], conn)
     visible = []
     for r in rows:
         if not (allowed is None or r["id"] in allowed) or switched_off_table(r["id"]):
             continue
         hint = _hint_for_row(r, bq_cache_index, parquet_index)
-        # Table access policies (§11): `where_examples` / `partition_by` /
-        # `clustered_by` are column-NAME-shaped hints sourced from
-        # `hint["known_columns"]` — the UNFILTERED `bq_metadata_cache`, a
-        # scheduler read of the physical table, independent of any policy
-        # attached later. An EXCLUDE'd column could still surface here (a
-        # WHERE-clause suggestion, a partitioning hint) even though Task 9's
-        # effective_schema already hides it on every other schema surface.
-        #
-        # `allowed is None` mirrors `policied_relation`'s own admin-bypass
-        # check — `get_accessible_tables` applies the SAME
-        # `is_user_admin(...) and _credential_surface(...) == "all"` test
-        # (src/rbac.py) — so this reuses data already computed above rather
-        # than a second `policied_relation` resolve per row. Deliberately
-        # SUPPRESSION, not full effective-schema derivation: this module's
-        # own docstring states its design goal as never calling BQ / staying
-        # cheap per request for the whole (~100+ row) listing, and a live
-        # `policied_relation` + `effective_schema` DESCRIBE per
-        # policied-remote row would break that. Row count / size_bytes /
-        # entity_type stay unfiltered — same §10.1 aggregate-metadata
-        # precedent as the row-count badge (an unfiltered COUNT is
-        # accepted; column-shaped CONTENT is not).
-        policy_restricted = bool(r.get("access_policy_sql")) and allowed is not None
+        policy_restricted = bool(r.get("access_policy_sql")) and not bypasses_policy
         fresh = keboola_freshness_fields(
             r, sync_state_row_for_registry_row(r, state_by_key), kb_sidecar, kb_downloaded_at
         )
@@ -542,6 +529,7 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "c
                 "downloaded_at": fresh["downloaded_at"],
                 "upstream_changed_at": fresh["upstream_changed_at"],
                 **retirement_fields(r["id"]),
+                **({"quality": quality_by_table[r["id"]]} if r["id"] in quality_by_table else {}),
             }
         )
 
@@ -549,6 +537,25 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "c
         "tables": visible,
         "server_time": datetime.now(UTC).isoformat(),
     }
+
+
+def _json_fragment(value: Any) -> bytes:
+    try:
+        text = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    except TypeError:
+        text = json.dumps(jsonable_encoder(value), ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    return text.encode("utf-8")
+
+
+def encode_catalog(result: dict) -> bytes:
+    members = []
+    for key, value in result.items():
+        if key == "tables":
+            encoded = b"[" + b",".join(_json_fragment(table) for table in value) + b"]"
+        else:
+            encoded = _json_fragment(value)
+        members.append(json.dumps(key, ensure_ascii=False).encode("utf-8") + b":" + encoded)
+    return b"{" + b",".join(members) + b"}"
 
 
 @router.get("/catalog", dependencies=[Depends(request_memo_scope)])
@@ -569,6 +576,7 @@ def catalog(
     try:
         surface = "mcp" if request.query_params.get("surface") == "mcp" else "cli"
         result = build_catalog(conn, user, surface)
+        body = encode_catalog(result)
         try:
             audit_repo().log(
                 user_id=audit_user_id,
@@ -583,7 +591,7 @@ def catalog(
             )
         except Exception:
             logger.exception("audit_log write failed for catalog.list; continuing")
-        return result
+        return Response(content=body, media_type="application/json")
     except Exception as exc:
         try:
             audit_repo().log(

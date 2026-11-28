@@ -48,7 +48,7 @@ where a request becomes an authorized read:
 [![Agnes data-plane components](docs/diagrams/agnes-c4-component-data.svg)](docs/diagrams/agnes-c4-component-data.svg)
 
 `role: gateway` — one agent turn, from the session API through ChatManager to
-the sandbox and the kai-agent engine:
+the docker sandbox:
 
 [![Agnes agent-runtime components](docs/diagrams/agnes-c4-component-agent.svg)](docs/diagrams/agnes-c4-component-agent.svg)
 
@@ -246,7 +246,6 @@ Self-contained services with own `__main__.py`, run via Docker Compose profiles.
 | `services/teams_bot/` | Microsoft Teams bot: Bot Framework signature verification, the `/api/teams/messages` endpoint, account linking and 1:1 chat turns (`events.py`, `sink.py`) |
 | `services/apps_runner/` | Hosted data-apps sidecar (the only container with the Docker socket mounted; `--profile apps`) |
 | `services/egress_proxy/` | Sandbox egress allowlist proxy |
-| `services/kai_engine_stub/` | Local stub of the chat engine for dev |
 
 ### 7. Configuration (`config/`)
 

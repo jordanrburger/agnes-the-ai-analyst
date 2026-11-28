@@ -76,12 +76,7 @@ def _render(**overrides) -> str:
 
 
 def _render_with_side_cars(**overrides) -> str:
-    """Kai-agent engine and dispatcher both on: every module-written overlay
-    that runs a Postgres side-car is rendered."""
     return _render(
-        kai_agent_enabled=True,
-        kai_agent_image="example.registry/kai-agent:1",
-        kai_agent_jwt_secret="kai-host-jwt-secret",
         dispatcher_enabled=True,
         dispatcher_image="example.registry/dispatcher:1",
         dispatcher_key_secret="dispatcher-key",
@@ -119,7 +114,7 @@ def test_every_compose_file_interpolates_the_pins_with_the_literal_defaults():
 
 def test_module_written_overlays_interpolate_the_postgres_pin():
     rendered = _render_with_side_cars()
-    for delimiter, service in (("KAIYAML", "kai-agent-pg"), ("DISPYAML", "dispatcher-pg")):
+    for delimiter, service in (("DISPYAML", "dispatcher-pg"),):
         services = yaml.safe_load(_heredoc(rendered, delimiter))["services"]
         assert services[service]["image"] == POSTGRES_INTERPOLATED, service
     template_refs = _image_refs(TPL.read_text().replace("$${", "${"))
@@ -177,24 +172,6 @@ def test_vm_compose_chain_resolves_the_pins_from_dot_env(tmp_path, compose_avail
     images = _compose_images(tmp_path, VM_CHAIN, VM_ENV + env_extra, profiles=("tls",))
     assert images["caddy"] == caddy
     assert images["postgres"] == postgres
-
-
-@pytest.mark.parametrize(
-    ("env_extra", "postgres"),
-    [("", POSTGRES_DEFAULT), (f"AGNES_POSTGRES_IMAGE={POSTGRES_PIN}\n", POSTGRES_PIN)],
-    ids=["unset", "pinned"],
-)
-def test_kai_agent_overlay_resolves_the_postgres_pin_from_dot_env(tmp_path, compose_available, env_extra, postgres):
-    # The overlay exactly as the VM writes it, with its engine env_file pointed
-    # at an empty stand-in (compose refuses a missing env_file).
-    (tmp_path / "kai-agent.env").write_text("")
-    overlay = _heredoc(_render_with_side_cars(), "KAIYAML") + "\n"
-    (tmp_path / "docker-compose.kai-agent.yml").write_text(
-        overlay.replace("/opt/agnes/kai-agent/.env", str(tmp_path / "kai-agent.env"))
-    )
-    env = VM_ENV + "KAI_AGENT_IMAGE=example.registry/kai-agent:1\nKAI_AGENT_PG_PASSWORD=test\n" + env_extra
-    images = _compose_images(tmp_path, ["docker-compose.kai-agent.yml"], env)
-    assert images["kai-agent-pg"] == postgres
 
 
 # --- module variables -------------------------------------------------------
@@ -288,7 +265,7 @@ def test_postgres_image_contract_names_the_uid_the_module_owns_the_data_dirs_as(
     assert m, "agnes-state-applier.sh must check the side-car data dir ownership"
     owners.add((m.group(1), m.group(2)))
 
-    assert side_car_dirs == {"postgres", "dispatcher-postgres", "kai-agent-postgres"}
+    assert side_car_dirs == {"postgres", "dispatcher-postgres"}
     assert len(owners) == 1, f"the Postgres data dirs disagree on their owner: {sorted(owners)}"
     (uid, gid) = owners.pop()
     assert uid == gid

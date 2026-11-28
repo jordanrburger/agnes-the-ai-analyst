@@ -158,7 +158,7 @@ twilio = softwareSystem "Twilio" "Phone calls: signed webhooks and media streams
     tags "Vendor" "Messaging"
 }
 
-apns = softwareSystem "Apple Push Notification service" "Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content." {
+apns = softwareSystem "Apple Push Notification service" "Delivers push notifications to the Agnes iPhone app: a fixed line and the agent's name, never message content, and silent retracts of answered cards. An APNs auth key of the Apple team that signs the app (one for both environments, or one per environment) serves every instance that pushes to that bundle ID; each instance holds its own copy in its vault with its own push.apns settings." {
     tags "Vendor" "Messaging"
 }
 
@@ -202,15 +202,15 @@ x402Network = softwareSystem "x402 merchants and discovery" "Merchants selling a
     tags "Vendor"
 }
 
-e2b = softwareSystem "E2B" "Remote microVM sandboxes the kai-agent engine can run turns in." {
-    tags "Vendor"
-}
-
 clientApp = softwareSystem "Client application" "Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer." {
     tags "Vendor"
 }
 
-iphoneApp = softwareSystem "iPhone app" "The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications." {
+appleAssociatedDomains = softwareSystem "Apple associated domains CDN" "Fetches /.well-known/apple-app-site-association from the artifacts host without credentials, caches it and gives it to iPhones that have the app, so artifact links open in it." {
+    tags "Vendor"
+}
+
+iphoneApp = softwareSystem "iPhone app" "The native Agnes app for an iPhone: signs in through the browser approval with PKCE, holds its own PAT, chats with the user's agents and registers its APNs device token to receive push notifications. A network-free notification service extension applies each alert's badge count to a SQLite badge store in the App Group container it shares with the app (counts per push binding, no tokens), so the icon badge stays current while the app is closed. Saves artifacts with their Pages on the phone, per server and person, and shows them without a connection in a reader that can send nothing out." {
     tags "Vendor"
 }
 

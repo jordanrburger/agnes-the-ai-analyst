@@ -89,7 +89,7 @@ addresses, never loopback, link-local or reserved ones.
 ## Configure, prove, enable
 
 1. **Save the config** (disabled): preset, issuer, client ID, provider name
-   (the name only — the login page renders it as *Sign in with {name}*),
+   (the name only — the login page renders it as *Continue with {name}*),
    allowed email domains.
    ```bash
    agnes admin sso set --preset okta --issuer https://example.okta.com \
@@ -225,8 +225,8 @@ The presets do not change which other doors exist. A typical layout for a
 customer whose people hold both a Google Workspace account and an Okta
 account:
 
-- `auth.providers` names both `google` and `sso`; the login page shows *Sign
-  in with Google* and *Sign in with {label}* side by side.
+- `auth.providers` names both `google` and `sso`; the login page shows *Continue
+  with Google* and *Continue with {label}* side by side.
 - Both resolve to the **same Agnes account** when they assert the same
   email: Google by its own domain policy, Okta by the allowlist, and the
   Okta binding attaches to the account Google already created (or vice

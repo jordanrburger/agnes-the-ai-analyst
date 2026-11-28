@@ -28,17 +28,20 @@ import platform
 import re
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import typer
 
-from cli.client import RedirectHardStop, api_get
+from cli.client import RedirectHardStop, _log_file, api_get
 from cli.config import _config_dir, get_server_url, get_token, load_config
 
 doctor_app = typer.Typer(help="Collect a redacted support bundle (one attachable file)")
 
-_ERROR_LOG_TAIL_LINES = 80
+_ERROR_LOG_ENTRIES = 5
+_ERROR_LOG_ENTRY_LINES = 30
+_ATTACHED_ERRORS_BYTES = 12_000
+_ERROR_LOG_HEADER = re.compile(r"=== (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) (.*) ===")
 _CLIENT_STATUS_DEADLINE_S = 90.0
 
 _SCRUB_REPLACEMENT = "<redacted>"
@@ -72,6 +75,36 @@ def _scrub(text: str, literals: tuple[str, ...]) -> str:
     text = _SCRUB_PATTERNS[2].sub(rf"\g<1>={_SCRUB_REPLACEMENT}", text)
     text = _SCRUB_PATTERNS[3].sub(rf"\g<1>:{_SCRUB_REPLACEMENT}@", text)
     return text
+
+
+def _scrub_value(value, literals: tuple[str, ...]):
+    if isinstance(value, str):
+        return _scrub(value, literals)
+    if isinstance(value, dict):
+        return {key: _scrub_value(item, literals) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_scrub_value(item, literals) for item in value]
+    return value
+
+
+def scrub_literals() -> tuple[str, ...]:
+    from cli.lib import telemetry_token
+
+    stored_telemetry = telemetry_token.load()
+    return tuple(t for t in (get_token(), stored_telemetry["token"] if stored_telemetry else None) if t)
+
+
+def attachable_client_section() -> dict:
+    section = _scrub_value(_build_bundle()["client"], scrub_literals())
+    errors = section.get("recent_errors")
+    if errors:
+        kept: list[dict] = []
+        for entry in reversed(errors["entries"]):
+            if kept and len(json.dumps([entry, *kept])) > _ATTACHED_ERRORS_BYTES:
+                break
+            kept.insert(0, entry)
+        section["recent_errors"] = {**errors, "entries": kept}
+    return section
 
 
 def _human_bytes(n) -> str:
@@ -180,13 +213,85 @@ def _collect_local_delivery() -> dict:
     return _local_delivery_check()
 
 
-def _collect_error_log_tail() -> list[str] | None:
-    log_path = _config_dir() / "last-error.log"
+def _strip_blank_edges(lines: list[str]) -> list[str]:
+    start, end = 0, len(lines)
+    while start < end and not lines[start].strip():
+        start += 1
+    while end > start and not lines[end - 1].strip():
+        end -= 1
+    return lines[start:end]
+
+
+def _parse_error_log(text: str) -> list[dict]:
+    entries: list[dict] = [{"time": None, "context": None, "lines": []}]
+    for line in text.splitlines():
+        header = _ERROR_LOG_HEADER.fullmatch(line)
+        if header:
+            entries.append({"time": header[1], "context": header[2], "lines": []})
+        else:
+            entries[-1]["lines"].append(line)
+    entries = [{**entry, "lines": _strip_blank_edges(entry["lines"])} for entry in entries]
+    return entries if entries[0]["lines"] else entries[1:]
+
+
+def _collect_recent_errors() -> dict | None:
     try:
-        lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        entries = _parse_error_log(_log_file().read_text(encoding="utf-8", errors="replace"))
     except OSError:
         return None
-    return lines[-_ERROR_LOG_TAIL_LINES:] or None
+    if not entries:
+        return None
+    kept = [
+        {
+            **entry,
+            "lines": entry["lines"][-_ERROR_LOG_ENTRY_LINES:],
+            "lines_dropped": max(0, len(entry["lines"]) - _ERROR_LOG_ENTRY_LINES),
+        }
+        for entry in entries[-_ERROR_LOG_ENTRIES:]
+    ]
+    return {"entries_total": len(entries), "entries": kept}
+
+
+def _render_recent_errors(errors: dict) -> list[str]:
+    entries = errors["entries"]
+    longest_run = max((len(run) for e in entries for line in e["lines"] for run in re.findall(r"`+", line)), default=0)
+    fence = "`" * max(3, longest_run + 1)
+    lines = [
+        "",
+        "### Errors from earlier commands (last-error.log)",
+        "",
+        f"Logged by earlier agnes commands, not by this doctor run: the last {len(entries)} "
+        f"of {errors['entries_total']} entries, oldest first.",
+        "",
+        f"{fence}text",
+    ]
+    for i, entry in enumerate(entries):
+        if i:
+            lines.append("")
+        if entry["time"] is None:
+            lines.append("--- lines before the first dated entry (no time or request recorded) ---")
+        else:
+            lines.append(f"=== {entry['time']} {entry['context']} ===")
+        if entry["lines_dropped"]:
+            lines.append(f"[... {entry['lines_dropped']} lines dropped ...]")
+        lines += entry["lines"]
+    lines.append(fence)
+    return lines
+
+
+def _recent_error_note(errors: dict | None) -> str | None:
+    if not errors:
+        return None
+    last = errors["entries"][-1]
+    if last["time"] is None:
+        return None
+    try:
+        when = datetime.fromisoformat(last["time"])
+    except ValueError:
+        return None
+    if datetime.now(UTC) - when > timedelta(hours=24):
+        return None
+    return f"  Last error from an earlier command: {last['time']} {last['context']} (in the bundle)"
 
 
 def _fetch_server_section() -> dict:
@@ -321,6 +426,7 @@ def _collect_telemetry() -> dict:
 def _build_bundle() -> dict:
     from cli.main import _cli_version
 
+    recent_errors = _collect_recent_errors()
     return {
         "generated_at": datetime.now(UTC).isoformat(),
         "client": {
@@ -333,7 +439,7 @@ def _build_bundle() -> dict:
             "local_data": _collect_local_delivery(),
             "clients": _collect_clients(),
             "telemetry": _collect_telemetry(),
-            "recent_errors": _collect_error_log_tail(),
+            "recent_errors": recent_errors,
         },
         "server": _fetch_server_section(),
     }
@@ -419,14 +525,7 @@ def _render_markdown(bundle: dict) -> str:
             lines.append(f"  - telemetry/{row['client']}: {row['state']}{detail}")
 
     if c["recent_errors"]:
-        lines += [
-            "",
-            "### Recent client errors (last-error.log tail)",
-            "",
-            "```text",
-            *c["recent_errors"],
-            "```",
-        ]
+        lines += _render_recent_errors(c["recent_errors"])
 
     lines += ["", "## Server", ""]
     server = bundle["server"]
@@ -553,19 +652,6 @@ def _render_markdown(bundle: dict) -> str:
             lines.append("- secrets: " + ", ".join(f"{name} from {src}" for name, src in sorted(sources.items())))
     lines.append("")
 
-    sandboxes = server.get("kai_sandboxes")
-    if sandboxes:
-        lines += ["### Local chat sandboxes", ""]
-        if "running" in sandboxes:
-            limit = sandboxes.get("max_total") or "none"
-            lines.append(
-                f"- [{_status_mark(sandboxes.get('status'))}] {sandboxes.get('running')} running, "
-                f"{sandboxes.get('paused')} paused, {sandboxes.get('stopped', 0)} stopped (limit {limit})"
-            )
-        else:
-            lines.append(f"- [{_status_mark(sandboxes.get('status'))}] {sandboxes.get('detail', 'not reported')}")
-        lines.append("")
-
     secrets = server.get("secrets", {})
     lines += ["### Secrets (presence only — values are never collected)", ""]
     if isinstance(secrets, dict) and secrets and "status" not in secrets:
@@ -597,13 +683,10 @@ def doctor(
     See also: `agnes diagnose` (live checks), `agnes admin doctor` (deploy gate).
     """
     bundle = _build_bundle()
-    from cli.lib import telemetry_token
-
-    stored_telemetry = telemetry_token.load()
-    literals = tuple(t for t in (get_token(), stored_telemetry["token"] if stored_telemetry else None) if t)
+    literals = scrub_literals()
 
     if as_json:
-        typer.echo(_scrub(json.dumps(bundle, indent=2, default=str), literals))
+        typer.echo(json.dumps(_scrub_value(bundle, literals), indent=2, default=str))
         return
 
     rendered = _scrub(_render_markdown(bundle), literals)
@@ -617,7 +700,7 @@ def doctor(
         path.write_text(rendered, encoding="utf-8")
     except OSError as e:
         typer.echo(f"Could not write bundle to {path}: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     server_note = (
         "server section included"
@@ -626,4 +709,6 @@ def doctor(
     )
     typer.echo(f"Support bundle written: {path}")
     typer.echo(f"  {server_note}")
+    if error_note := _recent_error_note(bundle["client"]["recent_errors"]):
+        typer.echo(_scrub(error_note, literals))
     typer.echo("  Attach this file to your support ticket.")

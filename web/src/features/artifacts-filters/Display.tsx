@@ -3,7 +3,15 @@ import { DisplayMenu } from '../../patterns'
 import type { ArtifactRowData } from './types'
 import { NOT_PUBLISHED, isUnpublished, kindOf } from './appRows'
 import { accessShort, ownerName, statusMark } from './columns'
-import { SORT_LABELS, YOU, defaultSort, sortOf, type FiltersSearch, type Sort } from './state'
+import {
+  ARTIFACT_DISPLAY_STORAGE_KEY,
+  SORT_LABELS,
+  YOU,
+  defaultSort,
+  sortOf,
+  type FiltersSearch,
+  type Sort,
+} from './state'
 
 export type Grouping = 'none' | 'kind' | 'status' | 'owner' | 'agent' | 'access' | 'edited' | 'tags'
 
@@ -76,8 +84,6 @@ export const GROUP_LABELS = Object.fromEntries(GROUPINGS.map((g) => [g.value, g.
   string
 >
 
-const STORAGE_KEY = 'agnes.artifacts-filters.display'
-
 const OPT_IN: readonly Property[] = ['opens']
 
 export function storedDisplay(prefs: DisplayPrefs): DisplayPrefs & { shown: Property[] } {
@@ -114,7 +120,7 @@ export function parseDisplay(value: unknown): DisplayPrefs {
 }
 
 function storageKey(place: string): string {
-  return place === 'all' ? STORAGE_KEY : `${STORAGE_KEY}.${place}`
+  return place === 'all' ? ARTIFACT_DISPLAY_STORAGE_KEY : `${ARTIFACT_DISPLAY_STORAGE_KEY}.${place}`
 }
 
 export function readDisplay(place = 'all'): DisplayPrefs {
@@ -372,14 +378,14 @@ export function ArtifactDisplayMenu({
   cards?: boolean
   cardTags?: boolean
   onChange: (next: DisplayPrefs) => void
-  onLayout: (next: Layout) => void
+  onLayout?: (next: Layout) => void
   onPatch: (next: Partial<FiltersSearch>) => void
 }) {
   const sort = sortOf(search)
   const sortChanged = sort !== defaultSort(search)
   return (
     <DisplayMenu
-      layout={{ value: layout, onChange: onLayout }}
+      layout={onLayout ? { value: layout, onChange: onLayout } : undefined}
       ordering={{
         items: sortsFor(search).map((value) => ({ value, label: SORT_LABELS[value] })),
         value: sort,

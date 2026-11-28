@@ -43,13 +43,18 @@ import {
   DeactivateAccountDialog,
   MintTokenDialog,
   useBoundApps,
+  useDirectorySourceChoice,
   useSiteRegistrarChoice,
 } from '../../features/admin-service-account/dialogs'
 import type { MintRequest } from '../../features/admin-service-account/types'
 import { ALL_GROUPS, AddButton, GroupFilter } from '../../features/admin-users/controls'
 
 import { InvitePanel, type InviteForm } from '../../features/admin-users/InvitePanel'
-import { refusalText, syncGroupsRefusal } from '../../features/admin-users/refusals'
+import {
+  outsideDomainRefusal,
+  refusalText,
+  syncGroupsRefusal,
+} from '../../features/admin-users/refusals'
 import type {
   AdminUser,
   CreatedToken,
@@ -104,6 +109,10 @@ function AdminUsersRoute() {
   const [linkResult, setLinkResult] = useState<LinkResult | null>(null)
   const [inviting, setInviting] = useState(false)
   const [inviteError, setInviteError] = useState<string | null>(null)
+  const [invitingOutside, setInvitingOutside] = useState<{
+    form: InviteForm
+    message: string
+  } | null>(null)
   const [deactivatingAccount, setDeactivatingAccount] = useState<ServiceAccount | null>(null)
   const endingPerson = deactivating ?? deleting
   const personApps = useBoundApps(accountsClient.boundApps, endingPerson?.id ?? null)
@@ -116,6 +125,11 @@ function AdminUsersRoute() {
     accountsClient.siteRegistrarConnections,
     mintAccount?.id ?? null,
     siteRegistrationOn,
+  )
+  const directorySources = useDirectorySourceChoice(
+    accountsClient.directorySources,
+    mintAccount !== null,
+    accountsV2,
   )
   const [mintError, setMintError] = useState<string | null>(null)
   const [minted, setMinted] = useState<{
@@ -253,11 +267,12 @@ function AdminUsersRoute() {
   })
 
   const invite = useMutation({
-    mutationFn: async (form: InviteForm) => {
+    mutationFn: async ({ form, confirmOutside }: { form: InviteForm; confirmOutside: boolean }) => {
       const user = await client.invite({
         email: form.email,
         name: form.name,
         send_invite: form.sendInvite,
+        confirm_outside_domain: confirmOutside,
       })
       const missed: string[] = []
       for (const id of form.groupIds) {
@@ -272,6 +287,7 @@ function AdminUsersRoute() {
     onMutate: () => setInviteError(null),
     onSuccess: ({ user, form, missed }) => {
       setInviting(false)
+      setInvitingOutside(null)
       const joined = form.groupIds.length - missed.length
       toast(
         joined > 0
@@ -285,7 +301,6 @@ function AdminUsersRoute() {
           .join(', ')
         toast(`Not added to ${names} — do it on their page`, 'error')
       }
-      if (user.domain_warning) toast(user.domain_warning, 'error')
       if (user.invite_url) {
         setLinkResult({
           title: 'Invitation link',
@@ -299,8 +314,11 @@ function AdminUsersRoute() {
       }
       return Promise.all([invalidate('list'), invalidate('summary'), invalidate('groups')])
     },
-    onError: (e: Error, form) =>
-      setInviteError(`Could not invite ${form.email}: ${refusalText(e)}`),
+    onError: (e: Error, { form, confirmOutside }) => {
+      const outside = confirmOutside ? null : outsideDomainRefusal(e)
+      setInvitingOutside(outside ? { form, message: outside } : null)
+      if (!outside) setInviteError(`Could not invite ${form.email}: ${refusalText(e)}`)
+    },
   })
 
   const toggleAccount = useMutation({
@@ -631,8 +649,21 @@ function AdminUsersRoute() {
         groups={{ data: groups.data, isPending: groups.isPending, isError: groups.isError }}
         busy={invite.isPending}
         error={inviteError}
-        onSubmit={(form) => invite.mutate(form)}
+        onSubmit={(form) => invite.mutate({ form, confirmOutside: false })}
         onCreateGroup={createGroup}
+      />
+      <ConfirmAction
+        open={invitingOutside !== null}
+        title="Invite someone outside your sign-in domains?"
+        body={invitingOutside?.message}
+        confirmLabel="Invite anyway"
+        busyLabel="Inviting…"
+        tone="primary"
+        busy={invite.isPending}
+        onCancel={() => setInvitingOutside(null)}
+        onConfirm={() =>
+          invitingOutside && invite.mutate({ form: invitingOutside.form, confirmOutside: true })
+        }
       />
       <CreateServiceAccountDialog
         open={creatingAccount}
@@ -652,6 +683,7 @@ function AdminUsersRoute() {
         minted={minted ? { token: minted.token, kind: minted.kind } : null}
         accountsV2={accountsV2}
         siteRegistration={siteRegistration}
+        directorySources={directorySources}
         onCancel={closeMint}
         onSubmit={(request) => mintAccount && mint.mutate({ account: mintAccount, request })}
       />

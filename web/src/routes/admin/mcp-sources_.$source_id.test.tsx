@@ -134,6 +134,29 @@ describe('McpSourceDetailRoute', () => {
     expect(screen.getByRole('form', { name: 'Advanced settings' })).toBeInTheDocument()
   })
 
+  it('shows who the source is enabled for and whether writes are allowed, with Edit', async () => {
+    mount({
+      'GET /api/admin/mcp-sources/s1/member-access': () =>
+        json({ source_id: 's1', enabled: true, group_ids: ['g1'], allow_writes: false }),
+      'GET /api/admin/groups': () => json([{ id: 'g1', name: 'eng', display_name: 'Engineering' }]),
+    })
+    expect(await screen.findByText('Member Access')).toBeInTheDocument()
+    expect(await screen.findByText('Engineering')).toBeInTheDocument()
+    expect(screen.getByText('Write tools are off.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute(
+      'href',
+      '/admin/mcp-sources/s1/edit',
+    )
+  })
+
+  it('says nobody can connect when Member Access is off', async () => {
+    mount({
+      'GET /api/admin/mcp-sources/s1/member-access': () =>
+        json({ source_id: 's1', enabled: false, group_ids: [], allow_writes: false }),
+    })
+    expect(await screen.findByText(/Not enabled for anyone yet/)).toBeInTheDocument()
+  })
+
   it('links Edit in builder from the header', async () => {
     mount()
     await screen.findByRole('heading', { name: 'Linear' })
@@ -310,6 +333,70 @@ describe('McpSourceDetailRoute', () => {
       await screen.findByText('Choose a mode other than skip for at least one tool.'),
     ).toBeInTheDocument()
     expect(calls.some((c) => c.path === '/api/admin/mcp-tools')).toBe(false)
+  })
+
+  it('replaces a Google sign-in client with an agent client, keeping its scopes and later its secret', async () => {
+    const user = userEvent.setup()
+    const signIn = {
+      source_id: 's1',
+      issuer: 'https://accounts.google.com',
+      client_id: 'signin.apps.googleusercontent.com',
+      has_client_secret: true,
+      authorization_endpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
+      token_endpoint: 'https://oauth2.googleapis.com/token',
+      scopes: 'https://www.googleapis.com/auth/gmail.readonly',
+      google_sign_in_client: true,
+      redirect_uri: 'https://agnes.example/api/mcp/oauth-client/callback',
+    }
+    let stored = signIn
+    const google = () => ({
+      ...SOURCE,
+      auth_method: 'oauth',
+      scope: 'per_user',
+      url: 'https://gmailmcp.googleapis.com/mcp/v1',
+      oauth_client: stored,
+    })
+    mount({
+      'GET /api/admin/mcp-sources/s1': () => json(google()),
+      'PUT /api/admin/mcp-sources/s1/oauth/client': async (req) => {
+        const body = (await req.json()) as { client_id: string; scopes?: string }
+        stored = {
+          ...stored,
+          client_id: body.client_id,
+          scopes: body.scopes ?? '',
+          google_sign_in_client: false,
+        }
+        return json(stored)
+      },
+    })
+    const fix = await screen.findAllByRole('button', { name: 'Enter manually instead' })
+    expect(fix).toHaveLength(2)
+    await user.click(fix[0]!)
+    await user.type(screen.getByLabelText(/^Client ID/), 'agent.apps.googleusercontent.com')
+    await user.type(screen.getByLabelText(/^Client secret/), 'agent-secret')
+    await user.click(screen.getByRole('button', { name: 'Save manual client' }))
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: 'Enter manually instead' })).toHaveLength(1),
+    )
+    const puts = () => calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/oauth/client'))
+    expect(puts()[0]?.body).toEqual({
+      client_id: 'agent.apps.googleusercontent.com',
+      client_secret: 'agent-secret',
+      authorization_endpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
+      token_endpoint: 'https://oauth2.googleapis.com/token',
+      issuer: 'https://accounts.google.com',
+      scopes: 'https://www.googleapis.com/auth/gmail.readonly',
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Enter manually instead' }))
+    await user.type(screen.getByLabelText(/^Client ID/), 'agent.apps.googleusercontent.com')
+    await user.type(screen.getByLabelText(/^Scopes/), ' openid')
+    await user.click(screen.getByRole('button', { name: 'Save manual client' }))
+    await waitFor(() => expect(puts()).toHaveLength(2))
+    expect(puts()[1]?.body).not.toHaveProperty('client_secret')
+    expect(puts()[1]?.body).toMatchObject({
+      scopes: 'https://www.googleapis.com/auth/gmail.readonly openid',
+    })
   })
 
   it('announces a failed OAuth connect resolved by the server', async () => {

@@ -243,6 +243,7 @@ def test_a_designer_fix_has_no_link_for_someone_who_cannot_manage_the_workflow(c
     shown = _shown(code, **viewer)
     assert shown["fix_link"] == link
     assert (shown["fix_text"] in (fix.manage_ask_text, fix.admin_manage_ask_text)) is asks_owner
+    assert shown["fix_in_definition"] is not asks_owner
 
 
 @pytest.mark.parametrize(

@@ -88,7 +88,7 @@ def live(repos, store, runner, cache, limits, audience, access, monkeypatch):
     monkeypatch.setattr("src.source_access.modes.default_data_project", lambda: PROJECT)
     monkeypatch.setattr("src.repositories.table_registry_repo", lambda: PhysicalCatalog(), raising=False)
     monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda *a, **k: None)
-    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact: None)
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact, **kw: None)
     monkeypatch.setitem(_MODES, "web_sessions", "service")
     monkeypatch.setitem(_MODES, "hr_base", "service")
     _MATERIALIZED.clear()

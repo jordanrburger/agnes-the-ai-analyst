@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
-from src.session_sensitivity.contract import CategoryResult, Rating, error_rating
+from src.session_sensitivity.contract import CategoryResult, Rating, error_rating, one_call
 from src.session_sensitivity.policy import SensitivityConfig
 
 NOW = datetime.now(UTC)
@@ -36,6 +36,9 @@ class FakeProvider:
             categories=categories,
             versions={"model": "m"},
         )
+
+    def plan(self, **request):
+        return one_call(lambda: self.rate(**request))
 
 
 @pytest.fixture
@@ -566,3 +569,310 @@ def test_only_a_backfill_asks_a_stored_session_again_after_a_questions_version_b
     job.run(builtin_questions_version=2)
     job.run(window, builtin_questions_version=2)
     assert len(job.provider.calls) == 2
+
+
+class _Overlap:
+    def __init__(self, together=0):
+        import threading
+
+        self.lock = threading.Lock()
+        self.now = 0
+        self.peak = 0
+        self.calls = 0
+        self.barrier = threading.Barrier(together, timeout=10) if together else None
+
+    def __enter__(self):
+        with self.lock:
+            self.now += 1
+            self.calls += 1
+            self.peak = max(self.peak, self.now)
+
+    def __exit__(self, *exc):
+        with self.lock:
+            self.now -= 1
+
+
+class SleepyModel:
+    model = "test-model"
+
+    def __init__(self, overlap, clock=None, step=0.0, fail_on=None):
+        self.overlap = overlap
+        self.clock = clock
+        self.step = step
+        self.fail_on = fail_on
+        self.asked = []
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, **kwargs):
+        with self.overlap:
+            if self.overlap.barrier is not None:
+                self.overlap.barrier.wait()
+            self.asked.append(prompt.rsplit(">>>\n", 1)[1].rsplit("\n<<<end-", 1)[0])
+            if self.clock is not None:
+                self.clock[0] += self.step
+        if self.fail_on is not None and self.fail_on in prompt:
+            raise ValueError("answer misses a category")
+        return {name: {"probability": 0.0} for name in ("mnpi", "personal", "pii_high")}
+
+
+def _builtin(monkeypatch, model, answers=None):
+    from app.worker import kinds_session_sensitivity
+    from src.session_sensitivity.builtin import BuiltinProvider
+
+    monkeypatch.setattr(
+        kinds_session_sensitivity,
+        "provider_for",
+        lambda config, deadline=None: BuiltinProvider(
+            config, extractor_factory=lambda: model, deadline=deadline, answers=answers
+        ),
+    )
+
+
+def test_builtin_chunks_of_many_sessions_share_the_pool(job, monkeypatch):
+    overlap = _Overlap(together=4)
+    _builtin(monkeypatch, SleepyModel(overlap))
+    for number in range(6):
+        _append(job.engine, f"p{number}", [f"{number}" * 60, f"{number}" * 61], ENDED)
+    result = job.run(seal_chars=100, concurrency=4)
+    assert (result["rated"], result["errors"], result["partial"]) == (6, 0, 0)
+    assert (overlap.calls, overlap.peak) == (12, 4)
+    assert {_keys(job.row(f"p{number}"))[-1] for number in range(6)} == {"k1"}
+
+
+def test_a_huge_session_cut_by_the_budget_is_saved_partly_and_continued(job, monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    from app.worker import kinds_session_sensitivity
+    from src.session_sensitivity import builtin
+
+    clock = [0.0]
+    fake = SimpleNamespace(monotonic=lambda: clock[0], sleep=time.sleep)
+    monkeypatch.setattr(kinds_session_sensitivity, "time", fake)
+    monkeypatch.setattr(builtin, "time", fake)
+    model = SleepyModel(_Overlap(), clock=clock, step=100.0)
+    _builtin(monkeypatch, model)
+    _append(job.engine, "huge", [f"{index:02d}" + "x" * 58 for index in range(20)], ENDED)
+
+    first = job.run(seal_chars=100, concurrency=1)
+    row = job.row("huge")
+    assert (first["rated"], first["partial"], first["budget_spent"]) == (1, 1, True)
+    assert _keys(row) == [f"k{index}" for index in range(5)]
+    assert row["content_seen_at"] is None
+    assert [chunk["idx"] for chunk in job.repo.chunk_details("analyst", "huge")] == list(range(5))
+
+    model.step = 0.0
+    model.asked.clear()
+    second = job.run(seal_chars=100, concurrency=1)
+    assert (second["rated"], second["partial"]) == (1, 0)
+    assert len(model.asked) == 15
+    assert _keys(job.row("huge")) == [f"k{index}" for index in range(20)]
+    assert job.row("huge")["content_seen_at"] is not None
+
+
+def test_a_chunk_that_keeps_failing_is_an_error_once_it_adds_no_coverage(job, monkeypatch):
+    _builtin(monkeypatch, SleepyModel(_Overlap(), fail_on="refused"))
+    _append(job.engine, "stuck", ["a" * 60, "b" * 60, "refused" + "c" * 53, "d" * 60], ENDED)
+    first = job.run(seal_chars=100, concurrency=1)
+    row = job.row("stuck")
+    assert (first["partial"], row["status"], _keys(row)) == (1, "ok", ["k0", "k1"])
+
+    second = job.run(seal_chars=100, concurrency=1)
+    after = job.row("stuck")
+    assert (second["errors"], second["rated"]) == (1, 0)
+    assert (after["status"], after["attempts"], after["rated_at"]) == ("error", 1, row["rated_at"])
+    assert _keys(after) == ["k0", "k1"]
+
+
+def test_a_checked_session_asked_new_questions_makes_progress_over_cut_off_runs(job, monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    from app.worker import kinds_session_sensitivity
+    from src.session_sensitivity import builtin
+
+    clock = [0.0]
+    fake = SimpleNamespace(monotonic=lambda: clock[0], sleep=time.sleep)
+    monkeypatch.setattr(kinds_session_sensitivity, "time", fake)
+    monkeypatch.setattr(builtin, "time", fake)
+    model = SleepyModel(_Overlap(), clock=clock)
+    _builtin(monkeypatch, model)
+    _append(job.engine, "long", [f"{index:02d}" + "x" * 58 for index in range(10)], ENDED)
+    every = [f"k{index}" for index in range(10)]
+    window = {"from": (ENDED - timedelta(hours=1)).isoformat(), "to": (ENDED + timedelta(hours=1)).isoformat()}
+    job.run(seal_chars=100, concurrency=1)
+    assert _keys(job.row("long")) == every
+
+    model.step = 100.0
+    job.run(window, seal_chars=100, concurrency=1, builtin_questions_version=2)
+    row = job.row("long")
+    assert (row["status"], row["attempts"], row["versions"]["questions"]) == ("ok", 0, 2)
+    assert _keys(row) == every[:5]
+    assert row["content_seen_at"] is None
+
+    model.step = 0.0
+    final = job.run(window, seal_chars=100, concurrency=1, builtin_questions_version=2)
+    row = job.row("long")
+    assert (final["rated"], final["errors"], final["partial"]) == (1, 0, 0)
+    assert (row["status"], _keys(row)) == ("ok", every)
+    assert len(model.asked) == 20
+
+
+def test_one_event_too_long_for_a_run_finishes_over_runs_without_asking_a_chunk_twice(job, monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    from app.worker import kinds_session_sensitivity
+    from src.session_sensitivity import builtin
+
+    clock = [0.0]
+    fake = SimpleNamespace(monotonic=lambda: clock[0], sleep=time.sleep)
+    monkeypatch.setattr(kinds_session_sensitivity, "time", fake)
+    monkeypatch.setattr(builtin, "time", fake)
+    model = SleepyModel(_Overlap(), clock=clock, step=100.0)
+    _builtin(monkeypatch, model, answers=job.repo)
+    long_result = "".join(f"{index:04d}" for index in range(120))
+    _append(job.engine, "tool", ["show me the table", long_result], ENDED)
+
+    job.run(seal_chars=100, concurrency=1)
+    assert _keys(job.row("tool")) == ["k0"]
+    job.run(seal_chars=100, concurrency=1)
+    assert job.row("tool")["status"] == "error"
+    _attempted(job.engine, "tool", minutes=11)
+    job.run(seal_chars=100, concurrency=1)
+    row = job.row("tool")
+    assert (row["status"], _keys(row)) == ("ok", ["k0", "k1"])
+    assert len(model.asked) == len(set(model.asked)) > 10
+
+
+def test_sessions_sharing_a_chunk_in_one_run_ask_the_model_for_it_once(job, monkeypatch):
+    import threading
+
+    class SharedModel:
+        model = "test-model"
+
+        def __init__(self):
+            self.lock = threading.Lock()
+            self.asked = []
+            self.other_started = threading.Event()
+
+        def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, **kwargs):
+            piece = prompt.rsplit(">>>\n", 1)[1].rsplit("\n<<<end-", 1)[0]
+            with self.lock:
+                self.asked.append(piece)
+            if "shared" in piece:
+                assert self.other_started.wait(timeout=10)
+            else:
+                self.other_started.set()
+            return {name: {"probability": 0.0} for name in ("mnpi", "personal", "pii_high")}
+
+    model = SharedModel()
+    _builtin(monkeypatch, model, answers=job.repo)
+    shared = "shared" + "s" * 54
+    _append(job.engine, "first", [shared, "a" * 61], ENDED)
+    _append(job.engine, "second", [shared, "b" * 61], ENDED)
+    result = job.run(seal_chars=100, concurrency=2)
+    assert (result["rated"], result["errors"]) == (2, 0)
+    assert len(model.asked) == 3
+    assert sum("shared" in piece for piece in model.asked) == 1
+
+
+def test_http_provider_sends_sessions_at_once(job, monkeypatch):
+    import json
+    import threading
+
+    import httpx
+
+    from app.worker import kinds_session_sensitivity
+    from src.session_sensitivity.http_provider import HttpProvider
+
+    overlap = _Overlap()
+    together = threading.Barrier(3, timeout=5)
+
+    def answer(request):
+        with overlap:
+            together.wait()
+        events = json.loads(request.content)["events"]
+        no = {"score": 0.0, "decision": "no"}
+        return httpx.Response(
+            200,
+            json={
+                "status": "ok",
+                "covered_through_position": len(events) - 1,
+                "categories": {"mnpi": no, "personal": no, "pii_high": no},
+            },
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(answer))
+    monkeypatch.setattr("src.session_sensitivity.http_provider.is_llm_base_url_host_allowed", lambda url: True)
+    monkeypatch.setattr(
+        kinds_session_sensitivity,
+        "provider_for",
+        lambda config, deadline=None: HttpProvider(
+            "https://rater.example.com/rate", lambda: "t", 5, 0, client=client, deadline=deadline
+        ),
+    )
+    for number in range(6):
+        _append(job.engine, f"h{number}", ["question", "answer"], ENDED)
+    result = job.run(provider="http", concurrency=3)
+    assert (result["rated"], result["errors"]) == (6, 0)
+    assert (overlap.calls, overlap.peak) == (6, 3)
+
+
+def test_a_trickling_http_answer_ends_at_the_call_deadline_before_the_run_returns(job, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    import httpx
+
+    from app.worker import kinds_session_sensitivity
+    from src.session_sensitivity.http_provider import HttpProvider
+
+    order = []
+    release = threading.Event()
+
+    class Pool(ThreadPoolExecutor):
+        def shutdown(self, wait=True, *, cancel_futures=False):
+            order.append("shutdown")
+            release.set()
+            super().shutdown(wait=wait, cancel_futures=cancel_futures)
+
+    def trickle():
+        yield b'{"status": "ok", '
+        release.wait(timeout=10)
+        yield b'"covered_through_position": 0}'
+
+    original = HttpProvider._call
+
+    def call(self, *args):
+        rating = original(self, *args)
+        order.append(rating.error)
+        return rating
+
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, content=trickle())))
+    monkeypatch.setattr(HttpProvider, "_call", call)
+    monkeypatch.setattr("src.session_sensitivity.http_provider.is_llm_base_url_host_allowed", lambda url: True)
+    monkeypatch.setattr(kinds_session_sensitivity, "ThreadPoolExecutor", Pool)
+    monkeypatch.setattr(kinds_session_sensitivity, "CALL_SECONDS", 1.0)
+    monkeypatch.setattr(
+        kinds_session_sensitivity,
+        "provider_for",
+        lambda config, deadline=None: HttpProvider(
+            "https://rater.example.com/rate", lambda: "t", 60, 0, client=client, deadline=deadline
+        ),
+    )
+    _append(job.engine, "slow", ["question"], ENDED)
+    result = job.run(provider="http")
+    order.append("returned")
+    late = "provider answer took longer than allowed"
+    assert order == ["shutdown", late, "returned"]
+    assert (result["errors"], job.row("slow")["error"]) == (1, late)
+
+
+def test_one_conversation_is_rated_at_once_while_still_running(job):
+    _append(job.engine, "s30", ["no, ARR excludes one-off fees", "noted"], NOW - timedelta(seconds=20))
+    _append(job.engine, "s31", ["another", "talk"], NOW - timedelta(seconds=20))
+    assert job.run()["rated"] == 0
+    assert job.run({"source": "analyst", "thread_id": "s30"})["rated"] == 1
+    assert job.row("s30")["decision"] == "normal"
+    assert job.row("s30")["content_seen_at"] is not None
+    assert job.row("s31") is None

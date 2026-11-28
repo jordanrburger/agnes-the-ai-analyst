@@ -248,7 +248,7 @@ def test_wrapped_error_is_found_through_the_exception_chain():
         try:
             raise original
         except gexc.Forbidden:
-            raise BqAccessError("bq_forbidden", "forbidden")
+            raise BqAccessError("bq_forbidden", "forbidden")  # noqa: B904
     except BqAccessError as wrapped:
         refusal = sa_bq.map_bigquery_error(wrapped)
     assert refusal.reason == "protected_in_source"
@@ -549,6 +549,28 @@ def test_missing_readsessions_create_names_the_read_session_role():
     assert detail["object"] == "billing-proj"
     assert detail["required_role"] == "roles/bigquery.readSessionUser"
     assert "roles/bigquery.readSessionUser" in detail["hint"]
+
+
+SERVICEUSAGE_MESSAGE = (
+    "403 POST https://bigquery.googleapis.com/bigquery/v2/projects/billing-proj/jobs?prettyPrint=false: "
+    "Caller does not have required permission to use project billing-proj. Grant the caller the "
+    "roles/serviceusage.serviceUsageConsumer role, or a custom role with the serviceusage.services.use "
+    "permission, by visiting https://console.developers.google.com/iam-admin/iam/admin?project=billing-proj "
+    "and then retry. Propagation of new permission may take a few minutes to take effect."
+)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [SERVICEUSAGE_MESSAGE, "Permission 'serviceusage.services.use' denied on resource project billing-proj."],
+)
+def test_missing_serviceusage_on_the_quota_project_names_the_project_and_role(message):
+    exc = gexc.Forbidden(message, errors=[{"reason": "forbidden", "message": message}])
+    detail = sa_bq.map_bigquery_error(exc).to_detail()
+    assert detail["reason"] == "protected_in_source"
+    assert detail["object"] == "billing-proj"
+    assert detail["required_role"] == "roles/serviceusage.serviceUsageConsumer"
+    assert "billing-proj" in detail["hint"] and "roles/serviceusage.serviceUsageConsumer" in detail["hint"]
 
 
 SCOPE_GRPC_MESSAGE = (

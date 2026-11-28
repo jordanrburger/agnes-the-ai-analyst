@@ -91,7 +91,7 @@ Consent:       grant admin consent once for the organization (Enterprise
 ## Configure, prove, enable
 
 1. **Save the config** (disabled): tenant ID, client ID, provider name
-   (the name only — the login page renders it as *Sign in with {name}*),
+   (the name only — the login page renders it as *Continue with {name}*),
    allowed email domains.
    ```bash
    agnes admin sso set --tenant-id <guid> --client-id <guid> \
@@ -196,6 +196,43 @@ that group's grants.
 
 Groups refresh at sign-in only. A change in Entra reaches Agnes at the
 user's next SSO sign-in.
+
+## BigQuery passthrough on an Entra sign-in instance
+
+People can sign in to Agnes through Entra or Microsoft 365 and still read
+BigQuery as themselves, but two Google pieces stay necessary, because
+BigQuery checks permissions against Google identities, not Entra ones:
+
+- **A Google OAuth client** (`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`)
+  with the redirect URI `https://<agnes-host>/api/source-credentials/callback`
+  and the scopes `openid`, `email` and `cloud-platform.read-only`. It does not
+  have to be a login method: set the effective provider list explicitly
+  (an unset one offers Google as soon as the client is configured) to the
+  methods already offered, without `google`, for example `[sso]`
+  (`[microsoft]` for the native provider), plus `password` only where it is
+  already offered. With the Entra provider configured and enabled, the
+  login page then shows Entra, **Use email and password** only with
+  `password`, and no Google button. If `AGNES_AUTH_PROVIDERS` is set, it
+  wins over `instance.yaml` and needs the same change, comma-separated
+  (`AGNES_AUTH_PROVIDERS=sso`, or `microsoft` for the native provider, with
+  `,password` appended where password is already offered).
+- **A Google identity for every person who queries a passthrough table**,
+  with a verified email
+  equal to their Agnes email. The connect step refuses any other account with
+  `identity_mismatch`. With an Internal consent screen they must be users of
+  the Google organization that owns the OAuth client's Cloud project. For a
+  company on Microsoft 365 the usual shape is Cloud Identity users there,
+  federated with Entra, so the Google consent step reuses the Microsoft
+  sign-in where the customer's sign-in policies allow it. Their BigQuery IAM is granted
+  separately, on the data and billing projects.
+
+After an Entra sign-in, Agnes sends a person with no active BigQuery
+connection to Google's consent screen while any BigQuery connection or
+table is passthrough; someone who declines is asked again at a later
+sign-in, at most once every ten minutes in one browser session. The full checklist, including the IAM roles every
+person needs, is in
+[`DEPLOYMENT.md` → BigQuery passthrough](DEPLOYMENT.md#bigquery-passthrough-per-user-google-credentials)
+and [`source-permissions.md`](source-permissions.md#turning-passthrough-on).
 
 ## Trust model — the domain allowlist is the boundary
 

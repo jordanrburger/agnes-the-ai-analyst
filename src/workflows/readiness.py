@@ -19,6 +19,7 @@ from src.workflows import definition_view as view
 from src.workflows import form as form_rules
 from src.workflows import readiness_fix as fixes
 from src.workflows import rights, shared_agents, web_sources
+from src.workflows.dsl import RUN_STARTER
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +75,9 @@ class ReadinessReport:
     current_activation_id: str | None = None
     changes: dict[str, Any] | None = None
     checks: list[Check] = field(default_factory=list)
-    disclosure: dict[str, Any] = field(default_factory=lambda: {"acknowledgements_required": [], "blocked": []})
+    disclosure: dict[str, Any] = field(
+        default_factory=lambda: {"acknowledgements_required": [], "blocked": [], "acknowledgements": []}
+    )
     pins: dict[str, Any] = field(default_factory=dict)
     execution_snapshot: dict[str, Any] = field(default_factory=dict)
     duration_ms: int = 0
@@ -164,6 +167,7 @@ def _resolved_pair(definition: dict[str, Any], pair: dict[str, Any]) -> dict[str
 
 _SOURCE_WORDS = {
     "linear_project": "Data from the Linear project",
+    "slack_channel": "Messages from the Slack channel",
     "agnes_table": "Data from the table",
     "collection": "Data from the collection",
     "web": "Content from the web page",
@@ -192,25 +196,137 @@ _DISCLOSURE_PREFIXES = {
 }
 
 
+_SOURCE_WORDS_PLURAL = {
+    "linear_project": "Data from the Linear projects",
+    "slack_channel": "Messages from the Slack channels",
+    "agnes_table": "Data from the tables",
+    "collection": "Data from the collections",
+    "web": "Content from the web pages",
+    "email_reply": "Email replies from",
+    "connection": "Data read with tools of the connections",
+}
+
+
 def disclosure_message(code: str, text: str) -> str:
     return _DISCLOSURE_PREFIXES[code] + text
 
 
-def _describe_pair(pair: dict[str, Any], destination_title: str | None = None) -> str:
-    source, destination = pair["source"], pair["destination"]
-    seen_value = source.get("value") or "(unspecified)"
+def _listed(items: list[str]) -> str:
+    if len(items) <= 1:
+        return "".join(items)
+    return f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def _source_name(source: dict[str, Any]) -> str:
+    return str(source.get("label") or source.get("value") or "(unspecified)")
+
+
+def _describe(sources: list[dict[str, Any]], destination: dict[str, Any], destination_title: str | None = None) -> str:
     target_value = destination.get("value") or "(unspecified)"
     if destination_title:
         target_value = f"\u201c{destination_title}\u201d ({target_value})"
-    lead = _SOURCE_WORDS.get(source["kind"])
     where = _DESTINATION_WORDS.get(destination["kind"])
     if isinstance(destination.get("value"), str) and destination["value"].startswith("data:") and where is not None:
         step = destination["value"][len("data:") :]
         target_value = f"the people step {step} finds (up to its max per run, on a list a person approves each run)"
         where = (where[0], "Everyone on that list would receive the shared data.")
-    if lead is None or where is None:
-        return f"{destination['kind']} {target_value} may see {source['kind']} {seen_value}"
-    return f"{lead} {seen_value} may be shared {where[0]} {target_value}. {where[1]}"
+    kinds: list[Any] = []
+    for source in sources:
+        if source["kind"] not in kinds:
+            kinds.append(source["kind"])
+    if where is None or any(kind not in _SOURCE_WORDS for kind in kinds):
+        seen = ", ".join(f"{source['kind']} {_source_name(source)}" for source in sources)
+        return f"{destination['kind']} {target_value} may see {seen}"
+    phrases = []
+    for kind in kinds:
+        names = [_source_name(source) for source in sources if source["kind"] == kind]
+        words = _SOURCE_WORDS[kind] if len(names) == 1 else _SOURCE_WORDS_PLURAL[kind]
+        phrases.append(f"{words} {_listed(names)}")
+    lead = _listed([phrases[0], *(phrase[0].lower() + phrase[1:] for phrase in phrases[1:])])
+    return f"{lead} may be shared {where[0]} {target_value}. {where[1]}"
+
+
+def _describe_pair(pair: dict[str, Any], destination_title: str | None = None) -> str:
+    return _describe([pair["source"]], pair["destination"], destination_title)
+
+
+def describe_acknowledgement(acknowledgement: dict[str, Any], destination_title: str | None = None) -> str:
+    return _describe(list(acknowledgement["sources"]), acknowledgement["destination"], destination_title)
+
+
+def acknowledgement_id(destination: dict[str, Any], sources: list[dict[str, Any]]) -> str:
+    sides = sorted(
+        json.dumps({"kind": s.get("kind"), "value": s.get("value")}, sort_keys=True, default=str) for s in sources
+    )
+    payload = json.dumps(
+        {"destination": {"kind": destination.get("kind"), "value": destination.get("value")}, "sources": sides},
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return "ack_" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def _registry_labels(table_ids: list[str]) -> dict[str, str]:
+    from src.registry_view_name import display_name_for_registry_row
+    from src.repositories import table_registry_repo
+    from src.table_registry_read_scope import table_registry_read_scope
+
+    labels: dict[str, str] = {}
+    try:
+        with table_registry_read_scope():
+            registry = table_registry_repo()
+            for table_id in table_ids:
+                row = registry.get(table_id)
+                if row is not None:
+                    labels[table_id] = display_name_for_registry_row(row)
+    except Exception:
+        logger.warning("workflow readiness: table names for the disclosures could not be read", exc_info=True)
+    return labels
+
+
+def _collection_labels(corpus_ids: list[str]) -> dict[str, str]:
+    from src.registry_view_name import collection_label
+    from src.repositories import file_corpora_repo
+
+    labels: dict[str, str] = {}
+    try:
+        corpora = file_corpora_repo()
+        for corpus_id in corpus_ids:
+            row = corpora.get(corpus_id)
+            if row is not None and row.get("name"):
+                labels[corpus_id] = collection_label(str(row["name"]), corpus_id)
+    except Exception:
+        logger.warning("workflow readiness: collection names for the disclosures could not be read", exc_info=True)
+    return labels
+
+
+def source_labels(sources: list[dict[str, Any]]) -> dict[tuple[Any, Any], str]:
+    wanted: dict[str, list[str]] = {"agnes_table": [], "collection": []}
+    for source in sources:
+        value = source.get("value")
+        if source.get("kind") in wanted and isinstance(value, str) and value not in wanted[source["kind"]]:
+            wanted[source["kind"]].append(value)
+    found = {
+        "agnes_table": _registry_labels(wanted["agnes_table"]) if wanted["agnes_table"] else {},
+        "collection": _collection_labels(wanted["collection"]) if wanted["collection"] else {},
+    }
+    labels: dict[tuple[Any, Any], str] = {}
+    for kind, names in found.items():
+        for value, name in names.items():
+            clean = " ".join(str(name).split())
+            if clean and clean != value:
+                labels[(kind, value)] = clean
+    shown: dict[tuple[Any, str], list[Any]] = {}
+    for kind, values in wanted.items():
+        for value in values:
+            shown.setdefault((kind, labels.get((kind, value), value)), []).append(value)
+    for (kind, name), values in shown.items():
+        if len(values) > 1:
+            for value in values:
+                if (kind, value) in labels:
+                    labels[(kind, value)] = f"{name} ({value})"
+    return labels
 
 
 def _step_network_state() -> str:
@@ -236,6 +352,7 @@ class _Run:
         self.now = now
         self.checks: list[Check] = []
         self.asked = 0
+        self.job_grant: dict[str, Any] | None = None
 
     def ok(
         self,
@@ -278,12 +395,14 @@ def readiness(
     probe: bool = True,
     now: datetime | None = None,
     prober: Prober | None = None,
+    job_grant: dict[str, Any] | None = None,
     _depth: int = 0,
     _visited: frozenset[str] = frozenset(),
 ) -> ReadinessReport:
     started = time.perf_counter()
     clock = now or datetime.now(UTC)
     run = _Run(artifact_id, clock)
+    run.job_grant = job_grant
     report = ReadinessReport(artifact_id, version_number, None, False, None)
     try:
         _evaluate(run, report, version_number, set(acknowledged), probe, prober, _depth, _visited)
@@ -396,13 +515,16 @@ def _evaluate(
     run.ok("owner_active", "the owner's account is active")
 
     validated = _definition_checks(run, version, owner)
+    _steps_check(run, definition)
     _budget_check(run, definition)
     contracts_used = view.used_contracts(definition)
     report.pins["contracts"] = contract_registry.fingerprints_for(contracts_used)
     borrowed = _borrowed_connections(definition)
     _binding_checks(run, definition, owner, borrowed)
+    _starter_checks(run, definition, owner)
     _form_checks(run, report, definition, owner)
     _data_read_checks(run, report, definition, owner)
+    _agent_data_checks(run, report, definition, owner)
     _web_read_checks(run, report, definition)
     agents = _agent_checks(run, report, definition, owner)
     loans, loaned_agents = _borrowed_checks(run, definition, owner)
@@ -474,12 +596,31 @@ def _definition_checks(run: _Run, version: dict[str, Any], owner: str) -> Any:
     return result
 
 
+def _steps_check(run: _Run, definition: dict[str, Any]) -> None:
+    if definition.get("do"):
+        run.ok("has_steps", "the workflow has steps", path="do")
+    else:
+        run.red("no_steps", "the workflow has no steps yet: add one", path="do")
+
+
 def _budget_check(run: _Run, definition: dict[str, Any]) -> None:
     cap = (definition.get("budget") or {}).get("usd")
-    if cap is None:
-        run.red("budget_cap_missing", "the workflow has no dollar cap: add budget.usd", path="budget")
-    else:
+    if cap is not None:
         run.ok("budget_cap", f"the run is capped at {cap} USD", path="budget")
+        return
+    spenders = view.spending_steps(definition)
+    if spenders:
+        run.red("budget_cap_missing", budget_cap_message(spenders), path="budget", subject=spenders[0])
+    else:
+        run.ok("budget_cap_not_needed", "no step can spend money, so the run needs no dollar cap", path="budget")
+
+
+def budget_cap_message(spenders: list[str]) -> str:
+    named = ", ".join(spenders[:3]) + (f" and {len(spenders) - 3} more" if len(spenders) > 3 else "")
+    return (
+        f"the workflow has no dollar cap, but step {named} can spend money (an agent, an agent approver, a phone "
+        "call or a nested workflow): add budget.usd"
+    )
 
 
 def _step_budget_checks(run: _Run, definition: dict[str, Any], agents: dict[str, dict[str, Any]]) -> None:
@@ -509,8 +650,9 @@ def _step_budget_checks(run: _Run, definition: dict[str, Any], agents: dict[str,
         if bound > cap:
             run.red(
                 "step_budget_exceeds_run",
-                f"step {step_name} is bounded at {bound} USD but the workflow budget.usd is {cap} USD, so the step "
-                f"could not start: raise budget.usd or set a lower budget.usd on the step",
+                f"Step {body.get('title') or step_name} may spend up to {bound} USD, more than the workflow's "
+                f"budget of {cap} USD a run, so it could not start. Lower the step's budget or raise the "
+                f"workflow's.",
                 path=f"do.{step_name}.budget",
                 subject=step_name,
             )
@@ -663,6 +805,25 @@ def _is_borrowed(name: str, ref: str, borrowed: set[tuple[str, str]]) -> bool:
     return any(p == rights.norm_connection(ref) for p, _s in borrowed)
 
 
+def _role_check(run: _Run, owner: str, address: str, path: str) -> None:
+    from src.people import roles
+    from src.people.switch import people_enabled
+    from src.repositories import users_repo
+
+    if not people_enabled():
+        run.red(
+            "role_unresolved", f"{address}: role bindings need the People section, which is switched off", path=path
+        )
+        return
+    try:
+        found = roles.resolve(address, users_repo().get_by_id(owner) or {})
+    except roles.RoleRefused as refusal:
+        run.red("role_unresolved", f"{refusal.message} ({refusal.code})", path=path)
+        return
+    person = found["person"]
+    run.ok("binding_role", f"{address} is {person.get('name') or person['email']} today", path=path)
+
+
 def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed: set[tuple[str, str]]) -> None:
     for name, entry in (definition.get("bindings") or {}).items():
         kind = next((k for k in entry if k != "owner"), None)
@@ -674,6 +835,8 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
                 run.red("binding_person", f"{value} is not an active person", path=path)
             else:
                 run.ok("binding_person", f"{value} is an active person", path=path)
+        elif kind == "role":
+            _role_check(run, owner, value, path)
         elif kind == "artifact":
             result = rights.artifact_rights(owner, value, "manage")
             if result.ok:
@@ -698,6 +861,43 @@ def _binding_checks(run: _Run, definition: dict[str, Any], owner: str, borrowed:
                 run.red("binding_web_domain", problem, path=path)
         else:
             run.ok("binding_resolves", f"{kind} {value} is fixed in the definition", path=path)
+
+
+_STARTS_BY_ITSELF = {"schedule": "a schedule", "webhook": "a webhook", "event": "a Jira event"}
+
+
+def _starter_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
+    trigger = definition.get("trigger")
+    start = next(iter(trigger), None) if isinstance(trigger, dict) and len(trigger) == 1 else None
+    for name, body in view.iter_steps(definition.get("do") or []):
+        if not isinstance(body, dict) or body.get("human") != RUN_STARTER:
+            continue
+        who = _fallback_name(definition, body.get("fallback"), owner)
+        step = fixes.step_label(name)
+        if start in _STARTS_BY_ITSELF:
+            text = (
+                f"{step} asks whoever started the run; {_STARTS_BY_ITSELF[start]} starts this workflow, "
+                f"so {who} answers its live runs"
+            )
+        else:
+            text = (
+                f"{step} asks whoever started the run; a run nobody started, such as one nested in a "
+                f"scheduled workflow, goes to {who}"
+            )
+        run.ok("human_starter", text, path=f"do.{name}.human", subject=name)
+
+
+def _fallback_name(definition: dict[str, Any], fallback: Any, owner: str) -> str:
+    if fallback is None:
+        return f"the owner {person_name(owner)}"
+    found = view.binding_entry(definition, fallback)
+    if found is None:
+        return str(fallback)
+    kind, address = found[0], str(found[1])
+    if kind == "person":
+        person = rights.user_by_email(address)
+        return str((person or {}).get("name") or address)
+    return f"whoever holds {address}"
 
 
 def _form_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any], owner: str) -> None:
@@ -776,18 +976,120 @@ def _data_read_checks(run: _Run, report: ReadinessReport, definition: dict[str, 
             "data_tables_pinned", f"{name} reads {len(found)} table(s), pinned by identity", path=where, subject=name
         )
     collections: dict[str, str] = {}
+    used = view.referenced_bindings(definition)
     for binding, entry in (definition.get("bindings") or {}).items():
-        if not isinstance(entry, dict) or "collection" not in entry:
+        if not isinstance(entry, dict) or "collection" not in entry or binding not in used:
             continue
         collection = str(entry["collection"])
         path = f"bindings.{binding}"
         if data_sources.owner_can_read_collection(owner, collection):
             collections[binding] = collection
             run.ok("binding_collection", f"the owner can read collection {collection}", path=path)
+            _tabular_collection_check(run, binding, collection, path)
         else:
             run.red("binding_collection", f"the owner cannot read collection {collection}", path=path)
     report.pins["tables"] = tables
     report.pins["collections"] = collections
+
+
+TABULAR_SAMPLE = 200
+
+
+def tables_instead_of(collection: str) -> list[str] | None:
+    from src.ingest.formats import TABULAR_EXTS
+    from src.repositories import corpus_files_repo
+
+    try:
+        files = corpus_files_repo().list_for_corpus(collection, limit=TABULAR_SAMPLE + 1)
+    except Exception:
+        logger.warning("workflow readiness: the files of collection %s could not be listed", collection, exc_info=True)
+        return None
+    if not files or len(files) > TABULAR_SAMPLE:
+        return None
+    tables: list[str] = []
+    for row in files:
+        detail = row.get("processing_detail")
+        detail = detail if isinstance(detail, dict) else {}
+        if row.get("processing_status") in ("pending", "processing"):
+            name = str(row.get("filename") or "")
+            if (name.rsplit(".", 1)[-1].lower() if "." in name else "") not in TABULAR_EXTS:
+                return None
+        elif detail.get("kind") != "tabular":
+            return None
+        tables.extend(str(t) for t in detail.get("derived_table_ids") or [] if t)
+    return sorted(set(tables))
+
+
+def _tabular_collection_check(run: _Run, binding: str, collection: str, path: str) -> None:
+    tables = tables_instead_of(collection)
+    if tables is None:
+        return
+    named = ", ".join(tables[:5]) + (f" and {len(tables) - 5} more" if len(tables) > 5 else "")
+    where = f" ({named})" if named else ""
+    run.red(
+        "collection_files_are_tables",
+        f"collection {collection} holds only files that Agnes turns into tables (CSV, XLSX, Parquet and similar), "
+        f"so a search finds no passages in it. These files are tables; bind them as tables{where}",
+        path=path,
+        subject=binding,
+        fix=fixes.designer_fix(
+            f"remove the collection binding {binding} and list its tables under the agent step's data.tables{where}",
+            workflow_id=run.artifact_id,
+        )
+        if named
+        else None,
+    )
+
+
+def _agent_data_checks(run: _Run, report: ReadinessReport, definition: dict[str, Any], owner: str) -> None:
+    from src.repositories import table_registry_repo
+    from src.table_registry_read_scope import table_registry_read_scope
+    from src.workflows import data_sources, step_data
+
+    tables: dict[str, list[str]] = report.pins.setdefault("tables", {})
+    for name, body in view.iter_steps(definition.get("do") or []):
+        if not isinstance(body, dict) or "agent" not in body:
+            continue
+        wanted = step_data.declared(body)
+        if wanted is None:
+            continue
+        where = f"do.{name}.data.tables"
+        if not wanted["tables"]:
+            run.ok("agent_data_collections", f"{name} reads only collections", path=f"do.{name}.data", subject=name)
+            continue
+        try:
+            with table_registry_read_scope():
+                registry = table_registry_repo()
+                rows = {table: registry.get(table) for table in wanted["tables"]}
+        except Exception:
+            logger.warning("workflow readiness: the tables of agent step %s could not be read", name, exc_info=True)
+            run.red("data_tables_unresolved", "the tables this agent step reads could not be looked up", path=where)
+            continue
+        missing = sorted(table for table, row in rows.items() if row is None)
+        if missing:
+            run.red(
+                "data_table_missing",
+                f"{', '.join(missing)} is not a registered table; pick tables from the catalog",
+                path=where,
+                subject=name,
+            )
+            continue
+        denied = sorted(table for table in rows if not data_sources.owner_can_read_table(owner, table))
+        if denied:
+            run.red(
+                "data_table_access",
+                f"the workflow's owner cannot read {', '.join(denied)}",
+                path=where,
+                subject=name,
+            )
+            continue
+        tables[name] = sorted(data_sources._identity(table, row) for table, row in rows.items())
+        run.ok(
+            "data_tables_pinned",
+            f"{name} may query {len(rows)} table(s), pinned by identity",
+            path=where,
+            subject=name,
+        )
 
 
 def _recipients_cap_check(run: _Run, name: str, call_input: Any) -> None:
@@ -1375,8 +1677,13 @@ def _email_checks(
         from src.workflows import reply_mailbox as routing
 
         if si.REPLIES_CONTRACT not in used:
-            problem = routing.routing_problem()
-            if problem:
+            if not routing.reply_address_template():
+                run.ok(
+                    "replies_not_received",
+                    "no reply address is set, so emails go out without one: replies reach only the sender and "
+                    "Agnes does not receive them",
+                )
+            elif problem := routing.routing_problem():
                 run.red("replies_template_invalid", problem)
             else:
                 run.ok("replies_template_set", "every email carries a reply address that the reply mailbox can search")
@@ -1398,13 +1705,17 @@ def _email_checks(
         live = workflow_authority_repo().live_consents(run.artifact_id, run.now)
         row = si.live_sender_row(live, req)
         recipients = ", ".join(req.recipients)
+        replies = (
+            f"replies are received and processed by Agnes at {req.reply_domain}"
+            if req.reply_domain
+            else "replies are not received by Agnes"
+        )
         if row is None:
             run.red(
                 "sender_consent_missing",
                 f"{email} has not agreed to send to {recipients}; with the consent the sender confirms workflow "
-                f"version {report.version_number}, the email action {req.contract_fingerprint}, that replies are "
-                f"received and processed by Agnes at {req.reply_domain or 'no reply domain'} and the digest "
-                f"{req.disclosure_digest} of the data that can reach the email",
+                f"version {report.version_number}, the email action {req.contract_fingerprint}, that {replies} "
+                f"and the digest {req.disclosure_digest} of the data that can reach the email",
                 subject=email,
                 person=email,
             )
@@ -1472,7 +1783,8 @@ def _phone_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
 
 
 def _job_grant_checks(run: _Run, definition: dict[str, Any], owner: str) -> None:
-    from src.repositories import data_app_jobs_repo
+    from app.services.data_app_jobs import schedulable
+    from src.repositories import data_app_jobs_repo, data_apps_repo
     from src.workflows import exposure, job_grants
 
     steps = [
@@ -1482,7 +1794,7 @@ def _job_grant_checks(run: _Run, definition: dict[str, Any], owner: str) -> None
     ]
     if not steps or not exposure.is_instance_owner(owner):
         return
-    grant = job_grants.job_grant(run.artifact_id)
+    grant = run.job_grant or job_grants.job_grant(run.artifact_id)
     if grant is None:
         run.red("job_not_granted", "no app job is granted to this workflow", subject=steps[0][0])
         return
@@ -1497,10 +1809,33 @@ def _job_grant_checks(run: _Run, definition: dict[str, Any], owner: str) -> None
                 subject=name,
             )
             continue
-        if data_app_jobs_repo().get_job(grant["app_id"], grant["job_name"]) is None:
+        app_row = data_apps_repo().get(grant["app_id"])
+        runnable = app_row is not None and schedulable(app_row)
+        if not runnable:
+            run.red(
+                "app_not_runnable",
+                f"app {grant['app_slug']!r} is not deployed and running, so the {granted} cannot start",
+                subject=name,
+            )
+        job_row = data_app_jobs_repo().get_job(grant["app_id"], grant["job_name"])
+        if job_row is None:
             run.red("job_not_found", f"the app no longer declares the granted {granted}", subject=name)
             continue
-        problem = job_grants.check_job_start(run.artifact_id, grant["app_id"], grant["job_name"])
+        from src.workflows.param_schema import MISSING, literal_problems
+
+        missing = [
+            message
+            for _param, message, kind in literal_problems(job_row.get("params"), (call_input or {}).get("params"))
+            if kind == MISSING
+        ]
+        if missing:
+            run.red(
+                "job_params_invalid",
+                f"the step does not set every param the {granted} needs: {missing[0]}",
+                subject=name,
+            )
+            continue
+        problem = job_grants.check_job_start(run.artifact_id, grant["app_id"], grant["job_name"], grant=grant)
         if problem == job_grants.JOB_HAS_SCHEDULE:
             run.red(
                 "job_has_schedule",
@@ -1517,7 +1852,7 @@ def _job_grant_checks(run: _Run, definition: dict[str, Any], owner: str) -> None
             run.red("service_account_inactive", "the service account the job runs as is not active", subject=name)
         elif problem is not None:
             run.red("job_not_granted", f"the {granted} cannot be started by this workflow", subject=name)
-        else:
+        elif runnable:
             run.ok("job_granted", f"the workflow may start the {granted}", subject=name)
 
 
@@ -1905,31 +2240,70 @@ def _disclosure_checks(
     acknowledged: set[str],
     definition: dict[str, Any],
 ) -> None:
-    def shaped(pair: dict[str, Any]) -> dict[str, Any]:
-        resolved = _resolved_pair(definition, pair)
-        return {**pair, **resolved, "pair_id": pair_id(resolved), "text": _describe_pair(resolved)}
+    raw = [
+        (key, pair, _resolved_pair(definition, pair))
+        for key in ("acknowledgements_required", "blocked")
+        for pair in disclosure[key]
+    ]
+    labels = source_labels([resolved["source"] for _key, _pair, resolved in raw])
 
-    required = [shaped(pair) for pair in disclosure["acknowledgements_required"]]
-    blocked = [shaped(pair) for pair in disclosure["blocked"]]
-    report.disclosure = {"acknowledgements_required": required, "blocked": blocked}
+    def shaped(pair: dict[str, Any], resolved: dict[str, Any]) -> dict[str, Any]:
+        source = dict(resolved["source"])
+        source["label"] = labels.get((source["kind"], source["value"]), source["value"])
+        labelled = {**resolved, "source": source}
+        return {**pair, **labelled, "pair_id": pair_id(resolved), "text": _describe_pair(labelled)}
+
+    required = [shaped(pair, resolved) for key, pair, resolved in raw if key == "acknowledgements_required"]
+    blocked = [shaped(pair, resolved) for key, pair, resolved in raw if key == "blocked"]
+    acknowledgements = _by_destination(required)
+    report.disclosure = {
+        "acknowledgements_required": required,
+        "blocked": blocked,
+        "acknowledgements": acknowledgements,
+    }
     for pair in blocked:
         run.red("disclosure_blocked", disclosure_message("disclosure_blocked", pair["text"]), subject=pair["pair_id"])
-    for pair in required:
-        if pair["pair_id"] in acknowledged:
+    for item in acknowledgements:
+        if item["acknowledgement_id"] in acknowledged or set(item["pair_ids"]) <= acknowledged:
             run.ok(
                 "disclosure_acknowledged",
-                disclosure_message("disclosure_acknowledged", pair["text"]),
-                subject=pair["pair_id"],
+                disclosure_message("disclosure_acknowledged", item["text"]),
+                subject=item["acknowledgement_id"],
             )
         else:
             run.red(
                 "disclosure_unacknowledged",
-                disclosure_message("disclosure_unacknowledged", pair["text"]),
-                subject=pair["pair_id"],
+                disclosure_message("disclosure_unacknowledged", item["text"]),
+                subject=item["acknowledgement_id"],
                 fix=fixes.Fix(text="Confirm this in the activation dialog", actor="owner"),
             )
     if not required and not blocked:
         run.ok("disclosure_clear", "no source reaches a wider audience")
+
+
+def _by_destination(required: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    groups: dict[str, dict[str, Any]] = {}
+    for pair in required:
+        key = json.dumps(pair["destination"], sort_keys=True, default=str)
+        group = groups.setdefault(key, {"destination": pair["destination"], "sources": [], "pair_ids": []})
+        group["sources"].append(pair["source"])
+        group["pair_ids"].append(pair["pair_id"])
+    out: list[dict[str, Any]] = []
+    for group in groups.values():
+        ack = acknowledgement_id(group["destination"], group["sources"])
+        for pair in required:
+            if pair["pair_id"] in group["pair_ids"]:
+                pair["acknowledgement_id"] = ack
+        out.append(
+            {
+                "acknowledgement_id": ack,
+                "destination": group["destination"],
+                "sources": group["sources"],
+                "pair_ids": group["pair_ids"],
+                "text": describe_acknowledgement(group),
+            }
+        )
+    return out
 
 
 def _fresh_ok(row: dict[str, Any] | None, now: datetime) -> bool | None:

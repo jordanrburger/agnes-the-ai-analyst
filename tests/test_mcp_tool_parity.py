@@ -303,11 +303,25 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_create",
         "data_app_create_draft",
         "data_app_delete_draft",
+        "data_app_publish_draft",
         "data_app_deploy",
         "data_app_git_credential",
         "data_app_logs",
         "data_app_usage",
         "data_app_query_cost",
+        "data_app_views_list",
+        "data_app_view_read",
+        "data_app_signals",
+        "data_app_signals_publish",
+        "data_app_signals_follow",
+        "data_app_signals_refresh",
+        "data_app_action_call",
+        "data_app_ui_command",
+        "data_app_action_read",
+        "data_app_ui_step",
+        "data_app_agent_info",
+        "data_app_agent_access_set",
+        "data_app_agent_access_sync",
         "data_app_set_description",
         "data_app_share_get",
         "data_app_share",
@@ -331,6 +345,9 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_table_append",
         "data_app_table_delete",
         "data_app_files_list",
+        "data_app_code_tree",
+        "data_app_code_read",
+        "data_app_code_diff",
         "data_app_file_put",
         "data_app_file_delete",
         "data_app_set_settings",
@@ -406,6 +423,8 @@ SEMANTIC_TOOL_NAMES = frozenset(
         "semantic_source_add",
         "semantic_source_list",
         "semantic_source_sync",
+        "semantic_source_update",
+        "semantic_source_preview",
         "semantic_source_remove",
         "semantic_model_detach",
         "semantic_model_reattach",
@@ -513,6 +532,7 @@ def test_a_removal_tool_is_declared_destructive():
 
 """Verbs a tool title may open with — the action the caller is authorizing."""
 _TITLE_VERBS = {
+    "compare",
     "fill",
     "move",
     "start",
@@ -821,6 +841,8 @@ def test_collections_search_offers_folder_scoping_on_both_servers():
 
     assert "path_prefix" in http["collections_search"]
     assert "path_prefix" in stdio["collections_search"]
+    assert "formats" in http["collections_search"]
+    assert "formats" in stdio["collections_search"]
 
 
 def test_server_module_docs_state_no_tool_count():

@@ -111,6 +111,7 @@ class ArtifactCommentsPgRepository:
         author_guest_id: str | None = None,
         in_transaction: Callable[[Connection], None] | None = None,
         link_assets: Callable[[Connection, str], None] | None = None,
+        with_thread: Callable[[Connection, str], None] | None = None,
     ) -> dict[str, Any]:
         """``selector=None`` makes a document comment."""
         thread_id = f"pct_{uuid4().hex[:16]}"
@@ -150,6 +151,8 @@ class ArtifactCommentsPgRepository:
                 in_transaction(conn)
             if link_assets is not None:
                 link_assets(conn, thread_id)
+            if with_thread is not None:
+                with_thread(conn, thread_id)
         thread = _thread(row)
         thread["mentions"] = mentions
         return thread

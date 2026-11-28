@@ -35,7 +35,6 @@ KINDS = (
 )
 ALL_KINDS = (*KINDS, KIND_HARNESS)
 DATA_KINDS = frozenset({KIND_PACKAGE, KIND_TABLE, KIND_COLLECTION})
-READABLE_KINDS = frozenset({KIND_SKILL, KIND_PLUGIN, KIND_FILE, KIND_NOTE, KIND_INSTRUCTIONS, KIND_HARNESS})
 HARNESS_ITEM_SKILL = "skill"
 HARNESS_LIST_MAX = 200
 KIND_WORDS = {
@@ -311,7 +310,7 @@ AGNES_SOURCE_SIGNATURE = 5
 
 def never_lent_tool_names() -> frozenset[str]:
     from app.api.mcp.foundation_tools import (
-        AGENT_EXCHANGE_TOOL_NAMES,
+        SHARING_RULES_TOOL_NAMES,
         CHAT_SESSION_TOOL_NAMES,
         KNOWLEDGE_REPOSITORY_TOOL_NAMES,
         OWNER_SHARE_TOOL_NAMES,
@@ -331,7 +330,7 @@ def never_lent_tool_names() -> frozenset[str]:
         | OWNER_SHARE_TOOL_NAMES
         | PERSONAL_HISTORY_TOOL_NAMES
         | CHAT_SESSION_TOOL_NAMES
-        | AGENT_EXCHANGE_TOOL_NAMES
+        | SHARING_RULES_TOOL_NAMES
         | personal
     )
 
@@ -1321,17 +1320,6 @@ def uses_item(r: Resolved, tool_name: str, arguments: dict) -> bool:
 
 def data_uses(ctx: ChannelContext, tool_name: str, arguments: dict) -> list[Resolved]:
     return [r for r in ctx.usable() if r.kind in DATA_KINDS and uses_item(r, tool_name, arguments)]
-
-
-def data_provenance_note(ctx: ChannelContext) -> str:
-    provenance = ctx.data_provenance()
-    if not provenance:
-        return ""
-    lines = ["Contributed by (data item -> member):"]
-    for (kind, ident), names in sorted(provenance.items()):
-        label = _table_name(ident) if kind == ResourceType.TABLE.value else ident
-        lines.append(f"- {kind} {label}: {', '.join(dict.fromkeys(names))}")
-    return "\n".join(lines)
 
 
 def suggest_enforce(text: str) -> list[str]:

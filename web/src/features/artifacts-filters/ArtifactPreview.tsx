@@ -69,14 +69,18 @@ export function canPreview(row: ArtifactRowData): boolean {
 }
 
 export type CoverFields = {
-  cover_source?: 'author' | 'extracted' | 'generated'
+  cover_source?: 'author' | 'extracted' | 'rendered' | 'generated'
   cover_url?: string
+}
+
+export function isScreenshot(row: ArtifactRowData): boolean {
+  return (row as ArtifactRowData & CoverFields).cover_source === 'rendered'
 }
 
 export function coverImageUrl(row: ArtifactRowData): string | null {
   const { cover_source, cover_url } = row as ArtifactRowData & CoverFields
   if (!cover_url) return null
-  return cover_source === 'author' || cover_source === 'extracted' ? cover_url : null
+  return cover_source && cover_source !== 'generated' ? cover_url : null
 }
 
 export function isDocument(row: ArtifactRowData): boolean {
@@ -89,24 +93,28 @@ export function ArtifactPreview({
   row,
   api,
   staticOnly = false,
+  thumb = null,
 }: {
   row: ArtifactRowData
   api: FiltersApi
   staticOnly?: boolean
+  thumb?: string | null
 }) {
   const next = useLookNext()
+  const page = isScreenshot(row)
+  if (row.is_space && page) return <SpaceCover row={row} />
+  if (thumb) return <CoverImage url={thumb} title={row.title} next={next} page={page} />
   const cover = coverImageUrl(row)
-  if (cover) return <CoverImage url={cover} title={row.title} next={next} />
+  if (cover) return <CoverImage url={cover} title={row.title} next={next} page={page} />
   if (row.is_space) return <SpaceCover row={row} />
   if (staticOnly) return <PlaceholderPreview row={row} next={next} />
   return <LivePreview row={row} api={api} next={next} />
 }
 
 function SpaceCover({ row, ratio = PREVIEW_RATIO }: { row: ArtifactRowData; ratio?: string }) {
-  const covers = (row.space_preview ?? []).map((title, index) => ({
-    id: `${row.id}-${index}`,
-    title,
-  }))
+  const covers = row.space_preview_items
+    ? row.space_preview_items.map((item) => ({ id: item.id, title: item.title }))
+    : (row.space_preview ?? []).map((title, index) => ({ id: `${row.id}-${index}`, title }))
   return <SpaceStack covers={covers} ratio={ratio} />
 }
 
@@ -119,10 +127,12 @@ function CoverImage({
   url,
   title,
   next,
+  page = false,
 }: {
   url: string
   title: string | null | undefined
   next: boolean
+  page?: boolean
 }) {
   return (
     <div
@@ -136,24 +146,32 @@ function CoverImage({
     >
       <img
         src={url}
-        srcSet={`${url}&w=480 480w, ${url} 1200w`}
-        sizes="(max-width: 640px) 100vw, 33vw"
+        srcSet={url.startsWith('data:') ? undefined : `${url}&w=480 480w, ${url} 1200w`}
+        sizes={url.startsWith('data:') ? undefined : '(max-width: 640px) 100vw, 33vw'}
         alt={title || 'Artifact cover'}
-        width={1200}
-        height={630}
+        width={page ? 1024 : 1200}
+        height={page ? 768 : 630}
         loading="lazy"
         decoding="async"
         className={next ? 'artifact-cover-image' : undefined}
         style={
-          next
-            ? {
-                display: 'block',
-                width: '100%',
-                height: '100%',
-                objectFit: 'cover',
-                objectPosition: 'top center',
-              }
-            : { display: 'block', width: '100%', height: '100%', objectFit: 'cover' }
+          next && page
+            ? { display: 'block', width: '100%', height: 'auto' }
+            : next
+              ? {
+                  display: 'block',
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  objectPosition: 'top center',
+                }
+              : {
+                  display: 'block',
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  objectPosition: page ? 'top center' : undefined,
+                }
         }
       />
     </div>
@@ -192,7 +210,14 @@ function DocSheet({
   )
 }
 
-export function sketchKind(row: ArtifactRowData): SketchKind {
+export function sketchKind(
+  row: Partial<
+    Pick<
+      ArtifactRowData,
+      'app' | 'content_kind' | 'presentation' | 'verifiable_numbers' | 'data_mode'
+    >
+  >,
+): SketchKind {
   if (row.app) return 'app'
   if (row.content_kind === 'sheet') return 'sheet'
   if (row.presentation === 'start') return 'deck'

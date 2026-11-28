@@ -377,6 +377,19 @@ class DurableTurns:
             and int(owner["generation"]) == live.owner_generation
         )
 
+    async def renew_prepared(self, chat_id: str, generation: int | None) -> None:
+        if generation is None:
+            return
+        if self._owned.get(chat_id) != generation:
+            raise ChatOwnedElsewhere(chat_id)
+        gateway = _gateway()
+        renewed = await asyncio.wait_for(
+            asyncio.to_thread(lambda: self._repo().renew_owner(chat_id, gateway, generation, owner_lease_seconds())),
+            timeout=OPERATION_TIMEOUT_SECONDS,
+        )
+        if not renewed or self._owned.get(chat_id) != generation:
+            raise ChatOwnedElsewhere(chat_id)
+
     async def renew_for_resume(self, live: LiveSession) -> None:
         if not self.active(live):
             return
@@ -424,10 +437,11 @@ class DurableTurns:
             from app.chat.config import concurrency_cap_for
 
             sender = sender_email or live.user_email
-            active = await asyncio.to_thread(self._m.cap_counted_session_ids, sender)
+            active, awaiting = await asyncio.to_thread(self._m.cap_session_ids, sender)
             cap_options = {
                 "concurrency_limit": concurrency_cap_for(self._m._config, sender),
                 "other_active_chat_ids": tuple(sorted(active - {live.chat_id})),
+                "awaiting_answer_chat_ids": tuple(sorted(awaiting - {live.chat_id})),
             }
         reservation = await asyncio.to_thread(
             self._repo().reserve_turn,

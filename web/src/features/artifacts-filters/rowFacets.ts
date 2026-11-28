@@ -1,6 +1,7 @@
 import type { Facet, FacetMatch } from '../../patterns/facets'
 import type { ArtifactRowData } from './types'
 import { APP, APP_STATES, HOSTING, PAGE, SPACE, appStateWord, hostingOf, kindOf } from './appRows'
+import { HOSTING_LABEL, hostingWord } from '../data-apps-index/state'
 import { accessShort, ownerName } from './columns'
 import {
   DRAFT,
@@ -82,8 +83,9 @@ export function rowFacets(
     },
     {
       key: 'hosting',
-      label: 'Hosting',
+      label: HOSTING_LABEL,
       values: (row) => (row.app ? [hostingOf(row.app)] : []),
+      display: hostingWord,
       order: HOSTING,
     },
     {

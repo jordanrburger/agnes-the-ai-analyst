@@ -24,7 +24,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 
@@ -39,6 +39,8 @@ from services.session_pipeline.lib import (
     thread_id_of,
 )
 from services.session_processors.telemetry_merge import held_by_another_owner, marked_private, store_owns_file
+from src.corporate_memory.autopilot import improve_at_once
+from src.corporate_memory.brain_links import definitions_for_record
 from src.corporate_memory.capture import (
     CaptureStatus,
     analyst_mark_held,
@@ -48,7 +50,7 @@ from src.corporate_memory.capture import (
 )
 from src.corporate_memory.llm_client import build_memory_extractor, configured_memory_model
 from src.repositories import session_classification_repo
-from src.session_analysis.extract import FacetExtractionError, extract_facets, provider_refusal
+from src.session_analysis.extract import MIN_CALL_BUDGET_S, FacetExtractionError, extract_facets, provider_refusal
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import render_transcript
 from src.session_analysis.record import (
@@ -95,21 +97,15 @@ PEER_ROLE = "other_session"
 #: an LLM call with no caller-side deadline of its own.
 _LLM_CALL_TIMEOUT_S = 120.0
 
-#: Below this much remaining tick budget the call is not started at all: the
-#: runner is about to stop visiting candidates anyway, and a five-second LLM
-#: call is a paid failure, not an answer. The raise leaves the session
-#: unprocessed, so the next tick picks it up first thing.
-_MIN_CALL_TIMEOUT_S = 5.0
-
 
 def _call_budget() -> float:
     deadline = TICK_DEADLINE.get()
     if deadline is None:
         return _LLM_CALL_TIMEOUT_S
     remaining = deadline - time.monotonic()
-    if remaining < _MIN_CALL_TIMEOUT_S:
+    if remaining < MIN_CALL_BUDGET_S:
         raise LLMTimeoutError(
-            f"facets: {remaining:.1f}s of the tick budget left, below the {_MIN_CALL_TIMEOUT_S:.0f}s floor; "
+            f"facets: {remaining:.1f}s of the tick budget left, below the {MIN_CALL_BUDGET_S:.0f}s floor; "
             "the session is retried next tick"
         )
     return min(_LLM_CALL_TIMEOUT_S, remaining)
@@ -196,6 +192,7 @@ def _tool_result(carrier: dict, tool_use_id: str, names: dict[str, str], inputs:
         tool_name=names.get(tool_use_id, "unknown"),
         output=_content_text(carrier.get("content")),
         input=inputs.get(tool_use_id, ""),
+        is_error=bool(carrier.get("is_error")),
     )
 
 
@@ -457,6 +454,7 @@ class FacetsProcessor:
         force: bool = False,
         arrived_at: datetime | None = None,
         capture_memory: bool = True,
+        brain_definitions: tuple | None | Literal["resolve"] = "resolve",
     ) -> ProcessorResult:
         thread_id = record.thread_id
         if not record.has_conversation:
@@ -502,6 +500,7 @@ class FacetsProcessor:
 
         # A raise here is deliberate: the runner will NOT mark the session
         # processed, so a transient LLM failure retries on the next tick.
+        definitions = definitions_for_record(record) if brain_definitions == "resolve" else brain_definitions
         try:
             facets = extract_facets(
                 record,
@@ -509,6 +508,7 @@ class FacetsProcessor:
                 model=self._model,
                 timeout_s=_call_budget(),
                 knowledge_signals=self._knowledge_signals,
+                **({} if definitions is None else {"brain_definitions": definitions}),
             )
         except FacetExtractionError as exc:
             refusal = provider_refusal(exc, self._model)
@@ -531,19 +531,18 @@ class FacetsProcessor:
                 record.thread_id,
             )
         elif capture_memory and not self._held_back(record.thread_id):
-            _settle_capture(
+            captured = _guarded_capture(
                 record.thread_id,
-                _guarded_capture(
-                    record.thread_id,
-                    lambda: capture_memory_signals(
-                        facets,
-                        self._memory_extractor,
-                        model=extractor_model(self._memory_extractor) or self._model,
-                        arrived_at=arrived_at,
-                        deadline=_capture_deadline(),
-                    ),
+                lambda: capture_memory_signals(
+                    facets,
+                    self._memory_extractor,
+                    model=extractor_model(self._memory_extractor) or self._model,
+                    arrived_at=arrived_at,
+                    deadline=_capture_deadline(),
                 ),
             )
+            improve_at_once("analyst", record.thread_id, captured)
+            _settle_capture(record.thread_id, captured)
         return ProcessorResult(items_count=1)
 
     def _held_back(self, thread_id: str) -> bool:
@@ -560,7 +559,7 @@ def _sensitivity_readiness(thread_id: str, owner_id: str | None) -> str:
     return analysis_readiness(thread_id, owner_id)
 
 
-def facets_config_fingerprint() -> "tuple | None":
+def facets_config_fingerprint() -> tuple | None:
     """What :func:`build_facets_processor` bakes into the processor it builds,
     or ``None`` when it would refuse to build one (feature off, or the analyst
     corpus not enabled).

@@ -3,6 +3,7 @@ import SwiftUI
 struct SignInView: View {
   @Environment(AppModel.self) private var app
   let notice: String?
+  var adding = false
   @FocusState private var fieldFocused: Bool
 
   var body: some View {
@@ -13,12 +14,12 @@ struct SignInView: View {
           .font(.largeTitle.bold())
           .foregroundStyle(Paper.action)
           .accessibilityAddTraits(.isHeader)
-          .padding(.top, 48)
+          .padding(.top, adding ? 32 : 48)
         VStack(alignment: .leading, spacing: 8) {
-          Text(PhoneText.signInTitle)
+          Text(adding ? PhoneText.addServerTitle : PhoneText.signInTitle)
             .font(.title2.weight(.semibold))
             .foregroundStyle(Paper.text)
-          Text(PhoneText.signInLede)
+          Text(adding ? PhoneText.addServerLede : PhoneText.signInLede)
             .font(.body)
             .foregroundStyle(Paper.textSecondary)
         }
@@ -50,7 +51,7 @@ struct SignInView: View {
         if let error = app.signInError {
           Text(error)
             .font(.callout)
-            .foregroundStyle(Paper.dangerInk)
+            .foregroundStyle(ServerText.isCalm(error) ? Paper.textSecondary : Paper.dangerInk)
         }
         Button(action: signIn) {
           HStack(spacing: 8) {
@@ -65,6 +66,12 @@ struct SignInView: View {
         .tint(Paper.actionFill)
         .foregroundStyle(Paper.actionInk)
         .disabled(app.signingIn || app.typedInstance.trimmingCharacters(in: .whitespaces).isEmpty)
+        if adding {
+          Button(PhoneText.cancel) { app.addingServer = false }
+            .frame(maxWidth: .infinity)
+            .foregroundStyle(Paper.textSecondary)
+            .disabled(app.signingIn)
+        }
       }
       .padding(.horizontal, 24)
       .frame(maxWidth: 520)

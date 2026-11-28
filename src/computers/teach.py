@@ -185,6 +185,14 @@ def extension_connected(computer_id: str) -> bool:
 def start(computer: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
     if computer.get("held_by_user_id") != str(user["id"]):
         raise ComputerError(409, "screen_not_held", "Take control of the screen first; teaching records your hands.")
+    from src.computers import hand
+
+    if hand.held_profile(computer):
+        raise ComputerError(
+            409,
+            "teach_needs_own_screen",
+            "Teach a task records your own screen, not an agent's. Hand the agent's screen back first.",
+        )
     if current(computer["id"]) is not None:
         raise ComputerError(409, "recording_in_progress", "This computer is already recording.")
     row = _recordings().create(computer["id"], str(user["id"]))
@@ -421,14 +429,13 @@ async def _perform(
     if not logins.allowed_by_sites(computer, step["origin"]):
         return "site_not_allowed"
     if step["kind"] == "sign_in":
-        from src.computers.config import logins_enabled, screens_enabled
+        from src.computers.config import browser_enabled
         from src.computers.screens import OWNER_PROFILE
 
-        if not logins_enabled():
+        if not browser_enabled():
             return "logins_disabled"
         try:
-            extra = {"profile": OWNER_PROFILE} if screens_enabled() else {}
-            await logins.fill(computer, user_id, None, step["origin"], "", **extra)
+            await logins.fill(computer, user_id, None, step["origin"], "", profile=OWNER_PROFILE)
         except ComputerError as exc:
             return exc.code
         return None

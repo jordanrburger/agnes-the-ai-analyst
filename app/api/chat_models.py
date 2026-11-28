@@ -48,16 +48,17 @@ class ToolsetSnapshotFields(BaseModel):
     tools_check: Literal["ok", "failed", "not_supported"] | None = None
     tools_check_message: str | None = None
     tools_checked_at: str | None = None
-    tools_engine: Literal["kai", "docker", "unknown"] | None = None
+    tools_engine: Literal["docker", "unknown"] | None = None
     tools_unavailable: list[ToolsetUnavailableTool] | None = None
     tools_limited: list[ToolsetLimitedTool] | None = None
     tools_hidden_unavailable: int | None = None
+    tools_scope: Literal["all", "selected"] | None = None
 
 
 class SessionSubject(BaseModel):
     """What a profiled conversation is about, for its "Discussing: <title> (vN)" line."""
 
-    kind: Literal["artifact", "data_app"]
+    kind: Literal["artifact", "data_app", "data_app_ask"]
     title: str
     version: int | None = None
     url: str | None = None
@@ -163,6 +164,18 @@ class FeedbackRecorded(BaseModel):
     comment: str | None = None
     reasons: list[FeedbackReason] = []
     updated_at: ChatStamp | None = None
+
+
+class BubbleReaction(BaseModel):
+    turn_id: str
+    anchor: str
+    emoji: str | None = None
+
+
+class BubbleReactions(BaseModel):
+    reactions: list[BubbleReaction] = []
+    choices: list[str] = []
+    quick: list[str] = []
 
 
 class ChatCostPricedAs(BaseModel):
@@ -377,7 +390,7 @@ class SessionRuntimeUnavailableDetail(BaseModel):
 
 
 class SessionRuntimeUnavailableError(BaseModel):
-    """The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins changed since it began, ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet."""
+    """The conversation's runtime cannot start now; ``session_plugins_changed`` means its plugins could not be matched to the caller's current plugin access, ``session_awaiting_import`` that it predates a chat runtime change and its files are not imported yet."""
 
     detail: SessionRuntimeUnavailableDetail
 
@@ -409,6 +422,7 @@ class MessageContextClearedPart(_StoredRecord):
     message_id: str | None = None
     created_at: str | None = None
     sender_email: str | None = None
+    reason: Literal["length_limit"] | None = None
 
 
 MessagePart = Annotated[MessageTextPart | MessageToolPart | MessageContextClearedPart, Field(discriminator="type")]
@@ -486,36 +500,6 @@ class ConversationArtifact(BaseModel):
     comment_url: str | None = None
 
 
-class AgentExchangeChoice(BaseModel):
-    """One answer the owner can send to another person's agent with one click."""
-
-    answer: str
-    label: str
-    text: str
-
-
-class AgentExchangeCardLabels(BaseModel):
-    """The card's words in the owner's language."""
-
-    card_status: str
-    card_answered: str
-    btn_send: str
-    btn_edit: str
-    btn_decline: str
-    btn_send_edited: str
-    btn_cancel: str
-
-
-class AgentExchangeCard(BaseModel):
-    """A decision brief: the answers the owner can send to another person's agent."""
-
-    lang: str
-    choices: list[AgentExchangeChoice]
-    edit_prefix: str
-    edit_text: str
-    labels: AgentExchangeCardLabels
-
-
 class AgentQuestionCard(BaseModel):
     """A question an agent put to this reader, and whether it is still open."""
 
@@ -526,53 +510,10 @@ class AgentQuestionCard(BaseModel):
     answered: bool
     answered_late: bool
     for_owner: bool = False
-    exchange: AgentExchangeCard | None = None
-
-
-class AgentHandoffPermission(BaseModel):
-    """Whether this reader allowed one agent to hand work to another."""
-
-    state: str
-    from_agent: str
-    to_agent: str
-    other_owner: str | None = None
-    from_agent_owner: str | None = None
-    from_agent_id: str | None = None
-    to_agent_id: str | None = None
-    goal: str | None = None
-
-
-class AgentHandoffChainAgent(BaseModel):
-    """One agent in a chain of handed-off work; ``openable`` is false for one this reader cannot open."""
-
-    id: str
-    name: str
-    openable: bool
-
-
-class AgentHandoffChainStep(BaseModel):
-    """Where one handoff in a chain stands, by the agent it was handed to."""
-
-    to_agent_id: str | None = None
-    status: str
-
-
-class AgentHandoffChain(BaseModel):
-    """The agents a piece of work passed through, in order, and where it stands."""
-
-    chain_id: str
-    agents: list[AgentHandoffChainAgent]
-    status: str
-    stoppable: bool
-    steps: list[AgentHandoffChainStep] = []
-
-
-class AgentHandoffCard(BaseModel):
-    """A permission request or the chain line a handoff post carries."""
-
-    handoff_id: str
-    permission: AgentHandoffPermission | None = None
-    chain: AgentHandoffChain | None = None
+    why: str | None = Field(
+        default=None,
+        description="Why this reader got the question when it was handed over to them: their backup or manager role and who did not answer.",
+    )
 
 
 class StandingInstructionEvent(BaseModel):
@@ -586,6 +527,11 @@ class StandingInstructionEvent(BaseModel):
     undoable: bool
 
 
+class SenderAgent(BaseModel):
+    id: str
+    name: str
+
+
 class ChatMessage(BaseModel):
     """One persisted message; ``sources``, ``files`` and ``artifacts`` ride assistant rows only."""
 
@@ -595,13 +541,13 @@ class ChatMessage(BaseModel):
     tool_calls: list[StoredToolCall] | None = None
     parts: list[MessagePart] | None = None
     sender_email: str | None = None
+    sender_agent: SenderAgent | None = None
     created_at: ChatStamp | None = None
     turn_id: str | None = None
     client_msg_id: str | None = None
     sources: MessageSources | None = None
     files: list[MessageFile] | None = None
     agent_question: AgentQuestionCard | None = None
-    agent_handoff: AgentHandoffCard | None = None
     artifacts: list[ConversationArtifact] | None = None
     standing_instruction_events: list[StandingInstructionEvent] | None = None
 

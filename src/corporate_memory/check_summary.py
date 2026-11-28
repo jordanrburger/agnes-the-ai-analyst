@@ -247,7 +247,6 @@ def _worse(comparison: CheckComparison, fair: FairBar | None) -> bool:
             _arm(comparison, ARM_BASELINE, without_item, fair.expected),
             _arm(comparison, ARM_CANDIDATE, with_item, fair.expected),
             margin=fair.margin,
-            fair=True,
         )
     return got_worse(with_item.passes / with_item.attempts, without_item.passes / without_item.attempts)
 

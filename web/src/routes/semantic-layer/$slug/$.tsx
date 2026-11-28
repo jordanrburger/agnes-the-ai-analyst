@@ -35,7 +35,7 @@ function SemanticObjectDetailRoute() {
 
   useEffect(() => {
     if (query.data) {
-      document.title = `${query.data.object_name} — ${query.data.model_name} — Definitions — ${bootstrap.instance.name}`
+      document.title = `${query.data.object_name} — ${query.data.model_name} — Semantic layer — ${bootstrap.instance.name}`
     }
   }, [query.data, bootstrap.instance.name])
 

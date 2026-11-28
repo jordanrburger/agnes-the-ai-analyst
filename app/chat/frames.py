@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from src.workflows.dsl import NAME_PATTERN
+
 
 class _Frame(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -24,7 +26,7 @@ class _TurnStamped(_Stamped):
 
 
 ApprovalDecision = Literal["allow", "allow_session", "deny"]
-ApprovalResolution = Literal["allow", "allow_session", "deny", "timeout", "cancelled", "unattended"]
+ApprovalResolution = Literal["allow", "allow_session", "deny", "timeout", "cancelled", "unattended", "superseded"]
 QuestionResolution = Literal["answered", "dismissed", "timeout", "unattended", "cancelled"]
 ToolPartState = Literal["input-available", "output-available", "output-error"]
 
@@ -36,6 +38,7 @@ class ReadyFrame(_Stamped):
     turn_in_flight: bool | None = None
     heartbeat: bool | None = None
     steering_supported: bool | None = None
+    computer_starting: bool | None = None
 
 
 class AdmissionReadyFrame(_Frame):
@@ -64,13 +67,9 @@ class SessionRenamedFrame(_Stamped):
     title: str
 
 
-class SessionParticipant(_Frame):
-    email: str
-
-
-class SessionParticipantsFrame(_Stamped):
-    type: Literal["session_participants"]
-    participants: list[SessionParticipant]
+class FrameSenderAgent(BaseModel):
+    id: str
+    name: str
 
 
 class HistoryMessageFrame(_Stamped):
@@ -79,6 +78,7 @@ class HistoryMessageFrame(_Stamped):
     type: Literal["user_msg"]
     content: str
     sender_email: str | None = None
+    sender_agent: FrameSenderAgent | None = None
     client_msg_id: str | None = None
     message_id: str | None = None
 
@@ -265,6 +265,7 @@ class AssistantMessageFrame(_TurnStamped):
     tokens_out: int | None = None
     cache_read_tokens: int | None = None
     cache_creation_tokens: int | None = None
+    cache_creation_1h_tokens: int | None = None
     model: str | None = None
     llm_calls: int | None = None
     llm_duration_ms: int | None = None
@@ -314,12 +315,16 @@ class ApprovalRequestFrame(_TurnStamped):
     request_id: str
     tool: str
     command: str
+    command_cut: bool | None = None
     reason: str
-    timeout_seconds: int
+    timeout_seconds: int | None = None
+    durable: bool | None = None
+    parked: bool | None = None
     plan: str | None = None
     tool_use_id: str | None = None
     attended: bool | None = None
     allow_session: bool | None = None
+    always_asks: bool | None = None
     preview: dict[str, JsonValue] | None = None
 
 
@@ -366,6 +371,12 @@ class QuestionAnswerRefusedFrame(_Frame):
     reason: str
 
 
+class ApprovalDecisionRefusedFrame(_Frame):
+    type: Literal["approval_decision_refused"]
+    request_id: str
+    reason: str
+
+
 class TurnStateFrame(_Stamped):
     """A durable turn's lifecycle moved: its outcome, execution state, completion evidence or stop."""
 
@@ -406,6 +417,44 @@ class ContextClearedFrame(_Stamped):
     created_at: str | None = None
     sender_email: str | None = None
     client_msg_id: str | None = None
+    reason: Literal["length_limit"] | None = None
+
+
+class AdminChangeRequestFrame(_TurnStamped):
+    """An admin change from this chat waits for the person's decision on a server-rendered card."""
+
+    type: Literal["admin_change_request"]
+    request_id: str
+    digest: str | None = None
+    expires_at: str | None = None
+    preview: dict[str, JsonValue] | None = None
+
+
+class AdminChangeResolvedFrame(_TurnStamped):
+    type: Literal["admin_change_resolved"]
+    request_id: str
+    state: str
+    result_status: int | None = None
+    state_reason: str | None = None
+
+
+class AdminChangeDoneFrame(_TurnStamped):
+    """A change made at once under the person's admin rights, shown as one compact row."""
+
+    type: Literal["admin_change_done"]
+    request_id: str
+    summary: str | None = None
+    category: str | None = None
+    status: int | None = None
+    failed: bool = False
+
+
+class OutsideContentFrame(_Stamped):
+    """Whether this conversation has read content from outside Agnes that the person has not cleared."""
+
+    type: Literal["outside_content"]
+    tainted: bool
+    sources: list[dict[str, JsonValue]] = Field(default_factory=list)
 
 
 ServerFrame = Annotated[
@@ -415,7 +464,6 @@ ServerFrame = Annotated[
     | PongFrame
     | FullRefreshFrame
     | SessionRenamedFrame
-    | SessionParticipantsFrame
     | HistoryMessageFrame
     | UserMessageAckFrame
     | UserMessageNackFrame
@@ -437,16 +485,36 @@ ServerFrame = Annotated[
     | QuestionRequestFrame
     | QuestionResolvedFrame
     | QuestionAnswerRefusedFrame
+    | ApprovalDecisionRefusedFrame
     | TurnStateFrame
     | StandingInstructionFrame
     | SteerResultFrame
-    | ContextClearedFrame,
+    | ContextClearedFrame
+    | AdminChangeRequestFrame
+    | AdminChangeResolvedFrame
+    | AdminChangeDoneFrame
+    | OutsideContentFrame,
     Field(discriminator="type"),
 ]
 
 
 class ArtifactAttachment(_Frame):
     ref: str
+
+
+class WorkingCopyPage(_Frame):
+    tab: Literal["diagram", "readiness", "runs", "approvals", "definition", "settings"]
+    run_id: str | SkipJsonSchema[None] = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,80}$")
+    version: int | SkipJsonSchema[None] = Field(default=None, ge=1)
+    summary: str | SkipJsonSchema[None] = Field(default=None, max_length=8000)
+
+
+class WorkingCopy(_Frame):
+    artifact_id: str = Field(min_length=1, max_length=64)
+    base_version: int = Field(ge=1)
+    yaml: str = Field(min_length=1, max_length=262144)
+    selected_step: str | SkipJsonSchema[None] = Field(default=None, pattern=NAME_PATTERN)
+    page: WorkingCopyPage | SkipJsonSchema[None] = None
 
 
 class UserMsgFrame(_Frame):
@@ -458,6 +526,8 @@ class UserMsgFrame(_Frame):
     artifacts: list[ArtifactAttachment] | None = None
     selection: dict[str, JsonValue] | None = None
     about: dict[str, JsonValue] | None = None
+    working_copy: WorkingCopy | None = None
+    timezone: str | None = Field(default=None, max_length=64)
     admission_protocol: Literal[1] | SkipJsonSchema[None] = None
 
     @field_validator("admission_protocol", mode="before")
@@ -511,6 +581,7 @@ class SessionStatusFrame(_Frame):
     state: Literal["idle", "running", "awaiting_approval", "awaiting_answer"]
     outcome: Literal["completed", "error", "budget", "cancelled"] | None = None
     turn_id: str | None = None
+    parked: bool | None = None
     at: str
 
 

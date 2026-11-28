@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
 from app.auth.super_admin import can_read_transcripts, require_super_admin, require_transcript_access, super_admin_mode
+from app.chat.llm_main import live_config
 from app.chat.readiness import (
     ENV_ANTHROPIC,
     PROVIDER_KEYS,
@@ -118,19 +119,6 @@ async def list_active(request: Request, admin: dict = Depends(require_admin)):
     )
 
 
-# --------------------------------------------------------------------------
-# Chat readiness — secret presence + live key validation
-# --------------------------------------------------------------------------
-# Chat needs ANTHROPIC_API_KEY in the server env, plus a real
-# JWT_SECRET_KEY (and per-provider backing: KAI_HOST_JWT_SECRET for
-# kai-agent, APPS_RUNNER_TOKEN for docker). When any is missing the startup
-# gates leave chat_manager=None and chat 503s. These admin-only endpoints
-# surface that state (presence, never the value), let an admin set the keys
-# from the UI (persisted to the env-overlay), and live-test that the keys
-# actually work — so a present-but-invalid key is caught here, not at the
-# first user's sandbox spawn.
-
-
 class ChatSecretsBody(BaseModel):
     anthropic_api_key: str | None = None
 
@@ -158,6 +146,7 @@ class ChatReadinessResponse(BaseModel):
     provider: str
     llm_provider: str
     follows_main: bool = False
+    gateway_provider: str | None = None
     runs_without_claude: bool = False
     secrets: dict[str, ChatSecretState]
     missing: list[str]
@@ -191,7 +180,7 @@ async def chat_readiness(request: Request, _admin: dict = Depends(require_admin)
     when healthy — so the admin banner distinguishes an invalid/expired key, an
     unfunded account, and a provider outage instead of guessing from an opaque
     chat error (#884)."""
-    status = secret_status(getattr(request.app.state, "chat_config", None))
+    status = secret_status(live_config(getattr(request.app.state, "chat_config", None)))
     status["llm_runtime"] = get_llm_runtime_diagnostic(request.app.state)
     from app.secrets import server_env_value
 
@@ -246,7 +235,7 @@ async def set_chat_secrets(
     return {
         "changed": changed,
         "restart_required": True,
-        "status": secret_status(getattr(request.app.state, "chat_config", None)),
+        "status": secret_status(live_config(getattr(request.app.state, "chat_config", None))),
     }
 
 
@@ -300,12 +289,11 @@ async def test_chat_secrets(request: Request, _admin: dict = Depends(require_adm
     for UI compatibility; the detail string identifies which probe ran.
 
     The sandbox slot is provider-aware: ``docker_sandbox`` (sidecar + daemon +
-    image, via the apps-runner probe) on a docker deployment; a kai-agent
-    deployment gets only the anthropic probe — the engine owns its own sandbox
-    backing, and a red row for a credential the instance will never use is
+    image, via the apps-runner probe) on a docker deployment; any other
+    deployment gets only the anthropic probe, and a red row for a credential the instance will never use is
     noise, not a signal.
     """
-    chat_config = getattr(request.app.state, "chat_config", None)
+    chat_config = live_config(getattr(request.app.state, "chat_config", None))
     llm_auth = getattr(chat_config, "llm_auth", "api_key")
     llm_provider = getattr(chat_config, "llm_provider", "anthropic")
     status = secret_status(chat_config)
@@ -330,7 +318,7 @@ async def test_chat_secrets(request: Request, _admin: dict = Depends(require_adm
     else:
         anthropic_probe = await test_anthropic_key()
     result: dict = {"anthropic_api_key": anthropic_probe}
-    if getattr(chat_config, "provider", "kai-agent") == "docker":
+    if getattr(chat_config, "provider", "docker") == "docker":
         result["docker_sandbox"] = await test_docker_sandbox(getattr(chat_config, "docker_image", ""))
     return result
 
@@ -431,7 +419,7 @@ async def tail_ticket(
     session = repo.get_session(chat_id)
     if session is None:
         raise HTTPException(status_code=404, detail="session_not_found")
-    if getattr(session, "knowledge_repository_touched_at", None) is not None:
+    if _withheld_from_admins(session):
         raise HTTPException(status_code=403, detail="transcript_withheld")
     if _tail_unrated(admin, chat_id):
         raise HTTPException(status_code=403, detail=_TAIL_PENDING)
@@ -480,7 +468,7 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
     if s is None:
         await ws.close(code=4404)
         return
-    if getattr(s, "knowledge_repository_touched_at", None) is not None:
+    if _withheld_from_admins(s):
         await ws.close(code=4403, reason="transcript_withheld")
         return
     if await asyncio.to_thread(_tail_unrated_for, user_id, chat_id):
@@ -559,4 +547,11 @@ def _repository_touched_now(repo, chat_id: str) -> bool:
         current = repo.get_session(chat_id)
     except Exception:  # noqa: BLE001
         return True
-    return current is None or getattr(current, "knowledge_repository_touched_at", None) is not None
+    return current is None or _withheld_from_admins(current)
+
+
+def _withheld_from_admins(session) -> bool:
+    return (
+        getattr(session, "knowledge_repository_touched_at", None) is not None
+        or getattr(session, "private_since", None) is not None
+    )

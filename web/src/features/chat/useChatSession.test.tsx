@@ -31,13 +31,14 @@ const preparationSetup = ({
   deferAllHistory = false,
   initialChatId = null as string | null,
   initialNewestFirst = false as boolean | null,
+  history = [] as HistoryMessage[],
 } = {}) => {
   const created: { id: string; body: unknown }[] = []
   const archived: string[] = []
   const prepared: string[] = []
   const tickets: string[] = []
   const events: string[] = []
-  const messages: HistoryMessage[] = []
+  const messages: HistoryMessage[] = [...history]
   const historyReads: string[] = []
   const statusReads: string[] = []
   const finishHistory: (() => void)[] = []

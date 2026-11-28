@@ -11,8 +11,9 @@ import {
 } from '@keboola/design'
 import { useId, type Ref } from 'react'
 import { Note } from '../../patterns'
-import { CadenceEditor } from './CadenceEditor'
-import { zoneWords, type Cadence } from './cadence'
+import { CadenceEditor } from '../../patterns/CadenceEditor'
+import { zoneWords, type Cadence } from '../../patterns/cadence'
+import { cadencePreview } from './cadence'
 import {
   NAME_MAX,
   SCHEDULE_LIMIT,
@@ -109,13 +110,21 @@ export function ScheduleForm({
         <FormGroup.Help>In your time zone {zoneWords(zone)}.</FormGroup.Help>
         <CadenceEditor
           cadence={draft.cadence}
-          schedule={draft.schedule}
-          timezone={draft.timezone}
+          custom={draft.schedule}
           zone={zone}
           now={now}
           disabled={busy}
+          preview={cadencePreview(draft.cadence, draft.timezone, zone, now)}
+          customHelp={
+            <>
+              Formats: <code>every 30m</code> / <code>every 2h</code> · <code>daily 07:00</code>{' '}
+              (comma-separate several times) · <code>cron 0 7 * * 1-5</code>, with the word{' '}
+              <code>cron</code> first. Custom times are{' '}
+              {draft.timezone ? `in ${draft.timezone}` : 'UTC'}.
+            </>
+          }
           onCadence={onCadence}
-          onSchedule={(schedule) => set({ schedule })}
+          onCustom={(schedule) => set({ schedule })}
         />
       </FormGroup>
       <FormGroup>

@@ -3,6 +3,16 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FacetSelection } from './facets'
 import { stringifySearch } from '../searchParams'
 
+export const SERVER_SEARCH_MAX = 200
+
+export const serverSearchTerm = (q: string | undefined): string | undefined =>
+  q?.trim().slice(0, SERVER_SEARCH_MAX).trim() || undefined
+
+export const withSearch = (q: string | undefined): { q?: string } => {
+  const term = serverSearchTerm(q)
+  return term ? { q: term } : {}
+}
+
 export interface ListSearch {
   q?: string
   f?: Record<string, string[]>
@@ -22,17 +32,22 @@ export function listSearch(raw: Record<string, unknown>): ListSearch {
   return out
 }
 
-export function useListState(search: ListSearch, update: (patch: ListSearch) => void) {
+export function useListState(
+  search: ListSearch,
+  update: (patch: ListSearch) => void,
+  enabled = true,
+) {
   const [term, setTerm] = useState(search.q ?? '')
   useEffect(() => {
-    setTerm(search.q ?? '')
+    setTerm((typed) => (typed.trim() === (search.q ?? '') ? typed : (search.q ?? '')))
   }, [search.q])
   useEffect(() => {
+    if (!enabled) return
     const wanted = term.trim()
     if (wanted === (search.q ?? '')) return
     const timer = window.setTimeout(() => update({ q: wanted === '' ? undefined : wanted }), 250)
     return () => window.clearTimeout(timer)
-  }, [term, search.q, update])
+  }, [term, search.q, update, enabled])
   const selection: FacetSelection = search.f ?? {}
   const setSelection = (next: FacetSelection) => {
     const kept = Object.entries(next).filter(([, values]) => values.length > 0)
@@ -43,7 +58,7 @@ export function useListState(search: ListSearch, update: (patch: ListSearch) => 
   return { term, setTerm, selection, setSelection }
 }
 
-export function useUrlSearchTerm(param = 'q') {
+export function useUrlSearchTerm(param = 'q', enabled = true) {
   const router = useRouter()
   const routed = useRouterState({
     select: (state) => (state.location.search as Record<string, unknown>)[param],
@@ -70,7 +85,7 @@ export function useUrlSearchTerm(param = 'q') {
     },
     [router, param],
   )
-  const { term, setTerm } = useListState(search, update)
+  const { term, setTerm } = useListState(search, update, enabled)
   return { term, setTerm }
 }
 

@@ -274,7 +274,7 @@ class TestSearchBudget:
         payload = _incident_payload(2)
         # Types where json.dumps(default=str) and pydantic_core.to_json disagree.
         payload["results"][0]["score"] = 1.0
-        payload["results"][0]["indexed_at"] = datetime(2026, 9, 1, 12, 30)
+        payload["results"][0]["indexed_at"] = datetime(2026, 9, 1, 12, 30)  # noqa: DTZ001
         payload["results"][1]["document_date"] = date(2026, 9, 1)
         payload["ratio"] = 0.1 + 0.2
         blocks = _convert_to_content(payload)
@@ -968,6 +968,36 @@ class TestSurfaceToolFailureReasons:
         assert is_error is True
         assert text == "Error executing tool refuses: term_id '..' must be a glossary term id"
 
+    def test_a_not_found_failure_names_the_list_tool(self):
+        from mcp.server.mcpserver import MCPServer
+
+        from src.mcp_tooling import surface_tool_failure_reasons
+
+        mcp = MCPServer("t")
+        surface_tool_failure_reasons(mcp)
+
+        @mcp.tool()
+        def design_system_get(ref: str) -> str:
+            raise ValueError("404 Not Found — Design system not found. (design_system_not_found)")
+
+        @mcp.tool()
+        def report_get(report_id: str) -> str:
+            raise ValueError("404 Not Found — Report not found. (report_not_found)")
+
+        @mcp.tool()
+        def design_system_list() -> str:
+            raise ValueError("design_system_not_found")
+
+        _, text = self._failure_text(mcp, "design_system_get", {"ref": "Keboola"})
+        assert text.endswith(
+            "(design_system_not_found) Call design_system_list to see which ones exist "
+            "and use an id or name it returns."
+        )
+        _, text = self._failure_text(mcp, "report_get", {"report_id": "r1"})
+        assert text.endswith("(report_not_found)")
+        _, text = self._failure_text(mcp, "design_system_list", {})
+        assert text == "Error executing tool design_system_list: design_system_not_found"
+
     def test_an_unwrapped_server_would_hide_it(self):
         from mcp.server.mcpserver import MCPServer
 
@@ -1009,6 +1039,132 @@ class TestSurfaceToolFailureReasons:
             mcp_streamable._make_streamable_app()
         with pytest.raises(ToolError, match="Unknown tool 'no_such_tool'"):
             asyncio.run(built[0].call_tool("tool_docs", {"tool_name": "no_such_tool"}))
+
+    @staticmethod
+    def _wrapped_server():
+        from mcp.server.mcpserver import MCPServer
+
+        from src.mcp_tooling import surface_tool_failure_reasons
+
+        mcp = MCPServer("t")
+        surface_tool_failure_reasons(mcp)
+
+        @mcp.tool()
+        def lookup(tool_name: str, verbose: bool = False) -> str:
+            return f"docs for {tool_name} verbose={verbose}"
+
+        @mcp.tool()
+        def forward(target: str, **kwargs: object) -> str:
+            return f"forwarded {target}"
+
+        return mcp
+
+    @pytest.mark.parametrize(
+        ("tool", "arguments", "expected"),
+        [
+            pytest.param(
+                "lookup",
+                {"tool": "x"},
+                "lookup does not take: tool. It takes tool_name (required), verbose. "
+                "Did you mean tool_name instead of tool?",
+                id="wrong-name-for-the-required-argument",
+            ),
+            pytest.param(
+                "lookup",
+                {"tool_name": "x", "verbos": True},
+                "lookup does not take: verbos. It takes tool_name (required), verbose. "
+                "Did you mean verbose instead of verbos?",
+                id="misspelled-optional-argument-is-not-dropped",
+            ),
+            pytest.param(
+                "lookup",
+                {},
+                "lookup is missing tool_name. It takes tool_name (required), verbose.",
+                id="missing-required-argument",
+            ),
+            pytest.param(
+                "lookup",
+                {"tool_name": "x", "verbose": "loud"},
+                "lookup got an invalid value for verbose (Input should be a valid boolean, unable to interpret input). "
+                "It takes tool_name (required), verbose.",
+                id="wrongly-typed-argument",
+            ),
+        ],
+    )
+    def test_a_wrong_call_says_how_to_call_the_tool(self, tool, arguments, expected):
+        is_error, text = self._failure_text(self._wrapped_server(), tool, arguments)
+        assert (is_error, text) == (True, expected)
+
+    def test_an_oversized_wrong_call_gets_a_bounded_refusal(self):
+        arguments = {"k" * 100_001: 1, **{f"extra{i}": 1 for i in range(7)}}
+        is_error, text = self._failure_text(self._wrapped_server(), "lookup", arguments)
+        assert is_error is True
+        assert text.startswith(f"lookup does not take: {'k' * 63}…, extra0, extra1, extra2, extra3 and 3 more.")
+        assert len(text) <= 600
+
+    def test_the_it_takes_list_keeps_whole_required_entries_within_the_budget(self):
+        import inspect
+
+        from mcp.server.mcpserver import MCPServer
+
+        from src.mcp_tooling import surface_tool_failure_reasons
+
+        def wide(**kwargs: object) -> str:
+            return "ok"
+
+        keyword = inspect.Parameter.KEYWORD_ONLY
+        optional = [
+            inspect.Parameter(f"optional_{'o' * 50}_{i}", keyword, default=0, annotation=int) for i in range(10)
+        ]
+        required = [inspect.Parameter(f"required_{'r' * 50}_{i}", keyword, annotation=int) for i in range(2)]
+        setattr(wide, "__signature__", inspect.Signature(optional + required, return_annotation=str))
+        mcp = MCPServer("t")
+        surface_tool_failure_reasons(mcp)
+        mcp.tool()(wide)
+
+        is_error, text = self._failure_text(mcp, "wide", {"bogus": 1})
+        names = [p.name for p in required] + [p.name for p in optional]
+        assert is_error is True
+        assert text.startswith(f"wide does not take: bogus. It takes {names[0]} (required), {names[1]} (required), ")
+        assert text.endswith(f"{', '.join(names[2:8])} and 4 more.")
+        assert len(text) <= 600
+
+    def test_a_custom_validator_message_never_echoes_the_submitted_value(self):
+        from typing import Annotated
+
+        from mcp.server.mcpserver import MCPServer
+        from pydantic import AfterValidator
+
+        from src.mcp_tooling import surface_tool_failure_reasons
+
+        def reject(value: str) -> str:
+            raise ValueError(f"Credential rejected: {value}")
+
+        def connect(token: str) -> str:
+            return "ok"
+
+        connect.__annotations__ = {"token": Annotated[str, AfterValidator(reject)], "return": str}
+        mcp = MCPServer("t")
+        surface_tool_failure_reasons(mcp)
+        mcp.tool()(connect)
+
+        is_error, text = self._failure_text(mcp, "connect", {"token": "sk-SECRET-123"})
+        assert (is_error, text) == (
+            True,
+            "connect got an invalid value for token (invalid value). It takes token (required).",
+        )
+
+    @pytest.mark.parametrize(
+        ("tool", "arguments", "expected"),
+        [
+            pytest.param("lookup", {"tool_name": "x", "verbose": True}, "docs for x verbose=True", id="valid-call"),
+            pytest.param(
+                "forward", {"target": "t", "kwargs": {}, "anything": 1}, "forwarded t", id="kwargs-tool-stays-open"
+            ),
+        ],
+    )
+    def test_a_valid_call_still_runs(self, tool, arguments, expected):
+        assert self._failure_text(self._wrapped_server(), tool, arguments) == (False, expected)
 
 
 @pytest.mark.parametrize("budget", [0, 5000, 20000])

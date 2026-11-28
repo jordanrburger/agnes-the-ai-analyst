@@ -20,6 +20,7 @@ from src.db import SYSTEM_ADMIN_GROUP
 from src.llm_provision import LlmProvisionBody, LlmProvisionResult
 from src.ops_export.provision import repo_dependency as ops_export_repo_dependency
 from src.ops_export.schemas import OpsExportSetupBody, OpsExportSetupResult
+from src.password_policy import PASSWORD_TOO_SHORT_MESSAGE, password_too_short
 from src.repositories import (
     audit_repo,
     user_group_members_repo,
@@ -106,9 +107,9 @@ async def create_token(
 
     try:
         user, any_hash = _row_verifying_password(repo, email, body.password)
-    except Exception:
+    except Exception as exc:
         logger.exception("Unexpected error during password verification")
-        raise HTTPException(status_code=500, detail="Internal server error")
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
     if user is None:
         if any_hash:
             canonical = repo.get_by_email_ci(email)
@@ -215,6 +216,8 @@ async def bootstrap(
             ),
         )
 
+    if body.password and password_too_short(body.password):
+        raise HTTPException(status_code=400, detail=PASSWORD_TOO_SHORT_MESSAGE)
     password_hash = PasswordHasher().hash(body.password) if body.password else None
 
     # If a matching user already exists (e.g. seed), update it; else create fresh.
@@ -474,9 +477,8 @@ def llm_provision(
     `chat.enabled = true` when `chat_enabled` is sent and the overlay holds no
     admin's `chat.enabled: false`, `chat.llm.model`, `ai.model` and
     `chat.vertex_background_model` only while unset, and,
-    when `request_labels` is sent, `ai.vertex.request_labels` and
-    `features.vertex_request_labels`, and, when `instance_slug` is sent,
-    `instance.slug` and `features.vertex_request_labels`, through the
+    when `request_labels` is sent, `ai.vertex.request_labels`, and, when
+    `instance_slug` is sent, `instance.slug`, through the
     server-config save path. An
     identical repeat changes nothing; only the keys whose effective value
     differs are saved."""

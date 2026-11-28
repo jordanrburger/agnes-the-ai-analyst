@@ -1,5 +1,6 @@
-import type { ClientFrame, ServerFrame } from '../../api/chatFrames'
+import type { ClientFrame, ServerFrame, WorkingCopy } from '../../api/chatFrames'
 import type { ChatAbout } from '../../patterns/askHandoff'
+import { localTimeZone } from '../../patterns/moment'
 import { errorStatus, type TurnCancel, type TurnStatus } from './api'
 import {
   QUIESCE_COPY,
@@ -35,6 +36,8 @@ export interface SendContext {
   selection?: SelectionWire
   runId?: string
   about?: ChatAbout
+  workingCopy?: WorkingCopy
+  replyTo?: { turnId: string; text: string }
 }
 
 export const RECONNECT_MAX_ATTEMPTS = 3
@@ -685,7 +688,6 @@ export const createChatStream = (deps: StreamDeps) => {
         frame.type !== 'ready' &&
         frame.type !== 'runner_ready' &&
         frame.type !== 'admission_ready' &&
-        frame.type !== 'session_participants' &&
         frame.type !== 'session_renamed'
       ) {
         teardown()
@@ -974,6 +976,7 @@ export const createChatStream = (deps: StreamDeps) => {
     if (current === null || typeof current === 'string' || !pending.has(clientMsgId)) {
       return failSend(clientMsgId, text, typeof current === 'string' ? current : null)
     }
+    const timeZone = localTimeZone()
     try {
       const frame: UserMsgWire = {
         type: 'user_msg',
@@ -983,7 +986,12 @@ export const createChatStream = (deps: StreamDeps) => {
         ...(artifacts.length > 0 ? { artifacts: artifacts.map(({ ref }) => ({ ref })) } : {}),
         ...(context.selection ? { selection: context.selection } : {}),
         ...(context.runId ? { reply_to_run_id: context.runId } : {}),
+        ...(context.replyTo
+          ? { reply_to: { turn_id: context.replyTo.turnId, text: context.replyTo.text } }
+          : {}),
         ...(context.about ? { about: context.about } : {}),
+        ...(context.workingCopy ? { working_copy: context.workingCopy } : {}),
+        ...(timeZone ? { timezone: timeZone } : {}),
       }
       if (current.admissionReady) {
         earlyPending.add(clientMsgId)

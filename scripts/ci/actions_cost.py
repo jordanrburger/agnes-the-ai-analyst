@@ -27,6 +27,7 @@ from scripts.rc.slack_message import field as slack_field
 LINUX_RATES = {2: 0.006, 4: 0.012, 8: 0.022, 16: 0.042, 32: 0.082, 64: 0.162}
 WINDOWS_RATE = 0.010
 MACOS_RATE = 0.062
+PRICING_VERSION = 2
 DAYS_PER_MONTH = 30
 RUNS_PAGE_SIZE = 100
 RUNS_QUERY_CAP = 1000
@@ -52,7 +53,8 @@ BUCKET_ORDER = ("pr", "merge_queue", "post_merge")
 MATRIX_SUFFIX = re.compile(r"\s*\(.*\)$")
 CORES = re.compile(r"(\d+)[- ]?cores?", re.IGNORECASE)
 HOSTED_RUNNER_GROUP = "GitHub Actions"
-HOSTED_LABEL = re.compile(r"^(ubuntu|windows|macos)-", re.IGNORECASE)
+HOSTED_LABEL = re.compile(r"^(ubuntu|windows|macos|xcode)-", re.IGNORECASE)
+MACOS_LABEL = re.compile(r"^(macos|xcode)-", re.IGNORECASE)
 
 
 COUNTER_LOCK = threading.Lock()
@@ -121,7 +123,7 @@ def runner_rate(labels: list[str]) -> float:
     if "self-hosted" in lowered:
         return 0.0
     joined = " ".join(lowered)
-    if "macos" in joined:
+    if "macos" in joined or any(MACOS_LABEL.match(label) for label in lowered):
         return MACOS_RATE
     if "windows" in joined:
         return WINDOWS_RATE
@@ -262,7 +264,7 @@ class JobCache:
             directory.mkdir(parents=True, exist_ok=True)
 
     def _path(self, run_id: int, attempt: int) -> Path | None:
-        return None if self.directory is None else self.directory / f"{run_id}-{attempt}.json"
+        return None if self.directory is None else self.directory / f"{run_id}-{attempt}-p{PRICING_VERSION}.json"
 
     def get(self, run_id: int, attempt: int) -> list[JobCost] | None:
         path = self._path(run_id, attempt)
@@ -663,7 +665,7 @@ def stored_previous(cache_dir: Path | None, days: int, boundary: datetime) -> di
         ended = parse_time(stored["ended"])
     except (OSError, ValueError, KeyError):
         return None
-    if stored.get("days") != days or ended != boundary:
+    if stored.get("days") != days or ended != boundary or stored.get("pricing_version") != PRICING_VERSION:
         return None
     return {
         "dollars": stored["dollars"],
@@ -1049,6 +1051,7 @@ def main(argv: list[str] | None = None) -> int:
         latest = {
             "ended": report["ended"],
             "days": args.days,
+            "pricing_version": PRICING_VERSION,
             "dollars": report["dollars"],
             "runs": report["runs"],
             "merged_prs": merged_now,

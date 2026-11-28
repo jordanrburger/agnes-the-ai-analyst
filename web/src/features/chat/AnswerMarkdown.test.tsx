@@ -152,3 +152,13 @@ describe('AnswerMarkdown raw inline SVG charts', () => {
     expect(container.querySelector('[onload]')).toBeNull()
   })
 })
+
+describe('AnswerMarkdown inline icons', () => {
+  it('draws the icon of a token closed with bold markers instead of printing it', () => {
+    const container = mount('### `icon:list-checks** Co zbývá\n\nDvě věci.', false)
+    expect(container.textContent).not.toContain('icon:')
+    expect(container.textContent).not.toContain('**')
+    expect(container.querySelector('h3 svg')).not.toBeNull()
+    expect(screen.getByRole('heading', { name: 'Co zbývá' })).toBeTruthy()
+  })
+})

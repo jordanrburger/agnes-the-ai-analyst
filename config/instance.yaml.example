@@ -107,12 +107,6 @@ instance:
   #                                  # where to ask for help. HTML in, HTML out (same `| safe`
   #                                  # filter as overview). Empty/unset = block hidden.
   #                                  # Env override: AGNES_INSTANCE_SUPPORT.
-  # hide_login_features: [mcp]       # Feature-cards to hide on the /login left panel.
-  #                                  # Accepts a YAML list ([mcp, memory]) or a comma-
-  #                                  # separated string ("mcp,memory"). Valid keys:
-  #                                  # data, marketplace, mcp, memory, anywhere. Empty/
-  #                                  # unset hides nothing (default). Env override:
-  #                                  # AGNES_INSTANCE_HIDE_LOGIN_FEATURES.
   # custom_preamble: |               # Plain-text block injected at the TOP of the `agnes init`
   #   Trust note: {instance_brand} is operated internally.
   #                                  # install prompt (above "Set up the … CLI"). {instance_brand}
@@ -159,6 +153,9 @@ instance:
                                   # Used to build absolute links from request-less
                                   # surfaces — notably the Slack bot's /slack/bind
                                   # magic links. The PUBLIC_URL env var overrides this.
+#   gateway_url: ""               # Split deployments: where a process without the gateway
+                                  # role sends its MCP tools' chat and agent calls, e.g.
+                                  # "http://gateway:8000". Empty → agent_ask uses public_url.
 
 # --- Deployment ---
 deployment:
@@ -359,19 +356,6 @@ auth:
 #   # clients regardless. See docs/DEPLOYMENT.md. Env override:
 #   # AGNES_MCP_CONNECTOR_UI_ENABLED.
 #   connector_ui_enabled: true
-#
-#   # Accept the MCP bearer token as a `?token=` query parameter on the SSE
-#   # transport (/api/mcp/sse), for a legacy client that cannot set the
-#   # Authorization header on a GET. OFF by default (#1656 audit follow-up):
-#   # a token in the query string is captured by every request-logging
-#   # intermediary — reverse proxy, uvicorn access log, SIEM — and by browser
-#   # history (CWE-598). Prefer the Authorization header; every connection
-#   # snippet Agnes hands out (/mcp-connect) is header-based already. Turn
-#   # this on only for a documented client that genuinely cannot send a
-#   # header — Agnes still logs a one-time warning naming the exposure the
-#   # first time the fallback is actually used. Env override:
-#   # AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN.
-#   allow_query_param_token: false
 
 # --- Access control (optional) ---
 # access:
@@ -514,8 +498,10 @@ auth:
 #                          # analyst corpus the platform-wide
 #                          # SESSION_PROCESSOR_MAX_PER_RUN env ceiling also
 #                          # applies and the tighter of the two wins.
-#   max_concurrent: 8      # in-flight LLM calls — chat corpus only; the
-#                          # analyst corpus is walked one session at a time
+#   max_concurrent: 8      # in-flight LLM calls per corpus. On Postgres the
+#                          # analyst corpus runs at most a third of the API
+#                          # process's connection pool in workers (each may
+#                          # hold two connections); DuckDB walks it serially
 #   sensitivity:
 #     enabled: false
 #     provider: builtin
@@ -523,6 +509,7 @@ auth:
 #       url: ""
 #       timeout_s: 120
 #       retries: 5
+#       gzip: false        # compress requests (Content-Encoding: gzip)
 #     actions:
 #       mnpi: restrict
 #       personal: erase
@@ -535,6 +522,7 @@ auth:
 #       quiet_minutes: 30
 #       min_tail_chars: 500
 #     error_after_attempts: 24
+#     concurrency: 8
 #     builtin:
 #       questions_version: 1
 #       categories:
@@ -593,8 +581,6 @@ auth:
 #   stale_after_days: 90          # propose retiring items unused and not re-verified this long; 0 = never
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
 #   settle_unproven: false        # under auto: close already-known items, redraft checks that fail both arms once
-#   check_fair_scoring: false     # flag give-away checks; reliable neighbours fail a proposal only by the margin
-#   keep_unchanged_capture: false   # keep captured lessons when an unchanged conversation is read again
 
 # company_decisions:
 #   enabled: false
@@ -679,8 +665,6 @@ auth:
 #                                    # connections. Off (default): they stay in Library.
 #   knowledge_enabled: true          # A Knowledge page for definitions, decisions and
 #                                    # memory; Library keeps data and files. Off by default.
-#   agents_inbox_next_enabled: true  # Inbox resolve in place with Undo and keys, a
-#                                    # Today digest of agent runs. Off by default.
 #
 #   # Four surfaces the admin cleanup retired. All default false — the pages
 #   # and their APIs are intact, so setting one to true brings the surface
@@ -736,13 +720,6 @@ auth:
 # yaml/admin-overlay only.
 # library:
 #   show_unverified_trust: true      # 'Community' marker on unverified Store items
-#   auto_share_admin_uploads: true   # collections an ADMIN creates in the Library are
-#                                    # granted to Everyone at creation (workspace-visible
-#                                    # with no manual share step; still revocable per
-#                                    # collection in the share dialog). Default false —
-#                                    # an upgrade never changes who sees data. Analyst
-#                                    # uploads and chat file drops stay private. Env:
-#                                    # AGNES_LIBRARY_AUTO_SHARE_ADMIN_UPLOADS
 #   rail_bands: true                 # Draw Marketplace, Data Packages and Memory as their
 #                                    # own rail rows beside Library. Default false — the
 #                                    # three sections stay reachable at /library?scope=
@@ -1171,6 +1148,12 @@ ai:
 #   # admin-queue spam. Set to 0 to disable. Default 50.
 #   blocked_quota_per_day: 50
 #
+#   # Per-user cap on new LLM reviews started by the Library pre-submit
+#   # dry-run in any hour; half is available at once, the rest refills
+#   # evenly. A dry-run that reuses a verdict from the last 15 minutes
+#   # does not count. Set to 0 to disable. Default 30.
+#   dryrun_reviews_per_hour: 30
+#
 #   # How many days to keep blocked bundle bytes on disk before the
 #   # daily TTL job purges them. Submission row + sha256 + size always
 #   # survive — only the bundle bytes go. Set to 0 to retain forever
@@ -1293,29 +1276,14 @@ chat:
   durable_turn_lease_seconds: 120
   durable_turn_retention_days: 30
   # Chat provider:
-  #   kai-agent — the default. Sessions run on the embedded kai-agent turn
-  #               engine (the /api/kai/* integration; requires
-  #               KAI_HOST_JWT_SECRET). The engine owns the agent loop,
-  #               transcript and sandbox; Agnes spawns nothing per session.
-  #               See docs/cloud-chat.md → "kai-agent provider (embedded
-  #               turn engine)".
-  #   docker    — self-hosted containers on the local Docker daemon, created
+  #   docker    — the only supported value: self-hosted containers on the local Docker daemon, created
   #               through the apps-runner sidecar (compose profile `apps`).
   #               The workspace is bind-mounted, so there is no size cap.
   #               See docs/cloud-chat.md → "Docker provider (self-hosted)".
-  # There is deliberately no mock provider. (The e2b provider was removed
-  # in 0.89.0 — a stale `provider: e2b` boots with chat disabled.)
-  provider: kai-agent
-  # Where the embedded engine listens (provider=kai-agent only). Default is
-  # the compose service the customer-instance module materializes.
-  # Overridable from the environment as AGNES_CHAT_KAI_AGENT_URL (env > this
-  # key > default), same precedence as AGNES_CHAT_PROVIDER — infrastructure
-  # that pins the provider has to be able to pin its endpoint too. It is also
-  # what makes the provider reachable from a laptop, where the default names a
-  # compose host that does not resolve: see docs/kai-agent-local-dev.md for
-  # the local stub engine that lets you exercise this provider without the
-  # real one.
-  # kai_agent_url: "http://kai-agent:3000"
+  # There is deliberately no mock provider. (The e2b and kai-agent providers
+  # were removed — a stale `provider: e2b` or `provider: kai-agent` boots
+  # with chat disabled.)
+  provider: docker
   # --- provider: docker -------------------------------------------------
   # Operator-built sandbox image (docker build -t agnes-chat-sandbox:latest
   # app/initial_workspace_default/docker-sandbox). The sidecar additionally
@@ -1418,9 +1386,6 @@ chat:
   # daily_anthropic_spend_usd). 0 disables.
   max_session_tokens: 2000000
   rate_messages_per_hour: 100
-  sidecar_max_parts: 40
-  sidecar_continuation_streak_cap: 40
-  sidecar_progress_ttl_hours: 24
   replay_stream_ttl_hours: 24
   tool_calls_per_turn_budget: 50
   # How long the in-runner approval gate waits for the user to answer an
@@ -1480,18 +1445,6 @@ chat:
   #                               accept either model-id spelling
   #                               (claude-…-YYYYMMDD or claude-…@YYYYMMDD) —
   #                               they compare canonically.
-  #   gateway                     an Anthropic-compatible gateway you run
-  #                               (LiteLLM, a corporate AI gateway), behind the
-  #                               chat_llm_gateway switch. Every chat completion
-  #                               and token count goes to gateway.base_url, the
-  #                               address before /v1/messages, whose host must be
-  #                               on AGNES_LLM_BASE_URL_HOST_ALLOWLIST. Its key
-  #                               is the vault row chat/llm_gateway/api_key
-  #                               (`agnes admin ai-key set --chat-gateway`),
-  #                               never this file. Replaces the deprecated
-  #                               LLM_DISPATCHER_URL, which it ignores; boot
-  #                               refuses it next to llm.auth=
-  #                               workload_identity. See docs/llm-routing.md.
   # llm:
   #   auth: api_key
   #   provider: anthropic         # anthropic (default) | vertex | gateway
@@ -1552,9 +1505,16 @@ data_apps:
   allow_same_origin: false
   default_idle_timeout_s: 1800
   default_sleep_mode: recreate  # recreate | pause
+  stop_paused_after_s: 14400
   default_mem_limit: 1g
   default_cpus: 1.0
   max_apps_per_user: 3
+  # Code tab limits, read on every call.
+  code_open_max_bytes: 524288          # largest file the Code tab opens as text
+  code_tree_max_entries: 5000          # files listed before the tree says it was cut
+  code_upload_max_file_bytes: 5242880  # largest single uploaded file
+  code_upload_max_bytes: 26214400      # total size of one upload
+  code_upload_max_files: 500           # files in one upload
   # Container-hardening posture, instance-wide (not per-app overridable).
   # `cap_drop: ALL` and `no-new-privileges` are always applied and have no
   # knob. Only these two are configurable:
@@ -1646,6 +1606,7 @@ graph:
   # A second distinct dst becomes a `single_valued_conflict` review item on
   # the collection detail page instead of silently picking one.
   single_valued_edges: ["owned_by", "for_client"]
+  facet_types: []
   library_read_timeout_s: 20
   exact_answers: false
   typed_values: false
@@ -1653,7 +1614,6 @@ graph:
   document_status_attributes: ["document_status", "doc_status", "status"]
   provisional_document_statuses: ["draft", "proposed", "superseded"]
   document_status_routes: ["source", "node", "status_line", "heading", "filename"]
-  type_first_edges: false
   source_anchors_document_mode: false
   aggregate_max_concurrent: 4
 
@@ -1800,6 +1760,7 @@ extraction:
   # lease is derived from this value plus a margin.
   timeout_s: 3600
   folder_reindex_timeout_s: 900
+  retry_replay_budget_s: 900
   # Built-in crawler tuning.
   crawler:
     # Per-file size cap in MB; larger files are skipped AND counted in the
@@ -2419,13 +2380,12 @@ studio:
 
 # Agent execution profiles — the operator's bounds on what an agent's owner
 # may set per agent (GET|PUT /api/v1/agents/{agent_id}/execution-profile,
-# `agnes agent profile set`): sandbox template, extra egress hosts (kai
-# engine, E2B backend only), turn cap, per-tool timeout, per-run USD budget.
-# A value above a ceiling is refused (422); lowering a ceiling clamps saved
-# profiles at their next run. Postgres app-state only. Each template name
-# must map to an image in chat.docker_images (docker provider) and/or
-# KAI_SANDBOX_IMAGES (kai sandbox gateway) or be an E2B template the engine
-# allowlists. See docs/cloud-chat.md -> "Agent execution profiles".
+# `agnes agent profile set`): sandbox template, extra egress hosts (the
+# hosts a workflow agent step may reach; chat follows chat.docker_egress_mode),
+# turn cap, per-tool timeout, per-run USD budget. A value above a ceiling is
+# refused (422); lowering a ceiling clamps saved profiles at their next run.
+# Postgres app-state only. Each template name must map to an image in
+# chat.docker_images. See docs/cloud-chat.md -> "Agent execution profiles".
 # agents:
 #   execution:
 #     allowed_templates: []          # e.g. ["python-heavy"]; empty = no template may be picked
@@ -2665,6 +2625,13 @@ studio:
 #   handover:                         # bulk reassign of a leaver's artifacts; editable in
 #                                     # /admin/server-config, read per call
 #     request_budget_s: 20            # seconds one request keeps starting new artifacts
+#   readable_link:                    # slowdown of readable links (/a/<words>) and their API
+#                                     # lookup; editable in /admin/server-config, read per call
+#     burst: 100                      # lookups per client address and per account at once
+#     refill_seconds: 2               # then one more every this many seconds
+#     max_wait_seconds: 2             # a slowed-down lookup waits this long, then 429
+#     max_waiters: 200                # most waiting lookups in one app process
+#     idle_ttl_seconds: 600           # an unused allowance is forgotten after this
 #   engagement:                       # time and scroll on public links of artifacts with Access
 #                                     # analytics on; editable in /admin/server-config, read per call
 #     idle_seconds: 60                # no input for this long stops active time

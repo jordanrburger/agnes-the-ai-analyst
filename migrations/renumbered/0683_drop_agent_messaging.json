@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0683_chat_message_reactions",
+    "0684_data_apps_stop_paused_after",
+    "0685_data_apps_asleep_since"
+  ],
+  "stamp": "0686_drop_agent_messaging"
+}

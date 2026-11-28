@@ -31,7 +31,7 @@ SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$")
 # `${DATA_DIR}/apps/<slug>` — so for slug "git" those two are the same path, and
 # `_rmtree_config_dir` deleting "this app's config" would take every other
 # app's git history with it.
-RESERVED_SLUGS = frozenset({"detail", "git"})
+RESERVED_SLUGS = frozenset({"detail", "git", "view"})
 LIVE_BRANCH = "agnes-live"
 #: The bridge a hosted app's container joins. It is `internal: true`, so the
 #: container has NO default route: what it can reach is what is attached to
@@ -251,7 +251,17 @@ def job_config_dir(data_dir: str, run_id: str) -> str:
     return f"{data_dir}/apps/{JOBS_CONFIG_SUBDIR}/{run_id}"
 
 
-def build_job_spec(app_row: dict, job: Mapping[str, Any], *, run_id: str, defaults: dict, data_dir: str) -> dict:
+def build_job_spec(
+    app_row: dict,
+    job: Mapping[str, Any],
+    *,
+    run_id: str,
+    defaults: dict,
+    data_dir: str,
+    params: Mapping[str, Any] | None = None,
+) -> dict:
+    from src.workflows.param_schema import FILE_ENV, FILE_PATH, env_for
+
     web = build_container_spec(app_row, defaults=defaults, data_dir=data_dir)
     slug = app_row["slug"]
     shared = ("image", "network", "internal_network", "cache_volume", "mem_limit", "cpus", "pids_limit")
@@ -268,6 +278,8 @@ def build_job_spec(app_row: dict, job: Mapping[str, Any], *, run_id: str, defaul
         "env": {
             "PYTHONUNBUFFERED": "1",
             **web["env"],
+            **env_for(params or {}),
+            FILE_ENV: FILE_PATH,
             "AGNES_JOB_NAME": str(job["name"]),
             "AGNES_JOB_RUN_ID": run_id,
             "AGNES_JOB_SHA": str(job["sha"]),
@@ -303,6 +315,8 @@ def build_container_spec(app_row: dict, *, defaults: dict, data_dir: str) -> dic
     # Which mode the app runs in — `viewer` means the proxy also sends
     # `X-Agnes-Viewer-Token` and the app should query with it.
     env["AGNES_DATA_IDENTITY"] = data_identity_of(app_row)
+    env["AGNES_RUN_MODE"] = "draft" if app_row.get("is_draft") else "live"
+    env.pop("KBC_APP_MODE", None)
     env.update(egress_env(defaults))
     image = defaults["runtime_image"]
     if app_row.get("runtime_tag"):

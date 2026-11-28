@@ -107,7 +107,8 @@ Copy it into the app's managed
 repo **before** writing a single line of real code,
 then immediately call `data_app_deploy(draft_slug, mode="dev")`. This boots
 the container and warms `npm install` while you write the real
-`src/App.tsx` / `server/index.ts` — HMR picks up your edits from there. Do
+`src/App.tsx` / `server/index.ts`. From then on every push to the draft's
+branch restarts the draft by itself, so a code change needs no redeploy. Do
 not wait for "real" code before the first deploy; a cold first deploy racing
 `npm install` is exactly the failure mode this cadence avoids.
 
@@ -121,6 +122,15 @@ draft, set the clone's remote the way section 0b says for your sandbox: with
 credential (the relay port changes on every runner start, and a credential
 URL would put a push token into the conversation); with it empty, use the URL
 from `data_app_git_credential(slug)`.
+
+People edit the same draft from the app's Code tab while you work, and each of
+their saves is a commit on the draft's branch. So **pull before you edit**
+(`git -C app-repo pull --rebase`) at the start of every turn that changes code;
+a turn that opens with an Agnes note listing what someone saved to the draft
+means your clone is behind. When a push is rejected as non-fast-forward,
+someone saved in between: pull, rebase your commits onto theirs, and push
+again. Keep their change where your commit touches the same lines, and never
+force-push a draft.
 
 ## 3. Preview cadence
 
@@ -151,9 +161,11 @@ If the user asks for changes, keep iterating on the draft branch and re-open
 the live preview when ready. If they publish, follow
 `references/promote-flow.md`.
 
-Use `agnes_data_app_refresh(slug)` after a dependency change or a `mode=dev`
-redeploy (HMR does not pick those up); ordinary `src/**`/`server/**` edits
-don't need it. Call `agnes_data_app_close(slug)` before tearing down a draft
+A push to the draft's branch restarts the draft by itself within a few seconds,
+and the preview pane reloads when your turn ends, so never tell the person a
+code change needs a redeploy. Redeploy with `data_app_deploy(draft_slug,
+mode="dev")` only after a dependency change, then call
+`agnes_data_app_refresh(slug)`. Call `agnes_data_app_close(slug)` before tearing down a draft
 (`data_app_delete_draft`) so the pane never points at a deleted app.
 
 ## 3b. After Publish: who should see it
@@ -357,13 +369,25 @@ a `503 data_app_files_unavailable` is a message for the user, not a retry. See
 Credentials the app needs for another system arrive in the container as
 **environment variables**, never in the repo: read `process.env.NAME` (or
 `os.environ["NAME"]`) at request time, and never log or return it (section 8).
-You cannot set a secret's value yourself, by design. Tell the user to run
+You cannot set a secret's value yourself, by design, and you never ask the user
+to paste one into the chat. In the web chat, call
+`agent_secret_offer(kind="data_app_secret", ref="<slug>/NAME")` once per secret
+the app needs: its card opens a secure form in the user's browser that stores the
+value with the app, asks whether it is a service token (recommended) or a
+personal access token and who owns it, and then offers the redeploy. Say in one
+sentence what the card does. The app's page, `/apps/detail/<slug>`, section
+**Variables & secrets**, does the same outside the chat, for a draft too: the
+person adds the variable there with **Secret** switched on, and a draft's section
+also offers **Copy from live** for the names the live app has. Only in a terminal
+session, where that tool is missing, tell the user to run
 `agnes app secrets set <slug> NAME` (the CLI asks for the value with hidden
-input), and use `data_app_secrets_list(slug)` to see which names exist. A new or
+input). Use `data_app_secrets_list(slug)` to see which names exist. A new or
 changed secret reaches the running app only after a redeploy. Plain,
 non-sensitive configuration can be changed with `data_app_set_settings(slug,
 env={...})` (visible to the owner and admins, so never a credential); names
-starting `AGNES_` are reserved. `idle_timeout_s` and `sleep_mode` apply live,
+starting `AGNES_` are reserved. Set only values the person gave you or you read
+from a source in this conversation; a value you inferred, such as an address
+derived from another address, waits until the person confirms it. `idle_timeout_s` and `sleep_mode` apply live,
 `env` needs a redeploy (`redeploy_required` in the answer).
 
 ## 12. Scheduled jobs
@@ -373,6 +397,60 @@ tables), declare jobs in `agnes-config/jobs.json`; each run is a one-off
 container from the deployed code with the app's secrets and its own token.
 Read `references/jobs.md` before writing one, and print a short last line:
 it becomes the run's summary.
+
+A run started from a draft gets `AGNES_RUN_MODE=draft` (a live run gets
+`live`), but it still writes to the real systems it opens, with whatever
+secrets the draft holds. When the variable is `draft`, skip every write
+outside the app (a webhook, a message, an export to another system) or
+redirect it to a test target, and say in the summary line that it was
+skipped.
+
+## 13. Agent description
+
+An app that agents should read ships `agnes-config/views.json`. Start from the
+template in `references/agent-views.md`, never from memory, so every app has
+the same shape. Then finish the setup yourself by tool call: publish,
+`data_app_agent_access_set(slug, enabled=true)` (the owner approves the card),
+`data_app_agent_access_sync(slug)`, and `data_app_agent_info(slug)` until it
+answers `ready`. A failed sync lists its `problems`: fix them, deploy, sync
+again. Repeat the sync and the `ready` check after every later deploy of an
+app with agent access on, whether or not `views.json` changed. Never ask the
+person to click anything for it.
+
+## 14. After it works: alerts, query cache, cost
+
+- **Alerts.** When the admin has Alerts on, tell the owner they can be told about
+  a deploy that succeeded or failed and about app errors (bell, Telegram, Slack
+  channel, signed webhook). `data_app_alerts_set` or `agnes app alerts set <slug>`
+  sets the events, the bell and Telegram; Slack channels and webhooks are added
+  separately with `data_app_alert_slack_channel_add` and
+  `data_app_alert_webhook_add` (CLI: `alerts slack add`, `alerts webhook add`).
+  Try it with `data_app_alerts_test`, and read
+  `data_app_alerts_deliveries` if nothing arrives. Never ask for or store a
+  webhook secret in the app's code; it is shown once. Drafts and linked apps have
+  no alerts.
+- **Query cache.** The same query by the same reader can be reused while the data
+  it reads is unchanged (default 60 seconds), and identical simultaneous queries
+  share one run. Queries over remote or internal tables are not stored, and
+  nondeterministic queries are not shared. Keep an app's queries stable and
+  parameterised instead of building a new string per request, and do not rely on
+  a result being fresh within that window.
+- **Query cost.** `data_app_query_cost` (or `agnes app query-cost <slug>`) shows
+  how long an app's queries ran and how much they scanned. Read it before
+  shipping a dashboard that runs many queries per page load. Per-person
+  attribution applies only to an app whose data identity is viewer; an app that
+  reads as its owner shows its usage under the owner. It names the people behind
+  the queries, so tell users it is recorded.
+
+## 15. Signals: what needs a person
+
+When the app watches something (a check, an approval queue, a KPI with a
+target), make it tell people: declare kinds of signal under `signals` in
+`agnes-config/views.json` and report what is open from a scheduled job, so it
+works while the app sleeps. Each open signal is an item in the person's Inbox
+and under Needs you on Home, and it resolves when the app stops reporting it.
+Ask the person which findings need someone to act, publish only those, and
+read `references/signals.md` before writing any of it.
 
 ## References
 
@@ -387,5 +465,11 @@ it becomes the run's summary.
 - `references/caching.md` — caching `runQuery` results (TTL, owner identity
   only, refresh), replacing the Keboola-specific caching guide.
 - `references/promote-flow.md` — the exact draft→prod git sequence.
+- `references/agent-reads.md` — letting agents read the app's own data live, without a copy in the catalog.
 - `references/jobs.md` — the `agnes-config/jobs.json` format, what a job's
   container gets, and how its runs are recorded.
+- `references/agent-views.md` — the `agnes-config/views.json` template and rules
+  (views, metrics, charts, tabs, actions, UI targets).
+- `references/signals.md` — telling people what needs them: kinds in
+  `agnes-config/views.json`, reporting open signals from a scheduled job,
+  the optional read-only source action, and how people choose what they see.

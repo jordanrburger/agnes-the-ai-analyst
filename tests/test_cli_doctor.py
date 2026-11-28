@@ -199,6 +199,50 @@ class TestDegradedServerSection:
         assert "not logged in" in content.lower()
 
 
+def _chained_exception(depth):
+    exc = None
+    for i in range(depth):
+        try:
+            raise RuntimeError(f"layer {i}") from exc
+        except RuntimeError as e:
+            exc = e
+    return exc
+
+
+class TestRecentErrors:
+    def test_a_long_last_entry_keeps_its_header_and_its_exception(self, tmp_env):
+        from cli.client import _log_traceback
+
+        _log_traceback(_chained_exception(2), context="GET /api/catalog")
+        _log_traceback(_chained_exception(20), context="POST /api/query")
+        assert len((tmp_env / "config" / "last-error.log").read_text().splitlines()) > 80
+        with patch("cli.commands.doctor.api_get", side_effect=_route()):
+            result = runner.invoke(app, ["doctor"])
+        assert result.exit_code == 0, result.output
+        content = _bundle_file(tmp_env).read_text()
+        first = re.search(r"^=== \S+ GET /api/catalog ===$", content, re.M)
+        last = re.search(r"^=== \S+ POST /api/query ===$", content, re.M)
+        assert first and last and first.start() < last.start()
+        assert "RuntimeError: layer 19" in content
+        assert "POST /api/query" in result.output
+
+    def test_a_headerless_prefix_is_kept_without_a_made_up_header(self, tmp_env):
+        (tmp_env / "config" / "last-error.log").write_text(
+            '  File "x.py", line 1, in f\nValueError: cut off\n\n=== 2026-11-24T17:00:00Z GET /api/pull ===\n'
+            "Traceback (most recent call last):\nhttpx.ReadTimeout: The read operation timed out\n"
+        )
+        with patch("cli.commands.doctor.api_get", side_effect=_route()):
+            result = runner.invoke(app, ["doctor", "--json"])
+        assert result.exit_code == 0, result.output
+        errors = json.loads(result.output)["client"]["recent_errors"]
+        assert [(e["time"], e["context"]) for e in errors["entries"]] == [
+            (None, None),
+            ("2026-11-24T17:00:00Z", "GET /api/pull"),
+        ]
+        assert errors["entries"][0]["lines"][-1] == "ValueError: cut off"
+        assert errors["entries"][1]["lines"][-1] == "httpx.ReadTimeout: The read operation timed out"
+
+
 class TestRedaction:
     def test_token_value_never_reaches_the_bundle(self, tmp_env):
         (tmp_env / "config" / "last-error.log").write_text(
@@ -255,6 +299,21 @@ class TestRedaction:
             result = runner.invoke(app, ["doctor", "--json"])
         assert result.exit_code == 0, result.output
         assert SENTINEL_TOKEN not in result.output
+
+    def test_the_section_an_issue_report_attaches_is_scrubbed_and_bounded(self, tmp_env):
+        from cli.commands.issue import _doctor_client_section
+
+        long_entry = "".join(f"  frame {i} {'x' * 280}\n" for i in range(40))
+        (tmp_env / "config" / "last-error.log").write_text(
+            "".join(f"=== 2026-11-24T17:00:0{n}Z GET /api/old{n} ===\n{long_entry}" for n in range(4))
+            + f"=== 2026-11-24T17:00:09Z GET /api/pull ===\n{long_entry}Authorization: Bearer {SENTINEL_TOKEN}\n"
+        )
+        with patch("cli.commands.doctor.api_get", side_effect=_route()):
+            section = _doctor_client_section()
+        assert SENTINEL_TOKEN not in json.dumps(section)
+        entries = section["recent_errors"]["entries"]
+        assert entries[-1]["context"] == "GET /api/pull"
+        assert len(json.dumps(section).encode()) < 32 * 1024
 
 
 class TestBundleFilename:
@@ -338,38 +397,6 @@ class TestSupportMirrorSection:
         text = _bundle_file(tmp_env).read_text()
         assert "not reported by this server" in text
         assert "crashed" not in text
-
-
-class TestLocalChatSandboxesSection:
-    def _render(self, tmp_path, section):
-        payload = {**SUPPORT_PAYLOAD, "kai_sandboxes": section}
-        with patch("cli.commands.doctor.api_get", side_effect=_route_with(payload)):
-            result = runner.invoke(app, ["doctor"])
-        assert result.exit_code == 0, result.output
-        return _bundle_file(tmp_path).read_text()
-
-    def test_counts_and_limit_are_listed_with_the_server_verdict(self, tmp_env):
-        text = self._render(tmp_env, {"status": "warning", "running": 3, "paused": 17, "max_total": 20})
-        assert "### Local chat sandboxes" in text
-        assert "[WARN] 3 running, 17 paused, 0 stopped (limit 20)" in text
-
-    def test_a_disabled_limit_is_named(self, tmp_env):
-        text = self._render(tmp_env, {"status": "ok", "running": 1, "paused": 2, "max_total": 0})
-        assert "[OK] 1 running, 2 paused, 0 stopped (limit none)" in text
-
-    def test_stopped_sandboxes_are_listed(self, tmp_env):
-        text = self._render(tmp_env, {"status": "ok", "running": 1, "paused": 2, "stopped": 9, "max_total": 20})
-        assert "[OK] 1 running, 2 paused, 9 stopped (limit 20)" in text
-
-    def test_a_gateway_that_is_not_there_says_why(self, tmp_env):
-        text = self._render(tmp_env, {"status": "info", "detail": "the local sandbox gateway is not configured"})
-        assert "the local sandbox gateway is not configured" in text
-
-    def test_a_server_without_the_section_prints_no_heading(self, tmp_env):
-        with patch("cli.commands.doctor.api_get", side_effect=_route_with(SUPPORT_PAYLOAD)):
-            result = runner.invoke(app, ["doctor"])
-        assert result.exit_code == 0, result.output
-        assert "Local chat sandboxes" not in _bundle_file(tmp_env).read_text()
 
 
 class TestTelemetrySection:

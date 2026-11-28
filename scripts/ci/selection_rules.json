@@ -191,6 +191,7 @@
         "cli/commands/chat.py",
         "cli/commands/library.py",
         "cli/commands/notifications.py",
+        "cli/commands/profile.py",
         "cli/commands/search.py",
         "cli/commands/status.py",
         "app/api/agent_conversations.py",

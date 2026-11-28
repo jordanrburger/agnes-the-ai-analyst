@@ -1,3 +1,4 @@
+import { autopilotOn } from '../../../../features/improvement/autopilot'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
@@ -22,12 +23,13 @@ import {
   TARGET_NOT_ACTIVE,
 } from '../../../../features/improvement/decide'
 import { RejectDialog } from '../../../../features/improvement/RejectDialog'
+import { PassToOwnersDialog } from '../../../../features/improvement/PassToOwnersDialog'
 import { SkillPublishDialog } from '../../../../features/improvement/SkillPublishDialog'
 import {
+  businessOwnerRoutingOn,
   itemPath,
   proposalPath,
   reviewRoles,
-  reviewStatusOn,
   teamHintOn,
 } from '../../../../features/improvement/paths'
 import { reviewKinds } from '../../../../features/improvement/proposalList'
@@ -74,7 +76,7 @@ export const Route = createFileRoute('/admin/improvement/proposals/$proposal_id'
   component: ProposalRoute,
 })
 
-type Dialog = 'approve' | 'reject' | 'edit' | 'retarget' | 'promote' | 'merge' | null
+type Dialog = 'approve' | 'reject' | 'edit' | 'retarget' | 'promote' | 'merge' | 'pass' | null
 
 const decisionMessage = (
   decision: Decision,
@@ -116,8 +118,7 @@ function ProposalRoute() {
     enabled: dialog === 'merge',
   })
   const isAdmin = bootstrap.user.is_admin
-  const statusOn = reviewStatusOn(bootstrap)
-  const checksLead = bootstrap.switches?.learned_check_results === true
+  const checksLead = !autopilotOn(bootstrap) && bootstrap.switches?.learned_check_results === true
   const reviewHref = reviewListHref(search)
 
   const nextInFilter = async (current: Proposal) => {
@@ -127,8 +128,7 @@ function ProposalRoute() {
       queryFn: client.domains,
     })
     const roles = reviewRoles(bootstrap)
-    const stateFacet = statusOn ? 'status' : 'check'
-    const facets = reviewFacets(known, reviewKinds(roles), 'open', undefined, stateFacet)
+    const facets = reviewFacets(known, reviewKinds(roles), 'open', undefined, 'status')
     return nextWaitingProposal(client, roles, { search, facets }, current)
   }
 
@@ -272,6 +272,16 @@ function ProposalRoute() {
     onError: failed('Could not co-sign it'),
   })
 
+  const passToOwners = useMutation({
+    mutationFn: (reason: string) => client.passToOwners(proposal_id, reason),
+    onSuccess: () => {
+      setDialog(null)
+      toast('Sent to the Decision Owners. They see it first.', 'success')
+      return refresh()
+    },
+    onError: failed('Could not send it to the Decision Owners'),
+  })
+
   const handlers: ProposalHandlers = {
     isAdmin,
     skillApply: reviewRoles(bootstrap).skillApply,
@@ -279,7 +289,8 @@ function ProposalRoute() {
     cosign: (domainId) => {
       if (!cosign.isPending) cosign.mutate(domainId)
     },
-    readable: statusOn,
+    passToOwners:
+      businessOwnerRoutingOn(bootstrap) && !isAdmin ? () => setDialog('pass') : undefined,
     approveLabel: proposal.data
       ? retiredTargetApproveLabel(proposal.data, current.data ?? null)
       : undefined,
@@ -312,7 +323,6 @@ function ProposalRoute() {
           current: current.data ?? null,
           isAdmin,
           skillApply: handlers.skillApply,
-          readable: statusOn,
         })
       }
       aside={(p) => proposalAside(p, domains.data ?? [], teamHintOn(bootstrap))}
@@ -387,6 +397,12 @@ function ProposalRoute() {
           )}
         </>
       )}
+      <PassToOwnersDialog
+        open={dialog === 'pass'}
+        busy={passToOwners.isPending}
+        onCancel={() => setDialog(null)}
+        onConfirm={(reason) => passToOwners.mutate(reason)}
+      />
       <RejectDialog
         open={dialog === 'reject'}
         gap={gap}

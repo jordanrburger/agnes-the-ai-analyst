@@ -1,41 +1,71 @@
-import type { WorkflowShow } from './types'
+import { stepsOf } from './editor/ops'
+import { stepLabel } from './present'
+import type { Definition, WorkflowShow } from './types'
 
 export const DESIGNER_PARAM = 'designer'
+export const ASK_PARAM = 'ask'
 export const WORKFLOW_SAVED_MESSAGE = 'agnes:workflow-saved'
 export const WORKFLOW_TURN_END_MESSAGE = 'agnes:workflow-turn-end'
-export const DESIGNER_POLL_MS = 10_000
+export const WORKFLOW_RENAMED_MESSAGE = 'agnes:workflow-renamed'
 
-export function canDesign(show: WorkflowShow | undefined): boolean {
+const firstAsks = new Map<string, string>()
+
+export function handFirstAsk(artifactId: string, text: string): void {
+  firstAsks.set(artifactId, text)
+}
+
+export function takeFirstAsk(artifactId: string): string | null {
+  const text = firstAsks.get(artifactId) ?? null
+  firstAsks.delete(artifactId)
+  return text
+}
+
+export function canDesign(show: WorkflowShow | undefined, isAdmin = false): boolean {
   return (
     show !== undefined &&
     show.can_manage === true &&
     show.deputy_view !== true &&
-    show.artifact_status !== 'trashed'
+    show.artifact_status !== 'trashed' &&
+    (show.instance !== true || isAdmin)
   )
 }
 
-export function designerChatSrc(artifactId: string): string {
-  const params = new URLSearchParams({ embedded: '1', workflow: artifactId })
-  return `/chat?${params.toString()}`
+export function stepAsk(name: string, title: string): string {
+  return `Change the step “${title}” (\`${name}\`): `
+}
+
+export function askAbout(show: WorkflowShow, name: string): string | null {
+  const body = stepsOf(show.version?.definition as Definition | undefined).get(name)
+  return body ? stepAsk(name, stepLabel(name, body)) : null
+}
+
+export function askedStep(searchStr: string): string | null {
+  return new URLSearchParams(searchStr).get(ASK_PARAM) || null
 }
 
 export function designerRequested(searchStr: string): boolean {
   return new URLSearchParams(searchStr).get(DESIGNER_PARAM) === '1'
 }
 
-export function withDesigner(pathname: string, searchStr: string, on: boolean): string {
-  const params = new URLSearchParams(searchStr)
-  if (on) params.set(DESIGNER_PARAM, '1')
-  else params.delete(DESIGNER_PARAM)
+function href(pathname: string, params: URLSearchParams): string {
   const rest = params.toString()
   return rest ? `${pathname}?${rest}` : pathname
 }
 
-export function isWorkflowSignal(message: Record<string, unknown>, artifactId: string): boolean {
-  return (
-    (message.type === WORKFLOW_SAVED_MESSAGE || message.type === WORKFLOW_TURN_END_MESSAGE) &&
-    message.artifactId === artifactId
-  )
+export function designerHref(pathname: string, searchStr: string): string {
+  const params = new URLSearchParams(searchStr)
+  params.delete('tab')
+  params.delete(ASK_PARAM)
+  params.set(DESIGNER_PARAM, '1')
+  return href(pathname, params)
+}
+
+export function withoutDesigner(pathname: string, searchStr: string, toDiagram: boolean): string {
+  const params = new URLSearchParams(searchStr)
+  params.delete(DESIGNER_PARAM)
+  params.delete(ASK_PARAM)
+  if (toDiagram) params.delete('tab')
+  return href(pathname, params)
 }
 
 export function savedVersionOf(
@@ -47,26 +77,6 @@ export function savedVersionOf(
   return typeof version === 'number' && Number.isInteger(version) && version > 0 ? version : null
 }
 
-export interface SavedBar {
-  target: number
-  newer: boolean
-}
-
-export function savedBarFor(saved: number | null, head: number | null): SavedBar | null {
-  if (saved === null) return null
-  if (head !== null && head > saved) return { target: head, newer: true }
-  return { target: saved, newer: false }
-}
-
 export function headVersion(show: WorkflowShow): number | null {
   return show.version?.version_number ?? show.versions[0]?.version_number ?? null
-}
-
-export function versionLine(show: WorkflowShow): string {
-  const head = headVersion(show)
-  if (head === null) return 'No version saved yet'
-  const active = show.active_version
-  if (active === head) return `Version ${head} · active`
-  if (active === null || active === undefined) return `Version ${head}, not active`
-  return `Version ${head}, not active · version ${active} is active`
 }

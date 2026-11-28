@@ -2,7 +2,7 @@
 
 §E of ``docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md``:
 the owner's narrowing of how this agent's runs execute — sandbox template,
-extra egress hosts (kai engine only), max turns, per-tool timeout and a
+extra egress hosts, max turns, per-tool timeout and a
 per-run USD budget. Every value is bounded by the operator's
 ``agents.execution`` policy (``app/agent_execution_policy.py``), refused above
 a ceiling at write time and clamped to the current ceiling at enforcement

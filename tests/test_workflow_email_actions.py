@@ -26,7 +26,7 @@ def _plan(**content) -> EffectPlan:
         "reply_to": ["ann@example.invalid", REPLY],
         "reply_address": REPLY,
         "mailbox": MAILBOX,
-        "footer": "Sent by Agnes on behalf of Ann. Replies are also received by Agnes.",
+        "footer": "Sent by a workflow in Agnes on behalf of Ann. Replies go to Ann and to Agnes.",
         "from_display": "Ann via Agnes",
         "from_address": "noreply@agnes.invalid",
         "message_id": MESSAGE_ID,
@@ -403,11 +403,24 @@ def test_the_token_is_the_same_across_workers_with_the_same_signing_secret(plann
     assert first == second
 
 
-@pytest.mark.parametrize("template", ["", "agnes-replies@agnes.invalid", "agnes-replies!{token}@agnes.invalid"])
-def test_a_send_without_usable_reply_routing_is_refused(planning, monkeypatch, template):
+@pytest.mark.parametrize(
+    ("template", "reads"),
+    [("", True), ("agnes-replies@agnes.invalid", False), ("agnes-replies!{token}@agnes.invalid", False)],
+)
+def test_a_send_without_usable_reply_routing_is_refused(planning, monkeypatch, template, reads):
     monkeypatch.setattr(rm, "reply_address_template", lambda: template)
+    monkeypatch.setattr(email, "reads_replies", lambda ctx: reads)
     with pytest.raises(ActionBlocked):
         email.EmailSend().plan(_planning_ctx())
+
+
+def test_a_workflow_that_only_sends_mails_without_a_reply_address_when_none_is_set(planning, monkeypatch):
+    monkeypatch.setattr(rm, "reply_address_template", lambda: "")
+    monkeypatch.setattr(email, "reads_replies", lambda ctx: False)
+    content = email.EmailSend().plan(_planning_ctx()).payload["input"]
+    assert content["reply_to"] == ["ann@example.invalid"]
+    assert content["reply_address"] == "" and content["mailbox"] == ""
+    assert "Replies" not in content["footer"]
 
 
 def test_a_lost_lease_while_saving_the_record_stops_the_send(send_ready, monkeypatch):

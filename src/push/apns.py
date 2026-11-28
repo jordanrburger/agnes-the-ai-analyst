@@ -47,6 +47,8 @@ class ApnsRequest:
     collapse_id: str
     expiration: int
     apns_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    push_type: str = "alert"
+    priority: int = 10
 
 
 @dataclass(frozen=True)
@@ -70,16 +72,138 @@ def build_payload(
     kind: str,
     registration_id: str,
     registration_generation: int,
+    request_id: str | None = None,
+    badge: int | None = None,
+    badge_as_of: int | None = None,
+    subtitle: str | None = None,
+    category: str | None = None,
+    interruption_level: str | None = None,
+    relevance_score: float | None = None,
+    deadline: int | None = None,
+    notification_id: str | None = None,
+    delivery_id: str | None = None,
 ) -> dict:
     clipped = " ".join(title.split())[:TITLE_MAX] or "Agnes"
-    return {
+    payload: dict[str, Any] = {
         "aps": {
             "alert": {"title": clipped, "body": body},
             "sound": "default",
             "thread-id": thread_id,
+            "mutable-content": 1,
         },
         "session_id": session_id,
         "kind": kind,
+        "registration_id": registration_id,
+        "registration_generation": registration_generation,
+    }
+    if delivery_id:
+        payload["delivery_id"] = delivery_id
+    if badge is not None:
+        payload["aps"]["badge"] = badge
+        if badge_as_of is not None:
+            payload["agnes_badge"] = badge
+            payload["agnes_badge_as_of"] = badge_as_of
+    if request_id:
+        payload["request_id"] = request_id
+        payload["chat_id"] = session_id
+    if subtitle is not None:
+        payload["aps"]["alert"] = {"title": clipped, "subtitle": subtitle, "body": body}
+    if category is not None:
+        payload["aps"]["category"] = category
+    if interruption_level is not None:
+        payload["aps"]["interruption-level"] = interruption_level
+    if relevance_score is not None:
+        payload["aps"]["relevance-score"] = relevance_score
+    if deadline is not None:
+        payload["deadline"] = deadline
+    if notification_id is not None:
+        payload["notification_id"] = notification_id
+    return payload
+
+
+def build_inbox_payload(
+    *,
+    title: str,
+    subtitle: str,
+    body: str,
+    thread_id: str,
+    needs_you: bool,
+    category: str,
+    interruption_level: str,
+    relevance_score: float,
+    delivery_id: str,
+    notification_id: str | None,
+    registration_id: str,
+    registration_generation: int,
+    kind: str = "inbox",
+    notification_generation: int | None = None,
+    badge: int | None = None,
+    badge_as_of: int | None = None,
+    deadline: int | None = None,
+) -> dict:
+    aps: dict[str, Any] = {
+        "alert": {"title": " ".join(title.split())[:TITLE_MAX] or "Agnes", "subtitle": subtitle, "body": body},
+        "thread-id": thread_id,
+        "mutable-content": 1,
+        "category": category,
+        "interruption-level": interruption_level,
+        "relevance-score": relevance_score,
+    }
+    if needs_you:
+        aps["sound"] = "default"
+    payload: dict[str, Any] = {
+        "aps": aps,
+        "delivery_id": delivery_id,
+        "kind": kind,
+        "registration_id": registration_id,
+        "registration_generation": registration_generation,
+    }
+    if notification_id is not None:
+        payload["notification_id"] = notification_id
+        payload["notification_generation"] = notification_generation
+    if badge is not None:
+        aps["badge"] = badge
+        if badge_as_of is not None:
+            payload["agnes_badge"] = badge
+            payload["agnes_badge_as_of"] = badge_as_of
+    if deadline is not None:
+        payload["deadline"] = deadline
+    return payload
+
+
+def build_inbox_retract_payload(
+    *, notification_id: str, notification_generation: int | None, registration_id: str, registration_generation: int
+) -> dict:
+    return {
+        "aps": {"content-available": 1},
+        "agnes_kind": "retract",
+        "kind": "retract",
+        "notification_id": notification_id,
+        "notification_generation": notification_generation,
+        "registration_id": registration_id,
+        "registration_generation": registration_generation,
+    }
+
+
+def inbox_thread_id(registration_id: str, registration_generation: int, area: str) -> str:
+    digest = hashlib.sha256(area.encode()).hexdigest()[:16]
+    return f"{registration_id}:{registration_generation}:{digest}"
+
+
+def card_thread_id(session_id: str, request_id: str) -> str:
+    return f"{session_id}:{request_id}"
+
+
+def build_retract_payload(
+    *, thread_id: str, session_id: str, request_id: str, registration_id: str, registration_generation: int
+) -> dict:
+    return {
+        "aps": {"content-available": 1, "thread-id": thread_id},
+        "agnes_kind": "retract",
+        "request_id": request_id,
+        "chat_id": session_id,
+        "session_id": session_id,
+        "kind": "retract",
         "registration_id": registration_id,
         "registration_generation": registration_generation,
     }
@@ -180,12 +304,13 @@ class ApnsGateway:
         headers = {
             "authorization": f"bearer {token}",
             "apns-topic": request.topic,
-            "apns-push-type": "alert",
-            "apns-priority": "10",
+            "apns-push-type": request.push_type,
+            "apns-priority": str(request.priority),
             "apns-expiration": str(request.expiration),
-            "apns-collapse-id": request.collapse_id,
             "apns-id": request.apns_id,
         }
+        if request.collapse_id:
+            headers["apns-collapse-id"] = request.collapse_id
         future = _executor().submit(
             pool.client.post,
             f"/3/device/{request.device_token}",

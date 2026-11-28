@@ -25,14 +25,6 @@ Two files carry it:
 | `docker-compose.gcp-logging.yml` | puts every service on the `fluentd` driver, addressed at loopback |
 | `infra/modules/customer-instance/files/ops-agent-config.yaml` | the agent's receiver + the two processors that make the entries structured |
 
-The kai-agent turn engine (`kai-agent`, `kai-agent-migrate`, `kai-agent-pg`)
-is defined only in the module-written `docker-compose.kai-agent.yml`, so the
-overlay above cannot name it. When the overlay is armed, at boot or by a
-later auto-upgrade tick whose probe finds the collector, the same `logging`
-block is copied into each of those services
-(`agnes_kai_overlay_adopt_gcp_logging` in `scripts/ops/agnes-compose-file.sh`),
-so the engine's logs survive a container recreate like everything else's.
-
 ## Why not Docker's `gcplogs` driver
 
 It parses nothing. Each line is forwarded as an opaque string, so every entry

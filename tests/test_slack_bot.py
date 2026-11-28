@@ -97,7 +97,7 @@ class _RepoStub:
             slack_channel_id=row[3],
             slack_thread_ts=row[4],
             title=row[5],
-            started_at=row[6] or datetime.now(),
+            started_at=row[6] or datetime.now(UTC),
             last_message_at=row[7],
             message_count=int(row[8]) if row[8] is not None else 0,
             archived=bool(row[9]),
@@ -178,7 +178,6 @@ def test_slack_sink_rich_reply_streams_then_settles_into_a_card(monkeypatch):
         updates.append(blocks)
         return True
 
-    monkeypatch.setattr(sink_mod, "_rich_replies_on", lambda: True)
     monkeypatch.setattr(sink_mod, "_LIVE_FIRST_POST_SECONDS", 0.0)
     monkeypatch.setattr(sink_mod, "post_thread_reply_with_blocks", fake_post)
     monkeypatch.setattr(sink_mod, "update_message", fake_update)
@@ -254,6 +253,10 @@ def test_slack_card_shows_the_answer_card_number_and_basis():
     assert -1 not in positions and positions == sorted(positions)
     assert "https://agnes.test/catalog/t/finance_revenue" in rendered
     assert "source:" not in rendered
+
+    with_view = str(card_blocks(with_answer_card(build_reply_card(answer), sources, with_metric=False)))
+    assert "↑ 6% vs Q2 2026" not in with_view
+    assert "Based on: Q3 2026" in with_view
 
 
 def test_slack_sink_nudges_to_the_web_for_an_unattended_approval(monkeypatch):
@@ -959,7 +962,7 @@ class _FakeMgr:
             slack_channel_id=kw.get("slack_channel_id"),
             slack_thread_ts=kw.get("slack_thread_ts"),
             title=None,
-            started_at=datetime.now(),
+            started_at=datetime.now(UTC),
             last_message_at=None,
             message_count=0,
             archived=False,

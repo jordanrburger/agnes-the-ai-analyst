@@ -44,6 +44,20 @@ walk every `spa: true` entry.
 | `web/src/api/client.ts`, `web/src/api/schema.d.ts` | `openapi-fetch` client; the schema file is generated from `tests/snapshots/openapi.json` by `pnpm gen:api` — commit it, never edit it. |
 | `app/web/static/spa/` | Vite output. Gitignored; built by CI, the Docker `web` stage and `pnpm build` locally. |
 
+On a direct visit to the default Artifacts list, the app shell starts the first
+page request in the document head. The SPA can reuse that response once, when
+the generated list URL and the current identity fingerprint match. Filtered,
+saved and grouped views load through the page's regular query path.
+After Home has painted, the browser prepares the Artifacts route bundle and
+page settings during idle time. The shell includes the effective Space reader
+switch so Home can request the default list's first 50 rows in parallel with
+the settings request. The list can use those rows for 30 seconds if the identity
+and query still match.
+
+Shared KPI charts load their rendering code when a populated chart or sparkline
+is rendered. The chart reserves its height while loading and the accessible
+data table stays available if the rendering code cannot load.
+
 ## Adding a page
 
 A new page is a **new route**, and the gates iterate the `gate` records in
@@ -556,8 +570,8 @@ goes there so every page gets it at once. What the patterns already guarantee:
 | You write | You get |
 |---|---|
 | `IndexBody` as a `SectionCard` / `DetailSection` body (`data-table` or `ds-table`) | The table bleeds to the card's edges: no border, no radius, no inset; cell padding lines up with the card header. Do not wrap it in a `div`, or the bleed does not apply. |
-| `StateView` anywhere | One layer of padding, left-aligned. Inside a card or a table row it drops its own frame and becomes a line of text; `blocked` and `failed` keep their tone as a tinted line with a coloured left edge. |
-| An `Alert` (from `@keboola/design`) in a card body | No frame of its own: a tinted line with a coloured left edge in the alert's tone, like a `blocked` / `failed` `StateView`. |
+| `StateView` anywhere | One layer of padding, left-aligned. Inside a card or a table row it drops its own frame and becomes a line of text; `blocked` and `failed` keep their tone as a tinted line with the tone's icon and no border. |
+| An `Alert` (from `@keboola/design`) in a card body | No frame of its own: a tinted line in the alert's tone with its icon and no border, like a `blocked` / `failed` `StateView`. |
 | Several `<p>` / lists in a card body | 8 px between them. |
 | A plain `<a href>` without a class | The primary colour, underlined. |
 
@@ -566,7 +580,7 @@ feature or route file: the next page copies the patch, not the fix. The
 evidence of how often that has happened is `tw:m-0` in 31 files.
 
 `web/gates/layout.spec.ts` (`pnpm --dir web gates:layout`) renders every
-`spa: true` page and fails on three defects, each measured in the browser
+`spa: true` page and fails on four defects, each measured in the browser
 rather than read from the source:
 
 - **`ua-link`** — a visible link inside `#agnes-spa` painted in the browser's
@@ -576,6 +590,12 @@ rather than read from the source:
 - **`stacked-padding`** — the first line of text in a bordered box, in
   reading order, sits more than 40 px from its top or left edge, the
   signature of two padded layers.
+- **`heading-gap`** — the first line of text, image or control under an
+  `h1`, `h2` or `h3` starts less than 0.4 × the heading's font size below
+  the heading's last line (11 px under a 28 px title), the
+  [`heading-typography`](ux-principles/heading-typography.md) principle. It
+  reads the rendered lines, so an inline `style={{ margin: 0 }}` that beats a
+  `tw:mt-*` class fails like a missing margin.
 
 It runs as part of `pnpm gates` in CI (`frontend-gates.yml`). It has no
 allowlist: a finding is fixed in the pattern, or the pattern grows the

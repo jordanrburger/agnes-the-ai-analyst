@@ -34,6 +34,7 @@ RUN_TIME_LIMIT = "run_time_limit"
 JOB_LINK_IRRECONCILABLE = "job_link_irreconcilable"
 FEATURE_DISABLED = "feature_disabled"
 JOB_PARAMS_CHANGED = "job_params_changed"
+JOB_PARAMS_INVALID = "job_params_invalid"
 LINK_LOOKUP_FAILED = "link_lookup_failed"
 START_CHECK_FAILED = "start_check_failed"
 _FINISHED_CODES = {"failed": "job_failed", "timed_out": "job_timed_out", "lost": "job_lost"}
@@ -51,24 +52,52 @@ def _jobs() -> Any:
     return data_app_jobs_repo()
 
 
-def _content(rendered: Mapping[str, Any]) -> dict[str, str]:
+def _content(rendered: Mapping[str, Any]) -> dict[str, Any]:
     contract = contract_registry.REGISTRY[contract_registry.APP_JOB_CONTRACT]
     checked = validate_input(contract, rendered, limits={"app": 100, "job": 41})
-    return {"app": str(checked["app"]), "job": str(checked["job"])}
+    content: dict[str, Any] = {"app": str(checked["app"]), "job": str(checked["job"])}
+    if "params" in checked:
+        content["params"] = dict(checked["params"])
+    return content
 
 
-def _app_and_job(slug: str, job_name: str) -> tuple[dict[str, Any], dict[str, Any]]:
+def _checked_params(content: dict[str, Any], job: Mapping[str, Any]) -> dict[str, Any]:
+    from src.workflows.param_schema import check_values
+
+    values, problems = check_values(job.get("params"), content.get("params"))
+    if values is None:
+        raise ActionRefused(
+            f"the params do not fit job {content['job']!r}: {'; '.join(problems)}", code=JOB_PARAMS_INVALID
+        )
+    if "params" in content:
+        content["params"] = values
+    return content
+
+
+def _refusal(code: str, app: dict[str, Any] | None, slug: str, job_name: str, artifact_id: str) -> ActionRefused:
+    from src.workflows import job_grants
+
+    granted = (
+        job_grants.granted_label(job_grants.job_grant(artifact_id)) if code == job_grants.JOB_NOT_GRANTED else None
+    )
+    message = job_grants.refusal_message(code, app=job_grants.app_label(app, slug), job=job_name, granted=granted)
+    return ActionRefused(message, code=code)
+
+
+def _app_and_job(
+    slug: str, job_name: str, artifact_id: str, *, running: bool = True
+) -> tuple[dict[str, Any], dict[str, Any]]:
     from app.services.data_app_jobs import schedulable
     from src.repositories import data_apps_repo
 
     app = data_apps_repo().get_by_slug(slug)
     if app is None:
-        raise ActionRefused(f"no app {slug!r}", code=APP_NOT_RUNNABLE)
-    if not schedulable(app):
-        raise ActionRefused(f"the app {slug!r} is not deployed and running", code=APP_NOT_RUNNABLE)
+        raise _refusal(APP_NOT_RUNNABLE, None, slug, job_name, artifact_id)
+    if running and not schedulable(app):
+        raise _refusal(APP_NOT_RUNNABLE, app, slug, job_name, artifact_id)
     job = _jobs().get_job(app["id"], job_name)
     if job is None:
-        raise ActionRefused(f"the app {slug!r} declares no job {job_name!r}", code=JOB_NOT_FOUND)
+        raise _refusal(JOB_NOT_FOUND, app, slug, job_name, artifact_id)
     return app, job
 
 
@@ -77,7 +106,7 @@ def _check_start(ctx: StepContext, app: dict[str, Any], job_name: str) -> None:
 
     refusal = check_job_start(ctx.artifact_id, str(app["id"]), job_name)
     if refusal is not None:
-        raise ActionRefused(f"the job cannot start: {refusal}", code=refusal)
+        raise _refusal(refusal, app, str(app["slug"]), job_name, ctx.artifact_id)
 
 
 def _plan_for(ctx: StepContext, content: Mapping[str, Any]) -> EffectPlan:
@@ -88,9 +117,9 @@ def _plan_for(ctx: StepContext, content: Mapping[str, Any]) -> EffectPlan:
 def fresh_plan(ctx: StepContext) -> EffectPlan:
     require_switch()
     content = _content(rendered_input(ctx))
-    app, _ = _app_and_job(content["app"], content["job"])
+    app, job = _app_and_job(content["app"], content["job"], ctx.artifact_id, running=not ctx.dry_run)
     _check_start(ctx, app, content["job"])
-    return _plan_for(ctx, content)
+    return _plan_for(ctx, _checked_params(content, job))
 
 
 def _iso(value: Any) -> str | None:
@@ -166,11 +195,14 @@ class AppRunJob:
             fresh = fresh_plan(ctx)
             if payload_digest(fresh.payload) != payload_digest(plan.payload):
                 raise ActionRefused("the job changed between planning and starting", code=JOB_PARAMS_CHANGED)
-            app, job = _app_and_job(str(plan.payload["input"]["app"]), str(plan.payload["input"]["job"]))
+            app, job = _app_and_job(
+                str(plan.payload["input"]["app"]), str(plan.payload["input"]["job"]), ctx.artifact_id
+            )
+            params = _checked_params(dict(fresh.payload["input"]), job).get("params") or {}
             remaining = remaining_seconds(ctx)
             if remaining is not None and remaining <= 0:
                 raise ActionRefused("the run has no time left to start the job", code=RUN_TIME_LIMIT)
-            return self._start(ctx, app, job, remaining)
+            return self._start(ctx, app, job, remaining, dict(params))
         except (ActionBlocked, LeaseLost):
             raise
         except ActionRefused as exc:
@@ -178,11 +210,18 @@ class AppRunJob:
         except Exception as exc:
             raise ActionBlocked("the job's start could not be checked; trying again", code=START_CHECK_FAILED) from exc
 
-    def _start(self, ctx: StepContext, app: dict[str, Any], job: dict[str, Any], remaining: int | None) -> SendResult:
+    def _start(
+        self,
+        ctx: StepContext,
+        app: dict[str, Any],
+        job: dict[str, Any],
+        remaining: int | None,
+        params: dict[str, Any],
+    ) -> SendResult:
         import uuid
 
         from app.services import data_app_jobs as jobs_service
-        from src.data_apps.jobs import INSTANCE_WORKFLOW_TRIGGER_PREFIX
+        from src.data_apps.jobs import INSTANCE_WORKFLOW_TRIGGER_PREFIX, WORKFLOW_TRIGGER_PREFIX
         from src.data_apps.runner_client import RunnerUnavailable
         from src.repositories import workflow_job_grants_repo
         from src.repositories.workflow_job_links_pg import LinkExists, insert_link_in
@@ -196,14 +235,14 @@ class AppRunJob:
         triggered_by = (
             f"{INSTANCE_WORKFLOW_TRIGGER_PREFIX}{ctx.owner_user_id}:{ctx.root_run_id}"
             if ctx.mode == "live" and is_instance_owner(ctx.owner_user_id)
-            else f"workflow:{ctx.root_run_id}"
+            else f"{WORKFLOW_TRIGGER_PREFIX}{ctx.root_run_id}"
         )
 
         def link_first(conn: Any) -> None:
             assert_fence(conn, ctx.fence)
             lock_workflow(conn, ctx.artifact_id)
             if not workflow_job_grants_repo().held_in(conn, ctx.artifact_id, str(app["id"]), str(job["name"])):
-                raise ActionRefused("the job grant was revoked while the job was starting", code="job_not_granted")
+                raise _refusal("job_not_granted", app, str(app["slug"]), str(job["name"]), ctx.artifact_id)
             insert_link_in(
                 conn,
                 root_run_id=ctx.root_run_id,
@@ -225,6 +264,7 @@ class AppRunJob:
                 timeout_s=remaining,
                 before_insert=link_first,
                 audit_extra={"workflow_run_id": ctx.root_run_id, "workflow_artifact_id": ctx.artifact_id},
+                params=params,
             )
         except LinkExists:
             linked = _links().get(ctx.root_run_id, ctx.invocation_key)

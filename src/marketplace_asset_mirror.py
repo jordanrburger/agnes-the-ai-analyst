@@ -452,8 +452,8 @@ def _write_body(cache_dir: Path, relpath: str, body: bytes) -> None:
     cache_root = cache_dir.resolve()
     try:
         full.parent.resolve().relative_to(cache_root)
-    except ValueError:
-        raise OSError(f"refusing to write outside cache root: {relpath!r}")
+    except ValueError as exc:
+        raise OSError(f"refusing to write outside cache root: {relpath!r}") from exc
     full.parent.mkdir(parents=True, exist_ok=True)
     tmp = full.with_suffix(full.suffix + ".tmp")
     tmp.write_bytes(body)

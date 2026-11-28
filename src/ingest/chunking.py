@@ -21,6 +21,7 @@ import re
 from dataclasses import dataclass
 from typing import List, Optional
 
+from src.ingest.pages import PageStarts, page_at
 from src.ingest.text_extract import ExtractResult
 
 # ~800 tokens * ~4 chars/token; overlap ~100 tokens.
@@ -58,21 +59,49 @@ class Chunk:
     ordinal: int
     text: str
     section_path: Optional[str] = None
+    page: Optional[int] = None
+
+
+def _window_spans(text: str, target: int, overlap: int) -> List[tuple[int, str]]:
+    """``(offset in text, piece)`` for each window; the pieces are :func:`_window`'s."""
+    stripped = text.strip()
+    if not stripped:
+        return []
+    lead = len(text) - len(text.lstrip())
+    if len(stripped) <= target:
+        return [(lead, stripped)]
+    out: List[tuple[int, str]] = []
+    step = max(1, target - overlap)
+    start = 0
+    while start < len(stripped):
+        out.append((lead + start, stripped[start : start + target]))
+        start += step
+    return out
 
 
 def _window(text: str, target: int, overlap: int) -> List[str]:
-    text = text.strip()
-    if not text:
-        return []
-    if len(text) <= target:
-        return [text]
-    out: List[str] = []
-    step = max(1, target - overlap)
-    start = 0
-    while start < len(text):
-        out.append(text[start : start + target])
-        start += step
+    return [piece for _, piece in _window_spans(text, target, overlap)]
+
+
+def _sanitized_page_starts(raw: str, starts: PageStarts) -> PageStarts:
+    """Move page offsets from ``raw`` onto ``_sanitize_control_chars(raw)``.
+
+    Sanitizing only deletes characters, so each offset shifts left by the
+    number deleted before it. Sanitizes once per page gap: linear in the text.
+    """
+    out: PageStarts = []
+    previous = 0
+    shifted = 0
+    for offset, page in starts:
+        offset = min(max(offset, previous), len(raw))
+        shifted += len(_sanitize_control_chars(raw[previous:offset]))
+        out.append((shifted, page))
+        previous = offset
     return out
+
+
+def _chunk_page(starts: PageStarts, offset: int, piece: str) -> Optional[int]:
+    return page_at(starts, offset + len(piece) - len(piece.lstrip()))
 
 
 def chunk_text(
@@ -87,6 +116,7 @@ def chunk_text(
     windowing — see :func:`_sanitize_control_chars` and this module's own
     docstring for why this is the right (and only needed) place to do it.
     """
+    page_starts: PageStarts = []
     if isinstance(source, str):
         elements: List[tuple[Optional[str], str]] = []
         full = _sanitize_control_chars(source)
@@ -96,6 +126,9 @@ def chunk_text(
             for section_path, text in source.elements
         ]
         full = _sanitize_control_chars(source.full_text)
+        page_starts = source.page_starts
+        if page_starts and full != source.full_text:
+            page_starts = _sanitized_page_starts(source.full_text, page_starts)
 
     chunks: List[Chunk] = []
     ordinal = 0
@@ -106,8 +139,9 @@ def chunk_text(
                 chunks.append(Chunk(ordinal=ordinal, text=piece, section_path=section_path))
                 ordinal += 1
     else:
-        for piece in _window(full, target_chars, overlap_chars):
-            chunks.append(Chunk(ordinal=ordinal, text=piece))
+        for offset, piece in _window_spans(full, target_chars, overlap_chars):
+            page = _chunk_page(page_starts, offset, piece) if page_starts else None
+            chunks.append(Chunk(ordinal=ordinal, text=piece, page=page))
             ordinal += 1
 
     return chunks

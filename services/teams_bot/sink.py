@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from app.chat import session_file_delivery
+from app.chat.answer_views import shows_figures
 from app.chat.reply_cards import (
     Chart,
     Code,
@@ -39,6 +40,7 @@ _ERROR_DETAIL_LIMIT = 300
 _CHANNEL_THREAD_MARKER = ";messageid="
 _PERSONAL_PREFIX = "a:"
 _AGENT_TEXT_LIMIT = 400
+_COMMAND_CUT_NOTE = "Only the beginning of this command is shown here."
 _FACTS_MAX = 8
 FILE_RECEIPT_TTL_SECONDS = 30 * 86400
 _MARKDOWN_SPECIALS = re.compile(r"([\\`*_\[\]<>#|~])")
@@ -439,7 +441,11 @@ class TeamsSinkBridge:
                 raw = after_narration(raw, self._turn_text[: self._answer_start])
             self._turn_text, self._answer_start = "", 0
             card = with_answer_card(
-                build_reply_card(raw), data.get("sources"), chooser=self._brand, web_base=self._web_base
+                build_reply_card(raw),
+                data.get("sources"),
+                chooser=self._brand,
+                web_base=self._web_base,
+                with_metric=not shows_figures(raw),
             )
             if cards.wants_card(card) and await self._send_cards(card, raw):
                 return
@@ -522,6 +528,8 @@ class TeamsSinkBridge:
             lines = ["**This command needs your approval.**"]
             if command:
                 lines.append(_plain(command))
+                if data.get("command_cut") or len(command) > _AGENT_TEXT_LIMIT:
+                    lines.append(_COMMAND_CUT_NOTE)
         if reason:
             lines.append(_plain(reason))
         self._announced[str(data.get("request_id", ""))] = outcomes

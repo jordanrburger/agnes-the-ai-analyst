@@ -624,7 +624,7 @@ def test_a_replay_copies_the_input_and_event_context_and_only_the_owner_of_this_
         ({"replay_run_id": "wfr_missing"}, "run_not_found", 404),
         ({"replay_run_id": source["id"], "from_step": "a", "seed_run_id": source["id"]}, "invalid_request", 422),
         ({"replay_run_id": child["id"]}, "replay_not_allowed", 403),
-        ({"expected_activation_id": activation["id"]}, "invalid_request", 422),
+        ({"expected_activation_id": "stale"}, "version_changed", 409),
         ({"replay_run_id": source["id"], "caller": OTHER}, "not_owner", 403),
     ]
     for kwargs, code, status in refusals:

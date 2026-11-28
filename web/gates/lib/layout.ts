@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 
-export type LayoutDefectKind = 'ua-link' | 'nested-frame' | 'stacked-padding'
+export type LayoutDefectKind = 'ua-link' | 'nested-frame' | 'stacked-padding' | 'heading-gap'
 
 export interface LayoutDefect {
   kind: LayoutDefectKind
@@ -12,9 +12,15 @@ export interface LayoutLimits {
   minFrameWidth: number
   minFrameHeight: number
   maxInset: number
+  headingGapRatio: number
 }
 
-export const LAYOUT_LIMITS: LayoutLimits = { minFrameWidth: 240, minFrameHeight: 48, maxInset: 40 }
+export const LAYOUT_LIMITS: LayoutLimits = {
+  minFrameWidth: 240,
+  minFrameHeight: 48,
+  maxInset: 40,
+  headingGapRatio: 0.4,
+}
 
 export async function findLayoutDefects(
   page: Page,
@@ -98,6 +104,92 @@ export async function findLayoutDefects(
         return false
       }
 
+      const clippedAway = (el: Element, container: Element): boolean => {
+        for (let node: Element | null = el; node && node !== container; node = node.parentElement) {
+          if (getComputedStyle(node).display === 'contents') continue
+          const rect = node.getBoundingClientRect()
+          if (rect.width <= 1 || rect.height <= 1) return true
+        }
+        return false
+      }
+
+      const contentRects = (container: Element, skip: (owner: Element) => boolean): DOMRect[] => {
+        const rects: DOMRect[] = []
+        const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT)
+        for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+          if (!text.textContent?.trim()) continue
+          const owner = text.parentElement
+          if (!owner || !visible(owner) || skip(owner) || clippedAway(owner, container)) continue
+          const range = document.createRange()
+          range.selectNodeContents(text)
+          for (const rect of range.getClientRects())
+            if (rect.width > 0 && rect.height > 0) rects.push(rect)
+        }
+        for (const media of container.querySelectorAll(MEDIA)) {
+          const rect = media.getBoundingClientRect()
+          if (rect.width === 0 || rect.height === 0 || skip(media)) continue
+          rects.push(rect)
+        }
+        return rects
+      }
+
+      const HEADINGS = 'h1, h2, h3'
+      const OUT_OF_FLOW = new Set(['absolute', 'fixed'])
+      const FIELDS =
+        'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), textarea, select, [role="textbox"], [role="combobox"], [role="searchbox"]'
+      const PICTURES = 'img, svg, iframe, video, canvas'
+      const CONTROLS_DRAWN_WHEN_FILLED =
+        'button, [role="button"], [role="checkbox"], [role="radio"], [role="switch"], input[type="checkbox"], input[type="radio"]'
+
+      const drawn = (el: Element): boolean => {
+        const style = getComputedStyle(el)
+        return (
+          !/rgba\(.*,\s*0\)$|transparent/.test(style.backgroundColor) ||
+          style.boxShadow !== 'none' ||
+          ['top', 'right', 'bottom', 'left'].some((side) => sideDrawn(style, side))
+        )
+      }
+
+      const boxRects = (container: Element): DOMRect[] =>
+        [
+          container,
+          ...container.querySelectorAll(`${FIELDS}, ${PICTURES}, ${CONTROLS_DRAWN_WHEN_FILLED}`),
+        ]
+          .filter(
+            (el) =>
+              (el.matches(FIELDS) ||
+                el.matches(PICTURES) ||
+                (el.matches(CONTROLS_DRAWN_WHEN_FILLED) && drawn(el))) &&
+              visible(el) &&
+              !clippedAway(el, container),
+          )
+          .map((el) => el.getBoundingClientRect())
+          .filter((r) => r.width > 1 && r.height > 1)
+
+      const textUnder = (
+        heading: Element,
+        span: { left: number; right: number; bottom: number },
+        reach: number,
+      ): { block: Element; top: number } | null => {
+        for (let anchor: Element = heading; ;) {
+          for (let next = anchor.nextElementSibling; next; next = next.nextElementSibling) {
+            if (!visible(next) || OUT_OF_FLOW.has(getComputedStyle(next).position)) continue
+            const under = [...contentRects(next, () => false), ...boxRects(next)].filter(
+              (r) => r.right > span.left && r.left < span.right && r.bottom > span.bottom,
+            )
+            if (under.length > 0) return { block: next, top: Math.min(...under.map((r) => r.top)) }
+          }
+          const parent = anchor.parentElement
+          if (
+            !parent ||
+            parent === rootEl ||
+            parent.getBoundingClientRect().bottom - span.bottom >= reach
+          )
+            return null
+          anchor = parent
+        }
+      }
+
       for (const frame of frames) {
         let ancestor = frame.parentElement
         while (ancestor && ancestor !== rootEl && !frameSet.has(ancestor))
@@ -117,21 +209,7 @@ export async function findLayoutDefects(
         const box = frame.getBoundingClientRect()
         const innerTop = box.top + parseFloat(style.borderTopWidth)
         const innerLeft = box.left + parseFloat(style.borderLeftWidth)
-        const walker = document.createTreeWalker(frame, NodeFilter.SHOW_TEXT)
-        const lines: DOMRect[] = []
-        for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-          if (!text.textContent?.trim()) continue
-          const owner = text.parentElement
-          if (!owner || !visible(owner) || insideInnerFrame(owner, frame)) continue
-          const range = document.createRange()
-          range.selectNodeContents(text)
-          for (const rect of range.getClientRects()) if (rect.width > 0) lines.push(rect)
-        }
-        for (const media of frame.querySelectorAll(MEDIA)) {
-          const rect = media.getBoundingClientRect()
-          if (rect.width === 0 || rect.height === 0 || insideInnerFrame(media, frame)) continue
-          lines.push(rect)
-        }
+        const lines = contentRects(frame, (owner) => insideInnerFrame(owner, frame))
         lines.sort((a, b) => a.top - b.top || a.left - b.left)
         const first = lines[0]
         if (!first) continue
@@ -146,6 +224,31 @@ export async function findLayoutDefects(
             kind: 'stacked-padding',
             target: describe(frame),
             detail: `first text sits ${insetTop}px from the top and ${insetLeft}px from the left edge (limit ${limits.maxInset}px)`,
+          })
+        }
+      }
+
+      for (const heading of rootEl.querySelectorAll(HEADINGS)) {
+        if (!visible(heading)) continue
+        const box = heading.getBoundingClientRect()
+        if (box.width <= 1 || box.height <= 1) continue
+        const lines = contentRects(heading, () => false)
+        if (lines.length === 0) continue
+        const fontSize = parseFloat(getComputedStyle(heading).fontSize)
+        const minGap = Math.max(1, Math.round(fontSize * limits.headingGapRatio))
+        const span = {
+          left: Math.min(...lines.map((r) => r.left)),
+          right: Math.max(...lines.map((r) => r.right)),
+          bottom: Math.max(...lines.map((r) => r.bottom)),
+        }
+        const under = textUnder(heading, span, minGap)
+        if (!under) continue
+        const gap = Math.round(under.top - span.bottom)
+        if (gap < minGap) {
+          defects.push({
+            kind: 'heading-gap',
+            target: describe(heading),
+            detail: `"${(heading.textContent ?? '').trim().slice(0, 40)}" (${heading.tagName.toLowerCase()}, ${fontSize}px): the text under it (${describe(under.block)}) starts ${gap}px below its last line (needs at least ${minGap}px)`,
           })
         }
       }

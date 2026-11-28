@@ -6,7 +6,23 @@ thin provider modules that only need these stdlib-only helpers.
 
 import logging
 import os
+import re
 from dataclasses import dataclass
+
+MAX_SENDER_ADDRESS_CHARS = 254
+_MAX_SENDER_LOCAL_PART_CHARS = 64
+_SENDER_DOMAIN_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+
+
+def valid_sender_address(value: object) -> bool:
+    from src.workflows.mail_send import valid_address
+
+    if not isinstance(value, str) or len(value) > MAX_SENDER_ADDRESS_CHARS or not valid_address(value):
+        return False
+    local_part, _, domain = value.rpartition("@")
+    return len(local_part) <= _MAX_SENDER_LOCAL_PART_CHARS and all(
+        _SENDER_DOMAIN_LABEL.fullmatch(label) for label in domain.split(".")
+    )
 
 
 def smtp_from_address() -> str:
@@ -39,7 +55,11 @@ def smtp_from_address() -> str:
         configured = None
     # The template's own placeholder is not a configured sender.
     if configured and configured != "noreply@example.com":
-        return str(configured)
+        if valid_sender_address(configured):
+            return str(configured)
+        logging.getLogger(__name__).warning(
+            "email.from_address is not one e-mail address; sending as noreply@example.com until it is corrected"
+        )
     return "noreply@example.com"
 
 
@@ -158,19 +178,7 @@ def _has_seen_tool_setup(user_id: str) -> bool:
 
 
 def resolve_post_login_redirect(user_id: str | None = None) -> str:
-    """Post-login landing target, onboarding-aware.
-
-    A not-yet-onboarded user (``users.onboarded`` falsy) lands on
-    ``/home#connect`` — the agent picker and setup walkthrough —
-    regardless of the configured home route, so a brand new analyst sees
-    the setup flow instead of an empty chat. An onboarded user (or one we
-    can't look up, e.g. ``user_id`` unset) gets the operator-configured
-    home route unchanged: this must never surprise an existing
-    `AGNES_HOME_ROUTE` / `instance.home_route` deployment.
-
-    Lazy-imported dependency, same rationale as `safe_next_path` below.
-    """
-    from app.instance_config import get_home_route
+    from app.instance_config import get_connect_page_enabled, get_home_route
 
     if user_id:
         from src.repositories import users_repo
@@ -180,7 +188,7 @@ def resolve_post_login_redirect(user_id: str | None = None) -> str:
         cos_home = home_route(str(user_id))
         urow = users_repo().get_by_id(user_id)
         if urow and not urow.get("onboarded") and not _has_seen_tool_setup(user_id):
-            return "/home#connect"
+            return "/connect" if get_connect_page_enabled() else "/home#connect"
         if cos_home:
             return cos_home
     return get_home_route()

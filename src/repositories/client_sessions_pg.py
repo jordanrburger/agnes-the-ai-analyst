@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection, Engine
 
 from src.repositories.usage_turns_pg import delete_turns_in
+from src.session_telemetry.clients import STORED_CLIENTS
 from src.session_telemetry.events import SessionEvent
 from src.sql_ident import quote_ident
 
@@ -53,7 +54,7 @@ _PARTITIONED = frozenset({"client_session_events", "telemetry_batches"})
 _PARTITION_FORMAT = {"client_session_events": "%Y_%m", "telemetry_batches": "%Y_%m_%d"}
 _DROP_LOCK_TIMEOUT = "5s"
 _IDENTITY_SEEN_REFRESH = timedelta(minutes=5)
-_CLAIM_SESSIONS = 500
+_CLAIM_SESSIONS = 100
 _NEWER_HINT = (
     "case when excluded.hint_seen_at is not null and (client_identities.hint_seen_at is null "
     "or excluded.hint_seen_at >= client_identities.hint_seen_at) then "
@@ -207,7 +208,9 @@ def _partition_name(table: str, lower: date) -> str:
 
 def _partition_lower(table: str, name: str) -> date | None:
     try:
-        lower = datetime.strptime(name.removeprefix(f"{table}_"), _PARTITION_FORMAT[table]).date()
+        lower = (
+            datetime.strptime(name.removeprefix(f"{table}_"), _PARTITION_FORMAT[table]).replace(tzinfo=UTC).date()
+        )
     except ValueError:
         return None
     return lower if _partition_name(table, lower) == name else None
@@ -1220,7 +1223,7 @@ class ClientSessionsPgRepository:
                     "select client_session_id, owner_user_id from client_sessions "
                     "where client = any(:clients) and client_session_id = any(:ids)"
                 ),
-                {"clients": ["claude_code", "codex"], "ids": ids},
+                {"clients": list(STORED_CLIENTS), "ids": ids},
             ).all()
         owners: dict[str, set[str | None]] = {}
         for client_session_id, owner in rows:
@@ -2053,29 +2056,48 @@ class ClientSessionsPgRepository:
         return dict(row) if row else None
 
     def identity_batches(self, identity_id: str, *, since: date, limit: int) -> tuple[set[str], list[dict]]:
-        with self._engine.connect() as conn:
-            sessions = conn.execute(
-                sa.text(
-                    "select id, client_session_id from client_sessions where identity_id = :id "
-                    "order by last_received_at desc limit :sessions"
-                ),
-                {"id": identity_id, "sessions": _CLAIM_SESSIONS},
-            ).all()
-            refs = [row.id for row in sessions]
-            if not refs:
-                return set(), []
-            rows = (
+        with self._engine.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+            refs = list(
                 conn.execute(
                     sa.text(
-                        "select received_at, signal, body from telemetry_batches where received_on >= :since "
-                        "and session_refs && cast(:refs as varchar[]) order by received_at desc, id desc limit :limit"
+                        "select id from client_sessions where identity_id = :id "
+                        "order by last_received_at desc, id limit :sessions"
                     ),
-                    {"since": since, "refs": refs, "limit": limit},
-                )
-                .mappings()
-                .all()
+                    {"id": identity_id, "sessions": _CLAIM_SESSIONS},
+                ).scalars()
             )
-        return {row.client_session_id for row in sessions}, [dict(row) for row in rows]
+            if not refs:
+                return set(), []
+            rows: list[dict] = []
+            day = datetime.now(UTC).date()
+            days = "received_on >= :day"
+            while day >= since and len(rows) < limit:
+                rows.extend(
+                    dict(row)
+                    for row in conn.execute(
+                        sa.text(
+                            f"select received_at, signal, body, session_refs from telemetry_batches where {days} "
+                            "and session_refs && cast(:refs as varchar[]) order by received_at desc, id desc "
+                            "limit :limit"
+                        ),
+                        {"day": day, "refs": refs, "limit": limit - len(rows)},
+                    ).mappings()
+                )
+                day -= timedelta(days=1)
+                days = "received_on = :day"
+            if not rows:
+                return set(), []
+            in_batches = sorted({ref for row in rows for ref in row.pop("session_refs") or ()})
+            session_ids = set(
+                conn.execute(
+                    sa.text(
+                        "select client_session_id from client_sessions where identity_id = :id "
+                        "and id = any(cast(:refs as varchar[]))"
+                    ),
+                    {"id": identity_id, "refs": in_batches},
+                ).scalars()
+            )
+        return session_ids, rows
 
     def assign_identity(self, identity_id: str, user_id: str, by_user_id: str) -> int | None:
         moved = self.assign_identity_sessions(identity_id, user_id, by_user_id)

@@ -54,13 +54,26 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from dataclasses import replace as dataclass_replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any, Literal
 from uuid import uuid4
 
 from sqlalchemy.engine import Connection
 
-from src.artifacts import access_ends, asset_refs, comment_images, covers, ids, original_dates, usage_telemetry
+from src import request_memo
+from src.artifacts import (
+    access_ends,
+    asset_refs,
+    comment_images,
+    covers,
+    ids,
+    original_dates,
+    previews,
+    thumbs,
+    usage_telemetry,
+)
 from src.artifacts import auth_header as auth_header_module
 from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
 from src.artifacts.asset_refs import MediaLookup
@@ -80,6 +93,7 @@ from src.artifacts.errors import (
     ArtifactError,
     BaseNotHead,
     BuildFailed,
+    CertifiedLockRefused,
     ContentSystemInvalid,
     ContentSystemUnavailable,
     DesignSystemConflict,
@@ -116,24 +130,21 @@ from src.artifacts.mentions import mentionable_people, validate_mentions
 from src.artifacts.page_design import render_page
 from src.artifacts.pages import DAILY_VERSION_HINT, home_page_id
 from src.artifacts.properties import PropertiesDisabled, refuse_when_off, validate_properties
-from src.artifacts.mcp_fetch_admission import FetchNeedsViewerMode
+from src.artifacts.mcp_fetch_admission import CertifiedInputsDisabled, FetchNeedsViewerMode, InputNeedsViewerMode
 from src.artifacts.queries import Manifest, validate_manifest
 from src.artifacts.reader_menu import normalize_reader_menu_hidden
 from src.artifacts.revision_links import prepare as prepare_links
 from src.artifacts.revision_links import record as record_links
 from src.artifacts.secrets import hash_secret, new_signing_key, password_active
-from src.artifacts.section_edit import prepare_outline, record_outline
+from src.artifacts.section_edit import prepare_outline, record_outline, resolve_kind
 from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
     MAX_THREAD_BYTES,
     Selector,
-    anchor_present,
-    anchorable_text_of_html,
-    locate,
     parse_selector,
-    squash_text,
+    quote_anchorable,
+    resolve_anchors,
     validate_body,
-    visible_text_of_html,
 )
 from src.artifacts.slides import author_slide_count
 from src.artifacts.summaries import normalize_keywords, normalize_summary
@@ -145,7 +156,7 @@ from src.models.artifacts import (
     COMMENT_STATUSES,
     HEAD_MODES,
 )
-from src.password_policy import MIN_PASSWORD_LEN
+from src.password_policy import MIN_PASSWORD_LEN, password_too_short
 from src.product_events import emit as product_events
 from src.repositories.artifacts_pg import ReservationLost
 
@@ -178,7 +189,7 @@ READ_WINDOW_SECONDS = 900
 #: (``app.worker.kinds_artifact_expiry``) sends ``kinds:
 #: ["expiry.expiring"|"expiry.expired"]``; it never goes through
 #: :meth:`ArtifactsService.notify_changed`.
-WEBHOOK_EVENTS = ("read", "version", "comment", "expiry", "final", "engagement")
+WEBHOOK_EVENTS = ("read", "version", "comment", "expiry", "final", "engagement", "certification")
 
 #: What a webhook created without an explicit ``events`` list subscribes to:
 #: The CLI (``agnes artifact webhook add``) and the MCP tool
@@ -200,6 +211,7 @@ MENTION_JOB_KIND = "artifact-mention-deliver"
 MENTION_JOB_ATTEMPTS = 5
 MENTION_STALE_SECONDS = 300
 _MAX_REFRESH_INTERVAL_S = 2**31 - 1
+MAX_CERTIFIED_LOCKS = 200
 _DATA_SETTING_FIELDS = frozenset(
     {"data_mode", "data_identity_user_id", "refresh_min_interval_s", "remote_allowed", "public_snapshot_allowed"}
 )
@@ -371,6 +383,23 @@ def _split_ref(ref: str) -> tuple[str, int]:
     return ident, int(number)
 
 
+class _AlreadyTrashed(Exception):
+    pass
+
+
+class TrashRefused(Exception):
+    def __init__(self, *, readable: bool) -> None:
+        super().__init__("the caller may no longer move this artifact to the trash")
+        self.readable = readable
+
+
+@dataclass(frozen=True)
+class TrashResult:
+    moved: bool
+    artifact: dict | None
+    failure: Exception | None = None
+
+
 @dataclass(frozen=True)
 class RefChange:
     kind: Literal["omitted", "clear", "replace"]
@@ -463,7 +492,18 @@ def reader_urls_for(artifact: dict, config: dict) -> dict:
         "meta_url": f"{base}/meta",
         "versions_url": f"{base}/versions",
         "review_url": f"{base}/review",
+        "share_url": share_url_for(artifact, config),
     }
+
+
+def share_url_for(artifact: dict, config: dict) -> str | None:
+    words = artifact.get("link_words")
+    if not words or not config.get("enabled") or not (config.get("host") or "").strip():
+        return None
+    from app.auth.public_url import shareable_origin
+
+    origin = shareable_origin()
+    return f"{origin}/a/{words}" if origin else None
 
 
 def comment_url_for(
@@ -814,6 +854,7 @@ class ArtifactsService:
         fallback_design_ref: str | None = None,
         properties: Any = None,
         media: MediaLookup | None,
+        artifact_id: str | None = None,
     ) -> dict:
         """The input checks of :meth:`submit_version`: title, note, the
         content's shape, the summary / keyword normalisers, the FULL
@@ -848,7 +889,7 @@ class ArtifactsService:
             "summary": normalize_summary(summary),
             "keywords": normalize_keywords(keywords),
             "properties": checked_properties,
-            "queries": cls._validate_queries(queries, remote_allowed=remote_allowed),
+            "queries": cls._validate_queries(queries, remote_allowed=remote_allowed, artifact_id=artifact_id),
             "actions": cls._normalize_actions(actions),
             # The document as the write stores it: the built page (its
             # title cleaned by the builder), the retained source, its name.
@@ -962,6 +1003,7 @@ class ArtifactsService:
         section_hint: Any = None,
         properties: dict[str, Any] | None = None,
         look: tuple[str, str] | None = None,
+        section_source_kind: str | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -1035,13 +1077,20 @@ class ArtifactsService:
             source_bytes,
             document.source_type,
             section_hint,
+            kind_hint=section_source_kind,
             base_version=base_version,
             page_id=home_page_id(artifact_id),
             version_row=lambda number: self.repo.get_version(artifact_id, number),
             store=self.store,
+            kind_of=lambda row: resolve_kind(self, artifact_id, True, row),
         )
         self._check_retention(artifact_id, state)
 
+        from src.artifacts.mcp_fetch_admission import certified_input_entries
+
+        if queries is not None:
+            queries = queries.bound_to(artifact_id)
+        input_entries = certified_input_entries(queries)
         actor_key = self._actor_key(actor)
         with self.repo.engine.begin() as conn:  # transaction A
             from src.artifacts.composed_publish import enforce_look
@@ -1113,6 +1162,9 @@ class ArtifactsService:
             ) from exc
 
         cover_key, cover_sha256 = self._store_version_cover(artifact_id, number, document.html, snapshot_cover)
+        from src.artifacts.data_approvals import prepare_manifest
+
+        head_tables = prepare_manifest(self.repo, artifact_id, number, queries)
 
         with (
             self._aborting_on_unavailable_design_system(
@@ -1125,14 +1177,20 @@ class ArtifactsService:
                 from src.artifacts.composed_publish import enforce_look
 
                 enforce_look(conn, artifact_id, look)
-            if queries is not None and queries.fetches and locked is not None:
-                from src.artifacts.mcp_fetch_admission import require_viewer_mode
+            if queries is not None and locked is not None:
+                from src.artifacts.mcp_fetch_admission import require_certified_inputs, require_fetch_mode
 
-                require_viewer_mode(locked.get("data_mode"), queries)
+                require_fetch_mode(locked.get("data_mode"), queries)
+                require_certified_inputs(locked.get("data_mode"), input_entries)
             if properties is not None:
                 refuse_when_off()
                 if locked is not None:
                     self._reauthorize(actor, locked, "manage")
+            lock_choices = queries.lock_choices() if queries is not None else {}
+            if lock_choices:
+                if locked is None:
+                    raise NotFound("no such artifact")
+                self._reauthorize(actor, locked, "manage")
             if design_system_ref is not None and not self.repo.lock_design_system_version(
                 conn, *_split_ref(design_system_ref)
             ):
@@ -1184,7 +1242,9 @@ class ArtifactsService:
                 in_version_txn(conn, artifact_id, number)
             if state == "live":
                 previous_head = (self.repo.get_in(conn, artifact_id, for_update=True) or {}).get("head_version")
-                head = self.repo.recompute_head(conn, artifact_id)
+                head = self.repo.recompute_head(conn, artifact_id, head_tables=head_tables)
+                if lock_choices and head == number:
+                    self._apply_certified_locks(conn, artifact_id, actor, queries, lock_choices, published=True)
                 # Only when this version became the head: an older upload
                 # finalising after a newer one (or a pin elsewhere) must not
                 # relabel the document readers are actually served.
@@ -1198,7 +1258,10 @@ class ArtifactsService:
             self._enqueue_summary(artifact_id, number)
         if state == "live":
             self._events_committed()
+            if head == number:
+                thumbs.refresh(artifact_id)
             enqueue_index(artifact_id)
+            previews.enqueue_after_publish(artifact_id)
             self._request_code_review(artifact_id)
             if queries is not None:
                 self._enqueue_first_certified_checks(queries)
@@ -1442,9 +1505,10 @@ class ArtifactsService:
             from src.semantic.certified_query_checks import enqueue_check
 
             repo = certified_queries_repo()
-            for certification_id in dict.fromkeys(u["certification_id"] for u in usage):
-                if repo.get_check(certification_id) is None:
-                    enqueue_check(certification_id)
+            query_ids = list(dict.fromkeys(u["certified_query_id"] for u in usage))
+            for certification in repo.newest_active_certifications(query_ids).values():
+                if repo.get_check(certification["id"]) is None:
+                    enqueue_check(certification["id"])
         except Exception:
             log.warning("artifacts: could not enqueue the first certified query check", exc_info=True)
 
@@ -1496,6 +1560,9 @@ class ArtifactsService:
             PropertiesDisabled,
             UnknownAsset,
             FetchNeedsViewerMode,
+            InputNeedsViewerMode,
+            CertifiedInputsDisabled,
+            CertifiedLockRefused,
         ):
             self._abort_reserved(artifact_id, number, html_key, source_key, queries_key, cover_key, workbook_key)
             raise
@@ -1628,8 +1695,11 @@ class ArtifactsService:
         data_settings: dict[str, Any] | None = None,
         content_kind: str = "document",
         artifact_id: str | None = None,
+        section_source_kind: str | None = None,
+        system_origin: str | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
+        origin = self._creation_origin(actor, system_origin)
         _one_of("content_kind", content_kind, ARTIFACT_CONTENT_KINDS)
         self._check_visibility(visibility)
         normalized_cover = covers.normalize_image(cover) if cover else None
@@ -1664,11 +1734,13 @@ class ArtifactsService:
         # Validated BEFORE the artifact row exists: a bundle whose queries
         # do not validate must not leave a titled, empty artifact behind.
         data_patch = self._create_data_patch(data_settings)
-        manifest = self._validate_queries(queries, remote_allowed=bool(data_patch.get("remote_allowed")))
-        sealed_actions = self._sealed_actions(self._normalize_actions(actions), manifest, actor)
-
         supplied_id = artifact_id is not None
         artifact_id = artifact_id or ids.new_id()
+        manifest = self._validate_queries(queries, remote_allowed=bool(data_patch.get("remote_allowed")))
+        if manifest is not None:
+            manifest = manifest.bound_to(artifact_id)
+        sealed_actions = self._sealed_actions(self._normalize_actions(actions), manifest, actor)
+
         if data_patch:
             self._check_data_settings_gates(
                 actor=actor,
@@ -1715,6 +1787,8 @@ class ArtifactsService:
                 properties=checked_properties,
                 data_patch=data_patch,
                 content_kind=content_kind,
+                section_source_kind=section_source_kind,
+                origin=origin,
             )
         except Exception:
             if cover_key is not None:
@@ -1741,6 +1815,17 @@ class ArtifactsService:
             attrs={"data_mode": created.get("data_mode") or "none"},
         )
         return {**self._decorated(created), **built_embed_flags(built[0].html)}
+
+    def _creation_origin(self, actor: Any, system_origin: str | None) -> str:
+        if system_origin is None:
+            return "person"
+        from app.auth.system_users import BRAIN_ORIGIN, brain_user_id
+
+        brain = brain_user_id()
+        user_id = self._user_id(actor, required=False)
+        if system_origin != BRAIN_ORIGIN or brain is None or user_id != brain or self._agent_id(actor):
+            raise ArtifactError("origin_not_allowed", 403, "This origin is reserved for the system.")
+        return system_origin
 
     def _create_uploaded(
         self,
@@ -1770,6 +1855,8 @@ class ArtifactsService:
         properties: dict[str, Any] | None = None,
         data_patch: dict[str, Any] | None = None,
         content_kind: str = "document",
+        section_source_kind: str | None = None,
+        origin: str = "person",
     ) -> dict:
         preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
@@ -1783,7 +1870,7 @@ class ArtifactsService:
             reader_menu=bool(reader_menu),
             reader_menu_hidden=hidden,
             created_by_agent_id=self._agent_id(actor),
-            origin="agent" if self._agent_id(actor) else "person",
+            origin="agent" if self._agent_id(actor) else origin,
             created_by_context=actor.get("context") if isinstance(actor, dict) else None,
             design_system_ref=design_system_ref,
             content_system_ref=content_system[0],
@@ -1791,7 +1878,7 @@ class ArtifactsService:
             content_kind=content_kind,
         )
         if password is not None:
-            self.repo.update_settings(artifact["id"], password_hash=self._password_hash(password))
+            self._store_password_hash(artifact["id"], self._password_hash(password))
         # A document its author built as a deck (explicit slide marks) opens
         # as a presentation by default. Only at creation: a later version never
         # overrides a presentation setting somebody may have chosen since.
@@ -1824,6 +1911,7 @@ class ArtifactsService:
             snapshot_cover=snapshot_cover,
             in_version_txn=in_version_txn,
             properties=properties,
+            section_source_kind=section_source_kind,
         )
         return artifact
 
@@ -1852,6 +1940,7 @@ class ArtifactsService:
         properties: Any = None,
         inherit_design: bool = False,
         look: tuple[str, str] | None = None,
+        section_source_kind: str | None = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -1935,6 +2024,7 @@ class ArtifactsService:
             writing_style_ref=RefChange.of(writing_style_ref),
             properties=properties,
             media=asset_refs.media_lookup(artifact_id),
+            artifact_id=artifact_id,
         )
         effective = checked["design_change"]
         design_ref, design_state = self.resolve_design_system_ref(
@@ -1951,15 +2041,22 @@ class ArtifactsService:
         keywords = checked["keywords"]
         built = checked["built"]
         manifest = checked["queries"]
+        if manifest is not None:
+            manifest = manifest.bound_to(artifact_id)
         if manifest is None:
             manifest = self._inherited_queries(base)
             if manifest is not None and manifest.fetches:
                 from src.artifacts.mcp_fetch_admission import require_publishable
 
                 require_publishable(manifest)
-        from src.artifacts.mcp_fetch_admission import require_viewer_mode
+        from src.artifacts.mcp_fetch_admission import (
+            certified_input_entries,
+            require_certified_inputs,
+            require_fetch_mode,
+        )
 
-        require_viewer_mode(artifact.get("data_mode"), manifest)
+        require_fetch_mode(artifact.get("data_mode"), manifest)
+        require_certified_inputs(artifact.get("data_mode"), certified_input_entries(manifest))
         if artifact.get("data_mode") == "shared" and artifact.get("data_identity_user_id"):
             self._require_identity_reads(artifact["data_identity_user_id"], manifest)
         if checked["actions"] is None:
@@ -1994,6 +2091,7 @@ class ArtifactsService:
             section_hint=section_hint,
             properties=checked["properties"],
             look=look,
+            section_source_kind=section_source_kind,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
@@ -2134,18 +2232,25 @@ class ArtifactsService:
             self._reauthorize(actor, current, "manage")
             if current.get("data_mode") == "shared":
                 self._require_shared_head_candidate(current, number if mode == "pinned" else None)
+            head_tables = self._head_tables(artifact_id, only=number if mode == "pinned" else None)
             with self.repo.engine.begin() as conn:
+                locked = self.repo.get_in(conn, artifact_id, for_update=True) or {}
                 self.repo.update_settings_in(
                     conn, artifact_id, head_mode=mode, head_version=number if mode == "pinned" else None
                 )
-                new_head = self.repo.recompute_head(conn, artifact_id)
+                new_head = self.repo.recompute_head(
+                    conn, artifact_id, previous_head=locked.get("head_version"), head_tables=head_tables
+                )
                 from src.artifacts.composed_publish import enforce_head_look
 
                 enforce_head_look(conn, artifact_id, new_head)
                 self._record_head_event(conn, artifact_id, actor, current.get("head_version"), new_head)
         self._events_committed()
+        if new_head != current.get("head_version"):
+            thumbs.refresh(artifact_id)
         self.notify_changed(artifact_id, "version")
         enqueue_index(artifact_id)
+        previews.enqueue_after_publish(artifact_id, new_head)
         self._request_code_review(artifact_id)
         self._shared_data_became_stale(artifact_id, actor)
         headed = self._require(artifact_id)
@@ -2431,7 +2536,7 @@ class ArtifactsService:
         if user_id and not self._restricted(actor):
             from app.auth.elevation import admin_reach
 
-            if admin_reach({**actor, "id": user_id} if isinstance(actor, dict) else user_id, rolling_out=True):
+            if admin_reach({**actor, "id": user_id} if isinstance(actor, dict) else user_id):
                 return
         if level is None:
             raise NotFound("no such artifact")
@@ -2458,9 +2563,11 @@ class ArtifactsService:
         the owner and Admins only; an Editor gets a count.
         """
         from src.artifacts.audience import (
+            artifact_part,
             audience_covers,
             audience_exceeded,
             audience_gap,
+            data_approvals_enabled,
             live_reach,
             reaches_everyone,
         )
@@ -2471,6 +2578,8 @@ class ArtifactsService:
         reach = live_reach(
             artifact, groups, users, visibility=visibility, instance_audience=instance_audience, inactive=inactive
         )
+        if data_approvals_enabled():
+            reach = artifact_part(reach)
         if audience_covers(artifact, **reach):
             return
         before = live_reach(artifact, groups, users)
@@ -2511,6 +2620,8 @@ class ArtifactsService:
         bump: bool,
         actor: Any = None,
         in_txn: Callable[[Connection], None] | None = None,
+        guard: Callable[[dict, Connection], None] | None = None,
+        on_commit: Callable[[], None] | None = None,
     ) -> dict:
         """Apply a settings patch; with ``bump`` also move ``share_generation``
         in the SAME transaction, so every data token minted under the old
@@ -2544,6 +2655,8 @@ class ArtifactsService:
             closed_offers: list[str] = []
             with self.repo.engine.begin() as conn:
                 current = self.repo.get_in(conn, artifact_id, for_update=True) or {}
+                if guard is not None:
+                    guard(current, conn)
                 resulting_status = patch.get("status", current.get("status"))
                 became_final = (
                     patch.get("status") == "final"
@@ -2602,6 +2715,8 @@ class ArtifactsService:
                         attributes={"agnes.lifecycle.action": action},
                         conn=conn,
                     )
+            if on_commit is not None:
+                on_commit()
             if became_final:
                 try:
                     self.notify_changed(artifact_id, "final", version_number=current.get("head_version"))
@@ -2646,7 +2761,30 @@ class ArtifactsService:
             "remote_allowed": bool(artifact.get("remote_allowed")),
             "public_snapshot_allowed": bool(artifact.get("public_snapshot_allowed")),
             "share_generation": int(artifact.get("share_generation") or 0),
+            "certified_locks": self._certified_locks(artifact_id),
         }
+
+    @staticmethod
+    def _certified_locks(artifact_id: str) -> list[dict[str, Any]]:
+        from src.repositories import RequiresPostgresBackend, artifact_certified_locks_repo, users_repo
+
+        try:
+            rows = artifact_certified_locks_repo().overview(artifact_id)
+        except RequiresPostgresBackend:
+            return []
+        if not rows:
+            return []
+        emails = users_repo().get_by_ids(sorted({str(r["locked_by"]) for r in rows if r["locked_by"]}))
+        return [
+            {
+                **{k: r[k] for k in ("query_name", "certified_query_slug", "certification_id")},
+                "certified_at": r["certified_at"].isoformat(),
+                "locked_at": r["locked_at"].isoformat(),
+                "locked_by_email": emails.get(r["locked_by"]),
+                **{k: bool(r[k]) for k in ("behind", "revoked", "in_use")},
+            }
+            for r in rows
+        ]
 
     def set_data_settings(
         self,
@@ -2658,6 +2796,7 @@ class ArtifactsService:
         refresh_min_interval_s: int | None = None,
         remote_allowed: bool | None = None,
         public_snapshot_allowed: bool | None = None,
+        certified_locks: dict[str, bool] | None = None,
     ) -> dict:
         """Change what this artifact may query, and as whom.
 
@@ -2672,6 +2811,11 @@ class ArtifactsService:
         The repository write bumps ``share_generation``, so every data token
         already in a reader's browser stops working the moment the settings
         move rather than 15 minutes later.
+
+        ``certified_locks`` (``{query name: bool}``) keeps a certified entry
+        of the head on the version of its query that is certified now, or
+        lets it follow again. It changes no authority, so alone it moves
+        neither generation.
         """
         artifact = self._require(artifact_id)
         self._refuse_if_trashed(artifact)
@@ -2682,12 +2826,15 @@ class ArtifactsService:
             remote_allowed=remote_allowed,
             public_snapshot_allowed=public_snapshot_allowed,
         )
-        if not patch:
+        locks = self._check_lock_choices(certified_locks)
+        if not patch and not locks:
             return self.data_settings(artifact_id)
 
         artifact = self._write_data_settings(
-            actor=actor, artifact_id=artifact_id, patch=patch, manifest_of=self._head_manifest
+            actor=actor, artifact_id=artifact_id, patch=patch, manifest_of=self._head_manifest, locks=locks
         )
+        if locks:
+            request_memo.clear()
         self._shared_data_became_stale(artifact_id, actor)
         if patch.get("data_mode") == "viewer":
             from src.artifacts.owner_only_data import is_chat_pin, owner_only_chat_live_data
@@ -2756,6 +2903,9 @@ class ArtifactsService:
                 artifact, self.repo.get_version(artifact_id, artifact.get("head_version") or 0), data_mode="viewer"
             ):
                 require_approved_author(self._user_id(actor, required=False))
+            from src.artifacts.mcp_fetch_admission import certified_input_entries, require_certified_inputs
+
+            require_certified_inputs("viewer", certified_input_entries(manifest()))
         if effective_mode == "shared":
             if patch.get("data_mode") == "shared":
                 from src.artifacts.mcp_fetch_admission import require_viewer_mode
@@ -2778,6 +2928,7 @@ class ArtifactsService:
         artifact_id: str,
         patch: dict[str, Any],
         manifest_of: Callable[[dict], Manifest | None],
+        locks: dict[str, bool] | None = None,
     ) -> dict:
         # Validate and write under the artifact's reach lock, against a
         # artifact re-read under it: a concurrent share that widens the
@@ -2788,17 +2939,184 @@ class ArtifactsService:
             artifact = self._require(artifact_id)
             self._reauthorize(actor, artifact, "manage")
             self._refuse_if_trashed(artifact)
+            lock_guard = self._certified_lock_guard(artifact_id, actor, locks) if locks else None
+            if not patch:
+                if lock_guard is not None:
+                    with self.repo.engine.begin() as conn:
+                        lock_guard(conn)
+                return artifact
             self._refuse_live_data_with_guests(artifact_id, patch)
             self._check_data_settings_gates(
                 actor=actor,
                 artifact=artifact,
                 patch=patch,
-                manifest=lambda: manifest_of(artifact),
+                manifest=lambda: self._with_unlocks(manifest_of(artifact), locks),
                 grants=lambda: (self.share_group_ids(artifact_id), self.share_user_ids(artifact_id)),
             )
-            guard = self._fetch_free_head_guard(artifact_id) if patch.get("data_mode") == "shared" else None
+            guard = (
+                self._fetch_free_head_guard(artifact_id, artifact.get("head_version"), locks)
+                if patch.get("data_mode") == "shared"
+                else None
+            )
+            if lock_guard is not None:
+                guard = self._both_guards(guard, lock_guard)
+            removed: list[str] = []
+            if patch.get("data_mode") == "viewer":
+                guard = self._with_preview_revoke(artifact_id, guard, previews.DELETED_VIEWER_DATA, removed)
+            elif self._changes_data_authority(artifact, patch):
+                guard = self._with_preview_revoke(artifact_id, guard, previews.DELETED_DATA_SETTINGS, removed)
             self.repo.set_data_settings(artifact_id, guard=guard, **patch)
+        previews.after_change(artifact_id, removed)
         return artifact
+
+    @staticmethod
+    def _check_lock_choices(certified_locks: Any) -> dict[str, bool]:
+        from src.artifacts.queries import NAME_RE
+
+        if certified_locks is None:
+            return {}
+        if not isinstance(certified_locks, dict) or any(
+            not isinstance(name, str) or not NAME_RE.match(name) or not isinstance(value, bool)
+            for name, value in certified_locks.items()
+        ):
+            raise InvalidContent("certified_locks maps a query name to true (lock) or false (unlock)")
+        if len(certified_locks) > MAX_CERTIFIED_LOCKS:
+            raise InvalidContent(f"certified_locks names at most {MAX_CERTIFIED_LOCKS} queries")
+        return dict(certified_locks)
+
+    @staticmethod
+    def _with_unlocks(manifest: Manifest | None, locks: dict[str, bool] | None) -> Manifest | None:
+        if manifest is None or not locks:
+            return manifest
+        return manifest.with_lock_choices({name: False for name, value in locks.items() if not value})
+
+    @staticmethod
+    def _both_guards(
+        first: Callable[[Connection], None] | None, second: Callable[[Connection], None]
+    ) -> Callable[[Connection], None]:
+        def guard(conn: Connection) -> None:
+            if first is not None:
+                first(conn)
+            second(conn)
+
+        return guard
+
+    def _certified_lock_guard(
+        self, artifact_id: str, actor: Any, locks: dict[str, bool]
+    ) -> Callable[[Connection], None]:
+        def guard(conn: Connection) -> None:
+            row = self.repo.get_in(conn, artifact_id, for_update=True)
+            if row is None:
+                raise NotFound("no such artifact")
+            self._reauthorize(actor, row, "manage")
+            self._refuse_if_trashed(row)
+            manifest = None
+            if any(locks.values()) and row.get("head_version") is not None:
+                version = self.repo.get_version_in(conn, artifact_id, int(row["head_version"]))
+                manifest = self._inherited_queries(version) if version is not None else None
+            self._apply_certified_locks(conn, artifact_id, actor, manifest, locks)
+
+        return guard
+
+    def _apply_certified_locks(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        actor: Any,
+        manifest: Manifest | None,
+        choices: dict[str, bool],
+        *,
+        published: bool = False,
+    ) -> None:
+        from app.instance_config import get_metric_governance_enabled
+        from src.artifacts import certified_entries
+        from src.repositories import artifact_certified_locks_repo, certified_queries_repo
+
+        repo = artifact_certified_locks_repo()
+        unlocked = sorted(name for name, value in choices.items() if not value)
+        if unlocked:
+            repo.delete_certified_locks(conn, artifact_id, unlocked)
+        wanted = []
+        for name in sorted(name for name, value in choices.items() if value):
+            query = manifest.get(name) if manifest is not None else None
+            if query is None or query.certified is None:
+                raise CertifiedLockRefused(
+                    "not_a_certified_entry",
+                    422,
+                    f"{name!r} is not a certified query entry of the current version",
+                    hint="lock an entry that names a certified query",
+                )
+            wanted.append(query)
+        kept = {lock["query_name"]: lock["certified_query_id"] for lock in repo.all_in(conn, artifact_id)}
+        new = [q for q in wanted if kept.get(q.name) != certified_entries.query_id(q)]
+        if not new:
+            return
+        if not get_metric_governance_enabled():
+            raise CertifiedLockRefused(
+                "feature_disabled", 422, "verified numbers from certified queries are turned off on this instance"
+            )
+        if len({*kept, *(q.name for q in new)}) > MAX_CERTIFIED_LOCKS:
+            raise CertifiedLockRefused(
+                "too_many_certified_locks",
+                409,
+                f"an artifact keeps at most {MAX_CERTIFIED_LOCKS} version locks",
+                hint="unlock entries that are no longer used; the artifact's data settings list them",
+            )
+        found = certified_queries_repo().lock_current_in(conn, [certified_entries.query_id(q) for q in new])
+        for query in new:
+            definition, cert = found.get(certified_entries.query_id(query), (None, None))
+            state = certified_entries.assess(dataclass_replace(query, lock=False), definition, cert)
+            if published and (state.lapse is not None or not state.same_as(certified_entries.pinned(query))):
+                raise CertifiedLockRefused(
+                    "certification_moved",
+                    409,
+                    f"the certified query behind {query.name!r} changed while this version was published",
+                    hint="publish again to lock the version that is certified now",
+                )
+            if state.lapse in (certified_entries.CERTIFICATION_REVOKED, certified_entries.DEFINITION_CHANGED):
+                raise CertifiedLockRefused(
+                    "certified_query_not_certified",
+                    409,
+                    f"the certified query behind {query.name!r} has no current certification",
+                    hint="ask its owner or an admin to certify it, then lock the entry",
+                )
+            if state.lapse is not None or state.certification is None or state.definition is None:
+                raise CertifiedLockRefused(str(state.lapse), 409, str(state.message))
+            repo.put_certified_lock(
+                conn,
+                artifact_id=artifact_id,
+                query_name=query.name,
+                certification_id=state.certification["id"],
+                definition=state.definition,
+                locked_by=self._user_id(actor, required=False),
+            )
+
+    @staticmethod
+    def _changes_data_authority(artifact: dict, patch: dict[str, Any]) -> bool:
+        current = {**previews.authority_of(artifact), "remote_allowed": bool(artifact.get("remote_allowed"))}
+        proposed = {
+            **current,
+            **{k: v for k, v in patch.items() if k in current},
+        }
+        proposed["data_mode"] = proposed["data_mode"] or "none"
+        proposed["public_snapshot_allowed"] = bool(proposed["public_snapshot_allowed"])
+        proposed["remote_allowed"] = bool(proposed["remote_allowed"])
+        return proposed != current
+
+    def _with_preview_revoke(
+        self,
+        artifact_id: str,
+        inner: Callable[[Connection], None] | None,
+        outcome: str,
+        removed: list[str],
+    ) -> Callable[[Connection], None]:
+        def guard(conn: Connection) -> None:
+            self.repo.get_in(conn, artifact_id, for_update=True)
+            if inner is not None:
+                inner(conn)
+            removed.extend(previews.revoke_in(conn, self.repo, artifact_id, outcome))
+
+        return guard
 
     def _refuse_live_data_with_guests(self, artifact_id: str, patch: dict[str, Any]) -> None:
         if (patch.get("data_mode") or "none") == "none":
@@ -2842,15 +3160,21 @@ class ArtifactsService:
             return []
         return self.live_data.tables_unreadable_by(identity_user_id, manifest)
 
-    def _fetch_free_head_guard(self, artifact_id: str) -> Callable[[Connection], None]:
-        from src.artifacts.mcp_fetch_admission import require_viewer_mode
+    def _fetch_free_head_guard(
+        self, artifact_id: str, checked_head: int | None, locks: dict[str, bool] | None = None
+    ) -> Callable[[Connection], None]:
+        from src.artifacts.mcp_fetch_admission import require_fetch_mode, require_viewer_mode
 
         def guard(conn: Connection) -> None:
             locked = self.repo.get_in(conn, artifact_id, for_update=True)
             head = (locked or {}).get("head_version")
             version = self.repo.get_version_in(conn, artifact_id, int(head)) if head is not None else None
             if version is not None:
-                require_viewer_mode("shared", self._inherited_queries(version))
+                manifest = self._with_unlocks(self._inherited_queries(version), locks)
+                if head == checked_head:
+                    require_fetch_mode("shared", manifest)
+                else:
+                    require_viewer_mode("shared", manifest, conn)
 
         return guard
 
@@ -2890,7 +3214,7 @@ class ArtifactsService:
         identity_user_id: str,
         actor: Any = None,
     ) -> None:
-        from src.artifacts.audience import audience_covers, live_reach
+        from src.artifacts.audience import artifact_part, audience_covers, data_approvals_enabled, live_reach
         from src.repositories import users_repo
 
         audience = users_repo().artifact_audience(identity_user_id)
@@ -2902,6 +3226,8 @@ class ArtifactsService:
                 hint="an admin sets a service account's artifact audience in /admin/service-accounts",
             )
         reach = live_reach(artifact, groups, users)
+        if data_approvals_enabled():
+            reach = artifact_part(reach)
         if not audience_covers(artifact, **reach, identity_user_id=identity_user_id, data_mode="shared"):
             from src.artifacts.audience import audience_exceeded, audience_gap
 
@@ -2925,8 +3251,8 @@ class ArtifactsService:
 
         groups = {
             row["group_id"]
-            for row in resource_grants_repo().list_all(resource_type="artifact")
-            if row.get("resource_id") == artifact_id and row.get("group_id")
+            for row in resource_grants_repo().list_all(resource_type="artifact", resource_id=artifact_id)
+            if row.get("group_id")
         }
         groups.update(row["group_id"] for row in self.repo.grants_for(artifact_id) if row.get("group_id"))
         return sorted(groups)
@@ -2995,7 +3321,7 @@ class ArtifactsService:
             raise ArtifactError(
                 "invalid_queries", 422, f"v{number}'s queries.json is recorded but declares no queries", hint=hint
             )
-        return manifest
+        return manifest.bound_to(base.get("artifact_id"))
 
     @staticmethod
     def _inherited_actions(base: dict, manifest: Manifest | None) -> list[dict] | None:
@@ -3009,7 +3335,7 @@ class ArtifactsService:
         return inherited
 
     @staticmethod
-    def _validate_queries(queries: Any, *, remote_allowed: bool) -> Manifest | None:
+    def _validate_queries(queries: Any, *, remote_allowed: bool, artifact_id: str | None = None) -> Manifest | None:
         """Validate a bundle's ``queries.json``, or ``None`` when it has none.
 
         ``None`` and ``[]`` are different: no manifest at all means "as the
@@ -3020,7 +3346,6 @@ class ArtifactsService:
         """
         if queries is None:
             return None
-        from src.artifacts import reader_params
         from src.artifacts.certified_entries import pin_entry as pin_certified
         from src.artifacts.mcp_fetch_admission import PUBLISH_GATE
         from src.artifacts.verified_metrics import pin_entry
@@ -3031,8 +3356,7 @@ class ArtifactsService:
             remote_allowed=remote_allowed,
             catalog=table_registry_repo(),
             metric_pinner=pin_entry,
-            certified_pinner=pin_certified,
-            parameters_gate=reader_params.require_enabled,
+            certified_pinner=partial(pin_certified, artifact_id=artifact_id),
             fetch_gate=PUBLISH_GATE,
         )
 
@@ -3101,8 +3425,12 @@ class ArtifactsService:
                     self._require_reach_covered(artifact, actor=actor, visibility=visibility, inactive=outcome.inactive)
                 if outcome.changes and not changed:
                     self.repo.bump_share_generation(conn, artifact_id)
+                if visibility == "public" and (patch.get("password_hash") or artifact.get("password_hash")):
+                    removed.extend(previews.revoke_in(conn, self.repo, artifact_id, previews.DELETED_PASSWORD_SET))
 
+            removed: list[str] = []
             written = self._write_settings(artifact_id, patch, bump=changed, actor=actor, in_txn=write_ends)
+            previews.after_change(artifact_id, removed)
             if end_changes is not None and outcomes:
                 end_changes.extend(outcomes[0].audit())
         return self._decorated(written)
@@ -3116,7 +3444,19 @@ class ArtifactsService:
             # Clearing is always allowed (it is how an owner removes a
             # password left inert by a switch to instance); setting is not.
             self._require_public_for_password(str(artifact.get("visibility")))
-        return self._decorated(self.repo.update_settings(artifact_id, password_hash=self._password_hash(password)))
+        return self._decorated(self._store_password_hash(artifact_id, self._password_hash(password)))
+
+    def _store_password_hash(self, artifact_id: str, password_hash: str | None) -> dict:
+        if password_hash is None:
+            return self.repo.update_settings(artifact_id, password_hash=None)
+        removed: list[str] = []
+        with self.repo.engine.begin() as conn:
+            self.repo.update_settings_in(conn, artifact_id, password_hash=password_hash)
+            stored = self.repo.get_in(conn, artifact_id) or {}
+            if stored.get("visibility") == "public":
+                removed = previews.revoke_in(conn, self.repo, artifact_id, previews.DELETED_PASSWORD_SET)
+        previews.after_change(artifact_id, removed)
+        return self._require(artifact_id)
 
     @staticmethod
     def _require_public_for_password(visibility: str) -> None:
@@ -3141,31 +3481,87 @@ class ArtifactsService:
         Allowed on a ``final`` or trashed artifact on purpose — rotation
         is the "this link leaked" button and must never be blocked by state.
         """
-        artifact = self._require(artifact_id)
+        self._require(artifact_id)
         self.repo.rotate_share_id(artifact_id)
-        # Re-writing password_hash to its current value is what bumps
-        # password_epoch (the repository couples the two deliberately), which
-        # is how the old link's unlock cookies stop verifying.
-        self.repo.update_settings(artifact_id, password_hash=artifact.get("password_hash"))
         return self._decorated(self._require(artifact_id))
 
-    def trash(self, *, actor: Any, artifact_id: str) -> dict:
+    def admin_end_public_link(
+        self, *, actor: Any, artifact_id: str, notice: dict[str, Any] | None = None
+    ) -> tuple[dict, bool]:
+        from app.auth.access import is_user_admin
+        from src.repositories import notifications_inbox_repo
+
+        self._require(artifact_id)
+        notified: list[bool] = []
+        with self.repo.reach_lock(artifact_id):
+            artifact = self._require(artifact_id)
+            self._refuse_if_trashed(artifact)
+            user_id = self._user_id(actor, required=False)
+            if not user_id or self._restricted(actor) or not is_user_admin(user_id):
+                raise InsufficientLevel("this change needs an admin")
+            if artifact.get("visibility") != "public":
+                raise InvalidState("this artifact has no public link")
+            owner_id = str(artifact.get("owner_user_id") or "")
+
+            def end_link(conn: Connection) -> None:
+                access_ends.apply_ends(conn, artifact_id, {}, access_ends.Presence(public=False), actor_id=user_id)
+                self.repo.rotate_share_id_in(conn, artifact_id)
+                if notice is not None and owner_id:
+                    notified.append(notifications_inbox_repo().add_on(conn, user_id=owner_id, **notice))
+
+            written = self._write_settings(
+                artifact_id,
+                {"visibility": "instance", "instance_audience": "shared"},
+                bump=True,
+                actor=actor,
+                in_txn=end_link,
+            )
+        return self._decorated(written), bool(notified and notified[0])
+
+    def trash(
+        self, *, actor: Any, artifact_id: str, authorize: Callable[[dict, Connection], None] | None = None
+    ) -> dict:
         """Soft-delete: reader URLs stop answering, rows and blobs stay."""
-        artifact = self._require(artifact_id)
+        result = self.trash_result(actor=actor, artifact_id=artifact_id, authorize=authorize)
+        if result.failure is not None:
+            raise result.failure
+        return result.artifact or {}
+
+    def trash_result(
+        self, *, actor: Any, artifact_id: str, authorize: Callable[[dict, Connection], None] | None = None
+    ) -> TrashResult:
         from src.workflows.lifecycle import pause_on_trash, pause_on_trash_in
 
-        if artifact["status"] == "trashed":
+        committed: list[bool] = []
+
+        def guard(current: dict, conn: Connection) -> None:
+            if not current:
+                raise NotFound("no such artifact")
+            if authorize is not None:
+                authorize(current, conn)
+            if current.get("status") == "trashed":
+                raise _AlreadyTrashed
+
+        try:
+            trashed = self._write_settings(
+                artifact_id,
+                {"status": "trashed", "trashed_at": datetime.now(UTC)},
+                bump=True,
+                actor=actor,
+                in_txn=lambda conn: pause_on_trash_in(conn, artifact_id),
+                guard=guard,
+                on_commit=lambda: committed.append(True),
+            )
+            enqueue_page_index(artifact_id)
+            decorated = self._decorated(trashed)
+        except _AlreadyTrashed:
             pause_on_trash(artifact_id)
-            return self._decorated(artifact)
-        trashed = self._write_settings(
-            artifact_id,
-            {"status": "trashed", "trashed_at": datetime.now(UTC)},
-            bump=True,
-            actor=actor,
-            in_txn=lambda conn: pause_on_trash_in(conn, artifact_id),
-        )
-        enqueue_page_index(artifact_id)
-        return self._decorated(trashed)
+            return TrashResult(moved=False, artifact=self._decorated(self._require(artifact_id)))
+        except Exception as exc:
+            if not committed:
+                raise
+            return TrashResult(moved=True, artifact=None, failure=exc)
+        return TrashResult(moved=True, artifact=decorated)
 
     def restore(self, *, actor: Any, artifact_id: str) -> dict:
         """Bring it back out of the bin — as a ``draft``.
@@ -3218,8 +3614,12 @@ class ArtifactsService:
         with self.repo.engine.begin() as conn:
             if self._locked(conn, artifact_id)["status"] != "trashed":
                 raise InvalidState("only a trashed artifact can be purged", hint="trash it first, then purge")
+            preview_keys = previews.keys_in(conn, artifact_id)
             keys = self.repo.delete_in(conn, artifact_id)
-            self.repo.enqueue_blob_deletions(conn, artifact_id, list(dict.fromkeys([*keys, *derived, *listed_assets])))
+            self.repo.enqueue_blob_deletions(
+                conn, artifact_id, list(dict.fromkeys([*keys, *preview_keys, *derived, *listed_assets]))
+            )
+        thumbs.delete(artifact_id)
         from src.repositories import resource_grants_repo
 
         resource_grants_repo().delete_by_resource("artifact", artifact_id)
@@ -3259,7 +3659,7 @@ class ArtifactsService:
             log.exception("artifacts: could not list cover blobs of %s; reconcile will collect them", artifact_id)
             return []
 
-    def cover_row(self, artifact: dict) -> dict:
+    def cover_row(self, artifact: dict, *, audience: str | None = previews.SYSTEM) -> dict:
         row = dict(artifact)
         if "head_cover_key" not in row or "head_summary" not in row:
             head = row.get("head_version")
@@ -3270,7 +3670,11 @@ class ArtifactsService:
             row.setdefault("head_summary", version.get("summary"))
         if "owner_name" not in row:
             row["owner_name"] = self._owner_name(row.get("owner_user_id"))
-        return row
+        if "password_hash" not in row and row.get("id"):
+            stored = self.repo.get(str(row["id"])) or {}
+            row["password_hash"] = stored.get("password_hash")
+            row.setdefault("visibility", stored.get("visibility"))
+        return previews.apply_rendered(previews.load_into(row), audience=audience)
 
     @staticmethod
     def _owner_name(user_id: str | None) -> str | None:
@@ -3281,8 +3685,8 @@ class ArtifactsService:
         user = users_repo().get_by_id(str(user_id)) or {}
         return user.get("name") or user.get("email")
 
-    def cover_view(self, artifact: dict) -> dict:
-        return covers.cover_fields(self.cover_row(artifact))
+    def cover_view(self, artifact: dict, *, audience: str | None = previews.MEMBER) -> dict:
+        return covers.cover_fields(self.cover_row(artifact, audience=audience))
 
     def set_cover(self, *, artifact_id: str, actor: Any, image_data_url: Any) -> dict:
         artifact = self._require(artifact_id)
@@ -3311,6 +3715,7 @@ class ArtifactsService:
         except Exception:
             self._discard_blob(key)
             raise
+        thumbs.refresh(artifact_id)
         log_safe(
             user_id=self._user_id(actor, required=False),
             action="artifact.cover.set",
@@ -3324,6 +3729,7 @@ class ArtifactsService:
         self._refuse_if_trashed(artifact)
         self._reauthorize(actor, artifact, "manage")
         updated, previous = self.repo.replace_cover(artifact_id, cover_key=None, cover_sha256=None)
+        thumbs.refresh(artifact_id)
         if previous:
             log_safe(
                 user_id=self._user_id(actor, required=False),
@@ -3339,9 +3745,9 @@ class ArtifactsService:
         except Exception:
             log.exception("artifacts: cleanup of %s failed; reconcile will collect it", key)
 
-    def cover_bytes(self, artifact: dict) -> tuple[bytes, str]:
-        row = self.cover_row(artifact)
-        for key in (row.get("cover_key"), row.get("head_cover_key")):
+    def cover_bytes(self, artifact: dict, *, audience: str | None = previews.MEMBER) -> tuple[bytes, str]:
+        row = self.cover_row(artifact, audience=audience)
+        for key in (row.get("cover_key"), row.get("head_cover_key"), row.get("rendered_cover_key")):
             if not key:
                 continue
             data = self.store.get_bytes(key)
@@ -3379,6 +3785,7 @@ class ArtifactsService:
         mentions: list[str] | None = None,
         origin: str = "comment",
         page_id: str | None = None,
+        with_thread: Callable[[Connection, str], None] | None = None,
     ) -> dict:
         """Open a comment thread — a passage comment or a document comment.
 
@@ -3421,9 +3828,7 @@ class ArtifactsService:
             assert version_number is not None  # the dry run refused it otherwise
             version = self._comment_revision(artifact, page, int(version_number))
             anchor = self._parse_selector_or_refuse(selector)
-            if not anchor_present(
-                anchor, anchorable_text_of_html(self._comment_revision_text(artifact_id, page, version))
-            ):
+            if not quote_anchorable(anchor, self._comment_revision_text(artifact_id, page, version)):
                 raise AnchorNotFound(
                     "that quote does not occur in this version's text",
                     hint="re-select the passage on the version you are reading",
@@ -3451,11 +3856,13 @@ class ArtifactsService:
             if guest is not None
             else self._follow_participants_hook(artifact_id, actor, str(user_id), mention_ids, "comment"),
             link_assets=comment_images.link_hook(artifact_id, user_id, body, comment_images.THREAD),
+            with_thread=with_thread,
             **self._guest_author(actor),
         )
         self._events_committed()
         self._enqueue_mentions(thread.get("mentions") or [])
         self.notify_changed(artifact_id, "comment", comment_author=user_id)
+        self._brain_page_comment(artifact, thread, actor)
         usage_telemetry.emit(
             usage_telemetry.EVENT_COMMENT,
             artifact_id,
@@ -3470,6 +3877,18 @@ class ArtifactsService:
             attrs={"comment_action": "create"},
         )
         return self._with_author_names([thread])[0]
+
+    def _brain_page_comment(self, artifact: dict, thread: dict, actor: Any) -> None:
+        try:
+            from app.switches import switch_value
+
+            if not switch_value("brain_pages"):
+                return
+            from src.brain_pages.comments import on_comment
+
+            on_comment(artifact, thread, actor)
+        except Exception:
+            log.exception("artifacts: the Brain could not take comment %s as a memory signal", thread.get("id"))
 
     def list_comments(
         self,
@@ -3490,7 +3909,7 @@ class ArtifactsService:
         — then only the caller's own threads come back, and an anonymous
         caller gets none.
         """
-        from app.artifacts.access import at_least, may_comment, may_see_all_comments
+        from app.artifacts.access import at_least, may_comment
 
         artifact = self._require(artifact_id)
         if status is not None:
@@ -3499,6 +3918,53 @@ class ArtifactsService:
             _one_of("kind", kind, COMMENT_KINDS)
         if origin is not None:
             _one_of("origin", origin, COMMENT_ORIGINS)
+        level, scope_page, excluded, author, scope = self._comment_visibility(actor, artifact, page_id, all_pages)
+        user_id = self._user_id(actor, required=False)
+        guest = guest_of(actor)
+        if guest is not None:
+            open_for_you = guest_may_comment(guest, artifact)
+        else:
+            open_for_you = bool(user_id) and may_comment(level, artifact) and artifact.get("status") != "trashed"
+        if author is None:
+            rows, counts = [], dict.fromkeys(COMMENT_STATUSES, 0)
+        else:
+            rows = self.comments.list_threads(
+                artifact_id,
+                version_number=version_number,
+                status=status,
+                kind=kind,
+                origin=origin,
+                page_id=scope_page,
+                exclude_page_ids=excluded,
+                **author,
+            )
+            counts = self.comments.counts(artifact_id, page_id=scope_page, exclude_page_ids=excluded, **author)
+        return {
+            "data": self._with_author_names(rows),
+            "scope": scope,
+            "counts": counts,
+            "may_comment": open_for_you,
+            # An Editor moves any thread (addressed / dismissed / reopen).
+            "may_moderate": bool(user_id) and at_least(level, "manage"),
+        }
+
+    def comment_counts(
+        self, *, actor: Any, artifact_id: str, page_id: str | None = None, all_pages: bool = False
+    ) -> dict:
+        """The ``counts`` :meth:`list_comments` returns for the same caller and
+        page scope, without loading threads, replies or author names."""
+        artifact = self._require(artifact_id)
+        _level, scope_page, excluded, author, _scope = self._comment_visibility(actor, artifact, page_id, all_pages)
+        if author is None:
+            return dict.fromkeys(COMMENT_STATUSES, 0)
+        return self.comments.counts(artifact_id, page_id=scope_page, exclude_page_ids=excluded, **author)
+
+    def _comment_visibility(
+        self, actor: Any, artifact: dict, page_id: str | None, all_pages: bool
+    ) -> tuple[str | None, str | None, tuple[str, ...], dict[str, str] | None, str]:
+        from app.artifacts.access import at_least, may_see_all_comments
+
+        artifact_id = artifact["id"]
         scope_page: str | None = None
         if not (all_pages and self._pages_enabled()):
             scope_page = self._comment_page(artifact, page_id).canonical_id
@@ -3509,66 +3975,16 @@ class ArtifactsService:
             excluded = tuple(hidden)
         elif scope_page in hidden and not at_least(level, "manage"):
             raise NotFound("Page not found")
-        user_id = self._user_id(actor, required=False)
         guest = guest_of(actor)
         own_id = self._comment_author_id(actor)
         own_guest = guest.guest_id if guest is not None else None
-        if guest is not None:
-            open_for_you = guest_may_comment(guest, artifact)
-        else:
-            open_for_you = bool(user_id) and may_comment(level, artifact) and artifact.get("status") != "trashed"
         if may_see_all_comments(level, artifact):
-            rows = self.comments.list_threads(
-                artifact_id,
-                version_number=version_number,
-                status=status,
-                kind=kind,
-                origin=origin,
-                page_id=scope_page,
-                exclude_page_ids=excluded,
-            )
-            counts = self.comments.counts(artifact_id, page_id=scope_page, exclude_page_ids=excluded)
-            scope = "all"
-        elif own_id:
-            rows = self.comments.list_threads(
-                artifact_id,
-                version_number=version_number,
-                status=status,
-                kind=kind,
-                author_user_id=own_id,
-                origin=origin,
-                page_id=scope_page,
-                exclude_page_ids=excluded,
-            )
-            counts = self.comments.counts(
-                artifact_id, author_user_id=own_id, page_id=scope_page, exclude_page_ids=excluded
-            )
-            scope = "own"
-        elif own_guest:
-            rows = self.comments.list_threads(
-                artifact_id,
-                version_number=version_number,
-                status=status,
-                kind=kind,
-                author_guest_id=own_guest,
-                origin=origin,
-                page_id=scope_page,
-                exclude_page_ids=excluded,
-            )
-            counts = self.comments.counts(
-                artifact_id, author_guest_id=own_guest, page_id=scope_page, exclude_page_ids=excluded
-            )
-            scope = "own"
-        else:
-            rows, counts, scope = [], dict.fromkeys(COMMENT_STATUSES, 0), "own"
-        return {
-            "data": self._with_author_names(rows),
-            "scope": scope,
-            "counts": counts,
-            "may_comment": open_for_you,
-            # An Editor moves any thread (addressed / dismissed / reopen).
-            "may_moderate": bool(user_id) and at_least(level, "manage"),
-        }
+            return level, scope_page, excluded, {}, "all"
+        if own_id:
+            return level, scope_page, excluded, {"author_user_id": own_id}, "own"
+        if own_guest:
+            return level, scope_page, excluded, {"author_guest_id": own_guest}, "own"
+        return level, scope_page, excluded, None, "own"
 
     def comment_image_uploader(self, *, actor: Any, artifact: dict) -> str:
         self._refuse_if_trashed(artifact)
@@ -3878,14 +4294,11 @@ class ArtifactsService:
         passages = [t for t in threads if t.get("selector")]
         if not passages:
             return {}
-        text = squash_text(visible_text_of_html(self._comment_revision_text(artifact_id, page, version)))
-        return {
-            str(t["id"]): {
-                "revision": int(revision),
-                "state": locate(Selector.from_dict(t["selector"]), text, squashed=True),
-            }
-            for t in passages
-        }
+        states = resolve_anchors(
+            {str(t["id"]): Selector.from_dict(t["selector"]) for t in passages},
+            self._comment_revision_text(artifact_id, page, version),
+        )
+        return {key: {"revision": int(revision), "state": state} for key, state in states.items()}
 
     def require_thread_binding(
         self, *, actor: Any, artifact_id: str, thread_id: str, page_id: str, revision: int | None
@@ -3957,7 +4370,7 @@ class ArtifactsService:
     # ------------------------------------------------------------------
     # reads
     # ------------------------------------------------------------------
-    def read_html(self, artifact_id: str, number: int | None = None) -> Iterator[bytes]:
+    def read_html(self, artifact_id: str, number: int | None = None, *, version: dict | None = None) -> Iterator[bytes]:
         """Stream one version's built HTML. ``number=None`` means the head.
 
         The version row is resolved EAGERLY (so a bad id is a clean
@@ -3967,7 +4380,10 @@ class ArtifactsService:
         the reconcile job reports ``artifact.blob_missing`` rather than
         leaving it to be discovered by a reader.
         """
-        version = self._require_version(artifact_id, number, servable=True)
+        if version is None:
+            version = self._require_version(artifact_id, number, servable=True)
+        elif version["artifact_id"] != artifact_id or version["number"] != number or version["state"] == "reserved":
+            raise NotFound(f"v{number} is not published")
         return self.store.iter_bytes(version["html_key"], STREAM_CHUNK_BYTES)
 
     def read_html_text(self, artifact_id: str, number: int | None = None) -> str:
@@ -4302,7 +4718,8 @@ class ArtifactsService:
     ) -> dict:
         """Register one change webhook. Returns ``secret`` — shown here and
         never again. ``events`` omitted (``None``) subscribes to
-        :data:`DEFAULT_WEBHOOK_EVENTS`: never ``expiry`` or ``engagement``, which are opt-in.
+        :data:`DEFAULT_WEBHOOK_EVENTS`: never ``expiry``, ``engagement`` or
+        ``certification``, which are opt-in.
 
         ``secret`` IS the signing key: every delivery carries
         ``x-agnes-signature: sha256=<hex HMAC-SHA256(secret, raw body)>``, so a
@@ -4489,6 +4906,16 @@ class ArtifactsService:
             "duration_ms": int((time.monotonic() - started) * 1000),
         }
 
+    @staticmethod
+    def owner_deactivated(artifact: dict | None) -> bool:
+        owner_id = str((artifact or {}).get("owner_user_id") or "")
+        if not owner_id:
+            return False
+        from src.repositories import users_repo
+
+        owner = users_repo().get_by_id(owner_id)
+        return owner is not None and owner.get("active") is False
+
     def notify_changed(
         self, artifact_id: str, kind: str, *, comment_author: str | None = None, version_number: int | None = None
     ) -> None:
@@ -4508,7 +4935,7 @@ class ArtifactsService:
         # ``expiry`` is sent by the reminder job alone
         # (``app.worker.kinds_artifact_expiry``) with its own body, and never
         # reaches watchers.
-        if kind not in WEBHOOK_EVENTS or kind in ("expiry", "engagement"):
+        if kind not in WEBHOOK_EVENTS or kind in ("expiry", "engagement", "certification"):
             return
         if kind == "final":
             from app.switches import switch_value
@@ -4527,6 +4954,11 @@ class ArtifactsService:
         if not webhooks:
             return
         artifact = self.repo.get(artifact_id)
+        try:
+            if self.owner_deactivated(artifact):
+                return
+        except Exception:
+            log.exception("notify_changed: owner lookup failed for artifact=%s", artifact_id)
         url = self.reader_urls(artifact).get("url") if artifact else None
         ts = datetime.now(UTC).isoformat()
         from src.repositories import jobs_repo
@@ -4614,6 +5046,32 @@ class ArtifactsService:
         only; the route enforces that."""
         self._require(artifact_id)
         return self.watches.list_watches_for_artifact(artifact_id)
+
+    def update_watch(self, *, actor: Any, artifact_id: str, watch_id: str, events: list[str]) -> dict:
+        from src.artifacts.watches import WATCH_EVENTS, allowed_events, may_manage
+
+        artifact = self._require(artifact_id)
+        level = self._level(actor, artifact)
+        if level is None:
+            raise NotFound("no such artifact")
+        self._refuse_if_trashed(artifact)
+        user_id = self._user_id(actor)
+        assert user_id is not None
+        row = self.watches.get_watch(watch_id)
+        if row is None or row.get("artifact_id") != artifact_id or row.get("user_id") != user_id:
+            raise NotFound("no such watch")
+        held = set(row.get("events") or [])
+        allowed = set(allowed_events(may_manage(level))) | held
+        if not isinstance(events, list) or not events or any(e not in WATCH_EVENTS or e not in allowed for e in events):
+            raise InvalidContent(
+                f"events must be a non-empty subset of {', '.join(sorted(allowed))}",
+                hint="reads and expiry reminders go only to the artifact's owner and Editors",
+            )
+        updated = self.watches.update_watch_events(watch_id, user_id=user_id, events=list(dict.fromkeys(events)))
+        if updated is None:
+            raise NotFound("no such watch")
+        channel = self.watches.get_channel(updated["channel_id"]) or {}
+        return {**updated, "channel_name": channel.get("name"), "target_kind": channel.get("target_kind")}
 
     def delete_watch(self, *, actor: Any, artifact_id: str, watch_id: str) -> None:
         self._require(artifact_id)
@@ -4773,13 +5231,25 @@ class ArtifactsService:
 
         return guard
 
+    def _head_tables(self, artifact_id: str, *, only: int | None = None, without: int | None = None) -> dict[int, Any]:
+        from src.artifacts.data_approvals import prepare_heads
+
+        live = [v for v in self.repo.list_versions(artifact_id) if int(v["number"]) != without]
+        if only is not None:
+            chosen = [v for v in live if int(v["number"]) == only]
+        else:
+            newest = max((int(v["number"]) for v in live), default=None)
+            chosen = [v for v in live if int(v["number"]) == newest]
+        return prepare_heads(self.repo, artifact_id, chosen)
+
     def _delete_version_rows(
         self, artifact_id: str, number: int, *, recompute_head: bool, guard_comments: bool = False
     ) -> None:
         """Delete one version and queue its blobs, in one transaction."""
+        head_tables = self._head_tables(artifact_id, without=number) if recompute_head else {}
         with self.repo.engine.begin() as conn:
+            self.repo.get_in(conn, artifact_id, for_update=True)
             if guard_comments:
-                self.repo.get_in(conn, artifact_id, for_update=True)
                 if self.comments.count_threads_referencing(
                     artifact_id, number, open_only=True, page_id=home_page_id(artifact_id), conn=conn
                 ):
@@ -4801,13 +5271,20 @@ class ArtifactsService:
                 if k
             ]
             self.repo.enqueue_blob_deletions(conn, artifact_id, keys)
+            removed = previews.revoke_in(conn, self.repo, artifact_id, previews.DELETED_VERSION, version_number=number)
             if recompute_head:
                 before = (self.repo.get_in(conn, artifact_id, for_update=True) or {}).get("head_version")
-                after = self.repo.recompute_head(conn, artifact_id)
+                after = self.repo.recompute_head(
+                    conn,
+                    artifact_id,
+                    previous_hash=row.get("queries_hash") if before == number else None,
+                    head_tables=head_tables,
+                )
                 if after != before:
                     from src.artifacts.composed_publish import enforce_head_look
 
                     enforce_head_look(conn, artifact_id, after)
+        previews.after_change(artifact_id, removed)
 
     def _version_text(self, artifact_id: str, number: int) -> VersionText:
         version = self._require_version(artifact_id, number, servable=True)
@@ -4930,7 +5407,7 @@ class ArtifactsService:
 
     @staticmethod
     def _restricted(actor: Any) -> bool:
-        """An agent / co-session / data-app viewer principal, as opposed to a
+        """An agent / data-app viewer principal, as opposed to a
         person — see ``app.api.artifacts._actor``."""
         from app.auth.session_principal import PRINCIPAL_TYPES
 
@@ -4944,7 +5421,7 @@ class ArtifactsService:
 
         ``None`` for a restricted principal (review round 2, R1): a comment
         row records only the person (``author_user_id``), so matching on it
-        would hand an agent or a co-session the person's hidden threads.
+        would hand an agent the person's hidden threads.
         Such a caller sees and moves comments by its level alone."""
         if self._restricted(actor):
             return None
@@ -5254,7 +5731,7 @@ class ArtifactsService:
             # arriving from a form is a mistake, and silently un-protecting a
             # document is not the forgiving interpretation of it.
             raise InvalidContent("the password must not be empty", hint="send null to remove the password")
-        if len(password.strip()) < MIN_PASSWORD_LEN:
+        if password_too_short(password):
             raise InvalidContent(
                 f"the password must be at least {MIN_PASSWORD_LEN} characters",
                 hint="choose a longer password, or remove the password",

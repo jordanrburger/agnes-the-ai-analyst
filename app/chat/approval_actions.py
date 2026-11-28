@@ -72,7 +72,6 @@ _ROLE_MEANING = {
     "Editor": "Editor (can also publish versions, change settings and moderate comments)",
 }
 _OUTCOME = {"accepted": "Accepted", "rejected": "Rejected", "deferred": "Deferred"}
-_DELIVER_TO = {"agnes": "Agnes notifications", "telegram": "Telegram", "slack": "Slack"}
 
 
 # ── small value helpers ─────────────────────────────────────────────────────
@@ -348,31 +347,34 @@ def _user_id(user: Any) -> str | None:
     return None
 
 
+def _group_target(ctx: _Ctx, ref: Any) -> Any | None:
+    uid = _user_id(ctx.user)
+    if not uid or not isinstance(ref, str) or not ref.strip():
+        return None
+    try:
+        from app.auth.access import is_user_admin
+        from app.services.library_sharing import share_targets
+        from src.group_refs import AmbiguousGroup, match_group
+
+        targets = {t.id: t for t in share_targets(uid, is_admin=is_user_admin(uid))}
+        try:
+            return targets.get(match_group(ref.strip(), [t.as_dict() for t in targets.values()]) or "")
+        except AmbiguousGroup:
+            return None
+    except Exception:
+        logger.debug("action approval preview: group lookup failed", exc_info=True)
+        return None
+
+
 def _group_label(ctx: _Ctx, ref: Any) -> str | None:
     """A group id or name as the person knows it: its name when it is one
     of the audiences they may share into (the Share dialog's own list),
     otherwise the reference as given. Only a plain user row is looked up —
-    a co-session or scoped agent sees the reference."""
+    a scoped agent sees the reference."""
     if not isinstance(ref, str) or not ref.strip():
         return None
-    ref = ref.strip()
-    uid = _user_id(ctx.user)
-    if uid:
-        try:
-            from app.auth.access import is_user_admin
-            from app.services.library_sharing import share_targets
-            from src.group_refs import AmbiguousGroup, match_group
-
-            targets = {t.id: t for t in share_targets(uid, is_admin=is_user_admin(uid))}
-            try:
-                match = match_group(ref, [t.as_dict() for t in targets.values()])
-            except AmbiguousGroup:
-                return _bounded(ref)
-            if match in targets:
-                return _bounded(targets[match].name or ref)
-        except Exception:
-            logger.debug("action approval preview: group lookup failed", exc_info=True)
-    return _bounded(ref)
+    target = _group_target(ctx, ref)
+    return _bounded((target.name if target else None) or ref.strip())
 
 
 def _user_label(ctx: _Ctx, user_id: Any) -> str | None:
@@ -412,6 +414,82 @@ def _access_end(value: Any) -> str | None:
     if value is None or (isinstance(value, str) and value.strip().lower() == "none"):
         return "No end date"
     return _str(value)
+
+
+_DATA_OUTCOME_WORDS = {
+    "will_see_data": "will see the data",
+    "needs_data_approval": "needs data approval",
+    "blocked": "data is blocked for everyone",
+    "not_possible": "no active account",
+}
+
+
+def _blocker_words(blockers: list[dict]) -> str:
+    words = {
+        "account": "the service account is not available",
+        "everyone": "Everyone",
+        "public_link": "the public link",
+        "owner": "the owner",
+    }
+    return ", ".join(_bounded(str(b.get("name") or words.get(str(b.get("kind")), "other access"))) for b in blockers)
+
+
+def _share_outcome(ctx: _Ctx, raw_group: Any, people: list[str], level: Any) -> None:
+    artifact = ctx.artifact
+    if not artifact or artifact.get("data_mode") != "shared" or not _user_id(ctx.user) or not (people or raw_group):
+        return
+    from fastapi import HTTPException
+
+    try:
+        from app.api.mcp.foundation_tools import _NO_END_ARG, _access_end_arg, _artifact_share_body
+        from app.api.sharing import ShareOutcomeRequest, _artifact_levels, _share_users, share_outcome
+        from app.artifacts.access import normalize_level
+        from app.services.library_sharing import current_share_group_ids
+
+        artifact_id = str(artifact["id"])
+        target = _group_target(ctx, raw_group)
+        group = target.id if target else None
+        state = {
+            "users": _share_users(artifact_id),
+            "group_ids": sorted(current_share_group_ids("artifact", artifact_id)),
+            "levels": _artifact_levels(artifact_id),
+        }
+        given, end = _access_end_arg("ends_at", ctx.args.get("ends_at"))
+        body = _artifact_share_body(
+            state,
+            group,
+            [p for p in people if "@" in p],
+            normalize_level(level) if isinstance(level, str) else None,
+            end_value=end if given else _NO_END_ARG,
+        )
+        if not body:
+            return
+        answer = share_outcome(artifact_id, ShareOutcomeRequest(**body), dict(ctx.user), metered=False)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            ctx.note("Who would get the live data could not be checked.")
+        return
+    except Exception:
+        logger.debug("action approval preview: share outcome failed", exc_info=True)
+        ctx.note("Who would get the live data could not be checked.")
+        return
+    named = {p.strip().lower() for p in people}
+    shown = [p for p in answer["people"] if str(p.get("email") or "").lower() in named]
+    ctx.fact(
+        "Live data",
+        "; ".join(
+            f"{_bounded(str(p['email']))}: {_DATA_OUTCOME_WORDS[p['data']]}"
+            for p in shown
+            if p["data"] in _DATA_OUTCOME_WORDS
+        ),
+    )
+    skipped = [p for p in shown if p["disposition"] == "skip" and p["user_id"]]
+    if skipped and ctx.args.get("skip_uncovered") is not True:
+        ctx.refuse("the artifact's live-data account may not serve " + _names([str(p["email"]) for p in skipped]))
+    if answer["refused"] == "audience_exceeded":
+        ctx.refuse("the artifact's live-data account may not serve " + _blocker_words(answer["blockers"]))
+    elif answer["blockers"]:
+        ctx.warn("The live data stays blocked for everyone because of " + _blocker_words(answer["blockers"]) + ".")
 
 
 def _share(ctx: _Ctx) -> None:
@@ -454,6 +532,11 @@ def _share(ctx: _Ctx) -> None:
     if ctx.has("ends_at"):
         ends_at = ctx.get("ends_at")
         ctx.fact("Access ends", _access_end(ends_at) or _raw(ends_at))
+    _share_outcome(ctx, raw_group, people, level)
+    if ctx.get("skip_uncovered") is True:
+        ctx.note("People whom the artifact's live-data account may not serve are left out; the rest is saved.")
+    if level is None and not end_only:
+        ctx.note("Anyone named who already has a role keeps it.")
     if everyone and not end_only:
         ctx.warn("Everyone signed in will be able to open it.")
     elif everyone and _access_end(ctx.args.get("ends_at")) == "No end date":
@@ -521,6 +604,37 @@ def _trash(ctx: _Ctx) -> None:
     ctx.note("Its link stops working until it is restored from the trash.")
 
 
+def _review_trash_title(ref: str, user: Any) -> str:
+    if user is None:
+        return _UNREADABLE
+    try:
+        from app.artifacts import access
+        from src.repositories import artifacts_repo
+
+        artifact = artifacts_repo().get(ref)
+        if not artifact or access.effective_level(user, artifact) is None:
+            return _UNREADABLE
+        return str(artifact.get("title") or ref)
+    except Exception:
+        logger.exception("approval card: could not resolve %s", ref)
+        return _UNREADABLE
+
+
+def _review_trash(ctx: _Ctx) -> None:
+    raw = ctx.get("ids")
+    ids = [value for value in raw if isinstance(value, str)] if isinstance(raw, list) else []
+    if ctx.get("dry_run") is True:
+        ctx.strong("check")
+        ctx.text(f" which of {len(ids)} artifacts could be moved to the trash, without moving any")
+    else:
+        ctx.strong("move")
+        ctx.text(f" {len(ids)} artifacts")
+        ctx.strong(" to the trash")
+        ctx.note("Each one moves only if you may edit it; their links stop working until they are restored.")
+    titles = [_review_trash_title(ref, ctx.user) for ref in ids[:MAX_LISTED]]
+    ctx.fact("Artifacts", _names(titles + ids[MAX_LISTED:]))
+
+
 def _restore(ctx: _Ctx) -> None:
     _resolve(ctx)
     ctx.strong("restore")
@@ -574,6 +688,7 @@ _READER_MENU = {
     "versions": "Versions",
     "markdown": "Markdown export",
     "xlsx": "xlsx download",
+    "nearby": "Nearby artifacts",
     "chat": "Chat",
     "copy_for_ai": "Copy for AI",
     "about": "About",
@@ -686,11 +801,23 @@ _DATA_SETTING_NAMES = (
 
 def _data_settings(ctx: _Ctx) -> None:
     _resolve(ctx)
-    changing = any(ctx.has(n) for n in _DATA_SETTING_NAMES)
+    changing = any(ctx.has(n) for n in (*_DATA_SETTING_NAMES, "certified_locks"))
     ctx.strong("change the live-data settings" if changing else "read the live-data settings")
     ctx.text(" of ")
     ctx.target()
     _data_settings_facts(ctx, ctx.get, "Live data")
+    _version_locks(ctx, ctx.get("certified_locks"))
+
+
+def _version_locks(ctx: _Ctx, choices: Any) -> None:
+    from app.chat.approval_preview import version_lock_facts
+
+    if not isinstance(choices, dict):
+        return
+    facts, warnings = version_lock_facts({str(n)[:64]: v for n, v in choices.items() if isinstance(v, bool)})
+    ctx.facts.extend(facts)
+    for text in warnings:
+        ctx.warn(text)
 
 
 def _data_settings_facts(ctx: _Ctx, get: Callable[[str], Any], mode_label: str) -> None:
@@ -947,6 +1074,26 @@ def _quick_share_enabled() -> bool:
         return False
 
 
+def _request_outcome(ctx: _Ctx, row: dict | None) -> None:
+    if not row:
+        return
+    try:
+        from src.artifacts.access_requests import data_outcomes
+
+        outcome = data_outcomes([row], ctx.user).get(row["id"])
+    except Exception:
+        logger.debug("action approval preview: request outcome failed", exc_info=True)
+        ctx.note("Whether they would get the live data could not be checked.")
+        return
+    if not outcome:
+        return
+    ctx.fact("Live data", _DATA_OUTCOME_WORDS.get(outcome["data"]))
+    if not outcome["approvable"]:
+        ctx.refuse("the artifact's live-data account may not serve this person")
+    elif outcome["blockers"]:
+        ctx.warn("The live data stays blocked for everyone because of " + _blocker_words(outcome["blockers"]) + ".")
+
+
 def _access_request_decide(ctx: _Ctx) -> None:
     from app.chat import approval_preview as ap
 
@@ -979,6 +1126,7 @@ def _access_request_decide(ctx: _Ctx) -> None:
     if decision != "approve" and isinstance(role_arg, str) and role_arg:
         ctx.fact("Role", f"{role}, not given: only an approval gives a role")
     if decision == "approve":
+        _request_outcome(ctx, row)
         ctx.note(role_note)
     elif decision == "decline":
         ctx.note("They are told the request was declined, without your name.")
@@ -1110,19 +1258,36 @@ def _watch_add(ctx: _Ctx) -> None:
     _events(ctx)
 
 
+def _watched_channel(ctx: _Ctx) -> str | None:
+    watch_id = ctx.get("watch_id")
+    if not (ctx.artifact and isinstance(watch_id, str) and watch_id.strip()):
+        return None
+    try:
+        from src.artifacts.service import service
+
+        for w in service().list_watches(actor=_actor(ctx), artifact_id=str(ctx.artifact["id"])):
+            if str(w.get("id")) == watch_id.strip():
+                return _str(w.get("channel_name") or w.get("channel"))
+    except Exception:
+        logger.debug("action approval preview: watch lookup failed", exc_info=True)
+    return None
+
+
+def _watch_update(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    channel = _watched_channel(ctx)
+    ctx.strong("change what you watch")
+    ctx.text(" on ")
+    ctx.target()
+    if channel:
+        ctx.text(" through your channel ")
+        ctx.quoted(channel)
+    _events(ctx)
+
+
 def _watch_remove(ctx: _Ctx) -> None:
     _resolve(ctx)
-    channel = None
-    watch_id = ctx.get("watch_id")
-    if ctx.artifact and isinstance(watch_id, str) and watch_id.strip():
-        try:
-            from src.artifacts.service import service
-
-            for w in service().list_watches(actor=_actor(ctx), artifact_id=str(ctx.artifact["id"])):
-                if str(w.get("id")) == watch_id.strip():
-                    channel = _str(w.get("channel_name") or w.get("channel"))
-        except Exception:
-            logger.debug("action approval preview: watch lookup failed", exc_info=True)
+    channel = _watched_channel(ctx)
     ctx.strong("stop watching")
     ctx.text(" ")
     ctx.target()
@@ -1237,7 +1402,9 @@ def _channel_fields(ctx: _Ctx) -> None:
     ctx.fact("Instruction", _str(ctx.get("instruction")))
     deliver = ctx.get("deliver_to")
     if deliver is not None:
-        ctx.fact("Delivers to", _pick(_DELIVER_TO, deliver) or _raw(deliver))
+        from src.artifacts.watches import SURFACE_NAMES
+
+        ctx.fact("Delivers to", _pick({**SURFACE_NAMES, "agnes": "Agnes notifications"}, deliver) or _raw(deliver))
     minutes = _int(ctx.get("digest_minutes"))
     if minutes is not None:
         ctx.fact("Collects changes for", f"{minutes} minute" + ("s" if minutes != 1 else "") + " before sending")
@@ -1292,6 +1459,7 @@ _WEBHOOK_EVENTS = {
     "comment": "a comment is added or changed",
     "expiry": "its expiry reminder is due",
     "engagement": "a measured visit ends",
+    "certification": "a certified query it uses is certified again",
 }
 #: What a webhook sends when the call names no events (the tool's default).
 _WEBHOOK_DEFAULT_EVENTS = ["read", "version", "comment"]
@@ -1419,6 +1587,9 @@ def _create(ctx: _Ctx) -> None:
             f"{len(queries)} quer" + ("y" if len(queries) == 1 else "ies") + (f" ({_names(names)})" if names else ""),
         )
         _live_queries(ctx, queries)
+    from src.artifacts.queries import lock_choices_of
+
+    _version_locks(ctx, lock_choices_of(queries))
     settings = ctx.get("data_settings")
     if isinstance(settings, str):
         try:
@@ -1561,6 +1732,21 @@ def _admin_audience(ctx: _Ctx) -> None:
     if isinstance(groups, list) and not clear:
         labels = [g for g in (_group_label(ctx, x) for x in groups) if g]
         ctx.fact("Groups", _names(labels) if labels else "None")
+
+
+def _admin_public_link_off(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("turn off the public link")
+    ctx.text(" of ")
+    ctx.target()
+    ctx.fact("Reason", _str(ctx.get("reason")))
+    ctx.note("The old link stops working. Sharing with groups, people and guests stays, and the owner is notified.")
+
+
+def _admin_previews_retry(ctx: _Ctx) -> None:
+    ctx.strong("queue failed artifact previews again")
+    ctx.fact("Reason", _str(ctx.get("reason")))
+    ctx.note("At most 500 per run; nothing is deleted.")
 
 
 def _admin_gc(ctx: _Ctx) -> None:
@@ -1966,6 +2152,8 @@ def _artifact_edit(ctx: _Ctx) -> None:
     source = _int(ctx.get("from_version"))
     ctx.fact("Edits the page of version", str(source) if source is not None else None)
     ctx.fact("Version note", _str(ctx.get("note")))
+    if ctx.get("to") == "working_copy":
+        ctx.fact("Goes to", "your private working copy; readers keep seeing the published version")
     if look_changes or taken:
         ctx.warn("This changes the design or behaviour of the page; a locked look refuses it.")
     ctx.note(
@@ -2002,6 +2190,65 @@ def _artifact_lock(ctx: _Ctx) -> None:
         "Locked, every publish that changes the design or behaviour part is refused until the owner unlocks; "
         "text and data edits keep working. Only the owner can do this."
     )
+
+
+def _working_copy_publish(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("publish your unpublished changes")
+    ctx.text(" to ")
+    ctx.target()
+    revision = _int(ctx.get("expected_revision"))
+    ctx.fact("Working copy revision", str(revision) if revision is not None else None)
+    ctx.fact("Working copy", _str(ctx.get("working_copy_id")))
+    ctx.fact("Version note", _str(ctx.get("note")))
+    if ctx.get("overwrite") is True:
+        ctx.warn("A newer version was published meanwhile; this replaces what it shows with your copy.")
+    if ctx.artifact and ctx.artifact.get("head_mode") == "pinned":
+        ctx.note(
+            "Readers keep seeing the pinned version until it is changed; your copy is saved as a new version and deleted."
+        )
+    else:
+        ctx.note("Readers see the new version right away, and the working copy is deleted.")
+
+
+def _working_copy_discard(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    ctx.strong("discard your unpublished changes")
+    ctx.text(" to ")
+    ctx.target()
+    ctx.note("The working copy and its earlier revisions are deleted. Readers keep seeing the published version.")
+
+
+def _working_copy_restore(ctx: _Ctx) -> None:
+    _resolve(ctx)
+    revision = _int(ctx.get("revision"))
+    expected = _int(ctx.get("expected_revision"))
+    only = _int(ctx.get("only"))
+    partial = only is not None and only != expected
+    single = partial and revision is not None and only is not None and only - revision == 1
+    if single:
+        ctx.strong("undo one change in your working copy")
+    elif partial:
+        ctx.strong("undo some changes in your working copy")
+    else:
+        ctx.strong("return your working copy")
+    ctx.text(" of ")
+    ctx.target()
+    if partial:
+        if single:
+            ctx.fact("Undo the change that made revision", str(only))
+        else:
+            ctx.fact(
+                "Undo the changes that made revisions",
+                f"{revision + 1} to {only}" if revision is not None else str(only),
+            )
+        ctx.fact("Later changes", "Kept, unless they edit the same text")
+    else:
+        ctx.fact("Back to revision", str(revision) if revision is not None else None)
+        ctx.fact("Undo only the change that made revision", str(only) if only is not None else None)
+    ctx.fact("Current revision", str(expected) if expected is not None else None)
+    ctx.fact("Working copy", _str(ctx.get("working_copy_id")))
+    ctx.note("Nothing is published. Readers keep seeing the published version.")
 
 
 def _page_trash(ctx: _Ctx) -> None:
@@ -2127,6 +2374,9 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_page_section_replace": ("Replace a page section", _section_replace),
     "artifact_page_convert_media": ("Convert inline media of a page", _convert_media),
     "artifact_edit": ("Change an HTML artifact", _artifact_edit),
+    "artifact_working_copy_publish": ("Publish your unpublished changes", _working_copy_publish),
+    "artifact_working_copy_discard": ("Discard your unpublished changes", _working_copy_discard),
+    "artifact_working_copy_restore": ("Return your working copy to a revision", _working_copy_restore),
     "artifact_lock": ("Lock or unlock the look of an artifact", _artifact_lock),
     "artifact_render": ("Render a page in a browser", _artifact_render),
     "artifact_sheet_create": ("Create a Sheet", _sheet_create),
@@ -2147,6 +2397,7 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_password": ("Set a link password", _password),
     "artifact_rotate_link": ("Replace the share link", _rotate_link),
     "artifact_trash": ("Move an artifact to the trash", _trash),
+    "artifact_review_trash": ("Move artifacts to the trash", _review_trash),
     "artifact_restore": ("Restore an artifact", _restore),
     "artifact_purge": ("Permanently delete an artifact", _purge),
     "artifact_version_delete": ("Delete a version", _version_delete),
@@ -2183,6 +2434,7 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "personal_agent_rule_remove": ("Propose removing a rule from your personal agent", _rule_remove),
     "personal_agent_report_missed": ("Report a missed change to your personal agent", _missed_report),
     "artifact_watch_add": ("Watch an artifact", _watch_add),
+    "artifact_watch_update": ("Change what you watch on an artifact", _watch_update),
     "artifact_watch_remove": ("Stop watching an artifact", _watch_remove),
     "artifact_watch_channel_add": ("Create a watch channel", _channel_add),
     "artifact_watch_channel_update": ("Change a watch channel", _channel_update),
@@ -2198,6 +2450,8 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "admin_artifacts_code_review": ("Approve live data that failed its check", _admin_code_review),
     "admin_artifacts_audience": ("Choose who a service account shows data to", _admin_audience),
     "admin_artifacts_gc": ("Clean up artifacts", _admin_gc),
+    "admin_artifacts_public_link_off": ("Turn off an artifact's public link", _admin_public_link_off),
+    "admin_artifacts_previews_retry": ("Retry failed artifact previews", _admin_previews_retry),
     "content_system_import_examples": ("Install example document types", _content_examples),
     "design_system_import_examples": ("Install starter design systems", _design_examples),
     "design_system_create": ("Create a design system", _design_create),
@@ -2282,8 +2536,8 @@ _CALL_SHAPE = re.compile(r"\A(?P<name>[\w.\-]+)\((?P<args>.*?)\)?\Z", re.DOTALL)
 
 
 def _masked_command(command: str, safe: frozenset[str]) -> str:
-    """The visible ``command`` with each secret blanked. Two shapes reach
-    here: the engine's bare JSON and the native runner's ``name(<json>)``.
+    """The visible ``command`` with each secret blanked. The shape that reaches
+    here is the native runner's ``name(<json>)`` (or a bare JSON object).
     Anything that cannot be parsed keeps only the tool name — better a thin
     disclosure than a password on screen."""
     match = _CALL_SHAPE.match(command.strip())

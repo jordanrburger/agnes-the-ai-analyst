@@ -94,7 +94,7 @@ function mount(
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: PILOT,
     routes: [{ path: '/apps/detail/{slug}', spa: true }],
-    switches: { plugins_destination: false, agents_inbox_next: false, data_app_discuss_chat: true },
+    switches: { plugins_destination: false },
     ...bootstrapOverrides,
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PILOT] }))
@@ -129,7 +129,7 @@ describe('DataAppDetailPage', () => {
     expect(screen.queryByRole('heading', { name: 'Actions' })).not.toBeInTheDocument()
     const aside = screen.getByText('Who sees what').closest('section, div[id]') as HTMLElement
     expect(aside).toHaveTextContent('Who can open it')
-    expect(aside).toHaveTextContent('Only the owner')
+    expect(aside).toHaveTextContent('Private')
   })
 
   it('offers Open only when the server says the app answers', async () => {
@@ -224,7 +224,20 @@ describe('DataAppDetailPage', () => {
     })
     mount()
     await screen.findByText('My App')
+    handlers.set(`GET /api/data-apps/${SLUG}/code/changes`, () =>
+      json({
+        base_sha: HOSTED_APP.deployed_sha,
+        head_sha: HOSTED_APP.deployed_sha,
+        files: [],
+        commits: [],
+        undeployed_main: [],
+        behind: null,
+      }),
+    )
     await user.click(screen.getByRole('button', { name: 'Redeploy' }))
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Redeploy' }),
+    )
     await waitFor(() => expect(deployed).toBe(true))
   })
 
@@ -270,7 +283,7 @@ describe('DataAppDetailPage', () => {
     expect(stopped).toBe(false)
   })
 
-  it('deploys a production app with an empty body', async () => {
+  it('deploys the main commit the confirmation named, not the live one', async () => {
     const user = userEvent.setup()
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
@@ -281,8 +294,71 @@ describe('DataAppDetailPage', () => {
     })
     mount()
     await screen.findByText('My App')
+    const mainSha = '1234567890abcdef'
+    handlers.set(`GET /api/data-apps/${SLUG}/code/changes`, (req) =>
+      json({
+        base_sha: HOSTED_APP.deployed_sha,
+        head_sha:
+          new URL(req.url).searchParams.get('head') === 'main' ? mainSha : HOSTED_APP.deployed_sha,
+        files: [],
+        commits: [],
+        undeployed_main: [{ sha: mainSha, message: 'Fix accrual', author_name: 'Dana' }],
+        behind: null,
+      }),
+    )
     await user.click(screen.getByRole('button', { name: 'Redeploy' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(await within(dialog).findByRole('button', { name: /^Deploy 1234567/ }))
+    await waitFor(() => expect(body).toEqual({ sha: mainSha }))
+  })
+
+  it('still lets the owner deploy, unpinned, when it cannot check what ships', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
+    let body: unknown = null
+    handlers.set(`POST /api/data-apps/${SLUG}/deploy`, async (req) => {
+      body = await req.json()
+      return json({ state: 'running', deployed_sha: 'zzz', tables: {} })
+    })
+    mount()
+    await screen.findByText('My App')
+    handlers.set(`GET /api/data-apps/${SLUG}/code/changes`, () => json({ detail: 'boom' }, 500))
+    await user.click(screen.getByRole('button', { name: 'Redeploy' }))
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(dialog.querySelector('[data-ship-plan="unchecked"]')).not.toBeNull())
+    await user.click(within(dialog).getByRole('button', { name: /^Deploy/ }))
     await waitFor(() => expect(body).toEqual({}))
+  })
+
+  it('asks before redeploying an external-Git app and sends no commit', async () => {
+    const user = userEvent.setup()
+    const external = {
+      ...HOSTED_APP,
+      repo_mode: 'external',
+      repo_branch: 'release',
+      deployed_sha: '',
+    }
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(external))
+    handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
+    let codeRead = false
+    handlers.set(`GET /api/data-apps/${SLUG}/code/changes`, () => {
+      codeRead = true
+      return json({ detail: 'external_repo' }, 409)
+    })
+    let body: unknown = null
+    handlers.set(`POST /api/data-apps/${SLUG}/deploy`, async (req) => {
+      body = await req.json()
+      return json({ state: 'running', deployed_sha: '', tables: {} })
+    })
+    mount()
+    await screen.findByText('My App')
+    await user.click(screen.getByRole('button', { name: 'Redeploy' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(body).toBeNull()
+    await user.click(within(dialog).getByRole('button', { name: /^Deploy/ }))
+    await waitFor(() => expect(body).toEqual({}))
+    expect(codeRead).toBe(false)
   })
 
   it('deploys a draft app in dev mode', async () => {
@@ -296,6 +372,16 @@ describe('DataAppDetailPage', () => {
     })
     mount()
     await screen.findByText('My App')
+    handlers.set(`GET /api/data-apps/${SLUG}/code/changes`, () =>
+      json({
+        base_sha: HOSTED_APP.deployed_sha,
+        head_sha: HOSTED_APP.deployed_sha,
+        files: [],
+        commits: [],
+        undeployed_main: [],
+        behind: null,
+      }),
+    )
     await user.click(screen.getByRole('button', { name: 'Redeploy' }))
     await waitFor(() => expect(body).toEqual({ mode: 'dev' }))
   })
@@ -311,7 +397,20 @@ describe('DataAppDetailPage', () => {
     })
     mount()
     await screen.findByText('old container output')
+    handlers.set(`GET /api/data-apps/${SLUG}/code/changes`, () =>
+      json({
+        base_sha: HOSTED_APP.deployed_sha,
+        head_sha: HOSTED_APP.deployed_sha,
+        files: [],
+        commits: [],
+        undeployed_main: [],
+        behind: null,
+      }),
+    )
     await user.click(screen.getByRole('button', { name: 'Redeploy' }))
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Redeploy' }),
+    )
     await screen.findByText('new container output')
   })
 
@@ -404,7 +503,20 @@ describe('DataAppDetailPage', () => {
     )
     const view = mount()
     await screen.findByText('My App')
+    handlers.set(`GET /api/data-apps/${SLUG}/code/changes`, () =>
+      json({
+        base_sha: HOSTED_APP.deployed_sha,
+        head_sha: HOSTED_APP.deployed_sha,
+        files: [],
+        commits: [],
+        undeployed_main: [],
+        behind: null,
+      }),
+    )
     await user.click(screen.getByRole('button', { name: 'Redeploy' }))
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Redeploy' }),
+    )
     await waitFor(() =>
       expect(shownToasts()).toEqual([
         {
@@ -507,10 +619,25 @@ describe('DataAppDetailPage', () => {
     handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
     mount()
     await screen.findByText('My App')
-    expect(screen.getByRole('button', { name: 'Deploy' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
     expect(await screen.findByRole('menuitem', { name: 'Discuss in Agnes' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Deploy the latest code' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Stop app' })).toBeNull()
+  })
+
+  it('opens a running app inside Agnes and moves Redeploy to the menu', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    mount({}, 'user_1', { switches: { plugins_destination: false, data_app_viewer: true } })
+    await screen.findByText('My App')
+    expect(screen.getByRole('link', { name: 'Open My App inside Agnes' })).toHaveAttribute(
+      'href',
+      `/apps/view/${SLUG}`,
+    )
+    expect(screen.queryByRole('button', { name: 'Deploy the latest code again' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
+    expect(await screen.findByRole('menuitem', { name: 'Redeploy' })).toBeInTheDocument()
   })
 
   it('hides Discuss in Agnes for a managed linked app', async () => {
@@ -520,16 +647,6 @@ describe('DataAppDetailPage', () => {
     await screen.findByText('My App')
     await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
     expect(await screen.findByRole('menuitem', { name: 'Share…' })).toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: 'Discuss in Agnes' })).toBeNull()
-  })
-
-  it('hides Discuss in Agnes when its rollout switch is off', async () => {
-    const user = userEvent.setup()
-    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
-    mount({}, 'user_1', { switches: { plugins_destination: false, agents_inbox_next: false } })
-    await screen.findByText('My App')
-    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
-    expect(await screen.findByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Discuss in Agnes' })).toBeNull()
   })
 
@@ -545,6 +662,16 @@ describe('DataAppDetailPage', () => {
         can_chat: false,
       },
     })
+    await screen.findByText('My App')
+    await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
+    expect(await screen.findByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Discuss in Agnes' })).toBeNull()
+  })
+
+  it('hides Discuss in Agnes for an editor without the Build apps permission', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json({ ...HOSTED_APP, can_author: false }))
+    mount()
     await screen.findByText('My App')
     await user.click(screen.getByRole('button', { name: 'More actions for My App' }))
     expect(await screen.findByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument()

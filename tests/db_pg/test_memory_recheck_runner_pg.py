@@ -139,42 +139,12 @@ def test_an_errored_recheck_opens_nothing_and_stays_due(world):
     assert _due() == [item_id]
 
 
-def _group_knowledge_off(monkeypatch):
-    from app import switches
-
-    real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_group_scoped_knowledge" and real(name))
-
-
-def test_a_group_item_is_never_rechecked_while_group_knowledge_is_off(world, monkeypatch):
-    from src.repositories import memory_checks_repo
-
-    _group_knowledge_off(monkeypatch)
-    item_id = _item(world, audience=f"group:{world.add_group('Finance', [], [])}")
-    _request(item_id)
-    executor = _executor()
-    assert _run(executor)["not_checkable"] == 1
-    _request(item_id)
-    _run(executor)
-    assert executor.calls == 0
-    assert memory_checks_repo().latest_recheck(item_id, reader=MemoryReader.organisation())["reason"] == "audience_not_checkable"
-    with world.engine.connect() as conn:
-        assert conn.execute(sa.text("SELECT count(*) FROM memory_check_evaluations")).scalar() == 1
-
-
 def test_an_emptied_group_item_waits_without_failing_and_is_checked_once_its_group_refills(world, monkeypatch):
     from app import switches
     from src.repositories import memory_checks_repo, user_group_members_repo
 
     real = switches.switch_value
-    monkeypatch.setattr(
-        switches,
-        "switch_value",
-        lambda name: (
-            name == "memory_group_checks"
-            or (name not in ("memory_group_scoped_knowledge", "memory_team_hint_scope") and real(name))
-        ),
-    )
+    monkeypatch.setattr(switches, "switch_value", lambda name: name != "memory_team_hint_scope" and real(name))
     group_id = world.add_group("Finance", [], [])
     item_id = _item(world, "Bench is anyone without hours.", audience=f"group:{group_id}")
     _request(item_id)
@@ -372,10 +342,12 @@ def test_a_drafting_error_records_nothing_and_a_later_tick_tries_again(world, mo
 
 def test_backfill_pages_past_items_it_cannot_check(world, monkeypatch):
     from src.corporate_memory import recheck_runner
+    from src.repositories import user_groups_repo
 
     monkeypatch.setattr(recheck_runner, "MAX_BACKFILL_PAGE", 1)
-    _group_knowledge_off(monkeypatch)
-    group_item = _item(world, audience=f"group:{world.add_group('Finance', [], [])}", checks=0, updated_days_ago=3)
+    group_id = world.add_group("Finance", [], [])
+    group_item = _item(world, audience=f"group:{group_id}", checks=0, updated_days_ago=3)
+    user_groups_repo().delete(group_id)
     item_id = _item(world, "Bench is the bench flag.", checks=0)
     assert _backfill_run(monkeypatch, DraftingExtractor())["checks_backfilled"] == 1
     assert (len(_item_checks(item_id)), _item_checks(group_item), _latest_reason(group_item)) == (1, [], None)

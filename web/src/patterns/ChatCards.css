@@ -46,6 +46,10 @@
   background: var(--ds-surface-sunken);
 }
 
+.chat-card[data-settled] .chat-card__stage {
+  opacity: var(--ds-disabled-opacity);
+}
+
 .chat-card__actions {
   display: flex;
   flex-wrap: wrap;
@@ -644,5 +648,37 @@ a.agent-steps__name:hover {
 
   .change-row__bar {
     grid-row: auto;
+  }
+}
+
+.chat-quick-focus {
+  border-radius: calc(var(--ds-radius-card) + 2px);
+}
+
+.chat-decision-hints {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+[data-quick-card]:hover .chat-decision-hints,
+[data-quick-card]:focus-within .chat-decision-hints {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .chat-decision-hints {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 640px) {
+  .chat-decision-hints {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-decision-hints {
+    transition: none;
   }
 }

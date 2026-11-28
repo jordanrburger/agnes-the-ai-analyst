@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
+import { pageOpens } from '../../routeGate'
 import { useMemo, useState } from 'react'
 import { toast } from '../../patterns/toast'
 import { settingsNav, SettingsPending } from '../../features/settings/nav'
@@ -221,7 +222,7 @@ function UserMemoriesRoute() {
       )}
       <SectionCard
         id="notes"
-        title="Notes"
+        title="My notes"
         meta={active.length > 0 ? pluralize(active.length, 'note', 'notes') : undefined}
       >
         <div className="tw:flex tw:flex-col tw:gap-6">
@@ -268,9 +269,14 @@ function UserMemoriesRoute() {
   return (
     <IndexPage
       nav={settingsNav(bootstrap, 'memory')}
+      secondaryAction={
+        pageOpens(bootstrap, '/memory/items')
+          ? { label: 'Company memory I get', href: '/memory/items' }
+          : undefined
+      }
       header={{
         eyebrow: lookNext ? undefined : 'Settings',
-        title: 'Memory',
+        title: 'My memory',
         subtitle: `Notes ${bootstrap.instance.brand_short || bootstrap.instance.brand} uses at the start of every conversation. Only you can see them.`,
       }}
       notice={

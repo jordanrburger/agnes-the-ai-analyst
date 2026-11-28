@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Any
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult, SessionNotSettled
 from services.session_pipeline.runner import _DEFAULT_TIME_BUDGET_SECONDS, run_processor
 from services.session_processors.facets import FacetsProcessor, record_from_turns
+from src.corporate_memory.brain_links import definitions_for_record
 from src.repositories import (
     client_sessions_repo,
     session_facets_repo,
@@ -18,7 +20,7 @@ from src.repositories import (
     users_repo,
 )
 from src.service_accounts import is_system_identity
-from src.session_analysis.extract import rendered_prompt_hash
+from src.session_analysis.extract import MIN_CALL_BUDGET_S, rendered_prompt_hash
 from src.session_analysis.record import ConversationRecord, facets_prompt_version
 from src.session_telemetry.legacy_turns import legacy_turns
 
@@ -77,11 +79,13 @@ def _analyse_store(
     processor: FacetsProcessor, session: Mapping[str, Any], store: Any, fingerprint: str
 ) -> tuple[ProcessorResult, str, bool]:
     record = record_from_store(session, store.events(session["id"]))
+    brain_definitions = definitions_for_record(record)
     text = rendered_prompt_hash(
         record,
         knowledge_signals=processor.knowledge_signals,
         model=processor.model,
         owner_source=session.get("owner_source"),
+        brain_definitions=brain_definitions,
     )
     analysed_as = f"{fingerprint}{_TEXT_MARK}{text}"
     facets = session_facets_repo()
@@ -103,7 +107,10 @@ def _analyse_store(
                 expected_extracted_at=stored["extracted_at"],
             )
         return ProcessorResult(items_count=0, free=True), analysed_as, True
-    return processor.analyse(record, force=True, capture_memory=feeds_memory(session)), analysed_as, False
+    result = processor.analyse(
+        record, force=True, capture_memory=feeds_memory(session), brain_definitions=brain_definitions
+    )
+    return result, analysed_as, False
 
 
 def feeds_memory(session: Mapping[str, Any]) -> bool:
@@ -134,7 +141,7 @@ def run_store_sessions(
         if max_sessions_per_run is not None and attempts >= max_sessions_per_run:
             stats["capped"] = len(candidates) - index
             break
-        if deadline is not None and time.monotonic() > deadline:
+        if deadline is not None and deadline - time.monotonic() < MIN_CALL_BUDGET_S:
             stats["capped"] = len(candidates) - index
             break
         key = session["legacy_key"]
@@ -205,6 +212,22 @@ def _shares(cap: int | None, budget: float | None) -> tuple[int | None, float | 
     return store_cap, store_budget
 
 
+def _analyst_workers() -> int:
+    from app.instance_config import get_session_analysis_config
+    from src.db_pg import get_engine
+
+    cfg = get_session_analysis_config()
+    if cfg is None or not use_pg():
+        return 1
+    configured = int(cfg["max_concurrent"])
+    pool = get_engine().pool
+    overflow = int(getattr(pool, "_max_overflow", 0) or 0)
+    if overflow < 0:
+        return max(1, configured)
+    size = pool.size() if hasattr(pool, "size") else 0
+    return max(1, min(configured, (size + overflow) // 3))
+
+
 def run_facets_tick(
     conn: Any,
     processor: FacetsProcessor,
@@ -230,13 +253,17 @@ def run_facets_tick(
     used = store_stats["processed"] + store_stats["errors"]
     file_cap = None if max_sessions_per_run is None else max(max_sessions_per_run - used, 0)
     file_budget = None if time_budget_seconds is None else max(time_budget_seconds - (time.monotonic() - started), 0.0)
-    file_stats = run_processor(
-        conn,
-        processor,
-        session_data_dir=session_data_dir,
-        max_sessions_per_run=file_cap,
-        time_budget_seconds=file_budget,
-    )
+    workers = _analyst_workers() if conn is None else 1
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        file_stats = run_processor(
+            conn,
+            processor,
+            session_data_dir=session_data_dir,
+            max_sessions_per_run=file_cap,
+            time_budget_seconds=file_budget,
+            executor=pool,
+            max_concurrent=workers,
+        )
     combined = dict(file_stats)
     for counter in _COUNTERS:
         combined[counter] = file_stats.get(counter, 0) + store_stats[counter]

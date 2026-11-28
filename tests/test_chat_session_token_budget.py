@@ -48,7 +48,16 @@ def _repo(*, session_tokens: int = 0, daily: tuple[int, int] = (0, 0)) -> MagicM
     """The two reads ``enforce_sender_limits`` makes on the repository."""
     repo = MagicMock()
     repo.session_total_tokens.return_value = session_tokens
-    repo.daily_anthropic_tokens.return_value = daily
+    repo.daily_usage_by_model.return_value = [
+        {
+            "model": None,
+            "tokens_in": daily[0],
+            "tokens_out": daily[1],
+            "cache_read_tokens": 0,
+            "cache_creation_tokens": 0,
+            "spend_usd": 0.0,
+        }
+    ]
     return repo
 
 
@@ -114,7 +123,7 @@ def test_zero_disables_the_daily_spend_cap():
     repo = _repo(daily=(10**9, 10**9))
     assert asyncio.run(_enforce(cfg, repo)) == []
     # Disabled means not even read: no counter round trip, no DB re-seed.
-    repo.daily_anthropic_tokens.assert_not_called()
+    repo.daily_usage_by_model.assert_not_called()
 
 
 def test_a_positive_budget_still_refuses_once_exhausted():
@@ -191,22 +200,6 @@ def _node() -> str:
 
 
 # --- operator signals --------------------------------------------------------
-
-
-def test_no_surface_still_calls_the_caps_inert_on_the_engine_provider():
-    """The boot warning, readiness and the provider comment all said the two
-    token-derived caps are NOT enforced under kai-agent. They are (0.95.0,
-    app/chat/turn_usage.py) — TCRD-291 was one of them firing. A stale "not
-    enforced" is what sends the operator to debug the engine instead of the
-    knob, so every copy of the claim goes at once."""
-    main = Path("app/main.py").read_text(encoding="utf-8")
-    assert "configured but NOT enforced" not in main
-    readiness = Path("app/chat/readiness.py").read_text(encoding="utf-8")
-    assert 'provider == "kai-agent" and live' not in readiness
-    provider = Path("app/chat/kai_engine_provider.py").read_text(encoding="utf-8")
-    assert "caps unmetered" not in provider
-    doc = Path("docs/cloud-chat.md").read_text(encoding="utf-8")
-    assert "is a budget, not a context window" in doc
 
 
 # --- the socket survives a refusal -------------------------------------------

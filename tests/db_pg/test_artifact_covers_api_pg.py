@@ -457,7 +457,9 @@ def test_reconcile_keeps_covers_and_current_cards(state_backend, seeded_app_both
     assert all(k in fake_store.objects for k in cover_keys)
 
 
-def test_cover_rendition_480_is_a_downscale_in_the_same_format(state_backend, seeded_app_both, fake_store):
+def test_cover_rendition_480_is_a_downscale_and_an_uploaded_cover_uses_its_stored_webp(
+    state_backend, seeded_app_both, fake_store
+):
     _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = _make(c, tok)
@@ -471,7 +473,7 @@ def test_cover_rendition_480_is_a_downscale_in_the_same_format(state_backend, se
 
     c.put(url, json={"image": _image_url()}, headers=tok)
     photo = c.get(f"{url}?w=480", headers=tok)
-    assert photo.headers["content-type"] == "image/jpeg"
+    assert photo.headers["content-type"] == "image/webp"
     assert Image.open(BytesIO(photo.content)).size == (480, 252)
     assert Image.open(BytesIO(c.get(f"{url}?w=999", headers=tok).content)).size == (1200, 630)
 

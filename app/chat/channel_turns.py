@@ -190,7 +190,7 @@ def _clean_body(body: str) -> str:
 
 
 def channel_claude_md(session: Any) -> str:
-    from app.chat.agent_profile import DATA_ACCESS_RAILS, PERIOD_BOUND_RAILS
+    from app.chat.agent_profile import DATA_ACCESS_RAILS, ONE_MESSAGE_TALK_RAILS, PERIOD_BOUND_RAILS
     from src.repositories import agents_repo, chat_channel_repo
     from src.voice.instructions import resolve_agent_instructions
 
@@ -211,7 +211,7 @@ def channel_claude_md(session: Any) -> str:
     rails = CONTRIBUTED_RAILS if is_contributed(channel) else CHANNEL_RAILS
     if is_collaborative(channel):
         rails += COLLABORATIVE_RAILS
-    body = persona + DATA_ACCESS_RAILS + PERIOD_BOUND_RAILS + rails
+    body = persona + DATA_ACCESS_RAILS + PERIOD_BOUND_RAILS + rails + ONE_MESSAGE_TALK_RAILS
     return header + "\n" + body.lstrip("\n")
 
 
@@ -267,18 +267,6 @@ def gate_broker_ticket(row: dict) -> str | None:
         return "channel_ticket_scope_not_allowed"
     _turn, code = revalidate_running_turn(session_id)
     return code
-
-
-def seat_credential_actor(session_id: str) -> tuple[dict | None, str | None]:
-    from src.repositories import users_repo
-
-    turn, code = revalidate_running_turn(session_id)
-    if turn is None:
-        return None, code
-    actor = users_repo().get_by_id(turn["actor_user_id"])
-    if actor is None:
-        return None, "channel_actor_mismatch"
-    return actor, None
 
 
 def running_turn_actor(session_id: str) -> dict | None:

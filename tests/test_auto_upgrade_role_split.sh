@@ -63,7 +63,7 @@ runtime_python=$(command -v python3)
 
 group_names=(basic gc-defer host-artifacts provider native handoff)
 declare -A section_group=(
-    [A]=basic [B]=basic [C]=basic [D]=basic [E]=basic [F]=basic [G]=basic
+    [A]=basic [B]=basic [C]=basic [C2]=basic [D]=basic [E]=basic [F]=basic [G]=basic
     [H]=gc-defer [M]=gc-defer [N]=gc-defer [O]=gc-defer [P]=gc-defer [Q]=gc-defer
     [I]=host-artifacts [J]=host-artifacts [K]=host-artifacts [L]=host-artifacts
     [R]=host-artifacts [S]=host-artifacts [T]=host-artifacts [U]=host-artifacts
@@ -161,6 +161,7 @@ if [ "${1:-}" = "compose" ]; then
             fi
             [ "${FAKE_HAS_MIGRATE:-0}" = "1" ] && printf 'migrate\npostgres\n'
             [ "${FAKE_HAS_APPS:-0}" = "1" ] && printf 'apps-runner\n'
+            [ "${FAKE_HAS_CADDY:-0}" = "1" ] && printf 'caddy\n'
             exit 0
             ;;
         run)
@@ -189,8 +190,8 @@ if [ "${1:-}" = "compose" ]; then
             count=$((count + 1))
             echo "$count" > "$counter_file"
 
-            fail_count_var="FAKE_READYZ_FAIL_COUNT_$svc"
-            always_fail_var="FAKE_READYZ_ALWAYS_FAIL_$svc"
+            fail_count_var="FAKE_READYZ_FAIL_COUNT_${svc//[^A-Za-z0-9_]/_}"
+            always_fail_var="FAKE_READYZ_ALWAYS_FAIL_${svc//[^A-Za-z0-9_]/_}"
             fail_count=${!fail_count_var:-0}
             always_fail=${!always_fail_var:-0}
 
@@ -204,7 +205,9 @@ if [ "${1:-}" = "compose" ]; then
             exit 0
             ;;
         up)
-            exit "${FAKE_COMPOSE_UP_RC:-0}"
+            up_svc="${!#}"
+            up_rc_var="FAKE_COMPOSE_UP_RC_${up_svc//[^A-Za-z0-9_]/_}"
+            exit "${!up_rc_var:-${FAKE_COMPOSE_UP_RC:-0}}"
             ;;
         *)
             exit 0
@@ -530,8 +533,10 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
     READYZ_STATE_DIR="$readyz_state_dir" \
     FAKE_TOPOLOGY=role_split \
     FAKE_API_REPLICA_LIST=$'api1\napi2' \
+    FAKE_HAS_CADDY=1 \
+    FAKE_READYZ_FAIL_COUNT_api1=1 \
     FAKE_READYZ_FAIL_COUNT_api2=2 \
-    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 \
+    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_TIMEOUT=0 \
     AGNES_AUTO_UPGRADE_READYZ_TIMEOUT=10 \
     WEBHOOK_URL="" \
     PATH="$fake_bin:$PATH" \
@@ -547,11 +552,28 @@ l_api2_up=$(line_num "docker compose up -d --no-deps api2")
 [ -n "$l_api1_up" ] || fail "B: api1 recreate line missing"
 [ -n "$l_api2_up" ] || fail "B: api2 recreate line missing"
 [ "$l_wg" -lt "$l_api1_up" ] || fail "B: worker+gateway must recreate BEFORE api1"
-[ "$l_api1_up" -lt "$l_api2_up" ] || fail "B: api1 must finish (incl. its readyz wait) BEFORE api2 is even touched"
+l_api1_ready=$(grep -n -F -- "docker compose exec -T api1 curl" "$transcript" | tail -1 | cut -d: -f1)
+l_api1_first_poll=$(line_num "docker compose exec -T api1 curl")
+l_api2_first_poll=$(line_num "docker compose exec -T api2 curl")
+[ "$l_api1_up" -lt "$l_api1_first_poll" ] || fail "B: api1's readiness must be polled after its own recreate"
+[ "$l_api2_up" -lt "$l_api2_first_poll" ] || fail "B: api2's readiness must be polled after its own recreate"
+[ "$(grep -cF "docker compose exec -T api1 curl" "$transcript")" -ge 2 ] || fail "B: api1 should have been polled until ready (503, 200)"
+[ "$l_api1_ready" -lt "$l_api2_up" ] || fail "B: api1 must finish (incl. its readyz wait) BEFORE api2 is even touched"
 api2_exec_calls=$(grep -cF "docker compose exec -T api2 curl" "$transcript" || true)
 [ "$api2_exec_calls" -ge 3 ] || fail "B: api2 should have been polled at least 3x (503, 503, 200) — saw $api2_exec_calls"
+l_converge=$(grep -n -E -- "docker compose up -d( --scale [^ ]+)*$" "$transcript" | tail -1 | cut -d: -f1)
+l_api2_ready=$(grep -n -F -- "docker compose exec -T api2 curl" "$transcript" | tail -1 | cut -d: -f1)
+[ -n "$l_converge" ] || fail "B: the remaining services must be converged with a plain 'docker compose up -d' after the api replicas"
+[ "$l_api2_ready" -lt "$l_converge" ] || fail "B: the converging 'docker compose up -d' must run AFTER the last api replica reported ready"
+l_caddy=$(grep -n -x -- "docker compose up -d --no-deps caddy" "$transcript" | head -1 | cut -d: -f1)
+l_caddy_mtier=$(grep -n -x -- "docker compose up -d --no-deps caddy-mtier" "$transcript" | head -1 | cut -d: -f1)
+l_first_converge=$(grep -n -E -- "^docker compose up -d( --scale [^ ]+)*$" "$transcript" | head -1 | cut -d: -f1)
+[ -n "$l_caddy" ] && [ -n "$l_caddy_mtier" ] || fail "B: every active proxy must be converged on its own after the replicas, so a changed upstream list does not keep it down for the whole converge"
+[ "$l_api2_ready" -lt "$l_caddy" ] && [ "$l_api2_ready" -lt "$l_caddy_mtier" ] && [ "$l_caddy" -lt "$l_first_converge" ] && [ "$l_caddy_mtier" -lt "$l_first_converge" ] || fail "B: the proxies' own converge must run after the last replica is ready and before the first full converge"
 grep -q "curl-called" "$curl_called_file" \
     && fail "B: no alert expected when the whole rollout succeeds"
+[ -e "$tmp/opt/agnes/.agnes-rollout-pending" ] \
+    && fail "B: a completed rollout must clear the unfinished-rollout marker"
 echo "OK: B — role-split rolling recreate: worker/gateway then api1/api2 sequentially, waits then proceeds"
 rm -rf "$tmp"
 fi
@@ -568,7 +590,7 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
     FAKE_TOPOLOGY=role_split \
     FAKE_API_REPLICA_LIST=$'api1\napi2\napi3' \
     FAKE_READYZ_ALWAYS_FAIL_api2=1 \
-    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 \
+    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_TIMEOUT=0 \
     AGNES_AUTO_UPGRADE_READYZ_TIMEOUT=2 \
     WEBHOOK_URL="https://example.invalid/webhook" \
     PATH="$fake_bin:$PATH" \
@@ -587,6 +609,55 @@ grep -qF "https://example.invalid/webhook" "$transcript" \
 grep -q "ABORTED role-split rolling recreate" "$transcript" \
     || fail "C: the abort must be logged"
 echo "OK: C — persistent readyz failure aborts the rollout, alerts, and leaves remaining replicas untouched"
+rm -rf "$tmp"
+fi
+
+if scenario_selected C2; then
+run_scenario C2
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    READYZ_STATE_DIR="$readyz_state_dir" \
+    FAKE_TOPOLOGY=role_split \
+    FAKE_API_REPLICA_LIST=$'api1\napi2\napi3' \
+    FAKE_COMPOSE_UP_RC_api2=1 \
+    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_TIMEOUT=0 \
+    AGNES_AUTO_UPGRADE_READYZ_TIMEOUT=2 \
+    WEBHOOK_URL="https://example.invalid/webhook" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" && fail "C2: script must exit non-zero when an api replica recreate fails"
+grep -qF "docker compose exec -T api2 curl" "$transcript" \
+    && fail "C2: api2's old container must not be polled after its recreate failed"
+grep -qF "docker compose up -d --no-deps api3" "$transcript" \
+    && fail "C2: api3 must never be recreated once api2's recreate failed"
+grep -q -E -- "docker compose up -d( --scale [^ ]+)*$" "$transcript" \
+    && fail "C2: the converging up -d must not run after an aborted rollout"
+grep -qx "docker compose up -d --no-deps api2" "$transcript" \
+    || fail "C2: the api2 recreate must have been attempted"
+grep -q "docker compose up -d --no-deps api2 exited non-zero" "$transcript" \
+    || fail "C2: the abort must name the replica whose recreate failed"
+[ -e "$tmp/opt/agnes/.agnes-rollout-pending" ] \
+    || fail "C2: an aborted rollout must leave the unfinished-rollout marker for the next tick"
+grep -q "curl-called" "$curl_called_file" \
+    || fail "C2: a failed replica recreate must fire the webhook alert"
+: > "$transcript"
+TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
+    READYZ_STATE_DIR="$readyz_state_dir" \
+    FAKE_TOPOLOGY=role_split \
+    FAKE_API_REPLICA_LIST=$'api1\napi2\napi3' \
+    FAKE_TAG_ID=sha256:sameimage000 \
+    FAKE_RUNNING_IMAGE_ID=sha256:sameimage000 \
+    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_TIMEOUT=0 \
+    AGNES_AUTO_UPGRADE_READYZ_TIMEOUT=2 \
+    WEBHOOK_URL="" \
+    PATH="$fake_bin:$PATH" \
+    bash "$sandboxed" || fail "C2: the retry tick must finish the rollout"
+l_api3_ready=$(grep -n -F -- "docker compose exec -T api3 curl" "$transcript" | tail -1 | cut -d: -f1)
+l_retry_converge=$(grep -n -E -- "^docker compose up -d( --scale [^ ]+)*$" "$transcript" | tail -1 | cut -d: -f1)
+[ -n "$l_api3_ready" ] || fail "C2: the next tick must resume the unfinished rollout even with no image or config drift left"
+[ -n "$l_retry_converge" ] && [ "$l_api3_ready" -lt "$l_retry_converge" ] \
+    || fail "C2: the resumed rollout must converge the remaining services after api3 is ready"
+[ -e "$tmp/opt/agnes/.agnes-rollout-pending" ] \
+    && fail "C2: the resumed rollout must clear the marker once it completes"
+echo "OK: C2 — a failed replica recreate aborts before readiness polling and convergence, and the next tick resumes it"
 rm -rf "$tmp"
 fi
 
@@ -694,7 +765,7 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
     FAKE_TOPOLOGY=role_split \
     FAKE_API_REPLICA_LIST=$'api1\napi2' \
     FAKE_COMPOSE_UP_RC=1 \
-    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 \
+    AGNES_AUTO_UPGRADE_READYZ_INTERVAL=1 AGNES_AUTO_UPGRADE_PROXY_TIMEOUT=0 \
     AGNES_AUTO_UPGRADE_READYZ_TIMEOUT=2 \
     WEBHOOK_URL="https://example.invalid/webhook" \
     PATH="$fake_bin:$PATH" \
@@ -1088,9 +1159,9 @@ fi
 if scenario_selected P; then
 run_scenario P
 app=ghcr.io/keboola/agnes-the-ai-analyst
-kai=europe-west1-docker.pkg.dev/example/agnes-sidecars/kai-agent
+dispatcher=europe-west1-docker.pkg.dev/example/agnes-sidecars/dispatcher
 {
-    echo "KAI_AGENT_IMAGE=$kai:new"
+    echo "DISPATCHER_IMAGE=$dispatcher:new"
     echo "AGNES_EXTRACTION_WORKER_IMAGE=$app:worker-pin"
     echo "AGNES_DATA_APPS_RUNTIME_IMAGE=example/data-app-runtime:1"
 } >> "$tmp/opt/agnes/.env"
@@ -1102,8 +1173,8 @@ $app:prev-running sha256:apprunning
 $app:worker-pin sha256:workerpin
 $app:alias-a sha256:multitag
 $app:alias-b sha256:multitag
-$kai:new sha256:kainew
-$kai:old sha256:kaiold
+$dispatcher:new sha256:dispatchernew
+$dispatcher:old sha256:dispatcherold
 example/data-app-runtime:1 sha256:runtime
 example/data-app-runtime:0 sha256:runtimeold
 EOF
@@ -1112,16 +1183,16 @@ TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
     READYZ_STATE_DIR="$readyz_state_dir" \
     FAKE_TOPOLOGY=single \
     FAKE_GC_IMAGES="$gc_images" \
-    FAKE_GC_IN_USE="sha256:apprunning sha256:kainew" \
+    FAKE_GC_IN_USE="sha256:apprunning sha256:dispatchernew" \
     WEBHOOK_URL="" \
     PATH="$fake_bin:$PATH" \
     bash "$sandboxed" || rc=$?
 [ "$rc" -eq 0 ] || fail "P: the tick must exit 0 (got $rc)"
 grep -qxF "docker image rm sha256:appstale" "$transcript" \
     || fail "P: the unused previous app tag must be removed"
-grep -qxF "docker image rm sha256:kaiold" "$transcript" \
-    || fail "P: the unused previous kai-agent tag must be removed"
-for kept in appcurrent apprunning workerpin multitag kainew runtime runtimeold; do
+grep -qxF "docker image rm sha256:dispatcherold" "$transcript" \
+    || fail "P: the unused previous dispatcher tag must be removed"
+for kept in appcurrent apprunning workerpin multitag dispatchernew runtime runtimeold; do
     grep -qF "docker image rm sha256:$kept" "$transcript" \
         && fail "P: sha256:$kept must never be removed"
 done
@@ -1135,7 +1206,7 @@ fi
 
 if scenario_selected Q; then
 run_scenario Q
-echo "KAI_AGENT_IMAGE=europe-west1-docker.pkg.dev/example/agnes-sidecars/kai-agent:new" >> "$tmp/opt/agnes/.env"
+echo "DISPATCHER_IMAGE=europe-west1-docker.pkg.dev/example/agnes-sidecars/dispatcher:new" >> "$tmp/opt/agnes/.env"
 gc_images=$tmp/gc-images
 cat > "$gc_images" <<EOF
 ghcr.io/keboola/agnes-the-ai-analyst:test-tag sha256:appcurrent
@@ -1309,19 +1380,21 @@ rm -rf "$tmp"
 fi
 
 if scenario_selected provider; then
-for provider_case in absolute-state-symlink kai default pin-kai malformed unreadable unsupported invalid-shape invalid-type missing-yaml runtime-unavailable; do
+for provider_case in absolute-state-symlink retired default pin-retired malformed unreadable unsupported invalid-shape invalid-type missing-yaml runtime-unavailable; do
     run_scenario "provider-$provider_case"
     provider_error=""
     case "$provider_case" in
         absolute-state-symlink)
-            printf 'chat:\n  provider: kai-agent\n' > "$tmp/opt/agnes/state/config.yaml"
+            printf 'chat: {}\n' > "$tmp/opt/agnes/state/config.yaml"
             ln -s "$tmp/opt/agnes/state/config.yaml" "$tmp/opt/agnes/state/instance.yaml"
             ;;
-        kai|missing-yaml|runtime-unavailable) printf 'chat:\n  provider: " kai-agent "\n' > "$tmp/opt/agnes/state/instance.yaml" ;;
+        retired) printf 'chat:\n  provider: " kai-agent "\n' > "$tmp/opt/agnes/state/instance.yaml"; provider_error=unsupported ;;
+        missing-yaml|runtime-unavailable) printf 'chat: {}\n' > "$tmp/opt/agnes/state/instance.yaml" ;;
         default) printf 'chat: {}\n' > "$tmp/opt/agnes/state/instance.yaml" ;;
-        pin-kai)
+        pin-retired)
             printf 'AGNES_CHAT_PROVIDER=" kai-agent "\n' >> "$tmp/opt/agnes/.env"
             printf 'chat:\n  provider: docker\n' > "$tmp/opt/agnes/state/instance.yaml"
+            provider_error=unsupported
             ;;
         malformed) printf 'chat: [secret-sentinel\n' > "$tmp/opt/agnes/state/instance.yaml"; provider_error=invalid ;;
         unreadable) mkdir "$tmp/opt/agnes/state/instance.yaml"; provider_error=unreadable ;;
@@ -1340,14 +1413,14 @@ for provider_case in absolute-state-symlink kai default pin-kai malformed unread
         WEBHOOK_URL="http://hook.invalid/x" PATH="$fake_bin:$PATH" \
         bash "$sandboxed" || rc=$?
     if [ -z "$provider_error" ]; then
-        [ "$rc" -eq 0 ] || fail "provider-$provider_case: Kai must upgrade without host PyYAML"
+        [ "$rc" -eq 0 ] || fail "provider-$provider_case: a host without Docker chat must upgrade without host PyYAML"
         grep -qF "docker compose up -d" "$transcript" || fail "provider-$provider_case: application must adopt"
-        grep -qF -- "--profile apps" "$transcript" && fail "provider-$provider_case: Kai must not select Docker chat"
+        grep -qF -- "--profile apps" "$transcript" && fail "provider-$provider_case: an unset provider must not select Docker chat"
         [ ! -s "$curl_called_file" ] || fail "provider-$provider_case: valid provider must not alert"
-        if [ "$provider_case" = pin-kai ]; then
-            grep -qF -- "--mount" "$transcript" && fail "provider-pin-kai: pin must bypass writable Docker config"
-        fi
     else
+        if [ "$provider_case" = pin-retired ]; then
+            grep -qF -- "--mount" "$transcript" && fail "provider-pin-retired: pin must bypass writable Docker config"
+        fi
         [ "$rc" -ne 0 ] || fail "provider-$provider_case: invalid config must stop adoption"
         grep -qF "docker compose up -d" "$transcript" && fail "provider-$provider_case: serving release must remain"
         [ "$(wc -l < "$curl_called_file" | tr -d ' ')" = 1 ] || fail "provider-$provider_case: failure must alert once"
@@ -1436,7 +1509,7 @@ rm -rf "$tmp"
 fi
 
 if scenario_selected handoff; then
-for handoff_case in ready build-failed probe-failed helper-missing copy-failed chmod-failed install-failed; do
+for handoff_case in ready build-failed probe-failed helper-missing copy-failed chmod-failed install-failed kai-provider; do
     run_scenario "driver-handoff-$handoff_case"
     canonical_driver="$tmp/usr-local-bin/agnes-auto-upgrade.sh"
     host_artifacts="$tmp/host-artifacts"
@@ -1461,6 +1534,8 @@ set -euo pipefail
 cd /opt/agnes
 exec 9>/var/lock/agnes-auto-upgrade.lock
 flock -n 9
+CHAT_PROVIDER=${LEGACY_CHAT_PROVIDER:-}
+[ -z "$CHAT_PROVIDER" ] || prepare_native_sidecar() { :; }
 EXTRACT_CID=$(docker create candidate@sha256:pinned)
 trap 'docker rm -f "$EXTRACT_CID" >/dev/null 2>&1 || true' EXIT
 docker cp "$EXTRACT_CID:/opt/agnes-host/scripts/ops/agnes-compose-file.sh" scripts/ops/agnes-compose-file.sh.new
@@ -1481,7 +1556,12 @@ LEGACY
 exec "$(dirname "$0")/runtime-python" -c 'import fcntl, sys; fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)' "$@"
 FLOCK
     chmod +x "$fake_bin/flock"
+    legacy_chat_provider=""
     case "$handoff_case" in
+        kai-provider)
+            legacy_chat_provider=kai-agent
+            printf 'AGNES_CHAT_PROVIDER=kai-agent\n' >> "$tmp/opt/agnes/.env"
+            ;;
         copy-failed) rm "$host_artifacts/agnes-auto-upgrade.sh" ;;
         chmod-failed|install-failed)
             command_name=chmod
@@ -1499,6 +1579,7 @@ FLOCK
     TRANSCRIPT="$transcript" CURL_CALLED="$curl_called_file" \
         READYZ_STATE_DIR="$readyz_state_dir" FAKE_EXTRACT_CID=extractcid123 \
         FAKE_HOST_ARTIFACTS_DIR="$host_artifacts" PATH="$fake_bin:$PATH" \
+        LEGACY_CHAT_PROVIDER="$legacy_chat_provider" \
         bash "$canonical_driver" || rc=$?
     case "$handoff_case" in
         copy-failed|chmod-failed|install-failed)
@@ -1568,6 +1649,10 @@ FLOCK
             || fail "driver-handoff-$handoff_case: refusal must preserve the applied marker"
         [ "$(cat "$tmp/opt/agnes/state/config-hash")" = serving-config-hash ] \
             || fail "driver-handoff-$handoff_case: refusal must preserve the published config hash"
+        if [ "$handoff_case" = kai-provider ]; then
+            grep -qiF unsupported "$transcript" \
+                || fail "driver-handoff-kai-provider: the candidate driver must alert on a kai-agent pin"
+        fi
     fi
     printf 'OK: driver-handoff-%s\n' "$handoff_case"
     rm -rf "$tmp"

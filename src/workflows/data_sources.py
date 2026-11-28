@@ -78,9 +78,9 @@ def identities_in_scope(sql: str) -> dict[str, str]:
     try:
         ids = resolve_table_dependencies(sql, require_resolved=True)
     except UnresolvedTableDependency as exc:
-        raise ActionRefused(f"the query reads {exc}, which is not a registered table", code="sql_table_unresolved")
+        raise ActionRefused(f"the query reads {exc}, which is not a registered table", code="sql_table_unresolved") from exc
     except (HTTPException, ValueError) as exc:
-        raise ActionRefused(f"the tables of this query cannot be identified: {exc}", code="sql_table_unresolved")
+        raise ActionRefused(f"the tables of this query cannot be identified: {exc}", code="sql_table_unresolved") from exc
     registry = table_registry_repo()
     return {table_id: _identity(table_id, registry.get(table_id)) for table_id in ids}
 
@@ -173,6 +173,49 @@ def run_pinned_query(sql: str, pinned: list[str], user: dict[str, Any]) -> tuple
     return result, sorted(found)
 
 
+def run_named_query(
+    sql: str, named: list[str], user: dict[str, Any], *, max_rows: int, max_bytes: int
+) -> tuple[Any, list[str]]:
+    from app.api import query as catalog
+    from src.result_rows import result_bytes_budget
+    from src.sql_gate.parse import inspection_scope
+    from src.table_registry_read_scope import table_registry_read_scope
+
+    with table_registry_read_scope(), inspection_scope(), result_bytes_budget(max_bytes):
+        found = identities_in_scope(sql)
+        require_named(found, named)
+        result = _as_run_owner(
+            lambda: in_scope_runner()(sql, user=user, max_rows=max_rows, timeout_s=catalog.query_timeout_s())
+        )
+    try:
+        after = table_identities(sql)
+    except ActionRefused:
+        after = {}
+    if sorted(after.values()) != sorted(found.values()):
+        raise ActionRefused("a table changed while the query was reading it", code="tables_changed")
+    return result, sorted(found)
+
+
+def require_named(found: Mapping[str, str], named: list[str]) -> None:
+    allowed = {str(identity) for identity in named}
+    allowed_ids = {table_id_of(identity) for identity in allowed}
+    outside = sorted(table_id for table_id in found if table_id not in allowed_ids)
+    if outside:
+        raise ActionRefused(
+            f"the query reads {', '.join(outside)}, which this step does not name; "
+            "query only the tables listed for this step",
+            code="table_not_named",
+        )
+    if not found:
+        raise ActionRefused("the query reads no table this step names", code="table_not_named")
+    changed = sorted(table_id for table_id, identity in found.items() if identity not in allowed)
+    if changed:
+        raise ActionRefused(
+            f"{', '.join(changed)} changed since the workflow was activated; activate the workflow again",
+            code="tables_changed",
+        )
+
+
 def require_pinned(found: Mapping[str, str], pinned: list[str]) -> None:
     if sorted(found.values()) != sorted(str(p) for p in pinned):
         raise ActionRefused(
@@ -202,21 +245,23 @@ def _plain(value: Any) -> Any:
     return str(value).replace("\x00", "")
 
 
-def shape_query_result(result: Any, table_ids: list[str]) -> dict[str, Any]:
+def shape_query_result(
+    result: Any, table_ids: list[str], *, max_rows: int = MAX_ROWS, max_bytes: int = MAX_RESULT_BYTES
+) -> dict[str, Any]:
     rows: list[list[Any]] = []
     columns = [str(column) for column in result.columns]
     sources = [f"agnes_table:{table_id}" for table_id in sorted(table_ids)]
     size = len(json.dumps({"columns": columns, "sources": sources}, separators=(",", ":")).encode("utf-8")) + 128
-    if size > MAX_RESULT_BYTES:
+    if size > max_bytes:
         return {"columns": [], "rows": [], "row_count": 0, "truncated": True, "sources": []}
     truncated = bool(getattr(result, "truncated", False))
     for raw in result.rows:
-        if len(rows) >= MAX_ROWS:
+        if len(rows) >= max_rows:
             truncated = True
             break
         row = [_plain(value) for value in raw]
         cost = len(json.dumps(row, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) + 1
-        if size + cost > MAX_RESULT_BYTES:
+        if size + cost > max_bytes:
             truncated = True
             break
         size += cost
@@ -230,7 +275,9 @@ def shape_query_result(result: Any, table_ids: list[str]) -> dict[str, Any]:
     }
 
 
-def search_collection(user_id: str, collection_id: str, query: str, top_k: int) -> list[dict[str, Any]]:
+def search_collection(
+    user_id: str, collection_id: str, query: str, top_k: int, *, with_file_id: bool = False
+) -> list[dict[str, Any]]:
     from src.audience_classes import text_withheld_collection_ids
     from src.ingest.retrieval import search_with_meta
     from src.sharepoint_access.scope import read_scope_for_request
@@ -249,5 +296,6 @@ def search_collection(user_id: str, collection_id: str, query: str, top_k: int) 
             "score": hit.get("score"),
             "source_url": hit.get("source_url"),
         }
+        | ({"file_id": hit.get("file_id")} if with_file_id else {})
         for hit in meta["results"][:top_k]
     ]

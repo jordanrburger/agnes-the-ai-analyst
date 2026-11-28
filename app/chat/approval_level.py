@@ -8,6 +8,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 SWITCH = "approval_levels"
+LIMIT_SWITCH = "approval_level_limit"
 ASK = "ask"
 EXCEPT_CRITICAL = "except_critical"
 EVERYTHING = "everything"
@@ -17,13 +18,15 @@ COMMAND_DISPLAY_LIMIT = 1990
 FILE_SCAN_LIMIT = 256_000
 FIRST_PARTY_SERVERS = frozenset({"agnes", "agnes-foundation", "host"})
 
-_CRITICAL_TOOLS = frozenset({"agent_delete", "delete_agent", "agents_delete", "ExitPlanMode"})
+_CRITICAL_TOOLS = frozenset(
+    {"agent_delete", "delete_agent", "agents_delete", "ExitPlanMode", "data_app_agent_access_set"}
+)
 _PASSWORD_TOOL = "artifact_password"
 _FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 _SHARING_TEXT = re.compile(r"share|sharing|visibility|everyone|\bpublic\b|--group|--audience|--access", re.IGNORECASE)
 _SENSITIVE_TEXT = re.compile(
     r"share|sharing|visibility|everyone|\bpublic\b|--group|--audience|--access"
-    r"|-X\s*DELETE|--request[=\s]+DELETE|/api/(v1/)?agents/",
+    r"|-X\s*DELETE|--request[=\s]+DELETE|/api/(v1/)?agents/|agent-access",
     re.IGNORECASE,
 )
 _INDIRECTION = re.compile(
@@ -44,6 +47,7 @@ _NARROW_SHARE_TOOLS = frozenset(
     {
         "artifact_share",
         "artifact_unshare",
+        "artifact_share_check",
         "artifact_share_get",
         "data_app_share",
         "data_app_share_get",
@@ -55,6 +59,23 @@ def enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value(SWITCH))
+
+
+def instance_limit() -> str:
+    from app.switches import switch_value
+
+    value = switch_value(LIMIT_SWITCH)
+    return value if value in LEVELS else EXCEPT_CRITICAL
+
+
+def within_limit(level: str | None) -> bool:
+    return level in LEVELS and _rank(level) <= _rank(instance_limit())
+
+
+def capped(level: str | None) -> str:
+    if level not in LEVELS:
+        return ASK
+    return LEVELS[min(_rank(level), _rank(instance_limit()))]
 
 
 def bare_name(tool: Any) -> str:
@@ -239,7 +260,20 @@ def effective_level(user_email: str | None, agent_id: str | None) -> str:
         if not isinstance(exc, RequiresPostgresBackend):
             logger.warning("approval level lookup failed for %s; asking", user_email, exc_info=True)
         return ASK
-    return level if level in LEVELS else ASK
+    return capped(level)
+
+
+def level_chosen(user_email: str | None, agent_id: str | None) -> bool:
+    try:
+        user_id = _user_id(user_email)
+        if user_id is None:
+            return False
+        from src.repositories import user_preferences_repo
+
+        return user_preferences_repo().chosen_approval_level(user_id, agent_id) is not None
+    except Exception:
+        logger.debug("approval level: chosen level lookup failed", exc_info=True)
+        return False
 
 
 def raises(before: str | None, after: str | None) -> bool:
@@ -294,17 +328,22 @@ __all__ = [
     "FILE_SCAN_LIMIT",
     "FIRST_PARTY_SERVERS",
     "LEVELS",
+    "LIMIT_SWITCH",
     "SWITCH",
     "bare_name",
+    "capped",
     "effective_level",
     "enabled",
     "first_party_name",
     "frame_arguments",
+    "instance_limit",
     "is_critical",
     "is_everyone_target",
     "is_human_turn",
+    "level_chosen",
     "raises",
     "opens_sharing",
     "owns_agent",
     "skips_card",
+    "within_limit",
 ]

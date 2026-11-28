@@ -15,18 +15,17 @@ from src.models.account_merges import AccountMerge
 from src.models.admin_queue_notification_state import AdminQueueNotificationState
 from src.models.agent_notify_outbox import AgentNotifyOutbox
 from src.models.agent_credentials import AgentCredential
-from src.models.agent_exchanges import AgentChannel, AgentExchange, AgentExchangePolicy, AgentThreadWatch
-from src.models.agent_handoffs import AgentHandoff, AgentHandoffPermission
+from src.models.sharing_rules import AgentExchangePolicy
 from src.models.agent_execution_profiles import AgentExecutionProfile
 from src.models.computers import Computer, ComputerAssignment, ComputerLogin, ComputerRecording
-from src.models.render import RenderEvidence, RenderJob
+from src.models.render import ArtifactPreview, RenderEvidence, RenderJob
 from src.models.agent_avatars import AgentAvatar
 from src.models.agent_instruction_revisions import AgentInstructionRevision
 from src.models.agent_pauses import AgentPause
 from src.models.agent_run_shadows import AgentRunShadow
 from src.models.agent_settings_versions import AgentPriorities, AgentSettingsVersion
 from src.models.agent_settings_changes import AgentSettingsChange
-from src.models.agent_questions import AgentContact, AgentQuestion
+from src.models.agent_questions import AgentContact, AgentQuestion, AgentQuestionHop
 from src.models.cant_answer_reports import CantAnswerReport
 from src.models.agent_tasks import AgentTask, AgentTaskRun
 from src.models.agent_job_protocol import AgentJobBinding, AgentJobDelivery, AgentTurnOutcome
@@ -53,6 +52,9 @@ from src.models.artifact_guests import (
     ArtifactGuestInvite,
 )
 from src.models.artifact_ownership_transfers import ArtifactOwnershipTransfer
+from src.models.artifact_reader_drafts import ArtifactReaderDraft
+from src.models.artifact_response_receipts import ArtifactResponseReceipt
+from src.models.artifact_thumbs import ArtifactThumb
 from src.models.artifact_sheets import ArtifactSheetDraft, ArtifactSheetDraftChange
 from src.models.artifacts import (
     Artifact,
@@ -69,6 +71,7 @@ from src.models.artifacts import (
     ArtifactFollow,
     ArtifactGrant,
     ArtifactLink,
+    ArtifactLinkWords,
     ArtifactMetricUsage,
     ArtifactRead,
     ArtifactSearchIndex,
@@ -85,6 +88,7 @@ from src.models.artifacts import (
 )
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
+from src.models.chat_admin_changes import ChatAdminChange, ChatOutsideContent, ChatOutsideValue
 from src.models.chat_channels import (
     ChatChannel,
     ChatChannelArtifactGrant,
@@ -107,6 +111,8 @@ from src.models.chat_channels import (
     ChatChannelTurn,
 )
 from src.models.chat_broker_tickets import ChatBrokerTicket
+from src.models.chat_card_facts import ChatCardFact
+from src.models.chat_reactions import ChatMessageReaction
 from src.models.chat_turn_outputs import ChatTurnOutput
 from src.models.chat_turns import ChatOwner, ChatTurn
 from src.models.chat_upload_conversions import ChatUploadConversion
@@ -120,10 +126,11 @@ from src.models.client_sessions import (
     TelemetryBatch,
 )
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
-from src.models.company_decisions import CompanyDecision
+from src.models.company_decisions import CompanyDecision, DecisionOffer
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_collaborators import DataAppCollaborator
+from src.models.data_app_signals import DataAppSignal, DataAppSignalFollow, DataAppSignalReport
 from src.models.data_app_deployments import DataAppDeployment
 from src.models.data_app_files import DataAppFile
 from src.models.access_policy_writers import AccessPolicyWriter
@@ -138,6 +145,7 @@ from src.models.knowledge_repositories import (
     KnowledgeRepositoryFile,
     KnowledgeRepositoryLink,
 )
+from src.models.search_index import SearchDocument, SearchVector
 from src.models.knowledge_repository_leases import KnowledgeRepositoryLease
 from src.models.knowledge_repository_share_stops import KnowledgeRepositoryShareStop
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
@@ -164,11 +172,25 @@ from src.models.graph_merge import (
     NodeMatchKeySource,
 )
 from src.models.facts_llm_cache import FactsLlmCache
+from src.models.fast_path_decisions import FastPathDecision
 from src.models.google_chat import GoogleChatBinding
 from src.models.google_group_sync_state import GoogleGroupSyncState
-from src.models.directory import DirectorySyncRow, OrgSource, UserOrgAttributes
+from src.models.directory import (
+    DirectoryAbsence,
+    DirectoryAdminEdit,
+    DirectoryChange,
+    UnitGroup,
+    DirectoryIdentity,
+    DirectoryImport,
+    DirectoryPerson,
+    DirectoryScimResource,
+    DirectorySourceRow,
+    DirectorySyncRow,
+    OrgSource,
+    UserOrgAttributes,
+)
 from src.models.people import DirectoryCorrection, HelpRecord, JobDescription
-from src.models.people import AgentUnit, Capability, CapabilityEvidence, CapabilityEvidenceAsk
+from src.models.people import AgentResponsibility, AgentUnit, Capability, CapabilityEvidence, CapabilityEvidenceAsk
 from src.models.source_access import (
     BigQueryEnforcementEpoch,
     MaterializedResultBases,
@@ -177,7 +199,10 @@ from src.models.source_access import (
 )
 from src.models.group_sync_state import GroupSyncState
 from src.models.home_layouts import HomeLayout
+from src.models.data_package_quality_reports import DataPackageQualityReport
+from src.models.brain_pages import BrainArea, BrainAssignment, BrainCommentLink, BrainPageState, BrainRestructure, BrainTopic
 from src.models.home_pins import HomePin
+from src.models.nav_pins import NavPin
 from src.models.monitoring import (
     MonitoringDeliveryReceipt,
     MonitoringEvaluation,
@@ -258,10 +283,12 @@ from src.models.misc import (
     TelegramLink,
 )
 from src.models.certified_queries import (
+    ArtifactCertifiedLock,
     ArtifactCertifiedQueryUsage,
     CertifiedQuery,
     CertifiedQueryCertification,
     CertifiedQueryCheck,
+    CertifiedQueryRecertificationNotice,
 )
 from src.models.metric_approvals import MetricApproval, MetricExecutionPolicy, MetricOwner, MetricReferenceLink
 from src.models.notifications import Notification, NotificationInboxSeen
@@ -310,6 +337,7 @@ from src.models.session_classification import (
     SessionSensitivityState,
 )
 from src.models.session_classification_chunk import SessionClassificationChunk
+from src.models.session_sensitivity_answer import SessionSensitivityAnswer
 from src.models.session_failure_issues import SessionFailureIssue, SessionFailureIssueConversation
 from src.models.session_analysis_snapshots import SessionAnalysisSnapshot
 from src.models.session_saved_views import SessionSavedView
@@ -323,8 +351,15 @@ from src.models.session_topics import (
 )
 from src.models.share_requests import ShareRequest
 from src.models.connection_access_requests import ConnectionAccessRequest
+from src.models.package_access_requests import PackageAccessRequest
+from src.models.embedding_serving import CorpusChunkVector, EmbeddingServing, KnowledgeRepositoryChunkVector
 from src.models.sharepoint_access import SpContentDependency
-from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem, SharepointFactsDoc
+from src.models.sharepoint_state import (
+    SharepointConnectionState,
+    SharepointCrawlItem,
+    SharepointFactsDoc,
+    SharepointLabelObservation,
+)
 from src.models.sso import SsoConfig, UserExternalIdentity
 from src.models.store import (
     MarketplacePlugin,
@@ -353,9 +388,11 @@ from src.models.telemetry import (
     UserObservabilityView,
 )
 from src.models.teams import TeamsBindingCode, TeamsIdentity, TeamsThread
+from src.models.user_agent_listings import UserAgentListing
 from src.models.user_journey import UserJourneyState
 from src.models.user_memory_settings import UserMemorySetting
 from src.models.user_preferences import UserAgentApprovalLevel, UserPreference
+from src.models.daily_budget_topups import DailyBudgetTopup
 from src.models.voice import (
     AgentInstructionArtifact,
     AgentVoiceExtension,
@@ -459,18 +496,14 @@ __all__ = [
     "AccountMerge",
     "Agent",
     "AgentArtifact",
-    "AgentChannel",
     "AgentCredential",
-    "AgentExchange",
     "AgentExchangePolicy",
-    "AgentHandoff",
-    "AgentHandoffPermission",
-    "AgentThreadWatch",
     "AgentExecutionProfile",
     "Computer",
     "ComputerAssignment",
     "ComputerLogin",
     "ComputerRecording",
+    "ArtifactPreview",
     "RenderEvidence",
     "RenderJob",
     "AgentContact",
@@ -480,6 +513,7 @@ __all__ = [
     "AgentPriorities",
     "AgentSettingsVersion",
     "AgentQuestion",
+    "AgentQuestionHop",
     "CantAnswerReport",
     "AgentTask",
     "AgentTaskRun",
@@ -498,6 +532,7 @@ __all__ = [
     "AgentWebhook",
     "Artifact",
     "ArtifactBlobDeletion",
+    "ArtifactLinkWords",
     "ArtifactAccessRequest",
     "ArtifactGuest",
     "ArtifactGuestChallenge",
@@ -523,6 +558,9 @@ __all__ = [
     "ArtifactUserTag",
     "ArtifactVersion",
     "ArtifactWorkingCopy",
+    "ArtifactReaderDraft",
+    "ArtifactResponseReceipt",
+    "ArtifactThumb",
     "ArtifactSheetDraft",
     "ArtifactSheetDraftChange",
     "ArtifactWatch",
@@ -533,9 +571,13 @@ __all__ = [
     "PersonalAgentSetting",
     "AuditLog",
     "BqMetadataCache",
+    "ChatAdminChange",
     "ChatBrokerTicket",
     "ChatMessage",
     "ChatMessageFeedback",
+    "ChatMessageReaction",
+    "ChatOutsideContent",
+    "ChatOutsideValue",
     "ChatSession",
     "ChatOwner",
     "ChatTurn",
@@ -568,6 +610,7 @@ __all__ = [
     "ClientSessionProjection",
     "ColumnMetadata",
     "CompanyDecision",
+    "DecisionOffer",
     "ConnectionSecret",
     "CorpusChunk",
     "CorpusFile",
@@ -576,11 +619,16 @@ __all__ = [
     "Correction",
     "DataApp",
     "DataAppCollaborator",
+    "DataAppSignal",
+    "DataAppSignalFollow",
+    "DataAppSignalReport",
     "KnowledgeRepository",
     "KnowledgeRepositoryChunk",
     "KnowledgeRepositoryFile",
     "KnowledgeRepositoryLink",
     "KnowledgeRepositoryLease",
+    "SearchDocument",
+    "SearchVector",
     "KnowledgeRepositoryShareStop",
     "DataAppDeployment",
     "DataAppFile",
@@ -614,6 +662,15 @@ __all__ = [
     "GlossaryTerm",
     "GoogleGroupSyncState",
     "OrgSource",
+    "DirectoryAbsence",
+    "DirectoryAdminEdit",
+    "DirectoryChange",
+    "UnitGroup",
+    "DirectoryIdentity",
+    "DirectoryImport",
+    "DirectoryPerson",
+    "DirectoryScimResource",
+    "DirectorySourceRow",
     "DirectorySyncRow",
     "OtlpInboxRow",
     "UserOrgAttributes",
@@ -630,7 +687,15 @@ __all__ = [
     "IssueComment",
     "IssueCommentAttachment",
     "HomeLayout",
+    "DataPackageQualityReport",
+    "BrainArea",
+    "BrainAssignment",
+    "BrainCommentLink",
+    "BrainPageState",
+    "BrainRestructure",
+    "BrainTopic",
     "HomePin",
+    "NavPin",
     "MonitoringDeliveryReceipt",
     "MonitoringEvaluation",
     "MonitoringEvaluationRequest",
@@ -725,10 +790,12 @@ __all__ = [
     "SemanticFeedback",
     "SemanticFeedbackOccurrence",
     "SemanticFeedbackVote",
+    "ArtifactCertifiedLock",
     "ArtifactCertifiedQueryUsage",
     "CertifiedQuery",
     "CertifiedQueryCertification",
     "CertifiedQueryCheck",
+    "CertifiedQueryRecertificationNotice",
     "MetricApproval",
     "MetricExecutionPolicy",
     "MetricOwner",
@@ -740,6 +807,7 @@ __all__ = [
     "SessionFacet",
     "SessionClassification",
     "SessionClassificationChunk",
+    "SessionSensitivityAnswer",
     "SessionClassificationHistory",
     "SessionSensitivityState",
     "SessionFailureIssue",
@@ -758,9 +826,14 @@ __all__ = [
     "SetupToken",
     "ShareRequest",
     "ConnectionAccessRequest",
+    "PackageAccessRequest",
+    "CorpusChunkVector",
+    "EmbeddingServing",
+    "KnowledgeRepositoryChunkVector",
     "SharepointConnectionState",
     "SharepointCrawlItem",
     "SharepointFactsDoc",
+    "SharepointLabelObservation",
     "SpContentDependency",
     "SourceConnection",
     "SsoConfig",
@@ -809,6 +882,8 @@ __all__ = [
     "WorkerLoadMinute",
     "WorkerRouteMinute",
     "ProductEventsState",
+    "ChatCardFact",
+    "FastPathDecision",
     "PushDelivery",
     "PushDevice",
     "AgentInstructionArtifact",
@@ -816,7 +891,9 @@ __all__ = [
     "PhoneEnrolmentChallenge",
     "UserPhoneNumber",
     "UserAgentApprovalLevel",
+    "UserAgentListing",
     "UserPreference",
+    "DailyBudgetTopup",
     "VoiceCall",
     "VoiceCallTranscriptChunk",
     "AgentVoiceExtension",
@@ -830,6 +907,7 @@ __all__ = [
     "JobDescription",
     "HelpRecord",
     "DirectoryCorrection",
+    "AgentResponsibility",
     "AgentUnit",
     "Capability",
     "CapabilityEvidence",

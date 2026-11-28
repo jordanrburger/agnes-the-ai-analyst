@@ -23,7 +23,7 @@ def chat(monkeypatch):
     state = SimpleNamespace(
         available=True,
         claims={"sub": "u1", "chat_session_id": "s1", "scope": "mcp-oauth", "typ": "session"},
-        session=SimpleNamespace(id="s1", agent_id="a1", is_co_session=False, memory_off=False, profile=None),
+        session=SimpleNamespace(id="s1", agent_id="a1", memory_off=False, profile=None),
         agent={
             "id": "a1",
             "owner_user_id": "u1",
@@ -182,12 +182,10 @@ def test_the_organization_tool_call_never_takes_provenance_from_arguments():
         (lambda s: s.claims.pop("sub"), "not_a_chat_session"),
         (lambda s: s.claims.update(typ="agent_session"), "not_a_chat_session"),
         (lambda s: s.claims.update(chat_session_id="unknown"), "not_a_chat_session"),
-        (lambda s: setattr(s.session, "is_co_session", True), "not_a_chat_session"),
         (lambda s: setattr(s.session, "agent_id", None), "not_your_notebook"),
         (lambda s: s.agent.update(owner_user_id="someone-else"), "not_your_notebook"),
         (lambda s: s.agent.update(is_default=False), "not_your_notebook"),
         (lambda s: s.agent.update(deleted_at="2026-01-01"), "not_your_notebook"),
-        (lambda s: s.claims.update(typ="co_session"), "not_a_chat_session"),
         (lambda s: setattr(s.session, "profile", "agent-builder"), "not_your_notebook"),
         (lambda s: setattr(s, "may_chat", False), "chat_not_granted"),
         (lambda s: setattr(s.session, "memory_off", True), "memory_off_for_session"),
@@ -291,10 +289,10 @@ def test_real_claims_are_empty_when_the_user_is_not_resolved(real_claims):
 
 
 def test_real_claims_are_empty_for_a_restricted_principal(real_claims):
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
     real_claims.resolved = (
-        SessionPrincipal(session_id="s1", participant_user_ids=[], participant_emails=[], intersection={}),
+        AgentPrincipal(session_id="s1", agent_id="agent-restricted", owner_user_id="u1", owner_email='u1@example.com', intersection={}),
         None,
     )
     assert um._token_claims("Bearer t") == {}

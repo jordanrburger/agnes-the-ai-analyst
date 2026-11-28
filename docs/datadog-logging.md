@@ -98,7 +98,7 @@ privileges. Watch it alongside the log volume on the first VM.
 ## Scope
 
 Every container (`logs_config.container_collect_all: true`), including
-`postgres`, `kai-agent`, the dispatcher, `redis` and the one-shot `migrate` and
+`postgres`, the dispatcher, `redis` and the one-shot `migrate` and
 `extract` containers, with one exception: the chat sandboxes (`agnes-chatsbx-*`)
 are excluded through `container_exclude_logs`.
 

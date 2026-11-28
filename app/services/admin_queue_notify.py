@@ -325,12 +325,14 @@ def _hint_place(row: dict) -> str | None:
 
 
 def _data_request_card(row: dict) -> dict:
-    people = int(row.get("people") or 0)
+    found = int(row.get("found") or 0)
+    people = int(row.get("asked") or 0) if found else int(row.get("people") or 0)
     return {
         "title": _shorten(row.get("what")) or "Data request",
         "body": _join(
             "Data isn't in Agnes",
             f"{people} {'person' if people == 1 else 'people'}" if people else None,
+            f"{found} found by session analysis" if found else None,
             _shorten(_hint_place(row), 100) or None,
         ),
         "url": "/admin/improvement/data-requests",
@@ -346,8 +348,11 @@ def _directory_correction_card(row: dict) -> dict:
     field = _CORRECTION_FIELDS.get(str(row.get("field") or ""), "Directory")
     return {
         "title": name_for_email(row.get("what")) or "Directory correction",
-        "body": _join(f"{field} reported wrong"),
-        "url": "/admin/directory",
+        "body": _join(
+            f"{field} reported wrong",
+            f"Confirmed by {_person(row.get('confirmed_by'))}" if row.get("confirmed_by") else None,
+        ),
+        "url": "/admin/directory?tab=review",
     }
 
 
@@ -355,7 +360,7 @@ def _orphaned_agent_card(row: dict) -> dict:
     return {
         "title": display_name(row.get("what")) or "Agent",
         "body": _join("Owner deactivated", _person(row.get("owner"))),
-        "url": "/admin/directory",
+        "url": "/admin/directory?tab=review",
     }
 
 
@@ -427,6 +432,8 @@ _OUTCOMES: dict[str, dict[str, Callable[[str | None], str]]] = {
     },
     "orphaned_agents": {
         "open": lambda actor: "Has an active owner again",
+        "deleted": lambda actor: "Deleted",
+        "not_built": lambda actor: "Not an agent anyone built",
     },
 }
 
@@ -844,14 +851,6 @@ def request_refresh() -> None:
 def refresh_waiting_counts() -> None:
     invalidate_counts()
     request_refresh()
-
-
-def request_linked_report_refresh() -> None:
-    from app.switches import switch_value
-    from src.repositories import use_pg
-
-    if use_pg() and switch_value("admin_queue_skips_linked_reports"):
-        request_refresh()
 
 
 def refreshes_admin_queue(func: _F) -> _F:

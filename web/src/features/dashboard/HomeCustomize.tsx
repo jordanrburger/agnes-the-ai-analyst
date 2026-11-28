@@ -1,6 +1,7 @@
 import { Button, Popover } from '@keboola/design'
 import {
   Bell,
+  Bot,
   CalendarDays,
   ChartLine,
   Check,
@@ -20,6 +21,8 @@ import { usePointerOpen } from '../../patterns/triggerFocus'
 import type { ConnectionSource } from '../my-connections/api'
 import { ALL_FEATURES, type HomeFeatures, type homeDashboardApi } from './api'
 import {
+  COLUMN_SECTIONS,
+  columnOrder,
   layoutPresets,
   presetOf,
   sectionAvailable,
@@ -43,13 +46,15 @@ const SECTION_ICON: Record<HomeSection, ReactNode> = {
   tasks: <ListChecks size={16} />,
   new: <Inbox size={16} />,
   pickup: <FileText size={16} />,
+  done: <Bot size={16} />,
+  triage: <Bell size={16} />,
 }
 
 export function CustomizeLink({ onClick }: { onClick: () => void }) {
   return (
-    <Button variant="invisible" size="small" onClick={onClick}>
+    <Button variant="invisible" size="small" aria-label="Customize" onClick={onClick}>
       <LayoutDashboard size={16} aria-hidden />
-      Customize
+      <span className="landing-hero__aside-label">Customize</span>
     </Button>
   )
 }
@@ -100,43 +105,62 @@ export function HomeArrangeBar({
   onLayout,
   onReset,
   onDone,
+  onCancel,
   features = ALL_FEATURES,
   numbers,
+  column = false,
+  isAdmin = true,
 }: {
   layout: HomeLayout
   onLayout: (layout: HomeLayout, message?: string) => void
   onReset: () => void
   onDone: () => void
+  onCancel?: () => void
   features?: HomeFeatures
   numbers?: AddNumberEntry
+  column?: boolean
+  isAdmin?: boolean
 }) {
   const [adding, setAdding] = useState(false)
   const canAddNumber = numbers && sectionAvailable(features, 'numbers')
-  const hidden = sectionOrder(layout).filter(
-    (key) => sectionAvailable(features, key) && !sectionOn(layout, key),
+  const hidden = (column ? columnOrder(layout) : sectionOrder(layout)).filter(
+    (key) =>
+      sectionAvailable(features, key) &&
+      !sectionOn(layout, key) &&
+      (!column || COLUMN_SECTIONS.includes(key)) &&
+      (key !== 'triage' || isAdmin),
   )
   const current = presetOf(layout, features)
   const presets = layoutPresets(features)
   return (
     <LandingArrangeBar
       title="Arranging Home"
-      hint="Drag sections and numbers by their handles, hide what you don’t need"
+      hint={
+        column
+          ? 'Drag sections and numbers into your order. Home keeps it as you set it.'
+          : 'Drag sections and numbers by their handles, hide what you don’t need'
+      }
     >
-      <LandingArrangeMenu
-        label="Layouts"
-        heading="Start from a layout"
-        icon={<LayoutTemplate size={14} aria-hidden />}
-        options={presets.map((preset) => ({
-          key: preset.key,
-          label: preset.label,
-          description: preset.description,
-          current: preset.key === current,
-        }))}
-        onSelect={(key) => {
-          const preset = presets.find((p) => p.key === key)
-          onLayout(withPreset(layout, key as LayoutPreset), `${preset?.label ?? 'Layout'} applied`)
-        }}
-      />
+      {!column && (
+        <LandingArrangeMenu
+          label="Layouts"
+          heading="Start from a layout"
+          icon={<LayoutTemplate size={14} aria-hidden />}
+          options={presets.map((preset) => ({
+            key: preset.key,
+            label: preset.label,
+            description: preset.description,
+            current: preset.key === current,
+          }))}
+          onSelect={(key) => {
+            const preset = presets.find((p) => p.key === key)
+            onLayout(
+              withPreset(layout, key as LayoutPreset),
+              `${preset?.label ?? 'Layout'} applied`,
+            )
+          }}
+        />
+      )}
       <LandingArrangeMenu
         add
         keepFocus
@@ -174,6 +198,11 @@ export function HomeArrangeBar({
         <RotateCcw size={14} aria-hidden />
         <span className="landing-arrange-bar__label">Reset</span>
       </Button>
+      {onCancel && (
+        <Button variant="invisible" size="small" onClick={onCancel}>
+          Cancel
+        </Button>
+      )}
       <Button variant="primary" size="small" onClick={onDone}>
         <Check size={14} aria-hidden />
         Done

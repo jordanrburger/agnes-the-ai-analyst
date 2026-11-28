@@ -26,7 +26,6 @@ from src.corporate_memory.policy import (
     DEFINED_TERMS_KEY,
     SCOPE_HELD_KEY,
     already_known,
-    fair_scoring,
     may_auto_apply,
     widened_scope,
 )
@@ -38,6 +37,7 @@ from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo, user_groups_repo
 from src.repositories.improvement_proposals_pg import (
     MERGED_FROM_KEY,
+    PASSED_TO_OWNERS_KEY,
     OPEN_STATUSES,
     STATUS_APPLIED,
     STATUS_EVALUATING,
@@ -236,16 +236,24 @@ def _target_scope(proposal: dict[str, Any], conn: Connection | None = None) -> s
     return str(item["scope"]) if item else None
 
 
-def _withdrawn_at(conn: Connection, proposal_id: str) -> datetime | None:
-    if not fair_scoring(get_memory_config()):
+def _reach(item: dict[str, Any]) -> tuple[str, frozenset[str]]:
+    return str(item.get("scope") or ""), frozenset(str(d) for d in item.get("domain_ids") or [])
+
+
+def _reach_of(proposal: dict[str, Any], conn: Connection) -> tuple[str, frozenset[str]] | None:
+    target = proposal.get("target_id")
+    if not target:
         return None
+    item = memory_items_repo().get(str(target), conn=conn, reader=MemoryReader.organisation())
+    return _reach(item) if item else None
+
+
+def _withdrawn_at(conn: Connection, proposal_id: str) -> datetime | None:
     reader = MemoryReader.organisation()
     return improvement_proposals_repo().evidence_withdrawn_at([proposal_id], reader=reader, conn=conn).get(proposal_id)
 
 
 def _neighbour_held(proposal_id: str) -> bool:
-    if not fair_scoring(get_memory_config()):
-        return False
     latest = memory_checks_repo().latest_evaluation(proposal_id, reader=MemoryReader.organisation())
     return neighbour_hold(latest) is not None
 
@@ -257,7 +265,22 @@ def _withdrawn_long_enough(conn: Connection, proposal_id: str) -> bool:
     return withdrawn is not None and withdrawn <= datetime.now(UTC) - EVIDENCE_WITHDRAWN_GRACE
 
 
+def _autopilot_allows(conn: Connection, proposal: dict[str, Any]) -> bool:
+    from src.corporate_memory.autopilot import autopilot_on, held_for_people
+
+    if not autopilot_on() or _withdrawn_at(conn, proposal["id"]) is not None:
+        return False
+    held = held_for_people(
+        proposal, target_scope=_target_scope(proposal, conn), manifest_unknown=manifest_blocks_auto(proposal)
+    )
+    return held is None
+
+
 def _policy_allows(conn: Connection, proposal: dict[str, Any], actor_id: str | None, decision: str) -> bool:
+    from src.corporate_memory.autopilot import AUTOPILOT_ACTOR
+
+    if actor_id == AUTOPILOT_ACTOR:
+        return _autopilot_allows(conn, proposal)
     if decision == "reject":
         latest = memory_checks_repo().latest_evaluation(proposal["id"], reader=MemoryReader.organisation())
         return actor_id is None and (
@@ -306,6 +329,7 @@ def decide(
     widened_from: str | None = None
     semantic = None
     recheck: str | None = None
+    reach_changed = False
     closed_request: dict[str, Any] | None = None
     retired: list[str] = []
     with _within(within) as conn:
@@ -376,7 +400,9 @@ def decide(
                 widened_from = widened_scope({**proposal, "payload": payload}, _target_scope(proposal, conn))
                 if widened_from is not None and not admin:
                     raise ReviewError("widening_needs_admin", 403)
+                before = _reach_of(proposal, conn)
                 item = _apply(conn, proposal, payload, actor_id, curated, may_add_new=as_new_item, note=note)
+                reach_changed = before is not None and item is not None and before != _reach_of(proposal, conn)
                 retired = _retired_by(proposal, payload)
                 if item is not None and proposal["action"] in REVISING_ACTIONS:
                     _record_revision_files(conn, item, rechecked)
@@ -400,7 +426,11 @@ def decide(
                 closed_request = _close_conflict_request(conn, proposal_id, decision, actor_id, policy_decision)
     if closed_request is not None:
         _announce_closed(closed_request, actor_id)
-    if item is not None and decision == "approve" and proposal.get("target_kind", TARGET_KIND_MEMORY) == TARGET_KIND_MEMORY:
+    if (
+        item is not None
+        and decision == "approve"
+        and proposal.get("target_kind", TARGET_KIND_MEMORY) == TARGET_KIND_MEMORY
+    ):
         from src.corporate_memory.question_decide import announce_applied_answer
 
         announce_applied_answer(proposal_id, item, actor_id)
@@ -408,6 +438,12 @@ def decide(
         annotation_review.after_decision(semantic, actor_id=actor_id, decided_as=_decided_as(actor_id, as_owner))
     if recheck is not None:
         request_item_rechecks([recheck])
+    if reach_changed:
+        from src.brain_pages.access import close_pages_showing
+        from src.brain_pages.sync import request_sync
+
+        close_pages_showing([str(proposal["target_id"])])
+        request_sync()
     if within is None:
         from src.corporate_memory.promotion import settle_promotions_quietly
 
@@ -629,6 +665,9 @@ def merge_proposals(
             extra[DEFINED_TERMS_KEY] = defined_terms
         if kept.get(SCOPE_HELD_KEY) or merged.get(SCOPE_HELD_KEY):
             extra[SCOPE_HELD_KEY] = True
+        handed_off = kept.get(PASSED_TO_OWNERS_KEY) or merged.get(PASSED_TO_OWNERS_KEY)
+        if handed_off:
+            extra[PASSED_TO_OWNERS_KEY] = handed_off
         _rewrite(conn, keep, statement=statement, title=title, extra=extra, keep_original=True)
         moved = proposals.move_evidence(other_id, keep_id, conn=conn)
         checks.move_authored_checks(other_id, keep_id, runner=CHECK_RUNNER_ACTOR, conn=conn)
@@ -663,7 +702,9 @@ def combine_into(
         if proposal is None or proposal["status"] not in OPEN_STATUSES or proposal["status"] == STATUS_EVALUATING:
             return False
         payload = proposal["payload"] or {}
-        if not same_reach(payload, domain_ids, scope) or not _same_statement(expected_statement, payload.get("statement")):
+        if not same_reach(payload, domain_ids, scope) or not _same_statement(
+            expected_statement, payload.get("statement")
+        ):
             return False
         if not _same_statement(statement, payload.get("statement")):
             extra = {
@@ -833,8 +874,12 @@ def auto_apply_if_allowed(proposal_id: str) -> dict | None:
 
 
 def sweep_verified() -> dict[str, int]:
+    from src.corporate_memory.team_pick import pick_team
+
+    from src.corporate_memory.autopilot import autopilot_on
+
     stats = {"considered": 0, "applied": 0}
-    if not may_auto_apply(get_memory_config()):
+    if not may_auto_apply(get_memory_config()) or autopilot_on():
         return stats
     proposals = improvement_proposals_repo()
     reader = MemoryReader.organisation()
@@ -848,6 +893,7 @@ def sweep_verified() -> dict[str, int]:
         _sweep_cursor["after"] = position
         stats["considered"] += 1
         try:
+            pick_team(position[1])
             applied = auto_apply_if_allowed(position[1])
         except Exception:
             logger.exception("memory auto-apply sweep: proposal %s failed; it waits for the next pass", position[1])
@@ -861,15 +907,13 @@ def sweep_verified() -> dict[str, int]:
 
 
 def evidence_withdrawn(proposal_id: str) -> bool:
-    if not fair_scoring(get_memory_config()):
-        return False
     reader = MemoryReader.organisation()
     return proposal_id in improvement_proposals_repo().evidence_withdrawn_at([proposal_id], reader=reader)
 
 
 def close_evidence_withdrawn(now: datetime | None = None) -> int:
     config = get_memory_config()
-    if not fair_scoring(config) or (config or {}).get("approval_policy") != "auto":
+    if (config or {}).get("approval_policy") != "auto":
         return 0
     moment = now or datetime.now(UTC)
     waiting = improvement_proposals_repo().open_with_withdrawn_evidence(
@@ -971,7 +1015,9 @@ def retire_item(
         statuses = items.lock_items([item_id], conn=conn)
         if item_id not in statuses:
             raise ReviewError("item_not_found", 404)
-        _require_curated(curated, items.domain_ids_for([item_id], conn=conn, reader=MemoryReader.organisation()).get(item_id, []))
+        _require_curated(
+            curated, items.domain_ids_for([item_id], conn=conn, reader=MemoryReader.organisation()).get(item_id, [])
+        )
         if not items.retire(item_id, by=actor_id, note=note, conn=conn):
             raise ReviewError("target_not_active", 409)
         retired = items.get(item_id, conn=conn, reader=MemoryReader.organisation())

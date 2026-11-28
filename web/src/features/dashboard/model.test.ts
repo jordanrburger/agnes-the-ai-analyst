@@ -20,6 +20,7 @@ import {
   reportHeadline,
   recentArtifacts,
   sameQuestion,
+  staleReason,
   staleSince,
   seesNoData,
   shortAction,
@@ -256,6 +257,10 @@ describe('suggestedNumbers', () => {
         at: '2026-10-21T06:00:00Z',
         change: undefined,
         stale: false,
+        agentId: 'agent-1',
+        headline: expect.any(String),
+        before: undefined,
+        summary: expect.any(String),
       },
     ])
     expect(suggestedNumbers(results, 0)).toEqual([])
@@ -370,6 +375,30 @@ describe('agentDayRows for a lost sign-in', () => {
   })
 })
 
+describe('agentDayRows when a connection has expired', () => {
+  it('offers Reconnect like the agent page does, even without a sign-in error code', () => {
+    const sched = schedule({
+      attention_count: 1,
+      attention_summary: {
+        last_at: '2026-10-21T07:00:00Z',
+        last_status: 'needs_attention',
+        last_error_code: null,
+        last_message: 'Notion sign-in expired, so the heads-up pages were not written.',
+        fix: {
+          kind: 'section',
+          label: 'Allow the tool it needed',
+          href: '/agents?open=a1&section=approvals',
+        },
+      } as ScheduleRow['attention_summary'],
+      connection_issues: [
+        { id: 'notion', name: 'Notion', kind: 'expired', href: '/plugins?sel=mcp_source%3Anotion' },
+      ],
+    })
+    const [row] = agentDayRows(summary({ agents: [agent({ failed: true })], schedules: [sched] }))
+    expect(row?.action).toEqual({ label: 'Reconnect', href: '/plugins?sel=mcp_source%3Anotion' })
+  })
+})
+
 describe('humanRunMessage', () => {
   const plain =
     'The model stayed busy for 10 minutes, so the run gave up before ranking the renewals.'
@@ -462,7 +491,7 @@ describe('personalSuggestions', () => {
     expect(out.map((s) => [s.label, s.reason, s.tone])).toEqual([
       ['Why did open tickets go up 26%?', 'Your number · Open tickets', 'bad'],
       [
-        'What’s behind “Revenue is 2% ahead” in the Morning variance scan report?',
+        'What did the latest Morning variance scan report find?',
         'From Morning variance scan',
         'good',
       ],
@@ -528,7 +557,7 @@ describe('personalSuggestions', () => {
         },
         {
           id: 's1',
-          title: 'What’s behind “Revenue is 2% ahead” in the Morning variance…',
+          title: 'What did the latest Morning variance scan report find?',
           message_count: 2,
           last_message_at: '2026-10-21T08:00:00Z',
         },
@@ -652,6 +681,23 @@ describe('staleSince', () => {
   const success = { id: 'ok', finished_at: '2026-10-15T06:00:00Z' } as ScheduleRun
   const withRun = (run: Partial<ScheduleRun>) =>
     schedule({ last_success: success, last_run: { id: 'later', ...run } as ScheduleRun })
+
+  it('says whether a newer run failed or is still running past its grace time', () => {
+    expect(
+      staleReason(
+        withRun({ status: 'running', started_at: '2026-10-20T06:00:00Z' }),
+        success.finished_at!,
+        NOW,
+      ),
+    ).toBe('running')
+    expect(
+      staleReason(
+        withRun({ status: 'failed', finished_at: '2026-10-16T06:00:00Z' }),
+        success.finished_at!,
+        NOW,
+      ),
+    ).toBe('failed')
+  })
 
   it('marks a report stale when a later run failed, expired, waits for input or runs too long', () => {
     expect(

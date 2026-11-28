@@ -134,6 +134,12 @@ class SemanticModelsRepository:
         )
         return self.get(model_id)  # type: ignore[return-value]
 
+    def stamp_translator_version(self, model_id: str, version: int) -> None:
+        return None
+
+    def list_stale_translator(self, current: int) -> List[Dict[str, Any]]:
+        return []
+
     def get(self, model_id: str) -> Optional[Dict[str, Any]]:
         row = self.conn.execute(f"SELECT {self._SELECT} FROM semantic_models WHERE id = ?", [model_id]).fetchone()
         return self._decode(row)

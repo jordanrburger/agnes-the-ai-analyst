@@ -110,3 +110,21 @@ def test_empty_search_still_shows_search_mode(monkeypatch):
     result = CliRunner().invoke(app, ["artifact", "list", "nothing matches this"])
     assert result.exit_code == 0, result.output
     assert "search: semantic" in result.output
+
+
+def test_search_adds_brain_pages_under_their_own_heading(monkeypatch):
+    brain = {"data": [{"id": "b1", "title": "Payroll · Finance"}], "total": 1}
+
+    def fake_get(path, **kw):
+        params = kw.get("params") or {}
+        return _resp(200, brain if params.get("origin") == "brain" else LIST_PAGE)
+
+    monkeypatch.setattr("cli.commands.artifact.api_get", fake_get)
+    table = CliRunner().invoke(app, ["artifact", "list", "payroll"])
+    assert table.exit_code == 0, table.output
+    assert table.output.index("Brain pages (origin: brain") < table.output.index("b1")
+    envelope = json.loads(CliRunner().invoke(app, ["artifact", "list", "payroll", "--json", "--envelope"]).output)
+    assert envelope["brain_pages"] == [{"id": "b1", "title": "Payroll · Finance", "origin": "brain"}]
+    assert [r["id"] for r in envelope["data"]] == ["a1"]
+    filtered = json.loads(CliRunner().invoke(app, ["artifact", "list", "payroll", "--tag", "x", "--json"]).output)
+    assert [r["id"] for r in filtered] == ["a1"]

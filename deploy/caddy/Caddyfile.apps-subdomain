@@ -31,10 +31,13 @@
 		output stdout
 		format filter {
 			wrap json
+			request>uri regexp `(/api/(?:issue-(?:file|screenshot)-links/[^?]*/|v1/files/shared/)|/preview\?(?:[^#]*&)?find=)[^/?&#]+` ${1}REDACTED
 			request>headers>Cf-Access-Jwt-Assertion replace REDACTED
 		}
 	}
 	reverse_proxy {$AGNES_API_UPSTREAM:app:8000} {
+		lb_policy least_conn
+		fail_duration {$AGNES_API_FAIL_DURATION:0s}
 		header_up X-Forwarded-Proto https
 		header_up X-Forwarded-Host {host}
 		# Immediate flush for SSE (see the main Caddyfile for the full

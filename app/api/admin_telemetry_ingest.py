@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
@@ -10,8 +11,10 @@ from app.auth.dependencies import get_current_user
 from app.auth.group_sources import group_labels
 from app.auth.super_admin import require_transcript_access
 from app.cursor import decode_key_cursor, encode_key_cursor, raise_invalid_cursor
+from app.instance_config import get_value
 from app.worker.kinds_client_session_projection import enqueue_projections
 from src.audit_helpers import log_safe
+from src.db_pg import bounded_statements, capped_statements, exceeded_statement_bound
 from src.repositories import (
     client_sessions_repo,
     otlp_inbox_repo,
@@ -22,7 +25,7 @@ from src.repositories import (
 from src.service_accounts import HUMAN_KIND
 from src.session_telemetry.inbox import store_first_enabled
 from src.session_telemetry.ownership import hints_enabled, identity_claims, mask_hints
-from src.session_telemetry.upload_only import holds_telemetry_token
+from src.session_telemetry.upload_only import telemetry_token_holders
 
 router = APIRouter(prefix="/api/admin/telemetry", tags=["admin-telemetry-ingest"])
 
@@ -199,11 +202,12 @@ def required_telemetry(
             )
             member["groups"].append(group["name"])
     last_seen = sessions.last_telemetry_by_owner(list(members))
+    holders = telemetry_token_holders(members)
     cutoff = datetime.now(UTC) - timedelta(days=stale_after_days)
     for user_id, member in members.items():
         last = last_seen.get(user_id)
         member["last_telemetry_at"] = last
-        member["telemetry_token"] = holds_telemetry_token(user_id)
+        member["telemetry_token"] = user_id in holders
         member["stale"] = last is None or last < cutoff
     ordered = sorted(members.values(), key=lambda member: (not member["stale"], member["email"]))
     log_safe(
@@ -355,6 +359,18 @@ def require_identity_hints() -> None:
         raise HTTPException(status_code=404, detail={"code": "identity_hints_disabled"})
 
 
+CLAIMS_STATEMENT_TIMEOUT_S_DEFAULT = 10
+CLAIMS_READ_TIMEOUT_S_DEFAULT = 20
+CLAIMS_TIMEOUT_S_MAX = 25
+
+
+def claims_timeout_s(key: str, default: int) -> int:
+    value = get_value("session_telemetry", key, default=default)
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= CLAIMS_TIMEOUT_S_MAX:
+        return default
+    return value
+
+
 @router.get(
     "/identities/{identity_id}/claims",
     response_model=IdentityClaimsResponse,
@@ -365,15 +381,34 @@ def identity_claims_view(
     limit: int = Query(20, ge=1, le=50),
     admin: dict = Depends(require_admin),
 ) -> dict:
-    """What a client identity's latest stored telemetry batches said: per batch, the `agnes.user`, `user.email`, `service.name` and `os.type` values its records carried and `no_email` when neither e-mail arrived. Batches are kept `retention_days`; `past_retention` is true when none is left and the identity was last seen before that. Answers 404 while the telemetry_identity_hints switch is off."""
+    """What a client identity's latest stored telemetry batches said, found through its latest 100 sessions and decoded for every session of the identity they carry: per batch, the `agnes.user`, `user.email`, `service.name` and `os.type` values its records carried and `no_email` when neither e-mail arrived. Batches are kept `retention_days`; `past_retention` is true when none is left and the identity was last seen before that. Answers 404 while the telemetry_identity_hints switch is off, and 503 `identity_claims_timeout` when its identity and batch queries run past `session_telemetry.claims_statement_timeout_s` each or `session_telemetry.claims_read_timeout_s` together (decoding and the audit write are not covered)."""
     from src.audit_retention import TELEMETRY_BATCH_RETENTION_DAYS
 
     repo = client_sessions_repo()
-    row = repo.get_identity(identity_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail={"code": "identity_not_found"})
+    statement_s = claims_timeout_s("claims_statement_timeout_s", CLAIMS_STATEMENT_TIMEOUT_S_DEFAULT)
+    read_s = claims_timeout_s("claims_read_timeout_s", CLAIMS_READ_TIMEOUT_S_DEFAULT)
     cutoff = datetime.now(UTC) - timedelta(days=TELEMETRY_BATCH_RETENTION_DAYS)
-    session_ids, stored = repo.identity_batches(identity_id, since=cutoff.date(), limit=limit)
+    try:
+        with bounded_statements(read_s * 1000), capped_statements(statement_s * 1000):
+            row = repo.get_identity(identity_id)
+            if row is None:
+                raise HTTPException(status_code=404, detail={"code": "identity_not_found"})
+            session_ids, stored = repo.identity_batches(identity_id, since=cutoff.date(), limit=limit)
+    except (sa.exc.DBAPIError, sa.exc.TimeoutError) as exc:
+        if isinstance(exc, sa.exc.DBAPIError) and not exceeded_statement_bound(exc):
+            raise
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "identity_claims_timeout",
+                "message": (
+                    f"Reading this identity's stored telemetry was cancelled: it did not get a database connection "
+                    f"or finish within {statement_s} s per statement and {read_s} s in total, or it was cancelled "
+                    "on the database. Retry later. The limits are session_telemetry.claims_statement_timeout_s and "
+                    "session_telemetry.claims_read_timeout_s."
+                ),
+            },
+        ) from exc
     batches = [
         {
             "received_at": batch["received_at"],

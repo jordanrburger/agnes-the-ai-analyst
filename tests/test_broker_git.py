@@ -260,13 +260,6 @@ def test_receive_pack_is_audited_as_push(git_env):
     assert git_env.audits[-1]["action"] == "agent.git.push"
 
 
-def test_kai_git_scope_is_accepted(git_env):
-    tok, agent_id = _seed(scope="kai_git")
-    git_env.vault.put(agent_id, "github.com", ["acme/app"])
-    r = _call(git_env.app, "GET", "/api/broker/git/github.com/acme/app/info/refs?service=git-upload-pack", tok)
-    assert r.status_code == 200
-
-
 def test_upstream_auth_failure_is_not_forwarded_verbatim(git_env):
     """A 401 from GitHub must not reach git with its WWW-Authenticate — the
     sandbox has no credential to offer and must not be prompted for one."""
@@ -374,22 +367,6 @@ def test_repo_outside_allowed_repos_is_refused(git_env, repo):
     assert r.json()["detail"] == "git_repo_not_allowed"
     assert git_env.upstream.requests == []
     assert git_env.audits[-1]["result"] == "denied"
-
-
-def test_co_session_is_refused(git_env, monkeypatch):
-    tok, agent_id = _seed()
-    git_env.vault.put(agent_id, "github.com", ["acme/app"])
-    real = broker_git.chat_session_repo
-
-    class _Repo:
-        def get_session(self, sid):
-            s = real().get_session(sid)
-            return SimpleNamespace(**{**vars(s), "is_co_session": True}) if s else None
-
-    monkeypatch.setattr(broker_git, "chat_session_repo", lambda: _Repo())
-    r = _call(git_env.app, "GET", "/api/broker/git/github.com/acme/app/info/refs?service=git-upload-pack", tok)
-    assert r.status_code == 403
-    assert r.json()["detail"] == "git_not_available_to_co_session"
 
 
 @pytest.mark.parametrize(

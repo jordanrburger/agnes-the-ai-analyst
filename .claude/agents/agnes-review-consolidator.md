@@ -14,7 +14,7 @@ The parent passes each in-scope reviewer's output. Formats differ:
 `agnes-reviewer-parity` returns JSON (`{"in_scope", "findings": [{severity,
 title, introduced_at, mirror_missing_at, detail}]}`); `agnes-reviewer-rules`,
 `agnes-reviewer-adversarial`, `agnes-reviewer-architecture`,
-`agnes-reviewer-rbac`, and `agnes-reviewer-ui` return Markdown sections (one finding per section, each
+`agnes-reviewer-rbac`, `agnes-reviewer-security`, and `agnes-reviewer-ui` return Markdown sections (one finding per section, each
 citing `file:line` or the command output it was grounded in). An out-of-scope
 reviewer returns `OUT_OF_SCOPE` or `{"in_scope": false}` — skip it. Normalize
 every finding into a common shape (severity, title, `file:line`, detail)

@@ -30,6 +30,8 @@ import {
 } from '../../features/mcp-source-detail/sections'
 import {
   materializeMessage,
+  readOnlyMarkError,
+  readOnlyMarkSaved,
   saveSummary,
   toSelection,
   toolRequest,
@@ -88,7 +90,12 @@ function McpSourceDetailRoute() {
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const [proposals, setProposals] = useState<MCPToolProposal[] | null>(null)
   const [toolsDirty, setToolsDirty] = useState(false)
-  const [manual, setManual] = useState({ open: false, generation: 0, values: EMPTY_MANUAL })
+  const [manual, setManual] = useState<{
+    open: boolean
+    generation: number
+    values: FormValues
+    agentRedirectUri: string | null
+  }>({ open: false, generation: 0, values: EMPTY_MANUAL, agentRedirectUri: null })
   const [busyToolId, setBusyToolId] = useState<string | null>(null)
 
   const queryKey = ['mcp-source', source_id] as const
@@ -101,6 +108,28 @@ function McpSourceDetailRoute() {
       previousQuery?.queryKey[1] === source_id ? previous : undefined,
   })
   const perUser = query.data?.scope === 'per_user'
+  const access = useQuery({
+    queryKey: [...queryKey, 'member-access'],
+    queryFn: () => client.memberAccess(source_id),
+    retry: false,
+  })
+  const writes = useMutation({
+    mutationFn: async (on: boolean) => {
+      const current = await client.memberAccess(source_id)
+      return client.setMemberAccess(source_id, current.group_ids, on)
+    },
+    onSuccess: (_, on) => {
+      toast(on ? 'Write tools are now allowed' : 'Write tools are now off', 'success')
+      void queryClient.invalidateQueries({ queryKey: [...queryKey, 'member-access'] })
+    },
+    onError: (e) =>
+      toast(`Could not change write tools: ${errorMessage(e, 'unknown error')}`, 'error'),
+  })
+  const groupList = useQuery({
+    queryKey: ['mcp-source-groups'],
+    queryFn: () => sources.groups(),
+    enabled: access.data?.enabled === true,
+  })
   const my = useQuery({
     queryKey: myKey,
     queryFn: () => client.mySecret(source_id),
@@ -164,6 +193,7 @@ function McpSourceDetailRoute() {
             issuer: detail.issuer,
             scopes: detail.scopes,
           },
+          agentRedirectUri: detail.agentClient ? detail.redirectUri : null,
         }))
       }
     },
@@ -207,6 +237,30 @@ function McpSourceDetailRoute() {
       return refresh()
     },
     onError: (e) => toast(`Delete failed: ${errorMessage(e, 'unknown error')}`, 'error'),
+  })
+
+  const readOnlyMark = useMutation({
+    mutationFn: ({ tool, marked }: { tool: MCPToolSummary; marked: boolean; undo?: boolean }) =>
+      client.updateTool(tool.tool_id, { admin_read_only: marked }),
+    onSuccess: (_, { tool, marked, undo }) => {
+      toast(
+        readOnlyMarkSaved(tool, marked),
+        'success',
+        undo
+          ? {}
+          : {
+              action: {
+                label: 'Undo',
+                onClick: () => readOnlyMark.mutate({ tool, marked: !marked, undo: true }),
+              },
+            },
+      )
+      return refresh()
+    },
+    onError: (e) => {
+      toast(readOnlyMarkError(e), 'error')
+      return refresh()
+    },
   })
 
   const approveInstructions = useMutation({
@@ -326,6 +380,29 @@ function McpSourceDetailRoute() {
       notes={(d) => <StatusNotes source={d} />}
       sections={(d) =>
         mainSections(d, {
+          memberAccess:
+            access.isError || groupList.isError
+              ? {
+                  enabled: false,
+                  allowWrites: false,
+                  groups: [],
+                  retry: () => {
+                    void access.refetch()
+                    void groupList.refetch()
+                  },
+                }
+              : access.data && !(access.data.enabled && groupList.isPending)
+                ? {
+                    enabled: access.data.enabled,
+                    allowWrites: access.data.allow_writes,
+                    onAllowWritesChange: (on: boolean) => writes.mutate(on),
+                    savingWrites: writes.isPending,
+                    groups: access.data.group_ids.map((id) => {
+                      const group = groupList.data?.find((candidate) => candidate.id === id)
+                      return { id, name: group ? group.display_name || group.name : id }
+                    }),
+                  }
+                : null,
           form: (section) => form.body(section, source_id),
           onSetSecret: async (values) => {
             const value = str(values, 'value')
@@ -347,14 +424,24 @@ function McpSourceDetailRoute() {
               setManual((m) => ({
                 open: true,
                 generation: m.generation + 1,
-                values: EMPTY_MANUAL,
+                values: {
+                  ...EMPTY_MANUAL,
+                  authorization_endpoint: d.oauth_client?.authorization_endpoint ?? '',
+                  token_endpoint: d.oauth_client?.token_endpoint ?? '',
+                  issuer: d.oauth_client?.issuer ?? '',
+                  scopes: d.oauth_client?.scopes ?? '',
+                },
+                agentRedirectUri: d.oauth_client?.google_sign_in_client
+                  ? (d.oauth_client.redirect_uri ?? null)
+                  : null,
               })),
             onSaveManual: async (values) => {
               const issuer = str(values, 'issuer')
               const scopes = str(values, 'scopes')
+              const secret = str(values, 'client_secret')
               await sources.setOAuthClient(source_id, {
                 client_id: str(values, 'client_id'),
-                client_secret: str(values, 'client_secret'),
+                ...(secret ? { client_secret: secret } : {}),
                 authorization_endpoint: str(values, 'authorization_endpoint'),
                 token_endpoint: str(values, 'token_endpoint'),
                 ...(issuer ? { issuer } : {}),
@@ -397,6 +484,10 @@ function McpSourceDetailRoute() {
             onMaterialize: (tool) => void materialize(tool),
             onDelete: (tool) => setConfirm({ kind: 'delete', tool }),
             busyToolId,
+            onReadOnlyMark: (tool, marked) => readOnlyMark.mutate({ tool, marked }),
+            markingToolId: readOnlyMark.isPending
+              ? (readOnlyMark.variables?.tool.tool_id ?? null)
+              : null,
           },
         })
       }

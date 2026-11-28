@@ -64,13 +64,13 @@ def remember(
     client_name: str | None,
     client_version: str | None,
     user_agent: str | None,
-) -> None:
+) -> bool:
     try:
         from src.product_events import emit
         from src.repositories import product_events_repo
 
         if not available():
-            return
+            return False
         agent = None
         if emit.enabled():
             agent = (user_agent or "")[:MAX_ATTR_CHARS] or None
@@ -81,8 +81,10 @@ def remember(
             user_agent=agent,
             now=datetime.now(UTC),
         )
+        return True
     except Exception:
         logger.warning("product events: could not remember the MCP client name", exc_info=True)
+        return False
 
 
 def lookup(credential_key: str) -> dict[str, Any] | None:

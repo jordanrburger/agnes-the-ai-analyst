@@ -1,7 +1,15 @@
-import { Label, Select } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
-import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useMemo, useState } from 'react'
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   AppLink,
@@ -20,14 +28,28 @@ import type { FlowNodeSpec, FlowStatus } from '../../patterns/flowLayout'
 import { durationText } from '../../patterns/moment'
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import { workflowsApi } from './api'
-import { diagramModel, overlayFor, WORKFLOW_LANES, type DiagramModel } from './diagram'
+import {
+  diagramModel,
+  overlayFor,
+  WORKFLOW_LANES,
+  type ActionInfo,
+  type DiagramModel,
+} from './diagram'
 import { isForbidden, isRefused } from './errors'
-import { NEWEST_RUN_KEY, RUN_KEY } from './keys'
-import { fieldOriginFacts, ORIGINS_LABEL, summarizeSteps, type StepDetail } from './present'
-import { isOpen, modeLabel, runMark, stepMark, stepName, stepPathText } from './runs'
+import { RUN_KEY } from './keys'
+import { workflowRunHref } from './paths'
+import {
+  fieldOriginFacts,
+  ORIGINS_LABEL,
+  stepTitles,
+  summarizeSteps,
+  type StepDetail,
+  type StepTitles,
+} from './present'
+import { isOpen, stepMark, stepName, stepPathText } from './runs'
 import type { Definition, RunInvocation, RunStep, WorkflowRunDetail, WorkflowShow } from './types'
 import { useNow } from './useNow'
-import { RUNS_POLL_MS, useRuns } from './useRuns'
+import { useDesignerBeside } from './WorkflowDesigner'
 
 const FlowDiagram = lazy(() =>
   import('../../patterns/FlowDiagram').then((module) => ({ default: module.FlowDiagram })),
@@ -35,8 +57,7 @@ const FlowDiagram = lazy(() =>
 
 const POLL_MS = 4000
 const PAST_APPROVAL = new Set(['claimed', 'sent', 'succeeded', 'failed', 'outcome_unknown'])
-const PICKER_RUNS = 5
-const NO_RUN = '__no_run__'
+export const NO_RUN = '__no_run__'
 
 export function overlayStatuses(
   model: DiagramModel,
@@ -130,7 +151,7 @@ export function stepFacts(
   ]
 }
 
-function instanceFacts(steps: readonly RunStep[], now: Date): Fact[] {
+function instanceFacts(steps: readonly RunStep[], now: Date, titles: StepTitles): Fact[] {
   return steps.map((step) => {
     const started = step.started_at ? new Date(step.started_at).getTime() : null
     const finished = step.finished_at ? new Date(step.finished_at).getTime() : null
@@ -140,7 +161,7 @@ function instanceFacts(steps: readonly RunStep[], now: Date): Fact[] {
       started !== null && finished !== null ? `took ${durationText(finished - started)}` : null,
     ].filter(Boolean)
     return {
-      label: stepName(step),
+      label: stepName(step, titles),
       title: stepPathText(step),
       value: (
         <>
@@ -160,7 +181,8 @@ export function RunOverlayDiagram({
   onPlainOpen,
   onShowVersion,
   chosen,
-  onChoose,
+  idle,
+  actions,
 }: {
   api: ApiClient
   show: WorkflowShow
@@ -170,11 +192,12 @@ export function RunOverlayDiagram({
   onPlainOpen: (id: string) => void
   onShowVersion: (version: number) => void
   chosen: string | null
-  onChoose: (run: string | null) => void
+  idle?: ReactNode
+  actions?: ReadonlyMap<string, ActionInfo>
 }) {
+  const beside = useDesignerBeside()
   const client = useMemo(() => workflowsApi(api), [api])
   const id = show.artifact_id
-  const selectId = useId()
   const now = useNow()
   const search = useRouterState({ select: (state) => state.location.search }) as Record<
     string,
@@ -183,23 +206,10 @@ export function RunOverlayDiagram({
   const fromUrl = typeof search.run === 'string' && search.run !== '' ? search.run : null
   const [forbidden, setForbidden] = useState<ReadonlySet<string>>(() => new Set())
   const [opened, setOpened] = useState<string | null>(null)
-  const runs = useRuns(client, id, show.can_manage === true)
-  const loaded = runs.data?.rows
-  const rows = useMemo(() => (runs.isError ? [] : (loaded ?? [])), [runs.isError, loaded])
-  const newestOfVersion = useQuery({
-    queryKey: NEWEST_RUN_KEY(id, version),
-    queryFn: () => client.newestRunOfVersion(id, version),
-    enabled: show.can_manage === true,
-    retry: false,
-    refetchInterval: RUNS_POLL_MS,
-  })
-  const defaultRun = newestOfVersion.isError ? null : (newestOfVersion.data ?? null)
   const runId =
     chosen === NO_RUN
       ? null
-      : (chosen ??
-        (fromUrl !== null && !forbidden.has(fromUrl) ? fromUrl : null) ??
-        (defaultRun && !forbidden.has(defaultRun.id) ? defaultRun.id : null))
+      : (chosen ?? (fromUrl !== null && !forbidden.has(fromUrl) ? fromUrl : null))
   const detail = useQuery({
     queryKey: runId ? RUN_KEY(id, runId) : ['workflows', id, 'run', 'none'],
     queryFn: () => client.run(runId as string),
@@ -211,13 +221,6 @@ export function RunOverlayDiagram({
       return data && isOpen(data.run) ? POLL_MS : false
     },
   })
-  const shown = detail.isError ? undefined : detail.data?.run
-  const pickerRows = useMemo(() => {
-    const newest = rows.slice(0, PICKER_RUNS)
-    if (!runId || !shown || shown.id !== runId || newest.some((run) => run.id === runId))
-      return newest
-    return [...newest.slice(0, PICKER_RUNS - 1), shown]
-  }, [rows, runId, shown])
   useEffect(() => {
     if (chosen === null && runId !== null && detail.isError && isForbidden(detail.error))
       setForbidden((seen) => (seen.has(runId) ? seen : new Set(seen).add(runId)))
@@ -225,7 +228,10 @@ export function RunOverlayDiagram({
   const pinned =
     !detail.isError && detail.data && !detail.data.reduced ? detail.data.console : undefined
   const definition = pinned?.definition as Definition | null | undefined
-  const model = useMemo(() => (definition ? diagramModel(definition) : null), [definition])
+  const model = useMemo(
+    () => (definition ? diagramModel(definition, { actions }) : null),
+    [definition, actions],
+  )
   const steps = useMemo(
     () => (detail.isError ? [] : ((detail.data?.steps ?? []) as unknown as RunStep[])),
     [detail.isError, detail.data?.steps],
@@ -242,7 +248,18 @@ export function RunOverlayDiagram({
     [model, rootSteps, finished, invocations],
   )
   const nodes = useMemo(() => (model ? annotatedNodes(model, rootSteps) : []), [model, rootSteps])
-  const described = useMemo(() => (definition ? summarizeSteps(definition) : []), [definition])
+  const titles = useMemo(() => stepTitles(definition), [definition])
+  const described = useMemo(
+    () =>
+      definition
+        ? summarizeSteps(definition, {
+            actionTitles: new Map(
+              [...(actions ?? [])].map(([name, action]) => [name, action.title]),
+            ),
+          })
+        : [],
+    [definition, actions],
+  )
   const open = useCallback((nodeId: string) => setOpened(nodeId), [])
 
   const drawn = model && statuses
@@ -254,63 +271,34 @@ export function RunOverlayDiagram({
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
-      {show.can_manage === true && pickerRows.length > 0 && (
-        <div className="tw:flex tw:flex-col tw:gap-1">
-          <Label htmlFor={selectId}>Run shown</Label>
-          <Select
-            id={selectId}
-            items={[
-              { value: NO_RUN, label: 'No run' },
-              ...pickerRows.map((run) => ({
-                value: run.id,
-                label: `${modeLabel(run)} · ${dateTime(run.started_at ?? run.created_at, now)} · ${runMark(run).label}`,
-              })),
-            ]}
-            value={runId ?? NO_RUN}
-            onValueChange={(value) => {
-              onChoose(value)
-              setOpened(null)
-            }}
-          />
-          {pinned?.definition_version != null && pinned.definition_version !== version && (
-            <Note
-              tone="warn"
-              action={{
-                label: `Show version ${pinned.definition_version}`,
-                onClick: () => onShowVersion(pinned.definition_version as number),
-              }}
-            >
-              {`This run used version ${pinned.definition_version}, so the diagram is drawn from it. The goal and steps above and below are for version ${version}.`}
-            </Note>
-          )}
-          {pinned?.definition_version != null && (
-            <FactList
-              layout="properties"
-              label="Version drawn"
-              facts={[
-                {
-                  label: 'Drawn from',
-                  value:
-                    pinned.definition_version === version
-                      ? `Version ${pinned.definition_version}, the version this run used`
-                      : `Version ${pinned.definition_version}, the version this run used, not the selected version ${version}`,
-                },
-              ]}
-            />
-          )}
-        </div>
+      {pinned?.definition_version != null && pinned.definition_version !== version && (
+        <Note
+          tone="warn"
+          action={{
+            label: `Show version ${pinned.definition_version}`,
+            onClick: () => onShowVersion(pinned.definition_version as number),
+          }}
+        >
+          {`This run used version ${pinned.definition_version}, so the diagram is drawn from it.`}
+        </Note>
       )}
-      <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
-        <FlowDiagram
-          label="Workflow diagram"
-          nodes={drawn ? nodes : plain.nodes}
-          edges={drawn ? model.edges : plain.edges}
-          lanes={WORKFLOW_LANES}
-          statuses={drawn ? statuses : undefined}
-          selectedId={drawn ? opened : plainSelected}
-          onOpen={drawn ? open : onPlainOpen}
-        />
-      </Suspense>
+      {runId === null && idle !== undefined ? (
+        idle
+      ) : (
+        <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
+          <FlowDiagram
+            label="Workflow diagram"
+            nodes={drawn ? nodes : plain.nodes}
+            edges={drawn ? model.edges : plain.edges}
+            lanes={show.instance === true ? undefined : WORKFLOW_LANES}
+            wrap
+            stack={beside}
+            statuses={drawn ? statuses : undefined}
+            selectedId={drawn ? opened : plainSelected}
+            onOpen={drawn ? open : onPlainOpen}
+          />
+        </Suspense>
+      )}
       <SidePanel
         open={opened !== null && info !== undefined}
         onOpenChange={(next) => {
@@ -341,14 +329,14 @@ export function RunOverlayDiagram({
               }
             />
           ) : (
-            <FactList layout="properties" label="Its instances" facts={instanceFacts(mine, now)} />
+            <FactList
+              layout="properties"
+              label="Its instances"
+              facts={instanceFacts(mine, now, titles)}
+            />
           )}
           {runId && (
-            <AppLink
-              href={`/workflows/${encodeURIComponent(id)}?tab=runs&run=${encodeURIComponent(runId)}`}
-            >
-              Open this run
-            </AppLink>
+            <AppLink href={workflowRunHref(id, runId, show.instance)}>Open this run</AppLink>
           )}
         </div>
       </SidePanel>

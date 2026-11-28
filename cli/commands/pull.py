@@ -63,6 +63,9 @@ def pull(
     """Refresh data from the server into the workspace's server/parquet +
     user/duckdb (resolved via AGNES_LOCAL_DIR → shaped cwd → anchored
     workspace_root; override with --workspace)."""
+    from cli.chat_sandbox import stop_in_chat_sandbox
+
+    stop_in_chat_sandbox("pull")
     server_url = get_server_url()
     if not server_url:
         # `get_server_url()` falls back to a localhost default today, so this
@@ -206,7 +209,7 @@ def pull(
             ),
             err=True,
         )
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     # Fold the stack-sync per-item failures into `result.errors` before ANY
     # branch reads it. Printing them as a warn line on the human path was not

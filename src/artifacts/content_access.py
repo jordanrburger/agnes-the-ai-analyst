@@ -7,11 +7,16 @@ from src.artifacts.errors import ArtifactError, InsufficientLevel, NotFound
 from src.repositories import agents_repo, artifact_agent_content_grants_repo
 
 
+BRAIN_PAGE_READ_ONLY = "brain_page_read_only"
+
+
 class ArtifactContentAccess:
     def __init__(self, svc: Any):
         self.svc = svc
 
     def may_edit(self, actor: Any, artifact: dict) -> bool:
+        if self._brain_page_by_someone_else(actor, artifact):
+            return False
         try:
             self.svc._reauthorize(actor, artifact, "manage")
             return True
@@ -29,7 +34,19 @@ class ArtifactContentAccess:
         grant = artifact_agent_content_grants_repo().get(artifact["id"], principal.agent_id)
         return bool(grant and grant["granted_by"] == artifact["owner_user_id"])
 
+    def _brain_page_by_someone_else(self, actor: Any, artifact: dict) -> bool:
+        from app.auth.system_users import brain_user_id, is_brain_artifact
+
+        return is_brain_artifact(artifact) and self.svc._user_id(actor, required=False) != brain_user_id()
+
     def require_edit(self, actor: Any, artifact: dict) -> None:
+        if self._brain_page_by_someone_else(actor, artifact):
+            raise ArtifactError(
+                BRAIN_PAGE_READ_ONLY,
+                403,
+                "Agnes Brain publishes this artifact; nobody else changes its content.",
+                hint="Comment on the page to suggest a change to company memory.",
+            )
         if not self.may_edit(actor, artifact):
             raise InsufficientLevel(
                 "Editing content requires Editor access or an explicit agent content grant",

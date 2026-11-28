@@ -10,6 +10,39 @@ export interface components {
             tool_use_id?: string | null;
             type: "activity";
         };
+        AdminChangeDoneFrame: {
+            category?: string | null;
+            failed?: boolean;
+            id?: string | null;
+            request_id: string;
+            seq?: number | null;
+            status?: number | null;
+            summary?: string | null;
+            turn_id?: string | null;
+            type: "admin_change_done";
+        };
+        AdminChangeRequestFrame: {
+            digest?: string | null;
+            expires_at?: string | null;
+            id?: string | null;
+            preview?: {
+                [key: string]: components["schemas"]["JsonValue"];
+            } | null;
+            request_id: string;
+            seq?: number | null;
+            turn_id?: string | null;
+            type: "admin_change_request";
+        };
+        AdminChangeResolvedFrame: {
+            id?: string | null;
+            request_id: string;
+            result_status?: number | null;
+            seq?: number | null;
+            state: string;
+            state_reason?: string | null;
+            turn_id?: string | null;
+            type: "admin_change_resolved";
+        };
         AdmissionReadyFrame: {
             protocol: 1;
             type: "admission_ready";
@@ -36,11 +69,20 @@ export interface components {
             request_id: string;
             type: "approval_decision";
         };
+        ApprovalDecisionRefusedFrame: {
+            reason: string;
+            request_id: string;
+            type: "approval_decision_refused";
+        };
         ApprovalRequestFrame: {
             allow_session?: boolean | null;
+            always_asks?: boolean | null;
             attended?: boolean | null;
             command: string;
+            command_cut?: boolean | null;
+            durable?: boolean | null;
             id?: string | null;
+            parked?: boolean | null;
             plan?: string | null;
             preview?: {
                 [key: string]: components["schemas"]["JsonValue"];
@@ -48,14 +90,14 @@ export interface components {
             reason: string;
             request_id: string;
             seq?: number | null;
-            timeout_seconds: number;
+            timeout_seconds?: number | null;
             tool: string;
             tool_use_id?: string | null;
             turn_id?: string | null;
             type: "approval_request";
         };
         ApprovalResolvedFrame: {
-            decision: "allow" | "allow_session" | "deny" | "timeout" | "cancelled" | "unattended";
+            decision: "allow" | "allow_session" | "deny" | "timeout" | "cancelled" | "unattended" | "superseded";
             id?: string | null;
             reason?: string | null;
             remembered?: boolean | null;
@@ -70,6 +112,7 @@ export interface components {
         };
         AssistantMessageFrame: {
             artifacts?: components["schemas"]["ConversationArtifact"][] | null;
+            cache_creation_1h_tokens?: number | null;
             cache_creation_tokens?: number | null;
             cache_read_tokens?: number | null;
             content: string;
@@ -137,6 +180,7 @@ export interface components {
             created_at?: string | null;
             id?: string | null;
             message_id?: string | null;
+            reason?: "length_limit" | null;
             sender_email?: string | null;
             seq?: number | null;
             type: "context_cleared";
@@ -212,6 +256,10 @@ export interface components {
             turn_ids: string[];
             type: "follow_up_taken";
         };
+        FrameSenderAgent: {
+            id: string;
+            name: string;
+        };
         FullRefreshFrame: {
             id?: string | null;
             seq?: number | null;
@@ -222,11 +270,21 @@ export interface components {
             content: string;
             id?: string | null;
             message_id?: string | null;
+            sender_agent?: components["schemas"]["FrameSenderAgent"] | null;
             sender_email?: string | null;
             seq?: number | null;
             type: "user_msg";
         };
         JsonValue: unknown;
+        OutsideContentFrame: {
+            id?: string | null;
+            seq?: number | null;
+            sources?: {
+                [key: string]: components["schemas"]["JsonValue"];
+            }[];
+            tainted: boolean;
+            type: "outside_content";
+        };
         PingFrame: {
             type: "ping";
         };
@@ -284,6 +342,7 @@ export interface components {
             type: "question_resolved";
         };
         ReadyFrame: {
+            computer_starting?: boolean | null;
             heartbeat?: boolean | null;
             id?: string | null;
             seq?: number | null;
@@ -296,16 +355,7 @@ export interface components {
             seq?: number | null;
             type: "runner_ready";
         };
-        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["AdmissionReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["SessionParticipantsFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["TurnMergedFrame"] | components["schemas"]["FollowUpTakenFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"] | components["schemas"]["SteerResultFrame"] | components["schemas"]["ContextClearedFrame"];
-        SessionParticipant: {
-            email: string;
-        };
-        SessionParticipantsFrame: {
-            id?: string | null;
-            participants: components["schemas"]["SessionParticipant"][];
-            seq?: number | null;
-            type: "session_participants";
-        };
+        ServerFrame: components["schemas"]["ReadyFrame"] | components["schemas"]["AdmissionReadyFrame"] | components["schemas"]["RunnerReadyFrame"] | components["schemas"]["PongFrame"] | components["schemas"]["FullRefreshFrame"] | components["schemas"]["SessionRenamedFrame"] | components["schemas"]["HistoryMessageFrame"] | components["schemas"]["UserMessageAckFrame"] | components["schemas"]["UserMessageNackFrame"] | components["schemas"]["ErrorFrame"] | components["schemas"]["TokenFrame"] | components["schemas"]["ActivityFrame"] | components["schemas"]["AttachmentProgressFrame"] | components["schemas"]["ToolCallFrame"] | components["schemas"]["ToolResultFrame"] | components["schemas"]["AssistantMessageFrame"] | components["schemas"]["DoneFrame"] | components["schemas"]["CancelledFrame"] | components["schemas"]["TurnMergedFrame"] | components["schemas"]["FollowUpTakenFrame"] | components["schemas"]["CancelResultFrame"] | components["schemas"]["ConfirmationRequiredFrame"] | components["schemas"]["ApprovalRequestFrame"] | components["schemas"]["ApprovalResolvedFrame"] | components["schemas"]["QuestionRequestFrame"] | components["schemas"]["QuestionResolvedFrame"] | components["schemas"]["QuestionAnswerRefusedFrame"] | components["schemas"]["ApprovalDecisionRefusedFrame"] | components["schemas"]["TurnStateFrame"] | components["schemas"]["StandingInstructionFrame"] | components["schemas"]["SteerResultFrame"] | components["schemas"]["ContextClearedFrame"] | components["schemas"]["AdminChangeRequestFrame"] | components["schemas"]["AdminChangeResolvedFrame"] | components["schemas"]["AdminChangeDoneFrame"] | components["schemas"]["OutsideContentFrame"];
         SessionRenamedFrame: {
             chat_id: string;
             id?: string | null;
@@ -317,6 +367,7 @@ export interface components {
             at: string;
             chat_id: string;
             outcome?: ("completed" | "error" | "budget" | "cancelled") | null;
+            parked?: boolean | null;
             state: "idle" | "running" | "awaiting_approval" | "awaiting_answer";
             turn_id?: string | null;
             type: "session_status";
@@ -394,7 +445,7 @@ export interface components {
             type: "token";
         };
         ToolCallFrame: {
-            approval?: ("allow" | "allow_session" | "deny" | "timeout" | "cancelled" | "unattended") | null;
+            approval?: ("allow" | "allow_session" | "deny" | "timeout" | "cancelled" | "unattended" | "superseded") | null;
             approval_action?: string | null;
             args: {
                 [key: string]: components["schemas"]["JsonValue"];
@@ -475,7 +526,9 @@ export interface components {
                 [key: string]: components["schemas"]["JsonValue"];
             } | null;
             text?: string;
+            timezone?: string | null;
             type: "user_msg";
+            working_copy?: components["schemas"]["WorkingCopy"] | null;
         };
         VoiceCallFrame: {
             agent_id?: string | null;
@@ -491,6 +544,19 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        WorkingCopy: {
+            artifact_id: string;
+            base_version: number;
+            page?: components["schemas"]["WorkingCopyPage"];
+            selected_step?: string;
+            yaml: string;
+        };
+        WorkingCopyPage: {
+            run_id?: string;
+            summary?: string;
+            tab: "diagram" | "readiness" | "runs" | "approvals" | "definition" | "settings";
+            version?: number;
+        };
     };
     responses: never;
     parameters: never;
@@ -499,10 +565,14 @@ export interface components {
     pathItems: never;
 }
 export type ActivityFrame = components['schemas']['ActivityFrame'];
+export type AdminChangeDoneFrame = components['schemas']['AdminChangeDoneFrame'];
+export type AdminChangeRequestFrame = components['schemas']['AdminChangeRequestFrame'];
+export type AdminChangeResolvedFrame = components['schemas']['AdminChangeResolvedFrame'];
 export type AdmissionReadyFrame = components['schemas']['AdmissionReadyFrame'];
 export type AnswerCard = components['schemas']['AnswerCard'];
 export type AnswerSources = components['schemas']['AnswerSources'];
 export type ApprovalDecisionFrame = components['schemas']['ApprovalDecisionFrame'];
+export type ApprovalDecisionRefusedFrame = components['schemas']['ApprovalDecisionRefusedFrame'];
 export type ApprovalRequestFrame = components['schemas']['ApprovalRequestFrame'];
 export type ApprovalResolvedFrame = components['schemas']['ApprovalResolvedFrame'];
 export type ArtifactAttachment = components['schemas']['ArtifactAttachment'];
@@ -526,9 +596,11 @@ export type DataAppRefreshDirective = components['schemas']['DataAppRefreshDirec
 export type DoneFrame = components['schemas']['DoneFrame'];
 export type ErrorFrame = components['schemas']['ErrorFrame'];
 export type FollowUpTakenFrame = components['schemas']['FollowUpTakenFrame'];
+export type FrameSenderAgent = components['schemas']['FrameSenderAgent'];
 export type FullRefreshFrame = components['schemas']['FullRefreshFrame'];
 export type HistoryMessageFrame = components['schemas']['HistoryMessageFrame'];
 export type JsonValue = components['schemas']['JsonValue'];
+export type OutsideContentFrame = components['schemas']['OutsideContentFrame'];
 export type PingFrame = components['schemas']['PingFrame'];
 export type PongFrame = components['schemas']['PongFrame'];
 export type Question = components['schemas']['Question'];
@@ -540,8 +612,6 @@ export type QuestionResolvedFrame = components['schemas']['QuestionResolvedFrame
 export type ReadyFrame = components['schemas']['ReadyFrame'];
 export type RunnerReadyFrame = components['schemas']['RunnerReadyFrame'];
 export type ServerFrame = components['schemas']['ServerFrame'];
-export type SessionParticipant = components['schemas']['SessionParticipant'];
-export type SessionParticipantsFrame = components['schemas']['SessionParticipantsFrame'];
 export type SessionRenamedFrame = components['schemas']['SessionRenamedFrame'];
 export type SessionStatusFrame = components['schemas']['SessionStatusFrame'];
 export type SourceClaim = components['schemas']['SourceClaim'];
@@ -562,5 +632,7 @@ export type UserMessageAckFrame = components['schemas']['UserMessageAckFrame'];
 export type UserMessageNackFrame = components['schemas']['UserMessageNackFrame'];
 export type UserMsgFrame = components['schemas']['UserMsgFrame'];
 export type VoiceCallFrame = components['schemas']['VoiceCallFrame'];
+export type WorkingCopy = components['schemas']['WorkingCopy'];
+export type WorkingCopyPage = components['schemas']['WorkingCopyPage'];
 export type $defs = Record<string, never>;
 export type operations = Record<string, never>;

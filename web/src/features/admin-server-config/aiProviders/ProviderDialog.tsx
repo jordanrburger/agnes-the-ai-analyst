@@ -5,6 +5,7 @@ import {
   PasswordInput,
   RadioGroup,
   Select,
+  Switch,
   TextInput,
 } from '@keboola/design'
 import { useQueryClient } from '@tanstack/react-query'
@@ -102,6 +103,17 @@ export function ProviderDialog({
   const run = async (confirmations: string[]) => {
     setBusy(true)
     setRefusal(null)
+    const key = form.key.trim()
+    const keyFirst = main && !!key && needsKey(form.kind)
+    if (keyFirst) {
+      try {
+        await client.setAiKey(key)
+      } catch (err) {
+        setBusy(false)
+        setRefusal({ field: 'key', text: refusalOf(err, 'Paste it again and save.').text })
+        return
+      }
+    }
     try {
       const pending = changes()
       if (pending.length) await save(pending, confirmations)
@@ -117,11 +129,9 @@ export function ProviderDialog({
     }
     setAsking(null)
     setConfigSaved(true)
-    const key = form.key.trim()
-    if (key && needsKey(form.kind)) {
+    if (key && needsKey(form.kind) && !keyFirst) {
       try {
-        if (main) await client.setAiKey(key)
-        else await client.setProviderKey(form.name, key)
+        await client.setProviderKey(form.name, key)
         await queryClient.invalidateQueries({ queryKey: ['server-config'] })
       } catch (err) {
         setBusy(false)
@@ -133,11 +143,12 @@ export function ProviderDialog({
       }
     }
     setBusy(false)
-    const chatWaits = main && chatFollowsMain && !sameSettings(form, start)
+    if (keyFirst) await queryClient.invalidateQueries({ queryKey: ['server-config'] })
+    const chatMoves = main && chatFollowsMain && !sameSettings(form, start)
     toast.success(
       adding
         ? `Added ${form.name}.`
-        : `Saved ${name}.${chatWaits ? ' Chat keeps using the earlier one until Agnes restarts.' : ''}`,
+        : `Saved ${name}.${chatMoves ? ' Chat uses it from its next message.' : ''}`,
     )
     onClose()
   }
@@ -238,6 +249,38 @@ export function ProviderDialog({
             {addressLock ?? 'The service’s address, for example LiteLLM, OpenRouter or vLLM.'}
           </FormGroup.Help>
           {at('address') && <FormGroup.Error role="alert">{at('address')}</FormGroup.Error>}
+        </FormGroup>
+      )}
+      {!main && form.kind === 'openai_compat' && (
+        <FormGroup state={at('anthropicAddress') ? 'error' : 'default'}>
+          <Switch
+            checked={form.anthropicOn}
+            onCheckedChange={(on: boolean) => set({ anthropicOn: on })}
+          >
+            Also speaks the Anthropic format
+          </Switch>
+          <FormGroup.Help>
+            Turn this on when the same service also takes Anthropic-format calls, as a LiteLLM
+            gateway does. Chat’s Claude calls can then go through it.
+          </FormGroup.Help>
+          {form.anthropicOn && (
+            <>
+              <Label htmlFor="ai-provider-anthropic-address">Anthropic address</Label>
+              <TextInput
+                id="ai-provider-anthropic-address"
+                value={form.anthropicAddress}
+                placeholder="https://llm.example.com"
+                onValueChange={(anthropicAddress) => set({ anthropicAddress })}
+              />
+              <FormGroup.Help>
+                The part before /v1/messages. It uses this provider’s key, and the server must allow
+                its host.
+              </FormGroup.Help>
+            </>
+          )}
+          {at('anthropicAddress') && (
+            <FormGroup.Error role="alert">{at('anthropicAddress')}</FormGroup.Error>
+          )}
         </FormGroup>
       )}
       {form.kind === 'vertex' && (

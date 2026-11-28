@@ -39,6 +39,7 @@ import {
   type GroupBy,
   type LlmGroup,
   type LlmWindow,
+  type McpClientRow,
   type QueryTableRow,
   type QuietMember,
   type QuietTelemetry,
@@ -348,12 +349,16 @@ const QUERY_COLUMNS: Column<QueryTableRow>[] = [
   { id: 'scan', header: 'Scan bytes', cell: (row) => formatBytes(row.scan_bytes ?? 0) },
 ]
 
-function QueryTelemetryTable({ api, window }: { api: ApiClient; window: TelemetryWindow }) {
-  const query = useQuery({
-    queryKey: ['admin-telemetry', 'queries', summaryWindow(window)],
-    queryFn: () => telemetryApi(api).queryTelemetry(window),
+function useTelemetrySummary(api: ApiClient, window: TelemetryWindow) {
+  return useQuery({
+    queryKey: ['admin-telemetry', 'summary', summaryWindow(window)],
+    queryFn: () => telemetryApi(api).summary(window),
   })
-  const data = query.data
+}
+
+function QueryTelemetryTable({ api, window }: { api: ApiClient; window: TelemetryWindow }) {
+  const query = useTelemetrySummary(api, window)
+  const data = query.data?.queryTelemetry
   const tables = data?.top_tables ?? []
   return (
     <>
@@ -389,6 +394,34 @@ function QueryTelemetryTable({ api, window }: { api: ApiClient; window: Telemetr
         }}
       />
     </>
+  )
+}
+
+const MCP_CLIENT_COLUMNS: Column<McpClientRow>[] = [
+  { id: 'client', header: 'Client', cell: (row) => row.client || 'Unknown' },
+  { id: 'calls', header: 'Tool calls', cell: (row) => count(row.tool_calls) },
+  { id: 'failed', header: 'Failed', cell: (row) => count(row.failed) },
+  { id: 'users', header: 'People', cell: (row) => count(row.users) },
+]
+
+function McpClientsTable({ api, window }: { api: ApiClient; window: TelemetryWindow }) {
+  const query = useTelemetrySummary(api, window)
+  const rows = query.data?.mcpClients ?? []
+  return (
+    <IndexBody<McpClientRow>
+      columns={MCP_CLIENT_COLUMNS}
+      rows={rows}
+      rowKey={(row) => row.client ?? ''}
+      state={
+        query.isPending ? 'loading' : query.isError ? 'failed' : rows.length > 0 ? 'ready' : 'empty'
+      }
+      tableClassName="ds-table"
+      messages={{
+        loading: 'Loading MCP clients…',
+        empty: 'No MCP tool calls in this window.',
+        failed: 'Failed to load MCP clients.',
+      }}
+    />
   )
 }
 
@@ -717,6 +750,17 @@ export function telemetrySections(context: TelemetryContext): DetailSection[] {
       title: 'Query telemetry',
       meta: `Top tables · ${SUMMARY_TITLES[summaryWindow(filters.window)]}`,
       body: <QueryTelemetryTable api={api} window={filters.window} />,
+    },
+    {
+      id: 'mcp-clients',
+      title: 'MCP clients',
+      meta: `Tool calls by client · ${SUMMARY_TITLES[summaryWindow(filters.window)]}`,
+      body: <McpClientsTable api={api} window={filters.window} />,
+      footer: (
+        <>
+          Also: <code>agnes admin telemetry mcp-clients</code>.
+        </>
+      ),
     },
     {
       id: 'llm-cost',

@@ -897,6 +897,32 @@ def test_status_counts_for_corpora_only_counts_requested_ids(repo):
     assert set(counts) == {"col_a"}
 
 
+def test_in_flight_counts_skip_images_parked_without_vision(repo):
+    def add(corpus_id, name, ext):
+        return repo.add(
+            corpus_id=corpus_id,
+            filename=f"{name}.{ext}",
+            sha256=f"sha_{corpus_id}_{name}",
+            file_type=ext,
+            size_bytes=10,
+            storage_path=f"/tmp/{name}.{ext}",
+        )
+
+    add("col_a", "waiting", "pdf")
+    working = add("col_a", "working", "pdf")
+    repo.set_status(working, status="processing")
+    done = add("col_a", "done", "pdf")
+    repo.set_status(done, status="indexed")
+    parked = add("col_b", "scan", "png")
+    repo.set_status(parked, status="pending", detail={"tier": 2, "kind": "image", "note": "disabled"})
+    requeued = add("col_c", "again", "pdf")
+    repo.set_status(requeued, status="pending", detail={"reason": "reingest requested"})
+
+    counts = repo.in_flight_counts_for_corpora(["col_a", "col_b", "col_c", "col_absent"])
+    assert counts == {"col_a": 2, "col_c": 1}
+    assert repo.in_flight_counts_for_corpora([]) == {}
+
+
 def test_status_counts_for_corpora_empty_ids_returns_empty_dict(repo):
     repo.add(
         corpus_id="col_a",
@@ -1445,3 +1471,20 @@ def test_subfolders_honor_the_scope(repo):
     _seed_tree(repo)
     assert repo.subfolders(CORPUS_ID, scope=collection_scope(["col_other"])) == []
     assert len(repo.subfolders(CORPUS_ID, scope=collection_scope([CORPUS_ID]))) == 1
+
+
+def test_has_files_outside_sharepoint_ignores_sharepoint_files(repo):
+    assert repo.has_files_outside_sharepoint(CORPUS_ID) is False
+    repo.add(
+        corpus_id=CORPUS_ID,
+        filename="b.txt",
+        sha256="s2",
+        file_type=None,
+        size_bytes=None,
+        storage_path=None,
+        sp_origin="sharepoint",
+    )
+    assert repo.has_files_outside_sharepoint(CORPUS_ID) is (type(repo).__name__ == "CorpusFilesRepository")
+    repo.add(corpus_id=CORPUS_ID, filename="a.txt", sha256="s1", file_type=None, size_bytes=None, storage_path=None)
+    assert repo.has_files_outside_sharepoint(CORPUS_ID) is True
+    assert repo.has_files_outside_sharepoint("col_nonexistent") is False

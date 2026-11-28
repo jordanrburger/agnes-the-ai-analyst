@@ -33,29 +33,31 @@ class Fix:
         self, *, admin: bool, owner: bool = False, manage: bool = True, settings: bool = True
     ) -> dict[str, Any]:
         steps = [{"id": step_id, "label": label} for step_id, label in self.steps]
+        shown = self._shown(admin=admin, owner=owner, manage=manage, settings=settings)
+        return {"fix_in_definition": False, **shown, "steps": steps}
+
+    def _shown(self, *, admin: bool, owner: bool, manage: bool, settings: bool) -> dict[str, Any]:
         if admin and settings and self.admin_text is not None:
             blocked = self.designer and not manage and self.admin_manage_ask_text is not None
             return {
                 "fix_text": self.admin_manage_ask_text if blocked else self.admin_text,
                 "fix_link": self.admin_extra_link or (None if blocked else self.link),
                 "fix_actor": self.actor,
-                "steps": steps,
+                "fix_in_definition": self.designer and not blocked,
             }
         if self.owner_only and not owner:
-            return {"fix_text": self.others_text, "fix_link": None, "fix_actor": self.actor, "steps": steps}
+            return {"fix_text": self.others_text, "fix_link": None, "fix_actor": self.actor}
         if self.settings_only and not settings:
             return {
                 "fix_text": self.super_ask_text or self.ask_text or self.text,
                 "fix_link": None,
                 "fix_actor": self.actor,
-                "steps": steps,
             }
         if self.designer and not manage:
             return {
                 "fix_text": self.manage_ask_text or self.text,
                 "fix_link": None,
                 "fix_actor": self.actor,
-                "steps": steps,
             }
         show_link = self.link is not None and (admin or not self.admin_link)
         text = self.text if admin or self.ask_text is None else self.ask_text
@@ -63,7 +65,7 @@ class Fix:
             "fix_text": text,
             "fix_link": self.link if show_link else None,
             "fix_actor": self.actor,
-            "steps": steps,
+            "fix_in_definition": self.designer,
         }
 
 
@@ -97,7 +99,13 @@ def absolute_url(link: str | None) -> str:
     return f"{origin}{link}" if origin else ""
 
 
-EMPTY_PROJECTION: dict[str, Any] = {"fix_text": None, "fix_link": None, "fix_actor": None, "steps": []}
+EMPTY_PROJECTION: dict[str, Any] = {
+    "fix_text": None,
+    "fix_link": None,
+    "fix_actor": None,
+    "fix_in_definition": False,
+    "steps": [],
+}
 
 
 def source_link(source_id: str) -> str:
@@ -250,7 +258,7 @@ def _operator(action: str) -> Rule:
 
 
 _ASKED_BY_OWNER = (
-    "The workflow's owner asks them with Ask lenders on the Readiness tab or agnes workflow consent ask, and Agnes "
+    "The workflow's owner asks them with Ask lenders on the Versions tab or agnes workflow consent ask, and Agnes "
     "sends them one notification that opens {page}, where they lend it without needing access to the workflow"
 )
 _LENDER_CONSENT = (
@@ -291,8 +299,9 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "not_a_workflow": Rule(REPORT, "none"),
     "version_missing": Rule(REPORT, "none"),
     "readiness_failed": Rule(REPORT, "none"),
-    "workflow_paused": Rule("Resume it from the workflow page", "owner", WORKFLOW_PAGE),
+    "workflow_paused": Rule("Resume it", "owner", WORKFLOW_PAGE),
     "owner_inactive": _admin("reactivate the owner's account or hand the workflow to someone else", "/admin/users"),
+    "no_steps": _designer("add the first step"),
     "budget_cap_missing": _designer("set the workflow's dollar budget"),
     "form_schema": _designer("correct the form definition"),
     "form_submitter": _designer("name a submitter who is an active person"),
@@ -311,8 +320,11 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
     "recipients_over_ceiling": _designer("lower the step's max to the instance limit"),
     "data_table_access": _designer("query only tables the owner may read"),
     "data_tables_unresolved": _designer("name tables that exist"),
+    "data_table_missing": _designer("pick the agent's tables from the catalog"),
     "binding_collection": _designer("point the binding at a collection the owner may read"),
+    "collection_files_are_tables": _designer("list the collection's tables under the agent step's data.tables"),
     "binding_person": _designer("point the binding at an active person"),
+    "role_unresolved": _designer("point the binding at a role address that one active person holds"),
     "binding_artifact": _designer("point the binding at an artifact the owner can change"),
     "binding_connection": _designer("point the binding at a connection the owner may use"),
     "binding_web_domain": _designer("use a public web domain"),
@@ -418,13 +430,25 @@ DEFAULT_REMEDIES: dict[str, Rule] = {
         "The operator of this deployment has to run chat sandboxes on the docker provider (chat.provider in the "
         "instance configuration file, or AGNES_CHAT_PROVIDER in the server environment)"
     ),
-    "job_not_granted": _admin("grant the workflow its job with the command agnes workflow grant-job", None, False),
+    "job_not_granted": _admin(
+        "grant the workflow the job this version starts on its Settings tab, under Job grant (agnes workflow "
+        "grant-job); when another version is active, grant it together with activating this version, so the active "
+        "one keeps its job until then",
+        None,
+        False,
+    ),
     "job_not_found": _admin("deploy the app with the granted job, or grant a job the app declares", None, False),
+    "app_not_runnable": _admin("start or deploy the app on its page in Admin, Apps", "/admin/apps", False),
+    "job_params_invalid": _designer(
+        "set the params the job needs in the step's panel, or under input.params in the definition, and save a new "
+        "version"
+    ),
     "job_has_schedule": _admin(
         "set the job's schedule to manual in the app's agnes-config/jobs.json and deploy the app", None, False
     ),
     "service_account_changed": _admin(
-        "bind the app to its service account again, or grant the job again with the command agnes workflow grant-job",
+        "bind the app to its service account again, or grant the job again on the workflow's Settings tab, under "
+        "Job grant (agnes workflow grant-job)",
         None,
         False,
     ),

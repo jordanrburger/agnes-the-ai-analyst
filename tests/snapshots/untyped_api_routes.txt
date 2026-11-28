@@ -208,7 +208,6 @@ POST /api/broker/anthropic
 POST /api/broker/anthropic/{subpath}
 POST /api/broker/data-apps
 POST /api/broker/data-apps.git/{slug}/{path}
-POST /api/broker/otlp/v1/{signal}
 POST /api/catalog/profile/{table_name}/refresh
 POST /api/collections
 POST /api/collections/{collection_id}/files
@@ -229,7 +228,6 @@ POST /api/initial-workspace/applied
 POST /api/issues
 POST /api/issues/{issue_id}/comments/{comment_id}/uploads
 POST /api/jobs
-POST /api/kai/mcp
 POST /api/library/{kind}/{item_id}/membership
 POST /api/marketplaces/sync-all
 POST /api/query/hybrid
@@ -259,7 +257,6 @@ POST /api/user/cowork-bundle
 POST /api/v1/agents
 POST /api/v1/agents/run-due
 POST /api/v1/agents/{agent_id}/tokens
-POST /api/v1/agents/{slug}/delegate
 POST /api/v1/agents/{slug}/responses
 POST /api/v1/agents/{slug}/sessions
 POST /api/v1/agents/{slug}/webhooks

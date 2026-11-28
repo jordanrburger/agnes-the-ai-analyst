@@ -10,11 +10,12 @@ from src.sql_gate.authorization import (
 from src.sql_gate.catalog_view import CatalogSnapshotUnavailable, CatalogView, ResolvedRelation, resolve
 from src.sql_gate.parse import FunctionRef, ParsedSql, Refusal, RelationRef, parse_sql
 
-_STRING_DETAIL_CODES = frozenset({"sql_reference_not_allowed", "sql_catalog_metadata"})
+_STRING_DETAIL_CODES = frozenset({"sql_reference_not_allowed", "sql_catalog_metadata", "sql_table_not_ready"})
 _SUBJECT_KEYS = {
     "sql_function_not_allowed": "function",
     "sql_file_reference": "path",
     "sql_reference_not_found": "table",
+    "input_name_collision": "input",
 }
 
 

@@ -1,13 +1,23 @@
-import { Button, Label, Textarea } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
+import { Button, ButtonInline, FormGroup, Label, Textarea } from '@keboola/design'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useId, useState } from 'react'
-import { ChoiceList, FactList, Note, StateView, type ChoiceListItem } from '../../patterns'
+import { useEffect, useId, useState } from 'react'
+import {
+  ChoiceList,
+  FactList,
+  Note,
+  pluralize,
+  StateView,
+  TagChip,
+  type ChoiceListItem,
+} from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
-import { seedNewChatDraft } from '../chat/useComposerDraft'
 import type { WorkflowsApi } from './api'
-import { TEMPLATE_KEY, TEMPLATES_KEY } from './keys'
-import { DESCRIBE, missingText, startMessage, templateFacts, WRITE } from './templateGallery'
+import { handFirstAsk } from './designer'
+import { workflowError } from './errors'
+import { LIST_KEY, TEMPLATE_KEY, TEMPLATES_KEY } from './keys'
+import { workflowPage } from './paths'
+import { missingText, newDraft, templateFacts, type NewDraft } from './templateGallery'
 import type { WorkflowTemplate } from './types'
 
 function TemplateDetail({
@@ -49,142 +59,221 @@ function TemplateDetail({
   )
 }
 
+const CHIPS = 3
+
+function exampleChips(rows: readonly WorkflowTemplate[], chosen: WorkflowTemplate | null) {
+  const picked = [...rows.filter((t) => t.available), ...rows.filter((t) => !t.available)].slice(
+    0,
+    CHIPS,
+  )
+  return chosen && !picked.some((t) => t.id === chosen.id) ? [...picked, chosen] : picked
+}
+
+const COPY = {
+  person: {
+    title: 'New workflow',
+    label: 'What should happen, and when?',
+    placeholder: 'Every Monday, tell finance which cloud services cost more than last week',
+    help: 'Start opens an empty workflow in the diagram, and the designer builds the steps from this. Nothing runs until you turn it on.',
+    missing: 'Describe the process, or pick an example.',
+  },
+  service: {
+    title: 'New service workflow',
+    label: 'What should it do, and when?',
+    placeholder: 'Every night at 2:00, run the sync job of the Sales app',
+    help: 'Start opens an empty service workflow in the diagram, and the designer adds the app job from this. It runs as Agnes, and nothing runs until an admin activates it.',
+    missing: 'Describe what it should do.',
+  },
+}
+
 export function NewWorkflowDialog({
   open,
   client,
-  email,
   onClose,
-  onWrite,
+  instance = false,
 }: {
   open: boolean
   client: WorkflowsApi
-  email: string
   onClose: () => void
-  onWrite: (goal: string) => void
+  instance?: boolean
 }) {
+  const copy = instance ? COPY.service : COPY.person
   const notesId = useId()
   const hintId = useId()
+  const examplesId = useId()
   const navigate = useNavigate()
-  const [choice, setChoice] = useState<string>(DESCRIBE)
+  const queryClient = useQueryClient()
+  const [chosenId, setChosenId] = useState<string | null>(null)
+  const [browsing, setBrowsing] = useState(false)
+  const [pending, setPending] = useState('')
   const [notes, setNotes] = useState('')
   const [failed, setFailed] = useState<string | undefined>(undefined)
   const templates = useQuery({
     queryKey: TEMPLATES_KEY,
     queryFn: client.templates,
-    enabled: open,
+    enabled: open && !instance,
     staleTime: Infinity,
   })
-  const rows = templates.data?.templates ?? []
-  const writing = choice === WRITE
-  const chosen = rows.find((t) => t.id === choice) ?? null
-  const message = startMessage(chosen, notes)
-  const items: ChoiceListItem<string>[] = [
-    {
-      value: DESCRIBE,
-      title: 'Describe it yourself',
-      description: 'Tell the designer about your process in your own words.',
-      group: 'Start from scratch',
-    },
-    {
-      value: WRITE,
-      title: 'Write it yourself',
-      description:
-        'Write or paste the definition in YAML, in an editor that checks it as you type.',
-      group: 'Start from scratch',
-    },
-    ...rows.map((t) => ({
-      value: t.id,
-      title: t.title,
-      description: t.summary,
-      group: t.department,
-      searchText: `${t.title} ${t.department} ${t.summary}`,
-      detail: <TemplateDetail client={client} template={t} />,
-    })),
-  ]
-  const close = () => {
-    setChoice(DESCRIBE)
+  const rows = instance ? [] : (templates.data?.templates ?? [])
+  const chosen = rows.find((t) => t.id === chosenId) ?? null
+  const missing = chosen ? missingText(chosen) : null
+  const draft = newDraft(chosen, notes)
+  const items: ChoiceListItem<string>[] = rows.map((t) => ({
+    value: t.id,
+    title: t.title,
+    description: t.summary,
+    group: t.department,
+    searchText: `${t.title} ${t.department} ${t.summary}`,
+    detail: <TemplateDetail client={client} template={t} />,
+  }))
+  const reset = () => {
+    setChosenId(null)
+    setBrowsing(false)
+    setPending('')
     setNotes('')
     setFailed(undefined)
+  }
+  const create = useMutation({
+    mutationFn: (next: NewDraft) => client.create(next.yaml, next.title, instance),
+    meta: { errorShownInline: true, success: { inPlace: true } },
+    onSuccess: (saved, next) => {
+      void queryClient.invalidateQueries({ queryKey: LIST_KEY })
+      handFirstAsk(saved.artifact_id, next.ask)
+      reset()
+      onClose()
+      void navigate({ href: workflowPage(saved.artifact_id, instance) })
+    },
+    onError: (error) => setFailed(`Nothing was created: ${workflowError(error)}`),
+  })
+  const close = () => {
+    reset()
     onClose()
   }
-  const write = () => {
-    const goal = notes
-    setChoice(DESCRIBE)
-    setNotes('')
-    setFailed(undefined)
-    onWrite(goal)
+  useEffect(() => {
+    if (!open || browsing) return
+    const keepTyping = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.key.length !== 1 && event.key !== 'Backspace') return
+      const target = event.target instanceof Element ? event.target : null
+      if (target?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'))
+        return
+      document.getElementById(notesId)?.focus()
+    }
+    document.addEventListener('keydown', keepTyping, true)
+    return () => document.removeEventListener('keydown', keepTyping, true)
+  }, [open, browsing, notesId])
+  const browse = () => {
+    setPending(chosenId ?? rows[0]?.id ?? '')
+    setBrowsing(true)
+  }
+  const useTemplate = () => {
+    setChosenId(pending)
+    setBrowsing(false)
   }
   const start = () => {
-    if (!message) return
-    if (!seedNewChatDraft(email, message)) {
-      setFailed(
-        'Your browser blocked handing the message to the chat. Allow site storage and try again.',
-      )
-      return
-    }
-    setNotes('')
-    void navigate({ to: '/chat' })
+    if (!draft || create.isPending) return
+    setFailed(undefined)
+    create.mutate(draft)
   }
   return (
     <DialogShell
       open={open}
-      size="large"
-      title="New workflow"
+      size={browsing ? 'large' : 'small'}
+      title={copy.title}
       onDismiss={close}
       dirty={notes.trim() !== ''}
       initialFocusId={notesId}
       error={failed}
       actions={
-        <>
-          <Button type="button" variant="invisible" onClick={close}>
-            Cancel
-          </Button>
-          {writing ? (
-            <Button type="button" onClick={write}>
-              Open the editor
+        browsing ? (
+          <>
+            <Button type="button" variant="invisible" onClick={() => setBrowsing(false)}>
+              Back
             </Button>
-          ) : (
+            <Button
+              type="button"
+              onClick={useTemplate}
+              disabledReason={pending ? undefined : 'Pick a template.'}
+            >
+              Use this template
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button type="button" variant="invisible" onClick={close}>
+              Cancel
+            </Button>
             <Button
               type="button"
               onClick={start}
-              disabledReason={message ? undefined : 'Describe the process, or pick a template.'}
+              disabledReason={
+                create.isPending ? 'Creating the workflow…' : draft ? undefined : copy.missing
+              }
             >
-              Start in chat
+              {create.isPending ? 'Starting…' : 'Start'}
             </Button>
-          )}
-        </>
+          </>
+        )
       }
     >
-      <Label htmlFor={notesId}>What should it do?</Label>
-      <Textarea
-        id={notesId}
-        aria-describedby={hintId}
-        minRows={2}
-        maxRows={5}
-        maxLength={2000}
-        value={notes}
-        placeholder="“Every Monday, tell finance which cloud services cost more than last week”"
-        onValueChange={setNotes}
-      />
-      <p id={hintId}>
-        {writing
-          ? 'It becomes the goal line of the definition you write. Nothing runs until you activate it.'
-          : 'The designer turns it into a workflow in a new chat: it asks what it still needs, checks the definition and saves a version for you to review. Nothing runs until you activate it.'}
-      </p>
-      {templates.isPending ? (
-        <StateView state="loading" message="Loading templates…" />
-      ) : templates.isError ? (
-        <StateView
-          state="failed"
-          message="Could not load the templates. You can still describe the process yourself."
-          action={
-            <Button type="button" variant="secondary" onClick={() => void templates.refetch()}>
-              Try again
-            </Button>
-          }
-        />
-      ) : null}
-      <ChoiceList label="Start from" items={items} value={choice} onChange={setChoice} />
+      {browsing ? (
+        <ChoiceList label="Templates" items={items} value={pending} onChange={setPending} />
+      ) : (
+        <>
+          <FormGroup>
+            <Label htmlFor={notesId}>{copy.label}</Label>
+            <Textarea
+              id={notesId}
+              aria-describedby={hintId}
+              minRows={3}
+              maxRows={6}
+              maxLength={2000}
+              value={notes}
+              placeholder={copy.placeholder}
+              onValueChange={setNotes}
+            />
+            <FormGroup.Help id={hintId}>{copy.help}</FormGroup.Help>
+          </FormGroup>
+          {instance ? null : templates.isPending ? (
+            <StateView state="loading" message="Loading examples…" />
+          ) : templates.isError ? (
+            <StateView
+              state="failed"
+              message="Could not load the examples. You can still describe the process."
+              action={
+                <Button type="button" variant="secondary" onClick={() => void templates.refetch()}>
+                  Try again
+                </Button>
+              }
+            />
+          ) : rows.length > 0 ? (
+            <FormGroup role="group" aria-labelledby={examplesId}>
+              <FormGroup.Help id={examplesId}>Or start from an example</FormGroup.Help>
+              <FormGroup.Help>
+                {exampleChips(rows, chosen).map((t) => (
+                  <TagChip
+                    key={t.id}
+                    pill
+                    active={t.id === chosenId}
+                    onSelect={() => setChosenId(t.id === chosenId ? null : t.id)}
+                  >
+                    {t.title}
+                  </TagChip>
+                ))}
+                <ButtonInline type="button" variant="link" onClick={browse}>
+                  {`All ${pluralize(rows.length, 'template')}`}
+                </ButtonInline>
+              </FormGroup.Help>
+              {chosen ? <FormGroup.Help>{chosen.summary}</FormGroup.Help> : null}
+              {missing ? (
+                <Note tone="warn" role="status">
+                  {missing}
+                </Note>
+              ) : null}
+            </FormGroup>
+          ) : null}
+        </>
+      )}
     </DialogShell>
   )
 }

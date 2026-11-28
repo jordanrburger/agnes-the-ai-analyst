@@ -36,7 +36,6 @@ def test_sync_runs_only_while_people_is_on_and_the_setting_is_on(flags: dict, mo
     from src.directory.sync import directory_sync_enabled
 
     setting = {"on": True}
-    monkeypatch.setattr("src.directory.sync.SYNC_RELEASED", True)
     monkeypatch.setattr(
         "app.instance_config.get_value",
         lambda *keys, default=None: setting["on"] if keys == ("directory", "sync", "enabled") else default,
@@ -59,21 +58,8 @@ def test_people_off_refuses_with_people_disabled_and_sync_off_names_where_to_tur
     flags["people"] = True
     monkeypatch.setattr("app.api.admin_directory_sync.directory_sync_enabled", lambda: False)
     detail = _refusal(require_directory_sync)
-    assert detail["error"] == "directory_sync_unavailable"
+    assert detail["error"] == "directory_sync_off"
     assert detail["message"]
-
-
-def test_the_setting_alone_does_not_enable_sync_until_it_is_released(
-    flags: dict, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from src.directory.sync import directory_sync_enabled
-
-    flags["people"] = True
-    monkeypatch.setattr(
-        "app.instance_config.get_value",
-        lambda *keys, default=None: True if keys == ("directory", "sync", "enabled") else default,
-    )
-    assert directory_sync_enabled() is False
 
 
 def test_people_disabled_on_agent_routes_keeps_code_next_to_error(flags: dict) -> None:

@@ -255,8 +255,7 @@ async def create_purchase(
     """Make a Wallet Purchase for the calling agent: fetch the URL and, when the merchant answers
     402 with x402 terms, pay it from the Agent Wallet within the agent's Spending Mandate.
 
-    Reached by the in-sandbox `paid_fetch` tool through the chat relay, by the `wallet_paid_fetch` MCP tool
-    on the kai engine, or with an agent PAT (`agnes wallet buy`), which spends the standing mandate the
+    Reached by the in-sandbox `paid_fetch` tool through the chat relay, by the `wallet_paid_fetch` MCP tool, or with an agent PAT (`agnes wallet buy`), which spends the standing mandate the
     agent's owner gave it. A refusal is a 402 whose `error` names the reason. Request and response bodies
     travel base64-encoded.
 

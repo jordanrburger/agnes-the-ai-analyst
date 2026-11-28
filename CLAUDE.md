@@ -14,9 +14,8 @@ workspace prompt and `cli/skills/agnes-data-querying.md`, not from here.
 
 **How to use it.** Before editing an area, read the file the map below links
 for it and the rows of the [`CONTRIBUTING.md`](CONTRIBUTING.md#sync-map)
-sync-map your change touches. They are plain Markdown and apply with any
-agent; the Claude Code hook and skills are conveniences, and the checks below
-run without them. Where a rule can be enforced it lives in code or a test;
+sync-map your change touches. They apply with any agent; the Claude Code
+hook and skills are conveniences, and the checks below run without them. Where a rule can be enforced it lives in code or a test;
 prose covers only what is not enforced yet.
 
 ## Rules every code change follows
@@ -110,10 +109,10 @@ structure (a type, a guard in CI) before it becomes another rule —
     [switch lifecycle](docs/feature-flags.md#lifecycle-of-a-feature-switch).
 20. **Images come only from private registries** — review ·
     [`container-images.md`](docs/container-images.md).
+21. **Nothing blocking or CPU-heavy on the event loop:** it stalls that loop; offload it —
+    partly `tests/test_event_loop_offload_guard.py`, review · [details](CONTRIBUTING.md#keep-the-event-loop-free).
 
 ## Where the rules for each area live
-
-Read the linked file before changing the area.
 
 | You are changing | Read |
 |---|---|
@@ -135,7 +134,7 @@ Read the linked file before changing the area.
 | `cli/**` | [`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md), [`docs/cli-library.md`](docs/cli-library.md) |
 | `tests/**` | [`CONTRIBUTING.md`](CONTRIBUTING.md#testing-conventions) |
 | `src/semantic/**`, semantic models and metrics | [`docs/semantic-layer.md`](docs/semantic-layer.md), [`semantic-layer.md`](.claude/rules/semantic-layer.md), [`semantic-layer-building`](.claude/skills/semantic-layer-building/SKILL.md) |
-| `src/session_analysis/**` | [`docs/session-analysis.md`](docs/session-analysis.md), [`session-facet-analysis.md`](.claude/rules/session-facet-analysis.md) |
+| The Brain: memory, `src/session_analysis/**`, session telemetry, what a session gets at start | [`brain.md`](.claude/rules/brain.md) |
 | `src/data_apps/**`, `services/apps_runner/**` | [`docs/architecture.md`](docs/architecture.md#hosted-data-apps), [`hosted-data-apps.md`](.claude/rules/hosted-data-apps.md) |
 | Marketplace ingestion and serving, the Library | [`docs/marketplace.md`](docs/marketplace.md), [`docs/cli-library.md`](docs/cli-library.md) |
 | LLM pricing, budgets, telemetry (`src/llm_pricing.py`, `src/observability/**`) | [`docs/observability.md`](docs/observability.md), [`llm-cost-accounting.md`](.claude/rules/llm-cost-accounting.md) |
@@ -184,10 +183,9 @@ python3 scripts/verify_syncmap.py  # seconds; the sync-map checks no test covers
 pnpm --dir web install && pnpm --dir web check  # only when web/ changed
 ```
 
-A documentation-only diff needs no lane. CI runs the smoke set and the
-impacted lane (or a stratified sample) on a PR and the full suite in the merge
-queue; a broad local run stops unless `--broad-local`, which is only for
-reproducing a CI failure. Details and what CI treats as documentation-only:
+A documentation-only diff needs no lane; a broad local run stops unless
+`--broad-local`, which is only for reproducing a CI failure. What CI runs and
+what is documentation-only:
 [`CONTRIBUTING.md`](CONTRIBUTING.md#test-lanes--what-to-run-locally-and-what-ci-runs).
 Parallel sessions: [`CONTRIBUTING.md`](CONTRIBUTING.md#parallel-worktrees).
 Running the app locally: [`docs/local-development.md`](docs/local-development.md).

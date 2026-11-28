@@ -383,9 +383,6 @@ def test_golden_confirmation_required_is_followed_by_the_runs_own_done():
 
 
 def test_golden_engine_answer_failure_resolves_the_card_before_it_errors():
-    """The exact ordering `app/chat/kai_engine_provider.py::_resolve_question`
-    emits on its failure path. The generator stops at the first RUN_ERROR, so
-    a resolution behind it would never reach a client (spec Decision 8)."""
     records = asyncio.run(
         _drain_through_event_stream(
             "sess-fail",

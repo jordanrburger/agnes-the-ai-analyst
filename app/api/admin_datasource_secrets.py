@@ -81,8 +81,8 @@ def _validate_bq_json(value: str) -> None:
         raise HTTPException(status_code=400, detail="invalid_service_account_json")
     try:
         info = json.loads(value)
-    except json.JSONDecodeError:
-        raise HTTPException(status_code=400, detail="invalid_service_account_json")
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail="invalid_service_account_json") from exc
     required = {"type", "private_key", "client_email"}
     if not isinstance(info, dict) or info.get("type") != "service_account" or not required.issubset(info.keys()):
         raise HTTPException(status_code=400, detail="invalid_service_account_json")

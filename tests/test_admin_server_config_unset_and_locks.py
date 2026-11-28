@@ -80,10 +80,32 @@ def test_retired_key_can_still_be_cleared_with_null(seeded_app):
         "workflow_shared_agents",
         "workflow_web_reads",
         "workflow_phone_calls",
+        "data_app_in_agnes_view",
+        "app_nav_pins",
         "memory_decision_effects",
         "improvement_review_counts",
         "improvement_five_tabs",
         "memory_curator_tools",
+        "memory_group_scoped_knowledge",
+        "keboola_export_full_refresh",
+        "agents_inbox_next_enabled",
+        "vertex_request_labels",
+        "admin_queue_skips_linked_reports",
+        "issue_reply_follow_up",
+        "issue_withdraw",
+        "issue_relink",
+        "support_pull_inbound",
+        "issue_responders",
+        "issue_responder_reply_items",
+        "issue_duplicates",
+        "issue_participants",
+        "issue_awaiting_reporter",
+        "issue_connectors",
+        "issue_answer_first",
+        "new_version_notice",
+        "product_events_unfinished_turns",
+        "product_events_access_denials",
+        "claude_enterprise_analytics",
     ],
 )
 def test_a_retired_feature_switch_left_in_the_overlay_is_ignored_hidden_and_clearable(seeded_app, key):
@@ -179,7 +201,6 @@ def test_locked_switch_set_covers_the_reported_switches():
     assert {
         "agent_inbound_triggers",
         "agent_profiles",
-        "kai_broker_mcp_enabled",
     } <= set(LOCKED_SECTION_SWITCHES)
 
 
@@ -458,6 +479,28 @@ def test_apply_skips_retired_keys_with_their_siblings_kept():
     )
     assert skipped == ["features.artifact_editor_assistant"]
     assert sections == {"features": {"artifact_editor_diagrams": None, "news_enabled": True}}
+
+
+def test_apply_of_a_file_with_a_retired_key_succeeds_alone_and_beside_a_live_key(seeded_app, monkeypatch, tmp_path):
+    from typer.testing import CliRunner
+
+    import cli.commands.admin_config as admin_config
+
+    client, headers = seeded_app["client"], _auth(seeded_app)
+    monkeypatch.setattr(admin_config, "api_get", lambda path, **kw: client.get(path, headers=headers, **kw))
+    monkeypatch.setattr(admin_config, "api_post", lambda path, **kw: client.post(path, headers=headers, **kw))
+    file = tmp_path / "config.yaml"
+    file.write_text(yaml.safe_dump({"features": {"vertex_request_labels": True}}))
+    alone = CliRunner().invoke(admin_config.admin_config_app, ["apply", str(file)])
+    assert alone.exit_code == 0, alone.output
+    as_json = CliRunner().invoke(admin_config.admin_config_app, ["apply", str(file), "--dry-run", "--json"])
+    assert as_json.exit_code == 0 and json.loads(as_json.stdout) == []
+    file.write_text(yaml.safe_dump({"features": {"vertex_request_labels": True}, "no_such_section": {"a": 1}}))
+    assert CliRunner().invoke(admin_config.admin_config_app, ["apply", str(file)]).exit_code == 1
+    file.write_text(yaml.safe_dump({"features": {"vertex_request_labels": True, "news_enabled": True}}))
+    beside = CliRunner().invoke(admin_config.admin_config_app, ["apply", str(file)])
+    assert beside.exit_code == 0, beside.output
+    assert _overlay()["features"] == {"news_enabled": True}
 
 
 @pytest.mark.parametrize(

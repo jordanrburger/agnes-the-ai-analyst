@@ -64,6 +64,7 @@ from app.library_page import (
     project_page_row,
     show_unverified_trust,
 )
+from src.collection_kinds import library_origin
 from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
@@ -811,7 +812,7 @@ def get_library_folder_files(
         child = _library_child_row(
             f,
             col,
-            origin=col.get("origin") or "uploaded",
+            origin=library_origin(col),
             owner_label=facts["owner_label"],
             ownership=facts["ownership"],
             owner_key="me" if facts["owned"] else (col.get("created_by") or ""),
@@ -944,8 +945,8 @@ def _dispatch_membership(
     new one, and it is cheap next to the mutation itself.
 
     Defense in depth for the one case `_access_block` cannot rule out by
-    construction: a caller whose principal is not a plain dict (a co-session
-    `SessionPrincipal`, or any future `PRINCIPAL_TYPES` member) reaches here
+    construction: a caller whose principal is not a plain dict (an agent
+    principal, or any other `PRINCIPAL_TYPES` member) reaches here
     despite that gate. Every downstream service function below takes a
     plain `user: dict` and unconditionally subscripts it (`user["id"]`) —
     calling one with a frozen dataclass raises a raw `TypeError`, which

@@ -16,13 +16,9 @@ import pytest
 
 from app.agent_execution_policy import (
     ENGINE_MAX_HOST_LENGTH,
-    ENGINE_MAX_TOOL_TIMEOUT_MS,
-    ENGINE_MAX_TURN_BUDGET_USD,
-    ENGINE_MAX_TURNS,
     ExecutionPolicy,
     ProfileValidationError,
     effective_profile,
-    engine_claim,
     policy_from_config,
     runner_env_overrides,
     validate_profile,
@@ -257,63 +253,6 @@ class TestMaxRunMinutes:
         assert kinds._agent_response_job_timeout_seconds("scout") == 45 * 60
         assert kinds._agent_response_job_timeout_seconds("other") == 1800
         assert kinds._agent_response_job_timeout_seconds() == 1800
-
-
-class TestEngineClaim:
-    def test_absent_without_a_profile(self):
-        assert engine_claim(None) is None
-
-    def test_carries_the_spec_shape_in_engine_units(self):
-        claim = engine_claim(
-            {
-                "sandbox_template": "node",
-                "egress_allow": ["github.com"],
-                "max_turns": 40,
-                "tool_timeout_s": 120,
-                "run_budget_usd": 3.5,
-            }
-        )
-        assert claim == {
-            "template": "node",
-            "allow_out": ["github.com"],
-            "max_turns": 40,
-            "tool_timeout_ms": 120_000,
-            "turn_budget_usd": 3.5,
-        }
-
-    def test_unset_limits_are_omitted_not_null(self):
-        # The engine validates the claim with an optional-field schema; a null
-        # would be a type error there, an absent key is "use your default".
-        claim = engine_claim(
-            {
-                "sandbox_template": None,
-                "egress_allow": [],
-                "max_turns": 5,
-                "tool_timeout_s": None,
-                "run_budget_usd": None,
-            }
-        )
-        assert claim == {"allow_out": [], "max_turns": 5}
-
-    def test_limits_are_clamped_to_the_engine_bounds(self):
-        claim = engine_claim(
-            {
-                "egress_allow": [],
-                "max_turns": ENGINE_MAX_TURNS + 1,
-                "tool_timeout_s": ENGINE_MAX_TOOL_TIMEOUT_MS // 1000 + 1,
-                "run_budget_usd": ENGINE_MAX_TURN_BUDGET_USD + 0.5,
-            }
-        )
-        assert claim == {
-            "allow_out": [],
-            "max_turns": ENGINE_MAX_TURNS,
-            "tool_timeout_ms": ENGINE_MAX_TOOL_TIMEOUT_MS,
-            "turn_budget_usd": ENGINE_MAX_TURN_BUDGET_USD,
-        }
-
-    def test_limits_within_the_engine_bounds_pass_unchanged(self):
-        claim = engine_claim({"egress_allow": [], "max_turns": ENGINE_MAX_TURNS, "run_budget_usd": 999.0})
-        assert claim == {"allow_out": [], "max_turns": ENGINE_MAX_TURNS, "turn_budget_usd": 999.0}
 
 
 class TestEngineHostLength:

@@ -1441,9 +1441,13 @@ class ScanTranscriber:
     def _dispatch(self, pdf: Any, limit: int, begin: int = 0) -> list[str]:
         """Sequential vs. concurrent page transcription, the one branch every
         stage (full, preview, or stage-2 continuation) shares."""
+        from src.ingest.pdf_structure import neutralize_page_breaks
+
         if self.concurrency <= 1:
-            return self._transcribe_sequentially(pdf, limit, begin=begin)
-        return self._transcribe_concurrently(pdf, limit, self.concurrency, begin=begin)
+            chunks = self._transcribe_sequentially(pdf, limit, begin=begin)
+        else:
+            chunks = self._transcribe_concurrently(pdf, limit, self.concurrency, begin=begin)
+        return [neutralize_page_breaks(chunk) for chunk in chunks]
 
     def transcribe(self, path: Path | str) -> str:
         """Transcribe a scanned PDF; pages joined by the converter's PAGE_BREAK.
@@ -1933,7 +1937,8 @@ def transcribe_scan(
     """
     transcriber = ScanTranscriber(settings, client=client, source_path=source_path)
     try:
-        return transcriber.transcribe(path)
+        text = transcriber.transcribe(path)
+        return text if transcriber.page_text_found else ""
     finally:
         _publish(transcriber.last_usage)
 

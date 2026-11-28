@@ -1,16 +1,125 @@
 <!doctype html>
-<title>Starting…</title>
+<html lang="en" data-theme="{{ instance_theme or 'blue' }}" data-look-mode="always" data-look="next" data-palette="next">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starting {{ app_name or "app" }}…</title>
+{% include "_theme_resolve.html" %}
+{% for href in stylesheets or [] %}<link rel="stylesheet" href="{{ href }}">
+{% endfor %}
 <style>
-  body{font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0}
-  .box{max-width:34rem;padding:0 1.5rem;text-align:center}
-  button{font:inherit;padding:.5rem 1rem;margin-top:.75rem;cursor:pointer}
+  html{color-scheme:light}
+  html[data-theme="dark"]{color-scheme:dark}
+  html[data-theme="auto"]{color-scheme:light dark}
+  html,body{height:100%;margin:0}
+  body{
+    display:grid;place-items:center;
+    background:var(--ds-bg,Canvas);color:var(--ds-text-primary,CanvasText);
+    font-family:var(--ds-font,system-ui,sans-serif);
+    -webkit-font-smoothing:antialiased;
+  }
+  .waking{
+    --ease:cubic-bezier(.3,.7,.2,1);
+    display:flex;flex-direction:column;align-items:center;
+    max-width:24rem;padding:24px 16px;margin-top:-6vh;text-align:center;
+    transition:opacity .28s ease,transform .28s var(--ease);
+  }
+  .waking[data-ready]{opacity:0;transform:scale(.985)}
+  .waking__mark{position:relative;width:64px;height:64px;margin-bottom:28px}
+  .waking__glow{
+    position:absolute;inset:-14px;border-radius:50%;
+    background:var(--ds-kind-app,GrayText);filter:blur(24px);opacity:.34;
+    animation:waking-glow 3.2s ease-in-out infinite;transition:opacity .4s ease;
+  }
+  :root[data-theme="dark"] .waking__glow{opacity:.26}
+  .waking__tile{
+    position:relative;display:grid;place-items:center;
+    width:64px;height:64px;border-radius:16px;
+    background:var(--ds-kind-app-soft,Canvas);
+    color:var(--ds-kind-app-mark,var(--ds-kind-app,CanvasText));
+    transition:opacity .4s ease;
+  }
+  .waking__glyph{width:36px;height:36px}
+  .waking__badge{
+    position:absolute;right:-7px;bottom:-7px;display:grid;place-items:center;
+    width:26px;height:26px;border-radius:50%;
+    background:var(--ds-surface-sunken,Canvas);color:var(--ds-text-secondary,GrayText);
+    box-shadow:0 0 0 3px var(--ds-bg,Canvas);
+    opacity:0;transform:scale(.5);transition:opacity .2s ease,transform .32s var(--ease);
+  }
+  .waking__badge svg{display:none;width:15px;height:15px}
+  .waking[data-ending] .waking__badge{opacity:1;transform:none}
+  .waking[data-ending] .waking__glow{opacity:0;animation:none}
+  .waking[data-ending] .waking__badge [data-for="slow"]{display:block}
+  .waking[data-ending="stopped"] .waking__badge [data-for="slow"],
+  .waking[data-ending="failed"] .waking__badge [data-for="slow"]{display:none}
+  .waking[data-ending="stopped"] .waking__badge [data-for="stopped"]{display:block}
+  .waking[data-ending="failed"] .waking__badge [data-for="failed"]{display:block}
+  .waking[data-ending="failed"] .waking__badge{
+    color:var(--ds-danger,currentColor);
+    background:color-mix(in srgb,var(--ds-danger,currentColor) 14%,var(--ds-bg,Canvas));
+  }
+  :root[data-theme="dark"] .waking[data-ending="failed"] .waking__badge{
+    background:color-mix(in srgb,var(--ds-danger,currentColor) 26%,var(--ds-bg,Canvas));
+  }
+  .waking[data-ending="failed"] .waking__tile,
+  .waking[data-ending="stopped"] .waking__tile{opacity:.7}
+  .waking__words{display:flex;flex-direction:column;gap:6px}
+  .waking__title{margin:0;font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.015em;text-wrap:balance}
+  .waking__text{margin:0;font-size:14px;line-height:21px;color:var(--ds-text-muted,GrayText);text-wrap:balance}
+  .waking__track{
+    position:relative;overflow:hidden;width:136px;height:3px;margin-top:24px;border-radius:3px;
+    background:var(--ds-surface-sunken,GrayText);transition:opacity .3s ease;
+  }
+  .waking__track::after{
+    content:"";position:absolute;inset:0 auto 0 0;width:40%;border-radius:inherit;
+    background:var(--ds-ai-gradient,CanvasText);
+    animation:waking-slide 1.5s cubic-bezier(.45,0,.25,1) infinite;
+  }
+  .waking[data-ready] .waking__track::after{animation:none;width:100%;transition:width .2s ease}
+  .waking[data-ending] .waking__track{display:none}
+  .waking__reload{
+    display:inline-flex;align-items:center;box-sizing:border-box;text-decoration:none;
+    margin-top:20px;height:34px;padding:0 16px;cursor:pointer;
+    font:inherit;font-size:14px;font-weight:500;color:inherit;
+    background:var(--ds-surface,Canvas);border:1px solid var(--ds-border-strong,GrayText);
+    border-radius:var(--ds-radius-btn,8px);
+    box-shadow:0 1px 2px color-mix(in srgb,var(--ds-text-primary,CanvasText) 6%,transparent);
+    animation:waking-rise .32s var(--ease) both;
+  }
+  .waking__reload:hover{background:var(--ds-state-hover-solid,Canvas)}
+  .waking__reload:focus-visible{outline:var(--ds-focus-outline,2px solid Highlight);outline-offset:var(--ds-focus-outline-offset,2px)}
   [hidden]{display:none!important}
+  @keyframes waking-glow{50%{transform:scale(.86);opacity:.16}}
+  @keyframes waking-slide{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+  @keyframes waking-rise{from{opacity:0;transform:translateY(4px)}}
+  @media (prefers-reduced-motion:reduce){
+    .waking__glow,.waking__reload{animation:none}
+    .waking__track::after{animation:none;width:100%;opacity:.5}
+    .waking,.waking__badge,.waking__tile{transition:none}
+  }
 </style>
-<div class="box">
-  <h2 id="wake-head">⏳ App is waking up…</h2>
-  <p id="wake-msg">This page reloads automatically.</p>
-  <button id="wake-reload" hidden onclick="location.reload()">Reload now</button>
-</div>
+</head>
+<main class="waking" id="main-content" tabindex="-1">
+  <div class="waking__mark" aria-hidden="true">
+    <span class="waking__glow"></span>
+    <span class="waking__tile">
+      <svg class="waking__glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 4.5h11A2.5 2.5 0 0 1 20 7v10a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17V7a2.5 2.5 0 0 1 2.5-2.5ZM4 9h16M8 14h5"/><circle cx="6.8" cy="6.8" r="1.1" fill="currentColor" stroke="none"/></svg>
+    </span>
+    <span class="waking__badge">
+      <svg data-for="slow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+      <svg data-for="stopped" viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+      <svg data-for="failed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 6.5v7"/><path d="M12 17.5h.01"/></svg>
+    </span>
+  </div>
+  <div class="waking__words" role="status" aria-live="polite" aria-atomic="true">
+    <h1 class="waking__title" id="wake-head">Starting {{ app_name or "the app" }}</h1>
+    <p class="waking__text" id="wake-msg">{% if woke %}It was asleep, so it needs a moment. It opens here on its own when it’s ready.{% else %}It opens here on its own when it’s ready.{% endif %}</p>
+  </div>
+  <div class="waking__track" aria-hidden="true"></div>
+  <button class="waking__reload" id="wake-reload" type="button" hidden onclick="location.reload()">Reload</button>
+  <a class="waking__reload" id="wake-page" target="_top" hidden>Go to the app’s page</a>
+</main>
 <script>
   {# Bounded on purpose. An unbounded retry turned every failure into a
      spinner sitting under a page that PROMISES it reloads by itself, which
@@ -34,27 +143,48 @@
   // The server's own set of states it would still serve from, handed over
   // rather than restated — see REACHABLE_STATES in app/api/data_apps.py.
   const REACHABLE_STATES = {{ reachable_states | tojson }};
+  const NAME = {{ (app_name or "") | tojson }};
+  const APP_PAGE_URL = {{ (app_page_url or none) | tojson }};
   const INTERVAL_MS = 2000;
   const ERROR_LIMIT = 5;  // ~10s of a poll that cannot answer at all
   const REQUEST_TIMEOUT_MS = 5000;
+  const PATIENCE_MS = 20000;
 
+  const root = document.getElementById("main-content");
   const head = document.getElementById("wake-head");
   const msg = document.getElementById("wake-msg");
   const reload = document.getElementById("wake-reload");
+  const appPage = document.getElementById("wake-page");
   const startedAt = Date.now();
+  const app = NAME || "the app";
+  const App = NAME || "The app";
+  const SLOW_NOTE = "Some apps take a minute or two. It still opens here on its own.";
   let errors = 0;
+
+  if (window.parent && window.parent !== window) {
+    window.addEventListener("message", (e) => {
+      const d = e.data;
+      if (e.source !== window.parent || !d || d.type !== "agnes:theme") return;
+      if ((d.scheme === "light" || d.scheme === "dark") && window.__agnesTheme) window.__agnesTheme.apply(d.scheme, false);
+    });
+    window.parent.postMessage({ type: "agnes:ready" }, "*");
+  }
 
   // The heading is the caller's, not this helper's: the page stops for two
   // different kinds of reason, and one heading over both of them contradicts
   // the message underneath it — "Still starting…" above "the app could not
   // start" (Devin Review on #2336). Slow starts and an unanswerable poll are
   // genuinely still starting; a terminal state is not.
-  const stop = (heading, text) => {
+  const stop = (ending, heading, text) => {
+    if (root.dataset) root.dataset.ending = ending;
     head.textContent = heading;
     msg.textContent = text;
-    reload.hidden = false;
+    const action = (ending === "failed" || ending === "stopped") && APP_PAGE_URL ? appPage : reload;
+    if (action === appPage) appPage.href = APP_PAGE_URL;
+    action.hidden = false;
+    if (action.focus && document.hasFocus && document.hasFocus()) action.focus();
+    document.title = heading;
   };
-  const STILL_STARTING = "⏳ Still starting…";
 
   const poll = async () => {
     // Every request is bounded. Without the abort a stalled connection never
@@ -72,32 +202,39 @@
       if (!r.ok) throw new Error("readiness " + r.status);
       const j = await r.json();
       errors = 0;
-      if (j.ready) { location.reload(); return; }
+      if (j.ready) {
+        if (root.dataset) root.dataset.ready = "";
+        setTimeout(() => location.reload(), 260);
+        return;
+      }
       // A wake that FAILED writes `error` (`_run_wake_fn`), and the probe
       // reports it — but `ready` is simply false, so without this the page
       // read a dead app as a slow one and sat out the whole grace under
       // "taking longer than usual". Nothing here will ever become ready.
       if (j.state === "error") {
-        stop("App failed to start", "Its last start attempt failed. Reload to see the current status — only its owner or an administrator can start it again.");
+        stop("failed", App + " couldn’t start", "Its last start attempt failed. Only its owner or an admin can start it again, from the app’s page.");
         return;
       }
       if (j.state && !REACHABLE_STATES.includes(j.state)) {
-        stop("App is not running", "It is no longer starting. Reload to see the current status.");
+        stop("stopped", App + " isn’t running", "It’s no longer starting. The app’s page shows where it stands.");
         return;
       }
     } catch (e) {
       if (++errors >= ERROR_LIMIT) {
-        stop(STILL_STARTING, "This page can’t check the app’s status automatically on this deployment. The app was asked to start — reload to see whether it is up.");
+        stop("unknown", "Couldn’t check on " + app, "It was asked to start. Reload to see whether it’s ready.");
         return;
       }
     } finally {
       clearTimeout(cancel);
     }
-    if (Date.now() - startedAt > GRACE_MS) {
-      stop(STILL_STARTING, "The app is taking longer than usual to start. Reload to check again.");
+    const waited = Date.now() - startedAt;
+    if (waited > GRACE_MS) {
+      stop("slow", App + " is taking longer than usual", "Reload to check again. If this keeps happening, let the app’s owner know.");
       return;
     }
+    if (waited > PATIENCE_MS && msg.textContent !== SLOW_NOTE) msg.textContent = SLOW_NOTE;
     setTimeout(poll, INTERVAL_MS);
   };
   poll();
 </script>
+</html>

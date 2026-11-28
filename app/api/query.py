@@ -10,8 +10,8 @@ import math
 import os
 import re
 import time
-from collections.abc import Callable, Iterable
-from typing import Any, Literal, NoReturn
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any, Literal, NoReturn, cast
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api import app_query_cache
 from app.api.access_policy_http import assert_no_empty_policy_mapping
+from app.api.spooled_response import SpoolStorageError
 
 # Imported at module level so tests can monkeypatch via
 # `app.api.query._bq_dry_run_bytes` without resolving lazy imports inside
@@ -49,10 +50,10 @@ from connectors.internal.access import (
     InternalAccessError,
     execute_internal_query,
     find_internal_refs,
-    is_aggregate_table,
     is_internal_table,
     is_switch_gated,
 )
+from app.services.restricted_tables import policy_restricted_tables
 from src.access_policy import (
     PolicyError,
     PolicyIdentityUnresolvable,
@@ -70,6 +71,7 @@ from src.db import attach_remote_catalogs, discard_local_views_snapshot, get_ana
 from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.googlesql_lexer import googlesql_hidden_spans
 from src.orchestrator_security import escape_sql_string_literal
+from src import query_inputs
 from src.query_deadline import QueryCancellation, arm_query_deadline, cancelled_by, interrupted_reason
 from src.query_error_hints import (
     column_not_found_hint,
@@ -499,21 +501,24 @@ def _identity_for_audit(user) -> tuple:
     only — NEVER for an authorization decision (see the admin-check note in
     ``_bq_guardrail_inputs``, which deliberately does not use this helper).
 
-    A restricted principal (co-session / agent-session, V1d) is a frozen
+    A restricted principal (agent-session, V1d) is a frozen
     dataclass with no ``.get`` and no single caller identity of its own: an
     ``AgentPrincipal`` reports its owner (the request legitimately runs on
     the owner's behalf, just intersection-narrowed — same call
     ``app.marketplace_server.packager._diag_identity`` makes for
     ``/marketplace/info``); a ``DataAppViewerPrincipal`` reports its VIEWER
     (a hosted app querying as whoever is looking at it — the owner would be
-    the wrong name on the row); a ``SessionPrincipal`` reports neither, since
-    a co-session has several live participants and naming one would
-    misattribute the others' actions. Mirrors
+    the wrong name on the row). Mirrors
     ``src.audit_helpers.identity_for_audit``.
     """
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
+        from src.audit_helpers import _channel_mentioner
+
+        named = _channel_mentioner(user)
+        if named is not None:
+            return named
         return (
             getattr(user, "viewer_user_id", None)
             or getattr(user, "owner_user_id", None)
@@ -742,7 +747,9 @@ def _googlesql_cte_names(sql: str) -> set[str]:
     return {m.group(2).lower() for m in _GOOGLESQL_CTE.finditer(masked)}
 
 
-def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references, user=None) -> None:
+def _enforce_non_admin_sql_rbac(
+    analytics, sql_lower: str, allowed, references, user=None, *, input_names: frozenset[str] = frozenset()
+) -> None:
     """Non-admin SQL RBAC deny checks shared by ``/api/query`` (``execute_query``)
     and the snapshot ``run_remote_select_to_arrow`` path — previously duplicated
     verbatim in both.
@@ -791,11 +798,18 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references, 
     allowed_view_names = {
         view_name_for_registry_row(r) for r in registry_rows if r.get("name") and r.get("id") in allowed_ids
     }
-    denied_views = (all_views | _ungranted_passthrough_view_names(registry_rows, allowed_ids)) - allowed_view_names
+    denied_views = {
+        view
+        for view in (all_views | _ungranted_passthrough_view_names(registry_rows, allowed_ids)) - allowed_view_names
+        if view.lower() not in input_names
+    }
 
     def view_names() -> None:
         for table in denied_views:
             if references(table.lower()):
+                not_ready = _collection_table_not_ready(user, None, table)
+                if not_ready is not None:
+                    raise HTTPException(status_code=400, detail=not_ready)
                 raise deny_table(user, table, surface="query")
 
     _extra_deny("view_names", sql_lower, view_names)
@@ -815,6 +829,18 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references, 
                 raise HTTPException(status_code=403, detail=INTERNAL_EXTRACT_TABLE_MESSAGE)
 
     _extra_deny("extract_metadata", sql_lower, extract_metadata)
+
+
+def _refuse_large_keboola_remote_scan(sql: str, allowed, analytics) -> None:
+    from app.keboola_remote_scan import scan_refusal
+
+    try:
+        default_catalog = str(analytics.execute("SELECT current_database()").fetchone()[0]).lower()
+    except Exception:  # noqa: BLE001
+        default_catalog = "analytics"
+    detail = scan_refusal(sql, table_registry_repo().list_by_source("keboola"), allowed, default_catalog)
+    if detail is not None:
+        raise HTTPException(status_code=400, detail=detail)
 
 
 def _default_remote_query_cap_bytes() -> int:
@@ -1001,7 +1027,7 @@ def _execute_internal_statement(
             plan_only=plan_only,
         )
     except InternalAccessError as exc:
-        raise _refused("internal_access", f"Internal query rejected: {exc}")
+        raise _refused("internal_access", f"Internal query rejected: {exc}") from exc
     except InternalQueryBusy as exc:
         raise _refused(
             "internal_busy",
@@ -1013,7 +1039,7 @@ def _execute_internal_statement(
         interrupted = f"Query error: {interrupted_reason()}"
         raise _refused("interrupted", interrupted, error=interrupted) from exc
     except duckdb.Error as exc:
-        raise _refused("duckdb_error", f"DuckDB error: {without_catalog_suggestion(str(exc))}")
+        raise _refused("duckdb_error", f"DuckDB error: {without_catalog_suggestion(str(exc))}") from exc
     return columns, rows, truncated, is_admin, _internal_row_scope(scoped_refs, shared_refs)
 
 
@@ -1093,6 +1119,22 @@ def internal_reads_transcripts(user, conn) -> bool:
     return is_unrestricted_admin(user, conn) and can_read_transcripts(user["id"], conn)
 
 
+def internal_scope_revision(user, table_id: str, conn) -> str:
+    from app.auth.view_as import active_target_user_id
+    from src.source_access.principal import is_view_as, read_actor
+
+    viewed = read_actor(user) is not None or (isinstance(user, dict) and active_target_user_id() == user.get("id"))
+    facts = {
+        "unscoped": internal_rows_unscoped(user, table_id, conn),
+        "shared": internal_rows_shared(user, table_id, conn),
+        "withheld": internal_transcript_derived_withheld(user, conn),
+        "derived": reads_transcript_derived(user, conn),
+        "transcripts": internal_reads_transcripts(user, conn),
+        "view_as": viewed and is_view_as(user),
+    }
+    return "internal:" + ",".join(name for name, held in facts.items() if held)
+
+
 def _usage_visible_to(user) -> bool:
     from connectors.internal.registry import usage_visible_to_everyone
     from src.service_accounts import is_service_account, is_system_identity
@@ -1116,7 +1158,7 @@ def _scoped_internal_refs(user, conn, internal_refs: list[str]) -> list[str]:
 
 
 def _internal_row_scope(internal_refs: list[str], shared_refs: list[str] | None = None) -> dict | None:
-    ids = [i for i in dict.fromkeys(internal_refs) if not is_aggregate_table(i)]
+    ids = list(dict.fromkeys(internal_refs))
     shared = list(dict.fromkeys(shared_refs or []))
     notes = []
     if ids:
@@ -2286,9 +2328,9 @@ def _policy_errors_as_http(sql: str, conn, user, allowed):
         raise HTTPException(
             status_code=400,
             detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
-        )
+        ) from exc
     except PolicyIdentityUnresolvable as identity_exc:
-        raise HTTPException(status_code=403, detail=identity_exc.detail())
+        raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
     except PolicyError as exc:
         _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
 
@@ -2332,7 +2374,10 @@ def _dry_run_report(
     service_bq,
 ) -> "QueryDryRunResponse":
     cap_bytes = _default_remote_query_cap_bytes()
-    report = QueryDryRunResponse(engine="duckdb", row_scope=row_scope_payload(policied_table_ids))
+    report = QueryDryRunResponse(
+        engine="duckdb",
+        row_scope=row_scope_payload(policied_table_ids, policy_restricted_tables(policied_table_ids, user, conn)),
+    )
     if dbx_plan is not None:
         report.engine = "databricks"
         report.estimated_bytes_note = _DRY_RUN_NOTE_DATABRICKS
@@ -2519,6 +2564,34 @@ def _within_request_read_scopes(fn):
     return scoped
 
 
+def _schema_is_read_locally(row: dict) -> bool:
+    query_mode = row.get("query_mode") or ""
+    if query_mode == "remote":
+        return False
+    return row.get("source_type") != "bigquery" or query_mode == "materialized"
+
+
+def _visible_columns_for(user: dict, conn: duckdb.DuckDBPyConnection | None) -> Callable[[str], list[str] | None]:
+    def columns_of(name: str) -> list[str] | None:
+        from app.api.v2_schema import build_schema
+
+        wanted = name.lower()
+        row = next(
+            (
+                row
+                for row in table_registry_repo().list_all()
+                if view_name_for_registry_row(row).lower() == wanted or str(row.get("id", "")).lower() == wanted
+            ),
+            None,
+        )
+        if row is None or not _schema_is_read_locally(row):
+            return None
+        payload = build_schema(cast(duckdb.DuckDBPyConnection, conn), user, row["id"], bq=get_bq_access())
+        return [str(column["name"]) for column in payload.get("columns") or [] if column.get("name")]
+
+    return columns_of
+
+
 @_within_request_read_scopes
 def run_catalog_query(
     sql: str,
@@ -2530,6 +2603,7 @@ def run_catalog_query(
     conn: duckdb.DuckDBPyConnection | None = None,
     shared_identity: bool = False,
     dry_run: bool = False,
+    inputs: Mapping[str, query_inputs.InputRelation] | None = None,
 ) -> QueryResult:
     """Run ONE catalog statement under ``user``'s authority.
 
@@ -2554,8 +2628,12 @@ def run_catalog_query(
 
     if isinstance(user, ChannelPrincipal) and find_internal_refs(sql):
         raise HTTPException(status_code=403, detail="channel_internal_tables_not_available")
+    if inputs and find_internal_refs(sql):
+        raise _inputs_not_local()
     _t0 = time.monotonic()
     allowed = _allowed_tables_for_gates(user, conn)
+    input_names = query_inputs.names(inputs)
+    loaded: list[str] = []
     try:
         analytics = get_analytics_db_readonly(attach_remote=False)
     except Exception:
@@ -2577,8 +2655,18 @@ def run_catalog_query(
             _refuse_internal_tables_with_source_paths(sql)
             if not bq_routing.databricks:
                 _refuse_unregistered_bq_path_text(sql)
+            if inputs and (bq_routing.databricks or bq_routing.pushes_down):
+                raise _inputs_not_local()
+            if inputs:
+                loaded = query_inputs.register(analytics, inputs)
             local_gate = _run_sql_gate(
-                sql, analytics=analytics, user=user, sys_conn=conn, allowed=allowed, routing=bq_routing
+                sql,
+                analytics=analytics,
+                user=user,
+                sys_conn=conn,
+                allowed=allowed,
+                routing=bq_routing,
+                input_names=input_names,
             )
         except HTTPException as exc:
             _audit_query_http_error(user, sql, exc, _t0, action=_audit_action(dry_run, "query.local"), delegated=False)
@@ -2594,16 +2682,17 @@ def run_catalog_query(
             dry_run=dry_run,
         )
     except BaseException:
-        analytics.close()
+        _release_analytics(analytics, loaded)
         raise
     if internal_result is not None:
-        analytics.close()
+        _release_analytics(analytics, loaded)
         return internal_result
 
     _deadline = _arm_query_deadline(analytics, timeout_s)
     # Track whether this query touched BQ-remote tables (set below in _bq_guardrail_inputs).
     # Used for audit action selection (query.remote vs query.local) and bytes_scanned.
     _dry_run_set: list = []
+    _bq_referenced: list = []
     # Databricks counterparts of `_dry_run_set`: the plan (None unless this
     # statement runs on a warehouse) and the result bytes it reported. Bound
     # here so the response/audit tail below sees them on every path, including
@@ -2626,7 +2715,7 @@ def run_catalog_query(
         # internal-extract-table denylist (M1). Shared with the snapshot path
         # via _enforce_non_admin_sql_rbac; no-op for admins (allowed is None).
         references = local_gate.reference_test(sql_lower)
-        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed, references, user)
+        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed, references, user, input_names=input_names)
         _refuse_materialized_bigquery_reference(sql_lower, user, references)
 
         # Table access policies (§5/§6): substitute every policied table
@@ -2651,9 +2740,9 @@ def run_catalog_query(
                     "table": exc.table_id,
                     "fix": "rename your CTE",
                 },
-            )
+            ) from exc
         except PolicyIdentityUnresolvable as identity_exc:
-            raise HTTPException(status_code=403, detail=identity_exc.detail())
+            raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
         except PolicyError as exc:
             # Never fall back to the unfiltered table (§17). The raw
             # engine/parse detail is deliberately not surfaced (§16) — a
@@ -2676,6 +2765,8 @@ def run_catalog_query(
         # to a Databricks warehouse. Referencing both engines at once is
         # refused inside the planner — there is no join layer between them.
         _dbx_plan = _databricks_remote_plan(request.sql, sql_lower, conn, user, allowed)
+        if inputs and _dbx_plan is not None:
+            raise _inputs_not_local()
         if (_dbx_plan is None) == bq_routing.databricks:
             local_gate.enforce()
         if _dbx_plan is not None and policied_table_ids:
@@ -2689,14 +2780,13 @@ def run_catalog_query(
                 raise HTTPException(
                     status_code=400,
                     detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
-                )
+                ) from exc
             except PolicyIdentityUnresolvable as identity_exc:
-                raise HTTPException(status_code=403, detail=identity_exc.detail())
+                raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
             except PolicyError as exc:
                 _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
 
         # ---- #160 BQ remote-row guardrail + RBAC patch -------------------
-        _bq_referenced: list = []
         dry_run_set, name_lookups, blocked_bq_path = (
             ([], [], None)
             if _dbx_plan is not None
@@ -2739,6 +2829,8 @@ def run_catalog_query(
         if blocked_kbc_path is not None:
             _extra_deny("kbc_paths", sql_lower, functools.partial(_raise_forbidden, blocked_kbc_path))
 
+        _refuse_large_keboola_remote_scan(request.sql, allowed, analytics)
+
         # Issue #160 §4.3.3 — concurrent-slot guard MUST wrap the actual
         # `analytics.execute(request.sql)` call (which is what triggers the
         # BQ scan when DuckDB resolves the master view), not just the
@@ -2769,6 +2861,8 @@ def run_catalog_query(
             )
             if _passthrough is None:
                 _assert_service_catalog_names(user, request.sql, conn)
+            elif inputs:
+                raise _inputs_not_local()
         guard = (
             _bq_quota_and_cap_guard(
                 user_id=user_id,
@@ -2838,9 +2932,9 @@ def run_catalog_query(
                     raise HTTPException(
                         status_code=400,
                         detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
-                    )
+                    ) from exc
                 except PolicyIdentityUnresolvable as identity_exc:
-                    raise HTTPException(status_code=403, detail=identity_exc.detail())
+                    raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
                 except PolicyError as exc:
                     _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
                 columns, rows, truncated = _arrow_table_to_rows(table, request.limit, result_bytes_cap)
@@ -2907,9 +3001,9 @@ def run_catalog_query(
                                 "table": exc.table_id,
                                 "fix": "rename your CTE",
                             },
-                        )
+                        ) from exc
                     except PolicyIdentityUnresolvable as identity_exc:
-                        raise HTTPException(status_code=403, detail=identity_exc.detail())
+                        raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
                     except PolicyError as exc:
                         _raise_user_sql_policy_error(exc, request.sql, conn, user, allowed)
                     columns, rows, truncated = _arrow_table_to_rows(table, request.limit, result_bytes_cap)
@@ -3019,7 +3113,9 @@ def run_catalog_query(
             truncated=truncated,
             bytes_scanned=_bytes_scanned,
             bytes_scanned_basis=_bytes_scanned_basis,
-            row_scope=row_scope_payload(policied_table_ids),
+            row_scope=row_scope_payload(
+                policied_table_ids, restricted=policy_restricted_tables(policied_table_ids, user, conn)
+            ),
         )
         # Soft-enforce semantic check (consumption loop): the statement ran
         # and the rows are already in `response`, so nothing below can change
@@ -3082,6 +3178,10 @@ def run_catalog_query(
             logger.exception("audit_log write failed for %s; continuing", _action)
         return QueryResult.of(response, _t0)
     except SourceAccessRefusal as refusal:
+        if refusal.reason == "protected_in_source":
+            from app.services.restricted_tables import annotate_source_refusal
+
+            annotate_source_refusal(refusal, user, [str(r["id"]) for r in _bigquery_rows_in(_bq_referenced)], conn)
         _first_table = _first_table_from_sql(request.sql)
         _resource = (f"table:{_first_table}" if _first_table else "adhoc")[:256]
         try:
@@ -3127,7 +3227,9 @@ def run_catalog_query(
         # exist" with no path forward. Surface a materialize-aware hint
         # instead of DuckDB's bare error.
         msg = interrupted_reason() if isinstance(e, duckdb.InterruptException) else str(e)
-        helpful = _materialized_hint_for_query_error(analytics, request.sql, msg, allowed)
+        helpful = _materialized_hint_for_query_error(analytics, request.sql, msg, allowed) or (
+            _table_swap_message(user, conn, msg)
+        )
         msg = _query_error_for_caller(msg, allowed)
         if helpful is None:
             # Neither shape below hides or replaces DuckDB's own text — an
@@ -3138,7 +3240,9 @@ def run_catalog_query(
             # in one day on this tool, nearly all a guessed column name,
             # and DuckDB's own message either names an alias (never the
             # underlying table) or names no relation at all.
-            _hint = column_not_found_hint(msg, request.sql) or unregistered_table_hint(msg)
+            _hint = column_not_found_hint(
+                msg, request.sql, _visible_columns_for(user, conn)
+            ) or unregistered_table_hint(msg)
             if _hint:
                 helpful = f"Query error: {msg}\n\n{_hint}"
         _first_table = _first_table_from_sql(request.sql)
@@ -3163,10 +3267,28 @@ def run_catalog_query(
             logger.exception("audit_log write failed for query (exception path); continuing")
         raise CategorizedHTTPException(
             400, helpful or f"Query error: {msg}", failure_category=execution_failure_category(e)
-        )
+        ) from e
     finally:
         if _deadline is not None:
             _deadline.cancel()
+        _release_analytics(analytics, loaded)
+
+
+def _inputs_not_local() -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={
+            "error": query_inputs.INPUTS_NOT_LOCAL,
+            "message": "inputs can only be read by a statement that runs on the local engine, "
+            "not by one that runs on a remote engine or reads internal tables",
+        },
+    )
+
+
+def _release_analytics(analytics, loaded: list[str]) -> None:
+    try:
+        query_inputs.unregister(analytics, loaded)
+    finally:
         analytics.close()
 
 
@@ -3393,6 +3515,72 @@ def _table_not_ready_message(row: dict) -> str:
     )
 
 
+_MISSING_FILE_ERRORS = (
+    ('IO Error: No files found that match the pattern "', ""),
+    ('IO Error: Cannot open file "', ": No such file or directory"),
+)
+_COLLECTION_TABLE_RE = re.compile(r"collection_(col_[0-9a-f]+)_")
+_UNFINISHED_FILE_STATUSES = ("pending", "processing")
+_REBUILD_SCAN_LIMIT = 2000
+
+
+def _missing_parquet_table(error_msg: str) -> str | None:
+    for opening, closing in _MISSING_FILE_ERRORS:
+        if not error_msg.startswith(opening):
+            continue
+        path, quote, rest = error_msg[len(opening) :].partition('"')
+        if quote and path.endswith(".parquet") and rest.startswith(closing):
+            return path.replace("\\", "/").rsplit("/", 1)[-1][: -len(".parquet")] or None
+    return None
+
+
+def _table_swap_message(user, sys_conn, error_msg: str) -> str | None:
+    missing_file = _missing_parquet_table(error_msg)
+    if missing_file:
+        return (
+            f"Table {missing_file!r} is not ready to query yet: its data file is being replaced or is "
+            "missing. Try again shortly; if this persists, an admin can check its sync."
+        )
+    missing = missing_table_name(error_msg)
+    return _collection_table_not_ready(user, sys_conn, missing) if missing else None
+
+
+def _collection_table_not_ready(user, sys_conn, written: str) -> str | None:
+    table = written.rsplit(".", 1)[-1].strip('"').lower()
+    owner = _COLLECTION_TABLE_RE.match(table)
+    if owner is None:
+        return None
+    collection_id = owner.group(1)
+    from app.auth.access import accessible_collection_ids
+    from src.ingest.tabular import file_id_suffix
+    from src.repositories import corpus_files_repo, file_corpora_repo
+    from src.sharepoint_access.scope import read_scope_for_request
+
+    try:
+        reachable = accessible_collection_ids(user, sys_conn)
+        if reachable is not None and collection_id not in reachable:
+            return None
+        if file_corpora_repo().get(collection_id) is None:
+            return None
+        scope = read_scope_for_request(user)
+        unfinished = [
+            file_id_suffix(str(row.get("id") or ""))
+            for status in _UNFINISHED_FILE_STATUSES
+            for row in corpus_files_repo().list_for_corpus(
+                collection_id, status=status, scope=scope, limit=_REBUILD_SCAN_LIMIT, order="newest"
+            )
+        ]
+    except Exception:
+        logger.warning("collection ingest state lookup failed for %s", collection_id, exc_info=True)
+        return None
+    if not any(suffix and table.endswith(f"_{suffix}") for suffix in unfinished):
+        return None
+    return (
+        f"Table {table!r} is not ready to query yet: its file is being processed again. "
+        "Try again shortly; if this persists, check the file's status in the collection."
+    )
+
+
 def _query_error_for_caller(error_msg: str, allowed) -> str:
     return error_msg if allowed is None else without_catalog_suggestion(error_msg)
 
@@ -3445,11 +3633,11 @@ def _allowed_tables_for_gates(user, conn):
     allowed = get_accessible_tables(user, conn)
     if allowed is not None or not isinstance(user, dict):
         return allowed
-    from app.auth.elevation import admin_bypass_paused
+    from app.auth.elevation import elevation_paused
     from src.rbac import _hidden_derived_ids
 
     user_id = user.get("id") or ""
-    if not user_id or not admin_bypass_paused(user_id):
+    if not user_id or not elevation_paused(user_id):
         return allowed
     rows = table_registry_repo().list_all()
     hidden = _hidden_derived_ids(user_id, rows)
@@ -3599,7 +3787,7 @@ def _bq_guardrail_inputs(
     # invariant, not an audit-identity question — do not route this through
     # _identity_for_audit). Mirrors the same PRINCIPAL_TYPES guard in
     # _run_internal_query / v2_sample.py.
-    is_admin = _bq_path_admin(user, sys_conn)
+    is_admin, accessible_set = _direct_path_caller(user, sys_conn, allowed)
     data_project, billing_project = _bq_guardrail_projects()
     # Comment-masked, for the reason spelled out in `_kbc_guardrail_inputs`:
     # a comment between segments is whitespace to DuckDB but invisible to
@@ -3692,6 +3880,8 @@ def _bq_guardrail_inputs(
                 policied = _bq_policied_target(bq_rows, accessible_set, proj, ds, tbl, data_project)
                 if policied is not None:
                     return [], [], _bq_path_policied(f"`{proj}.{ds}.{tbl}`", policied, "the direct path")
+            else:
+                _note_bypassed_policy(r for r in bq_rows if _bq_row_reached(r, proj, ds, tbl, data_project))
             if referenced is not None:
                 referenced.append(row)
             bucket = row["bucket"]
@@ -3744,6 +3934,9 @@ def _bq_path_resolution(
             ),
         }
     if is_admin:
+        _note_bypassed_policy(
+            r for r in rows if _bq_row_reached(r, data_project, bucket_raw, source_table_raw, data_project)
+        )
         return row, None
     granted_ids = accessible_set or set()
     row = _bq_granted_row_reaching(rows, granted_ids, data_project, bucket_raw, source_table_raw, data_project)
@@ -3921,6 +4114,12 @@ def _bq_policied_target(
     ) or _bq_granted_row_reaching(reached, granted, project, dataset, table, data_project)
 
 
+def _note_bypassed_policy(rows) -> None:
+    from src.audit_context import note_admin_bypass
+
+    note_admin_bypass(tables=[str(r["id"]) for r in rows if r and r.get("access_policy_sql") and r.get("id")])
+
+
 def _bq_path_policied(path: str, row: dict, spelled_as: str) -> dict:
     return {
         "reason": "bq_path_policied",
@@ -3983,7 +4182,7 @@ def _databricks_statement_timeout_s() -> float:
 def _caller_is_unrestricted_admin(user, sys_conn) -> bool:
     """Admin *for the purposes of a direct-path bypass* — never inherited.
 
-    A restricted principal (co-session / agent-session) is NEVER admin, even
+    A restricted principal (agent-session) is NEVER admin, even
     when its owner is: resolving the owner and asking ``is_user_admin`` would
     reintroduce exactly the admin-inheritance the AgentPrincipal design
     forbids. And a full admin on a ``surface='stack'`` PAT is not admin here
@@ -3994,6 +4193,19 @@ def _caller_is_unrestricted_admin(user, sys_conn) -> bool:
     gate cannot drift from the BigQuery one.
     """
     return is_unrestricted_admin(user, sys_conn)
+
+
+def _direct_path_caller(user, sys_conn, allowed) -> tuple[bool, set | None]:
+    from app.auth.super_admin import holds_full_data_access
+
+    accessible = set(allowed) if allowed is not None else None
+    if not _caller_is_unrestricted_admin(user, sys_conn):
+        return False, accessible
+    if holds_full_data_access(str(user.get("id") or "")):
+        return True, accessible
+    from src.repositories import table_registry_repo
+
+    return False, {row["id"] for row in table_registry_repo().list_all()}
 
 
 def _policied_row_over_physical_source(
@@ -4086,8 +4298,7 @@ def _sf_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> d
     from src.repositories import table_registry_repo
 
     repo = table_registry_repo()
-    is_admin = _caller_is_unrestricted_admin(user, sys_conn)
-    accessible_set = set(allowed) if allowed is not None else None
+    is_admin, accessible_set = _direct_path_caller(user, sys_conn, allowed)
 
     # Comment-masked, for the reason spelled out in `_kbc_guardrail_inputs`:
     # a comment between segments is whitespace to DuckDB but invisible to the
@@ -4120,14 +4331,15 @@ def _sf_path_refusal(schema_raw: str, table_raw: str, *, rows, repo, is_admin: b
                 "Register via `agnes admin register-table` or use the registered name from `agnes catalog`."
             ),
         }
-    if is_admin:
-        return None
     policied = _policied_row_over_physical_source(
         repo,
         source_type="snowflake",
         bucket=schema_raw,
         source_table=table_raw,
     )
+    if is_admin:
+        _note_bypassed_policy([policied])
+        return None
     if accessible_set is None or row["id"] not in accessible_set or _ungranted(policied, accessible_set):
         return {
             "reason": "sf_path_access_denied",
@@ -4178,8 +4390,7 @@ def _kbc_guardrail_inputs(sql: str, sql_lower: str, sys_conn, user, allowed) -> 
         return None
 
     repo = table_registry_repo()
-    is_admin = _caller_is_unrestricted_admin(user, sys_conn)
-    accessible_set = set(allowed) if allowed is not None else None
+    is_admin, accessible_set = _direct_path_caller(user, sys_conn, allowed)
     rows = repo.list_by_source("keboola")
 
     for m in KBC_PATH.finditer(scan_sql):
@@ -4209,12 +4420,13 @@ def _kbc_path_refusal(bucket_raw: str, table_raw: str, *, rows, repo, is_admin: 
                 "Register via `agnes admin register-table` or use the registered name from `agnes catalog`."
             ),
         }
-    if is_admin:
-        return None
     policied = next(
         (r for r in rows if r.get("access_policy_sql") and _kbc_row_matches_path(r, bucket_l, table_l)),
         None,
     )
+    if is_admin:
+        _note_bypassed_policy([policied])
+        return None
     if accessible_set is None or row["id"] not in accessible_set or _ungranted(policied, accessible_set):
         return {
             "reason": "kbc_path_access_denied",
@@ -4282,8 +4494,7 @@ def _source_path_refusal_for(user, sys_conn, allowed):
     from src.sql_gate import Refusal
     from src.sql_gate.authorization import _EXTRACT_CATALOG_MESSAGE
 
-    is_admin = _caller_is_unrestricted_admin(user, sys_conn)
-    accessible_set = set(allowed) if allowed is not None else None
+    is_admin, accessible_set = _direct_path_caller(user, sys_conn, allowed)
     engines = {
         "sf": ("snowflake", _sf_path_refusal),
         "kbc": ("keboola", _kbc_path_refusal),
@@ -4321,12 +4532,15 @@ def _gate_principal(user, sys_conn, allowed):
     from src.sql_gate import GatePrincipal
 
     registry_rows = table_registry_repo().list_all()
-    is_admin = allowed is None
+    from src.access_policy import is_admin_bypass
+
+    reads_all = allowed is None
+    is_admin = reads_all and is_admin_bypass(user)
     allowed_ids = set(allowed or ())
     readable = frozenset(
         view_name_for_registry_row(r).lower()
         for r in registry_rows
-        if r.get("name") and (is_admin or r.get("id") in allowed_ids) and not is_internal_table(r.get("id") or "")
+        if r.get("name") and (reads_all or r.get("id") in allowed_ids) and not is_internal_table(r.get("id") or "")
     )
 
     def internal_readable(name: str) -> bool:
@@ -4346,6 +4560,7 @@ def _gate_principal(user, sys_conn, allowed):
         not_in_stack_message=lambda written, name: (
             refuse_table(user, written, surface="query", conn=sys_conn, lookup=name).message
         ),
+        not_ready_message=lambda name: _collection_table_not_ready(user, sys_conn, name),
     )
     return principal, registry_rows
 
@@ -4388,7 +4603,7 @@ def _plan_bq_routing(sql: str, conn) -> _BqRouting:
         return _BqRouting((sql, False, None, None), exc, databricks=databricks)
 
 
-def _sql_gate_verdict(sql: str, *, analytics, user, sys_conn, allowed, view=None):
+def _sql_gate_verdict(sql: str, *, analytics, user, sys_conn, allowed, view=None, input_names=frozenset()):
     from connectors.internal.access import internal_table_ids
     from src.db import CatalogSnapshotUnavailable
     from src.sql_gate import (
@@ -4403,7 +4618,9 @@ def _sql_gate_verdict(sql: str, *, analytics, user, sys_conn, allowed, view=None
     if view is None:
         extra = [view_name_for_registry_row(r) for r in registry_rows if r.get("name") or r.get("id")]
         try:
-            view = CatalogView.from_connection(analytics, extra_default_names=[*extra, *internal_table_ids()])
+            view = CatalogView.from_connection(
+                analytics, extra_default_names=[*extra, *internal_table_ids()], input_names=input_names
+            )
         except CatalogSnapshotUnavailable:
             return refusal_to_http(catalog_unavailable_refusal())
     result = check_sql(sql, view=view, principal=principal)
@@ -4438,9 +4655,13 @@ def _internal_only_sql_gate(sql: str, *, user, sys_conn, allowed) -> _LocalGate:
     return gate
 
 
-def _run_sql_gate(sql: str, *, analytics, user, sys_conn, allowed, routing: _BqRouting) -> _LocalGate:
+def _run_sql_gate(
+    sql: str, *, analytics, user, sys_conn, allowed, routing: _BqRouting, input_names: frozenset[str] = frozenset()
+) -> _LocalGate:
     gate = _LocalGate(
-        _sql_gate_verdict(sql, analytics=analytics, user=user, sys_conn=sys_conn, allowed=allowed),
+        _sql_gate_verdict(
+            sql, analytics=analytics, user=user, sys_conn=sys_conn, allowed=allowed, input_names=input_names
+        ),
         skipped=routing.skips_local_gate,
     )
     if not routing.skips_local_gate:
@@ -4509,7 +4730,7 @@ def _databricks_remote_plan(sql: str, sql_lower: str, sys_conn, user, allowed):
     try:
         engine = resolve_single_engine(referenced_remote_rows(sql, sql_lower))
     except CrossEngineError as exc:
-        raise HTTPException(status_code=400, detail=exc.detail())
+        raise HTTPException(status_code=400, detail=exc.detail()) from exc
     if engine != "databricks":
         return None
 
@@ -4563,12 +4784,14 @@ def _databricks_remote_plan(sql: str, sql_lower: str, sys_conn, user, allowed):
         )
 
     default_catalog = str(settings.get("catalog") or "")
+    dbx_admin, dbx_accessible = _direct_path_caller(user, sys_conn, allowed)
+    dbx_allowed = list(dbx_accessible) if dbx_accessible is not None else None
     try:
         name_lookups, blocked = guardrail_inputs(
             sql,
             sql_lower,
-            allowed=allowed,
-            is_admin=_caller_is_unrestricted_admin(user, sys_conn),
+            allowed=dbx_allowed,
+            is_admin=dbx_admin,
             default_catalog=default_catalog,
         )
         if blocked is not None:
@@ -4578,7 +4801,7 @@ def _databricks_remote_plan(sql: str, sql_lower: str, sys_conn, user, allowed):
             raise HTTPException(status_code=status, detail=blocked)
         native_sql = rewrite_to_native(sql, name_lookups, default_catalog)
     except DatabricksRemoteError as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.detail())
+        raise HTTPException(status_code=exc.status, detail=exc.detail()) from exc
 
     return {
         "sql": native_sql,
@@ -5069,7 +5292,7 @@ def _apply_databricks_policies(plan: dict, sql: str, principal, *, expected_ids=
     except _PolicyResolutionFailed as exc:
         raise PolicyError(exc.table_id) from exc
     except DatabricksRemoteError as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.detail())
+        raise HTTPException(status_code=exc.status, detail=exc.detail()) from exc
 
     plan["sql"] = native_sql
     # The entries are already in the API's shape (see `_databricks_policy_resolver`);
@@ -5127,7 +5350,7 @@ def _execute_databricks_plan(plan: dict, limit: int, user_id: str, *, timeout_s:
     except PolicyError as exc:
         # §16: a policy failure names the table and nothing else — never the
         # engine's own message, which can quote literals out of the policy body.
-        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
     except QuotaExceededError as exc:
         raise HTTPException(
             status_code=429,
@@ -5138,9 +5361,9 @@ def _execute_databricks_plan(plan: dict, limit: int, user_id: str, *, timeout_s:
                 "limit": exc.limit,
                 "retry_after_seconds": exc.retry_after_seconds,
             },
-        )
+        ) from exc
     except DatabricksRemoteError as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.detail())
+        raise HTTPException(status_code=exc.status, detail=exc.detail()) from exc
 
 
 # `_assert_no_policied_remote_engine` lived here and refused any policied read
@@ -5730,7 +5953,7 @@ def _execute_policied_remote_bq(
             )
         if consume is not None:
             table = consume(table)
-    except (BqQueryTimeout, SourceAccessRefusal):
+    except (BqQueryTimeout, SourceAccessRefusal, SpoolStorageError):
         raise
     except Exception as exc:
         if delegated:
@@ -5782,11 +6005,11 @@ def _materialize_databricks_select(
             raise HTTPException(
                 status_code=400,
                 detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
-            )
+            ) from exc
         except PolicyIdentityUnresolvable as identity_exc:
-            raise HTTPException(status_code=403, detail=identity_exc.detail())
+            raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
         except PolicyError as exc:
-            raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+            raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
         if policy_info is not None:
             policy_info["policied_table_ids"] = list(policied_table_ids)
 
@@ -5809,7 +6032,7 @@ def _materialize_databricks_select(
             _assert_databricks_policy_columns_unique(plan, table.column_names)
             return table
     except PolicyError as exc:
-        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id})
+        raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": exc.table_id}) from exc
     except QuotaExceededError as exc:
         raise HTTPException(
             status_code=429,
@@ -5820,9 +6043,9 @@ def _materialize_databricks_select(
                 "limit": exc.limit,
                 "retry_after_seconds": exc.retry_after_seconds,
             },
-        )
+        ) from exc
     except DatabricksRemoteError as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.detail())
+        raise HTTPException(status_code=exc.status, detail=exc.detail()) from exc
 
 
 @dataclasses.dataclass(frozen=True)
@@ -5885,9 +6108,9 @@ def _estimate_remote_select(
                 raise HTTPException(
                     status_code=400,
                     detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
-                )
+                ) from exc
             except PolicyIdentityUnresolvable as identity_exc:
-                raise HTTPException(status_code=403, detail=identity_exc.detail())
+                raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
             except PolicyError as exc:
                 _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
             query_parameters = bq_query_parameters_from_policy_params(policy_params)
@@ -6251,7 +6474,7 @@ def _bq_quota_and_cap_guard(
             with quota.acquire(user_id):
                 yield None
         except QuotaExceededError as exc:
-            raise _concurrent_slot_http(exc)
+            raise _concurrent_slot_http(exc) from exc
         return
 
     _assert_googlesql_reading_agrees(sql)
@@ -6266,7 +6489,7 @@ def _bq_quota_and_cap_guard(
                 "message": exc.message,
                 **(exc.details or {}),
             },
-        )
+        ) from exc
 
     cap_bytes = _default_remote_query_cap_bytes()
 
@@ -6314,7 +6537,7 @@ def _bq_quota_and_cap_guard(
                             "message": exc.message,
                             **(exc.details or {}),
                         },
-                    )
+                    ) from exc
                 # Log the rejected SQL itself. Dry-run BQ jobs are not
                 # retained by BigQuery, so once the request is over this
                 # WARNING is the ONLY surviving evidence of what BQ was
@@ -6341,7 +6564,7 @@ def _bq_quota_and_cap_guard(
                                 "message": exc2.message,
                                 **(exc2.details or {}),
                             },
-                        )
+                        ) from exc2
                     raise HTTPException(
                         status_code=400,
                         detail={
@@ -6368,7 +6591,7 @@ def _bq_quota_and_cap_guard(
                             "underlying": exc.message,
                             "underlying_original": exc2.message,
                         },
-                    )
+                    ) from exc2
 
             # Distribute the total to dry_run_set so the caller's
             # `record_bytes(sum(...))` stays correct. Per-table breakdown
@@ -6406,7 +6629,7 @@ def _bq_quota_and_cap_guard(
         # Only KIND_CONCURRENT can land here (daily-budget already mapped
         # above; record_bytes never raises). Map to 429 with structured
         # detail consistent with the daily-budget shape.
-        raise _concurrent_slot_http(exc)
+        raise _concurrent_slot_http(exc) from exc
 
 
 def _check_daily_budget_http(quota, user_id: str) -> None:
@@ -6422,7 +6645,7 @@ def _check_daily_budget_http(quota, user_id: str) -> None:
                 "limit": exc.limit,
                 "retry_after_seconds": exc.retry_after_seconds,
             },
-        )
+        ) from exc
 
 
 def _quota_exceeded_http(exc: QuotaExceededError) -> HTTPException:
@@ -6575,9 +6798,9 @@ def run_remote_select_to_arrow(
                     "table": exc.table_id,
                     "fix": "rename your CTE",
                 },
-            )
+            ) from exc
         except PolicyIdentityUnresolvable as identity_exc:
-            raise HTTPException(status_code=403, detail=identity_exc.detail())
+            raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
         except PolicyError as exc:
             _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
 
@@ -6599,7 +6822,7 @@ def run_remote_select_to_arrow(
         try:
             _engine = resolve_single_engine(referenced_remote_rows(sql, sql_lower))
         except CrossEngineError as exc:
-            raise HTTPException(status_code=400, detail=exc.detail())
+            raise HTTPException(status_code=400, detail=exc.detail()) from exc
         if _engine == "databricks":
             if not bq_routing.databricks:
                 local_gate.enforce()
@@ -6764,9 +6987,9 @@ def run_remote_select_to_arrow(
                             "table": exc.table_id,
                             "fix": "rename your CTE",
                         },
-                    )
+                    ) from exc
                 except PolicyIdentityUnresolvable as identity_exc:
-                    raise HTTPException(status_code=403, detail=identity_exc.detail())
+                    raise HTTPException(status_code=403, detail=identity_exc.detail()) from identity_exc
                 except PolicyError as exc:
                     _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
             else:
@@ -6851,6 +7074,8 @@ def run_remote_select_to_arrow(
                 except HTTPException:
                     # Don't re-wrap structured rejections raised below (RBAC,
                     # SELECT-only, registry) — let them propagate.
+                    raise
+                except SpoolStorageError:
                     raise
                 except BqAccessError:
                     # #752: the labeled client.query path raises BqAccessError with

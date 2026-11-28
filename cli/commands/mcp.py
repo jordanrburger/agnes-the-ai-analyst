@@ -65,7 +65,7 @@ def _run_stdio_server() -> None:
             f"Details: {exc}",
             err=True,
         )
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
 
     run()
 

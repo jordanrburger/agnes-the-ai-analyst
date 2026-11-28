@@ -162,8 +162,8 @@ async def create_memory_domain(
             status=payload.status or "prod",
             created_by=user.get("email") or user["id"],
         )
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        raise HTTPException(status_code=409, detail="slug_exists")
+    except (duckdb.ConstraintException, sa_exc.IntegrityError) as exc:
+        raise HTTPException(status_code=409, detail="slug_exists") from exc
     _audit(
         conn,
         user["id"],

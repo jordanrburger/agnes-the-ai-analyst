@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 import uuid
 
@@ -172,7 +173,7 @@ class TestRecording:
 
         env["runner"].status = lambda slug: {"container": "running", "ready": True}
         r = env["client"].get(f"/api/data-apps/{env['slug']}/readiness", headers=_auth(env["owner_token"]))
-        assert r.json() == {"state": "running", "ready": True}
+        assert r.json() == {"state": "running", "ready": True, "checked": True}
 
         rows = _list(env).json()["deployments"]
         assert len(rows) == 1
@@ -200,7 +201,7 @@ class TestRecording:
             data_apps_api.release_op_lease(env["slug"], holder)
 
         r = env["client"].get(f"/api/data-apps/{env['slug']}/readiness", headers=_auth(env["owner_token"]))
-        assert r.json() == {"state": "running", "ready": True}
+        assert r.json() == {"state": "running", "ready": True, "checked": True}
         rows = _list(env).json()["deployments"]
         assert rows[0]["state"] == "succeeded"
 
@@ -454,6 +455,92 @@ class TestRollback:
         target = _list(env).json()["deployments"][0]
         resp = _approve(env, target["id"], token=env["other_token"])
         assert resp.status_code == 403
+
+
+def _params(row):
+    value = row["params"]
+    return json.loads(value) if isinstance(value, str) else value
+
+
+def _rollback(env, deployment_id, token=None, **body):
+    return env["client"].post(
+        f"/api/data-apps/{env['slug']}/deployments/{deployment_id}/rollback",
+        json=body or None,
+        headers=_auth(token or env["owner_token"]),
+    )
+
+
+class TestApproveAndRollBack:
+    def test_one_call_approves_and_rolls_back_with_both_audited_as_the_caller(self, env):
+        from src.repositories import audit_repo
+
+        first, _second = _two_deploys(env)
+        target = _list(env).json()["deployments"][-1]
+        assert target["approval_state"] == "draft"
+        resp = _rollback(env, target["id"], approve=True)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["deployed_sha"] == first
+        rows = {d["id"]: d for d in _list(env).json()["deployments"]}
+        assert rows[target["id"]]["approval_state"] == "final"
+        approvals, _ = audit_repo().query(action="data_app.deployment_approve", limit=10)
+        rollbacks, _ = audit_repo().query(action="data_app.rollback", limit=10)
+        assert [r["user_id"] for r in approvals] == ["owner1"]
+        assert [r["user_id"] for r in rollbacks] == ["owner1"]
+        assert _params(approvals[0])["deployment_id"] == target["id"]
+        assert _params(approvals[0])["with_rollback"] is True
+
+    def test_without_the_flag_an_unapproved_target_is_still_refused(self, env):
+        _two_deploys(env)
+        target = _list(env).json()["deployments"][-1]
+        resp = _rollback(env, target["id"], approve=False)
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == "rollback_target_not_approved"
+
+    def test_a_rollback_that_fails_takes_the_approval_back(self, env):
+        from src.repositories import audit_repo
+
+        _two_deploys(env)
+        target = _list(env).json()["deployments"][-1]
+        env["runner"].fail_up = True
+        resp = _rollback(env, target["id"], approve=True)
+        assert resp.status_code == 502, resp.text
+        rows = {d["id"]: d for d in _list(env).json()["deployments"]}
+        assert rows[target["id"]]["approval_state"] == "draft"
+        revoked, _ = audit_repo().query(action="data_app.deployment_unapprove", limit=10)
+        assert [r["user_id"] for r in revoked] == ["owner1"]
+        assert _params(revoked[0])["reason"] == "rollback_failed"
+
+    def test_a_refused_rollback_never_approves(self, env):
+        from src.repositories import audit_repo, data_app_deployments_repo
+
+        _commit(env["slug"], env["data_dir"], "one")
+        _deploy(env)
+        repo = data_app_deployments_repo()
+        ghost = repo.begin(
+            app_id=env["app_id"],
+            sha="f" * 40,
+            mode="prod",
+            ref="main",
+            trigger="manual",
+            triggered_by="x",
+            rollback_of=None,
+            keep=50,
+        )
+        repo.finish(ghost["id"], state="succeeded")
+        resp = _rollback(env, ghost["id"], approve=True)
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == "rollback_sha_unavailable"
+        assert repo.get(env["app_id"], ghost["id"])["approval_state"] == "draft"
+        approvals, _ = audit_repo().query(action="data_app.deployment_approve", limit=10)
+        assert approvals == []
+
+    def test_a_stranger_cannot_approve_by_rolling_back(self, env):
+        _two_deploys(env)
+        target = _list(env).json()["deployments"][-1]
+        resp = _rollback(env, target["id"], token=env["other_token"], approve=True)
+        assert resp.status_code == 403
+        rows = {d["id"]: d for d in _list(env).json()["deployments"]}
+        assert rows[target["id"]]["approval_state"] == "draft"
 
 
 class TestUnapprove:

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -59,6 +60,9 @@ _REASONS: dict[str, str] = {
     "report_action_outcome": "You ran this report action",
     "artifact_expiry": "You own or edit this artifact",
     "artifact_access_end": "You own this artifact",
+    "artifact_data_approval": "An admin allowed you the numbers of an artifact",
+    "artifact_data_approval_revoked": "You own this artifact",
+    "artifact_public_link_admin_off": "You own this artifact",
     "workflow_task": "A workflow step is waiting for your answer",
     "workflow_approval": "A workflow action is waiting for your approval",
     "workflow_consent_request": "A workflow asks you to lend your agent or connection",
@@ -69,7 +73,6 @@ _REASONS: dict[str, str] = {
     "computer_hand_request": "An agent on your computer needs you to take over",
     "agent_question_expired": "You own this agent",
     "agent_question_late_answer": "You own this agent",
-    "agent_exchange_reply": "Your agent asked another person's agent",
     "store_verification": "You published this item",
     "store_submission": "You submitted this item",
     "corporate_memory_pending": "You review Corporate Memory as an admin",
@@ -79,6 +82,8 @@ _REASONS: dict[str, str] = {
     "certification_request_resolved": "You asked for or voted on this certification request",
     "data_request_resolved": "You reported that this data was missing",
     "admin_queue": "You are an admin on this instance",
+    "admin_change_request": "Your chat asked to make an admin change",
+    "admin_changes_made": "Your chat made admin changes",
     "sharepoint_crawl_overdue": "You are an admin on this instance",
     "service_account_token_expiry": "You are an admin on this instance",
     "service_problem": "You are an admin on this instance",
@@ -106,25 +111,36 @@ _REASONS: dict[str, str] = {
     "decision_request_draft": "Your agent drafted this decision request",
     "decision_request_resolved": "You asked for or voted on this decision",
     "metric_owner": "You own this metric",
+    "certified_query_recertified": "You own artifacts that use this certified query",
     "knowledge_report": "You own or decide for this Knowledge item",
     "knowledge_report_resolved": "You reported a problem with a Knowledge item",
     "semantic_sync_prune_skipped": "You are an admin on this instance",
     "memory_curator": "You curate this memory area",
     "memory_question_ask": "You may know the answer to a question people asked",
+    "memory_owner_digest": "You curate or decide for a memory area",
     "open_question_resolved": "You asked this question",
+    "decision_offer_asked": "A colleague asked you to settle what Agnes knows",
+    "decision_offer_answered": "You asked a colleague to settle this",
+    "decision_offer_disagreed": "You curate this memory area",
+    "decision_offer_fact_check": "You curate this memory area",
     "memory_curator_role": "Your group was given curation of this memory area",
     "issue_responder": "Your group responds to this report",
     "issue_responder_reply": "Your group responds to this report",
-    "help_record": "An agent recorded that it helped you",
+    "help_record": "Agnes asks whether an agent helped you",
     "directory_correction_decided": "You reported a correction to the directory",
-    "capability_evidence": "Someone did work for you and Agnes asks whether it helped",
+    "directory_correction_confirm": "Someone reported a wrong place in the directory for a person on your team",
+    "capability_evidence": "Agnes asks whether someone who did work for you helped",
     "capability_proposal": "People confirmed work you did, so Agnes proposes a Capability",
     "issue_connector_paused": "You are an admin on this instance",
-    "monitoring_finding": "You follow this indicator",
+    "monitoring_finding": "You pinned or follow this number",
+    "chat_approval": "Your conversation is waiting for your approval",
+    "chat_question": "Your conversation is waiting for your answer",
+    "data_app_signal": "An app you follow reports something that needs a person",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
         "admin_queue",
+        "admin_change_request",
         "collaborative_session_question",
         "collaborative_session_invitation",
         "artifact_access_request",
@@ -151,6 +167,9 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "knowledge_report",
         "memory_curator",
         "memory_question_ask",
+        "decision_offer_asked",
+        "decision_offer_disagreed",
+        "decision_offer_fact_check",
         "issue_responder",
         "issue_responder_reply",
         "issue_connector_paused",
@@ -159,11 +178,33 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "help_record",
         "capability_evidence",
         "capability_proposal",
+        "directory_correction_confirm",
         "monitoring_finding",
+        "chat_approval",
+        "chat_question",
+        "data_app_signal",
+    }
+)
+UPKEEP_KINDS: frozenset[str] = frozenset(
+    {
+        "admin_queue",
+        "connection_access_request",
+        "sharepoint_crawl_overdue",
+        "service_account_token_expiry",
+        "service_problem",
+        "semantic_sync_prune_skipped",
+        "issue_connector_paused",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")
-_EMPTY_BELL = {"unread": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
+_EMPTY_BELL = {
+    "unread": 0,
+    "needs_you": 0,
+    "needs_you_new": 0,
+    "needs_you_badge": 0,
+    "needs_fixing": 0,
+    "updates_unread": 0,
+}
 _WALLET_KIND_PREFIXES = ("access.", "purchase.", "wallet.", "allowance.", "merchant.")
 _DEFAULT_REASON = "Agnes sent this to you"
 
@@ -260,7 +301,14 @@ def inbox_envelope(payload: dict) -> dict[str, Any] | None:
     }
 
 
-def record_in_inbox(user: str, payload: dict, *, reopen: bool = False) -> bool:
+def record_in_inbox(
+    user: str,
+    payload: dict,
+    *,
+    reopen: bool = False,
+    visible_after: datetime | None = None,
+    expires_at: datetime | None = None,
+) -> bool:
     """Store the item; False only when the inbox already held this ``event_key``
     (a repeat of something the person already has), so the caller can skip the
     live toast too. Every other outcome, including a failed write, is True."""
@@ -277,7 +325,7 @@ def record_in_inbox(user: str, payload: dict, *, reopen: bool = False) -> bool:
         if reopen:
             repo.upsert_rolling(user_id=user, rearm=False, **envelope)
         else:
-            return repo.add(user_id=user, **envelope) is not False
+            return repo.add(user_id=user, visible_after=visible_after, expires_at=expires_at, **envelope) is not False
     except Exception:
         logger.warning("notification inbox write failed for %s (%s)", user, envelope["kind"], exc_info=True)
         from app.observability.metrics import record_notification_inbox_failure
@@ -290,17 +338,24 @@ def needs_you(row: dict[str, Any]) -> bool:
     return row.get("kind") in NEEDS_YOU_KINDS and row.get("resolved_at") is None
 
 
+def is_upkeep(row: dict[str, Any]) -> bool:
+    return row.get("kind") in UPKEEP_KINDS
+
+
+def inbox_counts(user_id: str) -> dict[str, int]:
+    from src.repositories import notifications_inbox_repo
+
+    return notifications_inbox_repo().counts(user_id, sorted(NEEDS_YOU_KINDS), sorted(UPKEEP_KINDS))
+
+
 def bell_counts(user_id: str) -> dict[str, int]:
     try:
-        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+        from src.repositories import RequiresPostgresBackend
 
         try:
-            repo = notifications_inbox_repo()
+            return inbox_counts(user_id)
         except RequiresPostgresBackend:
             return dict(_EMPTY_BELL)
-        from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS
-
-        return repo.counts(user_id, sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
     except Exception:
         logger.warning("notification bell counts failed for %s", user_id, exc_info=True)
         return dict(_EMPTY_BELL)
@@ -343,7 +398,7 @@ def admin_signal_count(user: dict | None, *, wait: bool = True) -> int:
 def with_agents(counts: dict[str, int], agents: int, signals: int = 0) -> dict[str, int]:
     return {
         **counts,
-        "needs_you": int(counts.get("needs_you") or 0) + agents + signals,
+        "needs_you": int(counts.get("needs_you") or 0) + agents,
         "agents_need_you": agents,
         "admin_signals": signals,
     }
@@ -415,6 +470,7 @@ def resolve_target_notifications(
     user_id: str | None = None,
     except_event_key: str | None = None,
     by_user_id: str | None = None,
+    resolved_at: datetime | None = None,
 ) -> None:
     try:
         from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
@@ -424,7 +480,14 @@ def resolve_target_notifications(
         except RequiresPostgresBackend:
             return
         repo.resolve_target(
-            kind, target_type, target_id, clip_text(resolution, INBOX_TITLE_MAX), user_id, except_event_key, by_user_id
+            kind,
+            target_type,
+            target_id,
+            clip_text(resolution, INBOX_TITLE_MAX),
+            user_id,
+            except_event_key,
+            by_user_id,
+            resolved_at=resolved_at,
         )
     except Exception:
         logger.warning("notification resolve failed for %s %s:%s", kind, target_type, target_id, exc_info=True)

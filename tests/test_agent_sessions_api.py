@@ -209,25 +209,6 @@ def _create_agentless_session(user_email: str = "owner@test.com") -> str:
     return session.id
 
 
-def _create_co_session() -> str:
-    """An agent-less CO-session (`is_co_session=TRUE`). Out of scope by
-    design — a separate authority model — so it must keep 404ing."""
-    from app.chat.types import Surface
-    from src.repositories import chat_session_repo
-
-    repo = chat_session_repo()
-    source = repo.create_session(user_email="owner@test.com", surface=Surface.WEB)
-    co = repo.fork_session_as_co_session(
-        source.id,
-        owner_email="owner@test.com",
-        owner_user_id="owner1",
-        invitee_email="other@test.com",
-        invitee_user_id="other1",
-    )
-    assert co.agent_id is None and co.is_co_session
-    return co.id
-
-
 #: Every route under `/api/v1/sessions/{id}` — `(method, path template, body)`.
 #: The denial matrix asserts the SAME status and body on all of them.
 _SESSION_ROUTES = [
@@ -869,19 +850,44 @@ class _AnsweringManager(FakeManager):
         self.delivery = delivery if delivery is not None else Delivery(DeliveryOutcome.ACCEPTED_LOCAL)
         self.approvals: list[tuple] = []
         self.questions: list[tuple] = []
+        self.keys: list[str | None] = []
+        self.surfaces: list[str] = []
 
     async def deliver_approval_decision(
-        self, chat_id, request_id, decision, *, sender_email=None, by_person=False, by_agent=False
+        self,
+        chat_id,
+        request_id,
+        decision,
+        *,
+        sender_email=None,
+        by_person=False,
+        by_agent=False,
+        idempotency_key=None,
+        answered_from="unknown",
     ):
         from app.chat.manager import Delivery, DeliveryOutcome
 
         if by_agent:
             return Delivery(DeliveryOutcome.FAILED, "person_required")
         self.approvals.append((chat_id, request_id, decision, sender_email))
+        self.keys.append(idempotency_key)
+        self.surfaces.append(answered_from)
         return self.delivery
 
-    async def deliver_question_answer(self, chat_id, request_id, *, answers=None, dismissed=False, sender_email=None):
+    async def deliver_question_answer(
+        self,
+        chat_id,
+        request_id,
+        *,
+        answers=None,
+        dismissed=False,
+        sender_email=None,
+        idempotency_key=None,
+        answered_from="unknown",
+    ):
         self.questions.append((chat_id, request_id, answers, dismissed, sender_email))
+        self.keys.append(idempotency_key)
+        self.surfaces.append(answered_from)
         return self.delivery
 
 
@@ -990,6 +996,27 @@ def test_approval_route_never_returns_409_for_a_second_answer(env, monkeypatch):
         )
         assert r.status_code == 202
     assert len(manager.approvals) == 2
+
+
+def test_answer_routes_thread_the_idempotency_key_and_refuse_a_reused_one_with_409(env, monkeypatch):
+    from app.chat.manager import Delivery, DeliveryOutcome
+
+    session_id = _create_session(env, monkeypatch)
+    manager = _AnsweringManager()
+    _patch_manager(monkeypatch, manager)
+    headers = {**_auth(env["owner_token"]), "Idempotency-Key": "k-1", "X-Agnes-Client": "iPhone"}
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/approvals/appr-1", json={"decision": "allow"}, headers=headers
+    )
+    assert r.status_code == 202
+    assert manager.keys == ["k-1"]
+    assert manager.surfaces == ["iphone"]
+
+    manager.delivery = Delivery(DeliveryOutcome.FAILED, "idempotency_key_reused")
+    for path, body in (("approvals/appr-1", {"decision": "deny"}), ("questions/ques-1", {"dismissed": True})):
+        r = env["client"].post(f"/api/v1/sessions/{session_id}/{path}", json=body, headers=headers)
+        assert r.status_code == 409, path
+        assert r.json()["detail"]["code"] == "idempotency_key_reused"
 
 
 def test_question_route_accepts_answers(env, monkeypatch):
@@ -2634,19 +2661,6 @@ def test_a_denied_caller_touches_neither_the_object_store_nor_the_memory_repo(en
     assert manager.attached == []
 
 
-@pytest.mark.parametrize("method,path,body", _SESSION_ROUTES)
-def test_an_agentless_co_session_is_404_for_its_own_creator(env, monkeypatch, method, path, body):
-    """Co-sessions carry a different authority model (the broker mints a
-    participant-intersection JWT) and are explicitly out of scope."""
-    _patch_manager(monkeypatch, FakeManager())
-    sid = _create_co_session()
-
-    r = _call(env["client"], method, path.format(sid=sid), body, env["owner_token"])
-
-    assert r.status_code == 404, (method, path, r.text)
-    assert r.json()["detail"]["code"] == "session_not_found"
-
-
 def test_agent_bound_sessions_keep_their_old_404s(env, monkeypatch):
     """Regression pin for the restructured branch: an agent-bound session
     whose agent was soft-deleted, and a foreign caller on a healthy
@@ -2669,18 +2683,18 @@ def test_agent_bound_sessions_keep_their_old_404s(env, monkeypatch):
 
 
 def test_a_restricted_principal_is_404_on_an_agentless_session(env):
-    """A `SessionPrincipal` (co-drive credential) carries no single owner
+    """A `AgentPrincipal` (co-drive credential) carries no single owner
     identity — hard-denied before the session row is even read."""
     from types import SimpleNamespace
 
     from fastapi import HTTPException
 
     from app.api.agent_sessions import require_session_principal
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
     from src.db import get_system_db
 
     sid = _create_agentless_session()
-    principal = SessionPrincipal("co1", ["owner1"], ["owner@test.com"], {})
+    principal = AgentPrincipal(session_id="co1", agent_id="agent-restricted", owner_user_id="owner1", owner_email="owner@test.com", intersection={})
     request = SimpleNamespace(state=SimpleNamespace(token_payload=None))
     conn = get_system_db()
     try:

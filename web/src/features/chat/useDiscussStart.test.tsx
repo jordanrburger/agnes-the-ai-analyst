@@ -22,14 +22,14 @@ const json = (body: unknown, status = 200) =>
     headers: { 'Content-Type': 'application/json' },
   })
 
-const start = (createStatus: number) => {
+const start = (createStatus: number, created: Record<string, unknown> = { id: 'chat-9' }) => {
   const posts: unknown[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     if (req.method === 'POST') {
       posts.push(await req.json())
       return createStatus === 200
-        ? json({ id: 'chat-9' })
+        ? json(created)
         : json({ detail: 'could not create it' }, createStatus)
     }
     return json([])
@@ -38,8 +38,9 @@ const start = (createStatus: number) => {
   const onOpen = vi.fn()
   const onClearLink = vi.fn()
   const intent = intentOf({ data_app: 'sales' })
+  const queryClient = new QueryClient()
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   )
   renderHook(
     () =>
@@ -57,7 +58,7 @@ const start = (createStatus: number) => {
       }),
     { wrapper },
   )
-  return { posts, onOpen, onClearLink }
+  return { posts, onOpen, onClearLink, queryClient }
 }
 
 beforeEach(() => {
@@ -66,6 +67,13 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('data app discuss link', () => {
+  it('keeps the created session subject for the empty chat', async () => {
+    const subject = { kind: 'data_app', title: 'Sales', url: '/apps/detail/sales' }
+    const { onOpen, queryClient } = start(200, { id: 'chat-9', subject })
+    await waitFor(() => expect(onOpen).toHaveBeenCalledWith('chat-9'))
+    expect(queryClient.getQueryData(['chat', 'created-subject', 'chat-9'])).toEqual(subject)
+  })
+
   it('creates the data-app-discuss session, opens it and clears the link', async () => {
     const { posts, onOpen, onClearLink } = start(200)
     await waitFor(() => expect(onOpen).toHaveBeenCalledWith('chat-9'))

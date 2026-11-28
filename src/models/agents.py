@@ -302,6 +302,7 @@ class AgentSchedule(Base):
     #: ``src/repositories/agent_schedules.py``'s module docstring).
     response_format: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     timezone: Mapped[str | None] = mapped_column(String, nullable=True)
+    home_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
     config_revision: Mapped[int] = mapped_column(Integer, server_default=text("1"), nullable=False)
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=True
@@ -330,6 +331,9 @@ class AgentScheduleProposal(Base):
     target_schedule_id: Mapped[str | None] = mapped_column(String, nullable=True)
     expected_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     before: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    applied_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    applied_in_turn: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
     )
@@ -338,7 +342,7 @@ class AgentScheduleProposal(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('pending', 'applied', 'declined', 'expired', 'superseded')",
+            "status IN ('pending', 'applied', 'declined', 'expired', 'superseded', 'undone')",
             name="ck_agent_schedule_proposals_status",
         ),
         CheckConstraint(
@@ -386,6 +390,7 @@ class AgentRun(Base):
     prompt: Mapped[str] = mapped_column(Text, nullable=False)
     job_id: Mapped[str | None] = mapped_column(String, nullable=True)
     session_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    home_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[str] = mapped_column(String, nullable=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     outcome_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)

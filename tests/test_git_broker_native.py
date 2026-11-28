@@ -271,7 +271,7 @@ def _push_frame(monkeypatch, *, agent_id, git_hosts) -> tuple[dict, list[str]]:
         last_activity=datetime.now(UTC),
     )
     manager = manager_mod.ChatManager(
-        provider=SimpleNamespace(provides_own_credentials=False),
+        provider=SimpleNamespace(),
         workdir_mgr=MagicMock(),
         repo=SimpleNamespace(
             get_session=lambda cid: SimpleNamespace(agent_id=agent_id, relay_protocol_version=RELAY_PROTOCOL_VERSION)

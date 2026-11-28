@@ -48,12 +48,15 @@ from app.agents_model import (
     sharing_summaries,
 )
 from app.api.agent_templates import DESCRIPTION_MAX, AgentTemplateItem
+from app.api._plain_name import plain_name
+from app.middleware.nul_character import NUL_REFUSAL, NulCharacterRefused
 from app.api.agents_builder_shared import AGENT_SLUG_MAX
 from app.api.people_models import AgentAccountability
 from app.auth.access import (
     _allowed_ids_for_user,
     is_user_admin,
     require_agent_profiles_enabled,
+    require_resource_access,
     unrestricted_admin_reaches,
 )
 from app.auth.agent_management import (
@@ -89,6 +92,7 @@ from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_cal
 from src.audit_helpers import log_safe
 from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
 from src.corporate_memory.notebook import notebook_reader, notebook_scope
+from src.llm_pricing import answer_model, largest_answer_usd, model_label
 from src.corporate_memory.scope import MemoryReader
 from src.corporate_memory.scope_moves import ScopeMoveRefused, move
 from src.corporate_memory.scope_moves import promote as scope_promote
@@ -121,6 +125,7 @@ from src.repositories import (
     resource_grants_repo,
     store_entities_repo,
     use_pg,
+    user_agent_listings_repo,
     users_repo,
 )
 from src.request_memo import active as memo_active
@@ -276,6 +281,9 @@ class UpdateAgentRequest(BaseModel):
     )
     backup_user_id: str | None = None
     leads_unit: str | None = None
+    responsibilities: (
+        list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]] | None
+    ) = Field(default=None, max_length=10)
     computer: str | None = Field(default=None, max_length=64)
 
 
@@ -313,6 +321,15 @@ class CreateAgentTokenRequest(BaseModel):
 
 def _err(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message})
+
+
+def _refuse_claude_pin(model: str | None) -> None:
+    from app.api.server_config_ai_providers import claude_model_refusal
+    from app.chat.llm_main import NO_CLAUDE
+
+    reason = claude_model_refusal(model)
+    if reason:
+        raise _err(422, NO_CLAUDE, reason)
 
 
 def _require_avatars_enabled() -> None:
@@ -1209,6 +1226,7 @@ def create_agent_profile(
     operation_agent_id: str | None = None,
     modes_all: list[str] | None = None,
 ):
+    _refuse_claude_pin(payload.model)
     with _agent_write_transaction():
         return _create_agent_profile(
             payload,
@@ -1537,12 +1555,15 @@ def _agent_picker_rows(user: dict) -> list[dict[str, Any]]:
                 "slug": r.get("slug"),
                 "name": r.get("name"),
                 "role": r.get("role"),
+                "description": r.get("description"),
                 "greeting": r.get("greeting"),
                 "status": r.get("status"),
                 "is_default": bool(r.get("is_default")),
                 "mine": mine,
                 "initials": agent_initials(r.get("name") or ""),
                 "model": r.get("model") or None,
+                "answer_max_usd": largest_answer_usd(answer_model(r.get("model"))),
+                "answer_model": model_label(answer_model(r.get("model"))),
                 "voice_enabled": str(r["id"]) in voice_enabled_ids,
             }
             if not mine:
@@ -1718,6 +1739,13 @@ class AgentIndexRow(BaseModel):
         default=False,
         description="The agent is its owner's personal agent: the one agent bound to them, never shared.",
     )
+    listed: bool = Field(
+        default=True,
+        description=(
+            "The agent shows in the caller's Agents list. Always true for the caller's own agents; an agent shared "
+            "with them is listed only once they add it (`PUT /api/v1/agents/{agent_id}/listing`)."
+        ),
+    )
     updated_at: str | None = None
     counts: AgentIndexCounts
     ownership: AgentIndexOwnership
@@ -1770,6 +1798,10 @@ class AgentsIndexResponse(BaseModel):
         default=False,
         description="Whether a running agent run can be stopped on this instance.",
     )
+    listing_available: bool = Field(
+        default=False,
+        description="Whether the caller can choose which shared agents their Agents list shows (Postgres only).",
+    )
 
 
 def _ingredient_label(ref: str) -> str:
@@ -1784,6 +1816,7 @@ def _index_row(
     runs: RunStates,
     health: dict[str, dict[str, Any]],
     accountability: dict[str, dict[str, Any]] | None = None,
+    listings: dict[str, bool] | None = None,
 ) -> AgentIndexRow:
     card = d.get("card") if isinstance(d.get("card"), dict) else {}
     ownership = card.get("ownership") or {}
@@ -1810,6 +1843,7 @@ def _index_row(
         deletable=bool((management.get("delete") or {}).get("available")),
         voice_enabled=bool(d.get("voice_enabled")),
         personal_agent=bool(d.get("personal_agent")),
+        listed=_listed(d, listings),
         updated_at=str(d["updated_at"]) if d.get("updated_at") else None,
         counts=AgentIndexCounts(
             **{
@@ -1834,6 +1868,27 @@ def _index_row(
         failed=d["id"] in runs.failed,
         stuck=bool(d.get("mine")) and (health.get(d["id"]) or {}).get("state") == "stuck",
     )
+
+
+def _listed(d: dict[str, Any], listings: dict[str, bool] | None) -> bool:
+    if d.get("mine") or d.get("is_default") or listings is None:
+        return True
+    return listings.get(d["id"], False)
+
+
+def _listings_for(user: dict) -> dict[str, bool] | None:
+    if not use_pg():
+        return None
+    return user_agent_listings_repo().for_user(user["id"], user.get("email") or "")
+
+
+class AgentListingRequest(BaseModel):
+    listed: bool
+
+
+class AgentListingResponse(BaseModel):
+    agent_id: str
+    listed: bool
 
 
 class AvatarLooksResponse(BaseModel):
@@ -1941,6 +1996,31 @@ def reset_agent_avatar(
     return look
 
 
+@router.put(
+    "/{agent_id}/listing",
+    response_model=AgentListingResponse,
+    dependencies=[Depends(require_resource_access(ResourceType.AGENT, "{agent_id}"))],
+)
+def set_agent_listing(
+    agent_id: str,
+    payload: AgentListingRequest,
+    user: dict = Depends(require_session_token),
+) -> AgentListingResponse:
+    """Add an agent shared with the caller to their Agents list, or take it off again.
+
+    Changes only the caller's own list, never the share: an agent left off the list still opens by its link and
+    still runs. The caller's own agents are always listed (400 `own_agent`). Needs a Postgres-backed instance
+    (501 otherwise).
+    """
+    if not use_pg():
+        raise _err(501, "listing_unavailable", "Choosing which shared agents to list needs a Postgres-backed instance")
+    row = _load_agent(agent_id, user, None, require_owner=False)
+    if row.get("owner_user_id") == user["id"] or row.get("is_default"):
+        raise _err(400, "own_agent", "Your own agents are always in your list")
+    listed = user_agent_listings_repo().set_listed(user["id"], row["id"], payload.listed)
+    return AgentListingResponse(agent_id=row["id"], listed=listed)
+
+
 @router.get("/index", response_model=AgentsIndexResponse, dependencies=[Depends(request_memo_scope)])
 def agents_index(
     request: Request,
@@ -1976,13 +2056,19 @@ def agents_index(
         _lap("chat_access")
         places = _accountability(rows, user)
         _lap("accountability")
+        listings = _listings_for(user)
+        _lap("listings")
         body = AgentsIndexResponse(
-            agents=[_index_row(d, names=names, runs=runs, health=health, accountability=places) for d in rows],
+            agents=[
+                _index_row(d, names=names, runs=runs, health=health, accountability=places, listings=listings)
+                for d in rows
+            ],
             attention_total=sum(runs.attention.values()),
             chat_enabled=chat_enabled,
             can_chat=can_chat,
             is_admin=is_admin,
             run_cancel_enabled=run_cancel_enabled(getattr(request.app.state, "chat_config", None)),
+            listing_available=use_pg(),
         )
         _lap("build")
     finally:
@@ -2021,8 +2107,8 @@ def _attach_sharing(out: dict[str, Any], user: dict, auth: Any) -> None:
             out["card"]["sharing"] = summary[out["id"]]
 
 
-@router.get("/{agent_id}")
-async def get_agent(
+@router.get("/{agent_id}", dependencies=[Depends(request_memo_scope)])
+def get_agent(
     agent_id: str,
     user: dict = Depends(require_session_or_user_pat(allow_stack_surface=True)),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -2042,6 +2128,7 @@ async def get_agent(
     capabilities = _capabilities(row["id"], user["id"])
     if capabilities is not None:
         out["capabilities"] = capabilities
+    _attach_responsibilities(out, row["id"])
     # Detail view carries the scope items so callers (the CLI's replace-not-
     # merge warning, the wiring runbooks) can see what a scope PUT would drop
     # without a second bespoke endpoint. List view stays lean.
@@ -2122,8 +2209,13 @@ class AgentReachResponse(BaseModel):
     )
 
 
-@router.get("/{agent_id}/reach", response_model=AgentReachResponse, response_model_exclude_unset=True)
-async def get_agent_reach(
+@router.get(
+    "/{agent_id}/reach",
+    response_model=AgentReachResponse,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(request_memo_scope)],
+)
+def get_agent_reach(
     agent_id: str,
     user: dict = Depends(require_session_or_user_pat(allow_stack_surface=True)),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -2208,7 +2300,10 @@ def _checked_agent_computer(before: dict[str, Any], supplied: dict[str, Any], us
     if "computer" not in supplied or supplied["computer"] is None:
         return None
     from app.api.agent_settings_fields import checked_computer
+    from src.computers.config import enabled as computers_enabled
 
+    if not computers_enabled():
+        raise HTTPException(status_code=404, detail="computers_disabled")
     if str(before.get("owner_user_id")) != str(user["id"]):
         raise _err(403, "agent_not_owned", "Only the agent's owner can choose its computer")
     return checked_computer(supplied["computer"], str(user["id"]))
@@ -2224,9 +2319,13 @@ async def update_agent(
     before = _load_agent(agent_id, user, conn, require_owner=True)
 
     supplied = payload.model_dump(exclude_unset=True)
+    if "model" in supplied and supplied["model"] != before.get("model"):
+        _refuse_claude_pin(supplied["model"])
     if "slug" in supplied:
         raise _err(400, "slug_immutable", "slug cannot be changed after creation")
     place_requested = _requested_place(supplied, before, user)
+    responsibilities = _requested_responsibilities(supplied, before, user)
+    responsibilities_change_id: str | None = None
     refuse_restricted_control_fields(user, set(supplied))
     if before["owner_user_id"] != user["id"] and user.get("credential_surface") not in (None, "all"):
         raise _err(403, "agent_not_owned", "Only the owner can edit this agent with this credential")
@@ -2460,6 +2559,26 @@ async def update_agent(
 
         apply_place(before, place_values, user["id"])
         _audit(user["id"], "agent.update", agent_id, {"fields": sorted(place_requested)})
+    if responsibilities is not None:
+        from app.api.agent_settings_changes import _agent_lock, record_owner_responsibilities
+        from src.people.agent_responsibilities import apply_responsibilities, origins_of, texts_of
+
+        with _agent_lock(agent_id):
+            held, origins = texts_of(agent_id), origins_of(agent_id)
+            apply_responsibilities(agent_id, responsibilities, user["id"], None)
+            try:
+                responsibilities_change_id = record_owner_responsibilities(
+                    agent_id, user["id"], held, origins, responsibilities
+                )
+            except Exception:
+                apply_responsibilities(agent_id, held, user["id"], None, origins)
+                raise
+        _audit(
+            user["id"],
+            "agent.update",
+            agent_id,
+            {"fields": ["responsibilities"], "counts": {"responsibilities": len(responsibilities)}},
+        )
     if computer is not None:
         from app.api.agent_settings_fields import apply_computer
 
@@ -2477,7 +2596,34 @@ async def update_agent(
     places = _accountability([updated], user) if updated else None
     if places and agent_id in places:
         out["accountability"] = places[agent_id]
+    _attach_responsibilities(out, agent_id)
+    if responsibilities_change_id:
+        out["responsibilities_change_id"] = responsibilities_change_id
     return out
+
+
+def _requested_responsibilities(supplied: dict[str, Any], before: dict[str, Any], user: dict) -> list[str] | None:
+    if "responsibilities" not in supplied:
+        return None
+    asked = supplied.pop("responsibilities")
+    if asked is None:
+        return None
+    from app.api.people_gate import require_people_for_agent_route
+
+    require_people_for_agent_route()
+    if before.get("owner_user_id") != user["id"]:
+        raise _err(403, "agent_not_owned", "Only the owner can change what this agent answers for")
+    return list(dict.fromkeys(asked))
+
+
+def _attach_responsibilities(out: dict[str, Any], agent_id: str) -> None:
+    from src.people.switch import people_enabled
+
+    if not use_pg() or not people_enabled():
+        return
+    from src.people.agent_responsibilities import responsibilities_view
+
+    out["responsibilities"] = responsibilities_view([agent_id]).get(agent_id, [])
 
 
 def _requested_place(supplied: dict[str, Any], before: dict[str, Any], user: dict) -> dict[str, Any]:
@@ -2679,6 +2825,7 @@ async def duplicate_agent(
     row = _load_agent(agent_id, user, conn, require_owner=False)
     if row.get("is_default"):
         raise _err(400, "default_agent_not_duplicable", "the default agent cannot be duplicated")
+    await run_in_threadpool(_refuse_claude_pin, row.get("model"))
 
     scope = await run_in_threadpool(lambda: agents_repo().get_scope(agent_id))
     knowledge_ids = [str(k) for k in (_decode(row.get("knowledge"), []) or [])]
@@ -3203,9 +3350,12 @@ async def create_agent_token(
             "to be 'selected' — never for 'all'-mode agents",
         )
 
-    name = payload.name.strip()
-    if not name:
-        raise _err(400, "invalid_name", "name is required")
+    try:
+        name = plain_name(payload.name)
+    except HTTPException as refused:
+        raise _err(refused.status_code, "invalid_name", str(refused.detail)) from None
+    except NulCharacterRefused:
+        raise _err(422, "invalid_name", NUL_REFUSAL["detail"]) from None
     if payload.expires_in_days is not None and payload.expires_in_days <= 0:
         raise _err(400, "invalid_expiry", "expires_in_days must be a positive integer")
     if payload.expires_in_days is not None and payload.expires_in_days > 3650:

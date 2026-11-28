@@ -1,6 +1,23 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { fn } from 'storybook/test'
 import { FlowDiagram } from './FlowDiagram'
-import { EDGES, LANED_NODES, LANES, NODES, RUN, SPLIT_EDGES, SPLIT_NODES } from './fixtures/flow'
+import {
+  DECISION_EDGES,
+  DECISION_NODES,
+  EDGES,
+  EDIT_EDGES,
+  EDIT_NODES,
+  EDIT_PROBLEMS,
+  LANED_NODES,
+  LANES,
+  LONG_EDGES,
+  LONG_NODES,
+  LONG_RUN,
+  LONG_TEXT_EDGES,
+  LONG_TEXT_NODES,
+  NODES,
+  RUN,
+} from './fixtures/flow'
 
 const meta = {
   title: 'Patterns/FlowDiagram',
@@ -25,19 +42,120 @@ export const Narrow: Story = {
   ],
 }
 
-export const Lanes: Story = { args: { nodes: LANED_NODES, lanes: LANES } }
+export const Lanes: Story = { args: { nodes: LANED_NODES, lanes: LANES, wrap: true } }
 
 export const LanesWithRun: Story = {
-  args: { nodes: LANED_NODES, lanes: LANES, statuses: RUN, selectedId: 'ask' },
+  args: { nodes: LANED_NODES, lanes: LANES, wrap: true, statuses: RUN, selectedId: 'ask' },
 }
 
-export const LanesAcrossBrackets: Story = {
-  args: { nodes: SPLIT_NODES, edges: SPLIT_EDGES, lanes: LANES },
+export const Wrapped: Story = {
+  args: { nodes: LONG_NODES, edges: LONG_EDGES, lanes: LANES, wrap: true },
 }
 
-export const LanesNarrow: Story = {
-  args: { nodes: LANED_NODES, lanes: LANES },
+export const Stacked: Story = {
+  args: { nodes: LANED_NODES, lanes: LANES, wrap: true, stack: true },
+}
+
+export const WrappedWithRun: Story = {
+  args: {
+    nodes: LONG_NODES,
+    edges: LONG_EDGES,
+    lanes: LANES,
+    wrap: true,
+    statuses: LONG_RUN,
+    selectedId: 's6',
+  },
+}
+
+export const LongText: Story = {
+  args: {
+    nodes: LONG_TEXT_NODES,
+    edges: LONG_TEXT_EDGES,
+    lanes: LANES,
+    wrap: true,
+    onOpen: fn(),
+    cardMenu: () => [{ label: 'Delete', danger: true, onSelect: picked }],
+  },
+}
+
+export const WrappedDecision: Story = {
+  args: { nodes: DECISION_NODES, edges: DECISION_EDGES, lanes: LANES, wrap: true },
+  decorators: [
+    (Story) => (
+      <div style={{ maxWidth: 760 }}>
+        <Story />
+      </div>
+    ),
+  ],
+}
+
+export const WrappedNarrow: Story = {
+  args: { nodes: LONG_NODES, edges: LONG_EDGES, lanes: LANES, wrap: true },
   decorators: Narrow.decorators,
+}
+
+const STEPS = new Set(['read', 'decide', 'ask', 'fan', 'left', 'right', 'notify'])
+const picked = fn()
+const DROPS = [
+  'add-start',
+  'add-read',
+  'add-problem',
+  'add-ask',
+  'add-decide',
+  'add-fan',
+  'add-notify',
+]
+const around = (id: string) =>
+  new Set(
+    EDIT_EDGES.filter((edge) => edge.from === id || edge.to === id).flatMap((edge) => [
+      edge.insert?.id,
+      edge.to,
+    ]),
+  )
+
+export const Editable: Story = {
+  args: {
+    nodes: EDIT_NODES,
+    edges: EDIT_EDGES,
+    lanes: LANES,
+    wrap: true,
+    selectedId: 'fan',
+    onOpen: fn(),
+    problems: EDIT_PROBLEMS,
+    insertMenu: () => [
+      { label: 'Agent', onSelect: picked },
+      { label: 'Person step', onSelect: picked },
+      { label: 'Action', onSelect: picked },
+      { label: 'Decision', onSelect: picked },
+    ],
+    cardMenu: (id) =>
+      STEPS.has(id)
+        ? [
+            {
+              label: 'Move earlier',
+              disabled: id === 'read',
+              disabledReason: 'It is already the first step',
+              onSelect: picked,
+            },
+            { label: 'Move later', onSelect: picked },
+            { label: 'Move to…', onSelect: picked },
+            { label: 'Delete', danger: true, onSelect: picked },
+          ]
+        : [],
+    moveTargets: (id) => (STEPS.has(id) ? DROPS.filter((drop) => !around(id).has(drop)) : []),
+    onMove: fn(),
+  },
+}
+
+export const Highlighted: Story = {
+  args: {
+    nodes: EDIT_NODES,
+    edges: EDIT_EDGES,
+    lanes: LANES,
+    wrap: true,
+    onOpen: fn(),
+    highlighted: new Set(['ask', 'notify']),
+  },
 }
 
 export const SpaceNavigation: Story = {

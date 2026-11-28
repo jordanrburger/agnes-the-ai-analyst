@@ -34,23 +34,74 @@ def state(row: dict[str, Any]) -> dict[str, Any]:
 def hold(row: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
     if row.get("held_by_user_id"):
         return row
-    updated = computers_repo().update(row["id"], held_by_user_id=str(user["id"]), held_at=datetime.now(UTC))
-    _start_owner_browser(updated)
+    profile = _asking_profile(row)
+    target = _screen_of(row, profile) if profile else None
+    updated = computers_repo().update(
+        row["id"],
+        held_by_user_id=str(user["id"]),
+        held_at=datetime.now(UTC),
+        held_profile=profile if target else None,
+    )
+    if target is None:
+        _start_owner_browser(updated)
     write_audit(
         user_email=user["email"],
         action="computer.hold",
-        details={"computer_id": row["id"], "requested": bool(row.get("hand_requested_at"))},
+        details={
+            "computer_id": row["id"],
+            "requested": bool(row.get("hand_requested_at")),
+            "agent_screen": target.get("view_path") if target else None,
+        },
         user_id=user["id"],
     )
     return updated
 
 
+def _asking_profile(row: dict[str, Any]) -> str | None:
+    from src.computers.config import browser_enabled
+
+    session_id = row.get("hand_request_session_id")
+    if not session_id or not row.get("hand_requested_at") or not browser_enabled():
+        return None
+    from src.computers import screens
+
+    return screens.profile_for_session(str(session_id))
+
+
+def _screen_of(row: dict[str, Any], profile: str) -> dict[str, Any] | None:
+    from src.computers import screens
+
+    for item in screens.screens_for(row):
+        if screens.profile_key(item.get("agent_id")) == profile:
+            return item
+    return None
+
+
+def held_profile(row: dict[str, Any]) -> str | None:
+    from src.computers.config import browser_enabled
+
+    if not row.get("held_by_user_id") or not browser_enabled():
+        return None
+    return row.get("held_profile") or None
+
+
+def held_screen(row: dict[str, Any]) -> dict[str, Any] | None:
+    from src.computers.config import browser_enabled
+
+    profile = held_profile(row)
+    if not profile or not browser_enabled():
+        return None
+    return _screen_of(row, profile)
+
+
 def hand_back(row: dict[str, Any], user: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     session_id = row.get("hand_request_session_id")
-    cleared = {"held_by_user_id": None, "held_at": None, **dict.fromkeys(_REQUEST_FIELDS)}
+    on_agent_screen = held_profile(row) is not None
+    cleared = {"held_by_user_id": None, "held_at": None, "held_profile": None, **dict.fromkeys(_REQUEST_FIELDS)}
     updated = computers_repo().update(row["id"], **cleared)
     recording_id = _stop_recording(row["id"])
-    _request_capture(row["id"])
+    if not on_agent_screen:
+        _request_capture(row["id"])
     write_audit(
         user_email=user["email"],
         action="computer.hand_back",
@@ -62,9 +113,9 @@ def hand_back(row: dict[str, Any], user: dict[str, Any]) -> tuple[dict[str, Any]
 
 
 def _request_capture(computer_id: str) -> None:
-    from src.computers.config import screens_enabled
+    from src.computers.config import browser_enabled
 
-    if not screens_enabled():
+    if not browser_enabled():
         return
     from src.computers import login_store
 
@@ -75,20 +126,20 @@ def _request_capture(computer_id: str) -> None:
 
 
 def _start_owner_browser(row: dict[str, Any]) -> None:
-    from src.computers.config import screens_enabled
-
-    if not screens_enabled():
-        return
     from src.computers import screens
+    from src.computers.config import browser_enabled
 
+    if not browser_enabled():
+        screens.forget_owner_browser(row)
+        return
     screens.start_owner_browser(row)
 
 
 def _stop_recording(computer_id: str) -> str | None:
     from src.computers import teach
-    from src.computers.config import teach_enabled
+    from src.computers.config import browser_enabled
 
-    if not teach_enabled():
+    if not browser_enabled():
         return None
     return teach.stop_for_hand_back(computer_id)
 

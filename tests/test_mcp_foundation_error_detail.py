@@ -136,3 +136,21 @@ def test_null_and_empty_values_stay_in_the_details():
     with pytest.raises(httpx.HTTPStatusError) as exc:
         _raise_for_status_with_detail(r)
     assert str(exc.value) == '409 Conflict — Conflict Details: {"current_revision": null, "current_sha256": ""}'
+
+
+@pytest.mark.parametrize(
+    ("detail", "expected"),
+    [
+        pytest.param("app_quota_exceeded", "403 Forbidden — App quota exceeded. (app_quota_exceeded)", id="bare-code"),
+        pytest.param(
+            {"error": "insufficient_level", "required": "manage"},
+            "403 Forbidden — Insufficient level. (insufficient_level) required: manage",
+            id="error-code-with-fields",
+        ),
+        pytest.param("Admin access required", "403 Forbidden — Admin access required", id="sentence-unchanged"),
+    ],
+)
+def test_a_bare_error_code_reads_as_a_sentence(detail, expected):
+    with pytest.raises(httpx.HTTPStatusError) as exc:
+        _raise_for_status_with_detail(_resp(403, json_body={"detail": detail}))
+    assert str(exc.value) == expected

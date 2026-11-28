@@ -67,6 +67,14 @@ class NotEligible(WorkflowError):
     code = "not_eligible"
 
 
+class OwnerFixed(WorkflowError):
+    code = "instance_workflow_owner_fixed"
+
+
+class OwnerNotPerson(WorkflowError):
+    code = "workflow_owner_not_person"
+
+
 class ApprovalClosed(WorkflowError):
     code = "approval_closed"
 
@@ -77,6 +85,10 @@ class ReasonRequired(WorkflowError):
 
 class TaskClosed(WorkflowError):
     code = "task_closed"
+
+
+class IdempotencyConflict(WorkflowError):
+    code = "idempotency_key_reused"
 
 
 class InvalidAnswer(WorkflowError):
@@ -104,6 +116,16 @@ class ReplayRefused(WorkflowError):
         self.status = status
 
 
+class RerunRefused(WorkflowError):
+    code = "rerun_not_allowed"
+
+    def __init__(self, code: str, message: str, status: int = 409, run_id: str | None = None):
+        super().__init__(message)
+        self.code = code
+        self.status = status
+        self.run_id = run_id
+
+
 class AuthorityRevoked(WorkflowError):
     code = "authority_revoked"
 
@@ -114,6 +136,10 @@ WORKFLOW_PAUSED = "workflow_paused"
 NOT_AUTHORIZED = "not_authorized"
 RUN_TIME_LIMIT = "run_time_limit"
 AUTHORITY_UNAVAILABLE = "authority_unavailable"
+NOT_SENT = "not_sent"
+BLOCKED_TOO_LONG = "blocked_too_long"
+TICKS_LOST = "ticks_lost"
+NESTED_VERSION_MOVED = "nested_version_moved"
 
 
 class IterationRetired(WorkflowError):
@@ -153,7 +179,10 @@ PAUSED_BECAUSE: dict[str, str] = {
         "activates it again"
     ),
     "trashed": "This workflow is paused because it was moved to the bin. Restore it, then resume it",
-    "failure_threshold": "This workflow is paused because it failed too many times in a row. Fix the cause, then resume it",
+    "failure_threshold": (
+        "This workflow is paused because its runs kept failing, or one failed for a reason that will not go away "
+        "on its own. Fix the cause, then resume it"
+    ),
     "owner_request": "This workflow is paused. Resume it to start runs again",
 }
 NEEDS_REACTIVATION = (
@@ -163,3 +192,7 @@ NEEDS_REACTIVATION = (
 
 def paused_message(reason: str | None) -> str:
     return PAUSED_BECAUSE.get(str(reason or ""), PAUSED_BECAUSE["owner_request"])
+
+
+def output_fields_message(name: str) -> str:
+    return f"Agent step {name!r} needs output fields: say what it answers with."

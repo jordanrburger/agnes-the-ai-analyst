@@ -1,11 +1,12 @@
 import base64
+import logging
 import re
 import unicodedata
 from datetime import UTC, datetime
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.api.metric_approvals import require_metric_governance
@@ -29,6 +30,10 @@ from src.semantic import certified_query_checks as checks
 from src.semantic import certified_result as results
 from src.semantic.execution_category import CategorizedHTTPException, execution_failure_category
 from src.semantic.certified_query import CertifiedQueryError
+from src.query_inputs import InputRelation
+from src.query_inputs import input_refusal
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["certified-queries"], dependencies=[Depends(require_metric_governance)])
 admin_router = APIRouter(
@@ -42,6 +47,7 @@ MAX_LIST = 500
 STATE_CERTIFIED = "certified"
 STATE_STALE = "stale"
 STATE_UNCERTIFIED = "uncertified"
+DEFAULT_RUN_MAX_ROWS = 1000
 
 
 class CertifiedQueryCreateBody(BaseModel):
@@ -107,6 +113,11 @@ class CertifiedQueryReference(BaseModel):
     params: dict[str, Any]
     expected_result: dict[str, Any]
     tolerance: dict[str, Any]
+    input_fingerprints: dict[str, dict[str, Any]] | None = Field(
+        default=None,
+        description="Per input name, the data this certification was made on: {row_count, rows_sha256, fetched_at}. "
+        "Null for a query without inputs and for a certification made before fingerprints were stored.",
+    )
 
 
 class CertifiedQuerySummary(BaseModel):
@@ -142,8 +153,13 @@ class CertifiedQueryCheckHealth(BaseModel):
     last_check_at: datetime | None = None
     next_sweep_at: datetime | None = Field(
         default=None,
-        description="Estimate of the next scheduled check sweep; null when no artifact uses the query, "
-        "because an unused query is not checked automatically.",
+        description="Estimate of the next scheduled check sweep; null when no artifact uses the query and it "
+        "has no inputs, because such a query is not checked automatically.",
+    )
+    inputs_changed: list[str] | None = Field(
+        default=None,
+        description="Names of the inputs whose rows in the last check differ from the rows the query was certified "
+        "on, sorted; null for a query without inputs. It never changes the check status.",
     )
 
 
@@ -161,6 +177,45 @@ class CertifiedQueryCheckQueued(BaseModel):
     status: Literal["queued"]
     certification_id: str
     job_id: str | None = None
+
+
+class CertifiedQueryRunBody(BaseModel):
+    params: dict[str, Any] = Field(
+        default_factory=dict, description="A value for each declared parameter; a parameter left out takes its default."
+    )
+
+
+class CertifiedQueryInputMeta(BaseModel):
+    name: str
+    row_count: int
+    pages: int
+    complete: bool = Field(description="Always true: a run never uses an input whose whole answer did not arrive.")
+    fetched_at: datetime
+    missing_columns: list[str] = Field(
+        default_factory=list,
+        description="Declared columns whose path was in no row of the answer; the run loaded them as empty values, "
+        "so a number computed from them is not the certified one.",
+    )
+
+
+class CertifiedQueryRunResult(BaseModel):
+    id: str
+    slug: str
+    columns: list[str]
+    rows: list[list[Any]]
+    row_count: int
+    truncated: bool = Field(description="True when the result had more rows than certified_queries.run_max_rows.")
+    row_scope: dict[str, Any] | None = Field(
+        default=None,
+        description="Present when an access policy filtered the rows of a table the query read, as on POST "
+        "/api/query: {policied_tables, note}. The result is then the caller's slice, not the certified whole.",
+    )
+    certification: CertifiedQueryCertification
+    check: CertifiedQueryCheckHealth | None = None
+    inputs_meta: list[CertifiedQueryInputMeta] = Field(
+        default_factory=list, description="One entry per input, fetched by this run; empty for a query without inputs."
+    )
+    source: Literal["server"] = Field(default="server", description="Where the answer came from: always the server.")
 
 
 class CertifiedQueryList(BaseModel):
@@ -352,6 +407,18 @@ def _linked_metric_ids(query_id: str, user: Any, reach: _Reach) -> list[str]:
     return [link["metric_id"] for link in links if readable_metric(link["metric_id"], user, reach.conn) is not None]
 
 
+def _check_health(query: dict[str, Any], cert: dict[str, Any] | None) -> dict[str, Any] | None:
+    if cert is None:
+        return None
+    now = datetime.now(UTC)
+    check = certified_queries_repo().get_check(cert["id"])
+    health = checks.evaluate_health(query, cert, check, now).as_dict()
+    health["next_sweep_at"] = checks.next_scheduled_sweep(query["id"], now)
+    if query.get("inputs"):
+        health["inputs_changed"] = query_inputs.inputs_changed(check)
+    return health
+
+
 def _detail(query: dict[str, Any], user: Any, reach: _Reach) -> dict[str, Any]:
     repo = certified_queries_repo()
     cert = repo.newest_active_certifications([query["id"]]).get(query["id"])
@@ -361,18 +428,14 @@ def _detail(query: dict[str, Any], user: Any, reach: _Reach) -> dict[str, Any]:
     body["inputs"] = query.get("inputs") or []
     body["reference"] = None
     body["linked_metric_ids"] = _linked_metric_ids(query["id"], user, reach)
-    body["check"] = None
-    if cert is not None:
-        body["check"] = checks.evaluate_health(
-            query, cert, repo.get_check(cert["id"]), datetime.now(UTC)
-        ).as_dict()
-        body["check"]["next_sweep_at"] = checks.next_scheduled_sweep(query["id"], datetime.now(UTC))
+    body["check"] = _check_health(query, cert)
     if cert is not None and can_see_reference(user, cert):
         body["reference"] = {
             "certification_id": cert["id"],
             "params": cert["reference_params"],
             "expected_result": cert["expected_result"],
             "tolerance": cert["tolerance"],
+            "input_fingerprints": cert.get("input_fingerprints"),
         }
     return body
 
@@ -396,6 +459,33 @@ def _load_managed(ref: str, user: Any, reach: _Reach) -> dict[str, Any]:
         raise _coded(403, "certified_query_forbidden", "only the query owner or an admin can do that")
     reach.require(query["sql"], query_inputs.names(query.get("inputs")))
     return query
+
+
+def normalize_run_max_rows(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise ValueError("certified_queries.run_max_rows must be a whole number of rows, at least 1")
+    try:
+        rows = int(value)
+    except ValueError:
+        raise ValueError("certified_queries.run_max_rows must be a whole number of rows, at least 1") from None
+    if rows < 1:
+        raise ValueError("certified_queries.run_max_rows must be a whole number of rows, at least 1")
+    return rows
+
+
+def run_max_rows() -> int:
+    from app.api.query import _max_query_rows
+    from app.instance_config import get_value
+
+    raw = get_value("certified_queries", "run_max_rows", default=DEFAULT_RUN_MAX_ROWS)
+    try:
+        rows = normalize_run_max_rows(raw)
+    except ValueError:
+        logger.warning(
+            "certified_queries.run_max_rows %r is not a positive number; using %s", raw, DEFAULT_RUN_MAX_ROWS
+        )
+        rows = DEFAULT_RUN_MAX_ROWS
+    return min(rows, _max_query_rows())
 
 
 def _inputs_disabled() -> HTTPException:
@@ -456,14 +546,31 @@ def _detail_text(detail: Any) -> str:
     return str(detail)[:500]
 
 
-def _run_as_owner(owner: dict[str, Any], sql: str) -> results.Tabular:
+def _fetch_inputs_as_owner(
+    query: dict[str, Any], specs: list[binder.ParamSpec], values: dict[str, Any], owner: dict[str, Any]
+) -> query_inputs.FetchedInputs:
+    try:
+        return query_inputs.fetch(query, specs, values, owner, query_inputs.RUN_CERTIFY)
+    except CertifiedQueryError as exc:
+        raise _invalid(exc) from None
+
+
+def _run_as_owner(owner: dict[str, Any], sql: str, inputs: dict[str, InputRelation] | None = None) -> results.Tabular:
     from app.api.query import run_catalog_query
 
     try:
         outcome = run_catalog_query(
-            sql, user=owner, max_rows=results.MAX_ROWS, timeout_s=EXECUTION_TIMEOUT_S, shared_identity=False
+            sql,
+            user=owner,
+            max_rows=results.MAX_ROWS,
+            timeout_s=EXECUTION_TIMEOUT_S,
+            shared_identity=False,
+            inputs=inputs,
         )
     except HTTPException as exc:
+        refused = input_refusal(exc.detail)
+        if refused is not None:
+            raise _coded(422, refused["error"], _detail_text(refused), input=refused.get("input")) from None
         raise _execution_failed(_detail_text(exc.detail), getattr(exc, "failure_category", None)) from None
     except Exception as exc:  # noqa: BLE001
         raise _execution_failed(_detail_text(str(exc)), execution_failure_category(exc)) from None
@@ -715,17 +822,15 @@ def certify_certified_query(
     `expected_result` under `tolerance`. A mismatch answers 422 `reference_mismatch` with a
     bounded diff, a run that fails answers 422 `reference_execution_failed`, and 409
     `definition_changed` means the definition or the owner moved since the review.
+    A query with inputs first calls each input's tool as the owner, with the owner's own
+    sign-in; an input that fails or returns only part of its rows answers 422 with an
+    `input_*` code, the `input` name, `fetch_kind` and `fetch_reason`.
     """
     reach = _Reach(user, conn)
     query = _load_managed(query_id, user, reach)
-    if query.get("inputs"):
-        if not query_inputs.enabled():
-            raise _inputs_disabled()
-        raise _coded(
-            422,
-            "inputs_not_executable",
-            "inputs cannot be executed yet, so a certified query with inputs cannot be certified",
-        )
+    has_inputs = bool(query.get("inputs"))
+    if has_inputs and not query_inputs.enabled():
+        raise _inputs_disabled()
     owner_id = query.get("owner_user_id")
     if owner_id is None:
         raise _coded(409, "owner_required", "an admin must assign an owner to the query before it is certified")
@@ -742,7 +847,8 @@ def certify_certified_query(
     try:
         specs = binder.normalize_parameters(query["parameters"])
         template = binder.parse_template(query["sql"])
-        bound = binder.bind(query["sql"], specs, body.reference_params)
+        input_bindings = query_inputs.bound_names(query.get("inputs"), specs)
+        bound = binder.bind(query["sql"], specs, body.reference_params, input_bindings)
         expected = results.normalize_expected(body.expected_result)
         tolerance = results.parse_tolerance(body.tolerance)
         results.require_order_for_tolerance(expected, tolerance, template.ordered)
@@ -750,12 +856,14 @@ def certify_certified_query(
         raise _invalid(exc) from None
     from src.artifacts.queries import InvalidQueries, validate_manifest
 
+    catalog = query_inputs.InputSkippingCatalog(reach.catalog, query_inputs.names(query.get("inputs")))
     try:
-        validate_manifest([{"name": "certified_query", "sql": bound.sql}], remote_allowed=False, catalog=reach.catalog)
+        validate_manifest([{"name": "certified_query", "sql": bound.sql}], remote_allowed=False, catalog=catalog)
     except InvalidQueries as exc:
         findings = getattr(exc, "findings", None) or []
         raise _coded(422, "invalid_sql", str(findings[0]["error"] if findings else exc)[:500]) from None
-    actual = _run_as_owner(owner, bound.sql)
+    fetched = _fetch_inputs_as_owner(query, specs, bound.values, owner) if has_inputs else None
+    actual = _run_as_owner(owner, bound.sql, fetched.relations if fetched is not None else None)
     try:
         comparison = results.compare(expected, actual, ordered=template.ordered, tolerance=tolerance)
     except CertifiedQueryError as exc:
@@ -773,6 +881,7 @@ def certify_certified_query(
             tolerance=tolerance.as_dict(),
             certified_by=user["id"],
             admin_override=admin_override,
+            input_fingerprints=fetched.fingerprints if fetched is not None else None,
         )
     except DefinitionChanged:
         raise _coded(409, "definition_changed", "the query or its owner changed while it was being checked") from None
@@ -786,6 +895,7 @@ def certify_certified_query(
         admin_override=admin_override,
         rows=len(expected.rows),
     )
+    checks.enqueue_check_after_certify(query["id"], cert["id"])
     fresh = certified_queries_repo().get(query["id"]) or query
     return _detail(fresh, user, reach)
 
@@ -805,6 +915,137 @@ def revoke_certification(
         raise _coded(404, "no_active_certification", "the query has no certification to revoke")
     _audit(user, "certified_query.revoke", query["id"], certification_ids=revoked, reason_chars=len(body.reason))
     return _detail(query, user, reach)
+
+
+def _run_caller_id(user: Any) -> str | None:
+    from app.api.mcp_policy import caller_authority
+
+    authority = caller_authority(user)
+    return authority.driver_user_id or authority.user_id
+
+
+def _fetch_inputs_as_caller(
+    query: dict[str, Any], specs: list[binder.ParamSpec], values: dict[str, Any], user: Any, request: Request
+) -> query_inputs.FetchedInputs:
+    from app.api.mcp_passthrough import _resolve_agent_or_503
+    from app.api.mcp_policy import agent_call_authority
+
+    authority = agent_call_authority(user, _resolve_agent_or_503(user, request))
+    try:
+        query_inputs.admit_run(query, specs, values, authority)
+    except CertifiedQueryError as exc:
+        raise _input_refused(exc) from None
+    try:
+        return query_inputs.fetch(query, specs, values, authority, query_inputs.RUN_REQUESTED)
+    except CertifiedQueryError as exc:
+        raise _invalid(exc) from None
+
+
+@router.post("/api/certified-queries/{query_id}/run", response_model=CertifiedQueryRunResult)
+def run_certified_query(
+    query_id: str,
+    body: CertifiedQueryRunBody,
+    request: Request,
+    user: Any = Depends(_pg_ready_read),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Run a certified query as the caller and return its rows with its certification state.
+
+    The parameters are bound into the query's SQL, which is never changed otherwise. The run uses
+    the caller's own table grants; each input calls its tool with the caller's tool grants and the
+    caller's own sign-in to the source, never another person's. Every run fetches its inputs again.
+    Any state runs: `certification` and `check` say whether the number is certified and whether its
+    last daily check passed. `row_scope` is set, as on `POST /api/query`, when an access policy
+    filtered the rows: the result is then the caller's slice. Rows beyond
+    `certified_queries.run_max_rows` are cut off and `truncated` is true. An input that fails, is refused, throttled, capped or incomplete answers
+    with its `input_*` code and no rows (`input_needs_connection` carries `connect_url`). While the
+    `certified_query_mcp_inputs` switch is off a query with inputs answers `404 feature_disabled`.
+    """
+    from app.api.query import query_timeout_s, run_catalog_query
+    from src.artifacts.queries import InvalidQueries, validate_manifest
+
+    reach = _Reach(user, conn)
+    query = _load_visible(query_id, reach)
+    has_inputs = bool(query.get("inputs"))
+    if has_inputs and not query_inputs.enabled():
+        raise _coded(
+            404,
+            "feature_disabled",
+            "MCP inputs of certified queries are turned off on this instance",
+            switch=query_inputs.SWITCH,
+        )
+    input_names = query_inputs.names(query.get("inputs"))
+    try:
+        specs = binder.normalize_parameters(query["parameters"])
+        bound = binder.bind(query["sql"], specs, body.params, query_inputs.bound_names(query.get("inputs"), specs))
+    except CertifiedQueryError as exc:
+        raise _invalid(exc) from None
+    reach.require(query["sql"], input_names)
+    catalog = query_inputs.InputSkippingCatalog(reach.catalog, input_names)
+    try:
+        validate_manifest([{"name": "certified_query", "sql": bound.sql}], remote_allowed=False, catalog=catalog)
+    except InvalidQueries as exc:
+        findings = getattr(exc, "findings", None) or []
+        raise _coded(422, "invalid_sql", str(findings[0]["error"] if findings else exc)[:500]) from None
+    fetched = _fetch_inputs_as_caller(query, specs, bound.values, user, request) if has_inputs else None
+    try:
+        outcome = run_catalog_query(
+            bound.sql,
+            user=user,
+            max_rows=run_max_rows(),
+            timeout_s=query_timeout_s(),
+            conn=conn,
+            shared_identity=False,
+            inputs=fetched.relations if fetched is not None else None,
+        )
+    except HTTPException as exc:
+        refused = input_refusal(exc.detail)
+        if refused is not None:
+            raise _coded(422, refused["error"], _detail_text(refused), input=refused.get("input")) from None
+        raise
+    cert = certified_queries_repo().newest_active_certifications([query["id"]]).get(query["id"])
+    certification = _certification_block(query, cert, _people([query], {query["id"]: cert} if cert else {}))
+    rows = [list(row) for row in outcome.rows]
+    log_safe(
+        user_id=_run_caller_id(user),
+        action="certified_query.run",
+        resource=f"certified_query:{query['id']}",
+        params={
+            "definition_hash": query["definition_hash"],
+            "certification_state": certification["state"],
+            "rows": len(rows),
+            "truncated": bool(outcome.truncated),
+            "policied_tables": (outcome.row_scope or {}).get("policied_tables") or [],
+            "inputs": sorted(input_names),
+        },
+        result="success",
+        client_kind=client_kind_from_user(user),
+    )
+    return {
+        "id": query["id"],
+        "slug": query["slug"],
+        "columns": [str(c) for c in outcome.columns],
+        "rows": rows,
+        "row_count": len(rows),
+        "truncated": bool(outcome.truncated),
+        "row_scope": outcome.row_scope,
+        "certification": certification,
+        "check": _check_health(query, cert),
+        "inputs_meta": [
+            {
+                "name": name,
+                "row_count": fetched.detail[name]["rows"],
+                "pages": fetched.detail[name]["pages"],
+                "complete": True,
+                "fetched_at": fetched.fetched_at,
+                "missing_columns": fetched.detail[name].get("missing_columns", []),
+            }
+            for name in fetched.detail
+        ]
+        if fetched is not None
+        else [],
+        "source": "server",
+    }
 
 
 @admin_router.post(

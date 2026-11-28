@@ -346,7 +346,7 @@ RANGE = [
 
 
 def _with_gate(queries, **kw) -> Manifest:
-    return validate_manifest(queries, remote_allowed=False, catalog=CATALOG, parameters_gate=lambda: None, **kw)
+    return validate_manifest(queries, remote_allowed=False, catalog=CATALOG, **kw)
 
 
 @pytest.mark.parametrize(
@@ -366,11 +366,10 @@ def test_reader_parameters_are_declared_like_a_certified_query_and_unsafe_ones_a
     assert error in exc.value.findings[0]["error"]
 
 
-def test_reader_parameters_are_stored_as_written_and_need_the_gate_at_publish():
+def test_reader_parameters_are_stored_as_written():
     manifest = _with_gate([_q(sql=RANGE_SQL, parameters=RANGE)])
     assert manifest.as_dict()["queries"][0]["parameters"] == RANGE
     assert parse_manifest(json.loads(manifest.to_json())).queries[0].parameters == tuple(RANGE)
-    assert "not supported here" in _findings([_q(sql=RANGE_SQL, parameters=RANGE)])[0]["error"]
     assert "certified query" in _findings([_q(params={"from": "2026-01-01"})])[0]["error"]
 
 

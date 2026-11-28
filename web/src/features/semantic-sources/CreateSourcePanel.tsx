@@ -1,5 +1,6 @@
 import {
   Button,
+  FileUpload,
   FormGroup,
   Label,
   PasswordInput,
@@ -8,12 +9,19 @@ import {
   Textarea,
   type SelectItem,
 } from '@keboola/design'
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { SidePanel } from '../../patterns'
+import { pluralize, SidePanel } from '../../patterns'
+import { PreviewState } from './EditSourcePanel'
+import { SyncIntervalField } from './ModelPicker'
+import { EMPTY_SETTINGS, settingsBody } from './modelSelection'
 import type {
   CreateSemanticSourceRequest,
+  ModelSettings,
+  SemanticPreviewRequest,
   SemanticSourceAdapter,
   SemanticSourceKind,
+  SemanticSourcePreview,
 } from './types'
 
 const KIND_OPTIONS: SelectItem[] = [
@@ -34,22 +42,52 @@ const ADAPTER_OPTIONS: SelectItem[] = [
   { value: 'keboola_metastore', label: 'keboola_metastore — Keboola project Metastore' },
 ]
 
+const FORMAT_OPTIONS: SelectItem[] = [
+  { value: 'native', label: 'Ossie document (YAML)' },
+  { value: 'powerbi_tmsl', label: 'Power BI model (model.bim, TMSL)' },
+  { value: 'powerbi_tmdl', label: 'Power BI project (TMDL folder)' },
+]
+
+type DocumentFormat = 'native' | 'powerbi_tmsl' | 'powerbi_tmdl'
+
+const GLOB_PLACEHOLDER: Record<DocumentFormat, string> = {
+  native: 'semantic/**/*.yaml',
+  powerbi_tmsl: '**/model.bim (default)',
+  powerbi_tmdl: '**/*.tmdl (default)',
+}
+
+async function readTmdlFiles(files: File[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {}
+  for (const file of files) {
+    const named = file as File & { path?: string; webkitRelativePath?: string }
+    const path = named.path || named.webkitRelativePath || file.name
+    if (path.toLowerCase().endsWith('.tmdl')) out[path] = await file.text()
+  }
+  return out
+}
+
 export interface CreateSourcePanelProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   busy: boolean
   vaultToken?: boolean
+  powerbiImport?: boolean
   onSubmit: (body: CreateSemanticSourceRequest, token?: string) => void
   onValidationError: (message: string) => void
+  loadPreview: (body: SemanticPreviewRequest) => Promise<SemanticSourcePreview>
 }
+
+type Draft = { body: CreateSemanticSourceRequest; token?: string } | { error: string }
 
 export function CreateSourcePanel({
   open,
   onOpenChange,
   busy,
   vaultToken = false,
+  powerbiImport = false,
   onSubmit,
   onValidationError,
+  loadPreview,
 }: CreateSourcePanelProps) {
   const [name, setName] = useState('')
   const [kind, setKind] = useState<SemanticSourceKind>('git')
@@ -59,7 +97,11 @@ export function CreateSourcePanel({
   const [tokenEnv, setTokenEnv] = useState('')
   const [token, setToken] = useState('')
   const [document, setDocument] = useState('')
+  const [format, setFormat] = useState<DocumentFormat>('native')
+  const [tmdlFiles, setTmdlFiles] = useState<Record<string, string>>({})
   const [adapter, setAdapter] = useState<SemanticSourceAdapter>('snowflake_semantic')
+  const [settings, setSettings] = useState<ModelSettings>(EMPTY_SETTINGS)
+  const [previewFor, setPreviewFor] = useState<SemanticPreviewRequest | null>(null)
 
   const reset = () => {
     setName('')
@@ -70,7 +112,11 @@ export function CreateSourcePanel({
     setTokenEnv('')
     setToken('')
     setDocument('')
+    setFormat('native')
+    setTmdlFiles({})
     setAdapter('snowflake_semantic')
+    setSettings(EMPTY_SETTINGS)
+    setPreviewFor(null)
   }
 
   const [wasOpen, setWasOpen] = useState(open)
@@ -84,50 +130,86 @@ export function CreateSourcePanel({
     onOpenChange(false)
   }
 
-  const submit = () => {
+  const draft = (): Draft => {
     const trimmedName = name.trim()
-    if (!trimmedName) {
-      onValidationError('Name is required')
-      return
-    }
     if (kind === 'git') {
       const trimmedRepoUrl = repoUrl.trim()
       const trimmedGlob = glob.trim()
-      if (!trimmedRepoUrl) {
-        onValidationError('Repository URL is required for a git source')
-        return
-      }
-      if (!trimmedGlob) {
-        onValidationError('Glob is required for a git source')
-        return
-      }
-      const config: Record<string, unknown> = { repo_url: trimmedRepoUrl, glob: trimmedGlob }
+      if (!trimmedRepoUrl) return { error: 'Repository URL is required for a git source' }
+      if (!trimmedGlob && format === 'native') return { error: 'Glob is required for a git source' }
+      const config: Record<string, unknown> = { repo_url: trimmedRepoUrl }
+      if (trimmedGlob) config.glob = trimmedGlob
       const trimmedRef = ref.trim()
       if (trimmedRef) config.ref = trimmedRef
       const trimmedTokenEnv = tokenEnv.trim()
       if (trimmedTokenEnv) config.token_env = trimmedTokenEnv
       const trimmedToken = vaultToken ? token.trim() : ''
-      onSubmit(
-        { name: trimmedName, kind, adapter: 'native', config, enabled: true },
-        trimmedToken || undefined,
-      )
-      return
+      return {
+        body: { name: trimmedName, kind, adapter: format, config, enabled: true },
+        token: trimmedToken || undefined,
+      }
     }
     if (kind === 'upload') {
-      if (!document.trim()) {
-        onValidationError('Paste a document for an upload source')
-        return
+      if (format === 'powerbi_tmdl') {
+        if (Object.keys(tmdlFiles).length === 0)
+          return { error: 'Choose a Power BI project folder that contains .tmdl files' }
+        return {
+          body: {
+            name: trimmedName,
+            kind,
+            adapter: format,
+            config: { files: tmdlFiles },
+            enabled: true,
+          },
+        }
       }
-      onSubmit({
-        name: trimmedName,
-        kind,
-        adapter: 'native',
-        config: { documents: [document] },
-        enabled: true,
-      })
+      if (!document.trim()) return { error: 'Paste a document for an upload source' }
+      return {
+        body: {
+          name: trimmedName,
+          kind,
+          adapter: format,
+          config: { documents: [document] },
+          enabled: true,
+        },
+      }
+    }
+    return { body: { name: trimmedName, kind, adapter, config: {}, enabled: true } }
+  }
+
+  const previewRequest = (d: Draft): SemanticPreviewRequest | null =>
+    'error' in d ? null : { kind: d.body.kind, adapter: d.body.adapter, config: d.body.config }
+
+  const preview = useQuery({
+    queryKey: ['semantic-source-preview', 'new', previewFor],
+    queryFn: () => loadPreview(previewFor as SemanticPreviewRequest),
+    enabled: previewFor !== null,
+    retry: false,
+  })
+
+  const current = previewRequest(draft())
+  const stale = previewFor !== null && JSON.stringify(current) !== JSON.stringify(previewFor)
+
+  const startPreview = () => {
+    const d = draft()
+    if ('error' in d) {
+      onValidationError(d.error)
       return
     }
-    onSubmit({ name: trimmedName, kind, adapter, config: {}, enabled: true })
+    setPreviewFor(previewRequest(d))
+  }
+
+  const submit = () => {
+    if (!name.trim()) {
+      onValidationError('Name is required')
+      return
+    }
+    const d = draft()
+    if ('error' in d) {
+      onValidationError(d.error)
+      return
+    }
+    onSubmit({ ...d.body, ...settingsBody(settings, null) }, d.token)
   }
 
   return (
@@ -138,7 +220,8 @@ export function CreateSourcePanel({
         onOpenChange(next)
       }}
       title="Add semantic source"
-      subtitle="Register where semantic-layer documents come from. After saving, use Sync on its row to import."
+      subtitle="Register where semantic-layer documents come from. Preview its models to choose what it syncs. After saving, use Sync now on its row to import."
+      size="wide"
       footer={
         <>
           <Button type="button" variant="invisible" onClick={cancel} disabled={busy}>
@@ -172,6 +255,24 @@ export function CreateSourcePanel({
           />
         </FormGroup>
 
+        {(kind === 'git' || kind === 'upload') && (
+          <FormGroup>
+            <Label htmlFor="new-format">Format</Label>
+            <Select
+              id="new-format"
+              items={powerbiImport ? FORMAT_OPTIONS : FORMAT_OPTIONS.slice(0, 1)}
+              value={format}
+              onValueChange={(value) => setFormat(value as DocumentFormat)}
+            />
+            {powerbiImport && format !== 'native' && (
+              <FormGroup.Help>
+                A Power BI model is imported as a semantic model; a DAX measure is shown as a
+                definition and is never run.
+              </FormGroup.Help>
+            )}
+          </FormGroup>
+        )}
+
         {kind === 'git' && (
           <>
             <FormGroup>
@@ -202,7 +303,7 @@ export function CreateSourcePanel({
                 id="new-glob"
                 value={glob}
                 onValueChange={setGlob}
-                placeholder="semantic/**/*.yaml"
+                placeholder={GLOB_PLACEHOLDER[format]}
                 autoComplete="off"
               />
             </FormGroup>
@@ -241,9 +342,30 @@ export function CreateSourcePanel({
           </>
         )}
 
-        {kind === 'upload' && (
+        {kind === 'upload' && format === 'powerbi_tmdl' && (
           <FormGroup>
-            <Label htmlFor="new-document">Ossie document (YAML)</Label>
+            <Label htmlFor="new-tmdl-folder">Power BI project folder</Label>
+            <FileUpload
+              accept={{ 'text/plain': ['.tmdl'] }}
+              maxFiles={5000}
+              onFilesChange={(files) => {
+                void readTmdlFiles(files).then(setTmdlFiles)
+              }}
+            >
+              <FileUpload.DropZone inputId="new-tmdl-folder" />
+            </FileUpload>
+            <FormGroup.Help>
+              {pluralize(Object.keys(tmdlFiles).length, '.tmdl file')} read. Drop the project folder
+              that holds the .SemanticModel folders.
+            </FormGroup.Help>
+          </FormGroup>
+        )}
+
+        {kind === 'upload' && format !== 'powerbi_tmdl' && (
+          <FormGroup>
+            <Label htmlFor="new-document">
+              {format === 'powerbi_tmsl' ? 'Power BI model (model.bim)' : 'Ossie document (YAML)'}
+            </Label>
             <Textarea
               id="new-document"
               value={document}
@@ -271,6 +393,41 @@ export function CreateSourcePanel({
             </FormGroup.Help>
           </FormGroup>
         )}
+
+        <SyncIntervalField
+          id="new-interval"
+          value={settings.sync_interval_hours}
+          disabled={busy}
+          onChange={(hours) => setSettings({ ...settings, sync_interval_hours: hours })}
+        />
+
+        <div className="tw:flex tw:flex-col tw:gap-2">
+          <div>
+            <Button type="button" variant="secondary" onClick={startPreview} disabled={busy}>
+              {previewFor === null ? 'Preview models' : 'Preview again'}
+            </Button>
+          </div>
+          {previewFor === null ? (
+            <FormGroup.Help>
+              Reads the models this source would import, without importing anything, so you can pick
+              which ones it syncs and what it leaves out.
+            </FormGroup.Help>
+          ) : (
+            <>
+              {stale && (
+                <FormGroup.Help>
+                  The source settings changed since this preview. Preview again to see their models.
+                </FormGroup.Help>
+              )}
+              <PreviewState
+                query={preview}
+                settings={settings}
+                disabled={busy}
+                onChange={setSettings}
+              />
+            </>
+          )}
+        </div>
       </div>
     </SidePanel>
   )

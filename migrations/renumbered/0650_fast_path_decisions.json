@@ -1,0 +1,11 @@
+{
+  "apply": [
+    "0650_artifact_certified_locks",
+    "0651_chat_card_parked_frame",
+    "0652_package_access_requests",
+    "0653_embedding_serving",
+    "0654_issue_comment_automated",
+    "0655_knowledge_vectors"
+  ],
+  "stamp": "0656_fast_path_decisions"
+}

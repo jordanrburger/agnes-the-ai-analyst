@@ -239,6 +239,51 @@ def test_a_file_response_without_a_key_is_not_a_success(monkeypatch):
     assert not result.ok and result.permanent_error is None
 
 
+def test_every_op_carries_the_build_tag(monkeypatch, _stored):
+    monkeypatch.setenv("AGNES_BUILD_TAG", "stable-2026.11.8241")
+    calls: list[dict] = []
+
+    class _Recorder:
+        def post(self, url, **kwargs):
+            calls.append(kwargs)
+            return _FakeResponse(200, {"ok": True})
+
+    monkeypatch.setattr(sender, "_client", _Recorder)
+    _stored(_upload())
+
+    sender.post_changes({"contract_version": 1, "op": "changes"})
+    sender.post_file(_row())
+    sender.post_comment(_comment())
+    sender.post_comment_attachment(_upload())
+    sender.post_participant({"id": "isp_1", "issue_id": "iss_abc123", "action": "add", "email": "p@example.com"})
+    sender.post_rebind("iss_abc123", "SUP-1", 42)
+    sender.post_withdraw({"issue_id": "iss_abc123", "issue_number": 42, "external_key": "SUP-7"})
+    with contextlib.suppress(sender._FetchStopped):
+        sender._attachment_get({"issue_id": "iss_abc123", "external_attachment_id": "26872"}, None)
+
+    assert {call["json"]["op"] for call in calls} == {
+        "changes",
+        "file",
+        "comment",
+        "comment_attachment",
+        "participant",
+        "rebind",
+        "withdraw",
+        "attachment_get",
+    }
+    assert {call["headers"]["X-Agnes-Build"] for call in calls} == {"stable-2026.11.8241"}
+
+
+@pytest.mark.parametrize("tag", ["", "unknown"])
+def test_no_build_header_without_a_known_tag(monkeypatch, tag):
+    monkeypatch.setenv("AGNES_BUILD_TAG", tag)
+    sent = _capture(monkeypatch, _FakeResponse(200, {"ok": True}))
+
+    sender.post_changes({"contract_version": 1, "op": "changes"})
+
+    assert "X-Agnes-Build" not in sent["headers"]
+
+
 # ---------------------------------------------------------------------------
 # Failure classification
 # ---------------------------------------------------------------------------
@@ -557,7 +602,10 @@ class TestAnInstanceThatMirrorsNothingSaysSo:
             def get(self, issue_id):
                 return by_id.get(issue_id)
 
-            def mark_external_filed(self, issue_id, *, external_key):
+            def held_conversation(self, issue_id):
+                return None
+
+            def mark_external_filed(self, issue_id, *, external_key, in_description=()):
                 by_id[issue_id]["external_key"] = external_key
                 return True
 

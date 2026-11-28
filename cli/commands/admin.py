@@ -7,6 +7,7 @@ import typer
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, error_detail_object
 from cli.commands.admin_activity import activity_app
 from cli.commands.admin_agents import admin_agents_app
+from cli.commands.admin_access_requests import admin_access_requests_app
 from cli.commands.admin_ai_key import admin_ai_key_app
 from cli.commands.admin_sensitivity_key import admin_sensitivity_key_app
 from cli.commands.session_ratings import sensitivity_backfill
@@ -31,7 +32,6 @@ from cli.commands.admin_group_source import admin_group_source_app
 from cli.commands.admin_issue import admin_issue_app
 from cli.commands.admin_jira import admin_jira_secret_app
 from cli.commands.admin_jobs import admin_jobs_app
-from cli.commands.admin_kai import admin_kai_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
 from cli.commands.admin_knowledge_repo import admin_knowledge_repo_app
 from cli.commands.admin_marketplace import admin_marketplace_app
@@ -42,9 +42,10 @@ from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_ops_export import admin_ops_export_app
 from cli.commands.admin_process import admin_process_app
 from cli.commands.admin_product_events import admin_product_events_app
+from cli.commands.admin_cards import admin_cards_app
 from cli.commands.admin_push import admin_push_secret_app
 from cli.commands.admin_resources import resources as admin_resources
-from cli.commands.admin_search import admin_search_key_app
+from cli.commands.admin_search import admin_search_key_app, admin_search_models_app
 from cli.commands.admin_semantic import admin_semantic_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
 from cli.commands.admin_session_analysis import session_analysis_app
@@ -59,6 +60,7 @@ from cli.commands.admin_teams import admin_teams_secret_app
 from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_usage import app as admin_usage_app
 from cli.commands.admin_user_memory import admin_user_app
+from cli.commands.admin_daily_budget import admin_daily_budget_app
 from cli.commands.admin_voice import admin_voice_secret_app
 from cli.commands.admin_wallet import admin_wallet_app
 from cli.commands.agent_connection import access_request_app
@@ -192,10 +194,11 @@ admin_app.add_typer(
     help="Configure and test product-event reporting.",
     rich_help_panel=_SECTION_MONITORING,
 )
+admin_user_app.add_typer(admin_daily_budget_app, name="daily-budget")
 admin_app.add_typer(
     admin_user_app,
     name="user",
-    help="Inspect or erase one user's personal memory or Personal Knowledge Repository.",
+    help="One person's memory, Personal Knowledge Repository or daily AI budget.",
     rich_help_panel=_SECTION_USERS,
 )
 admin_app.add_typer(
@@ -248,10 +251,10 @@ admin_app.add_typer(
     rich_help_panel=_SECTION_DATA,
 )
 admin_app.add_typer(
-    admin_kai_app,
-    name="kai",
-    help="Configure the Kai agent engine: the E2B key and domain.",
-    rich_help_panel=_SECTION_AI,
+    admin_access_requests_app,
+    name="access-requests",
+    help="Set up the access request webhook's signing secret.",
+    rich_help_panel=_SECTION_USERS,
 )
 admin_app.add_typer(
     admin_ai_key_app,
@@ -295,6 +298,12 @@ admin_app.add_typer(
     rich_help_panel=_SECTION_INSTANCE,
 )
 admin_app.add_typer(
+    admin_search_models_app,
+    name="search-models",
+    help="Check that the artifact search models answer.\n\nCalls the saved settings once with a sample text.",
+    rich_help_panel=_SECTION_INSTANCE,
+)
+admin_app.add_typer(
     admin_teams_secret_app,
     name="teams-secret",
     help="Set the Microsoft Teams bot's app password.\n\nWrite-only; the value is kept in the server's vault.",
@@ -311,6 +320,11 @@ admin_app.add_typer(
     name="voice-secret",
     help="Set the voice-call secrets: Gemini API key and Twilio credentials.\n\nWrite-only; the values are kept in the server's vault.",
     rich_help_panel=_SECTION_INSTANCE,
+)
+admin_app.add_typer(
+    admin_cards_app,
+    name="cards",
+    rich_help_panel=_SECTION_MONITORING,
 )
 admin_app.add_typer(
     admin_push_secret_app,
@@ -457,6 +471,8 @@ def add_user(
     Without --invite nothing is sent. The person can still sign in with Google,
     Microsoft or SSO if their email domain is allowed there; for password
     sign-in, issue the setup link later with `agnes admin reset-password <email>`.
+    An email outside the instance's sign-in domains is refused here: an admin
+    confirms that account on the People page of the web UI.
     New users join the Everyone group — to make them admin, add them to the
     Admin group separately:
 
@@ -466,6 +482,7 @@ def add_user(
         "/api/users",
         json={"email": email, "name": name or email.split("@")[0], "send_invite": invite},
     )
+    _exit_on_web_only_refusal(resp)
     if resp.status_code != 201:
         _fail_account(resp)
 
@@ -832,7 +849,7 @@ def register_table(
             payload["where_filters"] = _json.loads(wf_text)
         except _json.JSONDecodeError as e:
             typer.echo(f"Error: --where-filters-json is not valid JSON: {e}", err=True)
-            raise typer.Exit(2)
+            raise typer.Exit(2) from e
 
     if dry_run:
         # Hits /precheck — no DB write, but for BQ does a real
@@ -1890,6 +1907,17 @@ def _resolve_user_id(ref: str) -> str:
     raise typer.Exit(1)
 
 
+def _exit_on_web_only_refusal(resp) -> None:
+    if resp.status_code != 403:
+        return
+    from cli.error_render import credential_refusal_text
+
+    refusal = credential_refusal_text(error_detail_object(resp), "/admin/users")
+    if refusal:
+        typer.echo(f"Failed: {refusal}", err=True)
+        raise typer.Exit(1)
+
+
 def _print_user_result(resp, ok_msg: str) -> None:
     if resp.status_code in (200, 204):
         typer.echo(ok_msg)
@@ -1982,9 +2010,13 @@ def deactivate(
 
 @admin_app.command("activate", rich_help_panel=_SECTION_USERS)
 def activate(user_ref: str = typer.Argument(..., help="User id or email")):
-    """Re-activate a deactivated user."""
+    """Re-activate a deactivated user.
+
+    An account whose email is outside the instance's sign-in domains is
+    refused here: an admin activates it on the People page of the web UI."""
     uid = _resolve_user_id(user_ref)
     resp = api_post(f"/api/users/{uid}/activate")
+    _exit_on_web_only_refusal(resp)
     _print_user_result(resp, f"Activated {user_ref}")
 
 
@@ -2290,7 +2322,7 @@ def _fail_membership(resp) -> None:
     if resp.status_code == 403 and error_detail_object(resp) == "super_admin_required":
         typer.echo(
             "Refused: only a super admin changes the members of Content admin, Super admin and the groups that "
-            "hold transcript access or audit log access.",
+            "hold transcript access, audit log access or full data access.",
             err=True,
         )
         raise typer.Exit(1)
@@ -2300,7 +2332,7 @@ def _fail_membership(resp) -> None:
 _ACCOUNT_REFUSALS = {
     (403, "super_admin_required"): (
         "Refused: only a super admin changes a super admin's account or the account of someone who holds "
-        "transcript access or audit log access, sets another person's password, or prepares an account for an "
+        "transcript access, audit log access or full data access, sets another person's password, or prepares an account for an "
         "address listed in access.super_admins."
     ),
     (409, "link_needs_super_admin"): (
@@ -2411,18 +2443,130 @@ def group_list(as_json: bool = typer.Option(False, "--json")):
     )
 
 
+def _unit_path(text: str) -> list[str]:
+    path = [part.strip() for part in text.split("/") if part.strip()]
+    if not path:
+        typer.echo("Name the unit as a path from the top, for example Company/Sales/Prague.", err=True)
+        raise typer.Exit(1)
+    return path
+
+
+def _print_unit_preview(preview: dict) -> None:
+    where = " / ".join(preview["unit_path"]) + (" and below" if preview["include_below"] else " only")
+    typer.echo(f"Unit: {where}")
+    typer.echo(f"People there: {preview['people']}")
+    typer.echo(f"Accounts that would be members: {preview['would_join']}")
+    typer.echo(f"People without an account yet (they join when their account pairs): {preview['without_account']}")
+    if preview.get("bare_unit_only"):
+        typer.echo(
+            f"People whose record names only {preview['unit_path'][-1]!r}, without its path "
+            f"(they join once the directory gives the full path): {preview['bare_unit_only']}"
+        )
+    if preview["sample"]:
+        typer.echo("Sample: " + ", ".join(preview["sample"]))
+
+
 @group_app.command("create")
 def group_create(
     name: str = typer.Argument(..., help="Group name"),
     description: str = typer.Option("", help="Description"),
     owned: bool = typer.Option(False, "--owned", help="You own the group: other admins must confirm a change."),
+    from_unit: str = typer.Option(
+        "",
+        "--from-unit",
+        help="Make a unit group: its members are the people in this unit of the directory, as a path from the top "
+        'such as "Company/Sales/Prague", and follow the directory.',
+    ),
+    only_this_unit: bool = typer.Option(
+        False, "--only-this-unit", help="With --from-unit: only that unit, not the units below it."
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="With --from-unit: show who would join and create nothing."),
+    as_json: bool = typer.Option(False, "--json", help="Print the answer as JSON."),
 ):
-    """Create a new user group."""
-    body = {"name": name, "description": description or None, "owned": owned}
-    resp = api_post("/api/admin/groups", json=body)
+    """Create a user group, or a unit group with --from-unit.
+
+    With --from-unit the group follows a unit of the directory: its members are the people there.
+    """
+    if not from_unit:
+        if only_this_unit or dry_run:
+            typer.echo("--only-this-unit and --dry-run need --from-unit.", err=True)
+            raise typer.Exit(1)
+        body = {"name": name, "description": description or None, "owned": owned}
+        resp = api_post("/api/admin/groups", json=body)
+        if resp.status_code != 201:
+            _fail(resp)
+        typer.echo(f"Created group: {name} (id={resp.json()['id']})")
+        return
+    if owned:
+        typer.echo("A unit group cannot be owned: its members come from the directory.", err=True)
+        raise typer.Exit(1)
+    unit = {"unit_path": _unit_path(from_unit), "include_below": not only_this_unit}
+    if dry_run:
+        resp = api_post("/api/admin/unit-groups/preview", json=unit)
+        if resp.status_code != 200:
+            _fail(resp)
+        if as_json:
+            typer.echo(json.dumps(resp.json(), indent=2))
+            return
+        _print_unit_preview(resp.json())
+        typer.echo("Nothing was created (dry run).")
+        return
+    resp = api_post("/api/admin/unit-groups", json={"name": name, "description": description or None, **unit})
     if resp.status_code != 201:
         _fail(resp)
-    typer.echo(f"Created group: {name} (id={resp.json()['id']})")
+    created = resp.json()
+    if as_json:
+        typer.echo(json.dumps(created, indent=2))
+        return
+    typer.echo(f"Created unit group: {name} (id={created['id']}), {created['joined']} accounts joined.")
+    if created["without_account"]:
+        typer.echo(f"{created['without_account']} people have no account yet and join when their account pairs.")
+    if created.get("bare_unit_only"):
+        typer.echo(
+            f"{created['bare_unit_only']} people name only {created['unit_path'][-1]!r} without its path "
+            "and join once the directory gives the full path."
+        )
+
+
+@group_app.command("repoint")
+def group_repoint(
+    group_ref: str = typer.Argument(..., help="Unit group id or name"),
+    to_unit: str = typer.Option("", "--to-unit", help='The new unit as a path from the top, "Company/Sales/Prague".'),
+    only_this_unit: bool | None = typer.Option(
+        None,
+        "--only-this-unit/--and-below",
+        help="Whether units below the unit count; keeps the current setting when left out.",
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show who would be in the group and change nothing."),
+    as_json: bool = typer.Option(False, "--json", help="Print the answer as JSON."),
+):
+    """Point a unit group at another unit of the directory.
+
+    Use it after the directory renamed the unit the group follows.
+    """
+    if not to_unit and only_this_unit is None:
+        typer.echo("Give --to-unit, --only-this-unit or --and-below.", err=True)
+        raise typer.Exit(1)
+    gid = _resolve_group_id(group_ref)
+    body: dict = {"dry_run": dry_run}
+    if to_unit:
+        body["unit_path"] = _unit_path(to_unit)
+    if only_this_unit is not None:
+        body["include_below"] = not only_this_unit
+    resp = api_patch(f"/api/admin/unit-groups/{gid}", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    answer = resp.json()
+    if as_json:
+        typer.echo(json.dumps(answer, indent=2))
+        return
+    if dry_run:
+        _print_unit_preview(answer["preview"])
+        typer.echo(f"The group has {answer['member_count']} members now. Nothing was changed (dry run).")
+        return
+    typer.echo(
+        f"Pointed {group_ref} at {' / '.join(answer['unit_path'])}: {answer['joined']} joined, {answer['left']} left."
+    )
 
 
 @group_app.command("delete")
@@ -2469,7 +2613,7 @@ def group_add_member(
     """Add a user to a group (source='admin' — survives Google sync).
 
     With super admin mode on, only a super admin changes the members of Content admin (the Admin group), Super
-    admin and any group that holds transcript access or audit log access."""
+    admin and any group that holds transcript access, audit log access or full data access."""
     gid = _resolve_group_id(group_ref)
     resp = api_post(f"/api/admin/groups/{gid}/members", json={"email": email}, **_owned_params(force))
     if resp.status_code != 201:
@@ -2486,7 +2630,7 @@ def group_remove_member(
     """Remove a user from a group (only admin-source rows can be removed this way).
 
     With super admin mode on, only a super admin changes the members of Content admin (the Admin group), Super
-    admin and any group that holds transcript access or audit log access."""
+    admin and any group that holds transcript access, audit log access or full data access."""
     gid = _resolve_group_id(group_ref)
     user_id = _resolve_user_id(email)
     resp = api_delete(f"/api/admin/groups/{gid}/members/{user_id}", **_owned_params(force))
@@ -2747,7 +2891,7 @@ def grant_create(
     if level is not None:
         body["access_level"] = level
     resp = api_post("/api/admin/grants", json=body)
-    if resp.status_code == 409:
+    if resp.status_code == 409 and not isinstance(error_detail_object(resp), dict):
         # Existing grant — find its id so we can PUT a requirement update.
         # Re-list with both filters to scope the lookup tightly.
         ls = api_get(
@@ -2846,7 +2990,7 @@ def grant_batch(
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
         typer.echo(f"{path} is not valid JSON: {exc}", err=True)
-        raise typer.Exit(2)
+        raise typer.Exit(2) from exc
     items = data.get("items") if isinstance(data, dict) else data
     if not isinstance(items, list) or not items:
         typer.echo("Expected a non-empty list of items, or an object with an 'items' list.", err=True)
@@ -3065,13 +3209,13 @@ def break_glass_grant_super_admin(
     user_id = _break_glass_account(users_repo(), email)
     try:
         added = add_super_admin_member(user_id, "cli_break_glass", "cli:break-glass")
-    except SuperAdminGroupUnavailable:
+    except SuperAdminGroupUnavailable as exc:
         typer.echo(
             f"FATAL: a group that is not the system group holds the name '{SYSTEM_SUPER_ADMIN_GROUP}'. "
             "Rename it, then retry.",
             err=True,
         )
-        raise typer.Exit(2)
+        raise typer.Exit(2) from exc
     if not added:
         typer.echo(f"{email} is already a super admin.")
         return

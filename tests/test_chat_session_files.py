@@ -82,27 +82,6 @@ def _make_app(
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(autouse=True)
-def _isolate_module_level_engine_state():
-    """`_ENGINE_LISTING_FAILURE_LOGGED` is process-scoped by design — which
-    chat has already logged a traceback outlives a single request. That makes
-    it leak between tests: one case exercising a failing listing would
-    otherwise decide what a later, unrelated case sees. Cleared per test so
-    each states its own premise.
-
-    (There used to be a second memo here — an engine capability cache keyed
-    by base URL — removed because it could be poisoned by one chat's
-    session-specific failure and then mislead every other chat on the same
-    engine; see the block comment above `_ENGINE_LISTING_FAILURE_LOGGED` in
-    `chat_session_files.py`.)
-    """
-    from app.api import chat_session_files as mod
-
-    mod._ENGINE_LISTING_FAILURE_LOGGED.clear()
-    yield
-    mod._ENGINE_LISTING_FAILURE_LOGGED.clear()
-
-
 @pytest.fixture
 def data_dir(tmp_path: Path, monkeypatch) -> Path:
     d = tmp_path / "data"
@@ -162,17 +141,12 @@ def test_unauthenticated_rejected(data_dir: Path, session_dir: Path) -> None:
 def test_restricted_principal_403(data_dir: Path, session_dir: Path) -> None:
     from app.api.chat_session_files import require_chat_access
     from app.api.chat_session_files import router as files_router
-    from app.auth.session_principal import SessionPrincipal
+    from app.auth.session_principal import AgentPrincipal
 
     app = FastAPI()
     app.include_router(files_router)
     app.state.chat_repo = _FakeChatRepo({CHAT_ID: TEST_USER["email"]})
-    principal = SessionPrincipal(
-        session_id=CHAT_ID,
-        participant_user_ids=[TEST_USER["id"]],
-        participant_emails=[TEST_USER["email"]],
-        intersection={},
-    )
+    principal = AgentPrincipal(session_id=CHAT_ID, agent_id="agent-restricted", owner_user_id=str(TEST_USER["id"]), owner_email=str(TEST_USER["email"]), intersection={})
     app.dependency_overrides[require_chat_access] = lambda: principal
     client = TestClient(app)
     assert client.get(f"/api/chat/sessions/{CHAT_ID}/files").status_code == 403
@@ -184,19 +158,27 @@ def test_restricted_principal_403(data_dir: Path, session_dir: Path) -> None:
 
 
 def test_list_files_in_session_dir(client: TestClient, session_dir: Path) -> None:
-    (session_dir / "outputs").mkdir()
-    (session_dir / "outputs" / "report.docx").write_bytes(b"docx-bytes")
+    url = f"/api/chat/sessions/{CHAT_ID}/files"
+    (session_dir / "runner.py").write_text("# staged sandbox runner\n", encoding="utf-8")
+
+    resp = client.get(url)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["source"] == "host"
+    assert resp.json()["files"] == []
+
+    output = session_dir / "outputs" / "runner.py"
+    output.parent.mkdir()
+    output.write_bytes(b"print('user output')\n")
     (session_dir / "chart.svg").write_bytes(b"<svg/>")
 
-    resp = client.get(f"/api/chat/sessions/{CHAT_ID}/files")
+    resp = client.get(url)
     assert resp.status_code == 200, resp.text
     body = resp.json()
     paths = {f["path"] for f in body["files"]}
-    assert "outputs/report.docx" in paths
-    assert "chart.svg" in paths
-    row = next(f for f in body["files"] if f["path"] == "outputs/report.docx")
-    assert row["name"] == "report.docx"
-    assert row["size_bytes"] == len(b"docx-bytes")
+    assert paths == {"outputs/runner.py", "chart.svg"}
+    row = next(f for f in body["files"] if f["path"] == "outputs/runner.py")
+    assert row["name"] == "runner.py"
+    assert row["size_bytes"] == output.stat().st_size
     assert row["modified_at"]
 
 
@@ -330,14 +312,6 @@ def test_list_hides_files_in_an_outputs_subfolder(client: TestClient, session_di
     assert not any(p.startswith("outputs/report/") for p in listed)
 
 
-def test_output_subfolder_predicate() -> None:
-    from app.api.chat_session_files import _in_output_subfolder
-
-    assert _in_output_subfolder("outputs/report/chart.png")
-    assert not _in_output_subfolder("outputs/summary.docx")
-    assert not _in_output_subfolder("notes/report/chart.png")
-
-
 def test_list_skips_symlink_planted_in_the_pool(
     client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -399,20 +373,6 @@ def test_invisible_upload_is_not_served(client: TestClient, session_dir: Path, m
     assert "another chat's text" not in preview.text
 
 
-def test_engine_chat_without_a_sandbox_lists_its_uploads(
-    data_dir: Path, session_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _pooled_uploads(session_dir, **{"deck.pptx": b"uploaded bytes"})
-    _visible_uploads(monkeypatch, "deck.pptx")
-    app = _make_app(
-        data_dir=data_dir,
-        sandbox_ids={CHAT_ID: None},
-        chat_config=SimpleNamespace(provider="kai-agent", kai_agent_url="http://engine.invalid:3000"),
-    )
-
-    assert "uploads/deck.pptx" in _listed(TestClient(app))
-
-
 def test_outputs_sort_ahead_of_other_session_files(client: TestClient, session_dir: Path) -> None:
     """`outputs/` is where the prompt tells the agent to leave deliverables, so
     it leads the list even when incidental scratch is newer."""
@@ -472,135 +432,6 @@ def test_list_empty_when_session_dir_missing(data_dir: Path) -> None:
 # Provider gating (kai-agent = engine sandbox; host dir is template noise)
 # ---------------------------------------------------------------------------
 
-_KAI_CONFIG = SimpleNamespace(provider="kai-agent", kai_agent_url="http://engine.invalid:3000")
-
-
-def _engine_gone(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Point the engine transport at a 404-everything engine (an engine
-    build without the sandbox-files routes / an unknown chat) and stub the
-    JWT mint. The full proxy behavior matrix lives in
-    tests/test_chat_kai_engine_files.py."""
-    import httpx
-
-    import app.api.chat_session_files as mod
-    from app.api import kai
-
-    monkeypatch.setattr(mod, "_ENGINE_TRANSPORT", httpx.MockTransport(lambda request: httpx.Response(404)))
-    monkeypatch.setattr(kai, "mint_engine_session_token", lambda email, chat_id: ("jwt", 0))
-
-
-def test_list_under_kai_agent_reports_unsupported_not_workspace_noise(
-    data_dir: Path, session_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Under kai-agent the host session dir exists but holds only workspace
-    template symlinks — listing it would surface hundreds of files that are
-    not session output. When the engine has no files channel, the listing
-    must be an honest ``supported: false``, never the template noise."""
-    _engine_gone(monkeypatch)
-    noise = session_dir.resolve() / ".claude" / "skills" / "sales-proposal" / "SKILL.md"
-    noise.write_bytes(b"template noise")
-    app = _make_app(data_dir=data_dir, chat_config=_KAI_CONFIG)
-    resp = TestClient(app).get(f"/api/chat/sessions/{CHAT_ID}/files")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["files"] == []
-    assert body["source"] == "engine"
-    assert body["supported"] is False
-
-
-def test_list_under_kai_agent_skips_the_engine_when_no_sandbox_exists_yet(
-    data_dir: Path, session_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A session with no ``sandbox_id`` — a brand-new chat, or one whose
-    sandbox was torn down — must never be asked about: the panel polls this
-    route the instant a conversation opens, well before the first turn can
-    mint a sandbox, and the engine cannot possibly know a chat id it has
-    never seen. Proven with a transport that would hand back a real file if
-    it were ever reached — the gate must mean the listing never gets there,
-    not merely that this particular engine happens to 404."""
-    import httpx
-
-    import app.api.chat_session_files as mod
-    from app.api import kai
-
-    def _must_not_be_called(request: httpx.Request) -> httpx.Response:
-        raise AssertionError("engine must not be called before a sandbox exists")
-
-    monkeypatch.setattr(mod, "_ENGINE_TRANSPORT", httpx.MockTransport(_must_not_be_called))
-    monkeypatch.setattr(kai, "mint_engine_session_token", lambda email, chat_id: ("jwt", 0))
-    app = _make_app(data_dir=data_dir, chat_config=_KAI_CONFIG, sandbox_ids={CHAT_ID: None})
-    resp = TestClient(app).get(f"/api/chat/sessions/{CHAT_ID}/files")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["files"] == []
-    assert body["source"] == "engine"
-    # Supported, not unsupported: the drawer renders supported=False as an
-    # "upgrade your engine" warning, the wrong sentence for a chat the
-    # reader opened seconds ago. Nothing here says the channel is absent —
-    # and nothing here EVER could, since this chat has no sandbox to test
-    # with. `True` is not a claim that the channel is proven; it is the
-    # honest absence of a claim that it is not — see
-    # test_a_legacy_chats_engine_failure_does_not_poison_a_later_sandboxless_chat
-    # below for why this can never be downgraded by another chat's failure.
-    assert body["supported"] is True
-
-
-def test_list_under_kai_agent_with_a_sandbox_still_reaches_the_engine(
-    data_dir: Path, session_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The no-sandbox-yet gate must not swallow a session that already has
-    one — its listing still reaches the engine, proven by an engine that
-    hands back a real file the response must actually surface."""
-    import httpx
-
-    import app.api.chat_session_files as mod
-    from app.api import kai
-
-    def _handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={
-                "entries": [
-                    {"name": "report.txt", "path": "report.txt", "type": "file", "size": 5},
-                    {
-                        "name": "events.jsonl",
-                        "path": ".agnes-runtime/copilot/session-state/conversation/events.jsonl",
-                        "type": "file",
-                        "size": 12,
-                    },
-                ]
-            },
-        )
-
-    monkeypatch.setattr(mod, "_ENGINE_TRANSPORT", httpx.MockTransport(_handler))
-    monkeypatch.setattr(kai, "mint_engine_session_token", lambda email, chat_id: ("jwt", 0))
-    app = _make_app(data_dir=data_dir, chat_config=_KAI_CONFIG, sandbox_ids={CHAT_ID: f"kai-engine:{CHAT_ID}"})
-    resp = TestClient(app).get(f"/api/chat/sessions/{CHAT_ID}/files")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["source"] == "engine"
-    assert body["supported"] is True
-    assert {f["path"] for f in body["files"]} == {"report.txt"}
-
-
-def test_download_and_save_artefact_404_under_kai_agent_without_engine(
-    data_dir: Path, session_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Host files must be unreachable through an engine-backed session even
-    when they exist on disk — the engine (which 404s here) is the only
-    source of truth for what the session produced."""
-    _engine_gone(monkeypatch)
-    (session_dir / "real.txt").write_bytes(b"host bytes the engine session must not serve")
-    app = _make_app(data_dir=data_dir, chat_config=_KAI_CONFIG)
-    client = TestClient(app)
-    assert client.get(f"/api/chat/sessions/{CHAT_ID}/files/download", params={"path": "real.txt"}).status_code == 404
-    assert (
-        client.post(f"/api/chat/sessions/{CHAT_ID}/files/save-artefact", json={"path": "real.txt"}).status_code == 404
-    )
-    # Path validation still runs first — same 400-before-404 ordering as host.
-    assert client.get(f"/api/chat/sessions/{CHAT_ID}/files/download", params={"path": "../x"}).status_code == 400
-
-
 def test_config_double_without_provider_stays_on_host_path(data_dir: Path, session_dir: Path) -> None:
     """A chat_config double lacking ``provider`` (the test_chat_web_deeplink
     harness shape) must resolve to the local host path, mirroring the
@@ -612,25 +443,6 @@ def test_config_double_without_provider_stays_on_host_path(data_dir: Path, sessi
     body = resp.json()
     assert body["source"] == "host"
     assert {f["path"] for f in body["files"]} == {"hello.txt"}
-
-
-def test_files_routes_are_provider_gated_defensively() -> None:
-    """Source-text guard (pattern: tests/test_kai_engine_provider.py): every
-    route resolves the files source via the defensive config read before any
-    host-dir access, so a MagicMock/duck-typed config can never flip a test
-    double onto the outbound-HTTP engine branch."""
-    src = (Path(__file__).parent.parent / "app" / "api" / "chat_session_files.py").read_text()
-    assert "_ENGINE_SANDBOX_PROVIDERS" in src
-    assert 'getattr(chat_config, "provider", "")' in src
-    for fn in (
-        "async def list_session_files",
-        "async def download_session_file",
-        "async def save_session_file_as_artefact",
-    ):
-        body = src[src.index(fn) :]
-        nxt = body.find("\n@router")
-        body = body[: nxt if nxt != -1 else len(body)]
-        assert "_files_source" in body, f"{fn} is not provider-gated"
 
 
 # ---------------------------------------------------------------------------
@@ -1031,65 +843,6 @@ def test_raw_enforces_containment_and_ownership(data_dir: Path, session_dir: Pat
     assert other.get(f"/api/chat/sessions/{CHAT_ID}/files/raw", params={"path": "chart.png"}).status_code == 404
 
 
-def test_a_legacy_chats_engine_failure_does_not_poison_a_later_sandboxless_chat(
-    data_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The bug a prior version of this fix had: a legacy ``chat_<hex>``
-    session (minted before the instance's provider switched to
-    ``kai-agent``) carries a ``sandbox_id`` too — ``KaiEngineProvider.
-    _handle`` mints a (dead) handle for a malformed legacy id, and the
-    manager persists every spawned handle before the engine ever creates a
-    chat. So this chat's listing DOES reach the engine and DOES 400 at the
-    root — evidence about that one chat's id, never about the engine. A
-    second, unrelated chat on the SAME engine that has not spawned a sandbox
-    yet must report the same optimistic ``supported=True`` it always would,
-    regardless of what the legacy chat's own request just answered — there
-    must be no shared, poisonable state between them."""
-    import httpx
-
-    from app.api import chat_session_files as mod
-    from app.api import kai
-
-    legacy_chat_id = "chat_deadbeef00"
-    fresh_chat_id = "0b8a1c9e-7d2f-4e5a-9c3b-1f2e3d4c5b6a"
-
-    def _handler(request: httpx.Request) -> httpx.Response:
-        # The engine's real behavior for a malformed legacy id: 400 at the
-        # listing root, well-formed error body and all.
-        return httpx.Response(400, json={"error": {"type": "KaiError", "message": "invalid chat id"}})
-
-    monkeypatch.setattr(mod, "_ENGINE_TRANSPORT", httpx.MockTransport(_handler))
-    monkeypatch.setattr(kai, "mint_engine_session_token", lambda email, chat_id: ("jwt", 0))
-    app = _make_app(
-        data_dir=data_dir,
-        chat_config=_KAI_CONFIG,
-        sessions={legacy_chat_id: TEST_USER["email"], fresh_chat_id: TEST_USER["email"]},
-        sandbox_ids={legacy_chat_id: f"kai-engine:{legacy_chat_id}", fresh_chat_id: None},
-    )
-    client = TestClient(app)
-
-    legacy = client.get(f"/api/chat/sessions/{legacy_chat_id}/files").json()
-    assert legacy["supported"] is False  # honest about THIS chat's own failed listing
-
-    fresh = client.get(f"/api/chat/sessions/{fresh_chat_id}/files").json()
-    assert fresh["supported"] is True  # unaffected by the legacy chat's failure
-
-
-def test_traceback_suppression_lifts_after_a_recovery(monkeypatch):
-    """fail → success → fail must log the stack twice. Without the reset the
-    first outage silenced every later one for the life of the process, and
-    nothing pinned that, so the suppression could quietly become permanent
-    again."""
-    from app.api import chat_session_files as mod
-
-    monkeypatch.setattr(mod, "_ENGINE_LISTING_FAILURE_LOGGED", type(mod._ENGINE_LISTING_FAILURE_LOGGED)())
-    chat = "11111111-1111-1111-1111-111111111111"
-    assert mod._first_engine_listing_failure(chat) is True
-    assert mod._first_engine_listing_failure(chat) is False
-    mod._engine_listing_recovered(chat)
-    assert mod._first_engine_listing_failure(chat) is True
-
-
 def test_an_id_that_is_not_a_safe_path_segment_is_a_404(data_dir: Path):
     from app.chat.workdir import _safe_email_dir
 
@@ -1101,31 +854,6 @@ def test_an_id_that_is_not_a_safe_path_segment_is_a_404(data_dir: Path):
     assert client.get(f"/api/chat/sessions/{bad}/files").status_code == 404
     r = client.get(f"/api/chat/sessions/{bad}/files/download", params={"path": "outputs/report.txt"})
     assert r.status_code == 404
-
-
-@pytest.mark.parametrize(
-    "route",
-    [
-        "files",
-        "files/download?path=outputs/report.txt",
-        "files/preview?path=outputs/report.txt",
-        "files/raw?path=a.txt",
-    ],
-)
-def test_an_unsafe_id_never_reaches_the_engine(data_dir: Path, monkeypatch, route: str):
-    import httpx
-
-    import app.api.chat_session_files as mod
-    from app.api import kai
-
-    def _must_not_be_called(request: httpx.Request) -> httpx.Response:
-        raise AssertionError("an unsafe session id must not reach the engine")
-
-    monkeypatch.setattr(mod, "_ENGINE_TRANSPORT", httpx.MockTransport(_must_not_be_called))
-    monkeypatch.setattr(kai, "mint_engine_session_token", lambda email, chat_id: ("jwt", 0))
-    bad = "x.y"
-    app = _make_app(data_dir=data_dir, chat_config=_KAI_CONFIG, sessions={bad: TEST_USER["email"]})
-    assert TestClient(app).get(f"/api/chat/sessions/{bad}/{route}").status_code == 404
 
 
 def _thumb(client: TestClient, path: str):
@@ -1301,42 +1029,3 @@ def test_native_runtime_state_cannot_be_exposed_through_aliases(
     assert client.get(f"{base}/download", params={"path": ordinary.name}).content == ordinary.read_bytes()
     assert private.read_bytes() == b"private runtime instructions"
 
-
-@pytest.mark.parametrize(
-    ("provider", "sandbox_id", "expected"),
-    [("docker", "kai-engine:chat_filestest01", "host"), ("kai-agent", "agnes-chatsbx-chat-123", "host")],
-)
-def test_files_follow_the_existing_sandbox_after_an_instance_runtime_switch(
-    data_dir, session_dir, monkeypatch, provider, sandbox_id, expected
-):
-    from fastapi import Response
-
-    from app.api import chat_session_files as files
-
-    output = session_dir / "outputs" / "report.csv"
-    output.parent.mkdir()
-    output.write_bytes(b"host file")
-
-    async def listing(user, chat_id, cfg):
-        return files.SessionFilesResponse(
-            files=[files.SessionFileEntry(path="outputs/report.csv", name="report.csv", size_bytes=11)],
-            truncated=False,
-            source="engine",
-        )
-
-    async def download(user, chat_id, rel, cfg):
-        return Response(b"engine file")
-
-    monkeypatch.setattr(files, "_list_engine_files", listing)
-    monkeypatch.setattr(files, "_download_engine_file", download)
-    config = SimpleNamespace(provider=provider, kai_agent_url="http://engine.invalid")
-    app = _make_app(data_dir=data_dir, chat_config=config, sandbox_ids={CHAT_ID: sandbox_id})
-    client = TestClient(app)
-    base = f"/api/chat/sessions/{CHAT_ID}/files"
-    response = client.get(base)
-    assert response.status_code == 200
-    assert response.json()["source"] == expected
-    downloaded = client.get(base + "/download", params={"path": "outputs/report.csv"})
-    assert downloaded.status_code == 200
-    assert downloaded.content == (b"engine file" if expected == "engine" else b"host file")
-    assert config.provider == provider
