@@ -1043,22 +1043,18 @@ def test_the_version_published_before_its_receipt_was_lost_is_found_again_withou
     assert ArtifactUpdate().committed_output(ctx, plan, "inv-8") is None
 
 
-def test_a_version_note_over_the_cap_is_shortened_in_the_plan_the_approval_shows(running, switch_on, monkeypatch):
+def test_a_version_note_over_the_cap_is_shortened_in_the_plan_the_approval_shows(running, switch_on):
     from src.workflows.actions import artifact as action
-    from src.workflows.actions.common import Destination
-
-    monkeypatch.setattr(
-        action,
-        "verify_destinations",
-        lambda contract, ctx, content: [Destination("artifact", content["artifact"], "doc", "artifact")],
-    )
-    monkeypatch.setattr(action.disclosure, "enforce", lambda ctx, contract, destinations: None)
 
     def planned(note: str) -> dict:
         ctx = _ctx(
             running,
-            body={"call": "artifact.update"},
+            body={
+                "call": "artifact.update",
+                "input": {"artifact": "$bindings.doc", "markdown": "# Brief", "note": "Brief: $brief.output.summary"},
+            },
             resolved={"input": {"artifact": "art-1", "markdown": "# Brief", "note": note}},
+            bindings={"doc": {"kind": "artifact", "value": "art-1"}},
         )
         first, second = action.ArtifactUpdate().plan(ctx), action.ArtifactUpdate().plan(ctx)
         assert digest_of(first.payload) == digest_of(second.payload)
