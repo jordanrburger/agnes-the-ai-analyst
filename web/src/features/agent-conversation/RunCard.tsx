@@ -256,6 +256,28 @@ function Failed({ card, on, api }: { card: RunCardData; on: RunCardHandlers; api
   )
 }
 
+function LineToggle({
+  expanded,
+  onToggle,
+  children,
+}: {
+  expanded: boolean
+  onToggle: () => void
+  children: ReactNode
+}) {
+  return (
+    <ButtonInline
+      variant="link-reverse"
+      color="muted"
+      className="run-card__toggle"
+      aria-expanded={expanded}
+      onClick={onToggle}
+    >
+      <span>{children}</span>
+    </ButtonInline>
+  )
+}
+
 function Line({ kind, children }: { kind: string; children: ReactNode }) {
   return (
     <div className="run-card run-card--line" data-kind={kind}>
@@ -290,16 +312,10 @@ function Waiting({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
   const name = item.schedule_name ? ` · ${item.schedule_name}` : ''
   return (
     <Line kind="waiting">
-      <Button
-        variant="invisible"
-        size="small"
-        className="run-card__toggle"
-        aria-expanded={card.expanded}
-        onClick={on.onToggle}
-      >
+      <LineToggle expanded={card.expanded} onToggle={on.onToggle}>
         <StatusMark tone="waiting" bare />
         {` ${STATUS_WORDS.waiting}${name} · ${whenText(item, card.now)}`}
-      </Button>
+      </LineToggle>
       {card.expanded ? (
         <Runs items={card.items} now={card.now} withSchedule onDetails={on.onDetails} />
       ) : null}
@@ -376,15 +392,9 @@ function Live({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
 function Quiet({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
   return (
     <Line kind="quiet">
-      <Button
-        variant="invisible"
-        size="small"
-        className="run-card__toggle"
-        aria-expanded={card.expanded}
-        onClick={on.onToggle}
-      >
+      <LineToggle expanded={card.expanded} onToggle={on.onToggle}>
         {quietText(card.items, card.now)}
-      </Button>
+      </LineToggle>
       {card.expanded ? (
         <Runs items={card.items} now={card.now} withSchedule onDetails={on.onDetails} />
       ) : null}
@@ -395,19 +405,14 @@ function Quiet({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
 function Covered({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
   const last = card.items[card.items.length - 1]!
   const tone = card.type === 'question' ? 'needs-you' : card.type === 'live' ? 'stuck' : 'failed'
+  const fix = card.type === 'failed' ? last.error?.fix : undefined
   if (card.type === 'failed' && card.items.length > 1)
     return (
       <Line kind="covered">
-        <Button
-          variant="invisible"
-          size="small"
-          className="run-card__toggle"
-          aria-expanded={card.expanded}
-          onClick={on.onToggle}
-        >
+        <LineToggle expanded={card.expanded} onToggle={on.onToggle}>
           <StatusMark tone="failed" bare />
           {` ${failedWord(card.items, card.now)} · ${last.schedule_name || 'Scheduled run'}`}
-        </Button>
+        </LineToggle>
         {card.expanded ? (
           <Runs items={card.items} now={card.now} withSchedule={false} onDetails={on.onDetails} />
         ) : null}
@@ -424,6 +429,7 @@ function Covered({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
       >
         <Source item={last} now={card.now} onOpen={() => on.onDetails(last.run_id)} />
       </SplitMeta>
+      {fix && !fix.href ? <p className="run-card__text">{`To fix: ${fix.label}`}</p> : null}
     </Line>
   )
 }
@@ -442,6 +448,7 @@ function RunCardBody({
   if (card.items.length === 0) return null
   if (
     card.covered &&
+    (card.items.length > 1 || !card.expanded) &&
     (card.type === 'question' ||
       card.type === 'failed' ||
       (card.type === 'live' && liveStuck(card.items[0]!, card.now)))

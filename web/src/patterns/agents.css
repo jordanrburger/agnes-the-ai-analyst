@@ -1848,30 +1848,13 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
   line-height: var(--lhr-13);
 }
 
-.run-card--line button.run-card__toggle {
-  display: block;
-  height: auto;
-  min-height: 0;
-  max-height: none;
-  margin-inline: -4px;
-  padding: 0 4px;
-  border: 0;
-  color: var(--ds-text-muted);
-  font-size: inherit;
-  font-weight: inherit;
-  line-height: inherit;
+.run-card--line .run-card__toggle {
   text-align: start;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 
-:root .run-card.run-card--line button.run-card__toggle[data-variant] {
+.run-card--line .run-card__toggle:focus-visible {
   border-radius: var(--ds-radius-sm);
-}
-
-.run-card--line button.run-card__toggle:focus-visible {
   outline: var(--ds-focus-outline);
-  outline-offset: 0;
 }
 
 .run-card--line[data-kind='running'] {

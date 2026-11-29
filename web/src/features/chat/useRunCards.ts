@@ -307,7 +307,12 @@ export const useRunCards = ({
     const entry = entryHolding(entries, pendingRun)
     if (posted || (entry && query.isSuccess && !query.isFetching)) {
       setPendingRun(null)
-      if (entry && entry.runIds.length > 1 && (entry.type === 'quiet' || entry.type === 'failed')) {
+      const folded = entry && entry.runIds.length > 1
+      if (
+        entry &&
+        ((folded && (entry.type === 'quiet' || entry.type === 'failed')) ||
+          (!folded && entry.runIds.some((id) => coveredRuns?.has(id) === true)))
+      ) {
         setExpanded((current) => new Set(current).add(entry.key))
       }
       setPulse(pendingRun)
@@ -340,6 +345,7 @@ export const useRunCards = ({
   }, [
     pendingRun,
     agentRef,
+    coveredRuns,
     query.isSuccess,
     query.isError,
     query.isFetching,
