@@ -32,7 +32,8 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   one keeps its id and time but loses its link to the turn. Calls for a person's own
   memory and for standing-instruction capture are left out. They cover the same last days as the totals, so the first run sends a
   week of rows too, not the whole retention. An administrator can turn the lists
-  off with `include_recent` and send totals only.
+  off with `include_recent`; the daily totals and the daily snapshots below, the
+  feature switches included, are still sent.
 - **Spend per person**, one row per day, account, workload and model: calls, the four token
   counts and cost, in the table `llm_user_daily`; the newest 2,000 recent LLM calls also
   carry the account id of the person who made the call. Both cover human accounts only, never
@@ -52,11 +53,13 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   admin settings, the instance configuration file, an environment variable, another
   setting it follows such as the experience preset, or the default). These are the
   configured values as the instance resolves them; a switch that applies on restart can
-  show here before it applies. A setting the instance cannot use shows as the value it
-  falls back to; the few switches read without that check send `invalid` instead of a
+  show here before it applies. A setting the instance can resolve but not use shows as
+  the value it falls back to, and a setting it cannot read at all (for example a broken
+  chat section) fails the whole switch snapshot for that run; the few switches read without that check send `invalid` instead of a
   value outside their options, never the text configured. When an instance is upgraded
   during the day, read only the rows with the newest capture time for that instance and
-  day, because a switch the upgrade removed keeps its earlier row. Switch values only, no
+  day, because a switch the upgrade removed keeps its earlier row; that is the latest
+  successful capture, so check the export status for a failed run after the upgrade. Switch values only, no
   other setting.
 - **The model routing snapshot**, while model routing is on: the model each tier
   resolves to and, for each workload and purpose seen in the last 30 days or
