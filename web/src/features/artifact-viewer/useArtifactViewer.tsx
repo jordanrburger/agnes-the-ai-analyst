@@ -56,6 +56,7 @@ import { useRecordOpen } from '../artifact-detail/recentlyOpened'
 import { TransferDialog } from '../ownership-transfer/TransferDialog'
 import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
 import { NoticeSlot, bannerItems } from './banners'
+import { useVersionBannerShut } from './versionBannerShut'
 import { CommentComposer, CommentsBody, commentsQuery, useComments } from './CommentsPanel'
 import { CompareView } from './VersionsPanel'
 import { SHEET_TARGETS, SettingsSheet } from './settings/SettingsSheet'
@@ -517,6 +518,7 @@ export function useArtifactViewer(
   const mayComment = useRef<boolean | undefined>(undefined)
   const postToFrame = (message: Record<string, unknown>) => sendToFrame(frameRef.current, message)
   const showing = picked ?? current
+  const versionBanner = useVersionBannerShut(id, showing)
   const [panel, setPanel] = useState<string | null>(
     () => panelFor(window.location.hash) ?? (arrival.current.comments ? 'comments' : null),
   )
@@ -2573,6 +2575,8 @@ export function useArtifactViewer(
                 head: head,
                 showingNote: onPage ? undefined : showingRow?.note,
                 onBackToCurrent: () => pick(null),
+                versionShut: versionBanner.shut,
+                onDismissVersion: versionBanner.dismiss,
                 published:
                   onPage || published === null || copyShown
                     ? null
