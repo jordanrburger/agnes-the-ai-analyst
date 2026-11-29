@@ -105,6 +105,8 @@ import { scheduleProposalsApi } from '../schedule-proposals/api'
 import { settingsChangesApi } from '../settings-changes/api'
 import { conversationalAgentsApi } from '../conversational-agents/api'
 import { chatConnectionsApi } from '../chat-connections/api'
+import { useConnectionCardsLive } from '../chat-connections/ConnectionOfferCard'
+import { connectionCardOf } from '../chat-connections/connectionCardResult'
 import { packageAccessApi } from '../package-access/api'
 import { workflowRunCardApi } from '../workflow-run-card/api'
 import { canAddConnection } from '../chat-connections/access'
@@ -1127,6 +1129,19 @@ export const ChatPage = ({
     agent: landingAgent,
     topic: isTopic ? { closed: topicClosed } : null,
   })
+  const connectionCards = useMemo(
+    () =>
+      session.state.items.flatMap((item) =>
+        item.kind === 'message'
+          ? item.message.parts.flatMap((part) => {
+              const card = part.type === 'tool' ? connectionCardOf(part) : null
+              return card ? [card] : []
+            })
+          : [],
+      ),
+    [session.state.items],
+  )
+  const connectionCardsLive = useConnectionCardsLive(connectionCards, chatConnectionsClient)
   const approvalLevel = useChatApprovalLevel({
     api,
     agentId: agentId ?? landingAgent?.id ?? null,
@@ -1272,7 +1287,7 @@ export const ChatPage = ({
   )
   useHistoryPaintedReport(
     chatId,
-    transcriptShown && runCards.settled && !approvalLevel.pending,
+    transcriptShown && runCards.settled && !approvalLevel.pending && connectionCardsLive,
     host?.onHistoryPainted ?? null,
   )
   useArtifactsReport(

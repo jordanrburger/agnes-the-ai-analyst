@@ -413,6 +413,7 @@ function Covered({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
           <StatusMark tone="failed" bare />
           {` ${failedWord(card.items, card.now)} · ${last.schedule_name || 'Scheduled run'}`}
         </LineToggle>
+        {fix && !fix.href ? <p className="run-card__text">{`To fix: ${fix.label}`}</p> : null}
         {card.expanded ? (
           <Runs items={card.items} now={card.now} withSchedule={false} onDetails={on.onDetails} />
         ) : null}
