@@ -574,7 +574,9 @@ def test_instance_switches_uploads_one_row_per_switch_with_its_value_and_source(
     write_overlay_sections(overlay_path(), {"features": {"google_group_source": True}})
     assert _provision(env).status_code == 200
 
+    started = datetime.now(UTC).date()
     assert runner.tick(force=True)["status"] == "ok"
+    finished = datetime.now(UTC).date()
 
     header, *lines = env.storage.of("import", "instance_switches")[-1]["csv"]
     assert header == SWITCHES_TABLE["columns"]
@@ -584,7 +586,7 @@ def test_instance_switches_uploads_one_row_per_switch_with_its_value_and_source(
     assert set(by_name) == {flag.name for flag in FEATURE_FLAGS}
     row = by_name["google_group_source"]
     assert (row["value"], row["default_value"], row["source"]) == ("true", "false", "overlay")
-    assert row["instance"] and row["captured_at"] and row["as_of"] == datetime.now(UTC).date().isoformat()
+    assert row["instance"] and row["captured_at"] and row["as_of"] in {started.isoformat(), finished.isoformat()}
     assert {r["source"] for r in rows} <= {"overlay", "yaml", "env", "default", "preset"}
     assert "invalid" not in {r["value"] for r in rows}
 
