@@ -7,6 +7,7 @@ from src.ops_export import change_events
 
 VERSION_COLUMNS = ("version", "channel", "image_tag", "build_tag", "config_hash", "deployed_at")
 HEALTH_COLUMNS = ("status", "db_schema", "vault_key_configured")
+SWITCH_COLUMNS = ("switch_name", "value", "default_value", "source")
 IMPACT_WINDOW_DAYS = 30
 IMPACT_LEVELS = (("topic", "topics"), ("category", "categories"), ("theme", "themes"))
 IMPACT_PROPOSAL_COUNTS = (
@@ -140,6 +141,56 @@ def _chat_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     return _columns(row), [row]
 
 
+def _switch_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def _in_overlay(overlay: dict[str, Any], keys: tuple[str, ...]) -> bool:
+    node: Any = overlay
+    for key in keys:
+        if not isinstance(node, dict) or key not in node:
+            return False
+        node = node[key]
+    return True
+
+
+def _switch_source(flag: Any, source: str, overlay: dict[str, Any], chat_flags: Any) -> str:
+    from app.instance_config import LEGACY_CONFIG_KEYS
+
+    if source != "config":
+        return source
+    keys = tuple(flag.config_keys) if flag is not None else ()
+    legacy = LEGACY_CONFIG_KEYS.get(keys)
+    if flag is not None and (
+        flag.name in chat_flags or _in_overlay(overlay, keys) or (legacy is not None and _in_overlay(overlay, legacy))
+    ):
+        return "overlay"
+    return "yaml"
+
+
+def _switches_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from app.api.admin import _CHAT_RUNTIME_FLAGS, _feature_flags_inventory
+    from app.instance_config import FEATURE_FLAGS
+    from app.instance_overlay import load_raw_overlay
+
+    overlay = load_raw_overlay()
+    flags = {flag.name: flag for flag in FEATURE_FLAGS}
+    out = [
+        {
+            "switch_name": item["name"],
+            "value": _switch_text(item["value_label"] if "value_label" in item else item.get("effective")),
+            "default_value": _switch_text(item.get("default")),
+            "source": _switch_source(flags.get(item["name"]), item["source"], overlay, _CHAT_RUNTIME_FLAGS),
+        }
+        for item in _feature_flags_inventory()
+    ]
+    return [{"name": name, "type": "text"} for name in SWITCH_COLUMNS], out
+
+
 def _ontology_summary() -> dict[str, Any]:
     from connectors.sharepoint.facts_extraction import _ontology_models
     from connectors.sharepoint.facts_ontology import ontology_vocabulary, render_ontology
@@ -270,6 +321,8 @@ def read_instance_table(
         return _routes_table()
     if table == "instance_chat":
         return _chat_table()
+    if table == "instance_switches":
+        return _switches_table()
     if table == "graph_size":
         return _graph_size_table()
     if table == "graph_coverage":

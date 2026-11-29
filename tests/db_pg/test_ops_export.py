@@ -560,6 +560,28 @@ def test_instance_chat_is_one_snapshot_row_of_engine_and_cap_settings(env):
     assert isinstance(row["daily_spend_cap_usd"], float) and isinstance(row["rate_messages_per_hour"], int)
 
 
+def test_instance_switches_is_one_row_per_switch_with_its_value_and_source(env):
+    from app.instance_config import FEATURE_FLAGS
+    from app.instance_overlay import overlay_path, write_overlay_sections
+    from src.ops_export.instance_tables import read_instance_table
+
+    write_overlay_sections(overlay_path(), {"features": {"google_group_source": True}})
+
+    columns, exported = read_instance_table("instance_switches")
+
+    assert [c["name"] for c in columns] == ["switch_name", "value", "default_value", "source"]
+    by_name = {row["switch_name"]: row for row in exported}
+    assert len(by_name) == len(exported) == len(FEATURE_FLAGS)
+    assert by_name["google_group_source"] == {
+        "switch_name": "google_group_source",
+        "value": "true",
+        "default_value": "false",
+        "source": "overlay",
+    }
+    assert {row["source"] for row in exported} <= {"overlay", "yaml", "env", "default", "preset"}
+    assert all(isinstance(row["value"], str) for row in exported)
+
+
 def test_graph_size_is_one_row_of_totals_and_says_whether_the_graph_is_on(env, monkeypatch):
     import sqlalchemy as sa
 
