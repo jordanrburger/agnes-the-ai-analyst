@@ -1326,6 +1326,7 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
             quiet.setattr(ArtifactsPgRepository, "has_stale_index", lambda self: False)
             quiet.setattr(ArtifactSearchSectionsPgRepository, "stale_ids", lambda self, *a, **k: [])
             quiet.setattr(links, "enqueue_index", lambda artifact_id=None, **kw: enqueued.append(artifact_id))
+            quiet.setattr(semantic_search, "_next_mirror_check", 0.0)
             semantic_search.refresh_stale_index(artifacts_repo())
         return enqueued
 
@@ -1356,16 +1357,8 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
             conn.execute(sa.text(f"DELETE FROM search_vectors WHERE doc_id IN ({shared_docs})"), {"id": shared})
         assert shared in {i for i, _ in _found(c, other, "alpha")}
 
+        sections.sync_search_index([shared])
         with engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    "INSERT INTO search_vectors (doc_id, model, embedding) "
-                    "SELECT d.id, s.model_fingerprint, s.embedding::real[] FROM search_documents d "
-                    "JOIN artifact_search_sections s ON s.artifact_id = d.owner_ref AND s.text = d.content "
-                    "WHERE d.owner_ref = :id"
-                ),
-                {"id": shared},
-            )
             conn.execute(
                 sa.text(
                     "UPDATE search_documents SET content = 'older text' "

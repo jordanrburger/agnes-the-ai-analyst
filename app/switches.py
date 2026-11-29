@@ -5559,7 +5559,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="artifact_search_index",
         purpose="rollout",
-        issue=9999,
+        issue=8671,
         introduced="2026-11-27",
         config_keys=("features", "artifact_search_index"),
         env_var="",

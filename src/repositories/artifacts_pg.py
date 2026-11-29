@@ -503,10 +503,6 @@ def _memory_candidates_sql(where: str, *, pages: bool) -> str:
     """
 
 
-def _index_model(fingerprint: str, dimensions: int) -> str | None:
-    return fingerprint if search_mirror.index_serves(fingerprint, dimensions) else None
-
-
 def _section_source(index_model: str | None) -> str:
     return search_mirror.section_source() if index_model else "artifact_search_sections s"
 
@@ -519,6 +515,7 @@ def _semantic_candidates_sql(
     if dims is None:
         pool = ""
         near = "TRUE"
+        in_pool = ""
     else:
         nearest = (
             search_mirror.nearest_artifacts_sql(index_model, dims)
@@ -537,12 +534,11 @@ def _semantic_candidates_sql(
               SELECT unnest(CAST(:include_ids AS varchar[]))
             ), """
         near = "s.artifact_id IN (SELECT artifact_id FROM ann)"
-    if dims is None:
-        in_pool = ""
-    elif index_model:
-        in_pool = "AND s.artifact_id = ANY(ARRAY(SELECT artifact_id FROM pool))"
-    else:
-        in_pool = "AND s.artifact_id IN (SELECT artifact_id FROM pool)"
+        in_pool = (
+            "AND s.artifact_id = ANY(ARRAY(SELECT artifact_id FROM pool))"
+            if index_model
+            else "AND s.artifact_id IN (SELECT artifact_id FROM pool)"
+        )
     return f"""
         WITH {pool}scored AS (
           SELECT s.artifact_id, p.title, s.page_id, ap.title AS page_title, s.heading_path, s.text, s.ordinal,
@@ -621,6 +617,11 @@ def _version_tuple(text: str | None) -> tuple[int, ...]:
 def _supports_iterative_scan(conn: Connection) -> bool:
     version = conn.execute(sa.text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")).scalar()
     return _version_tuple(version) >= _ITERATIVE_SCAN_VERSION
+
+
+def _enable_iterative_scan(conn: Connection) -> None:
+    if _supports_iterative_scan(conn):
+        conn.execute(sa.text("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)"))
 
 
 _NEARBY_JOINS = f"""
@@ -1804,11 +1805,11 @@ class ArtifactsPgRepository:
                         break
                     pool *= 4
             return _semantic_entries(rows)
-        index_model = _index_model(fingerprint, dims)
+        index_model = search_mirror.serving_model(fingerprint, dims)
         with self._engine.connect() as conn:
             if index_model or (0 < dims <= HNSW_MAX_DIMENSIONS and hnsw_index_state(conn, dims) is True):
-                if index_model and _supports_iterative_scan(conn):
-                    conn.execute(sa.text("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)"))
+                if index_model:
+                    _enable_iterative_scan(conn)
                 first = max(1, min(int(ann_sections), _ANN_MAX_SECTIONS))
                 for ann in dict.fromkeys((first, _ANN_MAX_SECTIONS)):
                     conn.execute(sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(max(100, ann))})
@@ -1891,14 +1892,12 @@ class ArtifactsPgRepository:
             )
         return {**dict(state), "rows": [dict(r) for r in rows]}
 
-    def nearby_index_ready(self, dimensions: int, fingerprint: str) -> bool:
+    def nearby_index_ready(self, dimensions: int) -> bool:
         from src.repositories.artifact_search_sections_pg import HNSW_MAX_DIMENSIONS, hnsw_index_state
 
         dims = int(dimensions)
         if not 0 < dims <= HNSW_MAX_DIMENSIONS:
             return False
-        if _index_model(fingerprint, dims):
-            return True
         with self._engine.connect() as conn:
             return hnsw_index_state(conn, dims) is True
 
@@ -1914,6 +1913,7 @@ class ArtifactsPgRepository:
         queries: list[tuple[int, str]],
         ann: int,
         templates: bool = True,
+        index_model: str | None = None,
     ) -> tuple[list[dict[str, Any]], dict[int, int]]:
         if not queries:
             return [], {}
@@ -1926,11 +1926,9 @@ class ArtifactsPgRepository:
             qi=[i for i, _ in queries],
             qv=[v for _, v in queries],
         )
-        index_model = _index_model(fingerprint, int(dimensions))
         with self._engine.connect() as conn:
             conn.execute(sa.text("SELECT set_config('hnsw.ef_search', :ef, true)"), {"ef": str(max(100, int(ann)))})
-            if _supports_iterative_scan(conn):
-                conn.execute(sa.text("SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)"))
+            _enable_iterative_scan(conn)
             sql = _nearby_ann_sql(where, int(dimensions), pages, index_model)
             rows = conn.execute(sa.text(sql), params).mappings().all()
         found = [dict(r) for r in rows if r["listed"] is None]
@@ -1971,6 +1969,7 @@ class ArtifactsPgRepository:
         page_level: bool,
         threshold: float,
         templates: bool = True,
+        index_model: str | None = None,
     ) -> list[dict[str, Any]]:
         if not queries or not pool:
             return []
@@ -1988,11 +1987,7 @@ class ArtifactsPgRepository:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
-                    sa.text(
-                        _nearby_exact_sql(
-                            where, int(dimensions), pages, page_level, _index_model(fingerprint, int(dimensions))
-                        )
-                    ),
+                    sa.text(_nearby_exact_sql(where, int(dimensions), pages, page_level, index_model)),
                     params,
                 )
                 .mappings()

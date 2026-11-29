@@ -80,14 +80,14 @@ def nearest_sections_sql(model: str, dimensions: int) -> str:
     )
 
 
-def index_serves(fingerprint: str, dimensions: int) -> bool:
+def serving_model(fingerprint: str, dimensions: int) -> str | None:
     from app.switches import switch_value
     from src.repositories import search_index_repo
     from src.repositories.search_index_pg import indexable_model
 
     if not switch_value("artifact_search_index") or not indexable_model(fingerprint):
-        return False
-    return search_index_repo().vector_index_dimensions(fingerprint) == int(dimensions)
+        return None
+    return fingerprint if search_index_repo().vector_index_dimensions(fingerprint) == int(dimensions) else None
 
 
 def index_pending(fingerprint: str, dimensions: int) -> bool:
@@ -97,12 +97,9 @@ def index_pending(fingerprint: str, dimensions: int) -> bool:
 
     if not switch_value("artifact_search_index") or not indexable_model(fingerprint):
         return False
-    if not 0 < int(dimensions) <= HNSW_MAX_DIMENSIONS:
+    if not 0 < int(dimensions) <= HNSW_MAX_DIMENSIONS or serving_model(fingerprint, dimensions):
         return False
-    index = search_index_repo()
-    if index.vector_index_dimensions(fingerprint) == int(dimensions):
-        return False
-    return index.model_dimensions(fingerprint) == int(dimensions)
+    return search_index_repo().model_dimensions(fingerprint) == int(dimensions)
 
 
 def _unbounded(_column: str) -> str:
