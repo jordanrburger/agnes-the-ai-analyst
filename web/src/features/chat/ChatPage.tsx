@@ -37,7 +37,12 @@ import {
   STARTING_COMPUTER_LABEL,
   usesTheBrowser,
 } from './ComputerPane'
-import { COMPUTERS_KEY, computersAvailable, useAgentComputer } from '../computers/api'
+import {
+  COMPUTERS_KEY,
+  computersAvailable,
+  useAgentComputer,
+  useComputersSettled,
+} from '../computers/api'
 import { onDockOpen } from '../computers/dock'
 import { resolvePanelAgent } from './panelAgent'
 import { AppPreviewPane, type AppPaneHandle } from './AppPreviewPane'
@@ -207,6 +212,7 @@ import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
 import { statusLine, waitingOnHandoff, withLiveWork } from '../agent-conversation/model'
 import { useAgentConversationHost, useHostRequest } from '../agent-conversation/host'
+import { useHistoryStep } from '../agent-conversation/useAgentPanel'
 import { AgentProblemsNote } from '../agent-conversation/AgentProblemsNote'
 import { fetchAgentDetail } from '../agents-list/agentQueries'
 import { isRecipient, rowStatus } from '../agents-list/model'
@@ -759,6 +765,7 @@ export const ChatPage = ({
     return () => document.removeEventListener('keydown', onKey)
   }, [backgroundRuns, active, sidePane, closeSidePane])
   const chatComputer = useAgentComputer(agentId ?? '')
+  const computersSettled = useComputersSettled()
   const conversationComputerId = computersAvailable() && chatId ? chatComputer?.id : undefined
   const paneComputerId = !panelInParent || host !== null ? (conversationComputerId ?? null) : null
   const startingComputer = session.state.turnInFlight && session.state.computerStarting === true
@@ -769,23 +776,40 @@ export const ChatPage = ({
     .join(' ')
   const [computerOverWaiting, setComputerOverWaiting] = useState<string | null>(null)
   const computerYields = phone && waitingKey !== '' && computerOverWaiting !== waitingKey
-  const computerPaneOpen = sidePane.isOpen('computer') && paneComputerId !== null && !computerYields
+  const computerPaneOpen =
+    active && sidePane.isOpen('computer') && paneComputerId !== null && !computerYields
   const openComputerPane = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: COMPUTERS_KEY, exact: true })
     openSidePane('computer')
   }, [queryClient, openSidePane])
   const showComputerPane = () => {
-    setComputerOverWaiting(waitingKey)
-    openComputerPane()
+    const open = () => {
+      setComputerOverWaiting(waitingKey)
+      openComputerPane()
+    }
+    const appPane = sidePane.isOpen('app') ? appPaneRef.current : null
+    if (!appPane?.hasUnsaved()) {
+      open()
+      return
+    }
+    void appPane.flush().then((saved) => {
+      if (!saved) {
+        toast.warning("Couldn't save your edits to the draft, so the app stays open")
+        return
+      }
+      toast.success('Saved your edits to the draft')
+      open()
+    })
   }
   const closeComputerPane = () => {
     computerPaneDismissed.current = chatId
     closeSidePane('computer')
   }
+  useHistoryStep('__computerSheet', phone && computerPaneOpen, closeComputerPane)
   const dockOpener = useRef<(computerId: string) => void>(() => undefined)
   useEffect(() => {
     dockOpener.current = (computerId) => {
-      if (computerId === paneComputerId) showComputerPane()
+      if (active && computerId === paneComputerId) showComputerPane()
     }
   })
   useEffect(() => onDockOpen((computerId) => dockOpener.current(computerId)), [])
@@ -1292,7 +1316,11 @@ export const ChatPage = ({
   )
   useHistoryPaintedReport(
     chatId,
-    transcriptShown && runCards.settled && !approvalLevel.pending && connectionCardsLive,
+    transcriptShown &&
+      runCards.settled &&
+      !approvalLevel.pending &&
+      connectionCardsLive &&
+      computersSettled,
     host?.onHistoryPainted ?? null,
   )
   useArtifactsReport(

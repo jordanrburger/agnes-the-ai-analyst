@@ -215,12 +215,19 @@ export function useStartComputer() {
   })
 }
 
-export function useAgentComputer(agentId: string) {
-  const list = useQuery({
+const useComputerList = () =>
+  useQuery({
     queryKey: COMPUTERS_KEY,
     queryFn: computersApi.list,
     enabled: computersAvailable(),
     retry: false,
   })
-  return computerOfAgent(list.data, agentId)
+
+export function useAgentComputer(agentId: string) {
+  return computerOfAgent(useComputerList().data, agentId)
+}
+
+export function useComputersSettled() {
+  const list = useComputerList()
+  return !computersAvailable() || list.isFetched
 }
