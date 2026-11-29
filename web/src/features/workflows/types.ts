@@ -39,6 +39,7 @@ export type WorkflowRun = components['schemas']['RunConsoleOut']
 export type RunsSummary = components['schemas']['RunsSummaryOut']
 export type WorkflowRunDetail = components['schemas']['RunDetailConsoleOut']
 export type RunConsole = components['schemas']['RunConsoleDetailOut']
+export type AgentRunRef = components['schemas']['AgentRunRefOut']
 export type JobRunRef = components['schemas']['JobRunRefOut']
 export type RunCost = components['schemas']['RunCostOut']
 export type RunActivity = components['schemas']['ActivityOut']
@@ -64,6 +65,7 @@ export interface RunStep {
   data_limits?: unknown
   waits_for?: StepWait | null
   agent_text_fields?: string[] | null
+  agent_run_id?: string | null
 }
 
 export interface StepWait {

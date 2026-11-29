@@ -107,7 +107,7 @@ type MarkdownView = 'preview' | 'exact'
 const LINK_OR_IMAGE = /\]\(|\]\[|<https?:|^[ \t]*\[[^\]\n]{1,200}\]:/m
 const HTML_TAG = /<\/?[a-z][a-z0-9-]{0,30}[\s/>]/i
 
-function MarkdownValue({ name, text }: { name: string; text: string }) {
+export function MarkdownValue({ name, text }: { name: string; text: string }) {
   const [view, setView] = useState<MarkdownView>('preview')
   const label = humanize(name)
   return (

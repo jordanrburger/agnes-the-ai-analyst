@@ -1,31 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
-import {
-  Fragment,
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
-import {
-  AppLink,
-  CodeBlock,
-  dateTime,
-  FactList,
-  Note,
-  ResourceChip,
-  SidePanel,
-  SidePanelSection,
-  StateView,
-  StatusMark,
-  type Fact,
-} from '../../patterns'
+import { Note, SidePanel, StateView } from '../../patterns'
 import type { FlowNodeSpec, FlowStatus } from '../../patterns/flowLayout'
-import { durationText } from '../../patterns/moment'
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import { workflowsApi } from './api'
 import {
@@ -35,20 +13,21 @@ import {
   type ActionInfo,
   type DiagramModel,
 } from './diagram'
-import { isForbidden, isRefused } from './errors'
+import { agentsListApi } from '../agents-list/api'
+import { Transcript } from '../agents-list/Transcript'
+import { isForbidden } from './errors'
 import { RUN_KEY } from './keys'
-import { workflowRunHref } from './paths'
-import {
-  fieldOriginFacts,
-  ORIGINS_LABEL,
-  stepTitles,
-  summarizeSteps,
-  type StepDetail,
-  type StepTitles,
-} from './present'
-import { isOpen, stepMark, stepName, stepPathText } from './runs'
-import type { Definition, RunInvocation, RunStep, WorkflowRunDetail, WorkflowShow } from './types'
-import { useNow } from './useNow'
+import { summarizeSteps } from './present'
+import { isOpen, sentBackSteps } from './runs'
+import { StepCard } from './StepCard'
+import type {
+  AgentRunRef,
+  Definition,
+  RunInvocation,
+  RunStep,
+  WorkflowRunDetail,
+  WorkflowShow,
+} from './types'
 import { useDesignerBeside } from './WorkflowDesigner'
 
 const FlowDiagram = lazy(() =>
@@ -101,77 +80,6 @@ export function annotatedNodes(model: DiagramModel, steps: readonly RunStep[]): 
   })
 }
 
-export function CollectionName({ api, id }: { api: ApiClient; id: string }) {
-  const client = useMemo(() => workflowsApi(api), [api])
-  const named = useQuery({
-    queryKey: ['collections', id, 'name'],
-    queryFn: () => client.collectionName(id),
-    retry: (count, error) => !isRefused(error) && count < 2,
-    staleTime: 60_000,
-  })
-  if (named.isPending || (named.isError && !isRefused(named.error)))
-    return <ResourceChip kind="collection" name="Collection" size="sm" title={id} />
-  if (named.isError || !named.data)
-    return (
-      <ResourceChip
-        kind="collection"
-        name="A collection you can't open"
-        size="sm"
-        state="pending"
-        title={id}
-      />
-    )
-  return <ResourceChip kind="collection" name={named.data} size="sm" title={id} />
-}
-
-export function stepFacts(
-  does: { text: string; details: StepDetail[] } | undefined,
-  api: ApiClient,
-): Fact[] {
-  if (!does) return [{ label: 'What it does', value: '—' }]
-  return [
-    { label: 'What it does', value: does.text },
-    ...does.details.map((detail) => ({
-      label: detail.label,
-      value: detail.code ? (
-        <CodeBlock code={detail.text} label={detail.label} wrap />
-      ) : detail.collection ? (
-        <CollectionName api={api} id={detail.collection} />
-      ) : detail.lines ? (
-        detail.lines.map((line, index) => (
-          <Fragment key={line}>
-            {index > 0 && <br />}
-            {line}
-          </Fragment>
-        ))
-      ) : (
-        detail.text
-      ),
-    })),
-  ]
-}
-
-function instanceFacts(steps: readonly RunStep[], now: Date, titles: StepTitles): Fact[] {
-  return steps.map((step) => {
-    const started = step.started_at ? new Date(step.started_at).getTime() : null
-    const finished = step.finished_at ? new Date(step.finished_at).getTime() : null
-    const notes = [
-      step.attempts > 0 ? `attempt ${step.attempts} of ${step.max_attempts}` : null,
-      step.started_at ? `started ${dateTime(step.started_at, now)}` : 'not started',
-      started !== null && finished !== null ? `took ${durationText(finished - started)}` : null,
-    ].filter(Boolean)
-    return {
-      label: stepName(step, titles),
-      title: stepPathText(step),
-      value: (
-        <>
-          <StatusMark {...stepMark(step)} quiet /> {notes.join(' · ')}
-        </>
-      ),
-    }
-  })
-}
-
 export function RunOverlayDiagram({
   api,
   show,
@@ -183,6 +91,7 @@ export function RunOverlayDiagram({
   chosen,
   idle,
   actions,
+  changeStep,
 }: {
   api: ApiClient
   show: WorkflowShow
@@ -194,11 +103,11 @@ export function RunOverlayDiagram({
   chosen: string | null
   idle?: ReactNode
   actions?: ReadonlyMap<string, ActionInfo>
+  changeStep?: { has: (stepKey: string) => boolean; open: (stepKey: string) => void }
 }) {
   const beside = useDesignerBeside()
   const client = useMemo(() => workflowsApi(api), [api])
   const id = show.artifact_id
-  const now = useNow()
   const search = useRouterState({ select: (state) => state.location.search }) as Record<
     string,
     unknown
@@ -206,6 +115,8 @@ export function RunOverlayDiagram({
   const fromUrl = typeof search.run === 'string' && search.run !== '' ? search.run : null
   const [forbidden, setForbidden] = useState<ReadonlySet<string>>(() => new Set())
   const [opened, setOpened] = useState<string | null>(null)
+  const [transcript, setTranscript] = useState<AgentRunRef | null>(null)
+  const agentsClient = useMemo(() => agentsListApi(api), [api])
   const runId =
     chosen === NO_RUN
       ? null
@@ -248,7 +159,6 @@ export function RunOverlayDiagram({
     [model, rootSteps, finished, invocations],
   )
   const nodes = useMemo(() => (model ? annotatedNodes(model, rootSteps) : []), [model, rootSteps])
-  const titles = useMemo(() => stepTitles(definition), [definition])
   const described = useMemo(
     () =>
       definition
@@ -261,6 +171,10 @@ export function RunOverlayDiagram({
     [definition, actions],
   )
   const open = useCallback((nodeId: string) => setOpened(nodeId), [])
+  useEffect(() => setOpened(null), [runId])
+  const closeCard = useCallback(() => {
+    if (transcript === null) setOpened(null)
+  }, [transcript])
 
   const drawn = model && statuses
   const info = opened ? model?.info.get(opened) : undefined
@@ -268,6 +182,48 @@ export function RunOverlayDiagram({
   const node = opened ? model?.nodes.find((n) => n.id === opened) : undefined
   const origins = info?.stepKey ? (pinned?.field_origins?.[info.stepKey] ?? []) : []
   const does = info ? described.find((entry) => entry.path === info.path) : undefined
+  const sentBack = useMemo(() => sentBackSteps(rootSteps), [rootSteps])
+  const edgeTitles = (side: 'from' | 'to', nodeId: string): string[] => {
+    const other = side === 'from' ? 'to' : 'from'
+    const names = (model?.edges ?? [])
+      .filter((edge) => !edge.reference && edge[other] === nodeId)
+      .map((edge) => model?.nodes.find((n) => n.id === edge[side])?.title)
+      .filter((title): title is string => title !== undefined && title !== '')
+    return [...new Set(names)]
+  }
+  const last = mine[mine.length - 1]
+  const stepKey = info?.stepKey
+  const card =
+    drawn && runId && opened && info && node
+      ? {
+          label: `${node.title}, in the selected run`,
+          onClose: closeCard,
+          render: () => (
+            <StepCard
+              key={opened}
+              api={api}
+              workflowId={id}
+              runId={runId}
+              instance={show.instance}
+              title={node.title}
+              kindLabel={node.kindLabel}
+              status={statuses[opened] ?? { tone: 'stopped', label: STATUS_WORDS.stopped }}
+              steps={mine}
+              sentBack={last !== undefined && sentBack.has(last.id)}
+              finished={finished}
+              agent={last ? pinned?.agent_runs?.[last.id] : undefined}
+              from={edgeTitles('from', opened)}
+              to={edgeTitles('to', opened)}
+              does={does}
+              origins={origins}
+              onChange={
+                stepKey && changeStep?.has(stepKey) ? () => changeStep.open(stepKey) : undefined
+              }
+              onOpenTranscript={setTranscript}
+            />
+          ),
+        }
+      : undefined
 
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
@@ -295,50 +251,28 @@ export function RunOverlayDiagram({
             stack={beside}
             statuses={drawn ? statuses : undefined}
             selectedId={drawn ? opened : plainSelected}
+            selectedCard={card}
+            onBackgroundClick={drawn && opened ? closeCard : undefined}
             onOpen={drawn ? open : onPlainOpen}
           />
         </Suspense>
       )}
       <SidePanel
-        open={opened !== null && info !== undefined}
+        open={transcript !== null}
         onOpenChange={(next) => {
-          if (!next) setOpened(null)
+          if (!next) setTranscript(null)
         }}
-        title={node?.title ?? 'Step'}
-        subtitle={runId ? 'In the selected run' : undefined}
-        closeLabel="Close step"
+        title="What the agent did"
+        subtitle={transcript?.agent_name ?? transcript?.agent_slug ?? undefined}
+        closeLabel="Close transcript"
       >
-        <div className="tw:flex tw:flex-col tw:gap-4">
-          <FactList layout="properties" label="What this step does" facts={stepFacts(does, api)} />
-          {origins.length > 0 && (
-            <SidePanelSection title={ORIGINS_LABEL}>
-              <FactList
-                layout="properties"
-                label={ORIGINS_LABEL}
-                facts={fieldOriginFacts(origins)}
-              />
-            </SidePanelSection>
-          )}
-          {mine.length === 0 ? (
-            <StateView
-              state="empty"
-              message={
-                finished
-                  ? "This step didn't run in this run."
-                  : "This step hasn't run yet in this run."
-              }
-            />
-          ) : (
-            <FactList
-              layout="properties"
-              label="Its instances"
-              facts={instanceFacts(mine, now, titles)}
-            />
-          )}
-          {runId && (
-            <AppLink href={workflowRunHref(id, runId, show.instance)}>Open this run</AppLink>
-          )}
-        </div>
+        {transcript && (
+          <Transcript
+            client={agentsClient}
+            slug={transcript.agent_id}
+            runId={transcript.agent_run_id}
+          />
+        )}
       </SidePanel>
     </div>
   )

@@ -14,9 +14,13 @@ import { versionChoices } from './runVersion'
 import { RecipientsPreviewDialog } from './RecipientsPreview'
 import { HeldHint } from './HeldHint'
 import { useServiceAppNames } from './ServiceJobPicker'
-import { CollectionName, NO_RUN, RunOverlayDiagram } from './RunOverlay'
+import { NO_RUN, RunOverlayDiagram } from './RunOverlay'
+import { CollectionName } from './StepFacts'
+import { RunSwitch, type RunMode } from './RunSwitch'
+import { hrefWithRun, newestRun, rememberedRun, rememberRun } from './runPick'
+import { workflowRunHref } from './paths'
 import { summarizeSteps, workflowState, type StepSummary } from './present'
-import type { Definition, WorkflowShow } from './types'
+import type { Definition, WorkflowRun, WorkflowShow } from './types'
 import { useDiagramEditor } from './editor/DiagramEditor'
 import { useHoldBelow } from './editor/holdInPlace'
 import { SavedVersionNote } from './SavedVersionNote'
@@ -56,6 +60,7 @@ export function DiagramTab({
   designable = false,
   onActivate,
   blockedReason,
+  runs,
 }: {
   show: WorkflowShow
   api: ApiClient
@@ -64,6 +69,7 @@ export function DiagramTab({
   designable?: boolean
   onActivate?: (version: number) => void
   blockedReason?: (version: number) => string | undefined
+  runs?: readonly WorkflowRun[]
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
@@ -72,6 +78,7 @@ export function DiagramTab({
   const router = useRouter()
   const selectId = useId()
   const heldId = useId()
+  const switchHeldId = useId()
   const id = show.artifact_id
   const [saved, setSaved] = useState<number | null>(null)
   const [activating, setActivating] = useState<number | null>(null)
@@ -245,6 +252,30 @@ export function DiagramTab({
     },
     [basis, router],
   )
+  const shownRunId = fromUrl && typeof search.run === 'string' ? search.run : null
+  if (shownRunId !== null) rememberRun(id, shownRunId)
+  const switchRunId = shownRunId ?? rememberedRun(id) ?? newestRun(runs)?.id ?? null
+  const switchRun = runs?.find((run) => run.id === switchRunId)
+  const pickMode = (mode: RunMode) => {
+    if (mode === 'design') {
+      showDraft()
+      return
+    }
+    if (switchRunId === null) return
+    setChosenRun(null)
+    const { pathname, searchStr } = router.state.location
+    void router.navigate({ href: hrefWithRun(pathname, searchStr, switchRunId), replace: true })
+  }
+  const changeStep =
+    mayEdit && onHead && !narrow
+      ? {
+          has: (key: string) => steps.some((step) => step.name === key),
+          open: (key: string) => {
+            showDraft()
+            surface.selectStep(key)
+          },
+        }
+      : undefined
   if (yamlStart) {
     return (
       <DefinitionEditor
@@ -308,11 +339,9 @@ export function DiagramTab({
         ? null
         : !onHead
           ? `Changes start from the newest version, version ${head}.`
-          : runPicked
-            ? 'A run is shown; go back to the diagram to change the steps.'
-            : narrow
-              ? NARROW_EDIT
-              : null
+          : narrow
+            ? NARROW_EDIT
+            : null
   let content: ReactNode
   if (!surface.live && !loaded && fetched.isPending) {
     content = <StateView state="loading" message="Loading the definition…" />
@@ -336,6 +365,18 @@ export function DiagramTab({
       ) : undefined
     content = (
       <>
+        {show.deputy_view !== true && switchRunId !== null && (
+          <div className="tw:pb-4">
+            <RunSwitch
+              mode={runPicked ? 'run' : 'design'}
+              run={switchRun}
+              textHref={workflowRunHref(id, switchRunId, show.instance)}
+              heldId={switchHeldId}
+              held={dirty}
+              onPick={pickMode}
+            />
+          </div>
+        )}
         <div ref={surface.frame} className="tw:flex tw:flex-col">
           <div ref={setAbove} className="tw:flex tw:flex-col tw:gap-3 tw:pb-4 tw:empty:hidden">
             {!header && (reason || newestAction) && (
@@ -371,6 +412,7 @@ export function DiagramTab({
                 chosen={chosenRun}
                 idle={surface.body}
                 actions={actions}
+                changeStep={changeStep}
               />
             ) : (
               surface.body

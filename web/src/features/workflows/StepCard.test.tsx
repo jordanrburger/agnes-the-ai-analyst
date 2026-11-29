@@ -1,0 +1,73 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { createApiClient } from '../../api/client'
+import { StepCard, type StepCardProps } from './StepCard'
+import type { AgentRunRef, RunStep } from './types'
+
+const STEP = {
+  id: 'sr-1',
+  run_id: 'run-1',
+  step_path: 'triage',
+  branch: '',
+  iteration: 0,
+  state: 'succeeded',
+  attempts: 1,
+  max_attempts: 3,
+  decision: null,
+  output: { headline: 'Three invoices are overdue' },
+  started_at: '2026-10-27T08:00:02Z',
+  finished_at: '2026-10-27T08:01:02Z',
+} as unknown as RunStep
+
+const AGENT: AgentRunRef = {
+  agent_id: 'ag-1',
+  agent_name: 'Invoice reader',
+  agent_run_id: 'arun-1',
+  agent_slug: 'invoice-reader',
+}
+
+function renderCard(extra: Partial<StepCardProps> = {}) {
+  const props: StepCardProps = {
+    api: createApiClient('csrf', 'http://localhost'),
+    workflowId: 'wf-1',
+    runId: 'run-1',
+    title: 'Triage',
+    kindLabel: 'Agent',
+    status: { tone: 'stopped', label: 'Finished' },
+    steps: [STEP],
+    sentBack: false,
+    finished: true,
+    from: ['Starts'],
+    to: ['Send summary'],
+    does: undefined,
+    origins: [],
+    onOpenTranscript: vi.fn(),
+    ...extra,
+  }
+  return render(
+    <QueryClientProvider client={new QueryClient()}>
+      <StepCard {...props} />
+    </QueryClientProvider>,
+  )
+}
+
+describe('StepCard', () => {
+  it('shows what the step produced and where it sits', () => {
+    renderCard()
+    expect(screen.getByText('Three invoices are overdue')).toBeTruthy()
+    expect(screen.getByText('Starts')).toBeTruthy()
+    expect(screen.getByText('Send summary')).toBeTruthy()
+    expect(screen.getByText(/attempt 1 of 3/)).toBeTruthy()
+  })
+
+  it('offers Activity only for a step that has an agent run', () => {
+    const { unmount } = renderCard()
+    expect(screen.queryByRole('radio', { name: 'Activity' })).toBeNull()
+    expect(screen.getByRole('radio', { name: 'Step settings' })).toBeTruthy()
+    unmount()
+    renderCard({ agent: AGENT })
+    expect(screen.getByRole('radio', { name: 'Activity' })).toBeTruthy()
+    expect(screen.getByText('Agent: Invoice reader')).toBeTruthy()
+  })
+})

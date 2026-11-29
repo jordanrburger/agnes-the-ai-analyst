@@ -114,6 +114,7 @@ export interface DiagramEditorView {
   onDesignerMessage: DesignerBridge['onMessage']
   dock: DesignerDock | null
   focusStep: DesignerAbout | null
+  selectStep: (name: string) => void
   actions: ReadonlyMap<string, ActionInfo>
 }
 
@@ -826,6 +827,7 @@ export function useDiagramEditor({
     onDesignerMessage: bridge.onMessage,
     dock,
     focusStep,
+    selectStep: (name) => select({ kind: 'step', name }),
     actions,
   }
 }

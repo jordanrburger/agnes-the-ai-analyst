@@ -59,7 +59,6 @@ import {
   type NoteAction,
   type NoteItem,
   StateView,
-  Timestamp,
   UrlTabs,
 } from '../../patterns'
 
@@ -202,16 +201,6 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
     runsPage.data?.rows,
   )
   const tabParam = params.get('tab')
-  const shownRun = params.get('run')
-  const onDiagram = tabParam === null || tabParam === 'diagram'
-  const shownRunRow = shownRun ? runsPage.data?.rows.find((row) => row.id === shownRun) : undefined
-  const leaveRun = useCallback(() => {
-    const { pathname, searchStr: current } = router.state.location
-    const rest = new URLSearchParams(current)
-    rest.delete('run')
-    const tail = rest.toString()
-    void router.navigate({ href: tail ? `${pathname}?${tail}` : pathname, replace: true })
-  }, [router])
   const readinessTabRedirect = tabParam === 'readiness' && show?.deputy_view === false
   useEffect(() => {
     if (!readinessTabRedirect) return
@@ -473,30 +462,6 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                 },
               ]
             : []),
-          ...(shownRun && onDiagram && !workflow.deputy_view
-            ? [
-                {
-                  id: 'run-shown',
-                  tone: 'neutral' as const,
-                  title: (
-                    <>
-                      {'Showing the run of '}
-                      <Timestamp
-                        value={
-                          shownRunRow ? (shownRunRow.started_at ?? shownRunRow.created_at) : null
-                        }
-                        empty="an earlier time"
-                      />
-                    </>
-                  ),
-                  action: {
-                    label: 'Read the run as text',
-                    href: workflowRunHref(id, shownRun, workflow.instance),
-                  },
-                  secondary: { label: 'Back to the diagram', onClick: leaveRun },
-                },
-              ]
-            : []),
         ]
         const all = [...items, ...extra]
         return all.length > 0 ? <Note items={byUrgency(all)} /> : null
@@ -570,6 +535,7 @@ export function useWorkflowPage(id: string, underAdmin: boolean): WorkflowPage {
                                 mayOperate(show, role, 'activate') ? controls.activate : undefined
                               }
                               blockedReason={controls.versionBlockedReason}
+                              runs={runsPage.data?.rows}
                             />
                           ),
                         },
