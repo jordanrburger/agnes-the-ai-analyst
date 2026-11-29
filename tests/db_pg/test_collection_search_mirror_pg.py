@@ -230,3 +230,13 @@ def test_a_sync_leaves_the_vectors_the_chunk_still_holds_untouched(pg_app):
 
     assert written() == before
     assert _vectors(pg_app) == sorted([(chunk, _small()), (chunk, _large())])
+
+
+def test_an_instance_with_no_embedding_model_still_mirrors_the_text(pg_app, monkeypatch):
+    monkeypatch.setattr("src.ingest.embeddings.embedding_extra_installed", lambda: False)
+    repo = corpus_chunks_repo()
+
+    repo.add_many([_chunk("cf_1", 0, "words only")])
+
+    assert [d.content for d in _docs(pg_app).values()] == ["words only"]
+    assert _vectors(pg_app) == []

@@ -71,7 +71,7 @@ def sync_chunk_vectors(conn: Any, chunk_ids: Sequence[str]) -> None:
                 f"SELECT cv.chunk_id, CAST(:fp{i} AS text) FROM corpus_chunk_vectors cv "
                 f"WHERE cv.chunk_id = ANY(:ids) AND cv.model = :key{i}"
             )
-    evidence = " UNION ".join(held) if held else "SELECT NULL::text, NULL::text WHERE FALSE"
+    evidence = " UNION ".join(held) if held else "SELECT NULL::text AS chunk_id, NULL::text AS model WHERE FALSE"
     conn.execute(
         sa.text(
             "DELETE FROM search_vectors v USING search_documents d "
