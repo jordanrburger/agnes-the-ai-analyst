@@ -12,6 +12,7 @@ export const announceScroll = (node: Element) =>
 export const useStickToBottom = (contentKey: unknown, followKey: number, openKey?: unknown) => {
   const ref = useRef<HTMLDivElement | null>(null)
   const [atBottom, setAtBottom] = useState(true)
+  const [scrollable, setScrollable] = useState(false)
   const held = useRef(false)
   const revealedAt = useRef<number | null>(null)
   const openedAt = useRef<number | null>(null)
@@ -90,6 +91,7 @@ export const useStickToBottom = (contentKey: unknown, followKey: number, openKey
       openedAt.current = null
     }
     const resize = new ResizeObserver(() => {
+      setScrollable(el.scrollHeight > el.clientHeight + 1)
       if (held.current) return
       if (!following.current || performance.now() - touchedAt.current < USER_GROWTH_MS) {
         setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX)
@@ -123,5 +125,5 @@ export const useStickToBottom = (contentKey: unknown, followKey: number, openKey
     }
   }, [])
 
-  return { ref, atBottom, onScroll, jump, reveal }
+  return { ref, atBottom, scrollable, onScroll, jump, reveal }
 }

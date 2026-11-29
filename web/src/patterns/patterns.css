@@ -12643,10 +12643,10 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
 }
 
 .chat-transcript:focus-visible {
-  outline: var(--ds-focus-outline);
-  outline-offset: -2px;
+  outline: none;
 }
 
-.chat-transcript[data-pointer-focus]:focus-visible {
-  outline: none;
+.chat-transcript-frame:has(> .chat-transcript:focus-visible:not([data-pointer-focus])) {
+  outline: var(--ds-focus-outline);
+  outline-offset: -2px;
 }
