@@ -7458,8 +7458,7 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "control": "number",
         "help": "From 0 to 1. A passage that has every query word once scores 0.5, so keep it below 0.5. "
-        "Lower it if people miss documents they expect; raise it if unrelated results show up. "
-        "Only used while Hide weak search results is on.",
+        "Lower it if people miss documents they expect; raise it if unrelated results show up.",
     },
     "knowledge.retrieval.min_cosine": {
         "label": "Search: meaning a result must match",
@@ -7467,8 +7466,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge & memory",
         "tier": "advanced",
         "control": "number",
-        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up. "
-        "Only used while Hide weak search results is on.",
+        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up.",
     },
     "knowledge.packaging.max_chunks": {
         "label": "Largest collection to package",
