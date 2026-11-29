@@ -204,6 +204,13 @@ class JobRunRefOut(BaseModel):
     href: str = Field(description="The app's page, opened on this job run while the app keeps it.")
 
 
+class AgentRunRefOut(BaseModel):
+    agent_run_id: str
+    agent_id: str
+    agent_slug: str | None = Field(default=None, description="Null once the agent no longer exists.")
+    agent_name: str | None = None
+
+
 class RunConsoleDetailOut(BaseModel):
     initiator_name: str | None = None
     progress: ProgressOut
@@ -223,6 +230,11 @@ class RunConsoleDetailOut(BaseModel):
     job_runs: dict[str, JobRunRefOut] = Field(
         default_factory=dict,
         description="Per step run id: the service app job a live app.run_job step started, and where to open it.",
+    )
+    agent_runs: dict[str, AgentRunRefOut] = Field(
+        default_factory=dict,
+        description="Per step run id: the agent run an agent step started and which agent ran it; its transcript "
+        "is `/api/v1/agents/{agent_slug}/runs/{agent_run_id}/transcript`.",
     )
     version_test: bool = Field(
         default=False, description="True for a test run of a saved version that was not active when it started."

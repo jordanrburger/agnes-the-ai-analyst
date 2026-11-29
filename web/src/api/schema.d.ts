@@ -29925,6 +29925,12 @@ export interface components {
             data: components["schemas"]["AgentRunOut"][];
             since: string;
         };
+        AgentRunRefOut: {
+            agent_id: string;
+            agent_name?: string | null;
+            agent_run_id: string;
+            agent_slug?: string | null;
+        };
         AgentRunReviewOut: {
             cost_usd: number;
             duration_ms: number;
@@ -48254,6 +48260,9 @@ export interface components {
         RunConsoleDetailOut: {
             activity: components["schemas"]["ActivityOut"][];
             activity_truncated: boolean;
+            agent_runs?: {
+                [key: string]: components["schemas"]["AgentRunRefOut"];
+            };
             blocked_checks?: components["schemas"]["WorkflowCheckOut"][];
             cost: components["schemas"]["RunCostOut"];
             definition?: {

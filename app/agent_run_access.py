@@ -11,6 +11,8 @@ STARTERLESS_KINDS = frozenset({"schedule", "webhook", "task"})
 BASIS_STARTER = "starter"
 BASIS_OWNER = "owner"
 BASIS_ADMIN = "admin"
+BASIS_PRINCIPAL = "principal"
+WORKFLOW_TRIGGER_PREFIX = "workflow:"
 
 
 @dataclass(frozen=True)
@@ -20,6 +22,15 @@ class RunProvenance:
     starter_id: str | None
     owner_id: str
     trigger_kind: str
+    trigger_ref: str = ""
+
+    @property
+    def workflow_launched(self) -> bool:
+        return (
+            not self.starter_id
+            and self.trigger_kind == "event"
+            and self.trigger_ref.startswith(WORKFLOW_TRIGGER_PREFIX)
+        )
 
     @property
     def clear(self) -> bool:
@@ -27,6 +38,8 @@ class RunProvenance:
             return False
         if self.starter_id:
             return self.starter_id == self.principal_id
+        if self.workflow_launched:
+            return True
         return self.trigger_kind in STARTERLESS_KINDS and self.principal_id == self.owner_id
 
 
@@ -51,6 +64,7 @@ def run_provenance(
         starter_id=run.get("triggered_by_user_id") or None,
         owner_id=str(agent["owner_user_id"]),
         trigger_kind=str(run.get("trigger_kind") or ""),
+        trigger_ref=str(run.get("trigger_ref") or ""),
     )
 
 
@@ -59,6 +73,8 @@ def transcript_basis(provenance: RunProvenance, caller_id: str, conn: Any = None
         return BASIS_STARTER
     if provenance.clear and caller_id == provenance.owner_id == provenance.principal_id:
         return BASIS_OWNER
+    if provenance.clear and provenance.workflow_launched and caller_id == provenance.principal_id:
+        return BASIS_PRINCIPAL
     session = provenance.session
     if (
         can_read_transcripts(caller_id, conn)

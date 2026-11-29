@@ -356,6 +356,7 @@ def detail_view(
         "definition": definition.get("definition"),
         "field_origins": _field_origins(definition.get("definition")),
         "job_runs": _job_runs(str(root.get("root_run_id") or root["id"]), steps),
+        "agent_runs": _agent_runs(steps),
         **_version_test(root, definition),
     }
 
@@ -386,6 +387,36 @@ def _job_runs(root_run_id: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
             "summary": str(run.get("summary") or "") if run else None,
             "exit_code": run.get("exit_code") if run else None,
             "href": f"/apps/detail/{quote(slug, safe='')}{'?' + query if query else ''}#jobs",
+        }
+    return found
+
+
+def _agent_runs(steps: list[dict[str, Any]]) -> dict[str, Any]:
+    from src.repositories import agent_runs_repo, agents_repo
+
+    with_run = [s for s in steps if s.get("agent_run_id")]
+    if not with_run:
+        return {}
+    rows = {}
+    for step in with_run:
+        run_id = str(step["agent_run_id"])
+        if run_id not in rows:
+            rows[run_id] = agent_runs_repo().get(run_id)
+    agents = agents_repo().get_by_ids(
+        [str(r["agent_id"]) for r in rows.values() if r and r.get("agent_id")], include_managed=True
+    )
+    found: dict[str, Any] = {}
+    for step in with_run:
+        run_id = str(step["agent_run_id"])
+        row = rows.get(run_id)
+        if not row or not row.get("agent_id"):
+            continue
+        agent = agents.get(str(row["agent_id"])) or {}
+        found[str(step["id"])] = {
+            "agent_run_id": run_id,
+            "agent_id": str(row["agent_id"]),
+            "agent_slug": agent.get("slug"),
+            "agent_name": agent.get("name"),
         }
     return found
 

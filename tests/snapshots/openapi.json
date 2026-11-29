@@ -9978,6 +9978,47 @@
         "title": "AgentRunRecentOut",
         "type": "object"
       },
+      "AgentRunRefOut": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "agent_run_id": {
+            "title": "Agent Run Id",
+            "type": "string"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null once the agent no longer exists.",
+            "title": "Agent Slug"
+          }
+        },
+        "required": [
+          "agent_run_id",
+          "agent_id"
+        ],
+        "title": "AgentRunRefOut",
+        "type": "object"
+      },
       "AgentRunReviewOut": {
         "description": "The run review of the run's answer (`agents.run_review`), shown while the\n`llm_model_routing` switch is on. Never the reviewer's reasons.",
         "properties": {
@@ -135393,6 +135434,14 @@
             "default": false,
             "title": "Activity Truncated",
             "type": "boolean"
+          },
+          "agent_runs": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AgentRunRefOut"
+            },
+            "description": "Per step run id: the agent run an agent step started and which agent ran it; its transcript is `/api/v1/agents/{agent_slug}/runs/{agent_run_id}/transcript`.",
+            "title": "Agent Runs",
+            "type": "object"
           },
           "blocked_checks": {
             "description": "While the run is blocked: the readiness checks that are red now, with what to do about each.",
