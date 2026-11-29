@@ -1328,6 +1328,12 @@ const OPEN_LAYER =
   '[data-radix-popper-content-wrapper], [role="alertdialog"], [role="dialog"], [role="menu"]'
 const OTHER_LAYER = `${OPEN_LAYER}, [role="listbox"]`
 
+function shown(el: Element): boolean {
+  if (el.closest('[hidden], [aria-hidden="true"], [inert]')) return false
+  if (typeof el.checkVisibility === 'function') return el.checkVisibility()
+  return el.getClientRects().length > 0
+}
+
 function SelectedCardView({
   nodeId,
   card,
@@ -1356,7 +1362,9 @@ function SelectedCardView({
       const target = event.target instanceof Element ? event.target : null
       const layer = target?.closest(OTHER_LAYER)
       if (layer && layer !== own) return
-      const open = Array.from(document.querySelectorAll(OPEN_LAYER)).some((el) => el !== own)
+      const open = Array.from(document.querySelectorAll(OPEN_LAYER)).some(
+        (el) => el !== own && shown(el),
+      )
       if (open) return
       event.preventDefault()
       close()
