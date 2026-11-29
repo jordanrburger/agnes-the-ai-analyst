@@ -5,7 +5,7 @@ export type CardKey = 'works' | 'activity' | 'outputs' | 'schedule' | 'budget' |
 
 const CARDS_KEY = 'agnes:agent-panel-cards'
 
-export const COMPACT_DOCK_QUERY = '(min-width: 1280px)'
+export const COMPACT_DOCK_QUERY = '(min-width: 1440px)'
 
 export const REFRESH_MS = 30_000
 

@@ -115,7 +115,7 @@ export function RunsIndex({
         {feed(runs, true)}
         {runs.length > RECENT || hasMore ? (
           <div className="run-index__more">
-            <ButtonInline variant="link-reverse" onClick={() => setAll(true)}>
+            <ButtonInline color="link" onClick={() => setAll(true)}>
               Show all runs
             </ButtonInline>
           </div>

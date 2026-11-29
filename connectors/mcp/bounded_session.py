@@ -41,6 +41,7 @@ import logging
 
 from mcp import ClientSession, types
 
+from src import mcp_call_timings
 from src.schema_evaluation import EvaluatorUnavailable, evaluate_async
 
 logger = logging.getLogger(__name__)
@@ -71,9 +72,13 @@ class BoundedClientSession(ClientSession):
         """The SDK's hook of the same name, with the ``jsonschema.validate`` call replaced by
         :func:`src.schema_evaluation.evaluate_async`. See the module docstring."""
         self.reply_received = True
+        timings = mcp_call_timings.current()
+        if timings is not None:
+            timings.reply_received()
         if name not in self._tool_output_schemas:
             # The SDK refreshes its cache for a tool it has not listed yet.
-            await self.list_tools()
+            with mcp_call_timings.step("list_tools_ms"):
+                await self.list_tools()
 
         if name not in self._tool_output_schemas:
             logger.warning("Tool %s not listed by server, cannot validate any structured content", name)

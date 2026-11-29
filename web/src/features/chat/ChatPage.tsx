@@ -105,6 +105,8 @@ import { scheduleProposalsApi } from '../schedule-proposals/api'
 import { settingsChangesApi } from '../settings-changes/api'
 import { conversationalAgentsApi } from '../conversational-agents/api'
 import { chatConnectionsApi } from '../chat-connections/api'
+import { useConnectionCardsLive } from '../chat-connections/ConnectionOfferCard'
+import { connectionCardOf } from '../chat-connections/connectionCardResult'
 import { packageAccessApi } from '../package-access/api'
 import { workflowRunCardApi } from '../workflow-run-card/api'
 import { canAddConnection } from '../chat-connections/access'
@@ -145,7 +147,7 @@ import { createJourneys } from './journeys'
 import type { UploadAction } from './PlusMenu'
 import { RenameTopicDialog } from './RenameTopicDialog'
 import { ConversationFilesPanel, FilesPanelButton } from './ConversationFiles'
-import { emptyTranscript, type ConversationArtifact } from './model'
+import { emptyTranscript, type ConversationArtifact, type TranscriptItem } from './model'
 import { SessionFilesPanel } from './SessionFilesPanel'
 import { StarterList } from './StarterList'
 import { AgentFirstPrompts } from './AgentFirstPrompts'
@@ -154,7 +156,7 @@ import { starterAction, type Starter } from './starters'
 import { designerStarters } from './designerStarters'
 import { DesignerLanding } from './DesignerLanding'
 import { bypassesOnboarding, landingMode, threadHeaderTitle } from './landingMode'
-import { ThreadHeader, type ThreadAgent } from './ThreadHeader'
+import { BackToAgents, ThreadHeader, type ThreadAgent } from './ThreadHeader'
 import { ToolsNote } from './ToolsNote'
 import { sameOriginParent } from './railBridge'
 import { topicErrorMessage } from './topicError'
@@ -344,6 +346,13 @@ const BUSY_PHASES: ReadonlySet<string> = new Set(['connecting', 'reconnecting', 
 const DESIGNER_QUEUED = 'Sends when the designer finishes'
 const NO_ARTIFACTS: readonly ConversationArtifact[] = []
 const NO_SCHEDULES: readonly ScheduleRow[] = []
+const NO_RUNS: ReadonlySet<string> = new Set()
+const sinceCleared = (items: readonly TranscriptItem[]): readonly TranscriptItem[] => {
+  for (let at = items.length - 1; at >= 0; at -= 1) {
+    if (items[at]?.kind === 'cleared') return items.slice(at + 1)
+  }
+  return items
+}
 const MENU_WAITS = 'Available once the conversation has loaded'
 
 export const ChatPage = ({
@@ -809,6 +818,7 @@ export const ChatPage = ({
     [hostRunDetails, panelAgent, backgroundRuns, openSidePane],
   )
   const openRunFacts = useCallback((runId: string) => openRunDetails(runId, true), [openRunDetails])
+  const [noteRuns, setNoteRuns] = useState<ReadonlySet<string>>(NO_RUNS)
   const runCards = useRunCards({
     client,
     agentRef: runsAgent,
@@ -827,6 +837,7 @@ export const ChatPage = ({
     onDetails: openRunFacts,
     onMissing: openRunDetails,
     onOpenConversation: onCreated,
+    coveredRuns: noteRuns,
   })
   const liveSession = useCallback(
     (ref: string) =>
@@ -855,13 +866,18 @@ export const ChatPage = ({
     headerAgent && !isRecipient(headerAgent) && !waitingOnHandoff(headerAgent, pageSchedules)
       ? rowStatus(headerAgent)
       : null
-  const pageStatus = pageLine ? (
-    <>
-      {pageLoud ? <StatusMark tone={pageLoud.tone} bare /> : null}
-      {pageLoud ? ' ' : null}
-      {pageLine}
-    </>
-  ) : null
+  const pageStatus = pageLine
+    ? pageLine.split(' · ').map((part, index) => (
+        <span key={index} className="chat-thread-header__part">
+          {index === 0 && pageLoud ? (
+            <>
+              <StatusMark tone={pageLoud.tone} bare />{' '}
+            </>
+          ) : null}
+          {index > 0 ? `· ${part}` : part}
+        </span>
+      ))
+    : null
   const readOnly = session.state.readOnly || topicClosed || earlier
   const stuck = chatId !== null && cannotContinue(session.state)
   const setReply = composerContext.setReply
@@ -1119,6 +1135,19 @@ export const ChatPage = ({
     agent: landingAgent,
     topic: isTopic ? { closed: topicClosed } : null,
   })
+  const connectionCards = useMemo(
+    () =>
+      sinceCleared(session.state.items).flatMap((item) =>
+        item.kind === 'message'
+          ? item.message.parts.flatMap((part) => {
+              const card = part.type === 'tool' ? connectionCardOf(part) : null
+              return card ? [card] : []
+            })
+          : [],
+      ),
+    [session.state.items],
+  )
+  const connectionCardsLive = useConnectionCardsLive(connectionCards, chatConnectionsClient)
   const approvalLevel = useChatApprovalLevel({
     api,
     agentId: agentId ?? landingAgent?.id ?? null,
@@ -1262,7 +1291,11 @@ export const ChatPage = ({
     }),
     host?.onSession ?? null,
   )
-  useHistoryPaintedReport(chatId, transcriptShown, host?.onHistoryPainted ?? null)
+  useHistoryPaintedReport(
+    chatId,
+    transcriptShown && runCards.settled && !approvalLevel.pending && connectionCardsLive,
+    host?.onHistoryPainted ?? null,
+  )
   useArtifactsReport(
     lookNext ? paneAgentId : null,
     chatId,
@@ -1932,6 +1965,7 @@ export const ChatPage = ({
         {!proposeEdits && (chatId || embeddedIdentity || newThread) && (
           <div className="chat-gutter tw:px-4 tw:pt-4">
             <ThreadHeader
+              leading={host?.onBack ? <BackToAgents onBack={host.onBack} /> : undefined}
               title={
                 newThread && !chatId
                   ? headerTitle
@@ -1955,7 +1989,7 @@ export const ChatPage = ({
               unavailableTools={unavailableToolsText(sharedTools.data ?? 0)}
               memoryOff={memory.headerOff}
               menu={menu}
-              titleOpensAgent={embeddedAgent !== null}
+              titleOpensAgent={embeddedAgent !== null && !(panelInParent && host?.panelOpen)}
               agentHref={
                 !agent.isDefault && !embeddedAgent && agentId
                   ? `/agents?open=${encodeURIComponent(agentId)}`
@@ -2029,7 +2063,9 @@ export const ChatPage = ({
             />
           </div>
         )}
-        {panelInParent && pageAgent && !isTopic && <AgentProblemsNote api={api} admin={admin} />}
+        {panelInParent && pageAgent && !isTopic && (
+          <AgentProblemsNote api={api} admin={admin} onCovered={setNoteRuns} />
+        )}
         {chatId && (
           <div
             className="tw:mx-auto tw:flex tw:w-full tw:flex-col tw:gap-2 tw:px-4 tw:pt-2 tw:empty:hidden chat-gutter"

@@ -11,6 +11,7 @@ import {
 } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
 import { ProseInline } from '../../patterns/ProseView'
+import { splitReadable } from '../../patterns/readableText'
 import { recipientTable } from './RecipientsPreview'
 import {
   envelopeInput,
@@ -200,8 +201,16 @@ export function ValueRows({
   names?: Record<string, DestinationName>
 }) {
   if (entries.length === 0) return <span>Nothing is sent: this action has no fields</span>
-  const short = entries.filter((entry) => !isMarkdownEntry(entry, markdownFields))
-  const long = entries.filter((entry) => isMarkdownEntry(entry, markdownFields))
+  const argumentTexts: [string, string][] = []
+  const flat = entries.flatMap(([name, value]): [string, unknown][] => {
+    if (name !== 'arguments' || !isObj(value)) return [[name, value]]
+    const { rest, texts } = splitReadable(value)
+    if (texts.length === 0) return [[name, value]]
+    argumentTexts.push(...texts)
+    return Object.keys(rest).length > 0 ? [[name, rest]] : []
+  })
+  const short = flat.filter((entry) => !isMarkdownEntry(entry, markdownFields))
+  const long = [...flat.filter((entry) => isMarkdownEntry(entry, markdownFields)), ...argumentTexts]
   const facts: Fact[] = short.map(([name, value]) => {
     const named = names[name]
     return {

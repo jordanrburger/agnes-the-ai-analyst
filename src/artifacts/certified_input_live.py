@@ -351,10 +351,33 @@ def refresh(run: Run) -> dict[str, dict]:
         if workers <= 1:
             ran = [_refresh_one(run, query) for query in due]
         else:
+            order = _fetching_first(due)
             contexts = [contextvars.copy_context() for _ in due]
             with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="artifact-certified-input") as pool:
-                ran = list(pool.map(lambda ctx, query: ctx.run(_refresh_one, run, query), contexts, due))
+                started = [due[index] for index in order]
+                done = list(pool.map(lambda ctx, query: ctx.run(_refresh_one, run, query), contexts, started))
+            ran = [entry for _, entry in sorted(zip(order, done, strict=True), key=lambda pair: pair[0])]
     return {**have, **{query.name: entry for query, entry in zip(due, ran, strict=True)}}
+
+
+def _walks(query: Any) -> tuple[frozenset[str], bool]:
+    try:
+        state = certified_entries.current(query)
+        if state.lapse is not None or not state.has_inputs or state.definition is None:
+            return frozenset(), False
+        return query_inputs.walk_keys(state.definition, state.values or {})
+    except Exception:
+        return frozenset(), False
+
+
+def _fetching_first(due: list[Any]) -> list[int]:
+    claimed: set[str] = set()
+    replays: list[bool] = []
+    for query in due:
+        keys, only_walks = _walks(query)
+        replays.append(only_walks and bool(keys) and keys <= claimed)
+        claimed |= keys
+    return sorted(range(len(due)), key=replays.__getitem__)
 
 
 def _refresh_one(run: Run, query: Any) -> dict:

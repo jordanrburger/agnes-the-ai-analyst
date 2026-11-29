@@ -178,6 +178,8 @@ export {
   SkeletonBlock,
   SkeletonCards,
   SkeletonRows,
+  SkeletonShape,
+  SkeletonText,
   type PageSkeletonKind,
   type PageSkeletonProps,
 } from './PageSkeleton'
@@ -594,6 +596,7 @@ export {
   ChatThinking,
   ChatThreadHeader,
   chatColumn,
+  chatReading,
   type ChatDataColumn,
   type ChatStarterChip,
   type ChatSourceGroup,

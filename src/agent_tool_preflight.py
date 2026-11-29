@@ -135,11 +135,15 @@ TOOLSET_TEXT: dict[str, tuple[str, str]] = {
     ),
     "mutating_not_allowed": (
         "This tool changes data and is not enabled for the groups this agent runs under.",
-        "Ask an admin to allow changes for those groups.",
+        "An admin can allow changes under Admin > MCP sources: open the tool's grants and allow writes, "
+        "or run `agnes admin mcp tool grant <tool_id> --group <group> --allow-mutating` "
+        "(`agnes admin mcp tool list` shows the tool's id). Anyone else asks an admin.",
     ),
     "mutating_not_allowed_for_you": (
         "This tool changes data and your groups are not allowed to make changes with it.",
-        "Ask an admin to allow changes for one of your groups.",
+        "An admin can allow changes under Admin > MCP sources: open the tool's grants and allow writes, "
+        "or run `agnes admin mcp tool grant <tool_id> --group <group> --allow-mutating` "
+        "(`agnes admin mcp tool list` shows the tool's id). Anyone else asks an admin.",
     ),
     "not_in_scope": (
         "{source} is outside this agent's connections.",

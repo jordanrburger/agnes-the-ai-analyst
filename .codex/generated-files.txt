@@ -1,3 +1,4 @@
+215f0f108ef78adeb54a95fb886df4afe7dbf4c42cebbe67d98900875f3cf79a  .agents/skills/agents-ui/SKILL.md
 6e29bc08def0d9dd8f6cc14d89358101153aa7b5c886b5da5cf64ce2bfada4a5  .agents/skills/agnes-build/SKILL.md
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .agents/skills/agnes-build/agents/openai.yaml
 f02f958b91f8d8bb87208a7aa02e00cc03ce587899c1a9a56a8bccd2d1e42d51  .agents/skills/agnes-review/SKILL.md

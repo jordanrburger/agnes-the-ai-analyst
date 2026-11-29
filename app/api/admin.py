@@ -8161,7 +8161,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": True,
             "hint": (
                 "On by default. The most recent rows (recent LLM calls, sessions, audit errors, signals, "
-                "proposals, memory items and checks) go along with the aggregates; off sends aggregates only."
+                "proposals, memory items and checks) go along with the aggregates; off leaves them out and "
+                "still sends the daily totals and instance snapshots."
             ),
         },
         "include_product_events": {
