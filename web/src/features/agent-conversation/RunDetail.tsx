@@ -13,6 +13,7 @@ import { Transcript } from '../agents-list/Transcript'
 import { reviewFacts } from '../agents-list/review'
 import { elapsed } from '../agents-list/when'
 import { conversationApi } from './api'
+import { plainPreview } from './plainPreview'
 import { sectionFix } from './SchedulesList'
 import { runMoment, runTone, type IndexRun } from './runIndex'
 
@@ -181,7 +182,7 @@ export function RunDetail({
           tone="danger"
           heading={
             headline && headline.trim() !== (error?.text ?? '').trim()
-              ? headline
+              ? plainPreview(headline)
               : 'It stopped before finishing'
           }
           actions={[
