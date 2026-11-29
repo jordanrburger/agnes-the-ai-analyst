@@ -152,6 +152,9 @@ export const LANE_LABEL_WIDTH = 176
 const LANE_PAD = 14
 const LANE_GAP = 44
 const LANE_TURN = 12
+export const COMPACT_CARD: readonly [number, number] = [128, 42]
+export const COMPACT_DOT = 24
+const COMPACT_LANE = { label: 168, pad: 6, gap: 26 } as const
 
 const GROUP_PADDING = '[top=38,left=16,bottom=16,right=16]'
 const EMPTY_GROUP = { width: 200, height: 84 }
@@ -186,9 +189,14 @@ export function cardHeight(spec: Pick<FlowNodeSpec, 'kindLabel' | 'detail' | 'no
 }
 
 export function nodeSize(
-  spec: Pick<FlowNodeSpec, 'shape' | 'kindLabel' | 'detail' | 'note'>,
+  spec: Pick<FlowNodeSpec, 'shape' | 'kindLabel' | 'detail' | 'note'> & { tone?: FlowTone },
   narrow: boolean,
+  compact = false,
 ): [number, number] {
+  if (compact && spec.shape !== 'slot' && spec.shape !== 'group')
+    return isDot(spec)
+      ? [COMPACT_DOT, COMPACT_DOT]
+      : [COMPACT_CARD[0], COMPACT_CARD[1]]
   switch (spec.shape) {
     case 'pill':
       return [narrow ? 150 : 176, 38]
@@ -199,6 +207,10 @@ export function nodeSize(
     default:
       return [narrow ? 200 : 212, cardHeight(spec)]
   }
+}
+
+export function isDot(spec: Pick<FlowNodeSpec, 'shape'> & { tone?: FlowTone }): boolean {
+  return spec.shape === 'pill' || spec.shape === 'end' || spec.tone === 'trigger'
 }
 
 export function shortLabel(text: string, narrow: boolean): string {
@@ -227,13 +239,13 @@ export function wrapWidth(availableWidth: number): number {
   return Math.max(WRAP_STEP, Math.floor(room / WRAP_STEP) * WRAP_STEP)
 }
 
-export function elkOptions(vertical: boolean, narrow: boolean): LayoutOptions {
+export function elkOptions(vertical: boolean, narrow: boolean, compact = false): LayoutOptions {
   return {
     'elk.algorithm': 'layered',
     'elk.direction': vertical ? 'DOWN' : 'RIGHT',
     'elk.edgeRouting': 'ORTHOGONAL',
-    'elk.layered.spacing.nodeNodeBetweenLayers': vertical ? '34' : '40',
-    'elk.spacing.nodeNode': narrow ? '22' : '26',
+    'elk.layered.spacing.nodeNodeBetweenLayers': compact ? '26' : vertical ? '34' : '40',
+    'elk.spacing.nodeNode': compact ? '14' : narrow ? '22' : '26',
     'elk.spacing.edgeLabel': '4',
     'elk.layered.spacing.edgeNodeBetweenLayers': '16',
     'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
@@ -254,6 +266,7 @@ export function buildElkGraph(
   edges: readonly FlowEdgeSpec[],
   vertical: boolean,
   narrow: boolean,
+  compact = false,
 ): ElkNode {
   const byParent = new Map<string, FlowNodeSpec[]>()
   for (const node of nodes) {
@@ -273,12 +286,12 @@ export function buildElkGraph(
       }
     }
     if (node.shape === 'group') return { id: node.id, ...EMPTY_GROUP }
-    const [width, height] = nodeSize(node, narrow)
+    const [width, height] = nodeSize(node, narrow, compact)
     return { id: node.id, width, height }
   }
   return {
     id: 'root',
-    layoutOptions: elkOptions(vertical, narrow),
+    layoutOptions: elkOptions(vertical, narrow, compact),
     children: (byParent.get('') ?? []).map(build),
     edges: [
       ...edges.map((edge, index) => ({
@@ -386,19 +399,20 @@ export async function layoutFlow(
   narrow: boolean,
   available?: number,
   rows?: readonly string[],
+  compact = false,
 ): Promise<FlowLayout> {
   const elk = await engine()
   if (rows && rows.length > 0 && supportsLaneRows(nodes)) {
-    const flat = await elk.layout(buildElkGraph(nodes, edges, false, narrow))
-    return laneRows(readElkResult(flat, nodes, edges, false, narrow), nodes, edges, rows)
+    const flat = await elk.layout(buildElkGraph(nodes, edges, false, narrow, compact))
+    return laneRows(readElkResult(flat, nodes, edges, false, narrow), nodes, edges, rows, compact)
   }
-  const result = await elk.layout(buildElkGraph(nodes, edges, vertical, narrow))
+  const result = await elk.layout(buildElkGraph(nodes, edges, vertical, narrow, compact))
   const row = readElkResult(result, nodes, edges, vertical, narrow)
   if (vertical || available === undefined) return row
   const target = wrapWidth(available)
   const folded = foldRows(row, target)
   if (folded.width <= target * FOLD_SLACK) return folded
-  const tall = await elk.layout(buildElkGraph(nodes, edges, true, narrow))
+  const tall = await elk.layout(buildElkGraph(nodes, edges, true, narrow, compact))
   const stacked = readElkResult(tall, nodes, edges, true, narrow)
   return viewScale(stacked, available) > viewScale(folded, available) ? stacked : folded
 }
@@ -414,11 +428,15 @@ export function laneRows(
   nodes: readonly FlowNodeSpec[],
   edges: readonly FlowEdgeSpec[],
   order: readonly string[],
+  compact = false,
 ): FlowLayout {
   if (order.length === 0) return row
+  const labelWidth = compact ? COMPACT_LANE.label : LANE_LABEL_WIDTH
+  const pad = compact ? COMPACT_LANE.pad : LANE_PAD
+  const gap = compact ? COMPACT_LANE.gap : LANE_GAP
   const laneOf = new Map(nodes.map((node) => [node.id, node.lane]))
   const rowOf = (id: string) => Math.max(0, order.indexOf(laneOf.get(id) ?? ''))
-  const rowHeight = Math.max(0, ...row.nodes.map((node) => node.height)) + 2 * LANE_PAD
+  const rowHeight = Math.max(0, ...row.nodes.map((node) => node.height)) + 2 * pad
   const before = new Map<string, string[]>()
   for (const edge of edges) {
     if (!edge.reference) before.set(edge.to, [...(before.get(edge.to) ?? []), edge.from])
@@ -427,12 +445,12 @@ export function laneRows(
   const laneRight = new Map<number, number>()
   for (const node of [...row.nodes].sort((a, b) => a.x - b.x || a.y - b.y)) {
     const index = rowOf(node.id)
-    let x = node.x + LANE_LABEL_WIDTH
+    let x = node.x + labelWidth
     const last = laneRight.get(index)
-    if (last !== undefined) x = Math.max(x, last + LANE_GAP)
+    if (last !== undefined) x = Math.max(x, last + gap)
     for (const from of before.get(node.id) ?? []) {
       const source = placed.get(from)
-      if (source) x = Math.max(x, source.x + source.width + LANE_GAP)
+      if (source) x = Math.max(x, source.x + source.width + gap)
     }
     placed.set(node.id, {
       ...node,
@@ -452,12 +470,12 @@ export function laneRows(
       (n) =>
         n.id !== a.id && n.id !== b.id && top(n) === top(a) && n.x >= s.x && n.x + n.width <= t.x,
     )
-    if (t.x - s.x >= LANE_GAP && !(between && top(a) === top(b))) {
+    if (t.x - s.x >= gap && !(between && top(a) === top(b))) {
       if (s.y === t.y) return [s, t]
-      const mid = s.x + LANE_GAP / 2
+      const mid = s.x + gap / 2
       return [s, { x: mid, y: s.y }, { x: mid, y: t.y }, t]
     }
-    const gutter = top(a) + LANE_PAD / 2
+    const gutter = top(a) + pad / 2
     return [
       s,
       { x: s.x + LANE_TURN, y: s.y },
@@ -479,17 +497,26 @@ export function laneRows(
   return {
     nodes: row.nodes.map((node) => placed.get(node.id) ?? node),
     edges: routed,
-    width: right + LANE_GAP / 2,
+    width: right + gap / 2,
     height: order.length * rowHeight,
     vertical: false,
     wrapped: false,
     lanes: order.map((id, index) => ({ id, y: index * rowHeight, height: rowHeight })),
-    labelWidth: LANE_LABEL_WIDTH,
+    labelWidth,
   }
 }
 
-export function frameHeight(layout: FlowLayout, width: number, narrow: boolean): number {
+export function frameHeight(
+  layout: FlowLayout,
+  width: number,
+  narrow: boolean,
+  compact = false,
+): number {
   const fit = Math.min(1, Math.max(width - 24, 1) / Math.max(layout.width, 1))
+  if (compact && !narrow && layout.lanes)
+    return Math.ceil(layout.height * Math.min(1, width / Math.max(layout.width, 1)))
+  if (compact && !narrow)
+    return Math.round(Math.min(Math.max(160, layout.height * fit * (1 + FIT_PADDING)), MAX_FRAME))
   return Math.round(
     narrow
       ? Math.min(Math.max(240, layout.height * narrowZoom(width, layout.width) + 56), MAX_FRAME)

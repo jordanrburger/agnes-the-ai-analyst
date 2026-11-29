@@ -72,9 +72,14 @@ export const LaneRows: Story = {
     edges: ROW_EDGES,
     lanes: ROW_LANES,
     laneRows: true,
+    compact: true,
     statuses: RUN,
     selectedId: 'ask',
   },
+}
+
+export const CompactRun: Story = {
+  args: { nodes: LANED_NODES, lanes: LANES, wrap: true, compact: true, statuses: RUN },
 }
 
 export const LanesWithRun: Story = {

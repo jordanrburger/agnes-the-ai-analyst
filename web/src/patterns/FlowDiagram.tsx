@@ -20,6 +20,10 @@ import '@xyflow/react/dist/style.css'
 import {
   CheckIcon,
   CircleAlertIcon,
+  LoaderCircleIcon,
+  OctagonAlertIcon,
+  TriangleAlertIcon,
+  XIcon,
   ClockIcon,
   EllipsisIcon,
   LayersIcon,
@@ -67,6 +71,7 @@ import { formatNumber } from './numberFormat'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { StateView } from './StateView'
 import { StatusMark } from './StatusMark'
+import { FINISHED_WORD } from './statusWords'
 import {
   FIT_PADDING,
   MAX_FLOW_NODES,
@@ -78,6 +83,7 @@ import {
   edgeTitles,
   handleAt,
   insertPoint,
+  isDot,
   layoutFlow,
   layoutKey,
   marksStatus,
@@ -153,6 +159,7 @@ interface CardData extends Record<string, unknown> {
   problem: FlowProblem | undefined
   highlighted: boolean
   movable: boolean
+  compact: boolean
 }
 
 interface SlotData extends Record<string, unknown> {
@@ -173,6 +180,7 @@ interface LaneData extends Record<string, unknown> {
   lane: FlowLane | undefined
   paint: CSSProperties | undefined
   labelWidth: number
+  compact: boolean
 }
 
 type FlowLaneNode = Node<LaneData, 'lane'>
@@ -338,6 +346,60 @@ function ProblemMark({ problem }: { problem: FlowProblem }) {
   )
 }
 
+export type RunState = 'done' | 'running' | 'failed' | 'needs' | 'stopped' | 'pending'
+
+export function runStateOf(status: FlowStatus | undefined): RunState {
+  if (!status || status.skipped) return 'pending'
+  if (status.finished) return 'done'
+  switch (status.tone) {
+    case 'failed':
+      return 'failed'
+    case 'needs-you':
+    case 'stuck':
+      return 'needs'
+    case 'running':
+    case 'waiting':
+      return 'running'
+    default:
+      return 'stopped'
+  }
+}
+
+const STATE_GLYPH: Partial<Record<RunState, ComponentType<{ size?: number; 'aria-hidden'?: boolean; className?: string }>>> = {
+  done: CheckIcon,
+  failed: XIcon,
+  needs: TriangleAlertIcon,
+  stopped: OctagonAlertIcon,
+}
+
+function CompactBody({ spec, state }: { spec: FlowNodeSpec; state: RunState }) {
+  if (state === 'running') {
+    return (
+      <>
+        <span className="flow-diagram__chip-mark">
+          <LoaderCircleIcon size={13} aria-hidden className="flow-diagram__spin" />
+        </span>
+        <span className="flow-diagram__chip-title">{spec.title}</span>
+      </>
+    )
+  }
+  const Glyph = STATE_GLYPH[state] ?? GLYPHS[spec.glyph]
+  return (
+    <>
+      <span className="flow-diagram__chip-mark">
+        <Glyph size={13} aria-hidden />
+      </span>
+      <span className="flow-diagram__chip-title">{spec.title}</span>
+    </>
+  )
+}
+
+function DotBody({ spec }: { spec: FlowNodeSpec }) {
+  if (spec.shape === 'end') return null
+  const Glyph = GLYPHS[spec.glyph]
+  return <Glyph size={12} aria-hidden />
+}
+
 function CardBody({ spec }: { spec: FlowNodeSpec }) {
   if (spec.shape === 'pill' || spec.shape === 'end') {
     return (
@@ -387,9 +449,16 @@ function CardNode({ data }: NodeProps<FlowCard>) {
     problem,
     highlighted,
     movable,
+    compact,
   } = data
   const dragged = useDragged(spec.id)
-  const classes = ['flow-diagram__node', `flow-diagram__node--${spec.shape}`]
+  const dot = compact && isDot(spec)
+  const classes = [
+    'flow-diagram__node',
+    `flow-diagram__node--${spec.shape}`,
+    compact ? (dot ? 'flow-diagram__dot' : 'flow-diagram__chip') : null,
+  ].filter(Boolean)
+  const state = compact ? runStateOf(status) : undefined
   const label = describe(spec, status, inLane, problem)
   const common = {
     className: classes.join(' '),
@@ -403,8 +472,20 @@ function CardNode({ data }: NodeProps<FlowCard>) {
     'data-menu': menu ? true : undefined,
     'data-movable': movable || undefined,
     'data-dragged': dragged || undefined,
-    title: inLane ? `${spec.title}, in ${inLane}` : undefined,
+    'data-state': state,
+    title: compact
+      ? [spec.title, status?.label, inLane && `in ${inLane}`].filter(Boolean).join(' · ')
+      : inLane
+        ? `${spec.title}, in ${inLane}`
+        : undefined,
   }
+  const body = !compact ? (
+    <CardBody spec={spec} />
+  ) : dot ? (
+    <DotBody spec={spec} />
+  ) : (
+    <CompactBody spec={spec} state={state ?? 'pending'} />
+  )
   return (
     <>
       <Handles vertical={vertical} />
@@ -415,20 +496,20 @@ function CardNode({ data }: NodeProps<FlowCard>) {
           aria-label={label}
           aria-current={selected ? 'page' : undefined}
         >
-          <CardBody spec={spec} />
+          {body}
         </a>
       ) : spec.openable && onOpen ? (
         <button type="button" {...common} aria-label={label} aria-pressed={selected}>
-          <CardBody spec={spec} />
+          {body}
         </button>
       ) : (
         <div {...common} role="group" aria-label={label}>
-          <CardBody spec={spec} />
+          {body}
         </div>
       )}
       {menu ? <CardMenu spec={spec} items={menu} /> : null}
       {problem ? <ProblemMark problem={problem} /> : null}
-      {status && marksStatus(status) ? <Badge status={status} /> : null}
+      {!compact && status && marksStatus(status) ? <Badge status={status} /> : null}
     </>
   )
 }
@@ -584,6 +665,16 @@ interface LinkData extends Record<string, unknown> {
   insert?: boolean
   picked?: boolean
   drop?: string
+  state?: RunState
+}
+
+const STATE_STROKE: Record<RunState, string> = {
+  done: 'var(--ds-accent-success-ink)',
+  running: 'var(--ds-accent-info-ink)',
+  failed: 'var(--ds-accent-danger-ink)',
+  needs: 'var(--ds-accent-warn-ink)',
+  stopped: 'var(--ds-text-secondary)',
+  pending: 'var(--ds-text-muted)',
 }
 
 const DROP_STROKE: Record<Exclude<DropMark, undefined>, CSSProperties> = {
@@ -622,6 +713,8 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
         path={path}
         markerEnd={markerEnd}
         style={{
+          ...(data?.state ? { stroke: STATE_STROKE[data.state] } : {}),
+          ...(data?.state === 'pending' ? { strokeDasharray: '4 4' } : {}),
           ...(data?.reference ? { strokeDasharray: '5 4' } : {}),
           ...(shown && !drop ? { stroke: 'var(--ds-text-secondary)' } : {}),
           ...(data?.picked && !drop ? PICKED_STROKE : {}),
@@ -652,9 +745,14 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
 }
 
 function LaneNode({ data }: NodeProps<FlowLaneNode>) {
-  const { lane, paint, labelWidth } = data
+  const { lane, paint, labelWidth, compact } = data
   return (
-    <div className="flow-diagram__lane" style={paint} data-lane-id={lane?.id} aria-hidden>
+    <div
+      className={compact ? 'flow-diagram__lane flow-diagram__chip-lane' : 'flow-diagram__lane'}
+      style={paint}
+      data-lane-id={lane?.id}
+      aria-hidden
+    >
       <div className="flow-diagram__lane-label" style={{ width: labelWidth }}>
         {lane?.avatar ? (
           <AgentAvatar seed={lane.avatar} size={24} />
@@ -715,6 +813,7 @@ export interface FlowDiagramProps {
   preview?: boolean
   laneRows?: boolean
   legendSlot?: ReactNode
+  compact?: boolean
 }
 
 interface Overlay {
@@ -732,6 +831,8 @@ interface Overlay {
   highlightedEdges?: FlowDiagramProps['highlightedEdges']
   reading?: ReadonlyMap<string, number>
   movable?: ReadonlyMap<string, readonly string[]>
+  compact?: boolean
+  bandWidth?: number
 }
 
 function filled(
@@ -804,7 +905,7 @@ function toFlow(
         id: `~lane:${band.id}`,
         type: 'lane',
         position: { x: 0, y: band.y },
-        width: layout.width,
+        width: Math.max(layout.width, props.bandWidth ?? 0),
         height: band.height,
         zIndex: -1,
         style: { pointerEvents: 'none' },
@@ -817,6 +918,7 @@ function toFlow(
           lane: byLane.get(band.id),
           paint: paints.get(band.id),
           labelWidth: layout.labelWidth ?? 0,
+          compact: props.compact === true,
         } satisfies LaneData,
       }) satisfies FlowLaneNode,
   )
@@ -874,6 +976,7 @@ function toFlow(
         problem: props.problems?.[placed.id],
         highlighted: props.highlighted?.has(placed.id) === true,
         movable,
+        compact: props.compact === true,
       } satisfies CardData,
     }
   })
@@ -918,6 +1021,14 @@ function toFlow(
     ...bands,
     ...(points.length > 0 ? [...cards, ...points].sort((a, b) => keyOf(a) - keyOf(b)) : cards),
   ]
+  const edgeState = (to: string): RunState | undefined => {
+    if (!props.compact || !tracked) return undefined
+    if (specs.get(to)?.shape === 'end') {
+      const into = layout.edges.filter((e) => e.to === to).map((e) => props.statuses?.[e.from])
+      return into.every((status) => status?.finished) ? 'done' : 'pending'
+    }
+    return runStateOf(props.statuses?.[to])
+  }
   const edges: Edge[] = layout.edges.map((edge, index) => ({
     id: edge.id,
     type: 'link',
@@ -937,11 +1048,17 @@ function toFlow(
       drop:
         edgeSpecs[index]?.insert?.id ??
         (specs.get(edge.to)?.shape === 'slot' ? edge.to : undefined),
+      state: edgeState(edge.to),
     } satisfies LinkData,
     markerEnd:
       specs.get(edge.to)?.shape === 'slot'
         ? undefined
-        : { type: MarkerType.ArrowClosed, width: 14, height: 14 },
+        : {
+            type: MarkerType.ArrowClosed,
+            width: 14,
+            height: 14,
+            ...(edgeState(edge.to) ? { color: STATE_STROKE[edgeState(edge.to) as RunState] } : {}),
+          },
   }))
   return { nodes, edges }
 }
@@ -1167,6 +1284,7 @@ function Canvas({
   coveredRight = 0,
   onBackgroundClick,
   preview = false,
+  compact = false,
   narrow,
   layout,
   height,
@@ -1194,6 +1312,7 @@ function Canvas({
   | 'coveredRight'
   | 'onBackgroundClick'
   | 'preview'
+  | 'compact'
 > & {
   height: number
   width: number
@@ -1247,8 +1366,12 @@ function Canvas({
         highlightedEdges,
         reading,
         movable,
+        compact,
+        bandWidth: width,
       }),
     [
+      compact,
+      width,
       layout,
       specs,
       edges,
@@ -1298,9 +1421,15 @@ function Canvas({
           FIT_PADDING,
         ).zoom < MIN_ZOOM))
   const focusId = focusCurrent ? (selectedId ?? nodes[0]?.id) : nodes[0]?.id
+  const banded = compact && layout.lanes !== undefined && !narrow
   useEffect(() => {
     const focus = focusCurrent ? layout.nodes.find((node) => node.id === focusId) : undefined
-    if (focus) {
+    if (banded) {
+      void setViewport(
+        { x: 0, y: 0, zoom: Math.min(1, width / Math.max(1, layout.width)) },
+        { duration: 0 },
+      ).then(() => revealRef.current())
+    } else if (focus) {
       const zoom = Math.min(1, Math.max(0.65, (width - 32) / Math.max(1, focus.width + 32)))
       void setViewport(
         {
@@ -1315,7 +1444,7 @@ function Canvas({
       void fitView({ padding: FIT_PADDING, maxZoom: 1, duration: 0 }).then(() =>
         revealRef.current(),
       )
-  }, [fitView, setViewport, layout, height, narrow, width, focusId, focusCurrent])
+  }, [fitView, setViewport, layout, height, narrow, width, focusId, focusCurrent, banded])
   useEffect(() => {
     revealRef.current()
   }, [coveredRight, selectedId, layout, width])
@@ -1328,7 +1457,7 @@ function Canvas({
           edges={flow.edges}
           nodeTypes={NODE_TYPES}
           edgeTypes={EDGE_TYPES}
-          fitView={!narrow && !focusCurrent}
+          fitView={!narrow && !focusCurrent && !banded}
           fitViewOptions={{ padding: FIT_PADDING, maxZoom: 1 }}
           minZoom={MIN_ZOOM}
           maxZoom={1.6}
@@ -1371,7 +1500,7 @@ function Canvas({
           }
           aria-label={label}
         >
-          {preview ? null : (
+          {preview || (banded && layout.width <= width) ? null : (
             <Controls
               showInteractive={false}
               position="bottom-right"
@@ -1489,9 +1618,21 @@ function SelectedCardView({
 
 const CARD_VARS = cardTypeVars() as CSSProperties
 
-function Frame({ children, height }: { children: ReactNode; height: number }) {
+function Frame({
+  children,
+  height,
+  banded = false,
+}: {
+  children: ReactNode
+  height: number
+  banded?: boolean
+}) {
   return (
-    <div className="flow-diagram__canvas" style={{ ...CARD_VARS, height }}>
+    <div
+      className="flow-diagram__canvas"
+      data-banded={banded || undefined}
+      style={{ ...CARD_VARS, height }}
+    >
       {children}
     </div>
   )
@@ -1517,6 +1658,37 @@ function Legend({ lanes }: { lanes: readonly FlowLane[] }) {
         <span key={lane.id} className="flow-diagram__legend-item" style={paints.get(lane.id)}>
           <LegendMark glyph={lane.glyph} />
           {lane.label}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+const STATE_ORDER: readonly RunState[] = ['done', 'running', 'failed', 'needs', 'stopped', 'pending']
+
+function StateLegend({
+  nodes,
+  statuses,
+}: {
+  nodes: readonly FlowNodeSpec[]
+  statuses: Readonly<Record<string, FlowStatus>>
+}) {
+  const words = new Map<RunState, string>()
+  for (const node of nodes) {
+    if (node.shape === 'pill' || node.shape === 'end' || node.shape === 'group') continue
+    if (node.shape === 'slot') continue
+    const status = statuses[node.id]
+    const state = runStateOf(status)
+    if (!words.has(state)) words.set(state, state === 'done' ? FINISHED_WORD : (status?.label ?? ''))
+  }
+  const shown = STATE_ORDER.filter((state) => words.get(state))
+  if (shown.length === 0) return null
+  return (
+    <div className="flow-diagram__states" aria-hidden>
+      {shown.map((state) => (
+        <span key={state} className="flow-diagram__state" data-state={state}>
+          <span className="flow-diagram__state-swatch" />
+          {words.get(state)}
         </span>
       ))}
     </div>
@@ -1569,6 +1741,7 @@ function Diagram({
   preview = false,
   laneRows = false,
   legendSlot,
+  compact = false,
 }: FlowDiagramProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const width = useWidth(hostRef)
@@ -1596,9 +1769,11 @@ function Diagram({
     [laneRows, preview, nodes, lanes],
   )
   const rowed = rowOrder.length > 0
-  const key = rowed
-    ? `${layoutKey(nodes, edges)}#rows:${rowOrder.join(',')}:${nodes.map((n) => n.lane ?? '').join(',')}`
-    : `${layoutKey(nodes, edges)}#${target ?? ''}`
+  const key = `${
+    rowed
+      ? `${layoutKey(nodes, edges)}#rows:${rowOrder.join(',')}:${nodes.map((n) => n.lane ?? '').join(',')}`
+      : `${layoutKey(nodes, edges)}#${target ?? ''}`
+  }${compact ? '#compact' : ''}`
   const latest = useRef({ nodes, edges, lanes, rowOrder })
   latest.current = { nodes, edges, lanes, rowOrder }
 
@@ -1622,6 +1797,7 @@ function Diagram({
       narrow,
       vertical || target === undefined ? undefined : widthRef.current,
       current.rowOrder,
+      compact,
     )
       .then((next) => {
         if (stale) return
@@ -1645,7 +1821,7 @@ function Diagram({
     return () => {
       stale = true
     }
-  }, [measured, tooBig, key, vertical, narrow, wrap, target, stack])
+  }, [measured, tooBig, key, vertical, narrow, wrap, target, stack, compact])
 
   let content: ReactNode
   let hint = false
@@ -1665,9 +1841,9 @@ function Diagram({
   } else {
     const { layout } = drawn
     const current = drawn.key === key ? { nodes, edges, lanes } : drawn
-    const height = Math.max(minHeight, frameHeight(layout, width, narrow))
+    const height = Math.max(minHeight, frameHeight(layout, width, narrow, compact))
     content = (
-      <Frame height={height}>
+      <Frame height={height} banded={compact && layout.lanes !== undefined && !narrow}>
         <Canvas
           key={`${layout.vertical}:${layout.width}:${layout.height}:${height}`}
           label={label}
@@ -1691,6 +1867,7 @@ function Diagram({
           coveredRight={coveredRight}
           onBackgroundClick={onBackgroundClick}
           preview={preview}
+          compact={compact}
           layout={layout}
           height={height}
           width={width}
@@ -1704,8 +1881,9 @@ function Diagram({
     <div ref={hostRef} className="flow-diagram" data-narrow={narrow || undefined}>
       {drawn && !tooBig && !failed && !preview ? (
         <div className="flow-diagram__bar">
-          {drawn.layout.lanes ? null : <Legend lanes={usedLanes(drawn.nodes, lanes)} />}
+          {drawn.layout.lanes || compact ? null : <Legend lanes={usedLanes(drawn.nodes, lanes)} />}
           {legendSlot}
+          {compact && statuses ? <StateLegend nodes={drawn.nodes} statuses={statuses} /> : null}
         </div>
       ) : null}
       {content}

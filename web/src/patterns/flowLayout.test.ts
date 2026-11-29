@@ -557,6 +557,19 @@ describe('laneRows', () => {
     expect(out.edges.every((edge) => edge.points.length >= 2)).toBe(true)
   })
 
+  it('draws a run as small cards in low rows, the start as a dot', () => {
+    expect(nodeSize({ shape: 'card', tone: 'trigger' }, false, true)).toEqual([24, 24])
+    expect(nodeSize({ shape: 'card', kindLabel: 'Agent', detail: 'x' }, false, true)).toEqual([
+      128, 42,
+    ])
+    const nodes = [card('a', { lane: 'x' }), card('b', { lane: 'y' })]
+    const small = base(nodes)
+    small.nodes = small.nodes.map((node) => ({ ...node, width: 128, height: 42 }))
+    const out = laneRows(small, nodes, [{ from: 'a', to: 'b' }], ['x', 'y'], true)
+    expect(out.lanes?.[0]?.height).toBe(54)
+    expect(out.labelWidth).toBe(168)
+  })
+
   it('only draws rows for a flow without groups', () => {
     expect(supportsLaneRows([card('a')])).toBe(true)
     expect(supportsLaneRows([card('a', { shape: 'group' })])).toBe(false)

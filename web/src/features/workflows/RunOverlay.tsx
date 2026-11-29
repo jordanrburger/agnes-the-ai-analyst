@@ -351,10 +351,11 @@ export function RunOverlayDiagram({
               }
               wrap
               stack={beside}
+              compact={Boolean(drawn)}
               statuses={drawn ? statuses : undefined}
               selectedId={drawn ? opened : plainSelected}
               selectedCard={card}
-              minHeight={drawn ? CARD_ROOM : 0}
+              minHeight={drawn && card ? CARD_ROOM : 0}
               onBackgroundClick={drawn && opened ? closeCard : undefined}
               onOpen={drawn ? open : onPlainOpen}
               highlightedEdges={drawn ? pickedEdges : undefined}
@@ -422,12 +423,10 @@ function LaneSwitch({
   unsupported: boolean
 }) {
   return (
-    <div className="tw:ml-auto tw:flex tw:flex-wrap tw:items-center tw:gap-3">
-      {unsupported && (
-        <span className="tw:text-xs tw:text-muted-foreground">
-          Lanes are not drawn for workflows with loops or branches yet.
-        </span>
-      )}
+    <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+      <span className="tw:text-xs tw:text-muted-foreground" aria-hidden>
+        Lanes
+      </span>
       <Segmented
         type="single"
         size="small"
@@ -439,6 +438,11 @@ function LaneSwitch({
         <Segmented.Item value="kind">By kind</Segmented.Item>
         <Segmented.Item value="none">No lanes</Segmented.Item>
       </Segmented>
+      {unsupported && (
+        <span className="tw:text-xs tw:text-muted-foreground">
+          Lanes are not drawn for workflows with loops or branches yet.
+        </span>
+      )}
     </div>
   )
 }

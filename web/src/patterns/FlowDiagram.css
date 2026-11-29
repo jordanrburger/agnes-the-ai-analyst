@@ -649,3 +649,164 @@ a.flow-diagram__node:focus-visible {
   color: var(--ds-text-primary);
   box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
 }
+
+.flow-diagram__chip {
+  --chip-ink: var(--ds-text-secondary);
+  --chip-line: var(--ds-border-strong);
+  --chip-fill: var(--ds-surface);
+  gap: 6px;
+  padding: 4px 8px;
+  border-color: var(--chip-line);
+  border-radius: var(--ds-radius-md);
+  background: var(--chip-fill);
+  box-shadow: none;
+}
+
+.flow-diagram__chip[data-state='done'] {
+  --chip-ink: var(--ds-accent-success-ink);
+  --chip-line: color-mix(in oklab, var(--ds-accent-success-ink) 45%, var(--ds-surface));
+}
+
+.flow-diagram__chip[data-state='running'] {
+  --chip-ink: var(--ds-accent-info-ink);
+  --chip-line: color-mix(in oklab, var(--ds-accent-info-ink) 55%, var(--ds-surface));
+  --chip-fill: color-mix(in oklab, var(--ds-accent-info-ink) 7%, var(--ds-surface));
+}
+
+.flow-diagram__chip[data-state='failed'] {
+  --chip-ink: var(--ds-accent-danger-ink);
+  --chip-line: var(--ds-accent-danger-ink);
+  --chip-fill: color-mix(in oklab, var(--ds-accent-danger-ink) 9%, var(--ds-surface));
+}
+
+.flow-diagram__chip[data-state='needs'] {
+  --chip-ink: var(--ds-accent-warn-ink);
+  --chip-line: var(--ds-accent-warn-ink);
+  --chip-fill: color-mix(in oklab, var(--ds-accent-warn-ink) 10%, var(--ds-surface));
+}
+
+.flow-diagram__chip[data-state='pending'] {
+  --chip-ink: var(--ds-text-muted);
+  border-style: dashed;
+  background: transparent;
+  color: var(--ds-text-secondary);
+}
+
+.flow-diagram__chip[data-selected] {
+  border-color: var(--ds-state-selected-line);
+  box-shadow: 0 0 0 1px var(--ds-state-selected-line);
+}
+
+.flow-diagram__chip-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--chip-ink);
+}
+
+.flow-diagram__chip-title {
+  display: -webkit-box;
+  overflow: hidden;
+  min-width: 0;
+  font-size: var(--fs-12, 12px);
+  line-height: 15px;
+  font-weight: var(--fw-500, 500);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.flow-diagram__spin {
+  animation: flow-diagram-spin 1s linear infinite;
+}
+
+@keyframes flow-diagram-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-diagram__spin {
+    animation: none;
+  }
+}
+
+.flow-diagram__dot {
+  justify-content: center;
+  align-self: center;
+  gap: 0;
+  padding: 0;
+  border: 1.5px solid var(--ds-text-secondary);
+  border-radius: 50%;
+  background: var(--ds-surface);
+  box-shadow: none;
+  color: var(--ds-text-secondary);
+}
+
+.flow-diagram__node--end.flow-diagram__dot {
+  border-width: 3px;
+}
+
+.flow-diagram__dot[data-state='pending'] {
+  border-style: dashed;
+  border-width: 1.5px;
+  color: var(--ds-text-muted);
+}
+
+.flow-diagram__canvas[data-banded] {
+  background: var(--ds-surface);
+  box-shadow: inset 0 0 0 1px var(--ds-border);
+}
+
+.flow-diagram__chip-lane {
+  border-bottom-color: var(--ds-border);
+}
+
+.flow-diagram__chip-lane .flow-diagram__lane-label {
+  border-right: 1px solid var(--ds-border);
+  background: var(--ds-surface-sunken);
+}
+
+.flow-diagram__states {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin-left: auto;
+  color: var(--ds-text-secondary);
+  font-size: var(--fs-12, 12px);
+  line-height: var(--lhr-12);
+}
+
+.flow-diagram__state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.flow-diagram__state-swatch {
+  width: 14px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--ds-text-muted);
+  border-radius: 3px;
+}
+
+.flow-diagram__state[data-state='done'] .flow-diagram__state-swatch {
+  border-color: var(--ds-accent-success-ink);
+}
+
+.flow-diagram__state[data-state='running'] .flow-diagram__state-swatch {
+  border-color: var(--ds-accent-info-ink);
+}
+
+.flow-diagram__state[data-state='failed'] .flow-diagram__state-swatch {
+  border-color: var(--ds-accent-danger-ink);
+}
+
+.flow-diagram__state[data-state='needs'] .flow-diagram__state-swatch {
+  border-color: var(--ds-accent-warn-ink);
+}
+
+.flow-diagram__state[data-state='pending'] .flow-diagram__state-swatch {
+  border-style: dashed;
+}
