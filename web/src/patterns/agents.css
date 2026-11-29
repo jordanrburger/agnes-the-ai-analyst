@@ -1852,10 +1852,10 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
   display: block;
   height: auto;
   min-height: 0;
+  max-height: none;
   margin-inline: -4px;
   padding: 0 4px;
   border: 0;
-  border-radius: var(--ds-radius-sm);
   color: var(--ds-text-muted);
   font-size: inherit;
   font-weight: inherit;
@@ -1863,6 +1863,10 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
   text-align: start;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+:root .run-card.run-card--line button.run-card__toggle[data-variant] {
+  border-radius: var(--ds-radius-sm);
 }
 
 .run-card--line button.run-card__toggle:focus-visible {
