@@ -1287,6 +1287,7 @@ function Canvas({
   onBackgroundClick,
   preview = false,
   compact = false,
+  onCardRoom,
   narrow,
   layout,
   height,
@@ -1320,6 +1321,7 @@ function Canvas({
   width: number
   narrow: boolean
   layout: FlowLayout
+  onCardRoom?: (room: number) => void
 }) {
   const specs = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes])
   const titles = useMemo(() => edgeTitles(edges), [edges])
@@ -1424,13 +1426,13 @@ function Canvas({
         ).zoom < MIN_ZOOM))
   const focusId = focusCurrent ? (selectedId ?? nodes[0]?.id) : nodes[0]?.id
   const banded = compact && layout.lanes !== undefined && !narrow
+  const pinned = compact && !narrow
   useEffect(() => {
     const focus = focusCurrent ? layout.nodes.find((node) => node.id === focusId) : undefined
-    if (banded) {
-      void setViewport(
-        { x: 0, y: 0, zoom: Math.min(1, width / Math.max(1, layout.width)) },
-        { duration: 0 },
-      ).then(() => revealRef.current())
+    if (pinned) {
+      void setViewport(pinnedViewport(layout, width), { duration: 0 }).then(() =>
+        revealRef.current(),
+      )
     } else if (focus) {
       const zoom = Math.min(1, Math.max(0.65, (width - 32) / Math.max(1, focus.width + 32)))
       void setViewport(
@@ -1446,7 +1448,7 @@ function Canvas({
       void fitView({ padding: FIT_PADDING, maxZoom: 1, duration: 0 }).then(() =>
         revealRef.current(),
       )
-  }, [fitView, setViewport, layout, height, narrow, width, focusId, focusCurrent, banded])
+  }, [fitView, setViewport, layout, height, narrow, width, focusId, focusCurrent, pinned])
   useEffect(() => {
     revealRef.current()
   }, [coveredRight, selectedId, layout, width])
@@ -1459,7 +1461,7 @@ function Canvas({
           edges={flow.edges}
           nodeTypes={NODE_TYPES}
           edgeTypes={EDGE_TYPES}
-          fitView={!narrow && !focusCurrent && !banded}
+          fitView={!narrow && !focusCurrent && !pinned}
           fitViewOptions={{ padding: FIT_PADDING, maxZoom: 1 }}
           minZoom={MIN_ZOOM}
           maxZoom={1.6}
@@ -1502,7 +1504,7 @@ function Canvas({
           }
           aria-label={label}
         >
-          {preview || (banded && layout.width <= width) ? null : (
+          {preview || (pinned && layout.width <= width) ? null : (
             <Controls
               showInteractive={false}
               position="bottom-right"
@@ -1510,7 +1512,12 @@ function Canvas({
             />
           )}
           {selectedCard && selectedId && specs.has(selectedId) ? (
-            <SelectedCardView nodeId={selectedId} card={selectedCard} coveredRight={coveredRight} />
+            <SelectedCardView
+              nodeId={selectedId}
+              card={selectedCard}
+              coveredRight={coveredRight}
+              onRoom={compact ? onCardRoom : undefined}
+            />
           ) : null}
         </ReactFlow>
         {mover.drag && ghost ? (
@@ -1526,7 +1533,15 @@ function Canvas({
   )
 }
 
+function pinnedViewport(layout: FlowLayout, width: number): { x: number; y: number; zoom: number } {
+  if (layout.lanes) return { x: 0, y: 0, zoom: Math.min(1, width / Math.max(1, layout.width)) }
+  const zoom = Math.min(1, (width - 2 * PINNED_PAD) / Math.max(1, layout.width))
+  return { x: (width - layout.width * zoom) / 2, y: PINNED_PAD, zoom }
+}
+
 const REVEAL_GAP = 24
+const CARD_OFFSET = 12
+const PINNED_PAD = 20
 const OPEN_LAYER =
   '[data-radix-popper-content-wrapper], [role="alertdialog"], [role="dialog"], [role="menu"]'
 const OTHER_LAYER = `${OPEN_LAYER}, [role="listbox"]`
@@ -1541,12 +1556,31 @@ function SelectedCardView({
   nodeId,
   card,
   coveredRight,
+  onRoom,
 }: {
   nodeId: string
   card: FlowSelectedCard
   coveredRight: number
+  onRoom?: (room: number) => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = ref.current
+    const host = el?.closest('.react-flow')
+    if (!el || !host || !onRoom) return
+    const measure = () => {
+      const anchor = host
+        .querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`)
+        ?.getBoundingClientRect()
+      if (!anchor) return
+      const top = host.getBoundingClientRect().top
+      onRoom(Math.ceil(anchor.bottom - top + CARD_OFFSET + el.offsetHeight + REVEAL_GAP))
+    }
+    measure()
+    const watch = new ResizeObserver(measure)
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [nodeId, onRoom])
   const { getViewport, setViewport } = useReactFlow()
   const closeRef = useRef(card.onClose)
   closeRef.current = card.onClose
@@ -1579,31 +1613,48 @@ function SelectedCardView({
     ref.current?.focus({ preventScroll: true })
   }, [nodeId])
   useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      const el = ref.current
-      const host = el?.closest('.react-flow')
-      if (!el || !host) return
+    const el = ref.current
+    if (!el) return
+    let done = false
+    const reveal = () => {
+      const host = el.closest('.react-flow')
+      if (done || !host) return
       const box = el.getBoundingClientRect()
       const area = host.getBoundingClientRect()
       if (box.width === 0 && box.height === 0) return
-      const right = area.right - coveredRight - REVEAL_GAP
+      done = true
+      const side = Math.max(0, Math.min(REVEAL_GAP, (area.width - coveredRight - box.width) / 2))
+      const right = area.right - coveredRight - side
       let dx = box.right > right ? right - box.right : 0
-      if (box.left + dx < area.left + REVEAL_GAP) dx = area.left + REVEAL_GAP - box.left
+      if (box.left + dx < area.left + side) dx = area.left + side - box.left
       const bottom = area.bottom - REVEAL_GAP
       const anchor = host
         .querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`)
         ?.getBoundingClientRect()
       const lowest = anchor ? area.top + REVEAL_GAP - anchor.top : 0
-      const dy = box.bottom > bottom ? Math.max(bottom - box.bottom, Math.min(0, lowest)) : 0
+      const dy =
+        !onRoom && box.bottom > bottom ? Math.max(bottom - box.bottom, Math.min(0, lowest)) : 0
       if (dx === 0 && dy === 0) return
       const view = getViewport()
       const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
       void setViewport({ ...view, x: view.x + dx, y: view.y + dy }, { duration: calm ? 0 : 200 })
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [nodeId, coveredRight, getViewport, setViewport])
+    }
+    const frame = requestAnimationFrame(reveal)
+    const watch = new ResizeObserver(() => requestAnimationFrame(reveal))
+    watch.observe(el)
+    return () => {
+      cancelAnimationFrame(frame)
+      watch.disconnect()
+    }
+  }, [nodeId, coveredRight, getViewport, setViewport, onRoom])
   return (
-    <NodeToolbar nodeId={nodeId} isVisible position={Position.Bottom} offset={12} align="center">
+    <NodeToolbar
+      nodeId={nodeId}
+      isVisible
+      position={Position.Bottom}
+      offset={CARD_OFFSET}
+      align="center"
+    >
       <div
         ref={ref}
         className="flow-diagram__card nodrag nopan nowheel"
@@ -1767,6 +1818,7 @@ function Diagram({
     lanes: FlowDiagramProps['lanes']
   } | null>(null)
   const [failed, setFailed] = useState(false)
+  const [cardRoom, setCardRoom] = useState(0)
   const row = useRef<RowMemo | null>(null)
   const tooBig = nodes.filter((node) => node.shape !== 'slot').length > MAX_FLOW_NODES
   const measured = width > 0
@@ -1851,11 +1903,16 @@ function Diagram({
   } else {
     const { layout } = drawn
     const current = drawn.key === key ? { nodes, edges, lanes } : drawn
-    const height = Math.max(minHeight, frameHeight(layout, width, narrow, compact))
+    const banded = compact && layout.lanes !== undefined && !narrow
+    const height = Math.max(
+      minHeight,
+      frameHeight(layout, width, narrow, compact),
+      compact && selectedCard && selectedId ? cardRoom : 0,
+    )
     content = (
-      <Frame height={height} banded={compact && layout.lanes !== undefined && !narrow}>
+      <Frame height={height} banded={banded}>
         <Canvas
-          key={`${layout.vertical}:${layout.width}:${layout.height}:${height}`}
+          key={`${layout.vertical}:${layout.width}:${layout.height}:${compact ? 'compact' : height}`}
           label={label}
           nodes={current.nodes}
           edges={current.edges}
@@ -1878,6 +1935,7 @@ function Diagram({
           onBackgroundClick={onBackgroundClick}
           preview={preview}
           compact={compact}
+          onCardRoom={setCardRoom}
           layout={layout}
           height={height}
           width={width}

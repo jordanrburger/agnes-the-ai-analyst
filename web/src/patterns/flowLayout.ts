@@ -514,7 +514,12 @@ export function frameHeight(
   if (compact && !narrow && layout.lanes)
     return Math.ceil(layout.height * Math.min(1, width / Math.max(layout.width, 1)))
   if (compact && !narrow)
-    return Math.round(Math.min(Math.max(160, layout.height * fit * (1 + FIT_PADDING)), MAX_FRAME))
+    return Math.ceil(
+      Math.min(
+        layout.height * Math.min(1, (width - 40) / Math.max(layout.width, 1)) + 40,
+        MAX_FRAME,
+      ),
+    )
   return Math.round(
     narrow
       ? Math.min(Math.max(240, layout.height * narrowZoom(width, layout.width) + 56), MAX_FRAME)

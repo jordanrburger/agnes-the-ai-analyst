@@ -13,13 +13,14 @@ import type { StepEdit } from './editor/DiagramEditor'
 import type { StatusTone } from '../../patterns/statusWords'
 import { dateTime, durationText } from '../../patterns/moment'
 import { workflowRunHref } from './paths'
-import type { StepDetail } from './present'
+import type { StepDetail, StepTitles } from './present'
 import { QueryRows } from './QueryRows'
 import { queryResultOf } from './queryResult'
 import { agentTextOf, StepAnswer, supportCode } from './RunDetail'
 import { approvalCause, approvalOf, previewOf, stepErrorCode, stepState } from './runs'
 import { StepActivity } from './StepActivity'
 import { StepSettingsTab } from './StepSettingsTab'
+import { StepWaitPanel } from './StepWaitPanel'
 import { answerRows } from './taskAnswer'
 import type { AgentRunRef, FieldOrigin, RunStep } from './types'
 import { useNow } from './useNow'
@@ -48,6 +49,7 @@ export interface StepCardProps {
   runVersion?: number | null
   onChange?: () => void
   onOpenTranscript: (agent: AgentRunRef) => void
+  titles?: StepTitles
 }
 
 export function instanceLine(step: RunStep, now: Date): string {
@@ -105,8 +107,10 @@ function InThisRun({
   from,
   to,
   link,
+  waits,
 }: Pick<StepCardProps, 'steps' | 'title' | 'sentBack' | 'finished' | 'from' | 'to'> & {
   link: ReactNode
+  waits?: ReactNode
 }) {
   const now = useNow()
   const last = steps[steps.length - 1]
@@ -126,6 +130,7 @@ function InThisRun({
       ) : (
         <>
           <Outcome step={last} title={title} sentBack={sentBack} />
+          {waits}
           <Output step={last} title={title} />
         </>
       )}
@@ -163,6 +168,7 @@ export function StepCard({
   runVersion,
   onChange,
   onOpenTranscript,
+  titles,
 }: StepCardProps) {
   const [wanted, setWanted] = useState<Tab>('run')
   const tab = wanted === 'activity' && !agent ? 'run' : wanted
@@ -202,6 +208,17 @@ export function StepCard({
           finished={finished}
           from={from}
           to={to}
+          waits={
+            last?.waits_for && working && titles ? (
+              <StepWaitPanel
+                api={api}
+                workflowId={workflowId}
+                runId={runId}
+                step={last}
+                titles={titles}
+              />
+            ) : undefined
+          }
           link={
             <AppLink href={workflowRunHref(workflowId, runId, instance)}>Open this run</AppLink>
           }

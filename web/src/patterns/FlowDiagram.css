@@ -639,7 +639,7 @@ a.flow-diagram__node:focus-visible {
   display: flex;
   flex-direction: column;
   width: 416px;
-  max-width: calc(100vw - 32px);
+  max-width: calc(100vw - 48px);
   max-height: min(540px, 70vh);
   overflow: auto;
   padding: 12px 16px 14px;
