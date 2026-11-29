@@ -157,7 +157,7 @@ With `max_running` set, capacity is checked under a lock (`admit_start`). Size t
 
 An operator does this on the host; a session never does. The app and the sidecar find the pool by its name `agnes`, so the move keeps that name and nothing in `instance.yaml` changes:
 
-1. Attach a dedicated disk of 100 GiB or more to the host.
+1. Attach a dedicated disk of 100 GiB or more to the host. On the GCE module (`infra/modules/customer-instance`, infra-v1.54.0 or later), set `computers_disk_gb` on the instance: the apply creates a pd-balanced disk and attaches it, without replacing the VM, as `/dev/disk/by-id/google-agnes-computers`, which is the `<disk>` of step 3.
 2. Hibernate every computer (`GET /api/admin/computers` shows none running) and export each home volume: `incus storage volume export agnes agnes-c-<id12>-home <file>`.
 3. Delete the machines (`incus delete agnes-c-<id12>`; their rows stay in the app) and the pool `agnes`, detaching it first from the profiles whose root disk names it, then create it again on the disk (`incus storage create agnes zfs source=/dev/<disk>`, or `btrfs`) and point those profiles back at it.
 4. Import each home volume: `incus storage volume import agnes <file> agnes-c-<id12>-home`. A computer's machine is recreated from the image at its next start, as after idle termination; its home comes back from the volume.

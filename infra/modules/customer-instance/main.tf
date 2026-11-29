@@ -924,6 +924,23 @@ resource "google_compute_disk" "data" {
 
 # Attach daily backup policy to data disks (boot disks are ephemeral,
 # app code lives in the image so no need to snapshot them)
+resource "google_compute_disk" "computers" {
+  for_each = { for inst in local.all_instances : inst.name => inst if inst.computers_disk_gb > 0 }
+
+  name    = "${each.value.name}-computers"
+  project = var.gcp_project_id
+  zone    = var.zone
+  size    = each.value.computers_disk_gb
+  type    = "pd-balanced"
+
+  labels = merge(var.extra_labels, {
+    app      = "agnes"
+    customer = var.customer_name
+    role     = each.value.role
+    managed  = "terraform"
+  })
+}
+
 resource "google_compute_disk_resource_policy_attachment" "data_backup" {
   for_each = { for inst in local.all_instances : inst.name => inst }
 
@@ -1038,6 +1055,14 @@ resource "google_compute_instance" "vm" {
   attached_disk {
     source      = google_compute_disk.data[each.key].self_link
     device_name = "data"
+  }
+
+  dynamic "attached_disk" {
+    for_each = each.value.computers_disk_gb > 0 ? [google_compute_disk.computers[each.key].self_link] : []
+    content {
+      source      = attached_disk.value
+      device_name = "agnes-computers"
+    }
   }
 
   network_interface {
