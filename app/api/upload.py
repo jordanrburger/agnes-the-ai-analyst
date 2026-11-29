@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from app.auth.dependencies import get_current_user
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.instance_config import local_md_max_bytes
+from app.services.activity_summary import drop_user_activity_cache
 from app.utils import get_data_dir as _get_data_dir
 from app.utils import local_md_filename as _local_md_filename
 from app.utils import uploaded_local_md_dir as _uploaded_local_md_dir
@@ -277,6 +278,7 @@ async def upload_session(
     except Exception:
         Path(tmp.name).unlink(missing_ok=True)
         raise
+    await run_in_threadpool(drop_user_activity_cache, user_id)
 
     # audit_repo() is factory-routed (honors use_pg()) and opens its own
     # backend connection — no system-DB handle needed here, and opening one on
@@ -369,6 +371,7 @@ def retract_session(
     user_id = user["id"]
     report = purge_session_files([f"{user_id}/{filename}"])
     _purge_own_analyst_usage(report, user_id, filename)
+    drop_user_activity_cache(user_id)
     removed = {key: value for key, value in report.as_params().items() if isinstance(value, int)}
     log_safe(
         user_id=user_id,

@@ -809,13 +809,10 @@ def _reset_module_caches():
     except ImportError:
         pass
     try:
-        from app.coordination import factory as _coordination_factory
-        from app.services import activity_summary as _act
+        from app.coordination import reset_coordination_for_tests
 
-        if _coordination_factory._instance is not None:
-            for _days in _act.PERIOD_DAYS_CHOICES:
-                _coordination_factory._instance.kv_delete(_act._leaderboard_rows_key(_days))
-    except (ImportError, AttributeError):
+        reset_coordination_for_tests()
+    except ImportError:
         pass
     yield
     try:

@@ -120,6 +120,9 @@ class UsageProcessor:
             summary=summary,
         )
         repo.upsert_summary(summary, processor_version=USAGE_PROCESSOR_VERSION)
+        from app.services.activity_summary import drop_user_activity_cache
+
+        drop_user_activity_cache(user_id)
         record_session_summary(summary, client_name=turn_surface(turns))
 
         logger.info(

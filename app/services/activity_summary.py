@@ -18,7 +18,7 @@ from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from app.auth.group_sources import group_labels
 from app.coordination import CoordinationUnavailable, coordination
@@ -65,11 +65,14 @@ def resolve_activity_view(raw: str | None) -> str:
 
 DEFAULT_PERIOD_DAYS = 30
 
-_LEADERBOARD_FRESH_SECONDS = 600
-_LEADERBOARD_KEEP_SECONDS = 26 * 3600
-_LEADERBOARD_REFRESH_LEASE_SECONDS = 300
-_LEADERBOARD_LOCKS_GUARD = threading.Lock()
-_LEADERBOARD_LOCKS: dict[int, threading.Lock] = {}
+_CACHE_FRESH_SECONDS = 600
+_CACHE_KEEP_SECONDS = 26 * 3600
+_CACHE_REFRESH_LEASE_SECONDS = 300
+_SELF_CACHE_FRESH_SECONDS = 60
+_SELF_CACHE_KEEP_SECONDS = 600
+_PREWARM_REFRESH_AFTER_SECONDS = 240
+_CACHE_LOCKS_GUARD = threading.Lock()
+_CACHE_LOCKS: dict[str, threading.Lock] = {}
 
 #: Active-day milestones shown in the "Your activity" strip, ascending.
 MILESTONES = (5, 10, 20)
@@ -184,7 +187,7 @@ def _milestone_rows(active_days: int, period_days: int) -> list[dict]:
     return rows
 
 
-def _claude_accounts(user_id: str, since: datetime) -> dict[str, int] | None:
+def _claude_accounts(user_id: str, since: datetime, failed: list[str]) -> dict[str, int] | None:
     from src.repositories import use_pg
     from src.session_telemetry.account import ACCOUNT_KINDS
 
@@ -194,13 +197,16 @@ def _claude_accounts(user_id: str, since: datetime) -> dict[str, int] | None:
         found = usage_repo().sessions_by_claude_account(user_id, since)
     except Exception:
         logger.warning("could not read Claude account split for %s", user_id, exc_info=True)
+        failed.append("claude_accounts")
         return None
     counts = {kind: found.get(kind, 0) for kind in ACCOUNT_KINDS}
     counts["unknown"] = sum(n for kind, n in found.items() if kind not in ACCOUNT_KINDS)
     return counts
 
 
-def build_activity_strip(user_id: str, period_days: int, username: str | None = None) -> dict:
+def build_activity_strip(
+    user_id: str, period_days: int, username: str | None = None, *, failed: list[str] | None = None
+) -> dict:
     """The caller's own "Your activity" strip for ``[now - period_days,
     now)``: active days, sessions, the tools and data they reached for,
     milestones, prompt counts and a per-day series.
@@ -214,11 +220,14 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
     failure degrades to the all-zero shape rather than taking the page down.
     """
     since = period_start(period_days)
+    failed = [] if failed is None else failed
 
+    day_rows: list[dict[str, Any]] | None = None
     try:
-        rows = usage_repo().summary_active_days_by_user(since, user_id=user_id)
+        rows, day_rows = usage_repo().summary_activity_strip(user_id, since)
     except Exception:
-        logger.warning("could not read summary_active_days_by_user for %s", user_id, exc_info=True)
+        logger.warning("could not read summary_activity_strip for %s", user_id, exc_info=True)
+        failed.append("active_days")
         rows = []
     mine: dict[str, Any] = rows[0] if rows else {}
     active_days = int(mine.get("active_days", 0) or 0)
@@ -251,6 +260,7 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
         ]
     except Exception:
         logger.warning("could not read query events for %s", user_id, exc_info=True)
+        failed.append("query_events")
 
     # The tools the caller's sessions actually called, most used first. Read
     # from the per-call event rows the usage processor writes, so — unlike the
@@ -269,6 +279,7 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
         top_tools = [{"name": _tool_label(r["tool_name"]), "count": int(r["invocations"])} for r in tool_rows]
     except Exception:
         logger.warning("could not read top tools for %s", user_id, exc_info=True)
+        failed.append("top_tools")
     tools_explored = len(top_tools)
 
     daily: list[dict[str, Any]] = []
@@ -291,10 +302,11 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
             for pend in usage_stats.pending_session_files(user_id, username or "", processed_names)
             if pend["started_at"] >= since
         )
-        by_day = {r["day"]: r for r in usage_repo().summary_activity_by_day(user_id, since)}
-        daily_available = True
+        by_day = {r["day"]: r for r in day_rows or []}
+        daily_available = day_rows is not None
     except Exception:
         logger.warning("could not bucket sessions per day for %s", user_id, exc_info=True)
+        failed.append("daily")
         by_day = {}
 
     today = datetime.now(UTC).date()
@@ -311,7 +323,7 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
             }
         )
 
-    claude_accounts = _claude_accounts(user_id, since)
+    claude_accounts = _claude_accounts(user_id, since, failed)
 
     start_date = since.date()
     end_date = datetime.now(UTC).date()
@@ -413,71 +425,189 @@ def _leaderboard_rows_key(period_days: int) -> str:
     return f"activity:leaderboard_rows:{period_days}"
 
 
-def _cached_leaderboard_rows(key: str, since: datetime) -> tuple[list[dict], bool] | None:
+def _skills_key(period_days: int) -> str:
+    return f"activity:skills:{period_days}"
+
+
+_UNAVAILABLE = object()
+
+
+class _Policy(NamedTuple):
+    fresh_s: float
+    keep_s: float
+
+
+_LEADERBOARD_POLICY = _Policy(_CACHE_FRESH_SECONDS, _CACHE_KEEP_SECONDS)
+_SELF_POLICY = _Policy(_SELF_CACHE_FRESH_SECONDS, _SELF_CACHE_KEEP_SECONDS)
+_PREWARM_POLICY = _Policy(_PREWARM_REFRESH_AFTER_SECONDS, _CACHE_KEEP_SECONDS)
+
+
+def _read_entry(
+    key: str, since: datetime, policy: _Policy, dropped_key: str | None = None
+) -> tuple[Any, bool] | object | None:
     try:
-        raw = coordination().kv_get(key)
+        raw, dropped = coordination().kv_get_many([key, dropped_key or key])
     except CoordinationUnavailable:
-        logger.warning("could not read the cached leaderboard rows", exc_info=True)
-        return None
+        logger.warning("could not read the cached rows", exc_info=True)
+        return _UNAVAILABLE
     if raw is None:
         return None
-    entry = json.loads(raw)
-    fresh = (
-        entry.get("since") == since.date().isoformat()
-        and time.time() - float(entry["computed_at"]) < _LEADERBOARD_FRESH_SECONDS
-    )
-    return entry["rows"], fresh
-
-
-def _store_leaderboard_rows(key: str, since: datetime) -> list[dict]:
-    rows = usage_repo().summary_active_days_by_user(since)
-    entry = json.dumps({"since": since.date().isoformat(), "computed_at": time.time(), "rows": rows})
     try:
-        coordination().kv_set(key, entry, ttl_s=_LEADERBOARD_KEEP_SECONDS)
-    except CoordinationUnavailable:
-        logger.warning("could not cache the leaderboard rows", exc_info=True)
+        entry = json.loads(raw)
+        computed_at = float(entry["computed_at"])
+        if dropped_key and dropped is not None and computed_at < float(dropped):
+            return None
+        fresh = entry.get("since") == since.date().isoformat() and time.time() - computed_at < policy.fresh_s
+        return entry["rows"], fresh
+    except (ValueError, KeyError, TypeError, AttributeError):
+        logger.warning("ignoring an unreadable cached entry", exc_info=True)
+        return None
+
+
+def _store_entry(key: str, since: datetime, compute: Callable[[], Any], policy: _Policy) -> Any:
+    started = time.time()
+    rows = compute()
+    entry = json.dumps({"since": since.date().isoformat(), "computed_at": started, "rows": rows})
+    try:
+        coordination().kv_set(key, entry, ttl_s=policy.keep_s)
+    except (CoordinationUnavailable, TypeError):
+        logger.warning("could not cache the rows", exc_info=True)
     return rows
 
 
-def _refresh_leaderboard_rows(key: str, since: datetime, holder: str) -> None:
+def _refresh_entry(key: str, since: datetime, compute: Callable[[], Any], holder: str, policy: _Policy) -> None:
     try:
-        _store_leaderboard_rows(key, since)
+        _store_entry(key, since, compute, policy)
     except Exception:
-        logger.warning("could not refresh the leaderboard rows", exc_info=True)
+        logger.warning("could not refresh the cached rows", exc_info=True)
     finally:
         try:
             coordination().lease_release(f"{key}:refresh", holder)
         except CoordinationUnavailable:
-            logger.warning("could not release the leaderboard refresh lease", exc_info=True)
+            logger.warning("could not release the refresh lease", exc_info=True)
 
 
-def _refresh_leaderboard_rows_in_background(key: str, since: datetime) -> None:
+def _take_refresh_lease(key: str) -> str | None:
     holder = uuid.uuid4().hex
     try:
-        acquired = coordination().lease_acquire(f"{key}:refresh", holder, ttl_s=_LEADERBOARD_REFRESH_LEASE_SECONDS)
+        acquired = coordination().lease_acquire(f"{key}:refresh", holder, ttl_s=_CACHE_REFRESH_LEASE_SECONDS)
     except CoordinationUnavailable:
-        logger.warning("could not take the leaderboard refresh lease", exc_info=True)
-        return
-    if acquired:
+        logger.warning("could not take the refresh lease", exc_info=True)
+        return None
+    return holder if acquired else None
+
+
+def _refresh_in_background(key: str, since: datetime, compute: Callable[[], Any], policy: _Policy) -> None:
+    holder = _take_refresh_lease(key)
+    if holder:
         threading.Thread(
-            target=_refresh_leaderboard_rows, args=(key, since, holder), name="leaderboard-refresh", daemon=True
+            target=_refresh_entry,
+            args=(key, since, compute, holder, policy),
+            name="leaderboard-refresh",
+            daemon=True,
         ).start()
 
 
-def _leaderboard_rows(period_days: int, since: datetime) -> list[dict]:
-    key = _leaderboard_rows_key(period_days)
-    cached = _cached_leaderboard_rows(key, since)
+def _cached_value(
+    key: str,
+    since: datetime,
+    compute: Callable[[], Any],
+    policy: _Policy = _LEADERBOARD_POLICY,
+    dropped_key: str | None = None,
+) -> Any:
+    cached = _read_entry(key, since, policy, dropped_key)
+    if cached is _UNAVAILABLE:
+        return _store_entry(key, since, compute, policy)
     if cached is None:
-        with _LEADERBOARD_LOCKS_GUARD:
-            lock = _LEADERBOARD_LOCKS.setdefault(period_days, threading.Lock())
+        with _CACHE_LOCKS_GUARD:
+            lock = _CACHE_LOCKS.setdefault(key, threading.Lock())
         with lock:
-            cached = _cached_leaderboard_rows(key, since)
-            if cached is None:
-                return _store_leaderboard_rows(key, since)
+            cached = _read_entry(key, since, policy, dropped_key)
+            if cached is None or cached is _UNAVAILABLE:
+                return _store_entry(key, since, compute, policy)
     rows, fresh = cached
     if not fresh:
-        _refresh_leaderboard_rows_in_background(key, since)
+        _refresh_in_background(key, since, compute, policy)
     return rows
+
+
+def _dropped_key(user_id: str) -> str:
+    return f"activity:dropped:{user_id}"
+
+
+def _cached_self(kind: str, user_id: str, days: int, compute: Callable[[], Any]) -> Any:
+    if days not in PERIOD_DAYS_CHOICES:
+        return compute()
+    return _cached_value(
+        f"activity:{kind}:{user_id}:{days}",
+        period_start(days),
+        compute,
+        _SELF_POLICY,
+        _dropped_key(user_id),
+    )
+
+
+class _DegradedStrip(Exception):
+    def __init__(self, strip: dict) -> None:
+        super().__init__("a strip read failed")
+        self.strip = strip
+
+
+def _strict_strip(user_id: str, period_days: int, username: str | None) -> dict:
+    failed: list[str] = []
+    strip = build_activity_strip(user_id, period_days, username, failed=failed)
+    if failed:
+        raise _DegradedStrip(strip)
+    return strip
+
+
+def build_cached_activity_strip(user_id: str, period_days: int, username: str | None = None) -> dict:
+    try:
+        return _cached_self("strip", user_id, period_days, lambda: _strict_strip(user_id, period_days, username))
+    except _DegradedStrip as degraded:
+        return degraded.strip
+
+
+def build_cached_tokens(user_id: str, days: int) -> dict:
+    from app.services.usage_stats import tokens_payload
+
+    return _cached_self("tokens", user_id, days, lambda: tokens_payload(user_id, days))
+
+
+def drop_user_activity_cache(user_id: str | None) -> None:
+    if not user_id:
+        return
+    try:
+        coordination().kv_set(
+            _dropped_key(user_id),
+            repr(time.time()),
+            ttl_s=_SELF_CACHE_KEEP_SECONDS + _CACHE_REFRESH_LEASE_SECONDS,
+        )
+    except Exception:
+        logger.warning("could not drop the cached activity of %s", user_id, exc_info=True)
+
+
+def prewarm_activity_cache() -> dict[str, int]:
+    from app.switches import switch_value
+
+    attempted = 0
+    if not switch_value("activity_leaderboard"):
+        return {"attempted": attempted}
+    skills_on = bool(switch_value("activity_skills"))
+    for days in PERIOD_DAYS_CHOICES:
+        since = period_start(days)
+        entries = [(_leaderboard_rows_key(days), lambda s=since: usage_repo().summary_active_days_by_user(s))]
+        if skills_on:
+            entries.append((_skills_key(days), lambda s=since: _compute_activity_skills(s)))
+        for key, compute in entries:
+            cached = _read_entry(key, since, _PREWARM_POLICY)
+            if cached is _UNAVAILABLE or (isinstance(cached, tuple) and cached[1]):
+                continue
+            holder = _take_refresh_lease(key)
+            if holder:
+                _refresh_entry(key, since, compute, holder, _LEADERBOARD_POLICY)
+                attempted += 1
+    return {"attempted": attempted}
 
 
 def _directory_units(all_users: list[dict]) -> dict[str, str] | None:
@@ -502,13 +632,9 @@ def _directory_teams(all_users: list[dict], unit_by_user: dict[str, str]) -> lis
 
 
 def _group_teams(
-    groups: list[dict], members_by_group: dict[str, list[dict]], all_users: list[dict]
+    groups: list[dict], members_by_group: dict[str, list[str]], all_users: list[dict]
 ) -> list[tuple[str, list[str]]]:
-    teams = [
-        (g["name"], [m["id"] for m in members_by_group.get(g["id"], [])])
-        for g in groups
-        if members_by_group.get(g["id"])
-    ]
+    teams = [(g["name"], ids) for g in groups if (ids := members_by_group.get(g["id"]))]
     grouped_user_ids = {uid for _, ids in teams for uid in ids}
     no_team_ids = [u["id"] for u in all_users if u["id"] not in grouped_user_ids]
     if no_team_ids:
@@ -536,7 +662,9 @@ def leaderboard_teams(all_users: list[dict]) -> tuple[list[tuple[str, list[str]]
     if unit_by_user is not None:
         return _directory_teams(all_users, unit_by_user), NOT_IN_DIRECTORY
     groups = [g for g in user_groups_repo().list_all() if not g.get("is_system")]
-    members_by_group = {g["id"]: user_group_members_repo().list_members_for_group(g["id"]) for g in groups}
+    members_by_group = user_group_members_repo().list_active_member_ids_by_group(
+        [g["id"] for g in groups], active_only=False
+    )
     return _group_teams(groups, members_by_group, all_users), "No team"
 
 
@@ -561,7 +689,9 @@ def _build_activity_leaderboard(current_user_id: str, period_days: int) -> dict 
 
     since = period_start(period_days)
     try:
-        rows = _leaderboard_rows(period_days, since)
+        rows = _cached_value(
+            _leaderboard_rows_key(period_days), since, lambda: usage_repo().summary_active_days_by_user(since)
+        )
         all_users = users_repo().list_all()
         teams, no_team = leaderboard_teams(all_users)
     except Exception:
@@ -701,19 +831,23 @@ def build_activity_skills(period_days: int) -> dict | None:
 
     since = period_start(period_days)
     try:
-        top = usage_repo().activity_top_skills(since, limit=_SKILLS_TOP_N, min_users=_SKILLS_MIN_USERS)
-        synthetic_names = sorted({name for name in map(_store_synthetic, top) if name})
-        entities = store_entities_repo().list_contribution_facts(since, synthetic_names)
-        plugins = marketplace_plugins_repo().list_all()
-        registries = marketplace_registry_repo().list_all()
-        plugin_events = _plugin_contributions(since)
-        user_ids = {e["owner_user_id"] for e in entities} | {
-            v["created_by"] for e in entities for v in e.get("version_history") or [] if v.get("created_by")
-        }
-        info_by_id = users_repo().get_info_by_ids(sorted(user_ids))
+        return _cached_value(_skills_key(period_days), since, lambda: _compute_activity_skills(since))
     except Exception:
         logger.warning("could not build the activity skills section", exc_info=True)
         return {"state": "unavailable", "top_skills": [], "weeks": [], "contributors": []}
+
+
+def _compute_activity_skills(since: datetime) -> dict:
+    top = usage_repo().activity_top_skills(since, limit=_SKILLS_TOP_N, min_users=_SKILLS_MIN_USERS)
+    synthetic_names = sorted({name for name in map(_store_synthetic, top) if name})
+    entities = store_entities_repo().list_contribution_facts(since, synthetic_names)
+    plugins = marketplace_plugins_repo().list_all()
+    registries = marketplace_registry_repo().list_all()
+    plugin_events = _plugin_contributions(since)
+    user_ids = {e["owner_user_id"] for e in entities} | {
+        v["created_by"] for e in entities for v in e.get("version_history") or [] if v.get("created_by")
+    }
+    info_by_id = users_repo().get_info_by_ids(sorted(user_ids))
 
     def person(user_id: str, fallback: str) -> str:
         info = info_by_id.get(user_id)

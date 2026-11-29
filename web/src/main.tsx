@@ -14,6 +14,7 @@ import { reloadWhenServerIsBack } from './api/reloadWhenBack'
 import { watchSessionExpiry } from './api/sessionExpiry'
 import { readBootstrap } from './bootstrap'
 import { navigateInApp, routeLinkClick, setAppNavigate } from './clientLinks'
+import { mountChartMeasureHost } from './patterns/chartMeasureHost'
 import { leavesShell } from './routePattern'
 import { ToastHost, toast } from './patterns/toast'
 import { createAppRouter } from './router'
@@ -58,6 +59,7 @@ setAppNavigate((href) => {
   return true
 })
 
+mountChartMeasureHost()
 const mount = document.getElementById('agnes-spa')
 if (!mount) throw new Error('#agnes-spa mount point missing')
 createRoot(mount).render(

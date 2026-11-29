@@ -16,6 +16,7 @@ from __future__ import annotations
 
 
 import pytest
+from fastapi import Response
 
 from src.repositories.audit import AuditRepository
 
@@ -176,6 +177,7 @@ def test_tokens_endpoint_empty_user(stats_conn):
     _seed_user(stats_conn, uid="ua", email="alice@example.com")
     from app.api.me_stats import get_tokens
     res = get_tokens(
+        response=Response(),
         days=30,
         user={"id": "ua", "email": "alice@example.com"},
         conn=stats_conn,
@@ -209,6 +211,7 @@ def test_tokens_endpoint_aggregates(stats_conn):
 
     from app.api.me_stats import get_tokens
     res = get_tokens(
+        response=Response(),
         days=7,
         user={"id": "ua", "email": "alice@example.com"},
         conn=stats_conn,
@@ -243,7 +246,10 @@ def test_tokens_endpoint_aggregates(stats_conn):
                   started_sql=f"TIMESTAMP '{first_hour}'",
                   model="claude-sonnet-4-6",
                   input_tokens=10, output_tokens=0)
+    from app.services.activity_summary import drop_user_activity_cache
+    drop_user_activity_cache("ua")
     res_edge = get_tokens(
+        response=Response(),
         days=7,
         user={"id": "ua", "email": "alice@example.com"},
         conn=stats_conn,
@@ -255,6 +261,7 @@ def test_tokens_endpoint_aggregates(stats_conn):
 
     # The wide window brings the old row back everywhere.
     res_all = get_tokens(
+        response=Response(),
         days=365,
         user={"id": "ua", "email": "alice@example.com"},
         conn=stats_conn,

@@ -464,10 +464,12 @@ class UserGroupMembersRepository:
         counts = {str(g): int(n) for g, n in rows}
         return {g: counts.get(g, 0) for g in ids}
 
-    def list_active_member_ids_by_group(self, group_ids: List[str]) -> Dict[str, List[str]]:
+    def list_active_member_ids_by_group(
+        self, group_ids: List[str], active_only: bool = True
+    ) -> Dict[str, List[str]]:
         """Ids of the ACTIVE members of several groups in ONE query.
 
-        Deactivated accounts are left out. Every requested id is present in
+        Deactivated accounts are left out unless ``active_only`` is False. Every requested id is present in
         the result (empty list when the group has no active members).
         """
         ids = [str(g) for g in dict.fromkeys(group_ids) if g]
@@ -476,8 +478,8 @@ class UserGroupMembersRepository:
         placeholders = ",".join("?" for _ in ids)
         rows = self.conn.execute(
             "SELECT m.group_id, m.user_id FROM user_group_members m "  # noqa: S608
-            f"JOIN users u ON u.id = m.user_id WHERE m.group_id IN ({placeholders}) "
-            "AND COALESCE(u.active, TRUE)",
+            f"JOIN users u ON u.id = m.user_id WHERE m.group_id IN ({placeholders})"
+            + (" AND COALESCE(u.active, TRUE)" if active_only else ""),
             ids,
         ).fetchall()
         out: Dict[str, List[str]] = {g: [] for g in ids}

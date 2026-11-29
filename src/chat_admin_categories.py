@@ -493,6 +493,7 @@ _DELETES = frozenset(
 
 _OTHER_ADMIN = frozenset(
     {
+        "activity-prewarm",
         "admin-queue-notifications",
         "agent-job-deliveries",
         "agent-notify-sweep",

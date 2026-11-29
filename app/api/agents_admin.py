@@ -82,6 +82,7 @@ from app.chat.tool_runtime import (
     stored_runtime,
     tools_runtime_available,
 )
+from app.phase_clock import PhaseClock
 from app.resource_types import ResourceType
 from app.services.agent_activity import RunStates
 from app.services.agent_attention_notify import resolve_schedule_attention
@@ -1486,26 +1487,7 @@ def list_agents(
     }
 
 
-class _PhaseClock:
-    def __init__(self) -> None:
-        self.start = time.perf_counter()
-        self.last = self.start
-        self.marks: list[tuple[str, float]] = []
-
-    def lap(self, name: str) -> None:
-        now = time.perf_counter()
-        self.marks.append((name, now - self.last))
-        self.last = now
-
-    def span(self, name: str, since: float) -> None:
-        self.marks.append((name, time.perf_counter() - since))
-
-    def header(self) -> str:
-        marks = [*self.marks, ("handler_total", time.perf_counter() - self.start)]
-        return ", ".join(f"{name};dur={seconds * 1000:.1f}" for name, seconds in marks)
-
-
-_phase_clock: ContextVar[_PhaseClock | None] = ContextVar("agents_index_phase_clock", default=None)
+_phase_clock: ContextVar[PhaseClock | None] = ContextVar("agents_index_phase_clock", default=None)
 
 
 def _lap(name: str) -> None:
@@ -2037,7 +2019,7 @@ def agents_index(
     from app.services.agent_ingredients import knowledge_source_names_for
 
     is_admin = is_user_admin(user["id"])
-    clock = _PhaseClock() if is_admin else None
+    clock = PhaseClock() if is_admin else None
     token = _phase_clock.set(clock)
     try:
         rows_started = time.perf_counter()

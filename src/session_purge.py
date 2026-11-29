@@ -202,6 +202,7 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
     report.transcript_files += _attempt(report, "transcript_files", lambda: _remove_dirs(dir_names))
 
     report.usage_events += _attempt(report, "usage_events", lambda: usage_repo().purge_for_user(user_id))
+    _drop_activity_cache([user_id])
     report.usage_turns += _attempt(report, "usage_turns", lambda: usage_turns_repo().delete_for_user(user_id))
     report.agent_runs += _attempt(report, "agent_runs", lambda: agent_runs_repo().purge_user(user_id))
     report.llm_usage += _attempt(report, "llm_usage", lambda: llm_usage_repo().scrub_user_identity(user_id))
@@ -493,6 +494,7 @@ def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_c
     )
     for key in keys:
         report.usage_events += _attempt(report, "usage_events", lambda key=key: usage_repo().purge_for_session(key))
+    _drop_activity_cache(owners)
     survivors: list[str] = []
     report.client_sessions += _attempt(report, "client_sessions", lambda: _retract_from_store(keys, survivors))
     for session_id in survivors:
@@ -502,6 +504,13 @@ def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_c
     for key in keys:
         report.transcript_files += _attempt(report, "transcript_files", lambda key=key: _unlink_transcript(key))
     return report
+
+
+def _drop_activity_cache(user_ids: Iterable[str]) -> None:
+    from app.services.activity_summary import drop_user_activity_cache
+
+    for user_id in user_ids:
+        drop_user_activity_cache(user_id)
 
 
 def _retract_from_store(keys: list[str], survivors: list[str]) -> int:

@@ -980,6 +980,18 @@ def _admin_queue_notifications_schedule() -> "str | None":
     return "every 5m"
 
 
+def _activity_prewarm_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no activity-prewarm row")
+        return None
+    return "every 5m"
+
+
 def _memory_question_asks_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1610,6 +1622,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "admin-queue-notifications": {
         "kind": "admin-queue-notifications",
         "idempotency_key": "admin-queue-notifications",
+    },
+    "activity-prewarm": {
+        "kind": "activity-prewarm",
+        "idempotency_key": "activity-prewarm",
     },
     "memory-question-asks": {
         "kind": "memory-question-asks",
@@ -2608,6 +2624,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["admin-queue-notifications"],
+            )
+        )
+
+    activity_prewarm_sched = _activity_prewarm_schedule()
+    if activity_prewarm_sched is not None:
+        jobs.append(
+            (
+                "activity-prewarm",
+                activity_prewarm_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["activity-prewarm"],
             )
         )
 

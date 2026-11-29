@@ -1,10 +1,20 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect } from 'react'
-import { meActivityApi, type ActivitySummary } from '../../features/me-activity/api'
+import { useEffect, useRef } from 'react'
+import {
+  meActivityApi,
+  PERIOD_CHOICES,
+  queriesPagesQuery,
+  SESSIONS_PAGE,
+  sessionsQuery,
+  summaryQuery,
+  syncPagesQuery,
+  tokensQuery,
+} from '../../features/me-activity/api'
 import {
   activityNotes,
   activitySections,
+  DEFAULT_RHYTHM,
   RECORD_VIEWS,
   RHYTHM_METRICS,
   type RecordView,
@@ -12,6 +22,7 @@ import {
 } from '../../features/me-activity/sections'
 import { DetailPage, LoadFailed, StateView, useLookNext } from '../../patterns'
 import { termParams } from '../../patterns/listState'
+import { useScrollToHash } from '../../patterns/scrollToHash'
 
 const VIEW_ALIASES: Record<string, RecordView> = { token: 'tokens', data: 'queries', syncs: 'sync' }
 
@@ -21,6 +32,7 @@ type ActivitySearch = {
   rhythm?: RhythmMetric
   skills_q?: string
   contributors_q?: string
+  offset?: number
 }
 
 export const Route = createFileRoute('/me/activity')({
@@ -31,11 +43,14 @@ export const Route = createFileRoute('/me/activity')({
       .toLowerCase()
     const view = RECORD_VIEWS.find((choice) => choice === (VIEW_ALIASES[asked] ?? asked))
     const rhythm = RHYTHM_METRICS.find((choice) => choice === raw.rhythm)
+    const offset = Number(raw.offset)
+    const aligned = Number.isInteger(offset) ? offset - (offset % SESSIONS_PAGE) : 0
     return {
-      days: days === 7 || days === 30 || days === 90 ? days : undefined,
+      days: PERIOD_CHOICES.find((choice) => choice === days),
       view,
       rhythm,
       ...termParams(raw, ['skills_q', 'contributors_q']),
+      offset: aligned > 0 ? aligned : undefined,
     }
   },
   component: MeActivityRoute,
@@ -43,19 +58,39 @@ export const Route = createFileRoute('/me/activity')({
 
 function MeActivityRoute() {
   const lookNext = useLookNext()
-  const { days = 30, view = 'sessions', rhythm = 'tokens' } = Route.useSearch()
+  const {
+    days = PERIOD_CHOICES[1],
+    view = 'sessions',
+    rhythm = DEFAULT_RHYTHM,
+    offset = 0,
+  } = Route.useSearch()
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const adminChanges = bootstrap.flags?.guards.chat_admin_writes === true
-  const query = useQuery({
-    queryKey: ['me-activity', 'summary', days],
-    queryFn: () => meActivityApi(api).summary(days),
-    placeholderData: keepPreviousData,
-  })
+  const queryClient = useQueryClient()
+  const summary = useQuery(summaryQuery(api, days))
+  const tokens = useQuery(tokensQuery(api, days))
+  const sessions = useQuery(sessionsQuery(api, days, 0))
+  const settled = [summary, tokens, sessions].every((q) => q.isSuccess && !q.isPlaceholderData)
+  const prefetchedDays = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (!settled || prefetchedDays.current === days) return
+    prefetchedDays.current = days
+    for (const other of PERIOD_CHOICES) {
+      if (other === days) continue
+      void queryClient.prefetchQuery(tokensQuery(api, other))
+      void queryClient.prefetchQuery(sessionsQuery(api, other, 0))
+    }
+    void queryClient.prefetchInfiniteQuery(queriesPagesQuery(api, days))
+    void queryClient.prefetchInfiniteQuery(syncPagesQuery(api, days))
+  }, [settled, days, api, queryClient])
+
+  useScrollToHash(summary.data !== undefined)
 
   const enterprise = useQuery({
     queryKey: ['me-activity', 'claude-enterprise', days],
-    queryFn: () => meActivityApi(api).claudeEnterprise(days),
+    queryFn: ({ signal }) => meActivityApi(api).claudeEnterprise(days, signal),
     staleTime: 5 * 60_000,
     placeholderData: keepPreviousData,
   })
@@ -68,14 +103,16 @@ function MeActivityRoute() {
     void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true, resetScroll: false })
   const context = {
     api,
-    refetchSummary: query.refetch,
     days,
-    updating: query.isPlaceholderData,
+    offset,
+    updating: summary.isPlaceholderData,
+    summary,
     view,
     rhythm,
-    onDaysChange: (next: number) => setSearch({ days: next }),
+    onDaysChange: (next: number) => setSearch({ days: next, offset: undefined }),
     onRhythmChange: (next: RhythmMetric) => setSearch({ rhythm: next }),
-    onViewChange: (next: RecordView) => setSearch({ view: next }),
+    onViewChange: (next: RecordView) => setSearch({ view: next, offset: undefined }),
+    onOffsetChange: (next: number) => setSearch({ offset: next > 0 ? next : undefined }),
     enterprise: {
       data: enterprise.data,
       failed: enterprise.isError,
@@ -84,23 +121,23 @@ function MeActivityRoute() {
   }
 
   return (
-    <DetailPage<ActivitySummary>
-      query={query}
-      header={(summary) => ({
+    <DetailPage<typeof context>
+      query={{ data: context, isPending: false, isError: false }}
+      header={({ summary: { data } }) => ({
         eyebrow: lookNext ? undefined : 'You',
         title: 'Activity center',
         menu: adminChanges
           ? [{ label: 'Admin changes by your chats', href: '/me/admin-changes' }]
           : undefined,
-        subtitle: summary.leaderboard
+        subtitle: data?.leaderboard
           ? 'Small habits, shared momentum: your progress, your team, and a little friendly competition.'
           : `Small habits add up: how often you show up with ${bootstrap.instance.brand_short || bootstrap.instance.brand}, what your sessions reach for, and what they cost.`,
       })}
-      notes={activityNotes}
-      sections={(summary) => activitySections(summary, context)}
+      notes={({ summary: { data } }) => activityNotes(data)}
+      sections={activitySections}
       wide
       loading="Loading your activity…"
-      failed={<LoadFailed what="your activity" query={query} />}
+      failed={<LoadFailed what="your activity" query={summary} />}
       notFound={<StateView state="not_found" message="Activity is not available." />}
     />
   )

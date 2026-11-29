@@ -37,12 +37,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from app.api.session_sensitivity_models import CategoryScore, rating_out
+from app.auth.elevation import admin_reach
 from app.auth.dependencies import _get_db, get_current_user
 from app.cursor import MAX_OFFSET
+from app.phase_clock import PhaseClock
 from app.services import usage_stats
 from app.switches import switch_value
 from src.access_policy import PolicyError
@@ -491,6 +493,7 @@ def _attach_sensitivity(rows: list[dict], user_id: str, *, show_scores: bool) ->
 
 @router.get("/summary", response_model=ActivitySummaryResponse)
 def get_activity_summary(
+    response: Response,
     days: str | None = Query(None, description="Period in days; one of 7, 30 or 90, anything else falls back to 30"),
     user: dict = Depends(get_current_user),
 ) -> dict:
@@ -508,6 +511,7 @@ def get_activity_summary(
         build_activity_leaderboard,
         build_activity_skills,
         build_activity_strip,
+        build_cached_activity_strip,
         last_session_upload_at,
         period_start,
         record_leaderboard_view,
@@ -517,17 +521,29 @@ def get_activity_summary(
 
     period_days = resolve_period_days(days)
     user_id: str = user["id"]
-    strip = build_activity_strip(user_id, period_days, username=(user.get("email") or "").split("@")[0] or None)
+    clock = PhaseClock(admin_reach(user))
+    username = (user.get("email") or "").split("@")[0] or None
+    build = build_activity_strip if is_view_as(user) else build_cached_activity_strip
+    strip = build(user_id, period_days, username=username)
+    clock.lap("strip")
     leaderboard = build_activity_leaderboard(user_id, period_days)
+    clock.lap("leaderboard")
     skills = build_activity_skills(period_days)
+    clock.lap("skills")
     record_leaderboard_view(user_id, period_days, leaderboard, skills)
+    clock.lap("audit")
     stamp = last_session_upload_at(user_id)
+    clock.lap("last_upload")
+    upload_only_row = (upload_only([user_id], period_start(period_days)) or {}).get(user_id)
+    clock.lap("upload_only")
+    if header := clock.header():
+        response.headers["Server-Timing"] = header
     return {
         "days": period_days,
         "period_days_choices": list(PERIOD_DAYS_CHOICES),
         "last_session_upload_at": stamp.isoformat() if hasattr(stamp, "isoformat") else stamp,
         "strip": strip,
-        "upload_only": (upload_only([user_id], period_start(period_days)) or {}).get(user_id),
+        "upload_only": upload_only_row,
         "leaderboard": leaderboard,
         "skills": skills,
     }
@@ -640,6 +656,7 @@ def get_claude_enterprise_activity(
 
 @router.get("/tokens", response_model=SelfTokensResponse)
 def get_tokens(
+    response: Response,
     days: int = Query(30, ge=1, le=365),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -655,21 +672,18 @@ def get_tokens(
     ``usage_session_summary`` (filtered on ``user_id``; no secondary
     index — see ``src/db.py::_v94_to_v95`` for why).
     """
+    from app.services.activity_summary import build_cached_tokens
+
     user_id: str = user["id"]
-
-    canonical = usage_stats.tokens_view(user_id, days)
-    totals = {
-        key: canonical[key]
-        for key in ("input", "output", "cache_read", "cache_creation", "total", "sessions", "cost_usd", "cost_complete")
-    }
-
-    return {
-        "days": days,
-        "daily": canonical["daily"],
-        "by_model": canonical["by_model"],
-        "top_sessions": usage_stats.top_token_sessions(user_id, since_days=days),
-        "totals": totals,
-    }
+    clock = PhaseClock(admin_reach(user))
+    if is_view_as(user):
+        payload = usage_stats.tokens_payload(user_id, days)
+    else:
+        payload = build_cached_tokens(user_id, days)
+    clock.lap("tokens")
+    if header := clock.header():
+        response.headers["Server-Timing"] = header
+    return payload
 
 
 # ---------------------------------------------------------------------------

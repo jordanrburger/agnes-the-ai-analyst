@@ -3580,6 +3580,7 @@ JOB_POSTURE: dict[str, str] = {
     "ops-export": "job.run",
     "wallet-reconcile": "job.run",
     "admin-queue-notifications": "job.run",
+    "activity-prewarm": "job.run",
     "memory-question-asks": "job.run",
     "sharepoint-crawl-watch": "job.run",
     "telemetry-identity-watch": "job.run",

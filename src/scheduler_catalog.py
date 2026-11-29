@@ -141,6 +141,7 @@ CATALOG: dict[str, RowInfo] = {
         service_account_token_expiry="Service account token expiry",
         service_problem_posts="Service problem posts",
         admin_queue_notifications="Admin queue notifications",
+        activity_prewarm="Activity cache prewarm",
     ),
     "agents:run-due": RowInfo("Agent schedules", "Agents and workflows"),
     "session-processor:usage": RowInfo("Session usage processor", "Conversations"),

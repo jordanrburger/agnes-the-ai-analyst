@@ -216,6 +216,9 @@ def _write(
             else:
                 store.save_projection_checkpoint_in(conn, session["id"], saved)
         store.mark_projected_in(conn, session["id"], session["revision"], clean=checkpoint is not None)
+    from app.services.activity_summary import drop_user_activity_cache
+
+    drop_user_activity_cache(user_id)
     return {**written, "events": len(projection["events"]), "reattributed": reattributed}
 
 

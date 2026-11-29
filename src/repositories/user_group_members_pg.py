@@ -334,7 +334,9 @@ class UserGroupMembersPgRepository:
             ).first()
         return int(row[0]) if row else 0
 
-    def list_active_member_ids_by_group(self, group_ids: List[str]) -> Dict[str, List[str]]:
+    def list_active_member_ids_by_group(
+        self, group_ids: List[str], active_only: bool = True
+    ) -> Dict[str, List[str]]:
         """Ids of the ACTIVE members of several groups in ONE query (see the
         DuckDB sibling): every requested id is present, empty when none."""
         ids = [str(g) for g in dict.fromkeys(group_ids) if g]
@@ -345,7 +347,7 @@ class UserGroupMembersPgRepository:
                 sa.text(
                     "SELECT m.group_id, m.user_id FROM user_group_members m "
                     "JOIN users u ON u.id = m.user_id "
-                    "WHERE m.group_id = ANY(:ids) AND COALESCE(u.active, TRUE)"
+                    "WHERE m.group_id = ANY(:ids)" + (" AND COALESCE(u.active, TRUE)" if active_only else "")
                 ),
                 {"ids": ids},
             ).all()

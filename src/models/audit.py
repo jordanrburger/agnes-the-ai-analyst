@@ -41,6 +41,7 @@ class AuditLog(Base):
         # /admin/activity endpoint.
         Index("ix_audit_log_timestamp", "timestamp"),
         Index("ix_audit_log_user_id", "user_id"),
+        Index("ix_audit_log_user_ts", "user_id", text("timestamp DESC"), text("id DESC")),
         Index("ix_audit_log_action", "action"),
         Index("ix_audit_log_correlation_id", "correlation_id"),
         Index("ix_audit_log_resource", "resource"),

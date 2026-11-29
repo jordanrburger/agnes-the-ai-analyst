@@ -54,7 +54,7 @@ def _activity_params(since: datetime, user_id: str | None = None, until: date | 
     return params
 
 
-_ACTIVITY_ROLLUP = """
+_ACTIVITY_ROLLUP_CTES = """
     per_session AS (
         SELECT user_id, session, BOOL_OR(counted) AS counted, SUM(tokens) AS tokens, SUM(prompts) AS prompts
         FROM active
@@ -82,7 +82,9 @@ _ACTIVITY_ROLLUP = """
             SELECT user_id, session, MAX(distinct_tools) AS distinct_tools FROM owned GROUP BY user_id, session
         ) o ON o.user_id = a.user_id AND o.session = a.session
         GROUP BY a.user_id
-    )
+    )"""
+
+_ACTIVITY_ROLLUP_SELECT = """
     SELECT
         d.user_id,
         COALESCE(c.active_days, 0) AS active_days,
@@ -97,11 +99,24 @@ _ACTIVITY_ROLLUP = """
     ORDER BY prompts DESC, tokens DESC, active_days DESC, sessions DESC
 """
 
+_ACTIVITY_ROLLUP = f"{_ACTIVITY_ROLLUP_CTES}{_ACTIVITY_ROLLUP_SELECT}"
+
 _ACTIVITY_BY_DAY = """
     SELECT day, COUNT(DISTINCT CASE WHEN counted THEN session END), COALESCE(SUM(prompts), 0), COALESCE(SUM(tokens), 0)
     FROM active
     GROUP BY day
     ORDER BY 1
+"""
+
+_ACTIVITY_STRIP = f"""{_ACTIVITY_ROLLUP_CTES},
+    strip_rollup AS ({_ACTIVITY_ROLLUP_SELECT}),
+    strip_days(day, sessions, prompts, tokens) AS ({_ACTIVITY_BY_DAY})
+    SELECT user_id, active_days, sessions, prompts, prompted_sessions, tools_used, tokens, NULL, NULL, NULL, NULL
+    FROM strip_rollup
+    UNION ALL
+    SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, day, sessions, prompts, tokens
+    FROM strip_days
+    ORDER BY 8 NULLS FIRST
 """
 
 
@@ -472,6 +487,9 @@ class UsageRepository:
         absent."""
         ctes, params = self._active_session_days(since, user_id)
         return _activity_days(self.conn.execute(f"WITH {ctes} {_ACTIVITY_BY_DAY}", params).fetchall())
+
+    def summary_activity_strip(self, user_id: str, since: datetime) -> tuple[list[dict], list[dict]]:
+        return self.summary_active_days_by_user(since, user_id=user_id), self.summary_activity_by_day(user_id, since)
 
     def summary_slow_actions(self, cutoff: datetime, limit: int = 10) -> list[dict]:
         """Percentile latency per audit action over the window. Uses
@@ -1853,7 +1871,7 @@ class UsageRepository:
                  FROM usage_events
                  WHERE occurred_at >= ? AND (user_id = ? OR username = ?)
                    AND tool_name IS NOT NULL
-                 GROUP BY tool_name ORDER BY n DESC LIMIT ?""",
+                 GROUP BY tool_name ORDER BY n DESC, tool_name LIMIT ?""",
             [since, user_id, username, limit],
         ).fetchall()
         return [{"tool_name": r[0], "invocations": int(r[1])} for r in rows]

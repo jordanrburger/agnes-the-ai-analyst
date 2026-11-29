@@ -595,6 +595,138 @@ class TestBuildActivitySkills:
         assert sum(w["new"] for w in result["weeks"]) == 1
         assert sum(w["updates"] for w in result["weeks"]) == 1
 
+    def test_the_section_is_cached_per_period_until_its_key_is_dropped(self, conn, monkeypatch):
+        from app.coordination import coordination
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, True)
+        now = datetime.now(UTC).replace(tzinfo=None)
+
+        def seed(skill, base):
+            for n, uid in enumerate(("u1", "u2", "u3")):
+                _seed_skill_event(conn, base + n, skill, "builtin", None, uid, now)
+
+        seed("first-skill", 0)
+        first = act.build_activity_skills(30)
+        assert [r["skill"] for r in first["top_skills"]] == ["first-skill"]
+
+        seed("second-skill", 10)
+        assert act.build_activity_skills(30) == first
+
+        coordination().kv_delete(act._skills_key(30))
+        assert {r["skill"] for r in act.build_activity_skills(30)["top_skills"]} == {"first-skill", "second-skill"}
+
+
+def _seed_prewarm_usage(conn):
+    now = datetime.now(UTC)
+    for n, uid in enumerate(("u1", "u2", "u3")):
+        _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
+        for day in range(n + 1):
+            _seed_session(
+                conn,
+                session_file=f"{uid}-{day}.jsonl",
+                username=f"{uid}@example.com",
+                user_id=uid,
+                started_at=now - timedelta(days=day),
+            )
+        _seed_skill_event(conn, n, "shared-plan", "builtin", None, uid, now.replace(tzinfo=None))
+
+
+def _computed_at(key):
+    import json
+
+    from app.coordination import coordination
+
+    raw = coordination().kv_get(key)
+    return None if raw is None else json.loads(raw)["computed_at"]
+
+
+class TestPrewarmActivityCache:
+    def test_prewarmed_entries_give_the_same_sections_and_requests_do_not_recompute(self, conn, monkeypatch):
+        from app.coordination import coordination
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, True)
+        _seed_prewarm_usage(conn)
+        inline = {d: (act.build_activity_leaderboard("u1", d), act.build_activity_skills(d)) for d in (7, 30, 90)}
+        for d in (7, 30, 90):
+            coordination().kv_delete(act._leaderboard_rows_key(d))
+            coordination().kv_delete(act._skills_key(d))
+
+        assert act.prewarm_activity_cache() == {"attempted": 6}
+        stamps = {k: _computed_at(k) for d in (7, 30, 90) for k in (act._leaderboard_rows_key(d), act._skills_key(d))}
+        assert None not in stamps.values()
+        prewarmed = {d: (act.build_activity_leaderboard("u1", d), act.build_activity_skills(d)) for d in (7, 30, 90)}
+
+        assert prewarmed == inline
+        assert {k: _computed_at(k) for k in stamps} == stamps
+
+    def test_young_entries_are_skipped_and_old_ones_replaced(self, conn, monkeypatch):
+        import json
+
+        from app.coordination import coordination
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, True)
+        _seed_prewarm_usage(conn)
+        act.prewarm_activity_cache()
+        key = act._leaderboard_rows_key(30)
+        fresh_stamp = _computed_at(act._skills_key(30))
+        entry = json.loads(coordination().kv_get(key))
+        coordination().kv_set(key, json.dumps({**entry, "computed_at": 0}), ttl_s=60)
+
+        assert act.prewarm_activity_cache() == {"attempted": 1}
+        assert _computed_at(key) > 0
+        assert _computed_at(act._skills_key(30)) == fresh_stamp
+
+    def test_switches_limit_what_is_written(self, conn, monkeypatch):
+        _seed_prewarm_usage(conn)
+        monkeypatch.delenv("AGNES_ACTIVITY_LEADERBOARD", raising=False)
+        _skills_switch(monkeypatch, True)
+        assert act.prewarm_activity_cache() == {"attempted": 0}
+        assert _computed_at(act._leaderboard_rows_key(30)) is None
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, False)
+        assert act.prewarm_activity_cache() == {"attempted": 3}
+        assert _computed_at(act._leaderboard_rows_key(30)) is not None
+        assert _computed_at(act._skills_key(30)) is None
+
+    def test_a_held_lease_is_skipped_and_the_job_lease_is_released(self, conn, monkeypatch):
+        from app.coordination import coordination
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, False)
+        _seed_prewarm_usage(conn)
+        held = act._leaderboard_rows_key(30)
+        assert coordination().lease_acquire(f"{held}:refresh", "other", ttl_s=60)
+
+        assert act.prewarm_activity_cache() == {"attempted": 2}
+        assert _computed_at(held) is None
+        probe = f"{act._leaderboard_rows_key(7)}:refresh"
+        assert coordination().lease_acquire(probe, "probe", ttl_s=60)
+        coordination().lease_release(probe, "probe")
+        coordination().lease_release(f"{held}:refresh", "other")
+
+    def test_a_failing_compute_does_not_stop_the_others_and_releases_its_lease(self, conn, monkeypatch):
+        from app.coordination import coordination
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        _skills_switch(monkeypatch, True)
+        _seed_prewarm_usage(conn)
+
+        def _boom(since):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(act, "_compute_activity_skills", _boom)
+
+        assert act.prewarm_activity_cache() == {"attempted": 6}
+        assert _computed_at(act._leaderboard_rows_key(90)) is not None
+        assert _computed_at(act._skills_key(90)) is None
+        probe = f"{act._skills_key(90)}:refresh"
+        assert coordination().lease_acquire(probe, "probe", ttl_s=60)
+        coordination().lease_release(probe, "probe")
+
 
 # ---------------------------------------------------------------------------
 # Page-level rendering — through the real route.
@@ -669,3 +801,200 @@ class TestLeaderboardAudit:
         assert len(rows) == 1, rows
         assert rows[0]["user_id"] == "analyst1"
         assert rows[0]["resource"] == "activity_leaderboard"
+
+
+class TestSelfCache:
+    @pytest.fixture(autouse=True)
+    def _clean_store(self):
+        from app.coordination import reset_coordination_for_tests
+
+        reset_coordination_for_tests()
+        yield
+        reset_coordination_for_tests()
+
+    @staticmethod
+    def _seed(user_id="analyst1", n=1, start=0):
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        for i in range(start, start + n):
+            _seed_session(
+                conn,
+                session_file=f"{user_id}-{i}.jsonl",
+                username=f"{user_id}@test.com",
+                user_id=user_id,
+                started_at=datetime.now(UTC),
+                input_tokens=100,
+            )
+        conn.close()
+
+    def test_a_second_call_inside_the_fresh_window_is_served_from_the_store(self, seeded_app):
+        client, headers = seeded_app["client"], _auth(seeded_app["analyst_token"])
+        self._seed(n=1)
+        assert client.get("/api/me/stats/tokens?days=30", headers=headers).json()["totals"]["sessions"] == 1
+        assert client.get("/api/me/stats/summary?days=30", headers=headers).json()["strip"]["sessions"] == 1
+        self._seed(n=1, start=1)
+        assert client.get("/api/me/stats/tokens?days=30", headers=headers).json()["totals"]["sessions"] == 1
+        assert client.get("/api/me/stats/summary?days=30", headers=headers).json()["strip"]["sessions"] == 1
+
+    def test_dropping_the_user_entries_shows_a_newly_written_session(self, seeded_app):
+        client, headers = seeded_app["client"], _auth(seeded_app["analyst_token"])
+        self._seed(n=1)
+        assert client.get("/api/me/stats/tokens?days=30", headers=headers).json()["totals"]["sessions"] == 1
+        assert client.get("/api/me/stats/summary?days=30", headers=headers).json()["strip"]["sessions"] == 1
+        self._seed(n=1, start=1)
+        act.drop_user_activity_cache("analyst1")
+        assert client.get("/api/me/stats/tokens?days=30", headers=headers).json()["totals"]["sessions"] == 2
+        assert client.get("/api/me/stats/summary?days=30", headers=headers).json()["strip"]["sessions"] == 2
+
+    def test_another_user_never_sees_this_users_entry(self, seeded_app):
+        client = seeded_app["client"]
+        self._seed(user_id="analyst1", n=3)
+        mine = client.get("/api/me/stats/tokens?days=30", headers=_auth(seeded_app["analyst_token"]))
+        other = client.get("/api/me/stats/tokens?days=30", headers=_auth(seeded_app["viewer_token"]))
+        assert mine.json()["totals"]["sessions"] == 3
+        assert other.json()["totals"]["sessions"] == 0
+
+    def test_view_as_reads_live_and_writes_nothing(self, seeded_app, monkeypatch):
+        from app.api import me_stats
+
+        client, headers = seeded_app["client"], _auth(seeded_app["analyst_token"])
+        monkeypatch.setattr(me_stats, "is_view_as", lambda user: True)
+        self._seed(n=1)
+        assert client.get("/api/me/stats/tokens?days=30", headers=headers).json()["totals"]["sessions"] == 1
+        self._seed(n=1, start=1)
+        assert client.get("/api/me/stats/tokens?days=30", headers=headers).json()["totals"]["sessions"] == 2
+        assert client.get("/api/me/stats/summary?days=30", headers=headers).json()["strip"]["sessions"] == 2
+        monkeypatch.setattr(me_stats, "is_view_as", lambda user: False)
+        self._seed(n=1, start=2)
+        assert client.get("/api/me/stats/tokens?days=30", headers=headers).json()["totals"]["sessions"] == 3
+
+    def test_each_summary_call_still_writes_its_own_audit_row(self, seeded_app, monkeypatch):
+        from src.db import get_system_db
+        from src.repositories import audit_repo
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        conn = get_system_db()
+        _seed_session(
+            conn, session_file="lb.jsonl", username="viewer@test.com", user_id="viewer1", started_at=datetime.now(UTC)
+        )
+        conn.close()
+        client, headers = seeded_app["client"], _auth(seeded_app["analyst_token"])
+        client.get("/api/me/stats/summary?days=30", headers=headers)
+        client.get("/api/me/stats/summary?days=30", headers=headers)
+        rows, _ = audit_repo().query(action="usage.leaderboard_view", limit=20)
+        assert len(rows) == 2
+
+    def test_days_outside_the_picker_choices_are_never_cached(self, seeded_app):
+        client, headers = seeded_app["client"], _auth(seeded_app["analyst_token"])
+        self._seed(n=1)
+        assert client.get("/api/me/stats/tokens?days=45", headers=headers).json()["totals"]["sessions"] == 1
+        self._seed(n=1, start=1)
+        assert client.get("/api/me/stats/tokens?days=45", headers=headers).json()["totals"]["sessions"] == 2
+
+    @pytest.mark.parametrize(
+        ("repo", "name"),
+        [
+            ("usage", "summary_active_days_by_user"),
+            ("audit", "query"),
+            ("usage", "adoption_user_top_tools"),
+            ("usage", "summary_activity_by_day"),
+        ],
+    )
+    def test_a_strip_with_a_failed_read_is_not_cached(self, seeded_app, monkeypatch, repo, name):
+        from app.coordination import coordination
+        from src.repositories import audit_repo, usage_repo
+
+        self._seed()
+        cls = type(usage_repo() if repo == "usage" else audit_repo())
+
+        def boom(self, *a, **kw):
+            raise RuntimeError("read failed")
+
+        with monkeypatch.context() as m:
+            m.setattr(cls, name, boom)
+            degraded = act.build_cached_activity_strip("analyst1", 30)
+        key = "activity:strip:analyst1:30"
+        assert coordination().kv_get(key) is None
+        assert degraded["days"] == 30
+        healthy = act.build_cached_activity_strip("analyst1", 30)
+        assert healthy["sessions"] == 1
+        assert coordination().kv_get(key) is not None
+
+    def test_dropping_with_the_store_down_does_not_raise(self, monkeypatch):
+        class Down:
+            def kv_set(self, key, value, *, ttl_s):
+                raise RuntimeError("down")
+
+        monkeypatch.setattr(act, "coordination", lambda: Down())
+        assert act.drop_user_activity_cache("analyst1") is None
+
+    def test_a_compute_that_started_before_a_drop_is_never_served(self):
+        calls = []
+
+        def compute():
+            calls.append(1)
+            if len(calls) == 1:
+                act.drop_user_activity_cache("analyst1")
+            return {"n": len(calls)}
+
+        assert act._cached_self("strip", "analyst1", 30, compute) == {"n": 1}
+        assert act._cached_self("strip", "analyst1", 30, compute) == {"n": 2}
+        assert act._cached_self("strip", "analyst1", 30, compute) == {"n": 2}
+
+    def test_days_outside_the_picker_choices_write_no_entry(self, seeded_app):
+        from app.coordination import coordination
+
+        self._seed(n=1)
+        seeded_app["client"].get("/api/me/stats/tokens?days=14", headers=_auth(seeded_app["analyst_token"]))
+        assert coordination().kv_get("activity:tokens:analyst1:14") is None
+
+    def test_view_as_writes_no_entry(self, seeded_app, monkeypatch):
+        from app.api import me_stats
+        from app.coordination import coordination
+
+        monkeypatch.setattr(me_stats, "is_view_as", lambda user: True)
+        self._seed(n=1)
+        client, headers = seeded_app["client"], _auth(seeded_app["analyst_token"])
+        client.get("/api/me/stats/tokens?days=30", headers=headers)
+        client.get("/api/me/stats/summary?days=30", headers=headers)
+        assert coordination().kv_get("activity:tokens:analyst1:30") is None
+        assert coordination().kv_get("activity:strip:analyst1:30") is None
+
+    def test_a_failed_tokens_read_is_not_cached(self, seeded_app, monkeypatch):
+        from app.coordination import coordination
+        from src.repositories import usage_repo
+
+        def boom(self, *a, **kw):
+            raise RuntimeError("read failed")
+
+        with monkeypatch.context() as m:
+            m.setattr(type(usage_repo()), "activity_token_groups", boom)
+            with pytest.raises(RuntimeError):
+                act.build_cached_tokens("analyst1", 30)
+        assert coordination().kv_get("activity:tokens:analyst1:30") is None
+
+    def test_a_processed_session_drops_the_users_entries(self, seeded_app, monkeypatch):
+        from app.coordination import coordination
+        from services.session_pipeline.runner import process_single_session
+
+        monkeypatch.setenv("SESSION_DATA_DIR", str(seeded_app["env"]["data_dir"] / "user_sessions"))
+        folder = seeded_app["env"]["data_dir"] / "user_sessions" / "analyst1"
+        folder.mkdir(parents=True)
+        (folder / "p.jsonl").write_text(
+            '{"type":"user","uuid":"u1","sessionId":"s1","timestamp":"2026-08-31T10:00:00.000Z",'
+            '"message":{"role":"user","content":"hi"}}\n'
+            '{"type":"assistant","uuid":"a1","parentUuid":"u1","sessionId":"s1","timestamp":"2026-08-31T10:00:05.000Z",'
+            '"message":{"role":"assistant","model":"claude-opus-5","content":[{"type":"text","text":"x"}],'
+            '"usage":{"input_tokens":1,"output_tokens":1}}}\n'
+        )
+        assert coordination().kv_get("activity:dropped:analyst1") is None
+        assert process_single_session("analyst1", "p.jsonl")
+        assert coordination().kv_get("activity:dropped:analyst1") is not None
+
+    def test_purging_a_session_drops_the_owners_entries(self, seeded_app):
+        from app.coordination import coordination
+        from src.session_purge import purge_session_files
+
+        purge_session_files(["analyst1/gone.jsonl"])
+        assert coordination().kv_get("activity:dropped:analyst1") is not None
