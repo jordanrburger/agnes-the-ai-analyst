@@ -417,7 +417,8 @@ function AgentsRoute() {
     [index.data, pendingAcks, schedulesByAgent],
   )
   const rows = useMemo(() => orderAgents(agents ?? [], ordering, brand), [agents, ordering, brand])
-  const { activity, mainSessions, byAgent, conversations, markRead, markUnread } = useAgentActivity(api)
+  const { activity, mainSessions, byAgent, conversations, markRead, markUnread } =
+    useAgentActivity(api)
   const railRows = useQuery<RailConversation[]>({ queryKey: ['chat', 'rail'], enabled: false }).data
   const mainSessionOf = (ref: string): string | undefined =>
     mainSessions.get(ref) ??
