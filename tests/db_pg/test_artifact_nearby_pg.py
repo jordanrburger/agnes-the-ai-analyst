@@ -1281,11 +1281,13 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
     _model(monkeypatch, config)
     _switches_on(monkeypatch, "better_search")
 
+    asked = [1.0, 0.0, 0.0, 0.0]
+
     class Pending:
         elapsed_ms = None
 
         def result(self):
-            return [1.0, 0.0, 0.0, 0.0]
+            return asked
 
         def cancel(self):
             pass
@@ -1297,8 +1299,11 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
     other = _auth(_other_user(state_backend))
     source = _create(c, me, "Field guide", f"One|alpha{FILLER}", f"Two|alpha too{FILLER}", instance_audience="everyone")
     secret = _create(c, me, "Private notes", f"First|alpha{FILLER}")
-    shared = _create(c, me, "Open notes", f"Here|beta{FILLER}", instance_audience="everyone")
-    _indexed(source, secret, shared)
+    shared = _create(
+        c, me, "Open notes", f"Here|beta{FILLER}", f"Copy|alpha copy{FILLER}", instance_audience="everyone"
+    )
+    far = _create(c, me, "Far away", f"Only|delta{FILLER}")
+    _indexed(source, secret, shared, far)
     assert sections.ensure_vector_index(config.dimensions)
 
     def answers() -> list:
@@ -1309,29 +1314,79 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
     assert [item["artifact_id"] for item in before[1][0]["data"]] == [shared]
     assert {i for i, _ in before[1][1]} == {source, shared}
 
-    _switches_on(monkeypatch, "better_search", "artifact_search_index")
-    enqueued: list = []
-    with monkeypatch.context() as quiet:
-        quiet.setattr(ArtifactsPgRepository, "has_stale_index", lambda self: False)
-        quiet.setattr(ArtifactSearchSectionsPgRepository, "stale_ids", lambda self, *a, **k: [])
-        quiet.setattr(links, "enqueue_index", lambda artifact_id=None, **kw: enqueued.append(artifact_id))
-        semantic_search.refresh_stale_index(artifacts_repo())
-    assert enqueued == [None]
-    links.run_index_job({})
-    assert search_index_repo().vector_index_dimensions(config.fingerprint) == config.dimensions
-
     engine = artifacts_repo().engine
-    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-        conn.execute(sa.text(f"DROP INDEX IF EXISTS {hnsw_index_name(config.dimensions)}"))
-    assert answers() == before
 
-    with engine.begin() as conn:
-        conn.execute(
-            sa.text("UPDATE search_documents SET content = 'older text' WHERE owner_ref = :id"), {"id": shared}
-        )
+    def drop_section_index() -> None:
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.execute(sa.text(f"DROP INDEX IF EXISTS {hnsw_index_name(config.dimensions)}"))
+
+    def stale_check() -> list:
+        enqueued: list = []
+        with monkeypatch.context() as quiet:
+            quiet.setattr(ArtifactsPgRepository, "has_stale_index", lambda self: False)
+            quiet.setattr(ArtifactSearchSectionsPgRepository, "stale_ids", lambda self, *a, **k: [])
+            quiet.setattr(links, "enqueue_index", lambda artifact_id=None, **kw: enqueued.append(artifact_id))
+            semantic_search.refresh_stale_index(artifacts_repo())
+        return enqueued
+
+    def matched_headings(body: dict) -> set:
+        return {pair["heading"].split(" > ")[-1] for item in body["data"] for pair in item["pairs"]}
+
+    with monkeypatch.context() as on:
+        _switches_on(on, "better_search", "artifact_search_index")
+        drop_section_index()
+        assert _nearby(c, me, source).json()["index"]["status"] == "pending"
+        assert stale_check() == [None]
+        links.run_index_job({})
+        assert search_index_repo().vector_index_dimensions(config.fingerprint) == config.dimensions
+        assert stale_check() == []
+        drop_section_index()
+        assert answers() == before
+
+        with monkeypatch.context() as narrow:
+            narrow.setattr(semantic_search, "CANDIDATES", 1)
+            narrow.setattr(semantic_search, "ANN_SECTIONS", 1)
+            asked[:] = [0.0, 0.0, 1.0, 0.0]
+            assert [i for i, _ in _found(c, me, "zebra")] == [far]
+            asked[:] = [1.0, 0.0, 0.0, 0.0]
+
+        shared_docs = "SELECT id FROM search_documents WHERE owner_ref = :id"
+        assert "Copy" in matched_headings(_nearby(c, other, source).json())
+        with engine.begin() as conn:
+            conn.execute(sa.text(f"DELETE FROM search_vectors WHERE doc_id IN ({shared_docs})"), {"id": shared})
+        assert shared in {i for i, _ in _found(c, other, "alpha")}
+
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO search_vectors (doc_id, model, embedding) "
+                    "SELECT d.id, s.model_fingerprint, s.embedding::real[] FROM search_documents d "
+                    "JOIN artifact_search_sections s ON s.artifact_id = d.owner_ref AND s.text = d.content "
+                    "WHERE d.owner_ref = :id"
+                ),
+                {"id": shared},
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE search_documents SET content = 'older text' "
+                    "WHERE owner_ref = :id AND content LIKE '%alpha copy%'"
+                ),
+                {"id": shared},
+            )
+        assert matched_headings(_nearby(c, other, source).json()) == {"Here"}
+
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE search_documents SET content = 'older text' WHERE owner_ref = :id"), {"id": shared}
+            )
+        theirs, found = answers()[1]
+        assert theirs["data"] == []
+        assert shared not in {i for i, _ in found}
+
+    assert sections.ensure_vector_index(config.dimensions)
     theirs, found = answers()[1]
-    assert theirs["data"] == []
-    assert shared not in {i for i, _ in found}
+    assert [item["artifact_id"] for item in theirs["data"]] == [shared]
+    assert shared in {i for i, _ in found}
 
 
 def test_template_sections_do_not_crowd_out_a_target_on_the_one_index(state_backend, seeded_app_both, monkeypatch):
@@ -1363,3 +1418,7 @@ def test_template_sections_do_not_crowd_out_a_target_on_the_one_index(state_back
     body = _nearby(c, me, source).json()
     assert body["index"]["status"] == "ok"
     assert [item["artifact_id"] for item in body["data"]] == [target]
+
+    tuning = nearby.Tuning
+    monkeypatch.setattr(nearby, "Tuning", lambda: tuning(templates=False))
+    assert [item["artifact_id"] for item in _nearby(c, me, source).json()["data"]] == [copied]
