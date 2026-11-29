@@ -25,7 +25,7 @@ export interface PageScroll {
   active: boolean
   height: number | null
   track: (inner: FrameRef) => FrameRef
-  restore: (y: number, target: HTMLIFrameElement | null) => void
+  restore: (y: number, target: HTMLIFrameElement | null, settle?: boolean) => void
   forgetResume: () => void
 }
 
@@ -238,17 +238,18 @@ export function usePageScroll({
   }, [height, frame])
 
   const restore = useCallback(
-    (y: number, target: HTMLIFrameElement | null) => {
+    (y: number, target: HTMLIFrameElement | null, settle = false) => {
+      const message = settle ? { type: 'pub-scroll-to', y, settle } : { type: 'pub-scroll-to', y }
       if (target !== frame) {
-        postToFrame(target, { type: 'pub-scroll-to', y })
+        postToFrame(target, message)
         return
       }
       if (activeRef.current) {
-        postToFrame(frame, { type: 'pub-scroll-to', y })
+        postToFrame(frame, message)
         return
       }
       if (touchRef.current && reportRef.current === null) pending.current = { y, at: Date.now() }
-      postToFrame(frame, { type: 'pub-scroll-to', y })
+      postToFrame(frame, message)
     },
     [frame],
   )

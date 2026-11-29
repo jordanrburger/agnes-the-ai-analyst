@@ -1291,6 +1291,9 @@ export function useArtifactViewer(
     onOffset: (y) => {
       scrolled.current = y
       scrollFeed.set(0)
+      if (keepsRestore(restoring.current, y, Date.now())) return
+      restoring.current = null
+      writeScroll(scrollPlaceRef.current, y)
     },
   })
   const pageScrollOn = useRef(pageScroll.active)
@@ -1511,7 +1514,7 @@ export function useArtifactViewer(
       scrollTo.current = null
     } else if (restore !== null && !pendingReveal.current) {
       restoring.current = holdRestore(restore, Date.now())
-      postToFrame({ type: 'pub-scroll-to', y: restore, settle: true })
+      pageScroll.restore(restore, frameRef.current, true)
     }
     if (pendingReveal.current) {
       const tid = pendingReveal.current
