@@ -14,6 +14,7 @@ export function useOfferDecision(api: ApiClient, artifactId: string) {
     Error,
     { transferId: string; decision: OfferDecision }
   >({
+    meta: { success: { inPlace: true } },
     mutationFn: ({ transferId, decision }) =>
       decision === 'accept' ? client.accept(transferId) : client.decline(transferId),
     onSuccess: () => invalidateTransfer(queryClient, artifactId),

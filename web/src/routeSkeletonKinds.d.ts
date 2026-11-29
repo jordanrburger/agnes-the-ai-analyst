@@ -11,6 +11,7 @@ declare module 'virtual:route-skeleton-kinds' {
     | 'builder'
     | 'settings'
     | 'inbox'
+    | 'agents'
     | 'home'
   >
   export default kinds

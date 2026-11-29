@@ -111,15 +111,12 @@ def test_the_agent_key_is_granted_as_its_own_secret_and_never_through_dot_env():
 
 
 def test_the_datadog_secret_grant_is_deduped_against_every_other_grant():
-    # Two identical (project, secret, role, member) bindings fail the apply with
-    # "already exists" — the trap kai_agent_secrets already documents.
     block = MAIN_TF[MAIN_TF.index("datadog_secrets = ") : MAIN_TF.index("datadog_static_files")]
     for other in (
         "runtime_secret_env",
         "runtime_secret_env_multiline",
         "runtime_secrets",
         "local.dispatcher_secrets",
-        "local.kai_agent_secrets",
     ):
         assert other in block, f"datadog_secrets does not subtract {other}"
 

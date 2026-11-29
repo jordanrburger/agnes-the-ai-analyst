@@ -310,7 +310,7 @@ AGNES_SOURCE_SIGNATURE = 5
 
 def never_lent_tool_names() -> frozenset[str]:
     from app.api.mcp.foundation_tools import (
-        AGENT_EXCHANGE_TOOL_NAMES,
+        SHARING_RULES_TOOL_NAMES,
         CHAT_SESSION_TOOL_NAMES,
         KNOWLEDGE_REPOSITORY_TOOL_NAMES,
         OWNER_SHARE_TOOL_NAMES,
@@ -330,7 +330,7 @@ def never_lent_tool_names() -> frozenset[str]:
         | OWNER_SHARE_TOOL_NAMES
         | PERSONAL_HISTORY_TOOL_NAMES
         | CHAT_SESSION_TOOL_NAMES
-        | AGENT_EXCHANGE_TOOL_NAMES
+        | SHARING_RULES_TOOL_NAMES
         | personal
     )
 

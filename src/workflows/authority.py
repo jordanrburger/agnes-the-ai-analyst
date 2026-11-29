@@ -633,7 +633,7 @@ def claim_check(conn: Any, inv: Any) -> None:
                 or str(agent["status"] or "draft") != "ready"
                 or paused is not None
                 or agent["owner_user_id"] != head["owner_user_id"]
-                or agent["slug"] != (snap.get("exec_slug") or snap.get("slug"))
+                or (snap.get("exec_slug") or snap.get("slug")) not in (agent["slug"], agent["id"])
                 or rights.agent_digest(dict(agent)) != snap["agent_digest"]
             ):
                 raise AuthorityRevoked(f"agent {snap.get('slug')} changed, was paused or is gone")

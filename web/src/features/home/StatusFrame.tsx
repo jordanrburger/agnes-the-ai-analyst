@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { KpiTiles, StateView, Timestamp } from '../../patterns'
+import { KpiTiles, LoadFailed, StateView, Timestamp } from '../../patterns'
 import type { HomeApi, HomeStats, StatsWindow } from './api'
 import { Segmented } from '../../patterns/Segmented'
 import { formatNumber } from '../../patterns/numberFormat'
@@ -69,10 +69,7 @@ export function StatusFrame({ client }: { client: HomeApi }) {
           ]}
         />
       ) : stats.isError ? (
-        <StateView
-          state="failed"
-          message="Couldn't load your activity. Reload the page to try again."
-        />
+        <LoadFailed what="your activity" query={stats} />
       ) : (
         <StateView state="loading" message="Loading your activity…" />
       )}

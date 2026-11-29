@@ -20,8 +20,21 @@ describe('user message blocks', () => {
       view: null,
       files: ['sales.csv'],
       quote: 'Q3 grew',
+      replyTo: null,
       question: 'Why?',
       rewritten: true,
+    })
+  })
+
+  it('shows the agent message a reply quotes and only the person’s words', () => {
+    const text = fence(
+      'Replying to your earlier message',
+      '{"turn_id":"t1","text":"Revenue grew 8 %."}',
+      'Why so little?',
+    )
+    expect(userBlocks(text)).toMatchObject({
+      replyTo: 'Revenue grew 8 %.',
+      question: 'Why so little?',
     })
   })
 

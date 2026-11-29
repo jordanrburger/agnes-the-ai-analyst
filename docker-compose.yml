@@ -359,7 +359,6 @@ services:
     # DOCKER_GID is set, the same fail-safe posture as the empty token.
     group_add:
       - "${DOCKER_GID:-999}"
-    networks: [default, agnes-kai-sandbox]
     restart: unless-stopped
     mem_limit: 512m
     cpus: 0.25
@@ -455,6 +454,7 @@ services:
       # only — the metadata endpoints and the private ranges below stay
       # denied, which is what keeps the Docker-socket sidecar out of reach.
       - EGRESS_ALLOW_HOSTS=*
+      - EGRESS_ALLOW_PORTS=80,443
       - EGRESS_LISTEN=0.0.0.0:3128
       - EGRESS_BLOCK_PRIVATE=1
     networks: [default, agnes-dataapps-internal]
@@ -598,5 +598,3 @@ networks:
   agnes-dataapps-internal:
     name: agnes-dataapps-internal
     internal: true
-  agnes-kai-sandbox:
-    name: agnes-kai-sandbox

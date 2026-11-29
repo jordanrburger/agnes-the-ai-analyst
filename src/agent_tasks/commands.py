@@ -209,16 +209,8 @@ def mark_outside_on(conn: Any, task_id: str, run: dict[str, Any]) -> None:
         store.mark_outside_on(conn, task_id, origin)
 
 
-def _prepares_exchange_answer(run: dict[str, Any]) -> bool:
-    from src.agent_exchanges.guard import is_answer_session
-
-    return is_answer_session(run.get("session_id"))
-
-
 def continue_task(*, run_id: str, caller_user_id: str, subject_id: str, label: str) -> dict[str, Any]:
     from app.chat.agent_conversations import max_open_topics, new_thread_session_id, normalize_topic_title
-    from src.agent_exchanges.guard import REFUSAL_CODE as EXCHANGE_READ_ONLY_CODE
-    from src.agent_exchanges.settings import is_exchange_subject
     from src.repositories.agent_conversations_pg import TopicLimitReached
 
     subject = str(subject_id or "").strip()
@@ -253,12 +245,8 @@ def continue_task(*, run_id: str, caller_user_id: str, subject_id: str, label: s
                         yielded=link["yielded_at"] is not None,
                         reader_outside=reader_outside,
                     )
-                if is_exchange_subject(held.get("subject_id")):
-                    raise TaskRefusal(403, EXCHANGE_READ_ONLY_CODE)
                 if link["yielded_at"] is not None:
                     raise TaskRefusal(409, "run_holds_task")
-            elif _prepares_exchange_answer(run):
-                raise TaskRefusal(403, EXCHANGE_READ_ONLY_CODE)
             if not autonomous_enabled():
                 raise TaskRefusal(409, "autonomous_agent_disabled")
             now = _now()
@@ -329,22 +317,14 @@ def continue_task(*, run_id: str, caller_user_id: str, subject_id: str, label: s
 
 
 def _wait_response(receipt: dict[str, Any], *, replayed: bool) -> dict[str, Any]:
-    if receipt.get("resumed_at_once"):
-        message = (
-            "Something you wait for arrived meanwhile, so the task continues at once in a new run with your note. "
-            "Stop now and take no further action in this run."
-        )
-    else:
-        message = (
-            f"The task waits until {receipt['until_local']} ({receipt['timezone']}) or until what it waits for "
-            "arrives, and a new run continues it with your note. Stop now and take no further action in this run."
-        )
+    message = (
+        f"The task waits until {receipt['until_local']} ({receipt['timezone']}), and a new run continues it "
+        "with your note. Stop now and take no further action in this run."
+    )
     return {**receipt, "state": "queued", "replayed": replayed, "message": message}
 
 
-def wait_task(
-    *, run_id: str, caller_user_id: str, until: str, note: str, arrived_extra: list[str] | None = None
-) -> dict[str, Any]:
+def wait_task(*, run_id: str, caller_user_id: str, until: str, note: str) -> dict[str, Any]:
     from src.agent_tasks.when import parse_until, user_timezone, zone_of
 
     note_text = _clean(note, NOTE_MAX_CHARS)
@@ -393,12 +373,6 @@ def wait_task(
             assert task is not None
             if task["state"] != "running" or task["dispatch_generation"] != link["generation"]:
                 raise TaskRefusal(409, "task_cancelled" if task["state"] == "cancelled" else "task_not_running")
-            arrived = list(arrived_extra or [])
-            if task.get("arrived_note"):
-                arrived.append(str(task["arrived_note"]))
-            if arrived:
-                when = now
-                note_text = "\n".join([note_text, *arrived]).strip()[: NOTE_MAX_CHARS * 2]
             mark_outside_on(conn, task["id"], run)
             store.hold_on(conn, task["id"], until=when, note=note_text, now=now)
             until_local = when.astimezone(zone).strftime("%Y-%m-%d %H:%M")
@@ -408,7 +382,6 @@ def wait_task(
                 "until_local": until_local,
                 "timezone": zone_name,
                 "note": note_text,
-                "resumed_at_once": bool(arrived),
             }
             store.mark_yielded_on(conn, run_id=run_id, kind=WAIT_KIND, receipt=receipt, now=now)
             return _wait_response(receipt, replayed=False)
@@ -475,13 +448,11 @@ def deliver_result(*, run_id: str, content: str) -> Delivery:
             code = "task_cancelled" if task["state"] == "cancelled" else "task_not_running"
             raise TaskRefusal(409, code)
         now = _now()
-        from src.agent_handoffs.service import result_post_text
-
         try:
             post = conversations.append_agent_post(
                 conn,
                 session_id=task["topic_session_id"],
-                content=result_post_text(task, content),
+                content=content,
                 client_msg_id=f"{AGENT_POST_KEY_PREFIX}{FINAL_NOTE_KEY}:{task['id']}:{link['generation']}:final",
             )
         except TopicClosed as exc:
@@ -805,17 +776,10 @@ QUESTION_PROMPT = (
 
 
 def task_prompt(task: dict[str, Any], attempt: int, questions: list[dict[str, Any]] | None = None) -> str:
-    from src.agent_exchanges.service import task_header_for
-    from src.agent_exchanges.settings import is_exchange_subject
-
-    header = (
-        task_header_for(task, attempt)
-        if is_exchange_subject(task.get("subject_id"))
-        else TASK_PROMPT_HEADER.format(
-            subject=json.dumps({"id": task["subject_id"], "label": task["subject_label"]}, ensure_ascii=False),
-            task_id=task["id"],
-            attempt=attempt,
-        )
+    header = TASK_PROMPT_HEADER.format(
+        subject=json.dumps({"id": task["subject_id"], "label": task["subject_label"]}, ensure_ascii=False),
+        task_id=task["id"],
+        attempt=attempt,
     )
     prompt = f"{header}\n\n{task['origin_prompt']}"
     if task.get("resume_note"):
@@ -827,9 +791,7 @@ def task_prompt(task: dict[str, Any], attempt: int, questions: list[dict[str, An
 
 def dispatch_task(task: dict[str, Any]) -> str:
     from app.chat import agent_jobs
-    from src.agent_exchanges.settings import is_exchange_subject
     from src.repositories import agents_repo, users_repo
-    from src.source_access.session_origin import AGENT_EXCHANGE_ORIGIN
 
     agent = agents_repo().get_by_id(task["agent_id"])
     if agent is None or agent.get("deleted_at") is not None or (agent.get("status") or "") == "draft":
@@ -856,9 +818,7 @@ def dispatch_task(task: dict[str, Any]) -> str:
         "prompt": task_prompt(task, next_generation, asked),
         "metadata": {"trigger": "agent_task", "task_id": task["id"], "generation": next_generation},
         "response_format": None,
-        "origin": AGENT_EXCHANGE_ORIGIN
-        if is_exchange_subject(task.get("subject_id"))
-        else (task.get("outside_origin") or "schedule"),
+        "origin": task.get("outside_origin") or "schedule",
     }
     run = {
         "id": run_id,
@@ -919,25 +879,8 @@ def sweep(now: datetime | None = None) -> dict[str, int]:
         except Exception:
             logger.warning("agent task sweep: settling run %s failed", row["run_id"], exc_info=True)
             bump("errors")
-    from src.agent_exchanges.service import checkin_sweep, redeliver_replies
-    from src.agent_handoffs.service import deliver_finished
     from src.agent_tasks.questions import sweep_questions
 
-    try:
-        counts["exchange_checkins"] = checkin_sweep(when)
-    except Exception:
-        logger.warning("agent task sweep: exchange check-ins failed", exc_info=True)
-        bump("errors")
-    try:
-        counts["exchange_replies_redelivered"] = redeliver_replies(when)
-    except Exception:
-        logger.warning("agent task sweep: redelivering exchange replies failed", exc_info=True)
-        bump("errors")
-    try:
-        counts["handoffs_delivered"] = deliver_finished(when)
-    except Exception:
-        logger.warning("agent task sweep: handoff delivery failed", exc_info=True)
-        bump("errors")
     if not autonomous_enabled():
         for name, count in sweep_questions(when, remind=False).items():
             counts[f"question_{name}"] = count

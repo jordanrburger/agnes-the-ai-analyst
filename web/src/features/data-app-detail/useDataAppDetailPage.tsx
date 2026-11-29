@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { detailBackFor, type Bootstrap } from '../../bootstrap'
-import { Note, type DetailPageProps } from '../../patterns'
+import { LoadFailed, Note, type DetailPageProps } from '../../patterns'
 import { useLookNext } from '../../patterns/look'
 import { useFormSections } from '../../patterns/FormPage'
 import { StateView } from '../../patterns/StateView'
@@ -170,7 +170,7 @@ export function useDataAppDetailPage(
     stickyAside: true,
     sectionsBar: true,
     loading: 'Loading app…',
-    failed: <StateView state="failed" message="Failed to load this app." />,
+    failed: <LoadFailed what="this app" query={query} />,
     notFound: <StateView state="not_found" message="This app no longer exists." />,
   }
 

@@ -23,7 +23,7 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Iterable
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -257,13 +257,20 @@ def top_token_sessions(user_id: str, limit: int = 10, since_days: int | None = N
     return out
 
 
-def usage_by_user(user_ids: list[str] | None, since: datetime) -> dict[str, dict[str, Any]]:
+def usage_by_user(user_ids: list[str] | None, since: datetime, until: date | None = None) -> dict[str, dict[str, Any]]:
     if user_ids is not None and not user_ids:
         return {}
     by_user: dict[str, list[dict[str, Any]]] = {uid: [] for uid in user_ids or ()}
-    for row in usage_repo().activity_token_groups(since, user_ids):
+    for row in usage_repo().activity_token_groups(since, user_ids, until):
         by_user.setdefault(row["user_id"], []).append(row)
     return {uid: _fold(rows) for uid, rows in by_user.items()}
+
+
+def usage_by_user_day(since: datetime, until: date) -> dict[tuple[str, str], dict[str, Any]]:
+    by_day: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for row in usage_repo().activity_token_groups(since, None, until):
+        by_day.setdefault((row["user_id"], row["day"]), []).append(row)
+    return {key: _fold(rows) for key, rows in by_day.items()}
 
 
 def summed_cost(totals: Iterable[dict[str, Any]]) -> float | None:

@@ -7307,6 +7307,7 @@ class TestNotificationInboxSmoke:
             "needs_you": 0,
             "needs_you_new": 0,
             "needs_you_badge": 0,
+            "needs_fixing": 0,
             "updates_unread": 0,
             "agents_need_you": 0,
         }

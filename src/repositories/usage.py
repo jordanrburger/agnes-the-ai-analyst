@@ -6,7 +6,7 @@ import json
 import logging
 import uuid
 from collections.abc import Generator, Sequence
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import duckdb
@@ -36,12 +36,19 @@ _GROUP_BY_COLUMNS = {
 }
 
 
-def _activity_params(since: datetime, user_id: str | None = None) -> dict:
+def _until_end(until: date) -> datetime:
+    return datetime.combine(until + timedelta(days=1), time.min, UTC)
+
+
+def _activity_params(since: datetime, user_id: str | None = None, until: date | None = None) -> dict:
+    today = datetime.now(UTC).date()
     params: dict = {
         "since": since,
         "since_day": (since.astimezone(UTC) if since.tzinfo else since).date(),
-        "today": datetime.now(UTC).date(),
+        "until": today if until is None else min(until, today),
     }
+    if until is not None:
+        params["until_end"] = _until_end(until)
     if user_id is not None:
         params["user_id"] = user_id
     return params
@@ -222,6 +229,23 @@ def _token_group_rows(rows: Sequence) -> list[dict]:
     ]
 
 
+def _session_day_rows(rows: Sequence) -> list[dict]:
+    return [
+        {
+            "user_id": r[0],
+            "username": r[1],
+            "day": r[2].isoformat() if hasattr(r[2], "isoformat") else str(r[2]),
+            "sessions": int(r[3] or 0),
+            "prompts": int(r[4] or 0),
+            "input": int(r[5] or 0),
+            "output": int(r[6] or 0),
+            "cache_read": int(r[7] or 0),
+            "cache_creation": int(r[8] or 0),
+        }
+        for r in rows
+    ]
+
+
 class UsageRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
@@ -346,11 +370,11 @@ class UsageRepository:
                 CAST(started_at AS DATE) AS start_day,
                 GREATEST(
                     CAST(started_at AS DATE),
-                    LEAST(CAST(GREATEST(started_at, COALESCE(ended_at, started_at)) AS DATE), CAST($today AS DATE))
+                    LEAST(CAST(GREATEST(started_at, COALESCE(ended_at, started_at)) AS DATE), CAST($until AS DATE))
                 ) AS end_day,
                 started_at >= $since AS in_window
             FROM owned
-            WHERE GREATEST(started_at, COALESCE(ended_at, started_at)) >= $since
+            WHERE GREATEST(started_at, COALESCE(ended_at, started_at)) >= $since {until_filter}
         ),
         span_days AS (
             SELECT s.*, d.day, d.day = s.start_day AND s.in_window AS priced
@@ -388,20 +412,31 @@ class UsageRepository:
     """
 
     def _active_session_days(
-        self, since: datetime, user_id: str | None = None, *, user_ids: Sequence[str] | None = None
+        self,
+        since: datetime,
+        user_id: str | None = None,
+        *,
+        user_ids: Sequence[str] | None = None,
+        until: date | None = None,
     ) -> tuple[str, dict]:
-        params = _activity_params(since, user_id)
+        params = _activity_params(since, user_id, until)
         if user_ids is not None:
             params["user_ids"] = list(user_ids)
             user_filter = "AND list_contains($user_ids, user_id)"
         else:
             user_filter = "" if user_id is None else "AND user_id = $user_id"
-        return self._ACTIVE_SESSION_DAYS.format(user_filter=user_filter, active=_ACTIVE_FROM_TOKEN_GROUPS), params
+        until_filter = "" if until is None else "AND started_at < $until_end"
+        ctes = self._ACTIVE_SESSION_DAYS.format(
+            user_filter=user_filter, until_filter=until_filter, active=_ACTIVE_FROM_TOKEN_GROUPS
+        )
+        return ctes, params
 
-    def activity_token_groups(self, since: datetime, user_ids: Sequence[str] | None = None) -> list[dict]:
+    def activity_token_groups(
+        self, since: datetime, user_ids: Sequence[str] | None = None, until: date | None = None
+    ) -> list[dict]:
         if user_ids is not None and not user_ids:
             return []
-        ctes, params = self._active_session_days(since, user_ids=user_ids)
+        ctes, params = self._active_session_days(since, user_ids=user_ids, until=until)
         return _token_group_rows(self.conn.execute(f"WITH {ctes} {_TOKEN_GROUPS}", params).fetchall())
 
     def summary_active_days_by_user(self, since: datetime, user_id: str | None = None) -> list[dict]:
@@ -1672,6 +1707,22 @@ class UsageRepository:
             }
             for r in rows
         ]
+
+    def adoption_session_days(self, since: datetime, until: date) -> list[dict]:
+        rows = self.conn.execute(
+            f"""SELECT MAX(user_id), MAX(username), CAST(started_at AS DATE) AS day,
+                       COUNT(*),
+                       COALESCE(SUM(user_messages), 0),
+                       COALESCE(SUM(input_tokens), 0),
+                       COALESCE(SUM(output_tokens), 0),
+                       COALESCE(SUM(cache_read_tokens), 0),
+                       COALESCE(SUM(cache_creation_tokens), 0)
+                  FROM usage_session_summary
+                  WHERE started_at >= $since AND started_at < $until_end AND {self.REAL_SESSION_PREDICATE}
+                  GROUP BY COALESCE(user_id, username), day""",
+            {"since": since, "until_end": _until_end(until)},
+        ).fetchall()
+        return _session_day_rows(rows)
 
     def adoption_top_skills(self, since: datetime, limit: int = 10) -> list[dict]:
         rows = self.conn.execute(

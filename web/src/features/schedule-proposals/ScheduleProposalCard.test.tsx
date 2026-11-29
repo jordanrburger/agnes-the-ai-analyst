@@ -34,6 +34,8 @@ const row = (status: string, extra: Partial<ScheduleProposal> = {}): SchedulePro
   schedule_id: status === 'applied' ? 's1' : null,
   changed_fields: [],
   stale: false,
+  applied_in_turn: false,
+  undoable: false,
   created_at: '2026-10-29T08:00:00Z',
   expires_at: '2026-10-30T08:00:00Z',
   next_runs: [],
@@ -55,22 +57,32 @@ const renderCard = (status: string, extra: Partial<ScheduleProposal> = {}) => {
     current = row('applied', extra)
     return { proposal: current, schedule: null, applied: true }
   })
+  const undo = vi.fn(async () => {
+    current = row('undone', { ...extra, undoable: false })
+    return { proposal: current, schedule: null, undone: true }
+  })
   const client = {
     detail: async () => current,
     confirm,
     decline: vi.fn(),
+    undo,
   } as unknown as ScheduleProposalsClient
   render(
     <QueryClientProvider client={new QueryClient()}>
       <ScheduleProposalCard client={client} proposalId="p1" confirmUrl={null} />
     </QueryClientProvider>,
   )
-  return { confirm }
+  return { confirm, undo }
 }
 
 describe('scheduleProposalOf', () => {
   it('reads the proposal id when the card is on', () => {
     const out = { status: 'proposed', proposal_id: 'p1', confirm_in_chat: true, confirm_url: null }
+    expect(scheduleProposalOf(part(out))).toEqual({ id: 'p1', confirmUrl: null })
+  })
+
+  it('reads a change applied at once', () => {
+    const out = { status: 'applied', proposal_id: 'p1', confirm_in_chat: true, confirm_url: null }
     expect(scheduleProposalOf(part(out))).toEqual({ id: 'p1', confirmUrl: null })
   })
 
@@ -117,6 +129,16 @@ describe('ScheduleProposalCard', () => {
     })
     await screen.findAllByText('Daily report')
     expect(screen.queryAllByRole('button')).toHaveLength(0)
+  })
+
+  it('shows a schedule created at once and undoes it', async () => {
+    const out = { status: 'applied', proposal_id: 'p1', confirm_in_chat: true, confirm_url: null }
+    expect(scheduleProposalOf(part(out))?.id).toBe('p1')
+    const { undo, confirm } = renderCard('applied', { applied_in_turn: true, undoable: true })
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(undo).toHaveBeenCalledWith('p1'))
+    await waitFor(() => expect(screen.queryAllByRole('button')).toHaveLength(0))
+    expect(confirm).not.toHaveBeenCalled()
   })
 
   it('offers nothing to press once declined', async () => {

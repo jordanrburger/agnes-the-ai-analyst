@@ -7,7 +7,8 @@ describe('chat greeting avatar', () => {
       <span id="row" data-agent-avatar="a2" data-agent-avatar-size="20"></span>
       <span id="gone" data-agent-avatar="a3" data-agent-avatar-kind="gone" data-agent-avatar-track="cursor"></span>
     `
-    await import('./agentAvatars')
+    const { installAgentAvatars } = await import('./agentAvatars')
+    installAgentAvatars()
     const aura = (id: string) => document.querySelector(`#${id} .aura`)
     expect(aura('hero')).toHaveClass('aura--hero', 'aura--glow')
     expect(aura('row')).not.toHaveClass('aura--glow')

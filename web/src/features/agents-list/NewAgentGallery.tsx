@@ -10,6 +10,7 @@ import {
   ListSearch,
   OverflowMenu,
   QUICK_FILTER_THRESHOLD,
+  LoadFailed,
   StateView,
   useFacetMenu,
   type FacetSelection,
@@ -139,7 +140,7 @@ function TemplateDetailBody({
       {detail.data ? (
         <TemplatePreview template={detail.data} compact={!withHead} />
       ) : detail.isError ? (
-        <StateView state="failed" message="Could not load the rest of this template." />
+        <LoadFailed what="this template" query={detail} />
       ) : (
         <StateView state="loading" message="Loading the template…" />
       )}

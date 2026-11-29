@@ -63,8 +63,8 @@ import type {
   TokenKind,
 } from '../../features/admin-users/types'
 import { pluralize } from '../../patterns/pluralize'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
-const SEARCH_DEBOUNCE_MS = 250
 const NO_GROUPS: string[] = []
 
 export const Route = createFileRoute('/admin/users')({
@@ -93,9 +93,8 @@ function AdminUsersRoute() {
   const jobsEnabled = bootstrap.flags?.guards.data_app_jobs === true
   const queryClient = useQueryClient()
 
-  const [searchText, setSearchText] = useState('')
-  const [accountFilter, setAccountFilter] = useState('')
-  const [search, setSearch] = useState('')
+  const { term: searchText, setTerm: setSearchText, committed: search } = useUrlSearchTerm()
+  const { term: accountFilter, setTerm: setAccountFilter } = useUrlSearchTerm('accounts_q')
   const [group, setGroup] = useState(ALL_GROUPS)
   const [writing, setWriting] = useState<readonly string[]>([])
   const [deactivating, setDeactivating] = useState<AdminUser | null>(null)
@@ -139,11 +138,6 @@ function AdminUsersRoute() {
   } | null>(null)
   const [audienceAccount, setAudienceAccount] = useState<ServiceAccount | null>(null)
   const [audienceError, setAudienceError] = useState<string | null>(null)
-
-  useEffect(() => {
-    const handle = window.setTimeout(() => setSearch(searchText.trim()), SEARCH_DEBOUNCE_MS)
-    return () => window.clearTimeout(handle)
-  }, [searchText])
 
   const groupId = group === ALL_GROUPS ? '' : group
   const users = useQuery({
@@ -350,6 +344,7 @@ function AdminUsersRoute() {
   })
 
   const mint = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: ({ account, request }: { account: ServiceAccount; request: MintRequest }) =>
       accountsClient.mintToken(account.id, request),
     onMutate: () => setMintError(null),
@@ -646,7 +641,7 @@ function AdminUsersRoute() {
       <InvitePanel
         open={inviting}
         onOpenChange={setInviting}
-        groups={{ data: groups.data, isPending: groups.isPending, isError: groups.isError }}
+        groups={groups}
         busy={invite.isPending}
         error={inviteError}
         onSubmit={(form) => invite.mutate({ form, confirmOutside: false })}
@@ -689,7 +684,7 @@ function AdminUsersRoute() {
       />
       <AudienceDialog
         account={audienceAccount}
-        groups={groups.data}
+        groups={groups}
         initial={audienceInitial}
         busy={saveAudience.isPending}
         error={audienceError}

@@ -1,4 +1,4 @@
-import { chatColumn, formatNumber, useLookNext } from '../../patterns'
+import { chatColumn, formatNumber, useLookNext, useNarrow } from '../../patterns'
 import {
   Badge,
   Button,
@@ -7,7 +7,7 @@ import {
   PROMPT_INPUT_CONTAINER,
   PromptInput,
 } from '@keboola/design'
-import { useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
 import { composerShellClass } from '../../patterns/Composer'
 import { AiBeam } from '../../patterns/motion'
@@ -63,8 +63,6 @@ export interface ComposerProps {
   canArtifacts: boolean
   connect?: ConnectMode | null
   canMentionPeople: boolean
-  canMentionAgents?: boolean
-  selfAgentId?: string | null
   dragActive: boolean
   idlePlaceholder?: string | null
   call?: ReactNode
@@ -130,8 +128,6 @@ export const Composer = ({
   canArtifacts,
   connect = null,
   canMentionPeople,
-  canMentionAgents = false,
-  selfAgentId = null,
   dragActive,
   idlePlaceholder,
   call,
@@ -145,21 +141,23 @@ export const Composer = ({
 }: ComposerProps) => {
   const next = useLookNext()
   const [focused, setFocused] = useState(false)
+  const touch = useNarrow('(hover: none) and (pointer: coarse)')
+  const focusedWhileBusy = useRef(false)
+  useEffect(() => {
+    if (busy || !focusedWhileBusy.current) return
+    focusedWhileBusy.current = false
+    const box = textareaRef.current
+    if (box && document.activeElement === box) box.blur()
+  }, [busy, textareaRef])
   const shell = useRef<HTMLDivElement | null>(null)
   useToastClearance(shell)
-  const mentions = useMentions(
-    api,
-    canMentionPeople,
-    canMentionAgents,
-    value,
-    textareaRef,
-    selfAgentId,
-  )
+  const mentions = useMentions(api, canMentionPeople, value, textareaRef)
   const queuedArtifacts = queued?.artifacts ?? 0
   const overCap = overCapLabel(attachments.artifacts.length, queuedArtifacts) !== ''
   const hasContext =
     context.selection !== null ||
     context.run !== null ||
+    Boolean(context.reply) ||
     codeAsk !== null ||
     context.about?.about.kind === 'documents'
   const pendingView = usePendingView(chatId)
@@ -176,7 +174,9 @@ export const Composer = ({
       ref={shell}
       style={wide ? undefined : chatColumn}
       className={`${wide ? '' : 'chat-gutter tw:mx-auto tw:px-4 tw:pb-4 '}tw:w-full ${PROMPT_INPUT_CONTAINER}${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
-      onFocus={() => {
+      onFocus={(event) => {
+        if (event.target === (textareaRef.current as EventTarget | null))
+          focusedWhileBusy.current = busy && touch
         slash.want()
         mentions.want()
         onFocus()
@@ -283,7 +283,7 @@ export const Composer = ({
           history={history}
           placeholder={placeholderFor(readOnly, paused, waitingOn, idlePlaceholder)}
           aria-label="Message"
-          autoFocus
+          autoFocus={!touch}
         />
       </AiBeam>
       {streaming && onSteer && !waitingOn && (

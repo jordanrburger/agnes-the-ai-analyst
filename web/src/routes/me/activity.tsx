@@ -10,11 +10,18 @@ import {
   type RecordView,
   type RhythmMetric,
 } from '../../features/me-activity/sections'
-import { DetailPage, StateView, useLookNext } from '../../patterns'
+import { DetailPage, LoadFailed, StateView, useLookNext } from '../../patterns'
+import { termParams } from '../../patterns/listState'
 
 const VIEW_ALIASES: Record<string, RecordView> = { token: 'tokens', data: 'queries', syncs: 'sync' }
 
-type ActivitySearch = { days?: number; view?: RecordView; rhythm?: RhythmMetric }
+type ActivitySearch = {
+  days?: number
+  view?: RecordView
+  rhythm?: RhythmMetric
+  skills_q?: string
+  contributors_q?: string
+}
 
 export const Route = createFileRoute('/me/activity')({
   validateSearch: (raw: Record<string, unknown>): ActivitySearch => {
@@ -28,6 +35,7 @@ export const Route = createFileRoute('/me/activity')({
       days: days === 7 || days === 30 || days === 90 ? days : undefined,
       view,
       rhythm,
+      ...termParams(raw, ['skills_q', 'contributors_q']),
     }
   },
   component: MeActivityRoute,
@@ -53,6 +61,7 @@ function MeActivityRoute() {
     void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true, resetScroll: false })
   const context = {
     api,
+    refetchSummary: query.refetch,
     days,
     updating: query.isPlaceholderData,
     view,
@@ -79,7 +88,7 @@ function MeActivityRoute() {
       sections={(summary) => activitySections(summary, context)}
       wide
       loading="Loading your activity…"
-      failed={<StateView state="failed" message="Failed to load your activity." />}
+      failed={<LoadFailed what="your activity" query={query} />}
       notFound={<StateView state="not_found" message="Activity is not available." />}
     />
   )

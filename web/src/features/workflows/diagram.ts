@@ -635,7 +635,11 @@ function worst(states: readonly string[]): FlowStatus | undefined {
 export type OverlayStep = Pick<RunStep, 'step_path' | 'state'> & {
   decision?: RunStep['decision']
   approved?: boolean
+  waits_for?: RunStep['waits_for']
 }
+
+const overlayState = (step: OverlayStep): string =>
+  step.waits_for && stepState(step) === 'running' ? 'waiting_for_approval' : stepState(step)
 
 const refused = (step: OverlayStep): boolean =>
   step.state === 'rejected' || step.decision?.rejected === true
@@ -666,7 +670,7 @@ export function overlayFor(
     const mine = steps.filter((s) => s.step_path === meta.stepKey)
     if (mine.length === 0) continue
     const sent = meta.gated ? mine.filter((s) => !NOT_SENT.has(s.state) && !refused(s)) : mine
-    let status = worst(sent.map(stepState))
+    let status = worst(sent.map(overlayState))
     const asked = meta.gated ? approvalMark(mine) : undefined
     if (
       asked &&

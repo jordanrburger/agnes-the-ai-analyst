@@ -168,7 +168,7 @@ function CliAuthStartRoute() {
           />
         ) : (
           <StateView
-            state="failed"
+            state="not_found"
             size="page"
             titleAs="h1"
             title={clientCopy.title}

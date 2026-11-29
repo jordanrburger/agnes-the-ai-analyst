@@ -1,4 +1,4 @@
-import { Button, Link } from '@keboola/design'
+import { Button } from '@keboola/design'
 import {
   Building2,
   ExternalLink,
@@ -23,6 +23,7 @@ import { AppThumb } from './appArt'
 import { stateBadge } from './columns'
 import { opensOf, ownerOf, type DataAppRow } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 const ICON = 16
 
@@ -193,13 +194,16 @@ export function AppDetailsPanel({
             )}
             {row.reachable && (
               <Button asChild variant="invisible" size="icon">
-                <Link
+                <AppLink
                   href={row.url}
-                  aria-label={openHref ? `Open ${row.name} in a new tab` : `Open ${row.name}`}
-                  title={openHref ? 'Open in a new tab' : 'Open'}
+                  external
+                  externalMark={false}
+                  aria-label={`Open ${row.name}`}
+                  title="Open in a new tab"
+                  className={TEXT_LINK}
                 >
                   <ExternalLink aria-hidden size={ICON} />
-                </Link>
+                </AppLink>
               </Button>
             )}
             <OverflowMenu label={`More actions for ${row.name}`} items={menu} />

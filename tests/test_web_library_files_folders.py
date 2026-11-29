@@ -190,6 +190,85 @@ def test_move_between_folders_keeps_both(seeded_app):
     assert len(_files(seeded_app, dst["id"], tok)) == 3
 
 
+@pytest.mark.parametrize("explicit", [True, False], ids=["new-folder", "existing-folder"])
+def test_named_folder_keeps_its_identity_when_the_only_file_moves_in_and_out(seeded_app, explicit):
+    client = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    headers = _auth(token)
+    src = _folder(seeded_app, "Incoming files", token)
+    fid = _files(seeded_app, src["id"], token)[0]["file_id"]
+    created = client.post("/api/collections", json={"name": "Invoices", "is_folder": explicit}, headers=headers)
+    assert created.status_code == 201, created.text
+    dst = created.json()
+    detail = f"/api/library/collections/{dst['slug']}"
+    assert client.get(detail, headers=headers).json()["is_folder"] is explicit
+
+    def move(source, target, file_id):
+        response = client.post(
+            f"/api/collections/{source['id']}/files/{file_id}/move",
+            json={"target_collection_id": target["id"], "target_is_folder": not explicit},
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["source_emptied"] is False
+
+    move(src, dst, fid)
+    assert [f["file_id"] for f in _files(seeded_app, dst["id"], token)] == [fid]
+    assert fid not in [f["file_id"] for f in _files(seeded_app, src["id"], token)]
+    assert client.get(detail, headers=headers).json()["opens_as_file"] is False
+    assert client.get(f"{detail}/files/{fid}", headers=headers).json()["collection_single"] is False
+    result = client.get("/api/library/page", headers=headers)
+    assert result.status_code == 200, result.text
+    entries = {r["id"]: r for section in result.json()["sections"] for r in section["rows"]}
+    assert entries[dst["id"]]["page"]["is_folder"] is True
+    assert entries[dst["id"]]["detail_path"] == f"/library/{dst['slug']}"
+    assert entries[src["id"]]["page"]["is_folder"] is True
+
+    last = _files(seeded_app, src["id"], token)[0]["file_id"]
+    move(src, dst, last)
+    assert _files(seeded_app, src["id"], token) == []
+    assert client.get(f"/api/library/collections/{src['slug']}", headers=headers).json()["is_folder"] is True
+    move(dst, src, last)
+    move(dst, src, fid)
+    assert _files(seeded_app, dst["id"], token) == []
+    assert fid in [f["file_id"] for f in _files(seeded_app, src["id"], token)]
+    assert client.get(detail, headers=headers).json()["is_folder"] is True
+
+
+@pytest.mark.parametrize(("added", "status"), [("notes.md", 201), ("program.exe", 422)])
+def test_folder_upload_with_replacement_then_addition_keeps_the_folder(seeded_app, added, status):
+    client = seeded_app["client"]
+    headers = _auth(seeded_app["admin_token"])
+    col = _collection(seeded_app, "Old folder", seeded_app["admin_token"])
+    upload = f"/api/collections/{col['id']}/files"
+    detail = f"/api/library/collections/{col['slug']}"
+
+    def send(names, content, into_folder):
+        return client.post(
+            upload,
+            params={"target_is_folder": into_folder},
+            data={"paths": names},
+            files=[("files", (name, content, "application/octet-stream")) for name in names],
+            headers=headers,
+        )
+
+    first = send(["budget.md"], b"original", False)
+    assert first.status_code == 201, first.text
+    original_id = first.json()[0]["file_id"]
+    replaced = send(["budget.md"], b"revision", True)
+    assert replaced.status_code == 201, replaced.text
+    assert replaced.json()[0]["file_id"] == original_id
+    assert client.get(detail, headers=headers).json()["opens_as_file"] is True
+
+    batch = send(["budget.md", added], b"updated", True)
+    assert batch.status_code == status, batch.text
+    original, new = batch.json()
+    assert original["file_id"] == original_id
+    removed = client.delete(f"{upload}/{new['file_id']}", headers=headers)
+    assert removed.is_success, removed.text
+    assert client.get(detail, headers=headers).json()["opens_as_file"] is False
+
+
 def test_move_rejects_same_collection_and_unknown_target(seeded_app):
     tok = seeded_app["admin_token"]
     col = _folder(seeded_app, "Reject Folder", tok)

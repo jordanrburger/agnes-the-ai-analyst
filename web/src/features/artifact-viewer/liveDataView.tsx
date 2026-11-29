@@ -1,4 +1,5 @@
-import { Button, DropdownMenu } from '@keboola/design'
+import { Button } from '@keboola/design'
+import { DropdownMenu } from '../../patterns/DropdownMenu'
 import { ChevronDown } from '@keboola/design/icons'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { dayAndClock, relativeAgo, type NoteAction, type NoteItem } from '../../patterns'

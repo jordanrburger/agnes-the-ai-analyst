@@ -6,13 +6,10 @@ a turn-boundary refresh, an owner tightening an agent's execution profile
 mid-session would not reach an open sandbox until it crashed or was
 restarted.
 
-``ChatManager._refresh_native_exec_profile`` mirrors the kai engine's own
-per-turn ``_profile_fingerprint`` check (``kai_engine_provider.py::_bearer``):
-recompute the effective profile at every turn boundary, and — since a
-sandbox process cannot be handed a fresh env mid-life the way a JWT claim can
-be re-minted — respawn the runner before delivering the turn when it has
-drifted. A read failure is tolerant, exactly like the kai engine's own check:
-the running sandbox keeps its current limits and the turn still proceeds.
+``ChatManager._refresh_native_exec_profile`` recomputes the effective profile
+at every turn boundary and respawns the runner before delivering the turn when
+it has drifted. A read failure is tolerant: the running sandbox keeps its
+current limits and the turn still proceeds.
 """
 
 from __future__ import annotations

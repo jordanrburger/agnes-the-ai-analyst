@@ -608,7 +608,7 @@ def build_claude_md_context(
         "data_overview": {"shipped": bool(data_overview)},
         "user_memory": {"enabled": _user_memory_enabled()},
         "company_decisions": {"enabled": _company_decisions_enabled()},
-        "tool_search": {"enabled": is_sandbox and has_cli and _tool_search_enabled()},
+        "tool_search": {"enabled": is_sandbox and has_cli},
         # The inline icon vocabulary the chat UI renders (#1503) — the
         # template's "Icons — never emoji" rule lists exactly these names, so
         # the model is only ever told about icons that actually render.

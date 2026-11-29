@@ -156,7 +156,8 @@ def _agent_profile_resolver(owner_user_id: str | None):
 
     def resolve(slug: str, owner_email: str | None = None) -> dict[str, Any] | None:
         from app.agent_execution_policy import load_effective_profile
-        from src.repositories import agents_repo, users_repo
+        from src.repositories import users_repo
+        from src.workflows.rights import owned_agent
 
         agent_owner = owner_user_id
         if owner_email:
@@ -164,7 +165,7 @@ def _agent_profile_resolver(owner_user_id: str | None):
             if person is None:
                 return None
             agent_owner = str(person["id"])
-        agent = agents_repo().get_by_slug(agent_owner, slug)
+        agent = owned_agent(agent_owner, slug)
         return load_effective_profile(agent["id"]) if agent else None
 
     return resolve

@@ -1522,6 +1522,10 @@ def passage_script_tag() -> str:
     return '<script src="/_static/passage.js"></script>'
 
 
+def scroll_wake_script_tag() -> str:
+    return '<script src="/_static/scroll-wake.js"></script>'
+
+
 def engagement_script_tag(
     share_id: str, *, token: str, report_seconds: int, idle_seconds: int, utm: dict[str, str]
 ) -> str:

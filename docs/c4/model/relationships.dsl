@@ -202,9 +202,6 @@ telegramBot -> stateDisk "Linked chat ids and pending verification codes as JSON
 scheduler -> stateDisk "Last-run timestamps; reads the instance.yaml overlay" "File"
 appsRunner -> stateDisk "Data-app config.json, live memory reserve and shared admission lock" "File"
 
-nativeRuntimeHost -> stateDisk "Reads the admin-selected runtime settings and imports verified conversation workspaces" "File"
-nativeRuntimeHost -> appState "Verifies conversation revisions and backup restoration" "SQL"
-nativeRuntimeHost -> appsRunner "Recreates the pinned runner as part of the selected host topology" "Docker socket"
 
 dbBackupJobs -> appState "Dumps the database and restores it into scratch databases" "Docker socket"
 hostCollector -> api "Scrapes /metrics and probes readyz and /api/health" "HTTP"

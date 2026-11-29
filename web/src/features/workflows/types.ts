@@ -63,6 +63,7 @@ export interface RunStep {
   data_reads?: unknown
   data_limits?: unknown
   waits_for?: StepWait | null
+  agent_text_fields?: string[] | null
 }
 
 export interface StepWait {
@@ -196,9 +197,30 @@ export interface StepBody {
   [key: string]: unknown
 }
 
+export interface DisclosureSource {
+  kind: string
+  value: string
+  label: string
+}
+
+export interface DisclosureSharing {
+  level: 'private' | 'groups' | 'everyone' | 'public'
+  groups: string[]
+  people: number | null
+}
+
+export interface DisclosurePlace {
+  kind: string
+  value: string
+  title: string | null
+  sharing: DisclosureSharing | null
+}
+
 export interface Disclosure {
   id: string
   text: string
+  destination: DisclosurePlace | null
+  sources: DisclosureSource[]
 }
 
 export interface Viewer {

@@ -174,6 +174,13 @@ This reads the matching chunk and its immediate neighbors. If the result has
 `agnes collections cat <corpus_id> <file_id>` without `--chunk-id` to read
 the file from the beginning. You can also omit `--chunk-id` for a content
 match when you want to read the whole file.
+## Organizing uploaded files
+
+In **Library → Files**, choose **New folder** to create an empty folder. Drag a file into the folder or choose **Move to folder…** in the file’s menu. A folder you create this way keeps its name and opens as a folder even if it contains only one file or you move its last file elsewhere.
+
+An older folder holding one file may still open as that file. Choose **⋯ → Open containing folder** on the file page to see the folder and its actions.
+
+To remove a folder you own, open its page and choose **⋯ → Delete folder**. The confirmation shows how many files it holds. Deleting the folder also deletes those files. Move any you want to keep before you confirm.
 
 ## Files and the knowledge graph
 

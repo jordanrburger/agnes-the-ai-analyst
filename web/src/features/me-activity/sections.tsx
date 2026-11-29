@@ -9,6 +9,7 @@ import {
 } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
+import { loadFailureReason } from '../../api/errorMessages'
 import {
   AppLink,
   Chart,
@@ -17,6 +18,7 @@ import {
   IndexBody,
   KpiTiles,
   ListSearch,
+  LoadFailed,
   Note,
   StateView,
   type NoteItem,
@@ -47,6 +49,7 @@ import { ApiError, errorDetail } from '../../api/errors'
 import { toast } from '../../patterns/toast'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
 import { formatNumber } from '../../patterns/numberFormat'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 export const RECORD_VIEWS = ['sessions', 'tokens', 'queries', 'sync'] as const
 export type RecordView = (typeof RECORD_VIEWS)[number]
@@ -54,6 +57,7 @@ export const RHYTHM_METRICS = ['sessions', 'tokens', 'prompts'] as const
 export type RhythmMetric = (typeof RHYTHM_METRICS)[number]
 
 export interface ActivityContext {
+  refetchSummary: () => unknown
   api: ApiClient
   view: RecordView
   rhythm: RhythmMetric
@@ -174,19 +178,22 @@ function RhythmChart({
   metric,
   api,
   days,
+  refetchSummary,
 }: {
   strip: ActivityStrip
   metric: RhythmMetric
   api: ApiClient
   days: number
+  refetchSummary: () => unknown
 }) {
   const tokens = useTokens(api, days)
   if (metric !== 'tokens') {
     if (!strip.daily_available)
       return (
-        <StateView
-          state="failed"
-          message={`${RHYTHM_LABELS[metric]} data unavailable. Try reloading the page.`}
+        <LoadFailed
+          what={`the daily ${RHYTHM_LABELS[metric].toLowerCase()}`}
+          query={{ refetch: refetchSummary }}
+          reason="The daily breakdown didn't load with the rest of your activity."
         />
       )
     return (
@@ -202,8 +209,7 @@ function RhythmChart({
       />
     )
   }
-  if (tokens.isError)
-    return <StateView state="failed" message="Token usage unavailable. Try reloading the page." />
+  if (tokens.isError) return <LoadFailed what="the token usage" query={tokens} />
   if (!tokens.data) return <StateView state="loading" message="Loading token usage…" />
   const byDay = new Map(tokens.data.daily.map((day) => [day.day, day.total]))
   const data = strip.daily.map((day) => ({ label: day.label, tokens: byDay.get(day.day) ?? 0 }))
@@ -246,7 +252,7 @@ function CountList({
 
 function TokenSummary({ api, days }: { api: ApiClient; days: number }) {
   const tokens = useTokens(api, days)
-  if (tokens.isError) return <StateView state="failed" message="Could not load token data." />
+  if (tokens.isError) return <LoadFailed what="the token data" query={tokens} />
   if (!tokens.data) return <StateView state="loading" message="Loading token data…" />
   const { totals } = tokens.data
   return (
@@ -380,7 +386,15 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
       title: 'Your rhythm',
       meta: RHYTHM_NOTES[ctx.rhythm],
       actions: <RhythmSelect metric={ctx.rhythm} onChange={ctx.onRhythmChange} />,
-      body: <RhythmChart strip={strip} metric={ctx.rhythm} api={ctx.api} days={days} />,
+      body: (
+        <RhythmChart
+          strip={strip}
+          metric={ctx.rhythm}
+          api={ctx.api}
+          days={days}
+          refetchSummary={ctx.refetchSummary}
+        />
+      ),
     },
     {
       id: 'toolkit',
@@ -766,8 +780,9 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
           loading: 'Loading sessions…',
           empty:
             'No sessions in this period — open Claude Code in your workspace and they appear here.',
-          failed: 'Could not load sessions.',
+          failed: couldNotLoad('the sessions', sessions.error),
         }}
+        onRetry={() => void sessions.refetch()}
         footer={
           total > SESSIONS_PAGE ? (
             <Pager
@@ -872,8 +887,9 @@ function TokensRecord({ api, days }: { api: ApiClient; days: number }) {
         messages={{
           loading: 'Loading token data…',
           empty: 'No token data in this period.',
-          failed: 'Could not load token data.',
+          failed: couldNotLoad('the token data', tokens.error),
         }}
+        onRetry={() => void tokens.refetch()}
       />
       <h3 className="tw:mt-6 tw:mb-2 tw:text-sm tw:font-semibold">Heaviest sessions</h3>
       <IndexBody
@@ -885,8 +901,9 @@ function TokensRecord({ api, days }: { api: ApiClient; days: number }) {
         messages={{
           loading: 'Loading sessions…',
           empty: 'No sessions in this period.',
-          failed: 'Could not load token data.',
+          failed: couldNotLoad('the token data', tokens.error),
         }}
+        onRetry={() => void tokens.refetch()}
       />
       <Lead>
         Cost is estimated from the tokens above at this instance&apos;s configured model prices — a
@@ -935,6 +952,10 @@ const syncColumns: Column<EventRow>[] = [
   { id: 'result', header: 'Result', cell: (row) => row.result ?? '' },
 ]
 
+function couldNotLoad(what: string, error: unknown): string {
+  return `Couldn't load ${what}. ${loadFailureReason(error)}`
+}
+
 function listState(isError: boolean, rows: readonly unknown[] | undefined) {
   if (isError) return 'failed' as const
   if (!rows) return 'loading' as const
@@ -966,11 +987,17 @@ function EventsRecord({
       columns={columns}
       rows={rows}
       rowKey={(row) => row.key}
-      state={listState(pages.isError, rows)}
+      state={listState(pages.isError && !pages.isFetchNextPageError, rows)}
       tableClassName="ds-table"
-      messages={{ loading, empty, failed }}
+      messages={{ loading, empty, failed: couldNotLoad(failed, pages.error) }}
+      onRetry={() => void pages.refetch()}
       footer={
-        pages.hasNextPage ? (
+        pages.isFetchNextPageError ? (
+          <LoadFailed
+            what="the older entries"
+            query={{ error: pages.error, refetch: () => pages.fetchNextPage() }}
+          />
+        ) : pages.hasNextPage ? (
           <Pager
             older={{
               pending: pages.isFetchingNextPage,
@@ -993,7 +1020,7 @@ function QueriesRecord({ api, days }: { api: ApiClient; days: number }) {
         columns={queryColumns}
         loading="Loading data reads…"
         empty="No data reads logged for your account in this period."
-        failed="Could not load data reads."
+        failed="the data reads"
       />
     </>
   )
@@ -1020,7 +1047,7 @@ function SyncRecord({ api, days }: { api: ApiClient; days: number }) {
         columns={syncColumns}
         loading="Loading sync activity…"
         empty="No syncs in this period."
-        failed="Could not load sync activity."
+        failed="the sync activity"
       />
     </>
   )
@@ -1082,14 +1109,16 @@ function SearchableRows<T>({
   rowKey,
   searchText,
   noun,
+  param,
 }: {
   rows: T[]
   columns: Column<T>[]
   rowKey: (row: T) => string
   searchText: (row: T) => string[]
   noun: { one: string; other: string }
+  param: string
 }) {
-  const [term, setTerm] = useState('')
+  const { term, setTerm } = useUrlSearchTerm(param)
   const shown = rows.filter((row) => matchesAllTerms(searchText(row), term))
   return (
     <>
@@ -1138,6 +1167,7 @@ function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
           </Note>
         ) : (
           <SearchableRows
+            param="skills_q"
             columns={skillColumns}
             rows={skills.top_skills}
             rowKey={(row) => row.skill}
@@ -1172,6 +1202,7 @@ function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
               empty="No new or updated skills in any week of this period."
             />
             <SearchableRows
+              param="contributors_q"
               columns={contributorColumns}
               rows={skills.contributors.map((row, position) => ({ ...row, position }))}
               rowKey={(row) => String(row.position)}

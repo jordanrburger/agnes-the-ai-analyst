@@ -25,6 +25,7 @@ OUTCOME_TIMED_OUT = "timed_out"
 OUTCOME_STAFF = "staff"
 OUTCOME_ESCALATED = "escalated"
 OUTCOME_REPORTER_ASKED = "reporter_asked"
+OUTCOME_PARTICIPANT_ASKED = "participant_asked"
 OUTCOME_REPORTER_REPLIED = "reporter_replied"
 OUTCOME_REOPENED = "reopened"
 OUTCOME_NO_REPLY = "no_reply"
@@ -34,6 +35,7 @@ OUTCOME_REASONS = {
     OUTCOME_STAFF: "a person acted on it",
     OUTCOME_ESCALATED: "the automated answer passed it on",
     OUTCOME_REPORTER_ASKED: "the reporter asked for a person",
+    OUTCOME_PARTICIPANT_ASKED: "a participant asked for a person",
     OUTCOME_REPORTER_REPLIED: "the reporter replied to the automated answer",
     OUTCOME_REOPENED: "the reporter replied after it was resolved",
     OUTCOME_NO_REPLY: "no reply after the automated answer",

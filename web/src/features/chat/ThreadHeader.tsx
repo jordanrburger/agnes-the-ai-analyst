@@ -1,11 +1,25 @@
-import { Badge, Tooltip } from '@keboola/design'
+import { Badge, Button, Tooltip } from '@keboola/design'
 import type { ReactNode } from 'react'
-import { NotebookIcon } from '@keboola/design/icons'
+import { ChevronLeftIcon, NotebookIcon } from '@keboola/design/icons'
 import { AppLink } from '../../patterns/AppLink'
 import { ChatAgentChip, ChatThreadHeader } from '../../patterns'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { MEMORY_OFF_LABEL } from './memory'
 import { ARTIFACT_BOUND_HINT, ARTIFACT_BOUND_LABEL, type SharedLine } from './agentIdentity'
+
+export const BackToAgents = ({ onBack }: { onBack: () => void }) => (
+  <Tooltip tooltip="Back to agents" triggerAsChild>
+    <Button
+      type="button"
+      variant="invisible"
+      size="icon"
+      aria-label="Back to agents"
+      onClick={onBack}
+    >
+      <ChevronLeftIcon aria-hidden size={20} />
+    </Button>
+  </Tooltip>
+)
 
 export interface ThreadAgent {
   seed: string
@@ -14,6 +28,7 @@ export interface ThreadAgent {
 }
 
 export const ThreadHeader = ({
+  leading,
   title,
   agent,
   artifactBound,
@@ -30,6 +45,7 @@ export const ThreadHeader = ({
   showChip = true,
   status,
 }: {
+  leading?: ReactNode
   title: string
   agent: ThreadAgent
   artifactBound: boolean
@@ -47,6 +63,7 @@ export const ThreadHeader = ({
   status?: ReactNode
 }) => (
   <ChatThreadHeader
+    leading={leading}
     title={title}
     onTitleClick={titleOpensAgent ? (onOpenAgent ?? undefined) : undefined}
     openTitleLabel={`Open the ${agent.label} agent panel`}

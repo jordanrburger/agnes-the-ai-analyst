@@ -1,12 +1,12 @@
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { StateView } from '../../patterns'
+import { LoadFailed, StateView } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import { artifactEmbedsOn } from '../artifact-embeds/artifactEmbedsOn'
 import { EmbedPlayerDialog } from '../artifact-embeds/EmbedPlayerDialog'
 import { useEmbedPlayer } from '../artifact-embeds/useEmbedPlayer'
-import { readableError, type EditorApi } from './api'
+import type { EditorApi } from './api'
 
 export function PreviewDialog({
   api,
@@ -48,12 +48,7 @@ export function PreviewDialog({
       }
     >
       {code.isPending && <StateView state="loading" message="Preparing the preview" />}
-      {code.isError && (
-        <StateView
-          state="failed"
-          message={readableError(code.error, 'The preview did not load.')}
-        />
-      )}
+      {code.isError && <LoadFailed what="the preview" query={code} />}
       {code.isSuccess && (
         <iframe
           key={code.data.url}

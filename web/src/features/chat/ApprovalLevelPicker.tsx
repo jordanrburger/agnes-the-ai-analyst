@@ -69,7 +69,7 @@ export const ApprovalLevelPicker = ({
         </Button>
       </Popover.Trigger>
       <Popover.Content align="end" side="top" collisionPadding={16} className="tw:w-80 tw:p-0">
-        <Command loop shouldFilter={false}>
+        <Command loop shouldFilter={false} compact>
           <Command.Content>
             <Command.List aria-label={TITLE}>
               {level.scope === 'agent' && (
@@ -94,7 +94,7 @@ export const ApprovalLevelPicker = ({
             </Command.List>
           </Command.Content>
         </Command>
-        <p className="tw:m-0 tw:border-t tw:px-3 tw:py-2 tw:text-xs tw:text-muted-foreground">
+        <p className="tw:m-0 tw:border-t tw:border-border tw:px-3 tw:py-2 tw:text-xs tw:text-muted-foreground">
           {level.scope === 'agent'
             ? `For this agent only. ${APPROVAL_LEVEL_ALWAYS_ASKS}`
             : `For my chats and every agent without its own choice. ${APPROVAL_LEVEL_ALWAYS_ASKS}`}

@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import { toast } from '../../../patterns/toast'
+import { listSearch, useUrlSearchTerm } from '../../../patterns/listState'
 import { ApiError } from '../../../api/errors'
 import {
   IndexBody,
@@ -23,7 +24,24 @@ import {
 import type { ShareRequestItem } from '../../../features/store-moderation/types'
 import { humanError } from '../../../api/errorMessages'
 
-export const Route = createFileRoute('/admin/store/')({ component: StoreModerationRoute })
+const SHARES_PARAM = 'shares_q'
+const REQUESTS_PARAM = 'requests_q'
+
+interface StoreModerationSearch {
+  shares_q?: string
+  requests_q?: string
+}
+
+function validateSearch(raw: Record<string, unknown>): StoreModerationSearch {
+  const shares = listSearch({ q: raw[SHARES_PARAM] }).q
+  const requests = listSearch({ q: raw[REQUESTS_PARAM] }).q
+  return { ...(shares ? { shares_q: shares } : {}), ...(requests ? { requests_q: requests } : {}) }
+}
+
+export const Route = createFileRoute('/admin/store/')({
+  validateSearch,
+  component: StoreModerationRoute,
+})
 
 interface HubLink {
   id: string
@@ -61,6 +79,9 @@ function StoreModerationRoute() {
   const client = useMemo(() => storeModerationApi(api), [api])
   const queryClient = useQueryClient()
   const [writing, setWriting] = useState<readonly string[]>([])
+  const { shares_q: sharesQ, requests_q: requestsQ } = Route.useSearch()
+  const sharesSearch = useUrlSearchTerm(SHARES_PARAM)
+  const requestsSearch = useUrlSearchTerm(REQUESTS_PARAM)
   const beginWrite = (target: string) => setWriting((current) => [...current, target])
   const endWrite = (target: string) => setWriting((current) => without(current, target))
 
@@ -69,13 +90,13 @@ function StoreModerationRoute() {
     queryFn: () => client.pendingSubmissionsTotal(),
   })
   const shareRequests = useQuery({
-    queryKey: [...QUERY_BASE, 'share-requests'],
-    queryFn: () => client.pendingShareRequests(),
+    queryKey: [...QUERY_BASE, 'share-requests', sharesQ ?? ''],
+    queryFn: () => client.pendingShareRequests(sharesQ),
     retry: false,
   })
   const verificationRequests = useQuery({
-    queryKey: [...QUERY_BASE, 'verification-requests'],
-    queryFn: () => client.verificationRequests(),
+    queryKey: [...QUERY_BASE, 'verification-requests', requestsQ ?? ''],
+    queryFn: () => client.verificationRequests(requestsQ),
   })
 
   const invalidateShareRequests = () =>
@@ -167,6 +188,13 @@ function StoreModerationRoute() {
         <>
           <IndexSection
             title="Pending agent shares"
+            search={{
+              label: 'Search pending agent shares',
+              placeholder: 'Agent, description or person…',
+              value: sharesSearch.term,
+              onChange: sharesSearch.setTerm,
+              server: true,
+            }}
             query={shareQuery}
             empty={
               shareRequestsUnavailable ? (
@@ -199,6 +227,13 @@ function StoreModerationRoute() {
           />
           <IndexSection
             title="Verification requests"
+            search={{
+              label: 'Search verification requests',
+              placeholder: 'Name, description or owner…',
+              value: requestsSearch.term,
+              onChange: requestsSearch.setTerm,
+              server: true,
+            }}
             query={verificationQuery}
             empty={
               verificationDisabled ? (

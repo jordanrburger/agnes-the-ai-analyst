@@ -338,9 +338,12 @@ def test_readiness_is_red_when_a_bound_collection_holds_only_tables(monkeypatch,
     from datetime import UTC, datetime
     from types import SimpleNamespace
 
+    import importlib
+
     import src.repositories as repositories
     from src.workflows import readiness
 
+    importlib.import_module("src.ingest.runner")
     monkeypatch.setattr(data_sources, "owner_can_read_collection", lambda owner, collection: True)
     monkeypatch.setattr(
         repositories, "corpus_files_repo", lambda: SimpleNamespace(list_for_corpus=lambda corpus, limit: files)
@@ -359,9 +362,12 @@ def test_a_collection_binding_no_step_reads_is_not_checked(monkeypatch):
     from datetime import UTC, datetime
     from types import SimpleNamespace
 
+    import importlib
+
     import src.repositories as repositories
     from src.workflows import readiness
 
+    importlib.import_module("src.ingest.runner")
     tabular = [
         {
             "filename": "a.csv",

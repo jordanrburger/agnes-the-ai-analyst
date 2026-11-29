@@ -30,9 +30,7 @@ from src.issue_triage import (
     MOVE_TRIAGE,
     MOVE_UNSURE,
     MOVE_WITHDRAW,
-    REASON_REPORTER_ALONE,
     REASON_RESTRICTED,
-    REASON_TRACKER_REFUSED,
     REASON_WITHHELD,
     REFUSED_CHANGED,
     REFUSED_DECLINED,
@@ -51,7 +49,7 @@ from src.issue_triage import (
     ReassignRefused,
     Responder,
 )
-from src.models.issue_triage import DEFAULT_RESPONDER_ID, RUBRIC_ROW_ID, TRIAGE_JOB_KIND
+from src.models.issue_triage import RUBRIC_ROW_ID, TRIAGE_JOB_KIND
 from src.repositories.jobs_pg import insert_job_row, notify_job_waiters
 
 logger = logging.getLogger(__name__)
@@ -356,8 +354,6 @@ def end_hold(
 
 
 def _redirect(conn: Connection, issue_id: str, current: Mapping[str, Any]) -> tuple[Responder, str] | None:
-    if current["responder_kind"] == "group" and current["responder_id"] == DEFAULT_RESPONDER_ID:
-        return None
     report = (
         conn.execute(
             sa.text(
@@ -371,18 +367,11 @@ def _redirect(conn: Connection, issue_id: str, current: Mapping[str, Any]) -> tu
     )
     if report is None:
         return None
-    row = dict(report)
-    from app.services.issue_responders import past_reporter, tracker_refusal
-    from src.issue_triage import default_responder, load_rubric, resolve_responder
+    from app.services.issue_responders import answer_redirect
+    from src.issue_triage import load_rubric
 
     try:
-        rubric = load_rubric()
-        responder = resolve_responder(rubric, current["responder_id"])
-        if "support_tracker" in (current["responder_kind"], responder.kind):
-            refused = tracker_refusal(row) is not None
-            return (default_responder(rubric), REASON_TRACKER_REFUSED) if refused else None
-        alone = past_reporter(rubric, responder, row)
-        return None if alone is None else (alone, REASON_REPORTER_ALONE)
+        return answer_redirect(load_rubric(), current["responder_id"], current["responder_kind"], dict(report))
     except Exception:
         logger.warning("issue %s: could not check where it routes; it routes as triaged", issue_id, exc_info=True)
         return None

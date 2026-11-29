@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ServerFrame, WorkingCopy } from '../../api/chatFrames'
-import { WORKFLOW_SAVED_MESSAGE, WORKFLOW_TURN_END_MESSAGE } from '../workflows/designer'
+import {
+  WORKFLOW_RENAMED_MESSAGE,
+  WORKFLOW_SAVED_MESSAGE,
+  WORKFLOW_TURN_END_MESSAGE,
+} from '../workflows/designer'
 import { bareToolName } from './dataApp'
 import type { TranscriptItem } from './model'
+import { messageText } from './segments'
 import { unwrapped } from './toolText'
 import {
+  CLEAR_COMMAND,
   WORKFLOW_CONVERSATION_MESSAGE,
   WORKFLOW_FRAME_READY_MESSAGE,
   WORKFLOW_PROPOSED_MESSAGE,
@@ -21,6 +27,7 @@ import {
 
 const UPDATE_TOOL = 'workflow_update'
 const PREVIEW_TOOL = 'workflow_edit_preview'
+const SETTINGS_TOOL = 'artifact_settings'
 
 interface PreviewCall {
   artifactId: unknown
@@ -77,6 +84,18 @@ export function talkedSinceClear(items: readonly TranscriptItem[]): boolean {
   return false
 }
 
+export const CLEARING_LABEL = 'Clearing the context…'
+
+const isPendingClear = (item: TranscriptItem): boolean =>
+  item.kind === 'message' &&
+  item.message.role === 'user' &&
+  item.message.status !== 'failed' &&
+  messageText(item.message.parts).trim() === CLEAR_COMMAND
+
+export function withoutPendingClear(items: TranscriptItem[]): TranscriptItem[] {
+  return items.some(isPendingClear) ? items.filter((item) => !isPendingClear(item)) : items
+}
+
 export function useStartOverSend({ asks, send }: { asks: number; send: () => void }) {
   const latest = useRef(send)
   useEffect(() => {
@@ -106,6 +125,7 @@ export function useWorkflowBridge(
   propose = false,
 ): WorkflowBridge {
   const calls = useRef(new Map<string, unknown>())
+  const renames = useRef(new Map<string, unknown>())
   const previews = useRef(new Map<string, PreviewCall>())
   const sent = useRef(new Set<string>())
   const latest = useRef<WorkingCopy | null>(null)
@@ -204,6 +224,12 @@ export function useWorkflowBridge(
         const tool = bareToolName(frame.tool ?? '')
         if (frame.tool_use_id && tool === UPDATE_TOOL) {
           calls.current.set(frame.tool_use_id, frame.args?.artifact_id)
+        } else if (
+          frame.tool_use_id &&
+          tool === SETTINGS_TOOL &&
+          typeof frame.args?.title === 'string'
+        ) {
+          renames.current.set(frame.tool_use_id, frame.args.artifact_id)
         } else if (frame.tool_use_id && proposing && tool === PREVIEW_TOOL) {
           previews.current.set(frame.tool_use_id, {
             artifactId: frame.args?.artifact_id,
@@ -219,6 +245,14 @@ export function useWorkflowBridge(
       if (!id || sent.current.has(id)) return
       if (previews.current.has(id)) {
         handProposal(id, frame)
+        return
+      }
+      if (renames.current.has(id)) {
+        const renamed = renames.current.get(id)
+        renames.current.delete(id)
+        sent.current.add(id)
+        if (!frame.is_error && renamed === artifactId)
+          tell({ type: WORKFLOW_RENAMED_MESSAGE, artifactId })
         return
       }
       if (!calls.current.has(id)) return

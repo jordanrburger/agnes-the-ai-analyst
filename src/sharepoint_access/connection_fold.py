@@ -101,10 +101,7 @@ def apply_split_merge(
     state_diagnostics = sharepoint_connection_merge_repo().apply(target_id=connection_id, sibling_ids=sibling_ids)
 
     extraction_runs = extraction_runs_repo()
-    runs_repointed = {
-        sibling_id: extraction_runs.repoint_connection(from_connection_id=sibling_id, to_connection_id=connection_id)
-        for sibling_id in sibling_ids
-    }
+    runs_repointed = extraction_runs.repoint_connections(sibling_ids, connection_id)
 
     merged_scopes = connection_scopes(owner)
     for sibling_id in sibling_ids:

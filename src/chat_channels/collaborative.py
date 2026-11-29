@@ -84,13 +84,9 @@ def default_guard_rails(title: str) -> str:
 
 def sharing_rules_of(user_id: str) -> str | None:
     try:
-        from src.agent_exchanges.settings import enabled
+        from src.repositories import sharing_rules_repo
 
-        if not enabled():
-            return None
-        from src.repositories import agent_exchanges_repo
-
-        policy = agent_exchanges_repo().policy_get(user_id) or {}
+        policy = sharing_rules_repo().policy_get(user_id) or {}
     except Exception:
         logger.warning("sharing rules unreadable for a guard rail draft", exc_info=True)
         return None

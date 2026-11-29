@@ -1,5 +1,5 @@
 import { Button, ButtonGroup, Progress } from '@keboola/design'
-import { Note, StateView } from '../../patterns'
+import { Note } from '../../patterns'
 import type { DbJobStatus } from './types'
 
 function stepLabel(job: DbJobStatus): string {
@@ -38,9 +38,9 @@ export function JobPanel({ job, cancelling, onCancel, onDismiss }: JobPanelProps
   if (job.status === 'failed') {
     return (
       <>
-        <div role="alert">
-          <StateView state="failed" message={`Migration failed: ${errorMessage(job)}`} />
-        </div>
+        <Note tone="danger" role="alert" heading="Migration failed">
+          {errorMessage(job)}
+        </Note>
         <DismissButton onDismiss={onDismiss} />
       </>
     )

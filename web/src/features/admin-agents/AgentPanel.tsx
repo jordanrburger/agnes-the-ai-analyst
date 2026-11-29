@@ -9,6 +9,7 @@ import {
   ResourceGroup,
   SidePanel,
   StatusMark,
+  LoadFailed,
   StateView,
   Timestamp,
   type ResourceKind,
@@ -23,7 +24,6 @@ import { adminAgentStatus, agentName } from './columns'
 import { PendingBlock, firstName, ownerLabel } from './PendingBlock'
 import type { AdminAgentRow, AdminAgentShare, AgentShareEvent, AgentShareHistory } from './types'
 import { pluralize } from '../../patterns/pluralize'
-import { humanError } from '../../api/errorMessages'
 
 export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -272,13 +272,7 @@ export function History({
   exclude?: (event: AgentShareEvent) => boolean
 }) {
   if (query.isPending) return <StateView state="loading" message="Loading history…" />
-  if (query.isError)
-    return (
-      <StateView
-        state="failed"
-        message={`Could not load the history: ${humanError(query.error)}`}
-      />
-    )
+  if (query.isError) return <LoadFailed what="the history" query={query} />
   // Oldest first, so it reads as a story; an ask sorts before its decision when they tie.
   const rank = (e: AgentShareEvent) => (e.kind === 'requested' ? 0 : 1)
   const events = query.data.events

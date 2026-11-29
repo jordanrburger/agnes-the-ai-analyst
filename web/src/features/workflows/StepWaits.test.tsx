@@ -76,19 +76,38 @@ describe('A step that waits on the run page', () => {
   })
 
   it('approves the action that waits for the viewer from its step', async () => {
+    const planned = {
+      id: 'inv-notify',
+      run_id: RUN_LIVE.id,
+      step_run_id: 'sr-notify',
+      contract_name: 'slack.post_message',
+      effect: 'write',
+      state: 'planned',
+      attempts: [],
+      receipts: [],
+    }
     renderAt(RUN_PAGE, {
-      'GET /api/workflow-runs/run-live': runWith({
-        id: 'sr-notify',
-        step_path: 'notify',
-        state: 'waiting_for_approval',
-        decision: { waiting: 'approval', detail: { approval_id: APPROVAL.id } },
-        waits_for: { kind: 'approval', who: 'person', name: 'Tester', you: true },
-      }),
+      'GET /api/workflow-runs/run-live': () =>
+        json({
+          ...RUN_LIVE_DETAIL,
+          invocations: [planned],
+          steps: [
+            {
+              ...STEP,
+              id: 'sr-notify',
+              step_path: 'notify',
+              state: 'waiting_for_approval',
+              decision: { waiting: 'approval', detail: { approval_id: APPROVAL.id } },
+              waits_for: { kind: 'approval', who: 'person', name: 'Tester', you: true },
+            },
+          ],
+        }),
       [`POST /api/workflow-approvals/${APPROVAL.id}/decision`]: () =>
         json({ id: APPROVAL.id, state: 'approved', already_decided: false }),
     })
     const steps = await screen.findByRole('list', { name: 'Steps of this run' })
     fireEvent.click(await within(steps).findByRole('button', { name: 'Approve' }))
+    expect(screen.queryByLabelText('slack.post_message receipts')).toBeNull()
     const dialog = await screen.findByRole('dialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Approve' }))
     await waitFor(() =>

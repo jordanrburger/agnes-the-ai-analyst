@@ -73,6 +73,9 @@ export const cardDetail = (card: ConnectionCard): string => {
   }
 }
 
+export const oauthHint = (card: ConnectionCard): string =>
+  `${card.name} can sign people in with their own account, so nobody has to paste a token. Set it up in MCP sources.`
+
 export const offerState = (offer: ConnectionOffer, agentName: string, mine = false): string => {
   if (offer.attached && !mine) return `${agentName} already uses it`
   switch (offer.state) {

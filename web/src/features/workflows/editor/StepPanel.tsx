@@ -186,6 +186,7 @@ export function StepPanel({
   toolGaps,
   agentAnswers,
   dataSources,
+  boundNames,
 }: {
   target: PanelTarget
   editor: StepPanelEditor
@@ -210,6 +211,7 @@ export function StepPanel({
   toolGaps?: ToolGaps
   agentAnswers?: ReadonlyMap<string, AgentAnswer>
   dataSources?: DataSourceChoices
+  boundNames?: ReadonlyMap<string, string>
 }) {
   const definition = useMemo(() => editor.preview?.definition ?? {}, [editor.preview])
   const stepName = target.kind === 'step' ? target.name : null
@@ -311,7 +313,7 @@ export function StepPanel({
   )
   if (!body) return null
   const words = part === null ? null : PANEL_WORDS[part]
-  const title = stepName === null ? (words?.title ?? 'Workflow') : stepLabel(stepName, body)
+  const heading = stepName === null ? (words?.title ?? 'Workflow') : stepLabel(stepName, body)
   const contract = body ? contracts.get(str(body.call) || str(body.action)) : undefined
   const kindLabel = kind !== null ? (catalogue?.kinds[kind]?.label ?? 'Step') : null
   const kindWords =
@@ -333,7 +335,7 @@ export function StepPanel({
       onOpenChange={(open) => {
         if (!open) onClose()
       }}
-      title={title}
+      title={heading}
       subtitle={subtitle}
       bar={menu && menu.length > 0 ? { menu } : undefined}
       closeLabel={
@@ -372,7 +374,7 @@ export function StepPanel({
               <PanelForm
                 key={`${targetKey(target)}:${group.id}:${editor.revision}:${structure?.key ?? ''}`}
                 sectionId={group.title === null ? sectionId : `${sectionId}-${group.id}`}
-                title={group.title ?? title}
+                title={group.title ?? heading}
                 controls={group.controls}
                 source={body}
                 forms={forms}
@@ -406,6 +408,7 @@ export function StepPanel({
           definition={definition}
           tools={readOnly ? undefined : bindings}
           placed={placed}
+          names={boundNames}
         />
       ) : null}
       {pickTable && dataSources ? (

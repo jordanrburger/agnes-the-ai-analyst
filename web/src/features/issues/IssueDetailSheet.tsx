@@ -1,20 +1,13 @@
 import { hostedIn } from '../../patterns/leaveGuard'
 import { lazy, Suspense, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import {
-  Alert,
-  Badge,
-  Button,
-  ButtonInline,
-  FileUpload,
-  Link,
-  Skeleton,
-  TooltipProvider,
-} from '@keboola/design'
+import { Alert, Badge, Button, ButtonInline, FileUpload, TooltipProvider } from '@keboola/design'
 import {
   AppLink,
   ConfirmAction,
   ExpandableImage,
   FactList,
+  LoadFailed,
+  type FailedQuery,
   Note,
   StateView,
   StatusMark,
@@ -48,6 +41,7 @@ import { isInlineImage, uploadUrl } from './uploads'
 import { useReplyFileDrop } from './useReplyFileDrop'
 import { PersonName } from './PersonName'
 import { reporterEmail, reporterName, viaSuffix } from './via'
+import { TEXT_LINK } from '../../patterns/textLink'
 
 hostedIn('SidePanel')
 
@@ -116,9 +110,9 @@ function contextFacts(detail: IssueDetail): Fact[] {
     facts.push({
       label: 'Page',
       value: isWebUrl(detail.page_url) ? (
-        <Link href={detail.page_url} target="_blank" rel="noopener noreferrer">
+        <AppLink href={detail.page_url} external className={TEXT_LINK}>
           {detail.page_url}
-        </Link>
+        </AppLink>
       ) : (
         detail.page_url
       ),
@@ -196,9 +190,9 @@ function UploadItem({
   const file = isInlineImage(upload.media_type) ? (
     <ExpandableImage src={href} alt={upload.filename} style={UPLOAD_IMG} />
   ) : (
-    <Link href={href} download={upload.filename} style={UPLOAD_LINK}>
+    <AppLink href={href} download={upload.filename} style={UPLOAD_LINK} className={TEXT_LINK}>
       {upload.filename}
-    </Link>
+    </AppLink>
   )
   if (!upload.deletable) return file
   return (
@@ -422,7 +416,7 @@ function AnswerHoldNote({
 export interface IssueDetailSheetBodyProps {
   detail: IssueDetail | undefined
   loading: boolean
-  error: string | null
+  failed: FailedQuery | null
   composer: CommentComposer
   viewer?: IssueViewer
   adminPanel?: ReactNode
@@ -436,7 +430,7 @@ export interface IssueDetailSheetBodyProps {
 export function IssueDetailSheetBody({
   detail,
   loading,
-  error,
+  failed,
   composer,
   viewer = 'reporter',
   adminPanel,
@@ -451,7 +445,7 @@ export function IssueDetailSheetBody({
   const dropZone = useRef<HTMLDivElement>(null)
   const replyDrop = useReplyFileDrop(composer.attachments.onPick, dropZone)
 
-  if (error && !detail) return <StateView state="failed" message={'Failed to load: ' + error} />
+  if (failed && !detail) return <LoadFailed what="this report" query={failed} />
   if (loading || !detail) return <StateView state="loading" message="Loading…" />
 
   const facts = contextFacts(detail)
@@ -585,7 +579,7 @@ export function IssueDetailSheetBody({
             }}
             {...replyDrop.form}
           >
-            <Suspense fallback={<Skeleton height="2xl" count={2} />}>
+            <Suspense fallback={<StateView state="loading" message="Loading the editor…" />}>
               <IssueCommentEditor
                 id="issue-comment-draft"
                 label={reply ? 'Reply' : 'Add a comment'}

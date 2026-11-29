@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0683_chat_message_reactions"
+  ],
+  "stamp": "0684_data_apps_stop_paused_after"
+}

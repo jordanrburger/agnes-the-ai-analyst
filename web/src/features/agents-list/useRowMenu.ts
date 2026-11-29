@@ -1,5 +1,7 @@
-import { useState, type MouseEvent } from 'react'
+import { useState, type KeyboardEvent, type MouseEvent } from 'react'
 import type { OverflowMenuItem } from '../../patterns'
+
+export const ROW_MENU_KEYS = 'Shift+F10 ContextMenu'
 
 export function useRowMenu(menu: OverflowMenuItem[]) {
   const [open, setOpen] = useState(false)
@@ -15,5 +17,11 @@ export function useRowMenu(menu: OverflowMenuItem[]) {
     event.preventDefault()
     setOpen(true)
   }
-  return { items, open, setOpen, onContextMenu }
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (items.length === 0) return
+    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+    event.preventDefault()
+    setOpen(true)
+  }
+  return { items, open, setOpen, onContextMenu, onKeyDown }
 }

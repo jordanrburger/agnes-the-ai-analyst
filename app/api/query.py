@@ -2197,6 +2197,26 @@ def _arm_query_deadline(analytics, timeout_s: float | None):
     return arm_query_deadline(analytics, timeout_s)
 
 
+class _StepTimings:
+    def __init__(self, started: float) -> None:
+        self._last = started
+        self._cpu_started = time.thread_time()
+        self._seconds: dict[str, float] = {}
+
+    def lap(self, step: str) -> None:
+        now = time.monotonic()
+        self._seconds[step] = self._seconds.get(step, 0.0) + max(0.0, now - self._last)
+        self._last = now
+
+    def skip(self) -> None:
+        self._last = time.monotonic()
+
+    def audit_params(self) -> dict[str, int]:
+        params = {step: int(seconds * 1000) for step, seconds in self._seconds.items()}
+        params["thread_cpu_ms"] = max(0, int((time.thread_time() - self._cpu_started) * 1000))
+        return params
+
+
 def _remaining_deadline(timeout_s: float | None, started: float) -> float | None:
     if not timeout_s or timeout_s <= 0:
         return None
@@ -2374,7 +2394,10 @@ def _dry_run_report(
     service_bq,
 ) -> "QueryDryRunResponse":
     cap_bytes = _default_remote_query_cap_bytes()
-    report = QueryDryRunResponse(engine="duckdb", row_scope=row_scope_payload(policied_table_ids))
+    report = QueryDryRunResponse(
+        engine="duckdb",
+        row_scope=row_scope_payload(policied_table_ids, policy_restricted_tables(policied_table_ids, user, conn)),
+    )
     if dbx_plan is not None:
         report.engine = "databricks"
         report.estimated_bytes_note = _DRY_RUN_NOTE_DATABRICKS
@@ -2601,6 +2624,7 @@ def run_catalog_query(
     shared_identity: bool = False,
     dry_run: bool = False,
     inputs: Mapping[str, query_inputs.InputRelation] | None = None,
+    semantic_advisory: bool = True,
 ) -> QueryResult:
     """Run ONE catalog statement under ``user``'s authority.
 
@@ -2628,11 +2652,14 @@ def run_catalog_query(
     if inputs and find_internal_refs(sql):
         raise _inputs_not_local()
     _t0 = time.monotonic()
+    _steps = _StepTimings(_t0)
     allowed = _allowed_tables_for_gates(user, conn)
     input_names = query_inputs.names(inputs)
     loaded: list[str] = []
+    _steps.lap("access_ms")
     try:
         analytics = get_analytics_db_readonly(attach_remote=False)
+        _steps.lap("connect_ms")
     except Exception:
         if not find_internal_refs(sql):
             raise
@@ -2655,7 +2682,9 @@ def run_catalog_query(
             if inputs and (bq_routing.databricks or bq_routing.pushes_down):
                 raise _inputs_not_local()
             if inputs:
+                _steps.lap("gate_ms")
                 loaded = query_inputs.register(analytics, inputs)
+                _steps.lap("inputs_ms")
             local_gate = _run_sql_gate(
                 sql,
                 analytics=analytics,
@@ -2678,6 +2707,7 @@ def run_catalog_query(
             _t0=_t0,
             dry_run=dry_run,
         )
+        _steps.lap("gate_ms")
     except BaseException:
         _release_analytics(analytics, loaded)
         raise
@@ -2686,6 +2716,7 @@ def run_catalog_query(
         return internal_result
 
     _deadline = _arm_query_deadline(analytics, timeout_s)
+    _steps.skip()
     # Track whether this query touched BQ-remote tables (set below in _bq_guardrail_inputs).
     # Used for audit action selection (query.remote vs query.local) and bytes_scanned.
     _dry_run_set: list = []
@@ -2873,6 +2904,7 @@ def run_catalog_query(
             if dry_run_set
             else contextlib.nullcontext()
         )
+        _steps.lap("access_ms")
         with bq_references.statement_scope(), guard as _guard_bytes:
             if dry_run:
                 report = _dry_run_report(
@@ -3076,6 +3108,7 @@ def run_catalog_query(
                     except Exception:
                         logger.warning("quota record_bytes failed for user=%s", user_id)
                     _maybe_charge_chat_session_bq_budget(http_request, total_bq_bytes)
+        _steps.lap("execute_ms")
 
         # Convert to serializable types
         serializable_rows = []
@@ -3083,6 +3116,7 @@ def run_catalog_query(
             serializable_rows.append(
                 [str(v) if v is not None and not isinstance(v, (int, float, bool, str)) else v for v in row]
             )
+        _steps.lap("serialize_ms")
         # bytes_scanned from _dry_run_set (pinned to entry 0 after _bq_quota_and_cap_guard).
         # Computed before building the response so it can be surfaced to
         # REST/CLI/MCP consumers; ``None`` for local queries (no BQ tables).
@@ -3114,6 +3148,7 @@ def run_catalog_query(
                 policied_table_ids, restricted=policy_restricted_tables(policied_table_ids, user, conn)
             ),
         )
+        _steps.lap("access_ms")
         # Soft-enforce semantic check (consumption loop): the statement ran
         # and the rows are already in `response`, so nothing below can change
         # the answer -- only add a qualification to it. Placed AFTER execution
@@ -3125,22 +3160,16 @@ def run_catalog_query(
         # statement (see its declaration above), so `locally_executable`
         # means "the metric has an expression for the engine that produced
         # these numbers" rather than a guess from which tables were named.
-        try:
-            from app.api.semantic_models import semantic_validation_for_query
+        if semantic_advisory:
+            try:
+                from app.api.semantic_models import semantic_validation_for_query
 
-            response.semantic_validation = semantic_validation_for_query(
-                request.sql, user, conn, target_engine=_executed_engine
-            )
-        except Exception as exc:
-            # Never let an advisory break a delivered result -- a half-migrated
-            # database, an unreadable document, or a validator bug must cost
-            # the caller the warning, not the query.
-            #
-            # WARNING, not exception(): every failure mode here is systemic
-            # (schema, document, validator), so it fires on EVERY query — a
-            # per-query traceback buries the logs it is meant to explain. The
-            # message is carried so the line is still actionable.
-            logger.warning("semantic validation failed for query; returning the result without it: %s", exc)
+                response.semantic_validation = semantic_validation_for_query(
+                    request.sql, user, conn, target_engine=_executed_engine
+                )
+            except Exception as exc:
+                logger.warning("semantic validation failed for query; returning the result without it: %s", exc)
+            _steps.lap("validate_ms")
         # Determine action: remote when an external engine ran the statement
         # (BQ dry-run set non-empty, or a Databricks plan executed), local
         # otherwise. One audit action for both engines — the engine itself is
@@ -3156,6 +3185,7 @@ def run_catalog_query(
             "bq_job_id": None,
             "rows_returned": len(serializable_rows),
             "duration_ms": int((time.monotonic() - _t0) * 1000),
+            **_steps.audit_params(),
         }
         if _passthrough is not None:
             _audit_params["credential"] = "delegated"
@@ -3178,9 +3208,7 @@ def run_catalog_query(
         if refusal.reason == "protected_in_source":
             from app.services.restricted_tables import annotate_source_refusal
 
-            annotate_source_refusal(
-                refusal, user, [str(r['id']) for r in _bigquery_rows_in(_bq_referenced)], conn
-            )
+            annotate_source_refusal(refusal, user, [str(r["id"]) for r in _bigquery_rows_in(_bq_referenced)], conn)
         _first_table = _first_table_from_sql(request.sql)
         _resource = (f"table:{_first_table}" if _first_table else "adhoc")[:256]
         try:

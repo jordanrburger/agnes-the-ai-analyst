@@ -61,7 +61,10 @@ export function runMark(run: Pick<WorkflowRun, 'state' | 'cancel_requested_at'>)
   }
 }
 
-type StepLike = Pick<RunStep, 'state'> & { decision?: RunStep['decision'] }
+type StepLike = Pick<RunStep, 'state'> & {
+  decision?: RunStep['decision']
+  waits_for?: RunStep['waits_for']
+}
 
 export function stepState(step: StepLike): string {
   return step.state === 'failed' && step.decision?.cancelled === true ? 'cancelled' : step.state
@@ -136,13 +139,25 @@ export function jobRunLine(ref: JobRunRef): string {
 }
 
 const ENDED_BADLY = new Set(['failed', 'blocked'])
+const LIVE = new Set(['queued', 'running', 'waiting_for_approval'])
 
-export function endedBadlyKey(runs: readonly Pick<WorkflowRun, 'id' | 'state'>[]): string {
+function statesKey(
+  runs: readonly Pick<WorkflowRun, 'id' | 'state'>[],
+  states: ReadonlySet<string>,
+): string {
   return runs
-    .filter((run) => ENDED_BADLY.has(run.state))
+    .filter((run) => states.has(run.state))
     .map((run) => `${run.id}:${run.state}`)
     .sort()
     .join(',')
+}
+
+export function endedBadlyKey(runs: readonly Pick<WorkflowRun, 'id' | 'state'>[]): string {
+  return statesKey(runs, ENDED_BADLY)
+}
+
+export function liveRunsKey(runs: readonly Pick<WorkflowRun, 'id' | 'state'>[]): string {
+  return statesKey(runs, LIVE)
 }
 
 export function endedBadly(state: string | undefined): boolean {
@@ -150,6 +165,9 @@ export function endedBadly(state: string | undefined): boolean {
 }
 
 export function stepMark(step: StepLike): Mark {
+  if (step.waits_for && stepState(step) === 'running') {
+    return { tone: 'needs-you', label: STATUS_WORDS['needs-you'] }
+  }
   switch (stepState(step)) {
     case 'pending':
     case 'skipped':

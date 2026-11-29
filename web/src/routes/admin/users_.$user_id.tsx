@@ -6,6 +6,7 @@ import {
   ConfirmAction,
   DetailPage,
   formatUsd,
+  LoadFailed,
   type DetailSection,
   type OverflowMenuItem,
 } from '../../patterns'
@@ -255,6 +256,7 @@ function AdminUserDetailRoute() {
     clearTopup.isPending
 
   const viewAs = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: () => client.viewAs(user_id, `/admin/users/${encodeURIComponent(user_id)}#library`),
     onSuccess: ({ redirect }) => {
       try {
@@ -378,7 +380,7 @@ function AdminUserDetailRoute() {
         )
       }
       loading="Loading person…"
-      failed={<StateView state="failed" message="Failed to load this person." />}
+      failed={<LoadFailed what="this person" query={query} />}
       notFound={<StateView state="not_found" message="This person no longer exists." />}
     >
       {query.data && (

@@ -97,7 +97,7 @@ def credited_user(record: ConversationRecord, turn_ids: Sequence[int]) -> str | 
     authors = {
         record.messages[i].author_user_id if record.messages[i].by_other_person else record.user_id
         for i in turn_ids
-        if 0 <= i < len(record.messages) and record.messages[i].role == "user"
+        if 0 <= i < len(record.messages) and record.messages[i].role == "user" and not record.messages[i].by_agent
     }
     authors.discard(None)
     return authors.pop() if len(authors) == 1 else record.user_id
@@ -110,7 +110,7 @@ def sole_author(record: ConversationRecord, turn_ids: Sequence[int]) -> str | No
         if not 0 <= i < len(record.messages):
             return None
         message = record.messages[i]
-        if message.role != "user" or message.by_other_person:
+        if message.role != "user" or message.by_other_person or message.by_agent:
             return None
     return record.user_id
 
@@ -272,7 +272,13 @@ def matched_span(quote: str, text: str) -> str | None:
 def _user_turn_order(record: ConversationRecord, ref: KnowledgeSignalRef) -> list[int]:
     near = excerpt_indices(ref.turn_ids, len(record.messages))
     ordered = list(dict.fromkeys([*near, *range(len(record.messages))]))
-    return [i for i in ordered if record.messages[i].role == "user" and (record.messages[i].content or "").strip()]
+    return [
+        i
+        for i in ordered
+        if record.messages[i].role == "user"
+        and not record.messages[i].by_agent
+        and (record.messages[i].content or "").strip()
+    ]
 
 
 def _trimmed(text: str) -> str:
@@ -343,7 +349,9 @@ def _quote_problem(record: ConversationRecord, ref: KnowledgeSignalRef, quote: s
     quoted = [i for i in indices if collapsed_quote in _collapse(record.messages[i].content)]
     if not quoted:
         return "quote_not_in_excerpt"
-    if ref.kind in USER_EVIDENCE_KINDS and not any(record.messages[i].role == "user" for i in quoted):
+    if ref.kind in USER_EVIDENCE_KINDS and not any(
+        record.messages[i].role == "user" and not record.messages[i].by_agent for i in quoted
+    ):
         return "quote_not_in_user_turn"
     return None
 

@@ -1,10 +1,8 @@
-"""A delegate child's depth survives on its row (migration 0177, Postgres-only).
+"""A child session's depth survives on its row (migration 0177, Postgres-only).
 
-Postgres twin of ``tests/test_formal_chat_turn_delegation_depth.py``: there
-the DuckDB app-state backend has no column and a rebuild in a new process
-fails closed; here the depth is read back from ``chat_sessions`` by every
-rebuild, so a delegate child stays at depth 1 and an ordinary session keeps
-its one hop across a restart.
+The depth is read back from ``chat_sessions`` by every rebuild, so a session
+opened in another agent's conversation stays at its depth and an ordinary
+session stays at 0 across a restart.
 """
 
 from __future__ import annotations
@@ -71,11 +69,12 @@ def test_the_backfill_leaves_only_pre_existing_agent_api_rows_unknown(pg_engine)
     assert depths == {"s_web": 0, "s_api": 0, "s_agent": None}
 
 
-def test_a_delegate_child_rebuilt_by_a_new_process_reads_its_depth_back(chat_repo, tmp_path):
+def test_a_child_session_rebuilt_by_a_new_process_reads_its_depth_back(chat_repo, tmp_path):
     from app.chat.workdir import WorkdirManager
     from app.coordination.factory import reset_coordination_for_tests
     from tests.chat_fakes import FakeProvider, FakeWS, _wait_until
-    from tests.test_formal_chat_turn_delegation_depth import _delegation_reason, _mgr
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager
 
     reset_coordination_for_tests()
     bundled = tmp_path / "bundled"
@@ -91,18 +90,27 @@ def test_a_delegate_child_rebuilt_by_a_new_process_reads_its_depth_back(chat_rep
         get_template_status=lambda: None,
     )
     provider = FakeProvider()
-    mgr1 = _mgr(chat_repo, workdir_mgr, provider)
+
+    def _mgr():
+        return ChatManager(
+            provider=provider,
+            workdir_mgr=workdir_mgr,
+            repo=chat_repo,
+            config=ChatConfig(enabled=True, concurrency_per_user=5, provider="docker"),
+        )
+
+    mgr1 = _mgr()
 
     async def _run():
         child = await mgr1.create_session(user_email="u@x", surface=Surface.API, delegation_depth=1)
         plain = await mgr1.create_session(user_email="u@x", surface=Surface.API)
         # A new process: nothing in memory, only the rows.
-        mgr2 = _mgr(chat_repo, workdir_mgr, provider)
+        mgr2 = _mgr()
         results = {}
         for s in (child, plain):
             await mgr2.attach(s.id, FakeWS())
             await _wait_until(lambda s=s: s.id in mgr2._live)
-            results[s.id] = (mgr2._live[s.id].delegation_depth, await _delegation_reason(mgr2, s.id))
+            results[s.id] = mgr2._live[s.id].delegation_depth
             await mgr2.kill(s.id, reason="test_done")
         return results[child.id], results[plain.id]
 
@@ -110,8 +118,7 @@ def test_a_delegate_child_rebuilt_by_a_new_process_reads_its_depth_back(chat_rep
         child_result, plain_result = asyncio.run(_run())
     finally:
         reset_coordination_for_tests()
-    assert child_result == (1, "depth_exceeded")
-    assert plain_result[0] == 0 and plain_result[1].startswith("passed_guards"), plain_result
+    assert (child_result, plain_result) == (1, 0)
 
 
 def test_a_pre_0177_row_of_unknown_depth_is_refused_only_if_it_could_be_a_child(chat_repo, pg_engine):

@@ -1594,6 +1594,11 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.topic.update": AuditEvent(
         "agent.topic.update", "mutation", "A person renamed, closed or reopened a topic with an agent."
     ),
+    "agent.message.send": AuditEvent(
+        "agent.message.send",
+        "mutation",
+        "A running agent sent a message to another agent's conversation, to be answered asynchronously.",
+    ),
     "agent.thread.post": AuditEvent(
         "agent.thread.post",
         "mutation",
@@ -2473,7 +2478,13 @@ CATALOG: dict[str, AuditEvent] = {
     "agent_schedule_proposals.create": AuditEvent(
         "agent_schedule_proposals.create",
         "mutation",
-        "An agent proposed a recurring run in its owner's live chat; nothing is scheduled until the owner confirms it.",
+        "An agent proposed a change to its recurring runs in its owner's live web chat; it waits for the owner's "
+        "confirmation, or is applied at once when the owner's approval level allows it.",
+    ),
+    "agent_schedule_proposals.undo": AuditEvent(
+        "agent_schedule_proposals.undo",
+        "mutation",
+        "An owner undid a schedule change that their agent had applied or they had confirmed.",
     ),
     "agent_schedule_proposals.decline": AuditEvent(
         "agent_schedule_proposals.decline",
@@ -2632,6 +2643,9 @@ CATALOG: dict[str, AuditEvent] = {
         "chat.session.model_set", "mutation", "The model a person chose for a chat session was set or cleared."
     ),
     "chat.feedback": AuditEvent("chat.feedback", "mutation", "A user rated one chat turn (thumbs up/down)."),
+    "chat.reaction.set": AuditEvent(
+        "chat.reaction.set", "mutation", "A user reacted to one bubble of an agent's answer, or took the reaction back."
+    ),
     "chat.copresence.fork": AuditEvent(
         "chat.copresence.fork", "mutation", "A shared chat session was forked into the caller's own copy."
     ),
@@ -6286,6 +6300,12 @@ CATALOG: dict[str, AuditEvent] = {
         "adoption.user_detail",
         "read",
         "An admin read one person's adoption detail (daily trend, skills or tools they used).",
+    ),
+    "adoption.usage_report": AuditEvent(
+        "adoption.usage_report",
+        "read",
+        "An admin read every person's tokens, prompts, sessions and cost for a date range "
+        "(params name the range and grouping).",
     ),
     "identity.protected": AuditEvent(
         "identity.protected",

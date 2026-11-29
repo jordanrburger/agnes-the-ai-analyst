@@ -1375,12 +1375,6 @@ def get_admin_apps_status_marks_enabled() -> bool:
     return bool(switch_value("admin_apps_status_marks"))
 
 
-def get_mutation_success_toast_enabled() -> bool:
-    from app.switches import switch_value
-
-    return bool(switch_value("mutation_success_toast"))
-
-
 def get_agent_first_prompts_enabled() -> bool:
     from app.switches import switch_value
 
@@ -2867,6 +2861,7 @@ _DATA_APPS_ENV_DEFAULTS = {
     "default_cpus": 1.0,
     "max_apps_per_user": 3,
     "max_idle_timeout_s": 172800,
+    "stop_paused_after_s": 14400,
     # Mirrors `app/api/data_apps.py::_CONFIG_DEFAULTS` — read-only rootfs off
     # by default (its tmpfs list is unverified against the shipped runtime
     # image), fork-bomb ceiling on.
@@ -3370,6 +3365,14 @@ def get_jobs_retention_days() -> int:
         return max(0, int(val))
     except (TypeError, ValueError):
         return 30
+
+
+def get_extraction_runs_retention_days() -> int:
+    val = get_value("retention", "extraction_runs_days", default=90)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 90
 
 
 def get_collections_search_max_chunks() -> int:

@@ -58,7 +58,7 @@ container_env_as_tags: {}
 # today — but turning any of them on brings the oneshot containers back with
 # it, and the exclusion would have to be restated for that surface.
 container_exclude_metrics:
-  - "name:^agnes-(migrate|data-migrate|kai-agent-migrate|extract)-[0-9]+$"
+  - "name:^agnes-(migrate|data-migrate|extract)-[0-9]+$"
 exclude_pause_container: true
 
 bind_host: 127.0.0.1

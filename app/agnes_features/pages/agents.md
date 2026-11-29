@@ -62,9 +62,6 @@ the channel allowed by an admin.
 **Talk to it by voice** · Experimental [voice_calls] — Call an agent in the browser or by
 phone. See [Chat with Agnes](/features/ask-agnes).
 
-**Hand off a sub-task** · Available — An agent can pass one request to
-another agent you may run, which works as you.
-
 ### Work on a schedule
 
 **Schedules** · Available — Every few hours, daily at set times, or on chosen
@@ -199,10 +196,6 @@ schedules, triggers and artifact watches become durable `agent_run` jobs that
 the gateway hosting the session completes when the turn ends, instead of a
 worker slot waiting for the answer. Postgres with chat on; turn it on only
 once every gateway and worker runs a release that consumes those jobs.
-
-**Delegation is depth-1 and runs as the caller.** When agent A delegates,
-agent B starts as a fresh child conversation under the original caller's
-identity. A child cannot delegate again, and a turn delegates at most once.
 
 **Triggers are signed and rate-limited.** Each trigger has its own URL, a
 signing secret shown once, a prompt template, event and payload filters and an

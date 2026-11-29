@@ -22,11 +22,13 @@ export type AccessQuery = {
   isPending: boolean
   isError: boolean
   error: unknown
+  refetch: () => unknown
 }
 
 function ElevationBody({ profile, api }: { profile: Profile; api: MeProfileApi }) {
   const paused = profile.elevation_paused
   const toggle = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: () => api.setElevation(!paused),
     onSuccess: () => {
       window.location.reload()

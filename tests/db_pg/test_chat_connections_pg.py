@@ -13,9 +13,10 @@ pytestmark = pytest.mark.pg_only
 
 SIGNED_IN = "src_crm"
 OTHER_TEAM = "src_payroll"
+TOKEN_TWIN = "src_crm_token"
 
 
-def _source(source_id: str, *members: str) -> str:
+def _source(source_id: str, *members: str, auth_method: str = "oauth", url: str | None = None) -> str:
     from src.repositories import (
         mcp_source_oauth_clients_repo,
         mcp_sources_repo,
@@ -29,8 +30,8 @@ def _source(source_id: str, *members: str) -> str:
         id=source_id,
         name=source_id.removeprefix("src_"),
         transport="http",
-        url=f"https://{source_id}.example.com/mcp",
-        auth_method="oauth",
+        url=url or f"https://{source_id}.example.com/mcp",
+        auth_method=auth_method,
         scope="per_user",
     )
     tool_registry_repo().upsert(
@@ -108,6 +109,9 @@ def test_the_agent_offers_the_next_step_for_each_case(world):
     connect = _card(world, session, source_id=SIGNED_IN)
     assert connect["kind"] == "connect" and connect["attach"] is True
     assert parse_qs(urlparse(connect["href"]).query) == {"origin": ["chat"], "session": [session.id]}
+    _source(TOKEN_TWIN, "owner1", auth_method="bearer", url=f"https://{SIGNED_IN}.example.com/mcp")
+    token = _card(world, session, source_id=TOKEN_TWIN)
+    assert (token["kind"], token["redirect"], token["oauth_setup_href"]) == ("connect", False, None)
     assert _card(world, session, service="payroll")["kind"] == "request_access"
     unknown = _card(world, session, service="Notion")
     assert (unknown["kind"], unknown["admin"], unknown["href"]) == ("not_registered", False, "/admin/mcp-sources")
@@ -283,6 +287,11 @@ def test_an_admin_sees_in_the_browser_what_their_chat_can_use_and_lets_themselve
     )
     assert approved.status_code == 200, approved.text
     assert in_browser()["kind"] == "connect"
+    _source(TOKEN_TWIN, "admin1", auth_method="bearer", url=f"https://{SIGNED_IN}.example.com/mcp")
+    token = world.client.get(
+        "/api/v1/chat-connections/card", params={"source_id": TOKEN_TWIN, "session": session.id}, headers=admin
+    ).json()
+    assert (token["kind"], token["redirect"], token["oauth_setup_href"]) == ("connect", False, setup)
 
 
 def test_the_owner_attaches_a_connection_from_a_terminal_but_no_connector_or_agent_run_can(world):

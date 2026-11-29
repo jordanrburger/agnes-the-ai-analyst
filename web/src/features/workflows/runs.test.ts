@@ -7,6 +7,7 @@ import {
   money,
   plainRunError,
   startedBy,
+  stepMark,
   stepName,
 } from './runs'
 
@@ -23,6 +24,15 @@ describe('money', () => {
     expect(money('-0.2')).toBe('-$0.20')
     expect(money('NaN')).toBe('$NaN')
     expect(money('0.99995')).toBe('$1.00')
+  })
+})
+
+describe('a step that waits for a person', () => {
+  it('needs you, like an approval, instead of running', () => {
+    const wait = { kind: 'question', who: 'person', name: null, you: true } as const
+    expect(stepMark({ state: 'running', waits_for: wait }).label).toBe('Needs you')
+    expect(stepMark({ state: 'waiting_for_approval' }).label).toBe('Needs you')
+    expect(stepMark({ state: 'running' }).label).toBe('Running')
   })
 })
 

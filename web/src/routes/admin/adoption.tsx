@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import {
   ADOPTION_WINDOWS,
   adoptionApi,
@@ -8,15 +8,18 @@ import {
   type AdoptionWindow,
 } from '../../features/admin-adoption/api'
 import { adoptionSections } from '../../features/admin-adoption/sections'
-import { DetailPage, StateView } from '../../patterns'
+import { DetailPage, LoadFailed, StateView } from '../../patterns'
+import { termParams, useUrlSearchTerm } from '../../patterns/listState'
 
-type AdoptionSearch = { window?: AdoptionWindow }
+type AdoptionSearch = { window?: AdoptionWindow; people_q?: string; skills_q?: string }
 
 export const Route = createFileRoute('/admin/adoption')({
-  validateSearch: (raw: Record<string, unknown>): AdoptionSearch =>
-    ADOPTION_WINDOWS.includes(raw.window as AdoptionWindow)
-      ? { window: raw.window as AdoptionWindow }
-      : { window: undefined },
+  validateSearch: (raw: Record<string, unknown>): AdoptionSearch => ({
+    ...termParams(raw, ['people_q', 'skills_q']),
+    window: ADOPTION_WINDOWS.includes(raw.window as AdoptionWindow)
+      ? (raw.window as AdoptionWindow)
+      : undefined,
+  }),
   component: AdminAdoptionRoute,
 })
 
@@ -24,8 +27,8 @@ function AdminAdoptionRoute() {
   const { window = '7d' } = Route.useSearch()
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
-  const [term, setTerm] = useState('')
-  const [skillTerm, setSkillTerm] = useState('')
+  const { term, setTerm, committed: committedTerm } = useUrlSearchTerm('people_q')
+  const { term: skillTerm, setTerm: setSkillTerm } = useUrlSearchTerm('skills_q')
   const query = useQuery({
     queryKey: ['admin-adoption', 'kpis', window],
     queryFn: () => adoptionApi(api).kpis(window),
@@ -48,16 +51,18 @@ function AdminAdoptionRoute() {
         adoptionSections(kpis, {
           api,
           window,
-          onWindowChange: (value) => navigate({ resetScroll: false, search: { window: value } }),
+          onWindowChange: (value) =>
+            navigate({ resetScroll: false, search: (prev) => ({ ...prev, window: value }) }),
           term,
           setTerm,
+          committedTerm,
           skillTerm,
           setSkillTerm,
         })
       }
       wide
       loading="Loading adoption…"
-      failed={<StateView state="failed" message="Failed to load adoption." />}
+      failed={<LoadFailed what="adoption data" query={query} />}
       notFound={<StateView state="not_found" message="Adoption is not available." />}
     />
   )

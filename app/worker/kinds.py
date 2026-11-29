@@ -1164,6 +1164,11 @@ _AGENT_RUN_START_LEASE_S = 120
 #: module owns the source of truth for it.
 CONCURRENCY_CAP_ERROR_PREFIX = "concurrency_cap: "
 
+UNDELIVERED_PROMPT_ERROR = (
+    "Agnes could not confirm that the agent received the prompt. Check the agent's conversation before "
+    "starting it again, so the work is not done twice."
+)
+
 #: Prefix marking a `_run_agent_response` failure as a `response_format`
 #: schema-validation failure (V1b Task 7, C13). Duplicated (not imported)
 #: into `app/api/agent_runtime.py::_serialize_error` — same rationale as
@@ -1247,6 +1252,12 @@ def _agent_response_job_timeout_seconds(agent_id: str | None = None) -> int:
         return _DEFAULT_AGENT_RESPONSE_JOB_TIMEOUT_S
 
 
+def _run_agent_message_deliver(payload: dict) -> Any:
+    from app.worker.kinds_agent_message import run_agent_message_deliver
+
+    return run_agent_message_deliver(payload, _agent_response_job_timeout_seconds(payload.get("agent_id")))
+
+
 def _agent_response_origin(payload: dict) -> str | None:
     from src.source_access.session_origin import stored_origin
 
@@ -1273,7 +1284,12 @@ def _run_agent_response(payload: dict) -> dict:
 
         assert_session_may_use_agent(chat_session_repo().get_session(payload["chat_id"]))
 
-    from app.chat.manager import ConcurrencyCapHit, get_current_chat_loop, get_current_chat_manager
+    from app.chat.manager import (
+        ConcurrencyCapHit,
+        UserMessagePersistedButUndelivered,
+        get_current_chat_loop,
+        get_current_chat_manager,
+    )
 
     manager = get_current_chat_manager()
     loop = get_current_chat_loop()
@@ -1366,6 +1382,10 @@ def _run_agent_response(payload: dict) -> dict:
         # `retry_in_seconds=None` on this kind (see `register_all_kinds()`
         # below) means this finalizes straight to `'failed'`, no retry loop.
         raise RuntimeError(f"{CONCURRENCY_CAP_ERROR_PREFIX}{exc}") from exc
+    except UserMessagePersistedButUndelivered as exc:
+        if exc.reason == "concurrency_cap":
+            raise RuntimeError(f"{CONCURRENCY_CAP_ERROR_PREFIX}{exc.__cause__}") from exc
+        raise RuntimeError(UNDELIVERED_PROMPT_ERROR) from exc
     except MandateRefused as exc:
         from app.chat.agent_outcome import mandate_refused_error
 
@@ -2558,6 +2578,16 @@ def _run_corpus_chunks_embed(payload: dict) -> dict:
     return backfill_missing_embeddings(after_id=(payload or {}).get("after_id") or None)
 
 
+def _run_corpus_chunks_pages(payload: dict) -> dict:
+    from src.ingest.page_backfill import backfill_missing_pages
+
+    payload = payload or {}
+    return backfill_missing_pages(
+        after_file_id=payload.get("after_file_id") or None,
+        scan_ocr_never_used=payload.get("scan_ocr_never_used") is True,
+    )
+
+
 def _run_graph_record_reconcile(payload: dict) -> dict:
     from src.record_route import run_reconcile_job
 
@@ -3024,6 +3054,12 @@ def _run_ops_export(payload: dict) -> dict:
         days=int(days) if days else None,
         trigger=str(payload.get("trigger") or "scheduler"),
     )
+
+
+def _run_extraction_runs_prune(payload: dict) -> dict:
+    from app.worker.kinds_extraction_runs_prune import run_extraction_runs_prune
+
+    return run_extraction_runs_prune(payload)
 
 
 def _run_jobs_prune(payload: dict) -> dict:
@@ -4035,6 +4071,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="extraction-runs-prune",
+            handler=_run_extraction_runs_prune,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="jobs-prune",
             handler=_run_jobs_prune,
             lane=LIGHT_LANE,
@@ -4378,6 +4423,16 @@ def register_all_kinds() -> None:
 
     register_kind(
         JobKind(
+            name="corpus-chunks-pages",
+            handler=_run_corpus_chunks_pages,
+            lane=EXTRACTION_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+
+    register_kind(
+        JobKind(
             name="graph-record-reconcile",
             handler=_run_graph_record_reconcile,
             lane=LIGHT_LANE,
@@ -4559,6 +4614,15 @@ def register_all_kinds() -> None:
                 # via `GET /api/v1/jobs/{id}` and can re-POST if they want a
                 # fresh attempt.
                 retry_in_seconds=None,
+            )
+        )
+        register_kind(
+            JobKind(
+                name="agent-message-deliver",
+                handler=_run_agent_message_deliver,
+                lane=AGENT_LANE,
+                lease_seconds=_agent_response_job_timeout_seconds() + 120,
+                retry_in_seconds=60,
             )
         )
         register_kind(

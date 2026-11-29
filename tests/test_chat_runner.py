@@ -1857,7 +1857,7 @@ def test_mcp_server_startup_warnings_name_every_server_that_did_not_connect():
         "subtype": "init",
         "mcp_servers": [
             {"name": "agnes", "status": "failed"},
-            {"name": "agnes-delegation", "status": "connected"},
+            {"name": "agnes-wallet", "status": "connected"},
             {"name": "crm", "status": "needs-auth"},
         ],
     }
@@ -1870,7 +1870,7 @@ def test_mcp_server_startup_warnings_name_every_server_that_did_not_connect():
     assert "agnes mcp" in agnes
     crm = next(w for w in warnings if "'crm'" in w)
     assert "needs-auth" in crm
-    assert not any("agnes-delegation" in w for w in warnings)
+    assert not any("agnes-wallet" in w for w in warnings)
 
 
 def test_mcp_server_startup_warnings_quiet_when_all_connected_or_unreported():
@@ -1896,7 +1896,7 @@ def test_real_agent_loop_logs_an_mcp_server_that_failed_to_start(monkeypatch, ca
                 "subtype": "init",
                 "mcp_servers": [
                     {"name": "agnes", "status": "failed"},
-                    {"name": "agnes-delegation", "status": "connected"},
+                    {"name": "agnes-wallet", "status": "connected"},
                 ],
             },
         ),
@@ -1907,7 +1907,7 @@ def test_real_agent_loop_logs_an_mcp_server_that_failed_to_start(monkeypatch, ca
 
     err = capsys.readouterr().err
     assert "mcp server 'agnes' did not connect (status='failed')" in err
-    assert "agnes-delegation" not in err
+    assert "agnes-wallet" not in err
     # The turn still completes normally — the warning is a log line, not a frame.
     assert next(f for f in emitted if f["type"] == "assistant_message")["content"] == "ack"
     assert emitted[-1] == {"type": "done"}

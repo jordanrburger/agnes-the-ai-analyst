@@ -12,7 +12,7 @@ import {
   gwsSection,
   type SectionDeps,
 } from '../../features/datasource-credentials/sections'
-import { Note, StateView } from '../../patterns'
+import { LoadFailed, Note } from '../../patterns'
 import { FormPage } from '../../patterns/FormPage'
 
 const SUBTITLE =
@@ -71,7 +71,7 @@ function DatasourceCredentialsRoute() {
       sections={(s) => [gwsSection(s, deps(s)), bigQuerySection(s, deps(s))]}
       danger={(s) => clearActions(s, deps(s))}
       loading="Loading secrets…"
-      failed={<StateView state="failed" message="Failed to load secrets" />}
+      failed={<LoadFailed what="the secrets" query={status} />}
     ></FormPage>
   )
 }

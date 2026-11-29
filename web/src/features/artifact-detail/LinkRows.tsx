@@ -1,21 +1,23 @@
 import { Badge, Button } from '@keboola/design'
-import { useState } from 'react'
 import { AppLink, ListSearch, QUICK_FILTER_THRESHOLD, matchesAllTerms } from '../../patterns'
 import type { LinkItem } from './api'
+import { useUrlSearchTerm } from '../../patterns/listState'
 
 export function LinkRows({
   title,
   empty,
   rows,
   onRemove,
+  param,
 }: {
   title: string
   empty: string
   rows: LinkItem[]
   onRemove?: (row: LinkItem) => void
+  param: string
 }) {
-  const [term, setTerm] = useState('')
-  const searchable = rows.length > QUICK_FILTER_THRESHOLD
+  const { term, setTerm } = useUrlSearchTerm(param, { count: rows.length })
+  const searchable = rows.length > QUICK_FILTER_THRESHOLD || (term !== '' && rows.length > 0)
   const shown = searchable ? rows.filter((row) => matchesAllTerms([row.title], term)) : rows
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">

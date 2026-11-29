@@ -1093,6 +1093,20 @@ class ChatRepository:
         self._conn.execute("DELETE FROM chat_sessions WHERE user_email = ?", [user_email])
         return n
 
+    def find_agent_message_session(self, parent_id: str, agent_id: str, user_email: str) -> ChatSession | None:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.find_agent_message_session(parent_id, agent_id, user_email)
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("agent messages (chat_sessions.delegated_from)")
+
+    def count_agent_messages_since(self, session_id: str, since: datetime) -> int:
+        if self._messages_pg is not None:
+            return self._messages_pg.count_agent_messages_since(session_id, since)
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("agent messages (chat_messages.sender_agent_id)")
+
     # --- messages ----------------------------------------------------------
 
     def append_message(
@@ -1115,6 +1129,8 @@ class ChatRepository:
         turn_id: str | None = None,
         client_msg_id: str | None = None,
         spend_usd: float | None = None,
+        sender_agent_id: str | None = None,
+        sender_session_id: str | None = None,
     ) -> ChatMessage:
         if self._messages_pg is not None:
             return self._messages_pg.append_message(
@@ -1135,7 +1151,13 @@ class ChatRepository:
                 turn_id=turn_id,
                 client_msg_id=client_msg_id,
                 spend_usd=spend_usd,
+                sender_agent_id=sender_agent_id,
+                sender_session_id=sender_session_id,
             )
+        if sender_agent_id or sender_session_id:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("agent messages (chat_messages.sender_agent_id)")
         # DuckDB app-state path: the two prompt-cache columns (migration
         # 0092), the three completion-timing columns (migration 0117),
         # `turn_id` (migration 0117) and `client_msg_id` (migration 0133)

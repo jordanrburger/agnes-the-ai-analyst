@@ -1,5 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
+import { humanError, type PlacedErrors } from '../../api/errorMessages'
 import type { components } from '../../api/schema'
 
 export type StandingInstruction = components['schemas']['InstructionOut']
@@ -40,7 +41,17 @@ export function standingFailure(error: unknown): string {
       if (known) return known
     }
   }
-  return 'Something went wrong. Try again.'
+  return humanError(error)
+}
+
+export const INSTRUCTION_TEXT_FIELD = {
+  text: ['instruction_empty', 'instruction_too_long'],
+} as const
+
+export function instructionTextError(error: unknown, placed: PlacedErrors): string | undefined {
+  const text = placed.at('text')
+  const code = standingFailureCode(error)
+  return text && code !== null && MESSAGES[code] ? standingFailure(error) : text
 }
 
 export function standingApi(api: ApiClient) {

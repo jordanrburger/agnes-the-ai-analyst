@@ -755,16 +755,16 @@ def test_the_entries_of_one_refresh_share_its_calls_and_no_other_refresh_does(
     assert run_dispatch.active() is None
 
 
-CURSOR = {"paging": {"cursor_arg": "after", "next_cursor_path": "next"}, "max_pages": 2}
+CURSOR = {"paging": {"cursor_arg": "after", "next_cursor_path": "next", "has_more_path": "more"}, "max_pages": 3}
 
 
 @pytest.mark.parametrize(
-    ("paging", "run_bytes", "upstream_calls"),
-    [({}, None, 1), (CURSOR, None, 2), ({}, 60, 2)],
-    ids=["shared", "cursor_paged_unshared", "past_the_byte_budget_unshared"],
+    ("paging", "run_bytes", "pages", "upstream_calls"),
+    [({}, None, 1, 1), (CURSOR, None, 3, 3), ({}, 60, 1, 2)],
+    ids=["shared", "cursor_paged_shared", "past_the_byte_budget_unshared"],
 )
 def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_audits_each_entry(
-    svc, repos, live, joined, registry, runner, monkeypatch, paging, run_bytes, upstream_calls
+    svc, repos, live, joined, registry, runner, monkeypatch, paging, run_bytes, pages, upstream_calls
 ):
     from app import instance_config
     from app.services import passthrough_call
@@ -778,10 +778,12 @@ def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_aud
     sent: list = []
     charged: list = []
     audited: list = []
-    answer = json.dumps({"items": [{"id": 900001}], "next": None})
 
     async def call_tool_async(source, tool_name, arguments=None, **kwargs):
         sent.append((tool_name, kwargs["caller_user_id"]))
+        page = int(str((arguments or {}).get("after") or "c1")[1:])
+        more = page < pages
+        answer = json.dumps({"items": [{"id": 900000 + page}], "next": f"c{page + 1}" if more else None, "more": more})
         return ToolCallResult(text=answer, data=json.loads(answer), is_error=False, response_bytes=len(answer))
 
     def gate(tool_id, arguments, ctx, *, consume_rate_limit):
@@ -803,8 +805,9 @@ def test_a_viewer_refresh_sends_an_identical_input_call_once_and_charges_and_aud
     results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
     assert results["big"]["rows"] == results["other"]["rows"] == [[1]]
     assert sent == [("search_issues", VIEWER["id"])] * upstream_calls
-    assert len(charged) == 2 and audited == ["t-search_issues"] * 2
-    assert [call["inputs"]["issues"].rows for call in runner.calls] == [((900001,),)] * 2
+    assert len(charged) == 2 * pages and audited == ["t-search_issues"] * (2 * pages)
+    rows = tuple((900000 + page,) for page in range(1, pages + 1))
+    assert [call["inputs"]["issues"].rows for call in runner.calls] == [rows] * 2
 
 
 def test_plain_sql_entries_run_while_the_certified_entries_fetch(
@@ -835,3 +838,84 @@ def test_plain_sql_entries_run_while_the_certified_entries_fetch(
     assert released == [True]
     assert results["big"]["rows"] == [[1]]
     assert results["amounts"]["rows"] == [[1]]
+
+
+def _paged_refresh(svc, repos, live, joined, registry, monkeypatch, *, fail_first: bool):
+    from app.services import passthrough_call
+    from connectors.mcp.client import ToolCallResult
+    from src.artifacts import mcp_fetch
+
+    joined["check"](joined["recertify"](SQL, inputs=[_input(**CURSOR)]))
+    _second_query(joined, tool="search_prs", **CURSOR)
+    replaying = [{"name": f"a{n}", "certified_query": ENTRY["certified_query"], "params": {"n": n}} for n in (1, 2)]
+    queries = [*replaying, {"name": "b", "certified_query": "other", "params": {"n": 3}}]
+    queries.append({"name": "a3", "certified_query": ENTRY["certified_query"], "params": {"n": 3}})
+    pub = _artifact(svc, repos, mode="viewer", queries=queries)
+    sent: list = []
+    overlapped: list[bool] = []
+    both = threading.Event()
+    lock = threading.Lock()
+
+    async def call_tool_async(source, tool_name, arguments=None, **kwargs):
+        with lock:
+            sent.append(tool_name)
+            first = len(sent) == 1
+            failing = fail_first and tool_name == "search_issues" and sent.count(tool_name) == 1
+            if {"search_issues", "search_prs"} <= set(sent):
+                both.set()
+        if failing:
+            return ToolCallResult(text="down", data=None, is_error=True, response_bytes=4)
+        if first:
+            overlapped.append(both.wait(5))
+        page = int(str((arguments or {}).get("after") or "c1")[1:])
+        more = page < 2
+        answer = json.dumps({"items": [{"id": 900000 + page}], "next": f"c{page + 1}" if more else None, "more": more})
+        return ToolCallResult(text=answer, data=json.loads(answer), is_error=False, response_bytes=len(answer))
+
+    def gate(tool_id, arguments, ctx, *, consume_rate_limit):
+        tool = registry.tools.get(tool_id)
+        return passthrough_call._Plan(tool, registry.sources.get(tool["source_id"]), ctx.authority.user_id, None)
+
+    monkeypatch.setattr(live, "viewer_query_workers", lambda: 2)
+    monkeypatch.setattr(mcp_fetch, "_default_call", real_default_call)
+    monkeypatch.setattr(mcp_fetch, "reserve_fetch_call", lambda *_a, **_k: True)
+    monkeypatch.setattr(passthrough_call, "_gate", gate)
+    monkeypatch.setattr(passthrough_call, "prepare_guard", lambda *_a, **_k: None)
+    monkeypatch.setattr(passthrough_call, "call_tool_async", call_tool_async)
+    monkeypatch.setattr(passthrough_call, "_audit_call", lambda *_a: None)
+    results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
+    return results, sent, overlapped
+
+
+def test_entries_that_fetch_new_data_start_before_entries_that_replay_a_shared_walk(
+    svc, repos, live, joined, registry, runner, monkeypatch
+):
+    results, sent, overlapped = _paged_refresh(svc, repos, live, joined, registry, monkeypatch, fail_first=False)
+    assert overlapped == [True]
+    assert all(results[name]["rows"] == [[1]] for name in ("a1", "a2", "b", "a3"))
+    assert sorted(sent) == ["search_issues"] * 2 + ["search_prs"] * 2
+    rows = ((900001,), (900002,))
+    assert [call["inputs"]["issues"].rows for call in runner.calls] == [rows] * 4
+
+
+def test_entries_waiting_on_a_failed_shared_walk_fetch_it_themselves(
+    svc, repos, live, joined, registry, runner, monkeypatch
+):
+    results, sent, _ = _paged_refresh(svc, repos, live, joined, registry, monkeypatch, fail_first=True)
+    assert results["a1"]["error"]
+    assert all(results[name]["rows"] == [[1]] for name in ("a2", "b", "a3"))
+    assert sent.count("search_issues") >= 3
+
+
+def test_an_entry_with_its_own_fetch_besides_a_shared_walk_is_not_held_back(monkeypatch):
+    from src.artifacts import certified_input_live
+
+    walks = {
+        "a1": (frozenset({"walk-a"}), True),
+        "a2_plus_own": (frozenset({"walk-a"}), False),
+        "a3": (frozenset({"walk-a"}), True),
+        "b": (frozenset({"walk-b"}), True),
+    }
+    monkeypatch.setattr(certified_input_live, "_walks", lambda query: walks[query])
+    order = certified_input_live._fetching_first(["a1", "a2_plus_own", "a3", "b"])
+    assert [["a1", "a2_plus_own", "a3", "b"][index] for index in order] == ["a1", "a2_plus_own", "b", "a3"]

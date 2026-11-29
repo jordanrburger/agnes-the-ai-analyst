@@ -24,6 +24,19 @@ class UserPreferencesPgRepository:
             ).scalar()
         return value if value in PREFERRED_LANGUAGES else None
 
+    def recent_user_texts(self, user_id: str, *, limit: int = 20) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT m.content FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id "
+                    "JOIN users u ON lower(u.email) = lower(s.user_email) WHERE u.id = :u AND m.role = 'user' "
+                    "AND s.surface <> 'api' AND s.delegated_from IS NULL "
+                    "AND m.created_at > now() - interval '30 days' ORDER BY m.created_at DESC LIMIT :n"
+                ),
+                {"u": user_id, "n": int(limit)},
+            ).all()
+        return [str(r[0] or "") for r in rows]
+
     def set_language(self, user_id: str, language: str | None) -> str | None:
         if language is not None and language not in PREFERRED_LANGUAGES:
             raise ValueError("unsupported_language")

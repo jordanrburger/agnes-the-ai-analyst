@@ -1883,8 +1883,12 @@ class _FakeGrants:
     def __init__(self, rows: list[dict]) -> None:
         self.rows = rows
 
-    def list_all(self, resource_type=None, group_id=None):
-        return [r for r in self.rows if resource_type in (None, r.get("resource_type"))]
+    def list_all(self, resource_type=None, group_id=None, resource_id=None):
+        return [
+            r
+            for r in self.rows
+            if resource_type in (None, r.get("resource_type")) and resource_id in (None, r.get("resource_id"))
+        ]
 
 
 @pytest.fixture

@@ -1284,9 +1284,13 @@ class ImprovementProposalsPgRepository:
         evaluations = MemoryCheckEvaluation.__table__
         status = self._latest_check(evaluations.c.status)
         reason = self._latest_check(evaluations.c.reason)
+        needs_person = proposals.c.payload[NEEDS_PERSON_KEY].astext
+        undecided = proposals.c.status.notin_((STATUS_APPLIED, STATUS_REJECTED))
         return sa.case(
             (proposals.c.target_kind != TARGET_KIND_MEMORY, "not_checked"),
             (sa.or_(proposals.c.status == STATUS_EVALUATING, status == "running"), "checking"),
+            (sa.and_(needs_person == "recheck_failed", undecided), "failed"),
+            (sa.and_(needs_person.is_not(None), undecided), "could_not_check"),
             (
                 sa.and_(
                     proposals.c.status.in_((STATUS_APPLIED, STATUS_REJECTED)),

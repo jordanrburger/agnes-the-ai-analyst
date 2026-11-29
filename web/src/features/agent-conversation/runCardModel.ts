@@ -82,6 +82,7 @@ export interface RunCardData {
   stopping?: boolean
   live: boolean
   admin?: boolean
+  covered?: boolean
   now: number
 }
 

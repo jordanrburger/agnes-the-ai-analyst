@@ -74,7 +74,6 @@ from app.instance_config import (
     get_learned_check_results_enabled,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
-    get_mutation_success_toast_enabled,
     get_named_browse_destinations_enabled,
     get_news_enabled,
     get_plugins_destination_enabled,
@@ -113,7 +112,7 @@ from app.web.router import _build_context
 from app.web.shell_templates import templates
 from app.web.static_assets import static_url
 from src.corporate_memory.scope import MemoryReader
-from src.request_memo import ensure_request_memo, read_memo_scope
+from src.request_memo import ensure_request_memo
 from src.service_accounts import is_service_account, service_accounts_v2_enabled
 
 log = logging.getLogger(__name__)
@@ -324,18 +323,6 @@ def _collaborative_sessions_available() -> bool:
     return get_agent_profiles_enabled() and channels_enabled() and collaborative_sessions_enabled()
 
 
-def _agent_handoffs_available() -> bool:
-    from src.agent_handoffs.settings import enabled
-
-    return get_agent_profiles_enabled() and enabled()
-
-
-def _agent_handoff_chains_available() -> bool:
-    from src.agent_handoffs.settings import chains_enabled
-
-    return get_agent_profiles_enabled() and chains_enabled()
-
-
 def _people_enabled() -> bool:
     from src.people.switch import people_enabled
 
@@ -404,8 +391,6 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "chat_channels": _chat_channels_available,
     "collaborative_sessions": _collaborative_sessions_available,
     "chat_admin_writes": _chat_admin_writes_available,
-    "agent_handoffs": _agent_handoffs_available,
-    "agent_handoff_chains": _agent_handoff_chains_available,
     "agent_workflows_authoring": workflow_authoring_available,
     "telemetry_health": _telemetry_health_enabled,
     "service_accounts_v2": service_accounts_v2_enabled,
@@ -2344,7 +2329,6 @@ def build_bootstrap(
         "data_app_trash": use_pg(),
         "named_browse_destinations": get_named_browse_destinations_enabled(),
         "unsaved_changes_guard": get_unsaved_changes_guard_enabled(),
-        "mutation_success_toast": get_mutation_success_toast_enabled(),
         "copilot_conversation_prewarm": copilot and early_admission_enabled(chat_config),
         "copilot_conversation_background_runs": copilot and background_runs_enabled(chat_config),
         "admin_apps_status_marks": get_admin_apps_status_marks_enabled(),
@@ -2464,8 +2448,6 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, Any]:
         "questions": _memory_question_reader_visible(user),
         "curated_domain_ids": sorted(curated_domain_ids(user) or []),
     }
-    if switch_value("review_status_column"):
-        roles["review_status"] = True
     if switch_value("memory_team_hint_scope"):
         roles["team_hint"] = True
     if _cant_answer_reports_available():
@@ -2878,7 +2860,6 @@ async def serve_page(
 async def spa_catch_all(
     request: Request,
     user: dict | None = Depends(get_optional_user),
-    _memo: None = Depends(read_memo_scope),
 ) -> Response:
     path = request.url.path
     if request.scope.get("agnes_artifacts_host"):

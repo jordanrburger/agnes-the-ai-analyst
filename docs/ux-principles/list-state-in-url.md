@@ -1,6 +1,6 @@
 # list-state-in-url
 
-**Status:** proposed
+**Status:** accepted
 
 **Rule:** A list's search, filters, view and ordering live in the page address, so reloading, going Back or opening a copied link returns a person to the same list.
 
@@ -17,6 +17,6 @@
 
 **Known gaps:**
 
-- 68 lists are `debt`. The first 13 route lists moved to `useUrlSearchTerm` on 2026-11-05 (the frontend lead approved the shared hook); five of them already kept the term in the URL with a hand-written debounce, now replaced by the hook.
+- No list is `debt` any more (TEAG-3057, 2026-11-28): the remaining page searches moved to `useUrlSearchTerm`, and searches inside a closing container or over a list that only exists after a read were reclassified `not-a-page`. A second list on a route gets its own parameter (`<section>_q`); the main list keeps `q`. A search inside a panel whose open state is in the URL (`?open=`, `?resource=`, `?item=`, `?map=`) is a page list too, and the route clears it with `clearWhenChanged` when another record opens. `useUrlSearchTerm(param, false)` keeps the term local, for a component that is a page list in one place and sits in a popover or side panel in another.
 - Filters, view tabs and ordering held in component state are not detected yet; only the search term is.
 - A search inside a dialog or panel is exempted by hand as `not-a-page`; a file that holds both a page search and a dialog search (the Pages section and its page-history dialog) counts both, because exemptions are per file. The guard counts findings per file, so a new search that replaces an old one in a listed file keeps the count and passes.

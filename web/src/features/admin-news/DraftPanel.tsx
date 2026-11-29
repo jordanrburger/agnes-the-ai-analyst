@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useRef, useState } from 'react'
-import { CodeBlock, ConfirmAction, SidePanel } from '../../patterns'
+import { CodeBlock, ConfirmAction, LoadFailed, SidePanel, type FailedQuery } from '../../patterns'
 import type { FormSection, FormSections, FormValues } from '../../patterns/FormPage'
 import { StateView } from '../../patterns/StateView'
 import { ProseHtml, type ServerSanitizedHtml } from '../../patterns/ProseView'
@@ -59,7 +59,7 @@ export interface DraftPanelProps {
   onOpenChange: (open: boolean) => void
   draft: NewsVersion | null
   draftLoaded: boolean
-  draftError: string | null
+  draftFailed: FailedQuery | null
   client: AdminNewsApi
   forms: FormSections
   onSave: (input: NewsDraftInput) => Promise<unknown>
@@ -72,7 +72,7 @@ export function DraftPanel({
   onOpenChange,
   draft,
   draftLoaded,
-  draftError,
+  draftFailed,
   client,
   forms,
   onSave,
@@ -155,8 +155,8 @@ export function DraftPanel({
     >
       {draftLoaded ? (
         forms.body(section, 'draft')
-      ) : draftError ? (
-        <StateView state="failed" message={'Could not load the draft: ' + draftError} />
+      ) : draftFailed ? (
+        <LoadFailed what="the draft" query={draftFailed} />
       ) : (
         <StateView state="loading" message="Loading the draft…" />
       )}
