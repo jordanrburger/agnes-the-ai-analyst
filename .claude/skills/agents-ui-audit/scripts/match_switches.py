@@ -42,6 +42,13 @@ def resolved(config: dict) -> dict[str, tuple[Any, str]]:
     }
 
 
+def inventory(config: dict) -> dict[str, tuple[Any, str]]:
+    return {
+        f["name"]: (f["value_label"] if "value_label" in f else bool(f["effective"]), f.get("source", "default"))
+        for f in config["feature_flags"]
+    }
+
+
 def overlay(config: dict) -> dict:
     values = resolved(config)
     tree: dict = {}
@@ -68,15 +75,16 @@ def main() -> int:
     args = parser.parse_args()
     reference = json.loads(args.reference.read_text(encoding="utf-8"))
     if args.check:
-        ref = resolved(reference)
-        local = resolved(json.loads(args.check.read_text(encoding="utf-8")))
-        diffs = sorted(name for name in ref.keys() & local.keys() if ref[name][0] != local[name][0])
-        for name in diffs:
+        ref = inventory(reference)
+        local = inventory(json.loads(args.check.read_text(encoding="utf-8")))
+        shared = sorted(name for name in ref.keys() & local.keys() if ref[name][0] != local[name][0])
+        one_sided = sorted(ref.keys() ^ local.keys())
+        for name in shared:
             print(f"{name}: reference={ref[name][0]!r} local={local[name][0]!r} (local source: {local[name][1]})")
-        for name in sorted(ref.keys() ^ local.keys()):
-            print(f"{name}: only on the {'reference' if name in ref else 'local instance'}, a build difference")
-        print(f"{len(diffs)} differences")
-        return 1 if diffs else 0
+        for name in one_sided:
+            print(f"{name}: only on the {'reference' if name in ref else 'local instance'}")
+        print(f"{len(shared)} differences, {len(one_sided)} switches on one side only")
+        return 1 if shared or one_sided else 0
     if not args.out:
         parser.error("--out or --check is required")
     tree = overlay(reference)

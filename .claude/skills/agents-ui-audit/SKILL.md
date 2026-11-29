@@ -28,15 +28,18 @@ came out of an 18-round audit (TEAG-3063). This skill is how to hold that bar:
       command line.
    2. Write the overlay:
       `PYTHONPATH=. .venv/bin/python .claude/skills/agents-ui-audit/scripts/match_switches.py ref.json --out <run dir>/state/data/state/instance.yaml`.
-      Then restart uvicorn.
+      Then restart uvicorn. It writes every value the reference set explicitly, whatever the source: config, environment or preset.
    3. Prove it. Save the local server-config the same way and run
       `match_switches.py ref.json --check local.json`. It must print
-      `0 differences`.
+      `0 differences, 0 switches on one side only`. A switch on one side only
+      means the two builds differ, so match the build first.
 3. **Seed** with `.claude/skills/agents-ui-audit/scripts/seed.sh`.
-   - `--reset` rebuilds the runs. It is destructive: it deletes every run and
-     schedule of the seeded agents and of the default agent, and every
-     conversation `dev@localhost` has with them, including the ones you made
-     by hand.
+   - `--reset` rebuilds the runs. It is destructive. It picks agents by owner
+     and name, not by how they were made: every agent `dev@localhost` owns
+     whose name is a seeded name, plus the default agent. For those agents it
+     deletes every run and schedule, and every conversation `dev@localhost`
+     has with them, including the ones you made by hand. Dana's shared agents
+     are not touched.
      Use it only on a throwaway verify instance.
    - It gives `dev@localhost` agents in every state: healthy, failed, needs
      you, running, draft, a long name, shared from another person, and with
@@ -116,6 +119,6 @@ All of them are in `scripts/`. Run them from the repository root.
 |---|---|
 | `seed.sh [--reset]` | Seeds the busy account on the verify instance; `--reset` first deletes the runs, schedules and `dev@localhost` conversations of the seeded agents and the default agent. It follows `AGNES_VERIFY_PORT` like the verify-agnes-app helpers. |
 | `match_switches.py REF --out FILE \| --check LOCAL` | Writes a live overlay that matches a reference server-config, or diffs two of them. Needs `PYTHONPATH=.`. |
-| `filmstrip.py URL OUT [--w --h --device --dark --fast --warm]` | Screenshots of one throttled load, every 120ms (Chromium, 4× CPU, 1.5 MB/s, 150ms latency). A fresh context has empty storage; `--warm` records a reload after a settled first visit. |
+| `filmstrip.py URL OUT [--w --h --device --dark --fast --warm]` | Screenshots of one throttled load, every 120ms (Chromium, 4× CPU, 1.5 MB/s, 150ms latency). A fresh context has empty storage; `--warm` records a reload after a settled first visit, with the HTTP cache cleared so the bundles load throttled again. |
 | `sheet.py OUT [cols]` | A contact sheet of a filmstrip. |
 | `first_paint.py URL OUT [--w --h --device]` | Landmark boxes in the server skeleton, in React with no data, and loaded. The x and y of every landmark must match across the three; the width of a text line may differ. `--device` runs in WebKit. The `CancelledError` tracebacks on stderr are Playwright dropping the requests it held for the second stage; send stderr to `/dev/null`. |

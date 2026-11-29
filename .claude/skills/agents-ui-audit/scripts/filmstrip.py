@@ -35,9 +35,10 @@ def main() -> None:
         page.wait_for_load_state("networkidle")
         if args.warm:
             page.wait_for_timeout(3000)
+        cdp = ctx.new_cdp_session(page)
+        cdp.send("Network.enable")
+        cdp.send("Network.clearBrowserCache")
         if not args.fast:
-            cdp = ctx.new_cdp_session(page)
-            cdp.send("Network.enable")
             cdp.send(
                 "Network.emulateNetworkConditions",
                 {"offline": False, "latency": 150, "downloadThroughput": 1_500_000, "uploadThroughput": 750_000},
