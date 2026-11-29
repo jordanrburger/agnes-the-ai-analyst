@@ -46,8 +46,9 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   instance reports itself healthy, and counts of accounts and active people.
 - **The chat settings**, one row per day: the chat engine and provider, the daily spend
   cap per person, the hourly message limit and whether the Copilot engine is on. These
-  are the values configured on the instance; a setting changed since the gateway last
-  started can show here before it applies.
+  are the values configured on the instance; an engine or provider that is not one the
+  instance supports is sent as `invalid`, never as the text configured; a setting
+  changed since the gateway last started can show here before it applies.
 - **The feature switches**, one row per switch per day: its name, whether it is on (or
   which option or number it is set to), its default and where the value comes from (the
   admin settings, the instance configuration file, an environment variable, another

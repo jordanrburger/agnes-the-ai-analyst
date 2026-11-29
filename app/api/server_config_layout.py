@@ -1490,8 +1490,8 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Ops export",
         "tier": "advanced",
-        "help": "On by default. Turn off to send aggregates only, without the recent LLM calls, sessions, "
-        "audit errors, signals, proposals, memory items and checks.",
+        "help": "On by default. Turn off to leave out the recent LLM calls, sessions, audit errors, signals, "
+        "proposals, memory items and checks; the daily totals and instance snapshots are still sent.",
     },
     "ops_export.include_product_events": {
         "label": "Include product events",
