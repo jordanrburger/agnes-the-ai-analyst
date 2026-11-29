@@ -113,11 +113,11 @@ describe('StepCard', () => {
 
   it('offers Activity only for a step that has an agent run', () => {
     const { unmount } = renderCard()
-    expect(screen.queryByRole('radio', { name: 'Activity' })).toBeNull()
-    expect(screen.getByRole('radio', { name: 'Step settings' })).toBeTruthy()
+    expect(screen.queryByRole('tab', { name: 'Activity' })).toBeNull()
+    expect(screen.getByRole('tab', { name: 'Step settings' })).toBeTruthy()
     unmount()
     renderCard({ agent: AGENT })
-    expect(screen.getByRole('radio', { name: 'Activity' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Activity' })).toBeTruthy()
     expect(screen.getByText('Agent: Invoice reader')).toBeTruthy()
   })
 
@@ -128,7 +128,7 @@ describe('StepCard', () => {
         <EditableCard />
       </QueryClientProvider>,
     )
-    await user.click(screen.getByRole('radio', { name: 'Step settings' }))
+    await user.click(screen.getByRole('tab', { name: 'Step settings' }))
     expect(screen.queryByRole('button', { name: 'Save as a new version' })).toBeNull()
     const field = screen.getByLabelText('Task') as HTMLInputElement
     await user.type(field, ' today')

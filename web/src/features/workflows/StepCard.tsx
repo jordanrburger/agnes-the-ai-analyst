@@ -1,13 +1,6 @@
+import { Tabs, TabsContent } from '@keboola/design'
 import { useState, type ReactNode } from 'react'
-import {
-  CodeBlock,
-  AppLink,
-  FactList,
-  Note,
-  Segmented,
-  StateView,
-  StatusMark,
-} from '../../patterns'
+import { CodeBlock, AppLink, FactList, Note, StateView, StatusMark } from '../../patterns'
 import type { ApiClient } from '../../api/client'
 import type { StepEdit } from './editor/DiagramEditor'
 import type { StatusTone } from '../../patterns/statusWords'
@@ -189,61 +182,64 @@ export function StepCard({
           </span>
         )}
       </div>
-      <Segmented
-        type="single"
-        size="small"
+      <Tabs
+        compact
         aria-label={`About ${title}`}
+        triggers={[
+          { value: 'run' as Tab, title: 'In this run' },
+          ...(agent ? [{ value: 'activity' as Tab, title: 'Activity' }] : []),
+          { value: 'settings' as Tab, title: 'Step settings' },
+        ]}
         value={tab}
-        onValueChange={(next: string) => next && setWanted(next as Tab)}
+        onValueChange={(next) => setWanted(next)}
       >
-        <Segmented.Item value="run">In this run</Segmented.Item>
-        {agent && <Segmented.Item value="activity">Activity</Segmented.Item>}
-        <Segmented.Item value="settings">Step settings</Segmented.Item>
-      </Segmented>
-      {tab === 'run' && (
-        <InThisRun
-          steps={steps}
-          title={title}
-          sentBack={sentBack}
-          finished={finished}
-          from={from}
-          to={to}
-          waits={
-            last?.waits_for && titles ? (
-              <StepWaitPanel
-                api={api}
-                workflowId={workflowId}
-                runId={runId}
-                step={last}
-                titles={titles}
-              />
-            ) : undefined
-          }
-          link={
-            <AppLink href={workflowRunHref(workflowId, runId, instance)}>Open this run</AppLink>
-          }
-        />
-      )}
-      {tab === 'activity' && agent && (
-        <StepActivity
-          api={api}
-          agent={agent}
-          working={working}
-          onOpenTranscript={onOpenTranscript}
-        />
-      )}
-      {tab === 'settings' && (
-        <StepSettingsTab
-          api={api}
-          stepKey={stepKey}
-          does={does}
-          origins={origins}
-          edit={edit}
-          reason={editReason}
-          runVersion={runVersion}
-          onChange={onChange}
-        />
-      )}
+        <TabsContent value="run">
+          <InThisRun
+            steps={steps}
+            title={title}
+            sentBack={sentBack}
+            finished={finished}
+            from={from}
+            to={to}
+            waits={
+              last?.waits_for && titles ? (
+                <StepWaitPanel
+                  api={api}
+                  workflowId={workflowId}
+                  runId={runId}
+                  step={last}
+                  titles={titles}
+                />
+              ) : undefined
+            }
+            link={
+              <AppLink href={workflowRunHref(workflowId, runId, instance)}>Open this run</AppLink>
+            }
+          />
+        </TabsContent>
+        {agent && (
+          <TabsContent value="activity">
+            <StepActivity
+              api={api}
+              agent={agent}
+              working={working}
+              onOpenTranscript={onOpenTranscript}
+            />
+          </TabsContent>
+        )}
+        <TabsContent value="settings">
+          <StepSettingsTab
+            api={api}
+            stepKey={stepKey}
+            does={does}
+            origins={origins}
+            edit={edit}
+            reason={editReason}
+            runVersion={runVersion}
+            onChange={onChange}
+          />
+        </TabsContent>
+      </Tabs>
     </div>
   )
 }

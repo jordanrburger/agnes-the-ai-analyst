@@ -33,12 +33,14 @@ export function ApprovalDetail({
   onDecide,
   showAction = true,
   showButtons = true,
+  buttonsFirst = false,
   titles,
 }: {
   approval: WorkflowApproval
   onDecide: (choice: Choice) => void
   showAction?: boolean
   showButtons?: boolean
+  buttonsFirst?: boolean
   titles?: StepTitles
 }) {
   const content = approval.content
@@ -58,8 +60,31 @@ export function ApprovalDetail({
       : []),
   ]
   const stuck = approval.approver_unavailable ?? null
+  const buttons = !stuck && showButtons && (
+    <div className="tw:flex tw:gap-2">
+      {content && (
+        <Button
+          type="button"
+          variant="primary"
+          size="small"
+          onClick={() => onDecide({ approval, decision: 'approve' })}
+        >
+          Approve
+        </Button>
+      )}
+      <Button
+        type="button"
+        variant="secondary"
+        size="small"
+        onClick={() => onDecide({ approval, decision: 'reject' })}
+      >
+        Reject
+      </Button>
+    </div>
+  )
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
+      {buttonsFirst && buttons}
       {stuck && (
         <Note
           tone="warn"
@@ -121,28 +146,7 @@ export function ApprovalDetail({
           here. You can still reject it.
         </Note>
       )}
-      {!stuck && showButtons && (
-        <div className="tw:flex tw:gap-2">
-          {content && (
-            <Button
-              type="button"
-              variant="primary"
-              size="small"
-              onClick={() => onDecide({ approval, decision: 'approve' })}
-            >
-              Approve
-            </Button>
-          )}
-          <Button
-            type="button"
-            variant="secondary"
-            size="small"
-            onClick={() => onDecide({ approval, decision: 'reject' })}
-          >
-            Reject
-          </Button>
-        </div>
-      )}
+      {!buttonsFirst && buttons}
       <AskedLine approval={approval} exact={Boolean(content) && !stuck} />
     </div>
   )

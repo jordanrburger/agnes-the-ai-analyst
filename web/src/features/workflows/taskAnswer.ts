@@ -251,12 +251,15 @@ function scalarText(value: string | number | boolean | null): string {
   return typeof value === 'number' ? formatNumber(value) : value
 }
 
+const MACHINE_REF = /^[\w-]{12,}:\d+$/
+
 export function answerRows(output: unknown, agentText?: ReadonlySet<string>): AnswerRow[] | null {
   if (output === null || typeof output !== 'object' || Array.isArray(output)) return null
   const entries = Object.entries(output as Record<string, unknown>)
   if (entries.length === 0 || entries.length > MAX_ANSWER_ROWS) return null
   const rows: AnswerRow[] = []
   for (const [name, value] of entries) {
+    if (name === 'ref' && typeof value === 'string' && MACHINE_REF.test(value)) continue
     const label = humanise(name)
     if (typeof value === 'string' && agentText?.has(name) && value.trim() !== '') {
       rows.push({ label, value, kind: 'markdown' })
