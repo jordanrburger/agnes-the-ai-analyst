@@ -585,6 +585,7 @@ a.flow-diagram__node:focus-visible {
   max-width: calc(100vw - 32px);
   max-height: min(420px, 60vh);
   overflow: auto;
+  padding: 12px 16px 14px;
   border: 1px solid var(--ds-border);
   border-radius: var(--ds-radius-xl);
   background: var(--ds-surface-float, var(--ds-surface));

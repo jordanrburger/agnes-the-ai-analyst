@@ -1367,7 +1367,11 @@ function SelectedCardView({
       let dx = box.right > right ? right - box.right : 0
       if (box.left + dx < area.left + REVEAL_GAP) dx = area.left + REVEAL_GAP - box.left
       const bottom = area.bottom - REVEAL_GAP
-      const dy = box.bottom > bottom ? bottom - box.bottom : 0
+      const anchor = host
+        .querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`)
+        ?.getBoundingClientRect()
+      const lowest = anchor ? area.top + REVEAL_GAP - anchor.top : 0
+      const dy = box.bottom > bottom ? Math.max(bottom - box.bottom, Math.min(0, lowest)) : 0
       if (dx === 0 && dy === 0) return
       const view = getViewport()
       const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true

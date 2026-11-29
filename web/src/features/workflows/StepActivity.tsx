@@ -4,6 +4,7 @@ import type { ApiClient } from '../../api/client'
 import { isForbiddenError, isNotFoundError } from '../../api/errorMessages'
 import { ReadMore, StateView, stepKind, StepKindIcon } from '../../patterns'
 import { pluralize } from '../../patterns/pluralize'
+import { ProseInline } from '../../patterns/ProseView'
 import { agentsListApi } from '../agents-list/api'
 import { useRunTranscript } from '../agents-list/Transcript'
 import { activityOf } from './activityModel'
@@ -59,7 +60,9 @@ export function StepActivity({
           )}
           {model.tools.map((tool) => (
             <li key={tool.key} className="tw:flex tw:items-center tw:gap-2 tw:text-sm">
-              <StepKindIcon kind={stepKind(tool.tool, tool.command)} problem={tool.failed} />
+              <span className="tw:inline-flex tw:size-4 tw:shrink-0 tw:*:size-4">
+                <StepKindIcon kind={stepKind(tool.tool, tool.command)} problem={tool.failed} />
+              </span>
               <span className="tw:min-w-0 tw:truncate" title={tool.name}>
                 {tool.name}
               </span>
@@ -72,8 +75,8 @@ export function StepActivity({
             model.reply !== null && (
               <li className="tw:flex tw:flex-col tw:gap-1">
                 <span className="tw:text-xs tw:text-muted-foreground">The agent's reply</span>
-                <ReadMore lines={3}>
-                  <span className="tw:text-sm tw:wrap-anywhere">{model.reply}</span>
+                <ReadMore lines={6}>
+                  <ProseInline source={model.reply} />
                 </ReadMore>
               </li>
             )

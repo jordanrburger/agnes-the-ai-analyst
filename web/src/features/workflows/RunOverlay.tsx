@@ -35,6 +35,7 @@ const FlowDiagram = lazy(() =>
 )
 
 const POLL_MS = 4000
+const CARD_ROOM = 600
 const PAST_APPROVAL = new Set(['claimed', 'sent', 'succeeded', 'failed', 'outcome_unknown'])
 export const NO_RUN = '__no_run__'
 
@@ -252,6 +253,7 @@ export function RunOverlayDiagram({
             statuses={drawn ? statuses : undefined}
             selectedId={drawn ? opened : plainSelected}
             selectedCard={card}
+            minHeight={drawn ? CARD_ROOM : 0}
             onBackgroundClick={drawn && opened ? closeCard : undefined}
             onOpen={drawn ? open : onPlainOpen}
           />
