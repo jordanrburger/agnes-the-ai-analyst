@@ -77,7 +77,7 @@ export function usePageScroll({
   onOffsetRef.current = onOffset
   const lastY = useRef(0)
   const resume = useRef<number | null>(null)
-  const resumeAt = useRef<{ y: number; held: boolean } | null>(null)
+  const resumeAt = useRef<{ y: number; held: boolean; at: number } | null>(null)
   const resumedAt = useRef(0)
   const holdingRef = useRef(holding)
   holdingRef.current = holding
@@ -178,7 +178,7 @@ export function usePageScroll({
     const resumed = resume.current
     resume.current = null
     const y = resumed ?? (start > 0 ? start : (fresh ?? 0))
-    resumeAt.current = y > 0 ? { y, held: resumed !== null } : null
+    resumeAt.current = y > 0 ? { y, held: resumed !== null, at: Date.now() } : null
     const view = viewportOf(frame)
     const top = scrollTarget(view, { top: y, bottom: y, block: 'start', smooth: false }) ?? 0
     window.scrollTo({ top: y > 0 ? top : 0, behavior: 'instant' })
@@ -211,7 +211,12 @@ export function usePageScroll({
   }, [height])
   useLayoutEffect(() => {
     const waiting = resumeAt.current
-    if (waiting === null || height === null || !frame || height < waiting.y) return
+    if (waiting === null || height === null || !frame) return
+    if (!waiting.held && Date.now() - waiting.at > RESTORE_WINDOW_MS) {
+      resumeAt.current = null
+      return
+    }
+    if (height < waiting.y) return
     resumeAt.current = null
     const target = waiting.y
     let tries = RESUME_TRIES
