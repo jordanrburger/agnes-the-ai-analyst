@@ -5354,25 +5354,6 @@ FIELDS: dict[str, _Field] = {
         "next group sync. Off: a group appears when its first member is synced.",
         "control": "toggle",
     },
-    "features.inline_agent_output": {
-        "label": "Agent work in the main chat",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "The Agents page side panel opens closed and has no Runs tab, and run details show in the chat; "
-        "run history stays on the agent's schedules and in admin. Off by default.",
-        "control": "toggle",
-    },
-    "features.compact_agent_panel": {
-        "label": "Compact agent panel",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Beside an agent's chat on the Agents page, a narrow panel of small cards you can collapse or hide: "
-        "about the agent, what it works with, activity, work in progress, outputs, schedule and spending. About "
-        "fields save as you leave them, with Undo. Off by default.",
-        "control": "toggle",
-    },
     "features.simple_agents_list": {
         "label": "Simple agents list",
         "area": "chat",

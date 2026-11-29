@@ -329774,13 +329774,13 @@
             }
           },
           {
-            "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates; only while the `compact_agent_panel` switch is on",
+            "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates",
             "in": "query",
             "name": "usage",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates; only while the `compact_agent_panel` switch is on",
+              "description": "Add `settled_usd`, `pending_usd` and `remaining_usd` to your own mandates",
               "title": "Usage",
               "type": "boolean"
             }
