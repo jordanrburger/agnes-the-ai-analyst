@@ -50,7 +50,10 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
 - **The feature switches**, one row per switch per day: its name, whether it is on (or
   which option or number it is set to), its default and where the value comes from (the
   admin settings, the instance configuration file, an environment variable, the
-  experience preset or the default). Switch values only, no other setting.
+  experience preset or the default). These are the configured values; a switch that
+  applies on restart can show here before it applies. A value that is not one of the
+  switch's options is sent as `invalid`, never as the text configured. Switch values
+  only, no other setting.
 - **The model routing snapshot**, while model routing is on: the model each tier
   resolves to and, for each workload and purpose seen in the last 30 days or
   configured explicitly, its model, cascade model, why it was chosen and counts of

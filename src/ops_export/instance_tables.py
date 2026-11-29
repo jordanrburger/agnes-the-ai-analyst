@@ -141,12 +141,18 @@ def _chat_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     return _columns(row), [row]
 
 
-def _switch_text(value: Any) -> str | None:
+INVALID_SWITCH_VALUE = "invalid"
+
+
+def _switch_text(flag: Any, value: Any) -> str | None:
     if value is None:
         return None
     if isinstance(value, bool):
         return "true" if value else "false"
-    return str(value)
+    text = str(value)
+    if flag is not None and flag.kind == "select" and flag.options and text not in flag.options:
+        return INVALID_SWITCH_VALUE
+    return text
 
 
 def _in_overlay(overlay: dict[str, Any], keys: tuple[str, ...]) -> bool:
@@ -155,39 +161,55 @@ def _in_overlay(overlay: dict[str, Any], keys: tuple[str, ...]) -> bool:
         if not isinstance(node, dict) or key not in node:
             return False
         node = node[key]
-    return True
+    return node is not None
 
 
 def _switch_source(flag: Any, source: str, overlay: dict[str, Any], chat_flags: Any) -> str:
-    from app.instance_config import LEGACY_CONFIG_KEYS
+    from app.instance_config import LEGACY_CONFIG_KEYS, get_value
 
-    if source != "config":
+    if source != "config" or flag is None:
         return source
-    keys = tuple(flag.config_keys) if flag is not None else ()
+    if flag.name in chat_flags:
+        return "overlay"
+    keys = tuple(flag.config_keys)
+    if _in_overlay(overlay, keys):
+        return "overlay"
+    if get_value(*keys, default=None) is not None:
+        return "yaml"
     legacy = LEGACY_CONFIG_KEYS.get(keys)
-    if flag is not None and (
-        flag.name in chat_flags or _in_overlay(overlay, keys) or (legacy is not None and _in_overlay(overlay, legacy))
-    ):
+    if legacy is not None and _in_overlay(overlay, legacy):
         return "overlay"
     return "yaml"
 
 
-def _switches_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+def _switch_rows(overlay: dict[str, Any]) -> list[dict[str, Any]]:
     from app.api.admin import _CHAT_RUNTIME_FLAGS, _feature_flags_inventory
     from app.instance_config import FEATURE_FLAGS
+
+    flags = {flag.name: flag for flag in FEATURE_FLAGS}
+    out = []
+    for item in _feature_flags_inventory():
+        flag = flags.get(item["name"])
+        value = item["value_label"] if "value_label" in item else item.get("effective")
+        out.append(
+            {
+                "switch_name": item["name"],
+                "value": _switch_text(flag, value),
+                "default_value": _switch_text(flag, item.get("default")),
+                "source": _switch_source(flag, item["source"], overlay, _CHAT_RUNTIME_FLAGS),
+            }
+        )
+    return out
+
+
+def _switches_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     from app.instance_overlay import load_raw_overlay
 
     overlay = load_raw_overlay()
-    flags = {flag.name: flag for flag in FEATURE_FLAGS}
-    out = [
-        {
-            "switch_name": item["name"],
-            "value": _switch_text(item["value_label"] if "value_label" in item else item.get("effective")),
-            "default_value": _switch_text(item.get("default")),
-            "source": _switch_source(flags.get(item["name"]), item["source"], overlay, _CHAT_RUNTIME_FLAGS),
-        }
-        for item in _feature_flags_inventory()
-    ]
+    out = _switch_rows(overlay)
+    after = load_raw_overlay()
+    if after != overlay:
+        out = _switch_rows(after)
     return [{"name": name, "type": "text"} for name in SWITCH_COLUMNS], out
 
 
