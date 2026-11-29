@@ -121,6 +121,8 @@ const itemKey = (item: TranscriptItem | undefined) =>
           : item.message.id
     : ''
 
+const POINTER_FOCUS_MS = 100
+
 const lastClearedIndex = (items: readonly TranscriptItem[]) => {
   for (let i = items.length - 1; i >= 0; i -= 1) {
     if (items[i]?.kind === 'cleared') return i
@@ -212,8 +214,13 @@ export const Transcript = ({
     [runCards],
   )
   const sent = state.items.filter((i) => i.kind === 'message' && i.message.role === 'user').length
-  const { ref, atBottom, onScroll, jump, reveal } = useStickToBottom(state, sent)
+  const { ref, atBottom, scrollable, onScroll, jump, reveal } = useStickToBottom(
+    state,
+    sent,
+    chatKey,
+  )
   const { hidden, flush } = useProgressive(state.items.length, chatKey)
+  const pointedAt = useRef(-Infinity)
   const clearedAt = lastClearedIndex(state.items)
   const lastCleared = state.items[clearedAt]
   const clearedId = lastCleared?.kind === 'cleared' ? lastCleared.cleared.id : null
@@ -402,7 +409,7 @@ export const Transcript = ({
   }
 
   return (
-    <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
+    <div className="chat-transcript-frame tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
       <div
         ref={ref}
         onScroll={() => {
@@ -413,6 +420,26 @@ export const Transcript = ({
         }}
         className={`chat-gutter chat-transcript tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
         role="log"
+        tabIndex={scrollable ? 0 : -1}
+        onPointerDown={() => {
+          pointedAt.current = performance.now()
+        }}
+        onPointerUp={() => {
+          pointedAt.current = performance.now()
+        }}
+        onKeyDown={() => {
+          pointedAt.current = -Infinity
+        }}
+        onFocus={(event) => {
+          if (event.target !== event.currentTarget) return
+          const pointed = performance.now() - pointedAt.current < POINTER_FOCUS_MS
+          pointedAt.current = -Infinity
+          if (pointed) event.currentTarget.dataset.pointerFocus = ''
+          else delete event.currentTarget.dataset.pointerFocus
+        }}
+        onBlur={(event) => {
+          if (event.target === event.currentTarget) delete event.currentTarget.dataset.pointerFocus
+        }}
         aria-live="polite"
         aria-label="Messages"
         aria-busy={revalidating || hidden > 0}
@@ -440,7 +467,7 @@ export const Transcript = ({
         working={state.turnInFlight}
         onClick={jump}
         label="Latest"
-        className="tw:absolute tw:bottom-2 tw:left-1/2 tw:-translate-x-1/2"
+        className="chat-jump-latest tw:absolute tw:bottom-2 tw:left-1/2 tw:-translate-x-1/2"
       />
     </div>
   )

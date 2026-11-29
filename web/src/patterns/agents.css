@@ -2553,7 +2553,7 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
 
 @media (pointer: coarse) {
   :is(.agents-conversation, .agent-panel-compact, .agents-split__list)
-    button:not(.list-row__main, [role='combobox']) {
+    button:not(.list-row__main, [role='combobox'], .chat-jump-latest) {
     position: relative;
   }
 
