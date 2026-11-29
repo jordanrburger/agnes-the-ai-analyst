@@ -586,7 +586,7 @@ def _pool_free_gb() -> float | None:
     return float(free) if isinstance(free, int | float) and not isinstance(free, bool) else None
 
 
-POOL_FULL_GB = 0.5
+POOL_FULL_GB = 2.0
 
 
 def pool_out_of_room() -> bool:

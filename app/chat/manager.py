@@ -7778,6 +7778,10 @@ class ChatManager:
         provider = self._computer_provider
         if computer is None or provider is None:
             return None
+        from src.computers import service as computers_service
+
+        if await asyncio.to_thread(computers_service.pool_out_of_room):
+            raise await self._computer_start_failed(session, computer["id"], "computer_disk_full")
         if await asyncio.to_thread(self._workdir_mgr.computer_plugin_clear_required, session.id):
             await self._clear_plugins_on_computer(session, computer)
             await asyncio.to_thread(self._workdir_mgr.computer_plugin_clear_done, session.id)
@@ -7793,10 +7797,6 @@ class ChatManager:
             browser_missing = await asyncio.to_thread(image_has_browser, computer) is False
             if browser_missing:
                 browser = {}
-        from src.computers import service as computers_service
-
-        if await asyncio.to_thread(computers_service.pool_out_of_room):
-            raise await self._computer_start_failed(session, computer["id"], "computer_disk_full")
         try:
             handle = await self._with_runner_retries(
                 session,

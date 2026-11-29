@@ -2863,7 +2863,7 @@ def _install_agnes_cli(diagnostics: dict | None = None, *, expected_wheel_sha256
             _record_installed_cli(expected_wheel_sha256)
     except Exception as exc:
         print(f"agnes CLI install failed: {exc}", file=sys.stderr, flush=True)
-        if expected_wheel_sha256:
+        if expected_wheel_sha256 or _disk_full():
             raise RuntimeError("The expected CLI artifact could not be installed") from exc
     finally:
         if diagnostics is not None:
@@ -5947,7 +5947,7 @@ async def amain() -> None:
                 ),
             )
         except Exception:
-            if _disk_full():
+            if os.environ.get("AGNES_ON_COMPUTER") == "1" and _disk_full():
                 _emit({"type": "error", "kind": "computer_disk_full"})
             raise
         # Now start the in-sandbox loopback relay and repoint this process's env

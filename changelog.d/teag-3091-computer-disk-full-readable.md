@@ -5,4 +5,4 @@
   times in a row. Now the conversation says "Your computer could not start:
   the disk that holds computers is full" and asks you to tell an admin, and a
   start is refused before the runner is launched while the pool has under
-  0.5 GiB free.
+  2 GiB free.
