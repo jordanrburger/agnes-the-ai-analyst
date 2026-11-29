@@ -3,17 +3,34 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 const NEAR_BOTTOM_PX = 80
 const REVEAL_MARGIN_PX = 16
 const USER_GROWTH_MS = 1000
+const OPENING_MS = 10_000
 
 export const useStickToBottom = (contentKey: unknown, followKey: number) => {
   const ref = useRef<HTMLDivElement | null>(null)
   const [atBottom, setAtBottom] = useState(true)
   const held = useRef(false)
   const revealedAt = useRef<number | null>(null)
+  const openedAt = useRef<number | null>(null)
+  const touchedAt = useRef(-Infinity)
+  const following = useRef(atBottom)
 
   const onScroll = useCallback(() => {
     const el = ref.current
     if (!el) return
     const near = el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX
+    const now = performance.now()
+    const opening = openedAt.current !== null && now - openedAt.current < OPENING_MS
+    if (
+      !near &&
+      opening &&
+      following.current &&
+      !held.current &&
+      now - touchedAt.current >= USER_GROWTH_MS &&
+      !el.querySelector('[data-pulsing]')
+    ) {
+      el.scrollTop = el.scrollHeight
+      return
+    }
     const ownScroll =
       revealedAt.current !== null && Math.abs(el.scrollTop - revealedAt.current) <= 1
     if (near && !ownScroll) held.current = false
@@ -54,19 +71,18 @@ export const useStickToBottom = (contentKey: unknown, followKey: number) => {
     if (el && atBottom && !held.current) el.scrollTop = el.scrollHeight
   }, [contentKey, atBottom])
 
-  const following = useRef(atBottom)
   following.current = atBottom
 
   useEffect(() => {
     const el = ref.current
     if (!el || typeof ResizeObserver === 'undefined') return
-    let touchedAt = -Infinity
+    openedAt.current = performance.now()
     const touched = () => {
-      touchedAt = performance.now()
+      touchedAt.current = performance.now()
     }
     const resize = new ResizeObserver(() => {
       if (held.current) return
-      if (!following.current || performance.now() - touchedAt < USER_GROWTH_MS) {
+      if (!following.current || performance.now() - touchedAt.current < USER_GROWTH_MS) {
         setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_BOTTOM_PX)
         return
       }
@@ -80,8 +96,8 @@ export const useStickToBottom = (contentKey: unknown, followKey: number) => {
     watch()
     const children = new MutationObserver(watch)
     children.observe(el, { childList: true })
-    const inputs = ['pointerdown', 'click', 'keydown'] as const
-    for (const type of inputs) el.addEventListener(type, touched, true)
+    const inputs = ['pointerdown', 'click', 'keydown', 'wheel', 'touchstart', 'touchmove'] as const
+    for (const type of inputs) el.addEventListener(type, touched, { capture: true, passive: true })
     return () => {
       resize.disconnect()
       children.disconnect()
