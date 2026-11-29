@@ -289,8 +289,8 @@ def start_failure_message(code: str) -> str:
         return f"Your computer could not start: {_limit_error().message}"
     if code == "computer_disk_full":
         return (
-            "Your computer could not start: its disk is full. Reset it on the Computers page if your own files "
-            "filled it, or tell an admin so they can make room on the host; your messages and its home folder are kept."
+            "Your computer could not start: its disk is full. Delete files you no longer need on it, or tell an admin "
+            "so they can make room on the host; your messages and its home folder are kept."
         )
     return (
         "Your computer could not start. Open it on the Computers page to check it, then try again; "

@@ -94,7 +94,7 @@ An admin can set the instance to delete computers that stay asleep for a number 
 
 ## When the computer is unavailable
 
-A conversation whose agent works on a computer always runs on that computer. While it waits for the computer, the chat shows **Starting your computer…**. If the computer cannot start, the message is not answered and the chat says why and what to do, for example: "Your computer could not start: the host that runs computers is already running as many as it allows. Try again once one of them has gone to sleep, or ask an admin to raise the limit." Other reasons are a host that cannot be reached, a computer that did not get ready in time, a full disk (Reset the computer if your own files filled it; a full disk on the host needs an admin), or one that failed to start. Reload the page and send it again once the computer can start; the conversation keeps its history.
+A conversation whose agent works on a computer always runs on that computer. While it waits for the computer, the chat shows **Starting your computer…**. If the computer cannot start, the message is not answered and the chat says why and what to do, for example: "Your computer could not start: the host that runs computers is already running as many as it allows. Try again once one of them has gone to sleep, or ask an admin to raise the limit." Other reasons are a host that cannot be reached, a computer that did not get ready in time, a full disk (delete files you no longer need on the computer, or ask an admin to make room on the host; Reset keeps the home folder, so it frees little), or one that failed to start. Reload the page and send it again once the computer can start; the conversation keeps its history.
 
 ## Teach a task
 
