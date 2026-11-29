@@ -484,10 +484,12 @@ def rank_chunks(
         lex_content = _lexical_scores(content_terms, texts)
         min_lexical = _float_setting("min_lexical", _DEFAULT_MIN_LEXICAL)
         min_cosine = _float_setting("min_cosine", builtin_min_cosine() if builtin_vectors else default_min_cosine())
-        if q_vec is None:
-            relevant = [lex_content[i] > 0 for i in range(len(chunks))]
-        else:
-            relevant = [lex_content[i] >= min_lexical or vec_raw[i] >= min_cosine for i in range(len(chunks))]
+        relevant = [
+            lex_content[i] >= min_lexical or vec_raw[i] >= min_cosine
+            if q_vec is not None and ch.get("embedding")
+            else lex_content[i] > 0
+            for i, ch in enumerate(chunks)
+        ]
     else:
         relevant = [lex_raw[i] > 0 or vec_raw[i] > 0 for i in range(len(chunks))]
     scored = [(fused[i], ch) for i, ch in enumerate(chunks) if relevant[i] and (lex_raw[i] > 0 or vec_raw[i] > 0)]

@@ -869,11 +869,12 @@ def test_relevance_floor_drops_weak_chunks():
     chunks = [
         {"id": "match", "file_id": "f1", "text": "sourdough starter feeding schedule", "embedding": weak},
         {"id": "weak", "file_id": "f2", "text": "what is the plan for the quarter", "embedding": weak},
+        {"id": "unembedded", "file_id": "f3", "text": "starter motor wiring diagram for the plan", "embedding": None},
     ]
     query = "what is the sourdough starter"
 
     on, _ = retrieval.rank_chunks(chunks, query, q_vec=q_vec)
-    assert [ch["id"] for _s, ch in on] == ["match"]
+    assert [ch["id"] for _s, ch in on] == ["match", "unembedded"]
 
 
 def test_collection_ranking_follows_the_endpoint_vector_and_falls_back_to_words(embedding_endpoint):
