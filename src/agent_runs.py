@@ -35,8 +35,6 @@ from datetime import timedelta
 from typing import Any
 from urllib.parse import quote
 
-from markdown_it import MarkdownIt
-
 #: What started the run. Closed set — the read surfaces label rows from it,
 #: so a new kind is a deliberate addition, never an ad-hoc string.
 TRIGGER_KINDS = frozenset(
@@ -377,7 +375,9 @@ def summarize_answer(answer: str | None) -> str | None:
         if idx != -1:
             cut = min(cut, idx + 1)
     first = text[:cut].strip()
-    return _clip(first, SUMMARY_MAX_CHARS) or None
+    if len(first) > SUMMARY_MAX_CHARS:
+        return first[: SUMMARY_MAX_CHARS - 1].rstrip() + "…"
+    return first or None
 
 
 REPORT_KINDS = ("none", "findings", "question", "problem")
@@ -407,41 +407,15 @@ _FAILED_KIND_BY_STATUS = {
 }
 
 
-_MARKDOWN = MarkdownIt("commonmark")
-_INLINE_TEXT = frozenset({"text", "code_inline", "html_inline", "image"})
-
-
-def _plain_markdown(text: str) -> str:
-    parts: list[str] = []
-    for token in _MARKDOWN.parse(text):
-        if token.type == "inline":
-            for child in token.children or []:
-                if child.type in _INLINE_TEXT:
-                    parts.append(child.content)
-                elif child.type in ("softbreak", "hardbreak"):
-                    parts.append(" ")
-            parts.append(" ")
-        elif token.type in ("code_block", "fence", "html_block"):
-            parts.append(f" {token.content} ")
-    return " ".join("".join(parts).split())
-
-
-def _clip(text: str, limit: int) -> str:
-    if len(text) <= limit:
-        return text
-    plain = _plain_markdown(text)
-    if len(plain) <= limit:
-        return plain
-    return plain[: limit - 1].rstrip() + "…"
-
-
 def clean_headline(text: Any) -> str | None:
     if not isinstance(text, str):
         return None
     line = " ".join(text.split())
     if not line:
         return None
-    return _clip(line, HEADLINE_MAX_CHARS)
+    if len(line) > HEADLINE_MAX_CHARS:
+        return line[: HEADLINE_MAX_CHARS - 1].rstrip() + "…"
+    return line
 
 
 def run_report(row: Mapping[str, Any]) -> tuple[str | None, str | None]:

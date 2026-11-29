@@ -35,13 +35,6 @@ def test_a_headline_is_one_line_within_the_limit():
     assert "\n" not in headline and len(headline) <= HEADLINE_MAX_CHARS
 
 
-def test_a_clipped_headline_leaves_no_markup_open():
-    _, headline = report_for("failed", None, {"headline": "Export failed—**43 invoices" + " missing ids" * 20 + "**"})
-    assert headline.startswith("Export failed—43 invoices") and "*" not in headline
-    assert headline.endswith("…") and len(headline) <= HEADLINE_MAX_CHARS
-    assert report_for("failed", None, {"headline": "**Short** one"}) == ("problem", "**Short** one")
-
-
 def test_run_report_prefers_the_stored_values_then_derives():
     assert run_report({"report_kind": "none", "headline": None, "status": "succeeded", "summary": "x"}) == (
         "none",
