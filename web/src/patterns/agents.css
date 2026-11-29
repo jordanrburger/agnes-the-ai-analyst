@@ -1849,7 +1849,12 @@ body:has(#agent-panel-asks-before[aria-expanded='true'])
 }
 
 .run-card--line .run-card__toggle {
-  color: var(--ds-text-muted);
+  text-align: start;
+}
+
+.run-card--line .run-card__toggle:focus-visible {
+  border-radius: var(--ds-radius-sm);
+  outline: var(--ds-focus-outline);
 }
 
 .run-card--line[data-kind='running'] {

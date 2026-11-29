@@ -105,6 +105,8 @@ import { scheduleProposalsApi } from '../schedule-proposals/api'
 import { settingsChangesApi } from '../settings-changes/api'
 import { conversationalAgentsApi } from '../conversational-agents/api'
 import { chatConnectionsApi } from '../chat-connections/api'
+import { useConnectionCardsLive } from '../chat-connections/ConnectionOfferCard'
+import { connectionCardOf } from '../chat-connections/connectionCardResult'
 import { packageAccessApi } from '../package-access/api'
 import { workflowRunCardApi } from '../workflow-run-card/api'
 import { canAddConnection } from '../chat-connections/access'
@@ -145,7 +147,7 @@ import { createJourneys } from './journeys'
 import type { UploadAction } from './PlusMenu'
 import { RenameTopicDialog } from './RenameTopicDialog'
 import { ConversationFilesPanel, FilesPanelButton } from './ConversationFiles'
-import { emptyTranscript, type ConversationArtifact } from './model'
+import { emptyTranscript, type ConversationArtifact, type TranscriptItem } from './model'
 import { SessionFilesPanel } from './SessionFilesPanel'
 import { StarterList } from './StarterList'
 import { AgentFirstPrompts } from './AgentFirstPrompts'
@@ -345,6 +347,12 @@ const DESIGNER_QUEUED = 'Sends when the designer finishes'
 const NO_ARTIFACTS: readonly ConversationArtifact[] = []
 const NO_SCHEDULES: readonly ScheduleRow[] = []
 const NO_RUNS: ReadonlySet<string> = new Set()
+const sinceCleared = (items: readonly TranscriptItem[]): readonly TranscriptItem[] => {
+  for (let at = items.length - 1; at >= 0; at -= 1) {
+    if (items[at]?.kind === 'cleared') return items.slice(at + 1)
+  }
+  return items
+}
 const MENU_WAITS = 'Available once the conversation has loaded'
 
 export const ChatPage = ({
@@ -1127,6 +1135,19 @@ export const ChatPage = ({
     agent: landingAgent,
     topic: isTopic ? { closed: topicClosed } : null,
   })
+  const connectionCards = useMemo(
+    () =>
+      sinceCleared(session.state.items).flatMap((item) =>
+        item.kind === 'message'
+          ? item.message.parts.flatMap((part) => {
+              const card = part.type === 'tool' ? connectionCardOf(part) : null
+              return card ? [card] : []
+            })
+          : [],
+      ),
+    [session.state.items],
+  )
+  const connectionCardsLive = useConnectionCardsLive(connectionCards, chatConnectionsClient)
   const approvalLevel = useChatApprovalLevel({
     api,
     agentId: agentId ?? landingAgent?.id ?? null,
@@ -1272,7 +1293,7 @@ export const ChatPage = ({
   )
   useHistoryPaintedReport(
     chatId,
-    transcriptShown && runCards.settled && !approvalLevel.pending,
+    transcriptShown && runCards.settled && !approvalLevel.pending && connectionCardsLive,
     host?.onHistoryPainted ?? null,
   )
   useArtifactsReport(
