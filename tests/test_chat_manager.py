@@ -1087,6 +1087,35 @@ def test_crash_respawns_with_notice(manager: ChatManager):
     asyncio.run(_run())
 
 
+def test_runner_that_finds_the_computer_disk_full_says_so_and_does_not_respawn(manager: ChatManager):
+    async def _run():
+        handles = [FakeHandle(), FakeHandle()]
+        spawn_calls = iter(handles)
+
+        async def fake_spawn(**kw):
+            return next(spawn_calls)
+
+        manager._provider.spawn = fake_spawn
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(manager.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+        await attach_task
+        handles[0].emit({"type": "error", "kind": "computer_disk_full"})
+        handles[0].emit_eof()
+        handles[0].killed = True
+        await _wait_until(lambda: (live := manager._live.get(s.id)) is None or live.state == SessionState.DEAD)
+        errors = [m for m in ws.sent if m.get("type") == "error"]
+        assert [(m["kind"], m.get("reason")) for m in errors] == [("computer_start_failed", "computer_disk_full")]
+        assert "disk that holds computers is full" in errors[0]["message"]
+        assert manager._live.get(s.id) is None or manager._live[s.id].handle is handles[0]
+
+        await manager.kill(s.id, reason="test_done")
+
+    asyncio.run(_run())
+
+
 def test_runner_exit_during_shutdown_is_restart_not_crash(manager: ChatManager):
     async def _run():
         handle = FakeHandle()
