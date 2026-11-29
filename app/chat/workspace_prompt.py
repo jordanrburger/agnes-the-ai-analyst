@@ -1,12 +1,8 @@
 """Render the RBAC-filtered workspace prompt a sandbox gets as ``CLAUDE.md``.
 
-One renderer, two runtimes. Agnes's native chat sandbox seeds it through
-``WorkdirManager`` (``app/main.py`` injects this as ``render_workspace_prompt``);
-the embedded ``kai-agent`` turn engine receives it inside the workspace tarball
-(``app/api/kai.py``). An admin who edits the Workspace Prompt in ``/admin``
-expects both sandboxes to pick it up, so the rendering lives here rather than
-being written twice — the second copy is the one that silently keeps shipping
-the shipped default after someone changes the first.
+Agnes's native chat sandbox seeds it through ``WorkdirManager``
+(``app/main.py`` injects this as ``render_workspace_prompt``). An admin who edits
+the Workspace Prompt in ``/admin`` expects the sandbox to pick it up.
 
 The analyst-facing sibling is ``app/api/claude_md.py`` (``GET /api/welcome``),
 which renders the same document with ``is_sandbox=False`` for a real laptop.
@@ -155,8 +151,7 @@ def render_sandbox_workspace_prompt(
 
     ``server_url`` defaults to ``agnes_server_url()`` with no provider — the
     public-first chain (``SERVER_URL`` → ``AGNES_INTERNAL_URL`` → loopback),
-    which is right for this default's only caller, the embedded ``kai-agent``
-    engine's remote sandbox. The native/docker seed passes its own value,
+    which the native/docker seed overrides with its own value,
     resolved with ``provider="docker"`` in app/main.py (#2418).
 
     ``conn`` is optional and stays optional on purpose: this module opens no
@@ -170,10 +165,9 @@ def render_sandbox_workspace_prompt(
 
     ``has_cli`` says whether the sandbox this prompt is for actually ships the
     ``agnes`` binary. The native/docker sandbox image does (it stages the wheel
-    at build time); the embedded engine's sandbox image does NOT, and telling
+    at build time); an image without it must say so, because telling
     that agent to "run ``agnes catalog``" costs it a Bash call that exits 127
-    and a round trip to recover — measured on a dev instance before this flag
-    existed. The same tools are reachable there as MCP tools of the same name,
+    and a round trip to recover. The same tools are reachable there as MCP tools of the same name,
     which is what the template says instead when this is ``False``.
 
     ``now`` pins the rendered clock. Leave it unset for a document written once

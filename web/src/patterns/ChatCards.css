@@ -46,6 +46,10 @@
   background: var(--ds-surface-sunken);
 }
 
+.chat-card[data-settled] .chat-card__stage {
+  opacity: var(--ds-disabled-opacity);
+}
+
 .chat-card__actions {
   display: flex;
   flex-wrap: wrap;
@@ -647,6 +651,10 @@ a.agent-steps__name:hover {
   }
 }
 
+.chat-quick-focus {
+  border-radius: calc(var(--ds-radius-card) + 2px);
+}
+
 .chat-decision-hints {
   opacity: 0;
   transition: opacity 120ms ease;
@@ -660,6 +668,12 @@ a.agent-steps__name:hover {
 @media (hover: none) {
   .chat-decision-hints {
     opacity: 1;
+  }
+}
+
+@media (max-width: 640px) {
+  .chat-decision-hints {
+    display: none;
   }
 }
 

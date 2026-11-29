@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { detailBackFor } from '../../../bootstrap'
-import { DetailPage, type PageHeaderStatus } from '../../../patterns'
+import { DetailPage, LoadFailed, type PageHeaderStatus } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { headerActions } from '../../../features/catalog-recipe-detail/HeaderActions'
 import { recipeDetailApi } from '../../../features/catalog-recipe-detail/api'
@@ -64,7 +64,7 @@ function CatalogRecipeDetailRoute() {
       wide
       variant="showcase"
       loading="Loading recipe…"
-      failed={<StateView state="failed" message="Failed to load this recipe." />}
+      failed={<LoadFailed what="this recipe" query={query} />}
       notFound={<StateView state="not_found" message="This recipe no longer exists." />}
     />
   )

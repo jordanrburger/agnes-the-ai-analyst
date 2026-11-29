@@ -1,7 +1,8 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
-import { useFirstAskSend, useWorkflowBridge } from './useWorkflowBridge'
+import type { TranscriptItem } from './model'
+import { useDesignerAsks, useWorkflowBridge, withoutPendingClear } from './useWorkflowBridge'
 import { WORKING_COPY_WAIT_MS, WorkingCopyMissing } from './workflowPropose'
 
 const call = (id: string, artifact: string, tool = 'mcp__agnes__workflow_update') =>
@@ -119,7 +120,36 @@ describe('useWorkflowBridge', () => {
     hook.current.onFrame(result('p1'))
     expect(post).toHaveBeenCalledTimes(1)
     expect(post).toHaveBeenCalledWith(
-      { type: 'agnes:workflow-proposed', artifactId: 'wf-1', ops: OPS, baseVersion: 4 },
+      {
+        type: 'agnes:workflow-proposed',
+        artifactId: 'wf-1',
+        ops: OPS,
+        proposalId: 'p1',
+        baseVersion: 4,
+      },
+      window.location.origin,
+    )
+  })
+
+  it('after a reload hands a replayed preview over on the version its call names', () => {
+    const { post } = fromParent()
+    const { result: hook } = renderHook(() => useWorkflowBridge('wf-1', true))
+    post.mockClear()
+    hook.current.onFrame({
+      ...preview('p1', 'wf-1'),
+      args: { artifact_id: 'wf-1', base_version: 6, working_copy: true, ops: OPS },
+      turn_id: 'turn-1',
+    } as ServerFrame)
+    hook.current.onFrame(result('p1'))
+    expect(post).toHaveBeenCalledWith(
+      {
+        type: 'agnes:workflow-proposed',
+        artifactId: 'wf-1',
+        ops: OPS,
+        proposalId: 'p1',
+        turnId: 'turn-1',
+        baseVersion: 6,
+      },
       window.location.origin,
     )
   })
@@ -147,42 +177,63 @@ describe('useWorkflowBridge', () => {
     expect(post).not.toHaveBeenCalled()
   })
 
-  it('takes the first message of a new workflow from the page once per frame', () => {
+  it('takes each ask from the page once, in order, whatever the conversation holds', () => {
     const { send } = fromParent()
     const { result: hook } = renderHook(() => useWorkflowBridge('wf-1', true))
-    const ask = (text: unknown, artifactId = 'wf-1') =>
-      send({ type: 'agnes:workflow-first-ask', artifactId, text })
-    ask('Every Monday', 'wf-2')
-    ask(42)
-    ask('x'.repeat(4001))
-    expect(hook.current.firstAsk).toBeNull()
-    send({ type: 'agnes:workflow-first-ask', artifactId: 'wf-1', text: 'Hi' }, window)
-    expect(hook.current.firstAsk).toBeNull()
-    ask('Every Monday, tell finance')
-    expect(hook.current.firstAsk).toBe('Every Monday, tell finance')
-    act(() => hook.current.clearFirstAsk())
-    ask('Every Monday, tell finance')
-    expect(hook.current.firstAsk).toBeNull()
+    const ask = (id: unknown, text: unknown, extra: Record<string, unknown> = {}) =>
+      send({ type: 'agnes:workflow-ask', artifactId: 'wf-1', id, text, ...extra })
+    send({ type: 'agnes:workflow-ask', artifactId: 'wf-2', id: 'a', text: 'Hi' })
+    ask('b', 42)
+    ask('c', 'x'.repeat(4001))
+    ask('bad id!', 'Hi')
+    send({ type: 'agnes:workflow-ask', artifactId: 'wf-1', id: 'd', text: 'Hi' }, window)
+    expect(hook.current.asks).toEqual([])
+    ask('send-1', 'Fix the budget', { send: true })
+    ask('ask-2', 'Change the step: ')
+    ask('send-1', 'Fix the budget', { send: true })
+    expect(hook.current.asks).toEqual([
+      { id: 'send-1', text: 'Fix the budget', send: true },
+      { id: 'ask-2', text: 'Change the step: ', send: false },
+    ])
+    act(() => hook.current.takeAsk('send-1'))
+    expect(hook.current.asks).toEqual([{ id: 'ask-2', text: 'Change the step: ', send: false }])
   })
 })
 
-describe('useFirstAskSend', () => {
-  const run = (hasTurns: boolean, ready = true) => {
+describe('useDesignerAsks', () => {
+  it('waits for the conversation, then sends or fills the box for each ask once', () => {
+    const take = vi.fn()
+    const prefill = vi.fn()
     const send = vi.fn()
-    const clear = vi.fn()
-    renderHook(() => useFirstAskSend({ text: 'Build it', ready, hasTurns, send, clear }))
-    return { send, clear }
-  }
+    const asks = [
+      { id: 'send-1', text: 'Fix the budget', send: true },
+      { id: 'ask-2', text: 'Change the step: ', send: false },
+    ]
+    const { rerender } = renderHook(
+      ({ ready }) => useDesignerAsks({ asks, ready, take, prefill, send }),
+      { initialProps: { ready: false } },
+    )
+    expect(take).not.toHaveBeenCalled()
+    rerender({ ready: true })
+    expect(send).toHaveBeenCalledWith('Fix the budget')
+    expect(prefill).toHaveBeenCalledWith('Change the step: ')
+    expect(take.mock.calls).toEqual([['send-1'], ['ask-2']])
+  })
+})
 
-  it('sends the first message only into an empty, loaded conversation', () => {
-    const empty = run(false)
-    expect(empty.send).toHaveBeenCalledWith('Build it')
-    expect(empty.clear).toHaveBeenCalled()
-    const busy = run(true)
-    expect(busy.send).not.toHaveBeenCalled()
-    expect(busy.clear).toHaveBeenCalled()
-    const loading = run(false, false)
-    expect(loading.send).not.toHaveBeenCalled()
-    expect(loading.clear).not.toHaveBeenCalled()
+describe('withoutPendingClear', () => {
+  const said = (id: string, text: string, status?: 'sending' | 'failed'): TranscriptItem => ({
+    kind: 'message',
+    message: { id, role: 'user', parts: [{ type: 'text', text }], ...(status ? { status } : {}) },
+  })
+
+  it('keeps the clear command of Start over out of the transcript unless sending it failed', () => {
+    const question = said('m1', 'Add a step that posts to Slack')
+    const sending = [question, said('m2', '/clear', 'sending')]
+    expect(withoutPendingClear(sending)).toEqual([question])
+    const failed = [question, said('m3', '/clear', 'failed')]
+    expect(withoutPendingClear(failed)).toBe(failed)
+    const plain = [question]
+    expect(withoutPendingClear(plain)).toBe(plain)
   })
 })

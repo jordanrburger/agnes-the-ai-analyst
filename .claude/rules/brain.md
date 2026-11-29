@@ -1,5 +1,5 @@
 ---
-paths: ["src/corporate_memory/**", "src/session_analysis/**", "src/session_telemetry/**", "src/session_sensitivity/**", "src/company_decisions/**", "src/semantic/**", "src/*memory*.py", "src/knowledge_*.py", "src/conversation_export.py", "src/claude_md.py", "src/repositories/*memory*.py", "src/repositories/*session*.py", "src/repositories/improvement_proposals_pg.py", "src/repositories/company_decision*.py", "services/session_processors/**", "services/*_bot/**", "services/scheduler/**", "app/api/*memory*.py", "app/api/knowledge_*.py", "app/api/otlp.py", "app/api/admin_telemetry_ingest.py", "app/api/upload.py", "app/api/kai.py", "app/api/company_decisions.py", "app/api/admin_session_*.py", "app/auth/session_sensitivity.py", "app/chat/*memory*.py", "app/chat/session_context.py", "app/chat/manager.py", "app/worker/kinds_*memory*.py", "app/worker/kinds_*session*.py", "config/claude_md_template.txt", "cli/lib/pull.py", "cli/lib/personal_rules.py", "scripts/eval/**", "docs/eval/**", "app/user_docs/brain.md"]
+paths: ["src/corporate_memory/**", "src/session_analysis/**", "src/session_telemetry/**", "src/session_sensitivity/**", "src/company_decisions/**", "src/semantic/**", "src/*memory*.py", "src/knowledge_*.py", "src/conversation_export.py", "src/claude_md.py", "src/repositories/*memory*.py", "src/repositories/*session*.py", "src/repositories/improvement_proposals_pg.py", "src/repositories/company_decision*.py", "services/session_processors/**", "services/*_bot/**", "services/scheduler/**", "app/api/*memory*.py", "app/api/knowledge_*.py", "app/api/otlp.py", "app/api/admin_telemetry_ingest.py", "app/api/upload.py", "app/api/company_decisions.py", "app/api/admin_session_*.py", "app/auth/session_sensitivity.py", "app/chat/*memory*.py", "app/chat/session_context.py", "app/chat/manager.py", "app/worker/kinds_*memory*.py", "app/worker/kinds_*session*.py", "config/claude_md_template.txt", "cli/lib/pull.py", "cli/lib/personal_rules.py", "scripts/eval/**", "docs/eval/**", "app/user_docs/brain.md"]
 ---
 
 # The Brain
@@ -72,6 +72,10 @@ then documents.
 - **Spend with sense.** Rerun scoring when the change needs it, without asking.
   Ask the Brain owner only before a paid run estimated at more than $100.
 - **Switches.** A change may ship without a switch.
+- **One word per thing.** A Brain screen calls each thing by its `GLOSSARY.md`
+  term, the same on every screen and in the docs: Domain, Company memory,
+  Semantic layer, Certified query, Domain Owner. To rename something, change
+  the glossary first, in the same PR.
 - **Keep open questions configurable.** Who approves company knowledge (some
   organizations require a person), how a conflict between two people is
   settled, per-person context, and what the knowledge graph holds. Build these
@@ -110,10 +114,19 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    Explicit capture skips the sweep: `explicit_capture.py`, MCP `remember`.
    Personal notes are written by `personal_capture.py` with a duplicate check
    only: no proposal, check or approval. Do not add fact checking there.
+   Comments on Brain pages are a capture path too: `src/brain_pages/comments.py`
+   records an `item_report` for a comment on a statement, a page signal for one
+   elsewhere on a topic page; they never get owner or auto trust. Outcomes are
+   posted back to the thread by `settle.py` (job `brain-pages-settle`).
 4. **Propose.** `improvement_agent.py`, hourly.
 5. **Check.** `check_runner.py` every 10 minutes; `recheck_runner.py` hourly.
 6. **Approve.** `policy_decision` in `policy.py`, `review.py`. The instance's
    `approval_policy` decides; the default `review` waits for a person.
+   With `brain_autopilot` (`src/corporate_memory/autopilot.py`) steps 4 to 6
+   change: a conversation is proposed right after capture, without memory
+   domains; no checks run; `ai_judge.py` approves or rejects each proposal
+   with one model call as `agnes-autopilot`. Conflicts, defined terms and
+   widening an item stay with people (`held_for_people`).
 7. **Store.** Memory Items with a scope (`src/corporate_memory/scope.py`),
    Memory Notes, agent notes, definitions (`src/semantic/`), decisions
    (`src/company_decisions/`). A memory item that names a defined term waits
@@ -124,10 +137,13 @@ Detail: [`docs/corporate-memory-v2.md`](../../docs/corporate-memory-v2.md),
    Search: `knowledge_search`, `glossary_search`, `get_semantic_context`,
    `decisions_list`. External MCP clients get no pushed memory, only the
    tools.
+   With `brain_pages`, `src/brain_pages/` also publishes the items as pages
+   (`sync.py`, job `brain-pages-sync`, per audience, so a page never shows more
+   than a session would receive); `knowledge_search` hits carry `page_url`.
 
-Switches: `session_analysis`, `corporate_memory_v2`, `chat_user_memory` and
+Switches: `session_analysis`, `corporate_memory_v2` and
 `personal_memory_capture` start off, so an instance without them has no loop;
-`memory_defined_term_guard` starts on. Full list: `app/switches.py`. Name the
+`chat_user_memory` and `memory_defined_term_guard` start on. Full list: `app/switches.py`. Name the
 switches your change needs in the PR.
 
 ### B. What your change does to the Brain
@@ -161,8 +177,7 @@ skip what does not apply, and say in the PR what you checked.
   by a person; the signal and its quote are there.
 - **What a session gets at start:** rule files, the CLAUDE.md template,
   `agnes pull`, MCP instructions and tools; for web chat
-  `app/chat/session_context.py`, `app/chat/manager.py` and the Kai path in
-  `app/api/kai.py`. Company items are ranked by support, recent use and
+  `app/chat/session_context.py` and `app/chat/manager.py`. Company items are ranked by support, recent use and
   freshness, not by the question, and cut to a size budget (`delivery.py`).
   Personal notes go only into a private conversation of that person
   (`app/chat/session_memory.py`). The same step writes semantic and
@@ -204,8 +219,8 @@ skip what does not apply, and say in the PR what you checked.
 - In the running app: [`verify-agnes-app`](../skills/verify-agnes-app/SKILL.md).
 - On the synthetic company: `python -m scripts.eval.run_eval check`, baseline arm
   against candidate arm
-  ([runbook](../../docs/eval/company-brain-evaluator-runbook.md)). The free
-  stub stack proves the plumbing; a paid run measures quality. A run prints its
+  ([runbook](../../docs/eval/company-brain-evaluator-runbook.md)), against an
+  instance whose chat runs on the docker provider. A run prints its
   cost estimate before its first call; set `--max-usd` to it. Above $100
   estimated, ask the Brain owner first.
 - A switch is on or off for a whole instance, so it is not a holdout.

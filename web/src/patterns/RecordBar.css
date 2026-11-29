@@ -159,6 +159,11 @@
   white-space: nowrap;
 }
 
+.record-bar__commit {
+  gap: var(--space-1);
+  margin-inline-start: var(--space-2);
+}
+
 .record-bar__panel {
   position: relative;
 }

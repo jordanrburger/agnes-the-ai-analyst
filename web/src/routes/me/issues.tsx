@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { listSearch, useUrlSearchTerm } from '../../patterns/listState'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from '../../patterns/toast'
@@ -59,12 +60,14 @@ const QUERY_BASE = ['my-issues'] as const
 
 const ISSUE_REPORTED_EVENT = 'agnes:issue-reported'
 
-type MyIssuesSearch = { report?: string; scope?: 'assigned' | 'shared' }
+type MyIssuesSearch = { report?: string; scope?: 'assigned' | 'shared'; q?: string }
 
 function validateSearch(raw: Record<string, unknown>): MyIssuesSearch {
+  const { q } = listSearch(raw)
   return {
     ...(typeof raw.report === 'string' && raw.report !== '' ? { report: raw.report } : {}),
     ...(raw.scope === 'assigned' || raw.scope === 'shared' ? { scope: raw.scope } : {}),
+    ...(q ? { q } : {}),
   }
 }
 
@@ -83,20 +86,21 @@ function MyIssuesRoute() {
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<IssueQueueStatus>('active')
   const routed = Route.useSearch()
-  const { report: openId, scope } = useMemo(() => validateSearch(routed), [routed])
+  const { report: openId, scope, q } = useMemo(() => validateSearch(routed), [routed])
   const navigate = Route.useNavigate()
+  const { term, setTerm } = useUrlSearchTerm()
 
   const openReport = (id: string | null) => {
     void navigate({
       resetScroll: false,
-      search: { ...(scope ? { scope } : {}), ...(id ? { report: id } : {}) },
+      search: { ...(scope ? { scope } : {}), ...(q ? { q } : {}), ...(id ? { report: id } : {}) },
       replace: true,
     })
   }
 
   const mine = useQuery({
-    queryKey: [...QUERY_BASE, status],
-    queryFn: () => client.mine(status),
+    queryKey: [...QUERY_BASE, status, q ?? ''],
+    queryFn: () => client.mine(status, q),
     refetchInterval: LIST_REFRESH_MS,
   })
   const responderQueue = mine.data?.responderQueue === true
@@ -104,8 +108,8 @@ function MyIssuesRoute() {
   const onAssigned = current === 'assigned'
   const onShared = current === 'shared'
   const scoped = useQuery({
-    queryKey: [...QUERY_BASE, current, status],
-    queryFn: () => (onAssigned ? client.assigned(status) : client.shared(status)),
+    queryKey: [...QUERY_BASE, current, status, q ?? ''],
+    queryFn: () => (onAssigned ? client.assigned(status, q) : client.shared(status, q)),
     enabled: current !== 'mine',
     refetchInterval: LIST_REFRESH_MS,
   })
@@ -183,13 +187,23 @@ function MyIssuesRoute() {
           activeId={current}
           onSelect={(id) =>
             void navigate({
-              search: id === 'assigned' || id === 'shared' ? { scope: id } : {},
+              search: {
+                ...(id === 'assigned' || id === 'shared' ? { scope: id } : {}),
+                ...(q ? { q } : {}),
+              },
               replace: true,
               resetScroll: false,
             })
           }
         />
       }
+      search={{
+        label: 'Search reports',
+        placeholder: 'Title, message or #number…',
+        value: term,
+        onChange: setTerm,
+        server: true,
+      }}
       filter={
         <ExclusiveFacetFilter
           facet={STATUS_FACET}
@@ -209,6 +223,8 @@ function MyIssuesRoute() {
           basePath: scopeHref(current),
           viewer: onAssigned ? 'admin' : 'reporter',
           showTeam: onAssigned,
+          showTicket:
+            issues.data?.categorizes === true || (rows ?? []).some((r) => Boolean(r.external_key)),
           onOpen: (r) => openReport(r.id),
         }),
         rowKey: (r: IssueQueueRow) => r.id,
@@ -248,7 +264,7 @@ function MyIssuesRoute() {
         <IssueDetailSheetBody
           detail={detail.data}
           loading={detail.isPending}
-          error={detail.isError ? humanError(detail.error) : null}
+          failed={detail.isError ? detail : null}
           composer={composer}
           viewer={detail.data?.triage ? 'admin' : 'reporter'}
           participantsPanel={participantsPanel}

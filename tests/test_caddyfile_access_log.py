@@ -110,3 +110,24 @@ def test_every_access_log_redacts_the_edge_assertion() -> None:
         "`format filter { wrap json ... }` with "
         "`request>headers>Cf-Access-Jwt-Assertion replace REDACTED`."
     )
+
+
+def test_access_logs_never_record_a_previewed_passage() -> None:
+    import re
+
+    uri = "/api/collections/c1/files/f1/preview?offset=0&find=The+renewal+fee+is+EUR+40.000"
+    leaking: Dict[str, List[str]] = {}
+    for path in _CONFIGS:
+        for address, body in _site_blocks(path.read_text()):
+            for block in _log_blocks(body) or [""]:
+                filters = [
+                    line.strip()[len("request>uri regexp `") :].rsplit("` ", 1)
+                    for line in block.splitlines()
+                    if line.strip().startswith("request>uri regexp `")
+                ]
+                redacted = [
+                    re.sub(pattern, replacement.replace("${1}", "\\g<1>"), uri) for pattern, replacement in filters
+                ]
+                if "find=REDACTED" not in "".join(redacted) or "renewal" in "".join(redacted):
+                    leaking.setdefault(path.name, []).append(address)
+    assert not leaking, f"these access logs would record previewed document text in full: {leaking}"

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+from cli.commands.data_apps import _DEPLOY_REQUEST_TIMEOUT_S
 from cli.main import app
 from tests._cli import CliRunner
 
@@ -83,8 +84,23 @@ def test_rollback_yes_posts_and_prints_the_sha():
     with patch("cli.commands.data_apps.api_post", return_value=_resp(200, body)) as post:
         result = runner.invoke(app, ["app", "deployments", "rollback", "demo", _ROW["id"], "--yes"])
     assert result.exit_code == 0, result.output
-    post.assert_called_once_with(f"/api/data-apps/demo/deployments/{_ROW['id']}/rollback", json={})
+    post.assert_called_once_with(
+        f"/api/data-apps/demo/deployments/{_ROW['id']}/rollback", json={}, timeout=_DEPLOY_REQUEST_TIMEOUT_S
+    )
     assert "deployed_sha=abc123" in result.stdout
+
+
+def test_rollback_approve_still_starting_is_not_a_failure():
+    body = {"state": "deploying", "state_label": "Deploying", "deployed_sha": "abc123", "tables": {"status": "skipped"}}
+    with patch("cli.commands.data_apps.api_post", return_value=_resp(202, body)) as post:
+        result = runner.invoke(app, ["app", "deployments", "rollback", "demo", _ROW["id"], "--approve", "--yes"])
+    assert result.exit_code == 0, result.output
+    post.assert_called_once_with(
+        f"/api/data-apps/demo/deployments/{_ROW['id']}/rollback",
+        json={"approve": True},
+        timeout=_DEPLOY_REQUEST_TIMEOUT_S,
+    )
+    assert "abc123" in result.stdout
 
 
 def test_rollback_sha_gone_is_explained():

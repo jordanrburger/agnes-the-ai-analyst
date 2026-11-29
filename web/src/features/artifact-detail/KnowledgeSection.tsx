@@ -1,5 +1,6 @@
 import { Badge, Button, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRouterState } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { AppLink, KnowledgeMap, Note, Segmented } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
@@ -12,8 +13,9 @@ import {
   isKnowledgeView,
   mapView,
   nodeCaption,
+  LINK_SEARCH,
+  initialView,
   rememberView,
-  rememberedView,
   type KnowledgeView,
 } from './knowledge'
 import { humanError } from '../../api/errorMessages'
@@ -32,7 +34,8 @@ export function KnowledgeSection({
   onShowDecision,
 }: KnowledgeSectionProps) {
   const queryClient = useQueryClient()
-  const [view, setView] = useState<KnowledgeView>(rememberedView)
+  const opening = useRouterState({ select: (state) => initialView(state.location.search) })
+  const [view, setView] = useState<KnowledgeView>(opening)
   const [selected, setSelected] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const graph = useQuery({
@@ -53,6 +56,7 @@ export function KnowledgeSection({
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: KEYS.graph(artifactId) })
     void queryClient.invalidateQueries({ queryKey: KEYS.links(artifactId) })
+    void queryClient.invalidateQueries({ queryKey: KEYS.nearby(artifactId) })
   }
   const add = useMutation({
     mutationFn: (target: string) => client.addRelated(artifactId, target),
@@ -137,17 +141,20 @@ export function KnowledgeSection({
       ) : (
         <div className="tw:flex tw:flex-col tw:gap-3">
           <LinkRows
+            param={LINK_SEARCH.related}
             title="Related"
             empty="Nothing linked yet."
             rows={links.data.related}
             onRemove={canEdit ? (row) => remove.mutate(row.id) : undefined}
           />
           <LinkRows
+            param={LINK_SEARCH.references}
             title="References"
             empty="This document links to no other artifact."
             rows={links.data.references}
           />
           <LinkRows
+            param={LINK_SEARCH.referencedBy}
             title="Referenced by"
             empty="No other artifact links here."
             rows={links.data.referenced_by}

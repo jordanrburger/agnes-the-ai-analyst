@@ -339,6 +339,23 @@ def test_resume_absent_is_404(client):
     assert r.status_code == 404
 
 
+def test_a_container_a_restart_stopped_is_not_resumed_or_paused_but_replaced(client):
+    c, fake, _ = client
+    headers = {"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}
+    exited = FakeContainer("agnes-dataapp-s", status="exited", attrs={"State": {"ExitCode": 0}})
+    fake.by_name["agnes-dataapp-s"] = exited
+    r = c.post("/apps/s/resume", headers=headers)
+    assert (r.status_code, r.json()["detail"]) == (409, "not_paused")
+    assert not exited.unpaused
+    assert c.post("/apps/s/stop", json={"mode": "pause"}, headers=headers).json() == {"status": "removed"}
+    assert exited.removed and not exited.paused
+
+    restarted = FakeContainer("agnes-dataapp-s", status="running")
+    fake.by_name["agnes-dataapp-s"] = restarted
+    assert c.post("/apps/s/resume", headers=headers).json() == {"status": "running"}
+    assert not restarted.unpaused
+
+
 def test_logs_returns_decoded_string(client):
     c, fake, _ = client
     fake.by_name["agnes-dataapp-s"] = FakeContainer("agnes-dataapp-s")
@@ -372,12 +389,20 @@ def test_status_paused(client):
     assert r.json() == {"container": "paused", "ready": False}
 
 
-def test_status_maps_exited_to_stopped(client):
+@pytest.mark.parametrize(
+    ("state", "clean"),
+    [
+        ({"ExitCode": 0, "OOMKilled": False}, True),
+        ({"ExitCode": 1, "OOMKilled": False}, False),
+        ({"ExitCode": 0, "OOMKilled": True}, False),
+    ],
+)
+def test_status_maps_exited_to_stopped(client, state, clean):
     c, fake, _ = client
-    fake.by_name["agnes-dataapp-s"] = FakeContainer("agnes-dataapp-s", status="exited")
+    fake.by_name["agnes-dataapp-s"] = FakeContainer("agnes-dataapp-s", status="exited", attrs={"State": state})
     r = c.get("/apps/s/status", headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"})
     assert r.status_code == 200
-    assert r.json() == {"container": "stopped", "ready": False}
+    assert r.json() == {"container": "stopped", "ready": False, "stopped_cleanly": clean}
 
 
 def test_up_maps_image_not_found(client):
@@ -564,6 +589,14 @@ def test_a_finished_job_reports_its_exit_and_output_and_rm_removes_it_with_its_c
     assert (removed.json(), fake.by_name[name].removed, config_dir.exists()) == ({"status": "removed"}, True, False)
     absent = c.get(f"/apps/sales/jobs/{'a' * 32}/status", headers=RUNNER_TOKEN).json()
     assert absent["container"] == "absent"
+
+
+def test_a_job_container_created_but_not_yet_started_reports_running(client):
+    c, fake, _ = client
+    name = f"agnes-dataapp-sales_job-{JOB_RUN}"
+    fake.by_name[name] = FakeContainer(name, status="created", attrs={"State": {"Status": "created", "ExitCode": 0}})
+    status = c.get(f"/apps/sales/jobs/{JOB_RUN}/status", headers=RUNNER_TOKEN).json()
+    assert (status["container"], status["exit_code"]) == ("running", None)
 
 
 def test_docker_client_gets_a_pull_sized_timeout(monkeypatch):

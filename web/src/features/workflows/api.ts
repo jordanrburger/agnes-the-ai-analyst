@@ -5,6 +5,7 @@ import { serviceAppsOf, type ServiceApp } from './instanceJob'
 import type { RunQuery } from './runsFilter'
 import type {
   AppJob,
+  ConnectionToolsView,
   BuiltInJobs,
   EditPreview,
   EditPreviewRequest,
@@ -24,6 +25,7 @@ import type {
   WorkflowForm,
   WorkflowHandover,
   WorkflowApproval,
+  ApprovalAnswer,
   WorkflowApprovalDecision,
   WorkflowApprovalDetail,
   WorkflowTask,
@@ -53,6 +55,7 @@ import type {
 export interface WorkflowList {
   rows: WorkflowListItem[]
   truncated: boolean
+  spacesEnabled: boolean
 }
 
 export interface RunsPage {
@@ -87,8 +90,8 @@ export function workflowsApi(api: ApiClient) {
         }),
       ),
     list: async (): Promise<WorkflowList> => {
-      const { data, truncated } = await unwrap(api.GET('/api/workflows'))
-      return { rows: data, truncated: truncated === true }
+      const { data, truncated, spaces_enabled } = await unwrap(api.GET('/api/workflows'))
+      return { rows: data, truncated: truncated === true, spacesEnabled: spaces_enabled === true }
     },
     builtInJobs: async (): Promise<BuiltInJobs> => unwrap(api.GET('/api/admin/scheduler/jobs')),
     show: (id: string, version?: number | null, before?: number | null): Promise<WorkflowShow> =>
@@ -162,6 +165,8 @@ export function workflowsApi(api: ApiClient) {
           body: { yaml, base_version: base, instance: false, ...(note ? { note } : {}) },
         }),
       ),
+    connectionTools: (connection: string): Promise<ConnectionToolsView> =>
+      unwrap(api.GET('/api/workflows/connection-tools', { params: { query: { connection } } })),
     dsl: (instance = false): Promise<WorkflowDsl> =>
       unwrap(api.GET('/api/workflows/dsl', { params: { query: instance ? { instance } : {} } })),
     previewEdits: (id: string, body: EditPreviewRequest): Promise<EditPreview> =>
@@ -184,6 +189,7 @@ export function workflowsApi(api: ApiClient) {
       acknowledged: string[],
       note: string,
       expectedActive: string | null,
+      jobGrant?: { app: string; job: string },
     ): Promise<WorkflowActivation> =>
       unwrap(
         api.POST('/api/workflows/{artifact_id}/activation', {
@@ -193,6 +199,7 @@ export function workflowsApi(api: ApiClient) {
             acknowledged,
             note,
             expected_active_activation_id: expectedActive,
+            ...(jobGrant ? { job_grant: jobGrant } : {}),
           },
         }),
       ),
@@ -264,6 +271,12 @@ export function workflowsApi(api: ApiClient) {
           params: { path: { artifact_id: id, deputy_user_id: deputyId } },
         }),
       ),
+    artifactTitle: async (id: string): Promise<string | null> => {
+      const artifact = (await unwrap(
+        api.GET('/api/artifacts/{artifact_id}', { params: { path: { artifact_id: id } } }),
+      )) as { title?: unknown }
+      return typeof artifact.title === 'string' && artifact.title ? artifact.title : null
+    },
     collectionName: async (id: string): Promise<string | null> => {
       const collection = (await unwrap(
         api.GET('/api/collections/{collection_id}', {
@@ -493,7 +506,7 @@ export function workflowsApi(api: ApiClient) {
       ),
     decideApproval: (
       approvalId: string,
-      decision: 'approve' | 'reject',
+      decision: ApprovalAnswer,
       payloadHash: string,
       reason?: string,
     ): Promise<WorkflowApprovalDecision> =>

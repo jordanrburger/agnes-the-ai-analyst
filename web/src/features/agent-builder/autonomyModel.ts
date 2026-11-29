@@ -160,6 +160,7 @@ const DELIVERY_TONE: Record<string, StatusTone> = {
   rate_limited: 'needs-you',
   render_failed: 'failed',
   failed: 'failed',
+  owner_deactivated: 'stopped',
   duplicate: 'stopped',
 }
 
@@ -278,6 +279,7 @@ const AREAS: { name: string; test: (name: string) => boolean }[] = [
       ].includes(n),
   },
   { name: 'Stack', test: (n) => n.startsWith('stack_') },
+  { name: 'Data apps', test: (n) => n.startsWith('data_app_') || n.startsWith('agnes_data_app_') },
 ]
 
 export const AREA_ORDER = [...AREAS.map((area) => area.name), 'Other']

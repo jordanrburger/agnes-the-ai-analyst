@@ -1,12 +1,12 @@
 import { Button } from '@keboola/design'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { IconButton } from '../../patterns/IconButton'
 import { AppLink } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import type { FrameTarget } from './model'
 import type { GrantState } from './usePreviewGrant'
 
-const SLEEP_NOTE = 'Opening the app. An app that was asleep starts first, which can take a moment.'
+const SLEEP_NOTE = 'Opening the app…'
 
 function OpenElsewhere({ href }: { href: string }) {
   return (
@@ -18,8 +18,20 @@ function OpenElsewhere({ href }: { href: string }) {
   )
 }
 
-function Frame({ src, title }: { src: string; title: string }) {
+function Frame({
+  src,
+  title,
+  onLoadStart,
+}: {
+  src: string
+  title: string
+  onLoadStart?: (startedAt: number | null) => void
+}) {
   const [loaded, setLoaded] = useState(false)
+  useEffect(() => {
+    onLoadStart?.(loaded ? null : Date.now())
+  }, [loaded, onLoadStart])
+  useEffect(() => () => onLoadStart?.(null), [onLoadStart])
   return (
     <div className="app-frame tw:relative tw:h-0 tw:min-h-0 tw:w-full tw:flex-1">
       <iframe
@@ -44,12 +56,20 @@ export interface AppCanvasProps {
   title: string
   openHref: string
   onRetry: () => void
+  onLoadStart?: (startedAt: number | null) => void
 }
 
 const OWNER_ONLY_MESSAGE =
   "Showing it here needs an app address of its own, which this app doesn't have yet. Only its owner can view it inside Agnes on the shared address. You can still open it in a new tab."
 
-export function AppCanvas({ grant, target, title, openHref, onRetry }: AppCanvasProps) {
+export function AppCanvas({
+  grant,
+  target,
+  title,
+  openHref,
+  onRetry,
+  onLoadStart,
+}: AppCanvasProps) {
   if (target.mode === 'owner_only')
     return (
       <StateView
@@ -95,7 +115,7 @@ export function AppCanvas({ grant, target, title, openHref, onRetry }: AppCanvas
         }
       />
     )
-  return <Frame key={target.src} src={target.src} title={title} />
+  return <Frame key={target.src} src={target.src} title={title} onLoadStart={onLoadStart} />
 }
 
 export function SettingsBlocked({

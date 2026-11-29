@@ -493,6 +493,10 @@ class TableRegistryRepository:
             f"AND resource_id IN ({placeholders}) RETURNING 1",
             list(table_ids),
         ).fetchall()
+        self.conn.execute(
+            f"DELETE FROM table_profiles WHERE table_id IN ({placeholders})",
+            list(table_ids),
+        )
         return {
             "package_memberships_removed": len(memberships),
             "grants_revoked": len(grants),

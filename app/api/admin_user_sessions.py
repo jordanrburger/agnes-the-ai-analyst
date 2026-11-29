@@ -271,14 +271,14 @@ def list_user_sessions(
 
 
 def _withheld_names(names: list[str]) -> set[str]:
-    from src.source_access.session_audience import repository_touched_ids
+    from src.source_access.session_audience import withheld_from_admins_ids
 
     by_chat = {
         name[len("chat-") : -len(".jsonl")]: name
         for name in names
         if name.startswith("chat-") and name.endswith(".jsonl") and len(name) > len("chat-.jsonl")
     }
-    touched = repository_touched_ids(list(by_chat))
+    touched = withheld_from_admins_ids(list(by_chat))
     return {name for chat_id, name in by_chat.items() if chat_id in touched}
 
 
@@ -457,8 +457,8 @@ def download_session(
         resolved = path.resolve()
         base_resolved = user_dir.resolve()
         resolved.relative_to(base_resolved)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Resolved path escapes session directory")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Resolved path escapes session directory") from exc
 
     kind, payload, hidden_after, reason = _visible_bytes(path.read_bytes(), user, user_id, safe_name)
     if kind == "none":

@@ -14,7 +14,7 @@ import {
   type DecisionRequestDecided,
 } from '../../../../features/decisions/requests'
 import type { Decision } from '../../../../features/decisions/types'
-import { Note, StateView } from '../../../../patterns'
+import { LoadFailed, Note, StateView } from '../../../../patterns'
 import { FormPage, type FormSection, type FormValues } from '../../../../patterns/FormPage'
 import { toast } from '../../../../patterns/toast'
 
@@ -53,13 +53,13 @@ function conflictFields(request: DecisionRequest): FormSection['fields'] {
     {
       kind: 'select',
       name: 'memory_conflict_choice',
-      label: 'Corporate memory keeps',
+      label: 'Company memory keeps',
       required: true,
       options: [
         { value: 'new', label: 'The newer statement' },
-        { value: 'current', label: 'What corporate memory says now' },
+        { value: 'current', label: 'What company memory says now' },
       ],
-      help: 'The newer statement replaces the item in corporate memory; keeping what corporate memory says now rejects the change. The chosen statement becomes the decision, and either way the item stops being disputed.',
+      help: 'The newer statement replaces the item in company memory; keeping what company memory says now rejects the change. The chosen statement becomes the decision, and either way the item stops being disputed.',
     },
   ]
 }
@@ -257,7 +257,7 @@ function DecideRequestRoute() {
             message="This request does not exist or you cannot see it."
           />
         ) : (
-          <StateView state="failed" message="Failed to load the request. Reload to try again." />
+          <LoadFailed what="the request" query={query} />
         )
       }
     />

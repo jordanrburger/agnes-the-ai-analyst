@@ -15,13 +15,13 @@ gwChatApi -> apiCollectionsIngest "Saves a session file or chat upload to the Li
 gwChatApi -> apiProductEvents "Records product events" "in-process"
 gwChatApi -> apiWorkflows "Checks the workflow designer chat's workflow and the person's Editor level when a session is created, resumed or continued" "in-process"
 
-gwAgentSessions -> gwChatManager "create_session, turns, cancel and handle_delegation" "in-process"
+gwAgentSessions -> gwChatManager "create_session, turns and cancel" "in-process"
 gwChatManager -> apiStandingInstructions "Mints the capture context at turn admission, writes the instructions into the sandbox rules at spawn, prefixes a change to the next turn and records /remember and /forget" "in-process"
 gwAgentSessions -> coordination "Per-session turn lease" "in-process or Redis"
 gwAgentSessions -> appState "agent_runs, jobs, session artifacts, main conversations, topics and post receipts" "SQL"
 gwAgentSessions -> apiBroker "Flushes the broker usage ledger before reporting an agent's monthly usage" "in-process"
 gwAgentSessions -> apiLlmObservability "Reconciles run costs and usage from scoped physical call records" "in-process"
-gwAgentSessions -> wkRuntime "Queues an asynchronous response as an agent_response job" "job queue"
+gwAgentSessions -> wkRuntime "Queues an asynchronous response as an agent_response job, and an agent message as an agent-message-deliver job" "job queue"
 gwAgentSessions -> gwAgentRuns "Opens and closes agent runs, dispatches durable agent jobs, runs one-shot turns through the headless and SSE sinks, validates structured output" "in-process"
 gwAgentSessions -> objectStore "Downloads a session's harvested artifacts" "S3"
 gwAgentSessions -> cliSharedContracts "Transcript-part caps" "in-process"
@@ -43,7 +43,7 @@ gwChatManager -> gwTurnHandoff "Publishes the turn record; reads broker-metered 
 gwChatManager -> apiLlmObservability "Hydrates routed turns from actual call records while preserving known usage floors" "in-process"
 gwChatManager -> gwSlackBot "Streams a Slack-started turn back through SlackSinkBridge" "in-process"
 gwChatManager -> gwSlackBot "Streams a Teams-started turn back through TeamsSinkBridge, built from the reply origin on a forwarded message" "in-process"
-gwChatManager -> apiBroker "Checks the token budget; mints kai-agent engine session tokens" "in-process"
+gwChatManager -> apiBroker "Checks the token budget" "in-process"
 gwChatManager -> appState "chat_sessions, chat_messages, pending-turn dispatch claims, participants, user_workdirs, unseen agent-post cursors and one chat_card_facts row per card a person could answer" "SQL"
 gwChatManager -> coordination "Per-user session status pub/sub, push presence for the person's open chat, and grants of one-time Slack posting permits" "in-process or Redis"
 gwChatManager -> apiNotify "Queues a push notification when an answer completes or an approval or question is left unanswered, and a retract when that card closes; lists an open card in its sender's Needs you and closes it with the card" "in-process"
@@ -61,7 +61,6 @@ gwNotifications -> coordination "Subscribes to notify:{user}" "in-process or Red
 
 
 gwProvider -> appsRunner "up, pause, resume, rm and stdin; NDJSON frame stream; file read and write" "HTTP + bearer"
-gwProvider -> kaiAgent "Turns, stop, approval and sandbox file reads" "HTTP + SSE, engine JWT"
 gwProvider -> stateDisk "Bind-mounts the user's workspace; caches captured CLI wheel bytes for an exact read-only file mount on selected Copilot starts" "File"
 gwProvider -> apiBroker "Mints the engine session token; consumes the broker's run-budget refusal" "in-process"
 
@@ -128,5 +127,4 @@ gwContributedChannels -> appState "chat_channel_contributions, guard rails, invi
 gwContributedChannels -> gwGuardRailGate "Every use of a lent harness and every gated data read" "in-process"
 gwContributedChannels -> apiArtifactsSharing "Grants and removes members' editor access to the session artifact" "in-process"
 gwGuardRailGate -> wkLlmClient "Judges a use and drafts invitation guard rails on the instance's own model" "in-process"
-gwAgentExchanges -> gwChatChannels "Creates the Agent Channel of two people and posts questions, answers and withdrawals into its threads" "in-process"
-gwAgentExchanges -> appState "agent_exchange_policies, agent_channels, agent_exchanges, agent_thread_watches, agent_handoffs and the agent tasks that answer and wait" "SQL"
+gwSharingRules -> appState "agent_exchange_policies" "SQL"

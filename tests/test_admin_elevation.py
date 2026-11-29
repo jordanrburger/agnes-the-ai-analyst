@@ -369,7 +369,7 @@ def test_a_non_admin_is_neither_admin_nor_paused(seeded_app):
     assert 'href="/admin"' not in body
 
 
-def test_admin_reach_is_the_one_read_path_decision(system_conn):
+def test_admin_reach_is_the_one_read_path_decision(system_conn, monkeypatch):
     from app.auth.session_principal import AgentPrincipal
     from src.company_decisions.rights import user_holds_rights
 
@@ -406,7 +406,6 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/api/agents_admin.py": 2,
     "app/api/artifacts_admin.py": 1,
     "app/api/artifacts_handover.py": 1,
-    "app/api/collections.py": 1,
     "app/api/data_apps.py": 5,
     "app/api/data_apps_git.py": 1,
     "app/api/data_apps_tables.py": 3,
@@ -418,6 +417,7 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/api/mcp_policy.py": 1,
     "app/api/me.py": 3,
     "app/api/memory_review.py": 2,
+    "app/api/query.py": 1,
     "app/api/recipes.py": 2,
     "app/api/semantic_model_builder.py": 1,
     "app/api/semantic_models.py": 3,
@@ -425,6 +425,7 @@ DIRECT_ADMIN_CHECK_CALLS: dict[str, int] = {
     "app/api/stack.py": 1,
     "app/api/store.py": 14,
     "app/api/users.py": 3,
+    "app/api/v2_catalog.py": 1,
     "app/api/v2_marketplace.py": 1,
     "app/artifacts/watch_delivery.py": 1,
     "app/auth/access.py": 3,

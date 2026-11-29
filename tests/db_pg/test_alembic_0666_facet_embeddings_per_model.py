@@ -11,7 +11,7 @@ pytestmark = pytest.mark.pg_only
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0662_artifact_vectors"
+_PREV = "0665_table_profile_owner"
 _THIS = "0667_facet_embeddings_per_model"
 
 

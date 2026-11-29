@@ -44,9 +44,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.ingest import search_mirror
 from src.repositories.document_reader_access_pg import document_reader_collection_lock_key
-from src.search.index_mirror import mirror_safely
 
 _FOLD_SESSION = Lock()
 
@@ -63,6 +61,9 @@ def _session_lock(conn: Connection, key: str, *, shared: bool = False) -> Iterat
         if acquired:
             conn.execute(sa.text(f"SELECT pg_advisory_unlock{suffix}(hashtextextended(:key, 0))"), params)
             conn.commit()
+
+from src.search import collection_mirror
+from src.search.index_mirror import mirror_safely
 
 
 class ConsolidationConflict(RuntimeError):
@@ -220,7 +221,6 @@ class SharePointCollectionConsolidationPgRepository:
                 ).rowcount
                 or 0
             )
-            search_mirror.lock_collections(conn, source_ids)
             chunks_moved = (
                 conn.execute(
                     sa.text("UPDATE corpus_chunks SET corpus_id = :target WHERE corpus_id = ANY(:sources)"),
@@ -229,7 +229,7 @@ class SharePointCollectionConsolidationPgRepository:
                 or 0
             )
             mirror_safely(
-                conn, "the Collections chunks", lambda: search_mirror.move_collections(conn, source_ids, target_id)
+                conn, "the collection chunks", lambda: collection_mirror.move_corpora(conn, source_ids, target_id)
             )
             sources_moved = (
                 conn.execute(

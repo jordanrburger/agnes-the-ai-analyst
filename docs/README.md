@@ -110,13 +110,8 @@ Deploying, configuring, and running an Agnes instance.
 - [`chat-keyless-auth.md`](chat-keyless-auth.md) — keyless LLM auth for chat via
   Workload Identity Federation (no static `ANTHROPIC_API_KEY`); opt-in.
 - [`native-runtime-workspace-transfer.md`](native-runtime-workspace-transfer.md) —
-  preparing existing Kai conversations for native mode, validation and recovery.
-- [`kai-agent-local-dev.md`](kai-agent-local-dev.md) — exercising
-  `chat.provider: kai-agent` on a laptop against the scripted stub engine (the
-  real engine lives outside this repo); scenarios, compose profile, limits.
-- [`kai-agent-real-engine-local.md`](kai-agent-real-engine-local.md) — running
-  the real kai-agent engine from source against a local Agnes: hosted E2B
-  sandboxes, an ngrok tunnel, engine and Agnes env, teardown.
+  how migrated Kai conversations continue on native chat, and checking that none
+  is left waiting for its workspace.
 
 ## For developers
 

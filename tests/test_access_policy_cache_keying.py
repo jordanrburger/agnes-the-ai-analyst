@@ -233,7 +233,7 @@ class TestCacheKeyCarriesCallerIdentity:
         identity = policy_cache_identity({"id": "u_team_a", "email": "team-a@example.com"}, table_id="orders")
         assert identity == ("u_team_a", "team-a@example.com", ("TeamA",), False)
 
-    def test_identity_differs_when_only_the_admin_bypass_differs(self, policied_orders):
+    def test_identity_differs_when_only_the_admin_bypass_differs(self, policied_orders, monkeypatch):
         from app.auth import elevation
         from src.access_policy import policy_cache_identity
 

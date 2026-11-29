@@ -32,16 +32,20 @@ from src.workflows.dsl import (
     MAX_REWORK_REPEATS,
     MAX_SCHEDULE_MINUTES,
     MAX_TIME_LIMIT_MINUTES,
+    MAX_TIMEZONE_LENGTH,
     MIN_AFTER_MINUTES,
     MAX_STEPS,
     MIN_SCHEDULE_MINUTES,
     NAME_PATTERN,
+    RUN_STARTER,
     RUN_VARIABLES,
     STEP_KIND_KEYS,
     STEP_TITLE_MAX,
     TRIGGER_KINDS,
     workflow_json_schema,
 )
+from src.identifier_validation import is_safe_quoted_identifier
+from src.workflows.errors import output_fields_message
 from src.workflows.expressions import (
     REFERENCE_PATTERN,
     TOO_DEEP,
@@ -84,10 +88,10 @@ RECIPIENTS_MAX = 500
 
 _ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "agent": frozenset(
-        {"agent", "task", "tools", "input", "output_schema", "checks", "sandbox", "budget", "profile", "retry"}
+        {"agent", "task", "tools", "data", "input", "output_schema", "checks", "sandbox", "budget", "profile", "retry"}
     ),
     "call": frozenset({"call", "action", "input", "output_schema", "approval", "dedupe_by", "as", "retry"}),
-    "human": frozenset({"human", "task", "output_schema", "checks"}),
+    "human": frozenset({"human", "fallback", "task", "output_schema", "checks"}),
     "workflow": frozenset({"workflow", "digest", "input", "output_schema", "checks"}),
     "by": frozenset({"by", "scope", "source"}),
     "switch": frozenset({"switch"}),
@@ -98,7 +102,12 @@ _ALLOWED_KEYS: dict[str, frozenset[str]] = {
 }
 
 SUPPORTED_DISCLOSURE_PAIRS = frozenset(
-    {("linear_project", "slack_channel"), ("linear_project", "email"), ("email_reply", "email")}
+    {
+        ("linear_project", "slack_channel"),
+        ("linear_project", "email"),
+        ("linear_project", "artifact"),
+        ("email_reply", "email"),
+    }
 )
 MAX_TO = 5
 MAX_CC = 5
@@ -131,7 +140,19 @@ def supported_disclosure_pairs() -> frozenset[tuple[str, str]]:
     if phone_calls_enabled():
         pairs = pairs | PHONE_DISCLOSURE_PAIRS | {("email_reply", "phone")}
     pairs = pairs | data_sources.data_disclosure_pairs() | web_sources.web_disclosure_pairs()
+    pairs = pairs | preset_disclosure_pairs()
     return pairs | tool_disclosure_pairs(pairs)
+
+
+def preset_disclosure_pairs() -> frozenset[tuple[str, str]]:
+    phone = phone_calls_enabled()
+    return frozenset(
+        (preset.source, destination)
+        for preset in contract_registry.PRESETS.values()
+        if preset.source is not None
+        for destination in preset.flows_to
+        if phone or destination != "phone"
+    )
 
 
 def tool_disclosure_pairs(pairs: frozenset[tuple[str, str]]) -> frozenset[tuple[str, str]]:
@@ -230,6 +251,7 @@ OUTSIDE_SOURCES = {
     web_sources.SOURCE_KIND: "web pages",
     CONNECTION_SOURCE: "answers of a connection's tools",
     "linear_project": "Linear issues and comments",
+    "slack_channel": "Slack messages",
     "email_reply": "email replies",
     PHONE_SOURCE: "what people said on a phone call",
     "webhook": "the webhook payload that started the run",
@@ -304,6 +326,7 @@ class _Walk:
         self.used_contracts: set[str] = set()
         self.read_contracts: set[str] = set()
         self.web_steps: list[tuple[str, list[str]]] = []
+        self.data_steps: list[tuple[str, list[str], list[str]]] = []
         self.write_calls: list[tuple[str, dict[str, Any]]] = []
         self.nested: list[dict[str, Any]] = []
         self.untyped_agents: set[str] = set()
@@ -506,7 +529,26 @@ class _Walk:
                     "a schedule is 'every <N>m', 'every <N>h', 'after <N>m', 'after <N>h' "
                     "or 'cron <minute hour day month weekday>'",
                 )
-            return {"schedule": text}
+            if "timezone" not in raw:
+                return {"schedule": text}
+            zone = raw["timezone"].strip()
+            if parsed is not None and not isinstance(parsed, Cron):
+                self.error(
+                    "invalid_schedule",
+                    "trigger.timezone",
+                    "a time zone goes only with a cron schedule; every and after count from when the workflow "
+                    "was activated or the previous run finished",
+                )
+            else:
+                from src.scheduler import is_valid_timezone
+
+                if not is_valid_timezone(zone):
+                    self.error(
+                        "invalid_schedule",
+                        "trigger.timezone",
+                        f"{zone!r} is not a time zone; name one as the tz database does, for example Europe/Prague",
+                    )
+            return {"schedule": text, "timezone": zone}
         if "webhook" in raw:
             self.trigger_source = TRIGGER_SOURCES["webhook"]
             return {"webhook": True}
@@ -835,6 +877,7 @@ class _Walk:
         self.used_contracts.add("agent.start")
         if "output_schema" not in body:
             self.untyped_agents.add(name)
+            self.error("agent_output_missing", path, output_fields_message(name))
         for key in ("task", "input"):
             if key in body:
                 self.check_references(body[key], scope, f"{path}.{key}")
@@ -879,6 +922,10 @@ class _Walk:
             tools.append(tool)
         if tools:
             out["tools"] = tools
+        if "data" in body:
+            data = self.agent_data(body["data"], path)
+            if data:
+                out["data"] = data
         for key in ("sandbox", "budget"):
             if key in body:
                 out[key] = copy.deepcopy(body[key])
@@ -887,6 +934,50 @@ class _Walk:
         if "profile" in body:
             self.profile(body["profile"], slug, path, out, owner_email)
         self.common(name, body, out, path, scope)
+        return out
+
+    def agent_data(self, raw: Any, path: str) -> dict[str, Any]:
+        where = f"{path}.data"
+        if not isinstance(raw, dict):
+            self.error("invalid_agent_data", where, "data lists the tables and collections the agent may read")
+            return {}
+        if self.ctx.instance_only:
+            self.error(
+                "agent_data_service",
+                where,
+                "a service workflow runs as Agnes, so its agent steps cannot read Agnes data yet; "
+                "read it in a call step with agnes.query and pass the result as input",
+            )
+        tables: list[str] = []
+        for value in raw.get("tables") or []:
+            if not isinstance(value, str) or not is_safe_quoted_identifier(value):
+                self.error("invalid_data_table", f"{where}.tables", f"{value!r} is not the id of a registered table")
+            elif value not in tables:
+                tables.append(value)
+        collections: list[str] = []
+        names: list[str] = []
+        for value in raw.get("collections") or []:
+            match = _BINDING_REF.match(value) if isinstance(value, str) else None
+            if match is None or self.bindings.get(match.group(1)) != "collection":
+                self.error(
+                    "data_collection_binding",
+                    f"{where}.collections",
+                    f"{value!r} must be a $bindings.<collection> of kind collection",
+                )
+                continue
+            self.used_bindings.add(match.group(1))
+            if value not in collections:
+                collections.append(value)
+                names.append(match.group(1))
+        if not tables and not collections:
+            self.error("agent_data_empty", where, "name at least one table or collection the agent may read")
+            return {}
+        self.data_steps.append((path, tables, names))
+        out: dict[str, Any] = {}
+        if tables:
+            out["tables"] = tables
+        if collections:
+            out["collections"] = collections
         return out
 
     def profile(
@@ -1346,10 +1437,12 @@ class _Walk:
         elif contract.requires_person_approval:
             stages = approval if isinstance(approval, list) else [approval]
             if f"person($bindings.{name})" not in stages:
+                person = name.replace("_", " ").capitalize()
+                noun = "email" if contract.audience_kind == "email" else "message"
                 self.error(
                     "approval_person_required",
                     f"{path}.approval",
-                    f"{contract.name} needs the approval of person($bindings.{name}), the person it is sent for",
+                    f"This {noun} goes out in {person}'s name, so {person} must approve it before it is sent",
                 )
 
     def check_person_approval(self, contract, approval: Any, path: str) -> None:
@@ -1363,7 +1456,7 @@ class _Walk:
             self.error(
                 "approval_person_required",
                 f"{path}.approval",
-                f"{contract.name} needs the approval of a person: write approval: person($bindings.<a person binding>)",
+                "A person must approve this step before it runs: choose one of the workflow's people to approve it",
             )
 
     def check_job_params(self, input_value: dict[str, Any], path: str) -> None:
@@ -1427,7 +1520,7 @@ class _Walk:
                 self.error(
                     "approval_required",
                     where,
-                    f"{contract.name} writes outside; declare approval: none, agent($bindings.<name>) or person",
+                    "Choose who approves this step before it changes anything outside Agnes",
                 )
             return "none"
         if isinstance(raw, list) and not raw:
@@ -1440,6 +1533,14 @@ class _Walk:
         texts: list[str] = []
         for item in items:
             stage = parse_stage(item)
+            if stage is None and isinstance(item, str) and RUN_STARTER in item:
+                self.error(
+                    "invalid_approval",
+                    where,
+                    "the person who started a run cannot approve its actions: approve with person (the owner) "
+                    "or person($bindings.<name>)",
+                )
+                continue
             if stage is None:
                 self.error(
                     "invalid_approval",
@@ -1511,11 +1612,22 @@ class _Walk:
 
     def kind_human(self, name, body, path, scope, control_depth, loop_depth) -> dict[str, Any]:
         out: dict[str, Any] = {"human": body["human"]}
-        match = _BINDING_REF.match(body["human"])
-        if match is None or not self.binding_is(match.group(1), "person"):
-            self.error("invalid_human", f"{path}.human", "a human step names a $bindings.<person>")
+        if body["human"] == RUN_STARTER:
+            self.starter_fallback(body, out, path)
         else:
-            self.used_bindings.add(match.group(1))
+            match = _BINDING_REF.match(body["human"])
+            if match is None or not self.binding_is(match.group(1), "person"):
+                self.error(
+                    "invalid_human", f"{path}.human", f"a human step names a $bindings.<person> or {RUN_STARTER}"
+                )
+            else:
+                self.used_bindings.add(match.group(1))
+            if "fallback" in body:
+                self.error(
+                    "invalid_fallback",
+                    f"{path}.fallback",
+                    f"a fallback is only for a step that asks whoever started the run (human: {RUN_STARTER})",
+                )
         if "task" in body:
             self.check_references(body["task"], scope, f"{path}.task")
             out["task"] = body["task"]
@@ -1525,6 +1637,21 @@ class _Walk:
             )
         self.common(name, body, out, path, scope)
         return out
+
+    def starter_fallback(self, body: dict[str, Any], out: dict[str, Any], path: str) -> None:
+        if "fallback" not in body:
+            return
+        raw = body["fallback"]
+        match = _BINDING_REF.match(raw) if isinstance(raw, str) else None
+        if match is None or not self.binding_is(match.group(1), "person"):
+            self.error(
+                "invalid_fallback",
+                f"{path}.fallback",
+                "the fallback names the $bindings.<person or role> who answers when nobody started the run",
+            )
+            return
+        self.used_bindings.add(match.group(1))
+        out["fallback"] = raw
 
     def kind_workflow(self, name, body, path, scope, control_depth, loop_depth) -> dict[str, Any]:
         out: dict[str, Any] = {"workflow": body["workflow"]}
@@ -1885,6 +2012,15 @@ _TRIGGER_SHAPE = {
 
 
 def _trigger_issue(trigger: Any) -> tuple[str, str]:
+    if isinstance(trigger, dict) and "timezone" in trigger:
+        if "schedule" not in trigger:
+            return "trigger.timezone", "A time zone goes with a schedule: add schedule, or remove timezone"
+        zone = trigger["timezone"]
+        if set(trigger) == {"schedule", "timezone"} and not (isinstance(zone, str) and zone.strip()):
+            return "trigger.timezone", "Name the time zone as the tz database does, for example Europe/Prague"
+        if set(trigger) == {"schedule", "timezone"} and isinstance(zone, str) and len(zone) > MAX_TIMEZONE_LENGTH:
+            return "trigger.timezone", f"A time zone name is at most {MAX_TIMEZONE_LENGTH} characters"
+        trigger = {key: value for key, value in trigger.items() if key != "timezone"}
     if not isinstance(trigger, dict) or not trigger or any(key not in TRIGGER_KINDS for key in trigger):
         return "trigger", f"Choose how a run starts: {_TRIGGER_WAYS}"
     if len(trigger) > 1:
@@ -1939,6 +2075,15 @@ def _disclosure(walk: _Walk) -> dict[str, Any]:
     for _path, hosts in walk.web_steps:
         for host in hosts:
             entry = {"kind": web_sources.SOURCE_KIND, "binding": None, "value": host}
+            if entry not in sources:
+                sources.append(entry)
+    for _path, tables, collection_bindings in walk.data_steps:
+        for table in tables:
+            entry = {"kind": "agnes_table", "binding": None, "value": table}
+            if entry not in sources:
+                sources.append(entry)
+        for binding in collection_bindings:
+            entry = {"kind": "collection", "binding": binding}
             if entry not in sources:
                 sources.append(entry)
     for nested_source in walk.nested_sources:
@@ -2098,12 +2243,16 @@ def _validate(raw: Any, ctx: ValidationContext) -> ValidationResult:
 
         for path, message in instance_definition.issues(raw):
             walk.error(instance_definition.CODE, path, message)
+        from src.workflows.definition_view import spending_steps
+
         budget = raw.get("budget")
-        if not isinstance(budget, dict) or budget.get("usd") is None:
+        spenders = spending_steps(raw)
+        if spenders and (not isinstance(budget, dict) or budget.get("usd") is None):
             walk.warn(
                 "budget_cap_missing",
                 "budget.usd",
-                "readiness refuses to activate a workflow without a dollar cap: add budget.usd",
+                f"readiness refuses to activate a workflow whose steps can spend money ({', '.join(spenders[:3])}) "
+                "without a dollar cap: add budget.usd",
             )
     if "tests" in raw:
         normalized["tests"] = copy.deepcopy(raw["tests"])

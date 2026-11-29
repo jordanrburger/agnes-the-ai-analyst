@@ -118,16 +118,18 @@ export function nodeHref(node: LinesNode): string {
     : personHref(node.email ?? node.id.slice('person:'.length))
 }
 
-export function Mark({ node }: { node: LinesNode }) {
+export function Mark({ node, size = 32 }: { node: LinesNode; size?: number }) {
   if (node.kind === 'agent')
     return (
       <AgentAvatar
         seed={node.id.slice('agent:'.length)}
-        size={32}
+        size={size}
         outline={node.agent?.status === 'draft'}
       />
     )
-  return <PersonFace person={{ name: node.name ?? null, email: node.email ?? '' }} />
+  return (
+    <PersonFace person={{ name: node.name ?? null, email: node.email ?? '' }} size={size} neutral />
+  )
 }
 
 export function chartSub(node: LinesNode): string | undefined {
@@ -136,8 +138,7 @@ export function chartSub(node: LinesNode): string | undefined {
     const answers = owner ? `Accountable: ${personName(owner)}` : (node.title ?? undefined)
     return node.agent?.leads_unit ? ['Agent-led', answers].filter(Boolean).join(' · ') : answers
   }
-  const parts = [node.title, node.unit].filter((part): part is string => Boolean(part))
-  return parts.length > 0 ? parts.join(' · ') : undefined
+  return node.title ?? node.unit ?? undefined
 }
 
 export function chartCounts(node: LinesNode): string | null {
@@ -160,12 +161,8 @@ export function chartCounts(node: LinesNode): string | null {
   return `${pluralize(reports, 'report', 'reports')}${inAll}`
 }
 
-export function chartNote(node: LinesNode, open: boolean): string | undefined {
-  const status = personStatusLabel(node)
-  if (status) return status
-  const count = chartCounts(node)
-  if (!count) return undefined
-  return open ? count : `+ ${count}`
+export function chartNote(node: LinesNode): string | undefined {
+  return personStatusLabel(node) ?? undefined
 }
 
 export function moreLabel(node: LinesNode, shown: number, missing: number): string {
@@ -179,7 +176,6 @@ function chartNode(
   node: LinesNode,
   tree: LinesTree,
   you: string | undefined,
-  open: boolean,
   lens: ChartLens | undefined,
 ): OrgChartNode {
   const name = linesName(node)
@@ -204,9 +200,12 @@ function chartNode(
     on && (node.highlight_below ?? 0) > 0
       ? ` · ${pluralize(node.highlight_below ?? 0, one, many)} below`
       : ''
-  const counted = chartNote(node, open || node.children_count === 0)
+  const counted = chartNote(node)
+  const counts = lineCounts(node)
+  const facts = chartCounts(node)
   const note =
     fix ?? (counted || below ? `${counted ?? ''}${counted ? below : below.slice(3)}` : undefined)
+  const slim = node.kind === 'agent' && node.children_count === 0 && !unit && !note
   const layer = lens?.layer
   const memberOf =
     layer && node.kind === 'person' && node.email
@@ -233,15 +232,24 @@ function chartNode(
     title: node.id === you ? `${name} (you)` : name,
     badges: (
       <>
-        {node.kind === 'agent' && !unit && <AgentBadge />}
+        {node.kind === 'agent' && !unit && !slim && <AgentBadge />}
         {word && <StatusMark quiet tone="needs-you" label={word} />}
         {node.away?.today && <StatusMark quiet tone="paused" label="Away" />}
       </>
     ),
-    avatar: <Mark node={node} />,
+    avatar: <Mark node={node} size={slim ? 20 : 28} />,
     photoUrl:
       node.kind === 'person' && node.has_photo && node.email ? photoHref(node.email) : undefined,
-    unit: node.kind === 'person' && !layer ? (node.unit ?? undefined) : undefined,
+    slim,
+    reports: node.kind === 'person' ? counts.reports : undefined,
+    agents: node.kind === 'person' ? (counts.agents ?? 0) : node.children_count,
+    countsLabel: facts ?? undefined,
+    details:
+      node.kind === 'person'
+        ? [node.title ? node.unit : undefined, node.email, note === away ? undefined : away].filter(
+            (line): line is string => Boolean(line),
+          )
+        : undefined,
     subtitle: sub,
     note,
     noteTone:
@@ -255,7 +263,15 @@ function chartNode(
     dots: groupDots(memberOf),
     dotsLabel,
     matchesBelow: on ? (node.highlight_below ?? 0) : undefined,
-    tooltip: [name, sub, note, note === away ? undefined : away, dotsLabel]
+    tooltip: [
+      name,
+      sub,
+      node.kind === 'person' && node.title ? node.unit : undefined,
+      facts,
+      note,
+      note === away ? undefined : away,
+      dotsLabel,
+    ]
       .filter(Boolean)
       .join(' · '),
     ...(node.kind === 'person' && node.email && lens?.onOpenPerson
@@ -282,16 +298,10 @@ function chartNode(
 export function toChartTree(
   tree: LinesTree,
   you: string | undefined,
-  isOpen: (id: string) => boolean,
   lens?: ChartLens,
 ): OrgChartTree {
   return {
-    nodes: new Map(
-      [...tree.nodes].map(([id, node]) => [
-        id,
-        chartNode(node, tree, you, node.children_count > 0 && isOpen(id), lens),
-      ]),
-    ),
+    nodes: new Map([...tree.nodes].map(([id, node]) => [id, chartNode(node, tree, you, lens)])),
     children: tree.children,
     roots: tree.roots,
   }

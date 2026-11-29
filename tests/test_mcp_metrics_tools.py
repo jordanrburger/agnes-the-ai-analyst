@@ -2,10 +2,7 @@
 
 Why these tools exist at all: `metric_definitions` had no MCP surface. REST
 (`GET /api/metrics`) and the CLI (`agnes catalog --metrics`) could always read
-a canonical definition, but nothing an agent could call could — and the chat
-sandbox on the `kai-agent` provider ships no `agnes` binary (`app/api/kai.py`
-renders the workspace prompt with `has_cli=False`), so it had no way to obey
-the one rule that prompt states twice: never invent a metric calculation.
+a canonical definition, but nothing an agent could call could.
 
 The neighbouring semantic tools are not substitutes, which is what the last
 test here pins: `get_semantic_context` resolves against Ossie DOCUMENTS, so a

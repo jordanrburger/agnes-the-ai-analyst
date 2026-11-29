@@ -9,8 +9,9 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.ingest.embeddings import BUILTIN_MODELS, builtin_dimension, vector_model_key
+from src.ingest.embeddings import BUILTIN_MODELS, builtin_dimension, builtin_model_key, vector_model_key
 from src.knowledge_repository import search_mirror
+from src.search.index_mirror import mirror_safely
 from src.knowledge_repository.privacy import scope_text
 from src.knowledge_repository.reader import SHARED, RepositoryReader
 from src.search.words import words
@@ -137,7 +138,7 @@ class KnowledgeRepositoryIndexPgRepository:
                     ),
                     {"u": user_id, "f": path, "t": target, "x": text},
                 )
-            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_paths(conn, user_id, [path]))
+            mirror_safely(conn, "the notes", lambda: search_mirror.sync_paths(conn, user_id, [path]))
 
     def sync_search_index(self, user_id: str) -> bool:
         return search_mirror.sync_owner(self._engine, user_id)
@@ -169,7 +170,7 @@ class KnowledgeRepositoryIndexPgRepository:
                 ),
                 params,
             )
-            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_paths(conn, user_id, [old_path, new_path]))
+            mirror_safely(conn, "the notes", lambda: search_mirror.sync_paths(conn, user_id, [old_path, new_path]))
 
     def delete_files(self, user_id: str, paths: list[str]) -> None:
         if not paths:
@@ -185,7 +186,7 @@ class KnowledgeRepositoryIndexPgRepository:
         self._lock_files(conn, user_id)
         for table in ("knowledge_repository_chunks", "knowledge_repository_links", "knowledge_repository_files"):
             conn.execute(sa.text(f"DELETE FROM {table} WHERE user_id = :u"), {"u": user_id})
-        search_mirror.mirror_safely(conn, lambda: search_mirror.delete_owner(conn, user_id))
+        mirror_safely(conn, "the notes", lambda: search_mirror.delete_owner(conn, user_id))
 
     @staticmethod
     def _lock_files(conn: Any, user_id: str, paths: list[str] | None = None) -> None:
@@ -206,7 +207,7 @@ class KnowledgeRepositoryIndexPgRepository:
             sa.text("DELETE FROM knowledge_repository_links WHERE user_id = :u AND from_path = ANY(:p)"), params
         )
         conn.execute(sa.text("DELETE FROM knowledge_repository_files WHERE user_id = :u AND path = ANY(:p)"), params)
-        search_mirror.mirror_safely(conn, lambda: search_mirror.sync_paths(conn, user_id, list(paths)))
+        mirror_safely(conn, "the notes", lambda: search_mirror.sync_paths(conn, user_id, list(paths)))
 
     def search_candidates(
         self,
@@ -216,6 +217,8 @@ class KnowledgeRepositoryIndexPgRepository:
         path_prefix: str | None = None,
         note_type: str | None = None,
     ) -> list[dict[str, Any]]:
+        from app.switches import switch_value
+
         user_id = reader.require_index_read()
         terms = _terms(query)
         if not terms:
@@ -235,23 +238,27 @@ class KnowledgeRepositoryIndexPgRepository:
             filters += " AND f.type = :type"
             params["type"] = note_type
         model = vector_model_key()
-        embedding_column = "c.embedding"
+        chunks = "knowledge_repository_chunks c"
+        embedding = "c.embedding"
         vector_join = ""
         if model is not None:
-            embedding_column = (
-                "COALESCE(v.embedding, CASE WHEN cardinality(c.embedding) = :vdim THEN c.embedding END) AS embedding"
-            )
+            embedding = "COALESCE(v.embedding, CASE WHEN cardinality(c.embedding) = :vdim THEN c.embedding END)"
             vector_join = " LEFT JOIN knowledge_repository_chunk_vectors v ON v.chunk_id = c.id AND v.model = :vmodel"
             params.update({"vmodel": model, "vdim": BUILTIN_MODELS[model][1]})
+        if switch_value("knowledge_repository_search_index"):
+            chunks, index_params = search_mirror.chunk_source(builtin_model_key())
+            params.update(index_params)
+            filters += f" AND {search_mirror.LABEL_MATCHES}"
+            embedding = f"COALESCE(c.indexed_embedding, {embedding})"
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
                         "SELECT c.id, c.path, c.path AS file_id, c.ordinal, c.section_path, c.text, "
-                        f"{embedding_column}, "
+                        f"{embedding} AS embedding, "
                         "f.title, f.type, "
                         "f.kind, f.visibility, f.commit_sha, f.blob_sha "
-                        f"FROM knowledge_repository_chunks c{vector_join} JOIN knowledge_repository_files f "
+                        f"FROM {chunks}{vector_join} JOIN knowledge_repository_files f "
                         "ON f.user_id = c.user_id AND f.path = c.path "
                         f"WHERE c.user_id = :u AND c.tsv @@ ({tsquery}){filters} "
                         f"ORDER BY ts_rank_cd(c.tsv, {tsquery}) DESC, c.id LIMIT :cap"
@@ -477,8 +484,8 @@ class KnowledgeRepositoryIndexPgRepository:
                         ),
                         {**params, "ids": candidates, "room": room - len(handled)},
                     ).scalars()
-                search_mirror.mirror_safely(
-                    conn, lambda ids=sorted(set(handled)): search_mirror.sync_chunk_vectors(conn, ids)
+                mirror_safely(
+                    conn, "the notes", lambda ids=sorted(set(handled)): search_mirror.sync_chunk_vectors(conn, ids)
                 )
             removed += len(handled)
             if set(handled) == set(candidates):
@@ -527,7 +534,7 @@ class KnowledgeRepositoryIndexPgRepository:
                     {"id": chunk_id, "u": user_id, "model": model, "embedding": list(embedding)},
                 )
                 stored += result.rowcount or 0
-            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_chunk_vectors(conn, list(vectors)))
+            mirror_safely(conn, "the notes", lambda: search_mirror.sync_chunk_vectors(conn, list(vectors)))
         return stored
 
     def has_stale_labels(self, *, reader: RepositoryReader, classifier_version: int) -> bool:
@@ -602,4 +609,4 @@ class KnowledgeRepositoryIndexPgRepository:
                         "c": commit_sha,
                     },
                 )
-            search_mirror.mirror_safely(conn, lambda: search_mirror.sync_paths(conn, user_id, list(labels)))
+            mirror_safely(conn, "the notes", lambda: search_mirror.sync_paths(conn, user_id, list(labels)))

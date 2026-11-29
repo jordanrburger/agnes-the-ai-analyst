@@ -1,4 +1,4 @@
-import { Button, Label, Textarea } from '@keboola/design'
+import { Button, FormGroup, Label, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
@@ -12,7 +12,10 @@ import {
   type Fact,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
+import { placeErrors } from '../../api/errorMessages'
 import {
+  INSTRUCTION_TEXT_FIELD,
+  instructionTextError,
   standingFailure,
   standingFailureCode,
   standingKeys,
@@ -31,6 +34,7 @@ function EditInstructionDialog({
   busy,
   reloading,
   failure,
+  fieldError,
   unsaved,
   onCancel,
   onSave,
@@ -40,6 +44,7 @@ function EditInstructionDialog({
   busy: boolean
   reloading: boolean
   failure: EditFailure | null
+  fieldError: string | undefined
   unsaved: string | null
   onCancel: () => void
   onSave: (text: string) => void
@@ -59,14 +64,17 @@ function EditInstructionDialog({
       onCancel={onCancel}
       onConfirm={() => onSave(text)}
     >
-      <Textarea
-        aria-label="Instruction text"
-        value={draft}
-        onValueChange={setDraft}
-        minRows={3}
-        maxRows={10}
-        disabled={reloading}
-      />
+      <FormGroup state={fieldError ? 'error' : 'default'}>
+        <Textarea
+          aria-label="Instruction text"
+          value={draft}
+          onValueChange={setDraft}
+          minRows={3}
+          maxRows={10}
+          disabled={reloading}
+        />
+        {fieldError && <FormGroup.Error role="alert">{fieldError}</FormGroup.Error>}
+      </FormGroup>
       {unsaved !== null && <p>Your unsaved text: {unsaved}</p>}
       {failure && (
         <p role="alert">
@@ -89,9 +97,11 @@ function EditInstructionDialog({
 
 function AddInstruction({
   adding,
+  error,
   onAdd,
 }: {
   adding: boolean
+  error: string | undefined
   onAdd: (text: string) => Promise<unknown>
 }) {
   const fieldId = useId()
@@ -107,15 +117,18 @@ function AddInstruction({
   }
   return (
     <div className="tw:flex tw:flex-col tw:gap-2 tw:mb-4">
-      <Label htmlFor={fieldId}>Add an instruction</Label>
-      <Textarea
-        id={fieldId}
-        value={draft}
-        onValueChange={setDraft}
-        minRows={2}
-        maxRows={6}
-        placeholder="Something your agent should always do for you, for example: answer in Czech."
-      />
+      <FormGroup state={error ? 'error' : 'default'} className="tw:gap-2">
+        <Label htmlFor={fieldId}>Add an instruction</Label>
+        <Textarea
+          id={fieldId}
+          value={draft}
+          onValueChange={setDraft}
+          minRows={2}
+          maxRows={6}
+          placeholder="Something your agent should always do for you, for example: answer in Czech."
+        />
+        {error && <FormGroup.Error role="alert">{error}</FormGroup.Error>}
+      </FormGroup>
       <div>
         <Button
           type="button"
@@ -165,6 +178,7 @@ export function StandingInstructions({
   const editGeneration = useRef(0)
   const openEdit = (item: StandingInstruction | null) => {
     editGeneration.current += 1
+    edit.reset()
     setReloading(false)
     setEditFailure(null)
     setUnsaved(null)
@@ -201,11 +215,15 @@ export function StandingInstructions({
     },
   })
   const add = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (text: string) => api.add(agentId ?? '', text),
     onSuccess: refresh,
-    onError: fail,
+    onError: (e) => {
+      if (placeErrors(e, INSTRUCTION_TEXT_FIELD).rest) fail(e)
+    },
   })
   const edit = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: ({ id, text, revision }: { id: string; text: string; revision: string }) =>
       api.edit(agentId ?? '', id, text, revision),
     onSuccess: () => {
@@ -219,6 +237,7 @@ export function StandingInstructions({
         openEdit(null)
         return refresh()
       }
+      if (!placeErrors(e, INSTRUCTION_TEXT_FIELD).rest) return
       setEditFailure({ message: standingFailure(e), superseded: code === 'revision_superseded' })
     },
   })
@@ -351,7 +370,11 @@ export function StandingInstructions({
           </LongList>
         </>
       ) : null}
-      <AddInstruction adding={add.isPending} onAdd={(text) => add.mutateAsync(text)} />
+      <AddInstruction
+        adding={add.isPending}
+        error={instructionTextError(add.error, placeErrors(add.error, INSTRUCTION_TEXT_FIELD))}
+        onAdd={(text) => add.mutateAsync(text)}
+      />
       {facts.length === 0 ? (
         <StateView state="empty" message="No standing instructions yet." />
       ) : (
@@ -383,6 +406,10 @@ export function StandingInstructions({
           busy={edit.isPending}
           reloading={reloading}
           failure={editFailure}
+          fieldError={instructionTextError(
+            edit.error,
+            placeErrors(edit.error, INSTRUCTION_TEXT_FIELD),
+          )}
           unsaved={unsaved}
           onCancel={() => openEdit(null)}
           onSave={(text) => edit.mutate({ id: editing.id, text, revision: editing.revision_id })}

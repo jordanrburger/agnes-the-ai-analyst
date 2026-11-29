@@ -2,11 +2,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import type { AgentIndexRow } from '../../features/agents-list/model'
 import { whenShort } from '../../features/agents-list/when'
+import { SPLIT_QUERY } from '../../patterns/useNarrow'
 import { createAppRouter } from '../../router'
 
 const toastMock = vi.hoisted(() =>
@@ -23,6 +24,10 @@ vi.mock('../../patterns/toast', async (original) => ({
 
 const conversation = (name: string) =>
   screen.findByRole('region', { name: `Conversation with ${name}` })
+
+beforeAll(async () => {
+  await import('../../features/agents-list/AgentChat')
+})
 
 beforeEach(() => {
   toastMock.mockReset()
@@ -66,6 +71,7 @@ function agent(overrides: Partial<AgentIndexRow>): AgentIndexRow {
     id: 'a1',
     slug: 'close-checker',
     name: 'Close checker',
+    listed: true,
     role: 'Flags unreconciled ledger lines',
     status: 'ready',
     is_default: false,
@@ -2090,7 +2096,7 @@ describe('AgentsPage landing', () => {
       'matchMedia',
       (query: string) =>
         ({
-          matches: query === '(max-width: 1023px)',
+          matches: query === SPLIT_QUERY,
           media: query,
           addEventListener: () => undefined,
           removeEventListener: () => undefined,

@@ -38,7 +38,7 @@ function RunCost({ client, status }: { client: SessionAnalysisApi; status: Statu
   const most = perConversation * conversations
   return (
     <Note tone="neutral">
-      {`Analyzing them costs up to about ${formatUsd(most, most < 0.01 ? 4 : 2)}, at about ${formatUsd(perConversation, 4)} for a typical conversation. With corporate memory on, drafting memory signals costs extra and isn't included.`}
+      {`Analyzing them costs up to about ${formatUsd(most, most < 0.01 ? 4 : 2)}, at about ${formatUsd(perConversation, 4)} for a typical conversation. With company memory on, drafting memory signals costs extra and isn't included.`}
     </Note>
   )
 }

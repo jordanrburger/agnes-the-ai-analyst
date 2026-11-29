@@ -30,6 +30,7 @@ _CORPUS_FILES_UNSCOPED = _Methods(
         "has_files_outside_sharepoint",
         "count_by_storage_path",
         "status_counts_for_corpora",
+        "in_flight_counts_for_corpora",
         "top_folder_status_counts",
         "extension_status_counts",
         "search_across_corpora",
@@ -48,7 +49,8 @@ _CORPUS_CHUNKS_UNSCOPED = _Methods(
         "has_missing_embeddings",
         "stored_models",
         "drop_retired_vectors",
-        "_lock_file_chunks",
+        "list_files_missing_pages",
+        "list_chunk_pages",
     )
 )
 _CORPUS_FILES_COLLECTION_ONLY = _Methods(("list_for_corpora", "subfolders"))
@@ -96,7 +98,6 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "src/models/",
             "src/ingest/runner.py",
             "src/ingest/bundle.py",
-            "src/ingest/search_mirror.py",
             "src/knowledge_packaging.py",
             "connectors/sharepoint/",
             "app/api/admin_extraction.py",
@@ -155,8 +156,16 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 "StoredReader.batch",
             ),
             *_pairs("src/sharepoint_access/typed_search.py", "candidate_ids"),
-            *_pairs("src/repositories/file_corpora_pg.py", "FileCorporaPgRepository.retire_if_empty"),
-            *_pairs("src/repositories/file_corpora.py", "FileCorporaRepository.retire_if_empty"),
+            *_pairs(
+                "src/repositories/file_corpora_pg.py",
+                "FileCorporaPgRepository.keep_folder_if_not_single",
+                "FileCorporaPgRepository.retire_if_empty",
+            ),
+            *_pairs(
+                "src/repositories/file_corpora.py",
+                "FileCorporaRepository.keep_folder_if_not_single",
+                "FileCorporaRepository.retire_if_empty",
+            ),
             *_pairs(
                 "src/repositories/corpus_files_pg.py",
                 *_CORPUS_FILES_UNSCOPED.format("CorpusFilesPgRepository"),
@@ -166,6 +175,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 *_CORPUS_FILES_UNSCOPED.format("CorpusFilesRepository"),
                 *_CORPUS_FILES_COLLECTION_ONLY.format("CorpusFilesRepository"),
             ),
+            *_pairs("src/search/collection_mirror.py", "sync_chunks", "sync_chunk_vectors"),
             *_pairs(
                 "src/repositories/corpus_chunks_pg.py",
                 *_CORPUS_CHUNKS_UNSCOPED.format("CorpusChunksPgRepository"),

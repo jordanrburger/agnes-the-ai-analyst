@@ -41,10 +41,13 @@ def enqueue_after_publish(artifact_id: str, number: int | None = None) -> None:
 
         if not available() or not previews_enabled():
             return
-        if number is None:
-            from src.repositories import artifacts_repo
+        from src.repositories import artifacts_repo
 
-            number = (artifacts_repo().get(str(artifact_id)) or {}).get("head_version")
+        row = artifacts_repo().get(str(artifact_id)) or {}
+        if row.get("origin") == "brain":
+            return
+        if number is None:
+            number = row.get("head_version")
         if number is None:
             return
         if _repo().enqueue(str(artifact_id), int(number), NEW_VERSION):

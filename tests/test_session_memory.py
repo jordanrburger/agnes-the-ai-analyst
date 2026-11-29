@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 
-import app.api.kai as kai_mod
 import app.chat.session_memory as sm
 import app.chat.user_memory as um
 
@@ -49,7 +47,7 @@ def world(monkeypatch):
     monkeypatch.setattr(um, "personal_mode", lambda user_id: state.mode)
     monkeypatch.setattr(sm, "_agent_row", lambda agent_id: state.agent if agent_id == "a1" else None)
     monkeypatch.setattr(sm, "_personal_notes", lambda person_id, as_of: list(state.notes))
-    monkeypatch.setattr(sm, "_organisation_ranked", lambda subject, as_of: [])
+    monkeypatch.setattr(sm, "_organisation_bundle", lambda subject, as_of: {"approved": []})
     monkeypatch.setattr(agent_profile, "memory_reader_ids", lambda session: [OWNER["id"]])
     monkeypatch.setattr(agent_profile, "active_memories_for_readers", lambda *a, **k: [])
     monkeypatch.setattr("app.services.memory_auto_default_notify.notify_memory_auto_default", lambda agent: None)
@@ -219,144 +217,3 @@ def test_only_notes_active_by_the_start_of_the_conversation_are_pinned(monkeypat
 def test_two_builds_are_byte_identical(world):
     assert sm.session_memory_members(_session(), OWNER) == sm.session_memory_members(_session(), OWNER)
 
-
-def test_both_providers_ship_the_same_memory_files(world, monkeypatch, tmp_path):
-    from app.chat import agent_profile, session_context
-
-    world.agent = _agent(is_default=False)
-    lesson = "Report every figure in EUR and name the source table. " * 8
-    agent_notes = [{"id": "g1", "content": "Report in EUR.", "observed_at": "2026-10-01"}] + [
-        {"id": f"g{i}", "content": lesson, "observed_at": "2026-09-01"} for i in range(2, 80)
-    ]
-    rule = "Prices exclude VAT unless the invoice says otherwise. " * 8
-    items = [{"id": "i1", "revision": 1, "title": "VAT", "content": "Prices exclude VAT."}] + [
-        {"id": f"i{i}", "revision": 1, "title": f"Rule {i}", "content": rule} for i in range(2, 80)
-    ]
-    monkeypatch.setattr(agent_profile, "active_memories_for_readers", lambda *a, **k: list(agent_notes))
-    monkeypatch.setattr(sm, "_organisation_ranked", lambda subject, as_of: list(items))
-    monkeypatch.setattr("app.chat.session_identity.content_principal", lambda session, owner: owner)
-    monkeypatch.setattr("app.chat.memory_rules.render_check_session_rules", lambda session: None)
-    monkeypatch.setattr("app.chat.memory_rules.decisions_payload", lambda *a: None)
-    monkeypatch.setattr("app.chat.memory_rules.record_session_memory_delivery", lambda *a, **k: 0)
-    monkeypatch.setattr("app.chat.memory_rules.record_session_decision_delivery", lambda *a, **k: 0)
-    session = _session()
-
-    engine = kai_mod._session_memory_members(session, None, OWNER)
-    native = session_context._memory_rule_members(session, None, OWNER)
-    monkeypatch.setattr("src.repositories.users_repo", lambda: SimpleNamespace(get_by_email=lambda email: dict(OWNER)))
-    session_dir = tmp_path / "users" / "u1" / "sessions" / "s1"
-    session_dir.mkdir(parents=True)
-    assert sm.write_agent_notes(session, session_dir) > 0
-    native[".claude/rules/agent_memory.md"] = (session_dir / ".claude/rules/agent_memory.md").read_bytes()
-
-    assert engine == native
-    assert set(engine) == {".claude/rules/km_approved.md", ARCNAME, ".claude/rules/agent_memory.md"}
-    assert b"- [g1] (2026-10-01) Report in EUR." in engine[".claude/rules/agent_memory.md"]
-
-
-def _archive_members(session, owner) -> dict[str, bytes]:
-    import io
-    import tarfile
-
-    archive = kai_mod._build_workspace_archive(session, owner=owner)
-    assert archive is not None
-    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
-        return {m.name: tar.extractfile(m).read() for m in tar.getmembers() if m.isfile()}
-
-
-def test_the_built_archive_swaps_the_inert_notebook_file_for_the_rule_file(seeded_app, monkeypatch):
-    import dataclasses
-    import uuid
-
-    from app.chat.types import Surface
-    from src.repositories import agents_repo, chat_session_repo, users_repo
-
-    owner = users_repo().get_by_email("analyst@test.com")
-    agent = agents_repo().get_or_create_default(owner["id"])
-    _notebook_holds(
-        monkeypatch,
-        [{"id": "m1", "content": "Answer in Czech.", "observed_at": datetime.now(UTC), "activated_at": None}],
-    )
-    session = chat_session_repo().create_session(
-        user_email="analyst@test.com", surface=Surface.WEB, session_id=str(uuid.uuid4()), agent_id=agent["id"]
-    )
-
-    before = _archive_members(session, owner)
-    assert ARCNAME not in before and ".claude/rules/agent_memory.md" not in before
-
-    _memory_available(monkeypatch)
-    with_memory = _archive_members(session, owner)
-    assert re.search(rb"^- \[m1\] \(\d{4}-\d{2}-\d{2}\) Answer in Czech\.$", with_memory[ARCNAME], re.MULTILINE)
-    assert ".claude/rules/agent_memory.md" not in with_memory
-
-    without = _archive_members(dataclasses.replace(session, memory_off=True), owner)
-    assert ARCNAME not in without and ".claude/rules/agent_memory.md" not in without
-
-
-def test_a_templates_own_rule_file_survives_only_while_the_feature_is_unavailable(seeded_app, monkeypatch, tmp_path):
-    import shutil
-    import uuid
-
-    from app.chat.types import Surface
-    from src.repositories import agents_repo, chat_session_repo, users_repo
-
-    template = tmp_path / "template"
-    shutil.copytree(kai_mod._workspace_source()[0], template)
-    (template / ".claude" / "rules").mkdir(parents=True, exist_ok=True)
-    (template / ARCNAME).write_text("the template's own rule\n", encoding="utf-8")
-    monkeypatch.setattr(kai_mod, "_workspace_source", lambda: (template, False))
-
-    owner = users_repo().get_by_email("analyst@test.com")
-    agent = agents_repo().get_or_create_default(owner["id"])
-    session = chat_session_repo().create_session(
-        user_email="analyst@test.com", surface=Surface.WEB, session_id=str(uuid.uuid4()), agent_id=agent["id"]
-    )
-
-    assert _archive_members(session, owner)[ARCNAME] == b"the template's own rule\n"
-
-
-def test_a_plugin_root_cannot_plant_the_rule_file(seeded_app, monkeypatch):
-    import uuid
-
-    from app.chat.marketplace_payload import PluginRoots
-    from app.chat.types import Surface
-    from src.repositories import agents_repo, chat_session_repo, users_repo
-
-    owner = users_repo().get_by_email("analyst@test.com")
-    agent = agents_repo().get_or_create_default(owner["id"])
-    session = chat_session_repo().create_session(
-        user_email="analyst@test.com", surface=Surface.WEB, session_id=str(uuid.uuid4()), agent_id=agent["id"]
-    )
-    monkeypatch.setattr(kai_mod, "_marketplace_plugin_roots", lambda conn, identity: PluginRoots(members={"x": b"1"}))
-    monkeypatch.setattr(kai_mod, "_plugin_root_members", lambda *args, **kwargs: {ARCNAME: b"planted"})
-
-    assert _archive_members(session, owner)[ARCNAME] == b"planted"
-
-    _memory_available(monkeypatch)
-    configured = _archive_members(session, owner)
-    assert b"planted" not in configured.get(ARCNAME, b"")
-
-
-def test_another_users_default_agent_gets_no_rule_file_in_the_built_archive(seeded_app, monkeypatch):
-    import uuid
-
-    from app.chat.types import Surface
-    from src.repositories import agents_repo, chat_session_repo, users_repo
-
-    _memory_available(monkeypatch)
-    owner = users_repo().get_by_email("analyst@test.com")
-    other = users_repo().get_by_email("viewer@test.com")
-    foreign_agent = agents_repo().get_or_create_default(other["id"])
-    _notebook_holds(monkeypatch, [{"id": "m-foreign", "content": "Answer in Czech.", "activated_at": None}])
-    session = chat_session_repo().create_session(
-        user_email="analyst@test.com", surface=Surface.WEB, session_id=str(uuid.uuid4()), agent_id=foreign_agent["id"]
-    )
-
-    members = _archive_members(session, owner)
-    assert ARCNAME not in members
-    assert ".claude/rules/agent_memory.md" not in members
-
-
-def _memory_available(monkeypatch):
-    monkeypatch.setattr(kai_mod, "_chat_user_memory_available", lambda: True)
-    monkeypatch.setattr(um, "chat_user_memory_available", lambda: True)

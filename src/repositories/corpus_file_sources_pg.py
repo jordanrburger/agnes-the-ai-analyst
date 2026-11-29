@@ -28,7 +28,7 @@ from sqlalchemy.pool import NullPool
 from src.sharepoint_access.collection_fence import ensure_collection_accepts_writes
 
 if TYPE_CHECKING:
-    from src.sharepoint_access.scope import ReadScope
+    from src.search.scope import RetrievalScope
 
 
 class CorpusFileSourcesPgRepository:
@@ -84,7 +84,7 @@ class CorpusFileSourcesPgRepository:
             )
         return dict(row) if row else None
 
-    def source_urls_for_ids(self, scope: ReadScope, corpus_file_ids: list[str]) -> dict[str, str]:
+    def source_urls_for_ids(self, scope: RetrievalScope, corpus_file_ids: list[str]) -> dict[str, str]:
         if not corpus_file_ids:
             return {}
         readable = scope.readable_file_sources("cfs")

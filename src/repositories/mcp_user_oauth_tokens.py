@@ -54,6 +54,12 @@ class MCPUserOAuthTokenRepository:
             [source_id, user_id, access_enc, refresh_enc, expires_at, scopes, now, now],
         )
 
+    def mark_rejected(self, source_id: str, user_id: str, *, written_before: Optional[datetime] = None) -> bool:
+        return False
+
+    def mark_expired(self, source_id: str, user_id: str, *, written_before: Optional[datetime] = None) -> bool:
+        return False
+
     def get(self, source_id: str, user_id: str) -> Optional[Dict[str, Any]]:
         """Decrypted row for ``(source_id, user_id)``, or ``None`` when absent
         OR when ``access_token`` fails to decrypt (vault key rotated) — the

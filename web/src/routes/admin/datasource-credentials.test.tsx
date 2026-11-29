@@ -200,6 +200,6 @@ describe('DatasourceCredentialsPage', () => {
 
   it('shows the failed state when the status cannot be loaded', async () => {
     mount({ [`GET ${STATUS}`]: () => json({ detail: 'nope' }, 500) })
-    expect(await screen.findByText('Failed to load secrets')).toBeInTheDocument()
+    expect(await screen.findByText(/Couldn't load the secrets\./)).toBeInTheDocument()
   })
 })

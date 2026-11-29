@@ -20,6 +20,11 @@ from app.chat.session_export import chat_transcript_exportable
 from app.instance_config import get_memory_config
 from app.services.admin_queue_notify import refreshes_admin_queue, request_refresh
 from app.services.memory_queue_counts import invalidate_counts
+from src.corporate_memory.autopilot import AUTOPILOT_ACTOR, AUTOPILOT_NAME, autopilot_on
+from src.corporate_memory.autopilot import MAX_SWEEP_LIMIT as AUTOPILOT_MAX_SWEEP_LIMIT
+from src.corporate_memory.autopilot import SWEEP_LIMIT as AUTOPILOT_SWEEP_LIMIT
+from src.corporate_memory.autopilot import rejudge_rejected as autopilot_rejudge
+from src.corporate_memory.autopilot import sweep as autopilot_sweep
 from src.audit_helpers import log_safe
 from src.corporate_memory.check_drafting import gives_answer_away
 from src.corporate_memory.check_scoring import ROLE_PROPOSAL, ROLE_RECHECK, ROLE_REGRESSION
@@ -148,6 +153,14 @@ ProposalCheck = Literal[
     "queued", "checking", "verified", "no_gain", "failed", "could_not_check", "decided_without", "not_checked"
 ]
 ITEM_EVIDENCE_SHOWN = 50
+NeedsPerson = Literal[
+    "budget_too_small",
+    "checks_never_ran",
+    "revise_statement",
+    "recheck_failed",
+    "checks_out_of_tries",
+    "group_unavailable",
+]
 
 
 class MemoryEvidenceOut(BaseModel):
@@ -450,17 +463,7 @@ class MemoryProposalSummaryOut(BaseModel):
     semantic: SemanticEditOut | None = None
     evaluation: MemoryEvaluationSummaryOut | None = None
     check_wait: MemoryCheckWaitOut | None = None
-    needs_person: (
-        Literal[
-            "budget_too_small",
-            "checks_never_ran",
-            "revise_statement",
-            "recheck_failed",
-            "checks_out_of_tries",
-            "group_unavailable",
-        ]
-        | None
-    ) = Field(
+    needs_person: NeedsPerson | None = Field(
         None,
         description="Set when the checks cannot settle this proposal and a person decides: budget_too_small when "
         "it ran out of the daily check budget on 7 separate days, checks_out_of_tries when the budget stopped it "
@@ -961,6 +964,33 @@ class MemoryRetargetIn(BaseModel):
     domain_ids: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=50)
 
 
+class MemoryAutopilotRunIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(AUTOPILOT_SWEEP_LIMIT, ge=1, le=AUTOPILOT_MAX_SWEEP_LIMIT)
+    rejected: bool = False
+
+
+class MemoryAutopilotResultOut(BaseModel):
+    proposal_id: str
+    outcome: Literal["approved", "rejected", "held", "skipped", "error"]
+    reason: str
+    item_id: str | None
+    seconds: float
+    trimmed: bool = False
+
+
+class MemoryAutopilotRunOut(BaseModel):
+    open: int
+    remaining: int
+    approved: int
+    rejected: int
+    held: int
+    skipped: int
+    error: int
+    results: list[MemoryAutopilotResultOut]
+
+
 class MemorySourceGapPromotionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1058,7 +1088,7 @@ def _reviewer(user: dict = Depends(require_person_credential)) -> _Reviewer:
     return _Reviewer(user, curated)
 
 
-def _proposal_reviewer(user: dict = Depends(require_person_credential)) -> _Reviewer:
+def proposal_reviewer(user: dict = Depends(require_person_credential)) -> _Reviewer:
     curated = curated_domain_ids(user)
     owned = frozenset() if curated is None else metric_owner_scope(user)
     decided = frozenset() if curated is None else decision_domains(user)
@@ -1481,16 +1511,20 @@ def _agent_name(agent_id: str | None) -> str | None:
 
 
 def _user_names(user_ids: Collection[str | None]) -> dict[str, str | None]:
-    ids = sorted({str(i) for i in user_ids if i})
+    ids = sorted({str(i) for i in user_ids if i and i != AUTOPILOT_ACTOR})
+    named: dict[str, str | None] = {AUTOPILOT_ACTOR: AUTOPILOT_NAME} if AUTOPILOT_ACTOR in user_ids else {}
     if not ids:
-        return {}
+        return named
     return {
-        user_id: (info.get("name") or "").strip() or info.get("email") or None
-        for user_id, info in users_repo().get_info_by_ids(ids).items()
+        **named,
+        **{
+            user_id: (info.get("name") or "").strip() or info.get("email") or None
+            for user_id, info in users_repo().get_info_by_ids(ids).items()
+        },
     }
 
 
-def _chat_access(chat_id: str) -> ChatAccess | None:
+def chat_access(chat_id: str) -> ChatAccess | None:
     session = chat_session_repo().get_session(chat_id)
     if session is None:
         return None
@@ -1505,7 +1539,7 @@ def _chat_access(chat_id: str) -> ChatAccess | None:
 def _evidence_list(
     rows: Sequence[dict[str, Any]], names: Mapping[str, str | None], reviewer: _Reviewer
 ) -> list[MemoryEvidenceOut]:
-    chats = chats_by_id(chat_thread_ids(rows), _chat_access)
+    chats = chats_by_id(chat_thread_ids(rows), chat_access)
     return [_evidence(row, names, reviewer, chats) for row in rows]
 
 
@@ -1967,7 +2001,7 @@ def list_memory_proposals(
     limit: int = Query(50, ge=1, le=200),
     cursor: str | None = Query(None, max_length=300),
     q: str | None = Query(None, max_length=200),
-    reviewer: _Reviewer = Depends(_proposal_reviewer),
+    reviewer: _Reviewer = Depends(proposal_reviewer),
     target_kind: TargetKind = Query("memory"),
     action: list[ProposalAction] | None = Query(None),
     domain_id: list[str] | None = Query(None, max_length=100),
@@ -2065,7 +2099,7 @@ def list_memory_proposals(
 
 
 @router.get("/proposals/{proposal_id}", response_model=MemoryProposalOut)
-def get_memory_proposal(proposal_id: str, reviewer: _Reviewer = Depends(_proposal_reviewer)) -> MemoryProposalOut:
+def get_memory_proposal(proposal_id: str, reviewer: _Reviewer = Depends(proposal_reviewer)) -> MemoryProposalOut:
     """One memory proposal with its evidence. Admins, or a curator of one of its domains.
 
     The owner of the metric an organisation-wide semantic-layer finding is about may open it too; they get an
@@ -2086,7 +2120,7 @@ def decide_memory_proposal(
     body: MemoryProposalDecisionIn,
     request: Request,
     background_tasks: BackgroundTasks,
-    reviewer: _Reviewer = Depends(_proposal_reviewer),
+    reviewer: _Reviewer = Depends(proposal_reviewer),
 ) -> MemoryDecisionOut:
     """Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.
 
@@ -2525,7 +2559,7 @@ def get_memory_item_usage(
         raise _forbidden()
     usage_repo = memory_item_usage_repo()
     rows = usage_repo.usage_for_item(item_id, limit=limit, reader=MemoryReader.organisation())
-    chats = chats_by_id(chat_thread_ids(rows), _chat_access)
+    chats = chats_by_id(chat_thread_ids(rows), chat_access)
     usage = [
         MemoryItemUsageOut.model_validate(
             {
@@ -2547,7 +2581,7 @@ def get_memory_item_usage(
 def preview_memory_reach(
     scope: str = Query("all", max_length=200),
     domain_id: list[str] | None = Query(None, max_length=50),
-    reviewer: _Reviewer = Depends(_proposal_reviewer),
+    reviewer: _Reviewer = Depends(proposal_reviewer),
 ) -> MemoryReachPreviewOut:
     """Who an item with this scope and these domains would reach, as `shared_with` says it on proposals and items.
 
@@ -2710,6 +2744,33 @@ def retarget_memory_proposal(
     return _proposal(created, reviewer, withhold_evidence=reviewer.withholds_proposal_quotes(created))
 
 
+@admin_router.post("/autopilot/runs", response_model=MemoryAutopilotRunOut)
+@refreshes_admin_queue
+def run_memory_autopilot(body: MemoryAutopilotRunIn, _admin: dict = Depends(require_admin)) -> MemoryAutopilotRunOut:
+    """Let Agnes judge open memory proposals now. Admins only; `404` while `brain_autopilot` is off.
+
+    Goes through every open memory proposal, oldest first, and judges up to `limit` of them with one model call
+    each: an approved one is stored by Agnes, a rejected one closes with the reason in `decision_note`. A conflict,
+    a proposal naming an agreed metric or glossary term, or one that widens an item is held for people instead
+    (a conflict also gets its decision request). `remaining` counts the open proposals this run did not reach.
+    With `rejected: true` it instead reopens up to `limit` proposals Agnes rejected and judges them again.
+    """
+    if not autopilot_on():
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+    swept = autopilot_rejudge(limit=body.limit) if body.rejected else autopilot_sweep(limit=body.limit)
+    log_safe(
+        user_id=_admin.get("id"),
+        action="memory.autopilot_run",
+        resource="improvement_proposal:*",
+        params={
+            "rejudged": body.rejected,
+            **{key: swept.get(key, 0) for key in ("open", "remaining", "approved", "rejected", "held", "error")},
+        },
+        result="success",
+    )
+    return MemoryAutopilotRunOut(**{key: value for key, value in swept.items() if key != "status"})
+
+
 @admin_router.post("/proposals/{proposal_id}/promotion", response_model=MemoryProposalOut)
 @refreshes_admin_queue
 def promote_source_gap(
@@ -2758,7 +2819,7 @@ def promote_source_gap(
 @router.post("/proposals/{proposal_id}/decision-owners", response_model=MemoryProposalOut)
 @refreshes_admin_queue
 def pass_memory_proposal_to_owners(
-    proposal_id: str, body: MemoryPassedToOwnersIn, reviewer: _Reviewer = Depends(_proposal_reviewer)
+    proposal_id: str, body: MemoryPassedToOwnersIn, reviewer: _Reviewer = Depends(proposal_reviewer)
 ) -> MemoryProposalOut:
     """Ask the Decision Owners of a memory proposal's domains to decide it, with a short reason. Only a curator who
     may decide it (`403 not_a_curator`). A Decision Owner of every one of its domains may then approve or reject it

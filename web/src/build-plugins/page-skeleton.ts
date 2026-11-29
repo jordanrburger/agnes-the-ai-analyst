@@ -20,6 +20,9 @@ type Kind =
   | 'builder'
   | 'settings'
   | 'inbox'
+  | 'agents'
+  | 'home'
+  | 'home-classic'
 
 const KIND_SOURCES: Record<Kind, { module: string; component: string; props?: object }> = {
   page: { module: '/src/patterns/PageSkeleton.tsx', component: 'PageSkeleton' },
@@ -60,6 +63,17 @@ const KIND_SOURCES: Record<Kind, { module: string; component: string; props?: ob
   },
   settings: { module: '/src/patterns/settingsParts.tsx', component: 'SettingsPending' },
   inbox: { module: '/src/features/notifications/skeletons.tsx', component: 'InboxSkeleton' },
+  agents: { module: '/src/features/agents-list/skeletons.tsx', component: 'AgentsPageSkeleton' },
+  home: {
+    module: '/src/patterns/PageSkeleton.tsx',
+    component: 'PageSkeleton',
+    props: { kind: 'home' },
+  },
+  'home-classic': {
+    module: '/src/patterns/PageSkeleton.tsx',
+    component: 'PageSkeleton',
+    props: { kind: 'home', classic: true },
+  },
 }
 
 const ARCHETYPE_KINDS: Record<string, Kind> = {
@@ -74,7 +88,11 @@ const ARCHETYPE_KINDS: Record<string, Kind> = {
   SettingsArea: 'settings',
 }
 
-const BESPOKE_KINDS: Record<string, Kind> = { 'routes/inbox': 'inbox' }
+const BESPOKE_KINDS: Record<string, Kind> = {
+  'routes/inbox': 'inbox',
+  'routes/dashboard': 'home',
+  'routes/agents/index': 'agents',
+}
 
 function routeFiles(routeTree: string): Map<string, string> {
   const files = new Map<string, string>()
@@ -126,11 +144,33 @@ function routeSources(root: string): string[] {
   )
 }
 
+const SHAPE_SCRIPTS: Partial<
+  Record<Kind, { module: string; name: string; into: RegExp; at?: 'end' }>
+> = {
+  'home-classic': {
+    module: '/src/patterns/homeShape.ts',
+    name: 'HOME_SHAPE_SCRIPT',
+    into: /<div class="[^"]*page-skeleton__home--classic[^"]*"[^>]*>/,
+  },
+  agents: {
+    module: '/src/features/agents-list/skeletons.tsx',
+    name: 'AGENTS_SHAPE_SCRIPT',
+    into: /<\/div>$/,
+    at: 'end',
+  },
+}
+
 async function render(server: ViteDevServer, kind: Kind): Promise<string> {
   const source = KIND_SOURCES[kind]
   const module = await server.ssrLoadModule(source.module)
   const component = module[source.component] as ComponentType
-  return renderToStaticMarkup(createElement(component, source.props))
+  const html = renderToStaticMarkup(createElement(component, source.props))
+  const shape = SHAPE_SCRIPTS[kind]
+  if (!shape) return html
+  const script = (await server.ssrLoadModule(shape.module))[shape.name] as string
+  return html.replace(shape.into, (tag) =>
+    shape.at === 'end' ? `<script>${script}</script>${tag}` : `${tag}<script>${script}</script>`,
+  )
 }
 
 export function pageSkeletonHtml(): Plugin {
@@ -152,8 +192,9 @@ export function pageSkeletonHtml(): Plugin {
       })
       try {
         const kinds: Partial<Record<Kind, string>> = {}
-        for (const kind of new Set<Kind>(['page', ...Object.values(routes)]))
-          kinds[kind] = await render(server, kind)
+        const used = new Set<Kind>(['page', ...Object.values(routes)])
+        if (used.has('home')) used.add('home-classic')
+        for (const kind of used) kinds[kind] = await render(server, kind)
         this.emitFile({
           type: 'asset',
           fileName: PAGE_SKELETON_FILE,

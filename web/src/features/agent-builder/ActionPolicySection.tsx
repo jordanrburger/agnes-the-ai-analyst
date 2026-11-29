@@ -10,12 +10,14 @@ import {
 } from '@keboola/design'
 import { useId, type ReactNode } from 'react'
 import { Note, StateView } from '../../patterns'
+import { pluralize } from '../../patterns/pluralize'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
 import {
   FILTER_FROM,
   dropKept,
   kindHint,
   optionLabel,
+  policyLoss,
   policySummary,
   setDraft,
   setMode,
@@ -29,6 +31,16 @@ import type { SectionChrome } from './SectionLoadFailure'
 import type { MoreWork } from './useMoreWork'
 
 type Policy = MoreWork['policy']
+
+const SHOWN_LOST = 5
+
+function lossText(view: PolicyView, saved: Record<string, unknown>): string | null {
+  const loss = policyLoss(view, saved)
+  if (!loss) return null
+  const shown = loss.lostNames.slice(0, SHOWN_LOST).join(', ')
+  const more = loss.lostCount - SHOWN_LOST
+  return `Saving this limits the agent's connection tools to ${pluralize(loss.keptCount, 'tool')} in chats, schedules and report actions. It loses ${pluralize(loss.lostCount, 'tool')} that read data: ${shown}${more > 0 ? ` and ${more} more` : ''}.`
+}
 
 const MODES: { value: Draft['mode']; label: string }[] = [
   { value: 'none', label: 'Anything the agent decides' },
@@ -346,16 +358,19 @@ export function ActionPolicySection({
 }) {
   const policy = work.policy
   const view = policy.view
+  const loss = policy.dirty && view ? lossText(view, policy.saved) : null
+  const notices = [...(loss ? [loss] : []), ...policy.warnings]
   return (
     <BuilderSection
       {...chrome}
       title="Action policy"
-      note="what it may do as a report action"
+      note="the connection tools it may use, everywhere"
       summary={policySummary(view, !!policy.loadError)}
     >
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        Choose the tools this agent may call when a reader runs it from a report, and limit the
-        values it may use.
+        Choose the tools of its connections this agent may call, and limit the values it may use.
+        Once saved, the policy limits its connection tools to these everywhere: in chats, on
+        schedules and in report actions. Built-in tools are not affected.
       </p>
       <Note tone="neutral">
         In a report, this agent can run as an action: a reader prepares it, checks the exact task,
@@ -365,8 +380,8 @@ export function ActionPolicySection({
       </Note>
       {!reportActions && (
         <Note tone="warn">
-          Report actions are switched off on this instance, so a saved policy has no effect yet. Ask
-          an admin to turn on the Report actions switch.
+          Report actions are switched off on this instance, so the agent cannot run as a report
+          action yet. The policy still limits its connection tools in chats and on schedules.
         </Note>
       )}
       {policy.loading ? (
@@ -408,11 +423,11 @@ export function ActionPolicySection({
               </p>
             </BuilderItem>
           ))}
-          {policy.warnings.length > 0 && (
+          {notices.length > 0 && (
             <Note tone="warn">
-              {policy.warnings.map((warning) => (
-                <span key={warning} className="tw:block">
-                  {warning}
+              {notices.map((notice) => (
+                <span key={notice} className="tw:block">
+                  {notice}
                 </span>
               ))}
             </Note>

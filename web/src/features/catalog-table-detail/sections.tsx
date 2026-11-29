@@ -162,7 +162,11 @@ export function mainSections(
 export function headerFacts(table: CatalogTableDetail): PageHeaderFact[] {
   const rows = formatRows(table.rows)
   const size = formatBytes(table.size_bytes)
+  const noAccess = table.restriction?.state === 'no_access'
   return [
+    ...(noAccess
+      ? [{ label: 'Access', value: 'Documentation only', hint: table.restriction?.reason }]
+      : []),
     ...(rows ? [{ label: 'Rows', value: rows }] : []),
     ...(size ? [{ label: 'Size', value: size }] : []),
     ...(table.last_sync

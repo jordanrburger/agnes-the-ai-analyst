@@ -1417,6 +1417,27 @@ def test_defer_with_a_due_run_after_is_claimable_again(repo):
     assert repo.claim_next(kinds=["deferrable_due"], worker_id="w3")["payload_json"] == {"cursor": 7}
 
 
+def test_a_job_woken_while_it_runs_is_due_at_once_after_its_defer(repo):
+    from src.repositories import jobs, jobs_pg
+
+    woken = jobs.WOKEN_WHILE_RUNNING if hasattr(repo, "conn") else jobs_pg.WOKEN_WHILE_RUNNING
+    job = repo.enqueue("woken", {}, max_attempts=2)
+    claimed = repo.claim_next(kinds=["woken"], worker_id="w1")
+    _raw_update(repo, "UPDATE jobs SET run_after = :woken WHERE id = :id", {"woken": woken, "id": job["id"]})
+    assert repo.defer(job["id"], claimed["lease_token"], datetime.now(timezone.utc) + timedelta(minutes=15))
+    assert repo.get(job["id"])["run_after"] is None
+    assert repo.claim_next(kinds=["woken"], worker_id="w2")["id"] == job["id"]
+
+
+def test_due_jobs_are_claimed_in_the_order_they_became_due(repo):
+    older = repo.enqueue("due_order", {"n": 1})
+    newer = repo.enqueue("due_order", {"n": 2})
+    first = repo.claim_next(kinds=["due_order"], worker_id="w1")
+    assert first["id"] == older["id"]
+    assert repo.defer(older["id"], first["lease_token"], datetime.now(timezone.utc))
+    assert repo.claim_next(kinds=["due_order"], worker_id="w2")["id"] == newer["id"]
+
+
 def test_defer_is_noop_for_a_wrong_or_stale_token_and_when_repeated(repo):
     job = repo.enqueue("deferrable_stale", {}, max_attempts=3)
     claimed = repo.claim_next(kinds=["deferrable_stale"], worker_id="w1")

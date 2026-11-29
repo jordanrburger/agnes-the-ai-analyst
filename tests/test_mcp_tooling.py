@@ -275,7 +275,7 @@ class TestSearchBudget:
         payload = _incident_payload(2)
         # Types where json.dumps(default=str) and pydantic_core.to_json disagree.
         payload["results"][0]["score"] = 1.0
-        payload["results"][0]["indexed_at"] = datetime(2026, 9, 1, 12, 30)
+        payload["results"][0]["indexed_at"] = datetime(2026, 9, 1, 12, 30)  # noqa: DTZ001
         payload["results"][1]["document_date"] = date(2026, 9, 1)
         payload["ratio"] = 0.1 + 0.2
         blocks = _convert_to_content(payload)

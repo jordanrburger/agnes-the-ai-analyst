@@ -95,6 +95,7 @@ class Repo:
         self._sources: dict[tuple[str, str], str | None] = {}
         self._tables: dict[tuple[str, str], list[str] | None] = {}
         self._listing: list[str] | None = None
+        self._greps: dict[tuple[tuple[str, ...], tuple[str, ...]], list[str]] = {}
 
     def show(self, rev: str, path: str) -> str | None:
         key = (rev, path)
@@ -122,16 +123,19 @@ class Repo:
         return {p for p in self.head_files() if p.startswith(prefix) and is_test_path(p) and in_test_tree(p)}
 
     def grep_head(self, options: list[str], pathspecs: list[str]) -> list[str]:
-        result = subprocess.run(
-            ["git", "-C", str(self.root), "grep", *options, self.head, "--", *pathspecs],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode not in (0, 1):
-            raise RuntimeError(f"git grep failed: {result.stderr.strip()}")
-        prefix = f"{self.head}:"
-        return [line.removeprefix(prefix) for line in result.stdout.splitlines()]
+        key = (tuple(options), tuple(pathspecs))
+        if key not in self._greps:
+            result = subprocess.run(
+                ["git", "-C", str(self.root), "grep", *options, self.head, "--", *pathspecs],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if result.returncode not in (0, 1):
+                raise RuntimeError(f"git grep failed: {result.stderr.strip()}")
+            prefix = f"{self.head}:"
+            self._greps[key] = [line.removeprefix(prefix) for line in result.stdout.splitlines()]
+        return list(self._greps[key])
 
     def grep_routes(self, patterns: list[str]) -> set[str]:
         found: set[str] = set()

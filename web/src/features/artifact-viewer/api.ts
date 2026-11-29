@@ -15,14 +15,6 @@ export interface VersionList {
   readerVersion: number | null
 }
 
-export interface ThreadRow {
-  id: string
-  status?: string
-  created_at?: string | null
-  last_activity_at?: string | null
-  author_user_id?: string | null
-}
-
 export interface AccessRequest {
   id: string
   message?: string | null
@@ -63,12 +55,6 @@ export function viewerApi(api: ApiClient, id: string) {
       )
       return { rows: page.data, readerVersion: page.reader_version ?? null }
     },
-    threads: async () =>
-      (
-        await unwrap<{ data?: ThreadRow[] }>(
-          api.GET('/api/artifacts/{artifact_id}/comments', path as never),
-        )
-      ).data ?? [],
     requests: async () =>
       (
         await unwrap<{ items?: AccessRequest[]; data?: AccessRequest[] }>(

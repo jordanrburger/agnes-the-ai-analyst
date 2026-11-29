@@ -298,10 +298,23 @@ def _quick_choices_enabled() -> bool:
     return bool(switch_value("quick_choices"))
 
 
+def _agent_opens_ready() -> bool:
+    from src.agent_chat_setup.switch import opens_ready
+
+    return opens_ready()
+
+
 def _agent_chat_setup_enabled() -> bool:
     from src.agent_chat_setup.switch import available
 
     return available()
+
+
+def _settings_card_rails() -> str:
+    from app.api.agent_settings_outcomes import enabled
+    from app.chat.agent_profile import SETTINGS_CARD_RAILS
+
+    return SETTINGS_CARD_RAILS if enabled() else ""
 
 
 def _chief_of_staff_enabled() -> bool:
@@ -573,7 +586,11 @@ def build_claude_md_context(
         "data_app_agent_access": {"enabled": _data_app_agent_access_enabled()},
         "answer_card": {"enabled": _answer_card_enabled()},
         "quick_choices": {"enabled": _quick_choices_enabled()},
-        "agent_chat_setup": {"enabled": _agent_chat_setup_enabled()},
+        "agent_chat_setup": {
+            "enabled": _agent_chat_setup_enabled(),
+            "opens_ready": _agent_opens_ready(),
+            "card_rails": _settings_card_rails(),
+        },
         "chief_of_staff": {"enabled": _chief_of_staff_enabled()},
         "collections": _collections_for_user(conn, user=reader),
         "marketplaces": _marketplaces_for_user(conn, reader),
@@ -591,7 +608,7 @@ def build_claude_md_context(
         "data_overview": {"shipped": bool(data_overview)},
         "user_memory": {"enabled": _user_memory_enabled()},
         "company_decisions": {"enabled": _company_decisions_enabled()},
-        "tool_search": {"enabled": is_sandbox and has_cli and _tool_search_enabled()},
+        "tool_search": {"enabled": is_sandbox and has_cli},
         # The inline icon vocabulary the chat UI renders (#1503) — the
         # template's "Icons — never emoji" rule lists exactly these names, so
         # the model is only ever told about icons that actually render.

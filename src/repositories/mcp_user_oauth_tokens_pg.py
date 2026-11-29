@@ -43,7 +43,8 @@ class MCPUserOAuthTokenPgRepository:
                            refresh_token_enc = EXCLUDED.refresh_token_enc,
                            expires_at        = EXCLUDED.expires_at,
                            scopes            = EXCLUDED.scopes,
-                           updated_at        = EXCLUDED.updated_at"""
+                           updated_at        = EXCLUDED.updated_at,
+                           rejected_at       = NULL"""
                     + (", created_at = EXCLUDED.created_at" if reconnected else "")
                 ),
                 {
@@ -56,6 +57,43 @@ class MCPUserOAuthTokenPgRepository:
                     "now": now,
                 },
             )
+
+    def mark_rejected(self, source_id: str, user_id: str, *, written_before: Optional[datetime] = None) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE mcp_user_oauth_tokens SET rejected_at = :now "
+                    "WHERE source_id = :source_id AND user_id = :user_id "
+                    "AND (CAST(:before AS timestamptz) IS NULL OR updated_at <= :before)"
+                ),
+                {
+                    "source_id": source_id,
+                    "user_id": user_id,
+                    "now": datetime.now(timezone.utc),
+                    "before": written_before,
+                },
+            )
+        return bool(result.rowcount)
+
+    def mark_expired(self, source_id: str, user_id: str, *, written_before: Optional[datetime] = None) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE mcp_user_oauth_tokens SET "
+                    "updated_at = CASE WHEN expires_at > updated_at "
+                    "THEN CAST(:now AS timestamptz) - (expires_at - updated_at) ELSE :now END, "
+                    "expires_at = :now "
+                    "WHERE source_id = :source_id AND user_id = :user_id AND rejected_at IS NULL "
+                    "AND (CAST(:before AS timestamptz) IS NULL OR updated_at <= :before)"
+                ),
+                {
+                    "source_id": source_id,
+                    "user_id": user_id,
+                    "now": datetime.now(timezone.utc),
+                    "before": written_before,
+                },
+            )
+        return bool(result.rowcount)
 
     def get(self, source_id: str, user_id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:

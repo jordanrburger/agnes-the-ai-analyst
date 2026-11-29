@@ -141,13 +141,10 @@ from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
     MAX_THREAD_BYTES,
     Selector,
-    anchor_present,
-    anchorable_text_of_html,
-    locate,
     parse_selector,
-    squash_text,
+    quote_anchorable,
+    resolve_anchors,
     validate_body,
-    visible_text_of_html,
 )
 from src.artifacts.slides import author_slide_count
 from src.artifacts.summaries import normalize_keywords, normalize_summary
@@ -1263,7 +1260,6 @@ class ArtifactsService:
             self._events_committed()
             if head == number:
                 thumbs.refresh(artifact_id)
-                self._enqueue_read_aloud(artifact_id, number)
             enqueue_index(artifact_id)
             previews.enqueue_after_publish(artifact_id)
             self._request_code_review(artifact_id)
@@ -1609,17 +1605,6 @@ class ArtifactsService:
         except Exception:
             log.exception("artifacts: could not enqueue a summary for %s/v%s", artifact_id, number)
 
-    def _enqueue_read_aloud(self, artifact_id: str, number: int) -> None:
-        try:
-            from app.switches import switch_value
-            from src.artifacts.read_aloud_engine import available
-            from src.artifacts.read_aloud_render import enqueue_render
-
-            if switch_value("artifact_read_aloud") and available():
-                enqueue_render(artifact_id, number)
-        except Exception:
-            log.exception("artifacts: could not enqueue read aloud for %s/v%s", artifact_id, number)
-
     def _request_code_review(self, artifact_id: str, *, strict: bool = False) -> None:
         """A ``viewer`` artifact's head gets the security review its viewer
         data waits for (``src/artifacts/code_review.py``). Best-effort after
@@ -1711,8 +1696,10 @@ class ArtifactsService:
         content_kind: str = "document",
         artifact_id: str | None = None,
         section_source_kind: str | None = None,
+        system_origin: str | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
+        origin = self._creation_origin(actor, system_origin)
         _one_of("content_kind", content_kind, ARTIFACT_CONTENT_KINDS)
         self._check_visibility(visibility)
         normalized_cover = covers.normalize_image(cover) if cover else None
@@ -1801,6 +1788,7 @@ class ArtifactsService:
                 data_patch=data_patch,
                 content_kind=content_kind,
                 section_source_kind=section_source_kind,
+                origin=origin,
             )
         except Exception:
             if cover_key is not None:
@@ -1827,6 +1815,17 @@ class ArtifactsService:
             attrs={"data_mode": created.get("data_mode") or "none"},
         )
         return {**self._decorated(created), **built_embed_flags(built[0].html)}
+
+    def _creation_origin(self, actor: Any, system_origin: str | None) -> str:
+        if system_origin is None:
+            return "person"
+        from app.auth.system_users import BRAIN_ORIGIN, brain_user_id
+
+        brain = brain_user_id()
+        user_id = self._user_id(actor, required=False)
+        if system_origin != BRAIN_ORIGIN or brain is None or user_id != brain or self._agent_id(actor):
+            raise ArtifactError("origin_not_allowed", 403, "This origin is reserved for the system.")
+        return system_origin
 
     def _create_uploaded(
         self,
@@ -1857,6 +1856,7 @@ class ArtifactsService:
         data_patch: dict[str, Any] | None = None,
         content_kind: str = "document",
         section_source_kind: str | None = None,
+        origin: str = "person",
     ) -> dict:
         preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
@@ -1870,7 +1870,7 @@ class ArtifactsService:
             reader_menu=bool(reader_menu),
             reader_menu_hidden=hidden,
             created_by_agent_id=self._agent_id(actor),
-            origin="agent" if self._agent_id(actor) else "person",
+            origin="agent" if self._agent_id(actor) else origin,
             created_by_context=actor.get("context") if isinstance(actor, dict) else None,
             design_system_ref=design_system_ref,
             content_system_ref=content_system[0],
@@ -2207,9 +2207,6 @@ class ArtifactsService:
         from src.artifacts.code_review import resolve_version_holds
 
         resolve_version_holds(artifact_id, number, "Version deleted")
-        from src.artifacts import read_aloud
-
-        read_aloud.forget_version(artifact_id, number)
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
             usage_telemetry.EVENT_VERSION,
@@ -3248,8 +3245,8 @@ class ArtifactsService:
 
         groups = {
             row["group_id"]
-            for row in resource_grants_repo().list_all(resource_type="artifact")
-            if row.get("resource_id") == artifact_id and row.get("group_id")
+            for row in resource_grants_repo().list_all(resource_type="artifact", resource_id=artifact_id)
+            if row.get("group_id")
         }
         groups.update(row["group_id"] for row in self.repo.grants_for(artifact_id) if row.get("group_id"))
         return sorted(groups)
@@ -3617,9 +3614,6 @@ class ArtifactsService:
                 conn, artifact_id, list(dict.fromkeys([*keys, *preview_keys, *derived, *listed_assets]))
             )
         thumbs.delete(artifact_id)
-        from src.artifacts import read_aloud
-
-        read_aloud.forget(artifact_id)
         from src.repositories import resource_grants_repo
 
         resource_grants_repo().delete_by_resource("artifact", artifact_id)
@@ -3828,9 +3822,7 @@ class ArtifactsService:
             assert version_number is not None  # the dry run refused it otherwise
             version = self._comment_revision(artifact, page, int(version_number))
             anchor = self._parse_selector_or_refuse(selector)
-            if not anchor_present(
-                anchor, anchorable_text_of_html(self._comment_revision_text(artifact_id, page, version))
-            ):
+            if not quote_anchorable(anchor, self._comment_revision_text(artifact_id, page, version)):
                 raise AnchorNotFound(
                     "that quote does not occur in this version's text",
                     hint="re-select the passage on the version you are reading",
@@ -3864,6 +3856,7 @@ class ArtifactsService:
         self._events_committed()
         self._enqueue_mentions(thread.get("mentions") or [])
         self.notify_changed(artifact_id, "comment", comment_author=user_id)
+        self._brain_page_comment(artifact, thread, actor)
         usage_telemetry.emit(
             usage_telemetry.EVENT_COMMENT,
             artifact_id,
@@ -3878,6 +3871,18 @@ class ArtifactsService:
             attrs={"comment_action": "create"},
         )
         return self._with_author_names([thread])[0]
+
+    def _brain_page_comment(self, artifact: dict, thread: dict, actor: Any) -> None:
+        try:
+            from app.switches import switch_value
+
+            if not switch_value("brain_pages"):
+                return
+            from src.brain_pages.comments import on_comment
+
+            on_comment(artifact, thread, actor)
+        except Exception:
+            log.exception("artifacts: the Brain could not take comment %s as a memory signal", thread.get("id"))
 
     def list_comments(
         self,
@@ -3898,7 +3903,7 @@ class ArtifactsService:
         — then only the caller's own threads come back, and an anonymous
         caller gets none.
         """
-        from app.artifacts.access import at_least, may_comment, may_see_all_comments
+        from app.artifacts.access import at_least, may_comment
 
         artifact = self._require(artifact_id)
         if status is not None:
@@ -3907,6 +3912,53 @@ class ArtifactsService:
             _one_of("kind", kind, COMMENT_KINDS)
         if origin is not None:
             _one_of("origin", origin, COMMENT_ORIGINS)
+        level, scope_page, excluded, author, scope = self._comment_visibility(actor, artifact, page_id, all_pages)
+        user_id = self._user_id(actor, required=False)
+        guest = guest_of(actor)
+        if guest is not None:
+            open_for_you = guest_may_comment(guest, artifact)
+        else:
+            open_for_you = bool(user_id) and may_comment(level, artifact) and artifact.get("status") != "trashed"
+        if author is None:
+            rows, counts = [], dict.fromkeys(COMMENT_STATUSES, 0)
+        else:
+            rows = self.comments.list_threads(
+                artifact_id,
+                version_number=version_number,
+                status=status,
+                kind=kind,
+                origin=origin,
+                page_id=scope_page,
+                exclude_page_ids=excluded,
+                **author,
+            )
+            counts = self.comments.counts(artifact_id, page_id=scope_page, exclude_page_ids=excluded, **author)
+        return {
+            "data": self._with_author_names(rows),
+            "scope": scope,
+            "counts": counts,
+            "may_comment": open_for_you,
+            # An Editor moves any thread (addressed / dismissed / reopen).
+            "may_moderate": bool(user_id) and at_least(level, "manage"),
+        }
+
+    def comment_counts(
+        self, *, actor: Any, artifact_id: str, page_id: str | None = None, all_pages: bool = False
+    ) -> dict:
+        """The ``counts`` :meth:`list_comments` returns for the same caller and
+        page scope, without loading threads, replies or author names."""
+        artifact = self._require(artifact_id)
+        _level, scope_page, excluded, author, _scope = self._comment_visibility(actor, artifact, page_id, all_pages)
+        if author is None:
+            return dict.fromkeys(COMMENT_STATUSES, 0)
+        return self.comments.counts(artifact_id, page_id=scope_page, exclude_page_ids=excluded, **author)
+
+    def _comment_visibility(
+        self, actor: Any, artifact: dict, page_id: str | None, all_pages: bool
+    ) -> tuple[str | None, str | None, tuple[str, ...], dict[str, str] | None, str]:
+        from app.artifacts.access import at_least, may_see_all_comments
+
+        artifact_id = artifact["id"]
         scope_page: str | None = None
         if not (all_pages and self._pages_enabled()):
             scope_page = self._comment_page(artifact, page_id).canonical_id
@@ -3917,66 +3969,16 @@ class ArtifactsService:
             excluded = tuple(hidden)
         elif scope_page in hidden and not at_least(level, "manage"):
             raise NotFound("Page not found")
-        user_id = self._user_id(actor, required=False)
         guest = guest_of(actor)
         own_id = self._comment_author_id(actor)
         own_guest = guest.guest_id if guest is not None else None
-        if guest is not None:
-            open_for_you = guest_may_comment(guest, artifact)
-        else:
-            open_for_you = bool(user_id) and may_comment(level, artifact) and artifact.get("status") != "trashed"
         if may_see_all_comments(level, artifact):
-            rows = self.comments.list_threads(
-                artifact_id,
-                version_number=version_number,
-                status=status,
-                kind=kind,
-                origin=origin,
-                page_id=scope_page,
-                exclude_page_ids=excluded,
-            )
-            counts = self.comments.counts(artifact_id, page_id=scope_page, exclude_page_ids=excluded)
-            scope = "all"
-        elif own_id:
-            rows = self.comments.list_threads(
-                artifact_id,
-                version_number=version_number,
-                status=status,
-                kind=kind,
-                author_user_id=own_id,
-                origin=origin,
-                page_id=scope_page,
-                exclude_page_ids=excluded,
-            )
-            counts = self.comments.counts(
-                artifact_id, author_user_id=own_id, page_id=scope_page, exclude_page_ids=excluded
-            )
-            scope = "own"
-        elif own_guest:
-            rows = self.comments.list_threads(
-                artifact_id,
-                version_number=version_number,
-                status=status,
-                kind=kind,
-                author_guest_id=own_guest,
-                origin=origin,
-                page_id=scope_page,
-                exclude_page_ids=excluded,
-            )
-            counts = self.comments.counts(
-                artifact_id, author_guest_id=own_guest, page_id=scope_page, exclude_page_ids=excluded
-            )
-            scope = "own"
-        else:
-            rows, counts, scope = [], dict.fromkeys(COMMENT_STATUSES, 0), "own"
-        return {
-            "data": self._with_author_names(rows),
-            "scope": scope,
-            "counts": counts,
-            "may_comment": open_for_you,
-            # An Editor moves any thread (addressed / dismissed / reopen).
-            "may_moderate": bool(user_id) and at_least(level, "manage"),
-        }
+            return level, scope_page, excluded, {}, "all"
+        if own_id:
+            return level, scope_page, excluded, {"author_user_id": own_id}, "own"
+        if own_guest:
+            return level, scope_page, excluded, {"author_guest_id": own_guest}, "own"
+        return level, scope_page, excluded, None, "own"
 
     def comment_image_uploader(self, *, actor: Any, artifact: dict) -> str:
         self._refuse_if_trashed(artifact)
@@ -4286,14 +4288,11 @@ class ArtifactsService:
         passages = [t for t in threads if t.get("selector")]
         if not passages:
             return {}
-        text = squash_text(visible_text_of_html(self._comment_revision_text(artifact_id, page, version)))
-        return {
-            str(t["id"]): {
-                "revision": int(revision),
-                "state": locate(Selector.from_dict(t["selector"]), text, squashed=True),
-            }
-            for t in passages
-        }
+        states = resolve_anchors(
+            {str(t["id"]): Selector.from_dict(t["selector"]) for t in passages},
+            self._comment_revision_text(artifact_id, page, version),
+        )
+        return {key: {"revision": int(revision), "state": state} for key, state in states.items()}
 
     def require_thread_binding(
         self, *, actor: Any, artifact_id: str, thread_id: str, page_id: str, revision: int | None
@@ -4901,6 +4900,16 @@ class ArtifactsService:
             "duration_ms": int((time.monotonic() - started) * 1000),
         }
 
+    @staticmethod
+    def owner_deactivated(artifact: dict | None) -> bool:
+        owner_id = str((artifact or {}).get("owner_user_id") or "")
+        if not owner_id:
+            return False
+        from src.repositories import users_repo
+
+        owner = users_repo().get_by_id(owner_id)
+        return owner is not None and owner.get("active") is False
+
     def notify_changed(
         self, artifact_id: str, kind: str, *, comment_author: str | None = None, version_number: int | None = None
     ) -> None:
@@ -4939,6 +4948,11 @@ class ArtifactsService:
         if not webhooks:
             return
         artifact = self.repo.get(artifact_id)
+        try:
+            if self.owner_deactivated(artifact):
+                return
+        except Exception:
+            log.exception("notify_changed: owner lookup failed for artifact=%s", artifact_id)
         url = self.reader_urls(artifact).get("url") if artifact else None
         ts = datetime.now(UTC).isoformat()
         from src.repositories import jobs_repo

@@ -35,6 +35,7 @@ import { ConfirmAction } from './ConfirmAction'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { LeaveGuard, onlyParamsChanged } from './leaveGuard'
 import type { QueryLike } from './IndexPage'
+import { pageLoadFailed } from './LoadFailed'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PersonPicker, type PersonOption } from './PersonPicker'
 import { PageSkeleton, SkeletonBlock } from './PageSkeleton'
@@ -87,7 +88,12 @@ export type FormField =
         action?: FieldAction
       })
   | (FieldBase & { kind: 'toggle' })
-  | (FieldBase & { kind: 'select'; required?: boolean; options: SelectOption[] })
+  | (FieldBase & {
+      kind: 'select'
+      required?: boolean
+      options: SelectOption[]
+      loading?: boolean
+    })
   | (FieldBase & {
       kind: 'secret'
       state: SecretState
@@ -548,8 +554,20 @@ function SearchableSelect({
         filter={(option, query) => matchesAllTerms(option.label, query)}
         itemToStringLabel={(option) => option.label}
         itemToDisabled={(option) => !!option.unavailable}
+        isLoading={spec.loading}
         itemToLabel={(option) =>
-          option.unavailable ? `${option.label} · ${option.unavailable}` : option.label
+          option.hint ? (
+            <span className="tw:flex tw:flex-col">
+              <span>
+                {option.unavailable ? `${option.label} · ${option.unavailable}` : option.label}
+              </span>
+              <span className="tw:text-xs tw:text-muted-foreground">{option.hint}</span>
+            </span>
+          ) : option.unavailable ? (
+            `${option.label} · ${option.unavailable}`
+          ) : (
+            option.label
+          )
         }
         isItemEqualToValue={(a, b) => a.value === b.value}
         onValueChange={(next) => {
@@ -858,6 +876,7 @@ function FieldControl({
                   compareTo={spec.compareTo}
                   compareLabel={spec.compareLabel}
                   tools={spec.tools}
+                  onValue={(value) => field.handleChange(value)}
                 />
               </Suspense>
             )
@@ -881,7 +900,7 @@ function FieldControl({
               />
             )
           case 'select':
-            if (spec.options.length > QUICK_FILTER_THRESHOLD)
+            if (spec.loading || spec.options.length > QUICK_FILTER_THRESHOLD)
               return (
                 <SearchableSelect
                   spec={spec}
@@ -1459,7 +1478,7 @@ export function FormPage<T>({
     })
   }, [])
   if (query.isPending) return <PageSkeleton kind="form" label={loading} />
-  if (query.isError) return failed !== undefined ? <>{failed}</> : null
+  if (query.isError) return failed !== undefined ? <>{failed}</> : pageLoadFailed(query)
   const data = query.data as T
   const dangerActions = danger?.(data) ?? []
   const form = (

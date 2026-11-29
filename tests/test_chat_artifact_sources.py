@@ -156,9 +156,9 @@ def test_a_metadata_read_is_not_a_use():
 
 def test_the_accepted_servers_are_the_approval_seams_constants():
     from app.chat import artifact_sources as mod
-    from app.chat.tool_approvals import AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, KAI_HOST_MCP_SERVER
+    from app.chat.tool_approvals import AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, HOST_MCP_SERVER
 
-    assert mod._ARTIFACT_TOOL_SERVERS == frozenset({AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, KAI_HOST_MCP_SERVER})
+    assert mod._ARTIFACT_TOOL_SERVERS == frozenset({AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, HOST_MCP_SERVER})
 
 
 def test_a_failed_call_is_not_a_source():
@@ -1260,7 +1260,7 @@ def test_a_delta_fetch_derives_prior_artifact_reads_from_rows_before_the_slice(m
     from app.chat.message_parts import artifact_read_uses_at_or_before
 
     read = [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]
-    t0 = datetime(2026, 1, 1)
+    t0 = datetime(2026, 1, 1)  # noqa: DTZ001
 
     def row(i, role, parts=None):
         return SimpleNamespace(id=str(i), role=role, parts=parts, created_at=t0 + timedelta(seconds=i))
@@ -1286,7 +1286,7 @@ def test_prior_reads_sharing_a_timestamp_keep_transcript_order():
 
     from app.chat.message_parts import artifact_read_uses_at_or_before
 
-    t0 = datetime(2026, 1, 1)
+    t0 = datetime(2026, 1, 1)  # noqa: DTZ001
 
     def read(version):
         return [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": version}, _read_result())]

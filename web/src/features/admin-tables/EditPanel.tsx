@@ -6,6 +6,7 @@ import {
   ConfirmAction,
   KindTile,
   ListRow,
+  LoadFailed,
   Note,
   SidePanel,
   SidePanelSection,
@@ -580,12 +581,7 @@ export function EditPanel({ row, client, onClose, onAddToPackage }: EditPanelPro
           {context.isPending ? (
             <StateView state="loading" message="Loading data packages…" />
           ) : null}
-          {context.isError ? (
-            <StateView
-              state="failed"
-              message={`Could not load the data packages: ${errorText(context.error)}`}
-            />
-          ) : null}
+          {context.isError ? <LoadFailed what="the data packages" query={context} /> : null}
           {context.isSuccess && packages.length === 0 ? (
             <StateView state="empty" message="This table is in no data package." />
           ) : null}

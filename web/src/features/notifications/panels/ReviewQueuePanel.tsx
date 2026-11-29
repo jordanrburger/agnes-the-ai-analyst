@@ -3,7 +3,7 @@ import { useRouteContext } from '@tanstack/react-router'
 import { useMemo, type MouseEvent } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { loadPage } from '../../../pageData'
-import { KindTile, ListRow, OutcomeView, StateView } from '../../../patterns'
+import { KindTile, ListRow, LoadFailed, OutcomeView, StateView } from '../../../patterns'
 import { improvementApi } from '../../improvement/api'
 import { checkState } from '../../improvement/check-state'
 import { IMPROVEMENT_PATH, proposalPath, reviewRoles } from '../../improvement/paths'
@@ -34,14 +34,8 @@ export function ReviewQueuePanel({ api, item, onOpenPage, onMarkRead }: ReviewQu
       return reviewQueueSummary(client, reviewRoles(withRoles), SHOWN)
     },
   })
-  if (queue.isPending) return <StateView state="loading" message="Loading the review queue" />
-  if (queue.isError)
-    return (
-      <StateView
-        state="failed"
-        message="The review queue could not be loaded. Open Review to see it."
-      />
-    )
+  if (queue.isPending) return <StateView state="loading" message="Loading the review queue…" />
+  if (queue.isError) return <LoadFailed what="the review queue" query={queue} />
   const { total, rows } = queue.data
   return (
     <OutcomeView

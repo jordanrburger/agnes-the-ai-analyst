@@ -76,7 +76,6 @@ function AdminDataSourcesRoute() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
-  const claudeEnterprise = bootstrap.switches?.claude_enterprise_analytics === true
   const overview = useQuery({
     queryKey: ['admin-data-sources'],
     queryFn: client.overview,
@@ -220,12 +219,10 @@ function AdminDataSourcesRoute() {
           availableDocumentSources={documentTypes}
           initial={initialChoice(search.add === undefined ? undefined : String(search.add))}
           brand={bootstrap.instance.brand || 'Agnes'}
-          uploadsShared={overview.data?.admin_uploads_shared ?? false}
           fromPackageBuilder={fromPackageBuilder}
           onSharePoint={() => setSearch({ add: undefined, sharepoint: 'new', sp: undefined })}
           sharePoint={overview.data?.sharepoint_available === true}
           onClaudeEnterprise={() => setSearch({ add: undefined, claude: 'new' })}
-          claudeEnterprise={claudeEnterprise}
           onGoogleDrive={() => setSearch({ add: undefined, drive: 'new' })}
           googleDrive={overview.data?.google_drive_available === true}
           onConfluence={() => setSearch({ add: undefined, confluence: 'new' })}
@@ -241,7 +238,7 @@ function AdminDataSourcesRoute() {
             void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
           }}
           client={client}
-          uploadsShared={overview.data?.admin_uploads_shared ?? false}
+          uploadsShared={false}
           entry={
             search.drive && search.drive !== 'new'
               ? { kind: 'edit', connectionId: search.drive }
@@ -257,12 +254,12 @@ function AdminDataSourcesRoute() {
             void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
           }}
           client={client}
-          canCreatePrivate={overview.data?.admin_uploads_shared !== true}
+          canCreatePrivate
           viewerId={bootstrap.user.id}
           connectionId={search.confluence === 'new' ? null : search.confluence}
         />
       )}
-      {canAdd && claudeEnterprise && (
+      {canAdd && (
         <ClaudeEnterprisePanel
           open={search.claude !== undefined}
           onOpenChange={(open) => {

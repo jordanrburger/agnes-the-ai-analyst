@@ -16,7 +16,9 @@ def accessible_tables(user: dict, conn):
     if not isinstance(user, dict):
         return get_accessible_tables(user, conn)
     key = ("chat_accessible_tables", user.get("id"), user.get("credential_surface"))
-    return memoized(key, lambda: get_accessible_tables(user, conn))
+    if conn is None:
+        return memoized(key, lambda: get_accessible_tables(user, conn))
+    return memoized(key, lambda: get_accessible_tables(user, conn), on=conn)
 
 
 def queryable_tables(*, user: dict, conn) -> set[str] | None:

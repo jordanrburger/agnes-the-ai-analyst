@@ -21,7 +21,12 @@ export interface FrozenInput {
   truncated: boolean
   source_truncated?: boolean
   computed_at: string | null
-  verification: { status: string; reason: string | null; metric_name: string | null } | null
+  verification: {
+    status: string
+    reason: string | null
+    metric_name: string | null
+    missing_columns?: Record<string, string[]> | null
+  } | null
 }
 
 export const reportActionKeys = {

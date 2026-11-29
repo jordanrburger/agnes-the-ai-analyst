@@ -47,7 +47,7 @@ from app.api.cowork_bundle import (
     list_setup_tokens,
     revoke_setup_token,
 )
-from app.api.collections import preview_file, raw_file
+from app.api.collections import raw_file
 from app.api.claude_md import (
     admin_get_workspace_template,
     admin_preview_workspace_template,
@@ -187,7 +187,6 @@ _OFFLOADED_API_HANDLERS = [
     get_collection_page,
     get_collection_facts,
     get_collection_file_graph,
-    preview_file,
     raw_file,
     get_library,
     get_library_item,

@@ -1,6 +1,8 @@
-import { DropdownMenu, SearchInput } from '@keboola/design'
+import { SearchInput } from '@keboola/design'
+import { AppLink } from './AppLink'
+import { DropdownMenu } from './DropdownMenu'
 import { IconButton } from './IconButton'
-import { CheckIcon, EllipsisIcon } from '@keboola/design/icons'
+import { EllipsisIcon } from '@keboola/design/icons'
 import {
   Fragment,
   useEffect,
@@ -8,6 +10,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type RefObject,
   type ReactNode,
 } from 'react'
 import { matchesAllTerms } from './quickFilter'
@@ -22,7 +25,6 @@ export interface OverflowMenuItem {
   danger?: boolean
   disabled?: boolean
   disabledReason?: string
-  checked?: boolean
   external?: boolean
   separator?: boolean
   keepFocus?: boolean
@@ -35,10 +37,12 @@ export interface OverflowMenuProps {
   tooltip?: string
   items: OverflowMenuItem[]
   variant?: 'secondary' | 'invisible'
+  size?: 'icon' | 'icon-sm'
   trigger?: ReactNode
   align?: 'start' | 'end'
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  header?: ReactNode
 }
 
 function described(items: readonly OverflowMenuItem[], base?: string): string | undefined {
@@ -127,6 +131,50 @@ function leftSpace(trigger: HTMLElement | null): number | undefined {
   return Math.max(0, window.innerWidth - parent.getBoundingClientRect().left)
 }
 
+const EDGE = 16
+
+interface Overlap {
+  sideOffset: number
+  alignOffset: number
+  width: number
+}
+
+function overlapOf(trigger: HTMLElement | null, natural: number): Overlap | undefined {
+  const menu = trigger?.closest('[role="menu"]')
+  if (!trigger || !menu) return undefined
+  const box = menu.getBoundingClientRect()
+  const room = Math.max(window.innerWidth - box.right, box.left) - EDGE
+  if (room >= natural) return undefined
+  const row = trigger.getBoundingClientRect()
+  const width = Math.min(natural, window.innerWidth - 2 * EDGE)
+  return {
+    sideOffset: window.innerWidth - EDGE - row.right - width,
+    alignOffset: row.height,
+    width,
+  }
+}
+
+function useOverlap(trigger: RefObject<HTMLElement | null>) {
+  const [overlap, setOverlap] = useState<Overlap | undefined>(undefined)
+  const measured = useRef(false)
+  const reset = () => {
+    measured.current = false
+    setOverlap(undefined)
+  }
+  const measure = (content: HTMLDivElement | null) => {
+    if (!content || measured.current) return
+    measured.current = true
+    setOverlap(overlapOf(trigger.current, content.offsetWidth))
+  }
+  return { overlap, reset, measure }
+}
+
+function overlapProps(overlap: Overlap | undefined) {
+  if (!overlap) return {}
+  const { sideOffset, alignOffset, width } = overlap
+  return { sideOffset, alignOffset, style: { width } }
+}
+
 function Item({
   item,
   onKeepFocus,
@@ -140,6 +188,7 @@ function Item({
   const lineId = useId()
   const trigger = useRef<HTMLDivElement>(null)
   const [right, setRight] = useState<number | undefined>(undefined)
+  const { overlap, reset, measure } = useOverlap(trigger)
   const hasLine = lineOf(item) !== undefined
   const describedBy = hasLine ? lineId : undefined
   const labelledBy = hasLine ? `${lineId}-label` : undefined
@@ -147,7 +196,9 @@ function Item({
     return (
       <DropdownMenu.Sub
         onOpenChange={(open) => {
-          if (open) setRight(leftSpace(trigger.current))
+          if (!open) return
+          setRight(leftSpace(trigger.current))
+          reset()
         }}
       >
         <DropdownMenu.SubTrigger
@@ -163,13 +214,17 @@ function Item({
           <FindContent
             items={item.items}
             label={item.find}
+            overlap={overlap}
+            measure={measure}
             onKeepFocus={onKeepFocus}
             onDone={onDone}
           />
         ) : (
           <DropdownMenu.SubContent
             className={described(item.items, 'pattern-menu__sub')}
-            collisionPadding={right === undefined ? undefined : { right }}
+            ref={measure}
+            collisionPadding={right === undefined || overlap ? undefined : { right }}
+            {...overlapProps(overlap)}
           >
             <Entries items={item.items} onKeepFocus={onKeepFocus} onDone={onDone} />
           </DropdownMenu.SubContent>
@@ -180,26 +235,19 @@ function Item({
   if (item.href && !item.disabled) {
     return (
       <DropdownMenu.Item asChild className={className}>
-        {item.external ? (
-          <a href={item.href} target="_blank" rel="noopener noreferrer">
-            {item.label}
-          </a>
-        ) : (
-          <a href={item.href}>{item.label}</a>
-        )}
+        <AppLink href={item.href} external={item.external}>
+          {item.label}
+        </AppLink>
       </DropdownMenu.Item>
     )
   }
-  const choice = item.checked !== undefined
-  const icon = choice ? item.checked ? <CheckIcon aria-hidden /> : <span aria-hidden /> : item.icon
   return (
     <DropdownMenu.Item
       className={className}
       disabled={item.disabled}
-      {...(choice ? { role: 'menuitemradio', 'aria-checked': item.checked } : {})}
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
-      icon={icon}
+      icon={item.icon}
       onSelect={() => {
         if (item.keepFocus) onKeepFocus()
         item.onSelect?.()
@@ -229,16 +277,20 @@ function found(items: readonly OverflowMenuItem[], query: string): OverflowMenuI
   })
 }
 
-const MENU_ITEM = ':is([role="menuitem"], [role="menuitemradio"]):not([data-disabled])'
+const MENU_ITEM = '[role="menuitem"]:not([data-disabled])'
 
 function FindContent({
   items,
   label,
+  overlap,
+  measure,
   onKeepFocus,
   onDone,
 }: {
   items: readonly OverflowMenuItem[]
   label: string
+  overlap?: Overlap
+  measure: (content: HTMLDivElement | null) => void
   onKeepFocus: () => void
   onDone: () => void
 }) {
@@ -282,6 +334,8 @@ function FindContent({
   return (
     <DropdownMenu.SubContent
       className={described(items, 'pattern-menu__sub')}
+      ref={measure}
+      {...overlapProps(overlap)}
       onKeyDownCapture={toField}
       onEscapeKeyDown={(event) => {
         if (!query) return
@@ -315,10 +369,12 @@ export function OverflowMenu({
   tooltip,
   items,
   variant = 'secondary',
+  size = 'icon',
   trigger,
   align = 'end',
   open: openProp,
   onOpenChange,
+  header,
 }: OverflowMenuProps) {
   const keepFocus = useRef(false)
   const [ownOpen, setOwnOpen] = useState(false)
@@ -327,14 +383,14 @@ export function OverflowMenu({
     setOwnOpen(next)
     onOpenChange?.(next)
   }
-  if (items.length === 0) return null
+  if (items.length === 0 && !header) return null
   const safe = items.filter((item) => !item.danger)
   const danger = items.filter((item) => item.danger)
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenu.Trigger asChild>
         {trigger ?? (
-          <IconButton variant={variant} size="icon" label={label} tooltip={tooltip}>
+          <IconButton variant={variant} size={size} label={label} tooltip={tooltip}>
             <EllipsisIcon aria-hidden size={16} />
           </IconButton>
         )}
@@ -348,6 +404,8 @@ export function OverflowMenu({
           keepFocus.current = false
         }}
       >
+        {header}
+        {header && items.length > 0 && <DropdownMenu.Separator />}
         <Entries
           items={safe}
           onKeepFocus={() => {

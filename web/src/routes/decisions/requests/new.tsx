@@ -11,10 +11,10 @@ import {
 } from '../../../features/decisions/requests'
 import { improvementApi } from '../../../features/improvement/api'
 import type { OpenQuestion } from '../../../features/improvement/types'
-import { StateView } from '../../../patterns'
+import { LoadFailed } from '../../../patterns'
 import { FormPage, type FormSection, type FormValues } from '../../../patterns/FormPage'
 import { toast } from '../../../patterns/toast'
-import { knowledgeOn, useKnowledgeBack } from '../../../features/knowledge/tabs'
+import { useKnowledgeBack } from '../../../features/knowledge/tabs'
 
 const NO_DOMAIN = '__none__'
 const MAX_READINGS = 5
@@ -55,7 +55,7 @@ interface FormData {
 }
 
 const OUTCOME_TEXT: Record<DecisionRequestFiled['outcome'], string> = {
-  created: 'Request sent to the people who decide for its area.',
+  created: 'Request sent to the people who decide for its domain.',
   voted: 'Someone already asked this. Your vote was added to their request.',
   already_voted: 'You already asked for this decision.',
   drafted: 'Saved as a draft. Confirm it to send it.',
@@ -63,8 +63,7 @@ const OUTCOME_TEXT: Record<DecisionRequestFiled['outcome'], string> = {
 
 function NewDecisionRequestRoute() {
   const requestsBack = useKnowledgeBack('decisions', REQUESTS_PATH, 'Decision requests')
-  const { api, bootstrap } = Route.useRouteContext()
-  const area = knowledgeOn(bootstrap) ? 'subject' : 'area'
+  const { api } = Route.useRouteContext()
   const client = useMemo(() => decisionRequestsApi(api), [api])
   const memory = useMemo(() => improvementApi(api), [api])
   const queryClient = useQueryClient()
@@ -159,12 +158,12 @@ function NewDecisionRequestRoute() {
       {
         kind: 'select',
         name: 'domain_id',
-        label: area === 'subject' ? 'Subject' : 'Area',
+        label: 'Domain',
         options: [
           { value: NO_DOMAIN, label: 'Not sure (admins route it)' },
           ...data.domains.map((domain) => ({ value: domain.id, label: domain.name })),
         ],
-        help: `The people with decision rights on this ${area} are asked. Without one, admins are.`,
+        help: `The people with decision rights on this domain are asked. Without one, admins are.`,
       },
     ],
     values: {
@@ -183,12 +182,12 @@ function NewDecisionRequestRoute() {
       header={() => ({
         eyebrow: 'Decisions',
         title: 'Ask for a decision',
-        subtitle: `Ask the people who decide for a ${area} to make a decision nobody has made yet.`,
+        subtitle: `Ask the people who decide for a domain to make a decision nobody has made yet.`,
         back: requestsBack,
       })}
       sections={(data) => [section(data)]}
       loading="Loading the request form"
-      failed={<StateView state="failed" message={'Failed to load the request form.'} />}
+      failed={<LoadFailed what="the request form" query={query} />}
     />
   )
 }

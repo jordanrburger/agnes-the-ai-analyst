@@ -6,7 +6,7 @@
 
 **Applies to:** record collections and related-record lists where most rows are in the normal state: tables, cards, activity and history lists, and the status column of each.
 
-**Not for:** a column whose whole job is to show every row's state to compare them (a status board a person filters on), and a collection where no state is the common one.
+**Not for:** a column whose whole job is to show every row's state to compare them (a status board a person filters on), and a collection where no state is the common one (the cards of Settings › Connections, where people come to see what they have connected, say Connected: frontend decision D94).
 
 **Why:** A badge, icon or colour on every row makes a long list loud and hides the one row that failed. When the common case is quiet, a failing, waiting or blocked row stands out without a filter.
 

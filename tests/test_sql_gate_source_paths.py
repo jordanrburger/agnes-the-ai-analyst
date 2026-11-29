@@ -33,7 +33,8 @@ def test_sf_lowercased_path_matches_uppercase_registration(sf_rows, monkeypatch)
     )
 
 
-def test_sf_admin_skips_grant(sf_rows):
+def test_sf_admin_skips_grant(sf_rows, monkeypatch):
+    monkeypatch.setattr(query, "_policied_row_over_physical_source", lambda *a, **k: None)
     assert query._sf_path_refusal("S", "T", rows=sf_rows, repo=None, is_admin=True, accessible_set=None) is None
 
 

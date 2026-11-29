@@ -33,6 +33,7 @@ COPILOT_TOOL_DENIAL_REASONS = frozenset(
         "subagent_refused",
         "tool_call_budget",
         "tool_discovery_unavailable",
+        "unknown_tool",
         "unpaired",
     }
 )
@@ -166,6 +167,8 @@ class ChatMessage:
     #: same reasoning as ``turn_id``; None for every row from a surface that
     #: has no such id (Slack, the agent API) and on the frozen DuckDB backend.
     client_msg_id: Optional[str] = None
+    sender_agent_id: Optional[str] = None
+    sender_session_id: Optional[str] = None
 
     #: The turn's LLM latency, summed over its completions by the secret
     #: broker (app/chat/turn_usage.py): how many completions the turn made,

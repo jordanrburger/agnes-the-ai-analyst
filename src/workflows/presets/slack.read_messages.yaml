@@ -1,0 +1,26 @@
+name: slack.read_messages
+title: Read Slack messages
+description: Reads the latest messages of a Slack channel, or only those posted since a time, as one text.
+service: slack
+provider: slack
+tool: slack_read_channel
+effect: read
+retry: safe
+inputs:
+  channel:
+    destination: slack_channel
+    argument: channel_id
+    label: Channel
+    help: "The Slack channel to read: its name, such as #support, or its ID."
+  since:
+    required: false
+    argument: oldest
+    format: unix_seconds
+fixed_arguments:
+  limit: 100
+  response_format: detailed
+output:
+  text: messages
+  pagination?: pagination_info
+source: slack_channel
+flows_to: [slack_channel, email, linear_issue, jira_project, artifact, phone]

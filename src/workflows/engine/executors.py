@@ -11,11 +11,11 @@ from typing import Any, Literal, Protocol, runtime_checkable
 STEP_KINDS: tuple[str, ...] = ("agent", "call", "human", "workflow")
 EXECUTOR_STEP_KINDS: tuple[str, ...] = ("agent", "human")
 WAIT_REASONS: tuple[str, ...] = ("agent_run", "human", "approval", "external")
-SEND_OUTCOMES: tuple[str, ...] = ("accepted", "rejected", "unknown")
+SEND_OUTCOMES: tuple[str, ...] = ("accepted", "rejected", "unknown", "not_sent")
 
 StepKind = Literal["agent", "call", "human", "workflow"]
 WaitReason = Literal["agent_run", "human", "approval", "external"]
-SendOutcome = Literal["accepted", "rejected", "unknown"]
+SendOutcome = Literal["accepted", "rejected", "unknown", "not_sent"]
 
 
 class BudgetPort(Protocol):
@@ -79,6 +79,7 @@ class StepFailed:
     retryable: bool = False
     agent_run_id: str | None = None
     error_code: str | None = None
+    detail: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)

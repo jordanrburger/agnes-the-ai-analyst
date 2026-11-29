@@ -250,7 +250,8 @@ def _without_ai_snippet(body: bytes) -> bytes:
     snippet = (pages.ai_head_snippet(SHARE, 1) + pages.favicon_link()).encode()
     body = _fx.strip_preview(body.decode()).encode()
     assert body.count(snippet) == 1
-    return body.replace(snippet, b"").replace(pages.passage_script_tag().encode(), b"", 1)
+    scripts = (pages.passage_script_tag() + pages.scroll_wake_script_tag()).encode()
+    return body.replace(snippet, b"").replace(scripts, b"", 1)
 
 
 def test_reader_menu_is_omitted_when_the_owner_turned_it_off(reader_client, reader_state):

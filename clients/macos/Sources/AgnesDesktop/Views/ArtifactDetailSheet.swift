@@ -185,7 +185,7 @@ struct ArtifactDetailSheet: View {
       }
     }
     .buttonStyle(AgnesSecondaryButtonStyle())
-    .disabled(model.isChangingWatch || row == nil)
+    .disabled(model.isChangingWatch || model.isCheckingWatch || row == nil)
     .help(Vocabulary.artifactsWatchHelp)
   }
 

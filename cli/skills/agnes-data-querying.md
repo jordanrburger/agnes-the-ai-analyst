@@ -31,12 +31,37 @@ large remote table still prefer a filtered snapshot or an explicit aggregate.
 When a table an access policy restricts for you is touched, the query response
 lists it under `row_scope.restricted_tables` (a 403 with `restricted_by: source`
 means the data source refused your own permission). Start the answer with that
-it is restricted for the person and give the package page link from
-`request_access_packages` to ask for access. Never state, bold or present its
-empty, zero or masked result as a figure, and never answer "no data". In a
-chat, call `package_access_offer` in the same turn with that package slug and the
-restricted table ids: its card lets the person request access. Say in one
-sentence what the card does and do not repeat its link.
+it is restricted for the person. Never state any count or figure from the
+result, not even qualified ("returned zero rows"), and never answer "no data". In
+a web chat, the structured `query` tool and `agnes query` in Bash show a card by itself for a restricted
+table whose `request_access_packages` is not empty (with Request access, or,
+when requests are not set up, stating the table is restricted with the package
+page link; the note says which): say in one sentence that it is shown, do not
+call `package_access_offer` and do not repeat its link. When requests are not
+set up, never say they can request access or offer it as a next step: tell them
+to ask the people who manage the data. Without that card give the package page link from
+`request_access_packages`; when it is an empty list, say the table is not shared
+with them through any data package they can see and they should ask the people
+who manage the data; when the entry has no `request_access_packages` (or the
+`[restricted]` line has no `packages`), say only that it is restricted for them,
+with no claim about packages. For a source refusal (403), look at what it prints: when it
+gives a package page link, call `package_access_offer` in a web chat, and
+anywhere else give that link; when it gives no package page link, do not call
+the tool: say the table is restricted for them and they should ask the people
+who manage the data, without claiming anything about which data packages they
+can see. The `[restricted]` line `agnes query` prints on stderr feeds that card;
+do not repeat it.
+
+For a question about the data quality of a package or table, use its stored
+quality report first. `agnes catalog --json` (MCP `catalog`) shows only the mark, `quality`, on a table
+of a package with a report (the table's mark, the package score, grade and `measured_at`); for the
+summary and top recommendations call `describe` on a table of that package: `describe` (or `agnes schema --json`: the plain output
+leaves `quality` out) carries `quality` for a
+table in a package with a report (the table's mark, the package score, grade,
+summary, `measured_at`, the first 3 `recommendations` and the counts
+`recommendation_count` and `finding_count`), and `full_report` links the package page with the
+whole report. Profile the data yourself only when there is no report, and never
+profile a table that is restricted for the person.
 
 Tables in `agnes catalog` have a `query_mode`:
 

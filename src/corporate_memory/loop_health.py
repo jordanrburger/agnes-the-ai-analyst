@@ -13,6 +13,7 @@ from src.corporate_memory.check_budget import CHECK_WORKLOAD, budget_status
 from src.corporate_memory.fast_path_report import fast_path_report
 from src.corporate_memory.checks import BUDGET_REASON, check_queue
 from src.corporate_memory.neighbour_checks import HOLD_RECHECK_PENDING, neighbour_hold
+from src.company_decisions.offers import loop_health as decision_offer_health
 from src.corporate_memory.question_asks import loop_health as question_offer_health
 from src.corporate_memory.review import auto_apply_verdict, evidence_withdrawn
 from src.repositories import (
@@ -242,6 +243,7 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
             limit=UNBACKED_LISTED, reader=MemoryReader.organisation()
         ),
         "question_offers": question_offer_health(since=since),
+        "decision_offers": decision_offer_health(since=since),
         "question_asks": _question_asks(now),
         "fast_path": fast_path_report(days=days, now=now),
     }

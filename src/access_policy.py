@@ -242,6 +242,9 @@ def policied_relation(table_id: str, principal, *, dialect: str = "duckdb") -> P
         return PoliciedRelation(relation_sql=base_view_sql, params={}, policied=False, table_id=resolved_id, **names)
 
     if is_admin_bypass(principal):
+        from src.audit_context import note_admin_bypass
+
+        note_admin_bypass(tables=[resolved_id])
         return PoliciedRelation(relation_sql=base_view_sql, params={}, policied=False, table_id=resolved_id, **names)
 
     user_id, user_email, live_groups = _resolve_identity(principal, table_id=resolved_id)
@@ -551,8 +554,13 @@ def is_admin_bypass(principal) -> bool:
     "never admin" — the same rule ``can_access_table`` applies.
     """
     from app.auth.elevation import admin_reach
+    from app.auth.super_admin import holds_full_data_access
 
-    return isinstance(principal, dict) and admin_reach(principal)
+    return (
+        isinstance(principal, dict)
+        and admin_reach(principal)
+        and holds_full_data_access(str(principal.get("id") or ""))
+    )
 
 
 def _resolve_identity(principal, *, table_id: str):
@@ -1287,25 +1295,67 @@ def row_scope_payload(
     ids = list(dict.fromkeys(policied_table_ids or []))
     if not ids:
         return None
-    names = ", ".join(f"'{i}'" for i in ids)
-    payload: dict = {
-        "policied_tables": ids,
-        "note": f"rows in {names} are filtered by an access policy — this is your slice, not the whole table",
-    }
+    no_access = {r["table"] for r in restricted or [] if r.get("state") == "no_access"}
+    filtered = [i for i in ids if i not in no_access]
+    sentences: list[str] = []
+    if filtered:
+        names = ", ".join(f"'{i}'" for i in filtered)
+        sentences.append(f"rows in {names} are filtered by an access policy — this is your slice, not the whole table")
+    payload: dict = {"policied_tables": ids, "note": ". ".join(sentences)}
     if restricted:
         payload["restricted_tables"] = restricted
         hidden = ", ".join(f"'{r['table']}'" for r in restricted)
-        payload["note"] += (
-            f". An access policy restricts {hidden} for you: start your answer with that it is restricted for them. "
-            "Do not state, bold or otherwise present an empty, zero or masked result from it as a figure, and never "
-            "answer no data"
+        sentences.append(
+            f"An access policy restricts {hidden} for you: start your answer with that it is restricted for them. "
+            "Do not state any count or figure from this result, not even qualified, and never answer no data"
         )
-        urls = [p["url"] for r in restricted for p in r.get("request_access_packages", [])[:1]]
-        if urls:
-            payload["note"] += f"; they can ask for access on the package page: {', '.join(dict.fromkeys(urls))}"
-        payload["note"] += (
-            ". In a chat, call package_access_offer in the same turn with the package slug and these table ids"
-        )
+        if no_access:
+            blocked = ", ".join(f"'{t}'" for t in sorted(no_access))
+            sentences.append(
+                f'They have no access to {blocked}: do not mention zero, a count, "slice", "subset" or '
+                '"your rows" for it'
+            )
+        payload["note"] = ". ".join(sentences)
+        by_card: dict[str, list[dict]] = {"request": [], "link": [], "none": [], "unknown": []}
+        for r in restricted:
+            card = r.get("card") or ("request" if r.get("request_access_packages") else "unknown")
+            by_card.setdefault(card, []).append(r)
+
+        def _names(rows: list[dict]) -> str:
+            return ", ".join(f"'{r['table']}'" for r in rows)
+
+        shown = by_card["request"] + by_card["link"]
+        if shown:
+            urls = dict.fromkeys(p["url"] for r in shown for p in r["request_access_packages"][:1])
+            if by_card["request"]:
+                payload["note"] += (
+                    f". In a web chat the `query` tool and `agnes query` in Bash show a Request access card by itself for "
+                    f"{_names(by_card['request'])}"
+                )
+            if by_card["link"]:
+                payload["note"] += (
+                    f". In a web chat the `query` tool and `agnes query` in Bash show a card with the package page link by itself for "
+                    f"{_names(by_card['link'])} (access requests are not set up here, so the card has no Request access "
+                    "button: never tell them they can request access, never suggest requesting access as a next "
+                    "step, and tell them to ask the people who manage the data)"
+                )
+            payload["note"] += (
+                ": say in one sentence that it is shown, do not call package_access_offer and do not repeat its link. "
+                "Outside a web chat, give the package page link: "
+                f"{', '.join(urls)}"
+            )
+        if by_card["none"]:
+            payload["note"] += (
+                f". No card is shown for {_names(by_card['none'])}: it is not shared with them through any data "
+                "package they can see, so do not call package_access_offer for it; tell them to ask the people who "
+                "manage the data, and do not send them to an admin page"
+            )
+        if by_card["unknown"]:
+            payload["note"] += (
+                f". For {_names(by_card['unknown'])} say only that it is restricted for them and that the people who "
+                "manage the data decide access: do not send them to an admin page, do not say anything about data "
+                "packages or about whether one exists, and do not call package_access_offer"
+            )
     return payload
 
 

@@ -1,3 +1,4 @@
+import { DropdownMenu } from './DropdownMenu'
 import { RepeatIcon, SparklesIcon, SplitIcon, UserIcon } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
@@ -176,25 +177,6 @@ export const GroupedWithDescriptions: Story = {
   },
 }
 
-export const ChoiceGroup: Story = {
-  parameters: {
-    docs: {
-      description: {
-        story:
-          'A group of choices that apply at once: `checked` makes each item a radio item, read as checked or not, with the check mark on the chosen one. Picking an item applies it; the menu shows the new choice the next time it opens.',
-      },
-    },
-  },
-  args: {
-    label: 'Reading settings',
-    items: [
-      { label: '0.75×', heading: 'Speed', checked: false, keepFocus: true, onSelect: fn() },
-      { label: '1×', checked: true, keepFocus: true, onSelect: fn() },
-      { label: '1.5×', checked: false, keepFocus: true, onSelect: fn() },
-    ],
-  },
-}
-
 export const FindInASubmenu: Story = {
   parameters: {
     docs: {
@@ -237,6 +219,25 @@ export const FindInASubmenu: Story = {
           },
         ],
       },
+    ],
+  },
+}
+
+export const WithHeader: Story = {
+  args: {
+    label: 'More actions',
+    header: (
+      <DropdownMenu.Group aria-label="React" className="tw:flex tw:items-center tw:gap-0.5">
+        {['❤️', '👍', '👎'].map((emoji) => (
+          <DropdownMenu.Item key={emoji} aria-label={`React with ${emoji}`} onSelect={fn()}>
+            {emoji}
+          </DropdownMenu.Item>
+        ))}
+      </DropdownMenu.Group>
+    ),
+    items: [
+      { label: 'Reply', onSelect: fn() },
+      { label: 'Copy', onSelect: fn() },
     ],
   },
 }

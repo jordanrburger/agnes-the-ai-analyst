@@ -1,16 +1,24 @@
-import { Button, Checkbox, FormGroup, Label, Textarea } from '@keboola/design'
+import { Button, ButtonInline, FormGroup, Label, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ConfirmAction, Note } from '../../patterns'
+import { ConfirmAction, Note, pluralize } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { workflowsApi } from './api'
+import { usePauseResume } from './usePauseResume'
 import { isActiveChanged, isNotReady, notReadyBlockers, workflowError } from './errors'
 import { ACTIVATION_VERSION_KEY, ALL_OF, LIST_KEY, READINESS_ALL, READINESS_KEY } from './keys'
-import { activationConsequences, otherChangesText, stepChangeText } from './activationCopy'
-import { canResume, pauseReasonText, type WorkflowState } from './present'
+import {
+  activationConsequences,
+  activationHeadline,
+  otherChangesText,
+  stepChangeText,
+} from './activationCopy'
+import { ActivationDataReach } from './ActivationDataReach'
+import { dataReach, parseDisclosures } from './activationSummary'
+import { allStepNames, canResume, pauseReasonText, stepTitles, type WorkflowState } from './present'
 import { CheckFix } from './ReadinessFix'
-import { checksNeedAttention, isBlocking } from './readiness'
+import { blockingProblems, checksNeedAttention, groupChecks, isBlocking } from './readiness'
 import type { Disclosure, WorkflowCheck, WorkflowReadiness, WorkflowShow } from './types'
 
 export type Role = 'owner' | 'deputy' | 'admin' | 'none'
@@ -42,15 +50,7 @@ export function mayOperate(
 }
 
 export function disclosuresOf(readiness: WorkflowReadiness | undefined): Disclosure[] {
-  const required = (readiness?.disclosure as { acknowledgements_required?: unknown } | undefined)
-    ?.acknowledgements_required
-  if (!Array.isArray(required)) return []
-  return required.flatMap((entry) => {
-    const pair = entry as { pair_id?: unknown; text?: unknown }
-    return typeof pair.pair_id === 'string' && typeof pair.text === 'string'
-      ? [{ pair_id: pair.pair_id, text: pair.text }]
-      : []
-  })
+  return parseDisclosures(readiness?.disclosure)
 }
 
 export const NOTE_LIMIT = 500
@@ -60,11 +60,36 @@ export function noteLength(text: string): number {
 }
 
 export function changesSummary(changes: WorkflowReadiness['changes']): string | null {
-  if (!changes) return null
-  if (changes.against_version == null) return 'Nothing is active yet.'
+  if (!changes || changes.against_version == null) return null
   if (changes.steps.length === 0 && changes.other.length === 0)
     return 'Same as the active version: no step changes.'
   return `What changes compared with the active version ${changes.against_version}`
+}
+
+function acknowledgementsAfterTick(
+  ids: readonly string[],
+  on: boolean,
+): { acknowledged: ReadonlySet<string>; unticked: ReadonlySet<string> } {
+  return on
+    ? { acknowledged: new Set(ids), unticked: new Set() }
+    : { acknowledged: new Set(), unticked: new Set(ids) }
+}
+
+function carriedConfirmationText(
+  activeVersion: number | null,
+  required: readonly Disclosure[],
+  confirmedBefore: ReadonlySet<string>,
+  names: ReadonlyMap<string, string>,
+): string | null {
+  if (activeVersion === null || required.length === 0) return null
+  const fresh = required.filter((item) => !confirmedBefore.has(item.id))
+  if (fresh.length === 0) return `You confirmed this when version ${activeVersion} was activated.`
+  if (fresh.length === required.length) return null
+  const named = fresh.map((item) => names.get(item.id))
+  const what = named.every((name): name is string => name !== undefined)
+    ? named.join(', ')
+    : pluralize(fresh.length, 'place')
+  return `New since version ${activeVersion} was activated: ${what}.`
 }
 
 interface ActivationRequest {
@@ -81,6 +106,8 @@ export interface WorkflowControls {
   activateChecking: boolean
   blockingCount: number
   readinessFailed: boolean
+  checks: WorkflowCheck[]
+  canRecheck: boolean
   recheck: () => void
   canDeactivate: boolean
   canPause: boolean
@@ -106,13 +133,17 @@ export function useWorkflowControls(
   const [activating, setActivating] = useState(false)
   const [deactivating, setDeactivating] = useState(false)
   const [acknowledged, setAcknowledged] = useState<ReadonlySet<string>>(new Set())
+  const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set())
   const [problem, setProblem] = useState<string | undefined>()
   const [target, setTarget] = useState<number | null>(null)
   const [note, setNote] = useState('')
+  const [noteOpen, setNoteOpen] = useState(false)
+  const noteRef = useRef<HTMLTextAreaElement>(null)
   const [refused, setRefused] = useState<WorkflowCheck[]>([])
   const [needsRecheck, setNeedsRecheck] = useState(false)
   const [probeReport, setProbeReport] = useState<WorkflowReadiness | null>(null)
   const [rechecking, setRechecking] = useState(false)
+  const [dialogLoaded, setDialogLoaded] = useState(false)
   const [recheckError, setRecheckError] = useState<string | undefined>()
   const generation = useRef(0)
   const [baselineChanged, setBaselineChanged] = useState(false)
@@ -155,17 +186,50 @@ export function useWorkflowControls(
     if (baseline === undefined) return
     if (seenBaseline !== undefined && seenBaseline !== baseline) {
       setAcknowledged(new Set())
+      setUnticked(new Set())
       setNote('')
       setBaselineChanged(true)
     }
     setSeenBaseline(baseline)
   }, [baseline, seenBaseline])
+  useEffect(() => {
+    if (noteOpen) noteRef.current?.focus()
+  }, [noteOpen])
+  const titles = useMemo(() => {
+    const present = new Set(allStepNames(targetDefinition))
+    const out = new Map(stepTitles(targetDefinition))
+    for (const [name, title] of stepTitles(activeDefinition))
+      if (!present.has(name)) out.set(name, title)
+    return out
+  }, [activeDefinition, targetDefinition])
   const judged = probeReport ?? dialogReadiness.data
   const required = disclosuresOf(judged)
+  const reach = dataReach(required, titles)
+  const confirmedBefore = new Set(
+    activating && role === 'owner' && show?.needs_reactivation !== true
+      ? (judged?.reusable_acknowledgements ?? [])
+      : [],
+  )
+  const ticked = (itemId: string) =>
+    acknowledged.has(itemId) || (confirmedBefore.has(itemId) && !unticked.has(itemId))
+  const tickAll = (on: boolean) => {
+    const next = acknowledgementsAfterTick(
+      required.map((item) => item.id),
+      on,
+    )
+    setAcknowledged(next.acknowledged)
+    setUnticked(next.unticked)
+  }
+  const carry = carriedConfirmationText(
+    activeNumber,
+    required,
+    confirmedBefore,
+    new Map((reach?.places ?? []).map((place) => [place.key, place.name])),
+  )
   const changes = judged?.changes
-  const dialogBlocking = (judged?.checks ?? []).filter(isBlocking)
-  const shownBlockers = refused.length > 0 ? refused : dialogBlocking
-  const blockingCount = readiness.data?.blocking_count ?? 0
+  const dialogBlocking = groupChecks((judged?.checks ?? []).filter(isBlocking))
+  const shownBlockers = refused.length > 0 ? groupChecks(refused) : dialogBlocking
+  const blockingCount = blockingProblems(readiness.data)
   const watching = mayOperate(show, role, 'activate') && latest !== null
   const activateChecking = watching && readiness.isFetching
   const readinessFailed = watching && readiness.isError
@@ -198,7 +262,9 @@ export function useWorkflowControls(
     onSuccess: (result) => {
       setActivating(false)
       setAcknowledged(new Set())
+      setUnticked(new Set())
       setNote('')
+      setNoteOpen(false)
       setSeenBaseline(undefined)
       setProblem(undefined)
       resetRecovery()
@@ -212,7 +278,7 @@ export function useWorkflowControls(
       if (isNotReady(error)) setNeedsRecheck(true)
       setProblem(
         blockers.length > 0
-          ? `Activation was refused: ${checksNeedAttention(blockers.length)}.`
+          ? `Activation was refused: ${checksNeedAttention(groupChecks(blockers).length)}.`
           : workflowError(error),
       )
       if (isActiveChanged(error))
@@ -231,22 +297,7 @@ export function useWorkflowControls(
       toast.error(workflowError(error))
     },
   })
-  const pause = useMutation({
-    mutationFn: () => client.pause(id),
-    onSuccess: () => {
-      toast.success('Paused. Nothing is dispatched while it is paused.')
-      return refresh()
-    },
-    onError: (error: unknown) => toast.error(workflowError(error)),
-  })
-  const resume = useMutation({
-    mutationFn: () => client.resume(id),
-    onSuccess: () => {
-      toast.success('Resumed')
-      return refresh()
-    },
-    onError: (error: unknown) => toast.error(workflowError(error)),
-  })
+  const pausing = usePauseResume(api)
 
   const paused = state.kind === 'paused'
   const hasVersion = latest !== null
@@ -261,10 +312,10 @@ export function useWorkflowControls(
     role === 'admin'
       ? paused && mayOperate(show, role, 'resume')
       : canResume(state, show?.paused ? show.paused.reason : null, role)
-  const allAcknowledged = required.every((pair) => acknowledged.has(pair.pair_id))
+  const allAcknowledged = required.every((item) => ticked(item.id))
   const noteText = note.trim()
   const noteChars = noteLength(noteText)
-  const noteValid = noteChars > 0 && noteChars <= NOTE_LIMIT
+  const noteValid = noteChars <= NOTE_LIMIT
   const returning = target !== null && show?.active_version != null && target < show.active_version
   const verb = returning ? 'Return to' : 'Activate'
   const targetLabel = `${verb} version ${target ?? ''}`
@@ -289,19 +340,25 @@ export function useWorkflowControls(
     setTarget(version ?? latest)
     setSeenBaseline(undefined)
     setNote('')
+    setNoteOpen(false)
     setAcknowledged(new Set())
+    setUnticked(new Set())
     setProblem(undefined)
     resetRecovery()
     setBaselineChanged(false)
+    setDialogLoaded(false)
     setActivating(true)
   }
   const close = () => {
     setActivating(false)
+    setDialogLoaded(false)
     setProblem(undefined)
     resetRecovery()
     setBaselineChanged(false)
     setAcknowledged(new Set())
+    setUnticked(new Set())
     setNote('')
+    setNoteOpen(false)
     setSeenBaseline(undefined)
   }
   const checkAgain = () => {
@@ -330,30 +387,51 @@ export function useWorkflowControls(
   const targetPending = !targetShown && targetFetched.isPending
   const activePending = activeNumber !== null && !activeShown && activeFetched.isPending
   const consequencesLoading = target !== null && (targetPending || activePending)
+  const dialogPending =
+    target !== null && ((dialogReadiness.isPending && probeReport === null) || consequencesLoading)
+  useEffect(() => {
+    if (activating && !dialogPending) setDialogLoaded(true)
+  }, [activating, dialogPending])
+  const dialogLoading = activating && !dialogLoaded && dialogPending
   const consequencesFailed = targetFetched.isError || activeFetched.isError
   const failedVersion = targetFetched.isError ? target : activeNumber
   const consequences = activationConsequences(activeNumber, targetDefinition, activeDefinition)
+  const changesHeading = changesSummary(changes)
+  const readinessFailedHere = dialogReadiness.isError && probeReport === null
+  const readinessPending =
+    (!dialogReadiness.isSuccess && probeReport === null) || dialogReadiness.isFetching
+  const confirmBlockedReason = rechecking
+    ? 'Checking again…'
+    : needsRecheck
+      ? 'Check again before activating.'
+      : shownBlockers.length > 0
+        ? `This version cannot be activated yet: ${checksNeedAttention(shownBlockers.length)}.`
+        : readinessFailedHere
+          ? 'Could not check readiness - try again.'
+          : readinessPending
+            ? 'Checking whether this version is ready…'
+            : !allAcknowledged
+              ? 'Confirm where data goes first.'
+              : !noteValid
+                ? `Shorten the note to ${NOTE_LIMIT} characters.`
+                : undefined
   const noteId = `workflow-activation-note-${id}`
   const dialogs = (
     <>
       <ConfirmAction
         open={activating}
         title={`${targetLabel}?`}
-        body={`${returning ? 'Newer versions stay saved. This earlier version' : 'This version'} will run ${
-          show?.instance ? 'as Agnes and may only start its granted job' : 'with your rights'
-        }.${returning ? '' : ' A later version has to be activated again.'}`}
+        body={activationHeadline({
+          returning,
+          instance: show?.instance === true,
+          target: targetDefinition,
+        })}
         confirmLabel={targetLabel}
         busyLabel="Activating…"
         busy={activate.isPending}
-        confirmDisabled={
-          (!dialogReadiness.isSuccess && probeReport === null) ||
-          dialogReadiness.isFetching ||
-          rechecking ||
-          needsRecheck ||
-          shownBlockers.length > 0 ||
-          !allAcknowledged ||
-          !noteValid
-        }
+        loading={dialogLoading ? 'Checking whether this version is ready…' : undefined}
+        confirmDisabled={confirmBlockedReason !== undefined}
+        confirmDisabledReason={confirmBlockedReason}
         tone="primary"
         error={
           recheckError ??
@@ -366,7 +444,7 @@ export function useWorkflowControls(
         onConfirm={() =>
           activate.mutate({
             version: target as number,
-            acknowledged: [...acknowledged],
+            acknowledged: required.flatMap((item) => (ticked(item.id) ? [item.id] : [])),
             note: noteText,
             expectedActive: baseline ?? null,
           })
@@ -381,7 +459,8 @@ export function useWorkflowControls(
         {(shownBlockers.length > 0 ||
           problem !== undefined ||
           needsRecheck ||
-          recheckError !== undefined) && (
+          recheckError !== undefined ||
+          readinessFailedHere) && (
           <div>
             <Button
               type="button"
@@ -400,19 +479,19 @@ export function useWorkflowControls(
             <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
               {shownBlockers.map((check) => (
                 <li key={`${check.code}-${check.subject ?? ''}-${check.path}`}>
-                  <CheckFix check={check} />
+                  <CheckFix check={check} onAction={close} />
                 </li>
               ))}
             </ul>
           </div>
         )}
-        {changes && (
+        {changes && changesHeading && (
           <div className="tw:flex tw:flex-col tw:gap-1 tw:text-sm">
-            <p className="tw:m-0 tw:font-semibold">{changesSummary(changes)}</p>
+            <p className="tw:m-0 tw:font-semibold">{changesHeading}</p>
             {(changes.steps.length > 0 || changes.other.length > 0) && (
               <ul className="tw:m-0 tw:pl-5">
                 {changes.steps.map((item) => (
-                  <li key={item.name}>{stepChangeText(item)}</li>
+                  <li key={item.name}>{stepChangeText(item, titles)}</li>
                 ))}
                 {changes.other.length > 0 && <li>{otherChangesText(changes.other)}</li>}
               </ul>
@@ -432,37 +511,35 @@ export function useWorkflowControls(
             </ul>
           )
         )}
-        <FormGroup>
-          <Label htmlFor={noteId}>Why are you activating it? (required)</Label>
-          <FormGroup.Help>Everyone who can open this workflow sees this note.</FormGroup.Help>
-          <Textarea id={noteId} minRows={2} maxRows={5} value={note} onValueChange={setNote} />
-          <span className="tw:text-sm">{`${noteChars} / ${NOTE_LIMIT}`}</span>
-        </FormGroup>
         {required.length > 0 && (
-          <fieldset className="tw:m-0 tw:flex tw:flex-col tw:gap-2 tw:border-0 tw:p-0">
-            <legend className="tw:mb-1 tw:text-sm tw:font-semibold">
-              Where data goes (required)
-            </legend>
-            <FormGroup.Help>
-              Tick each item to confirm. Activate stays off until all are ticked.
-            </FormGroup.Help>
-            {required.map((pair) => (
-              <Checkbox
-                key={pair.pair_id}
-                checked={acknowledged.has(pair.pair_id)}
-                onCheckedChange={(on) =>
-                  setAcknowledged((current) => {
-                    const next = new Set(current)
-                    if (on === true) next.add(pair.pair_id)
-                    else next.delete(pair.pair_id)
-                    return next
-                  })
-                }
-              >
-                {pair.text}
-              </Checkbox>
-            ))}
-          </fieldset>
+          <ActivationDataReach
+            reach={reach}
+            items={required}
+            checked={allAcknowledged}
+            onCheckedChange={tickAll}
+            carry={carry}
+          />
+        )}
+        {noteOpen ? (
+          <FormGroup>
+            <Label htmlFor={noteId}>Why are you activating it? (optional)</Label>
+            <FormGroup.Help>Everyone who can open this workflow sees this note.</FormGroup.Help>
+            <Textarea
+              ref={noteRef}
+              id={noteId}
+              minRows={2}
+              maxRows={5}
+              value={note}
+              onValueChange={setNote}
+            />
+            <span className="tw:text-sm">{`${noteChars} / ${NOTE_LIMIT}`}</span>
+          </FormGroup>
+        ) : (
+          <div>
+            <ButtonInline onClick={() => setNoteOpen(true)}>
+              Add a note to this activation
+            </ButtonInline>
+          </div>
         )}
       </ConfirmAction>
       <ConfirmAction
@@ -489,16 +566,18 @@ export function useWorkflowControls(
     activateChecking,
     blockingCount,
     readinessFailed,
+    checks: readiness.data?.checks ?? [],
+    canRecheck: watching,
     recheck,
     canDeactivate,
     canPause,
     canResume: canResumeNow,
-    busy: pause.isPending || resume.isPending,
+    busy: pausing.busy,
     activate: open,
     versionBlockedReason,
     deactivate: () => setDeactivating(true),
-    pause: () => pause.mutate(),
-    resume: () => resume.mutate(),
+    pause: () => pausing.pause(id),
+    resume: () => pausing.resume(id),
     dialogs,
   }
 }

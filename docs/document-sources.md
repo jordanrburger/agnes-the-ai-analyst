@@ -88,8 +88,13 @@ instance `sync_documents` stops when it builds its sink, before it reads a chang
   the embedded text carries no title (TEAG-2397).
 - The existing SharePoint crawler uses its own writer (`connectors/sharepoint/crawler.py::_Ingestor`).
   The separate delegated SharePoint document source prepares and indexes through this contract.
-- The document write lock fences a collection by its SharePoint routing. A document source passes
-  `fenced=False` and the sink checks only that the collection exists and is not deleted.
+- The document write lock fences a collection by its SharePoint routing. A document source keeps
+  the default `fenced=False` and the sink checks only that the collection exists and is not deleted.
+- Two sink options exist for SharePoint and a source should leave them alone: `origin` (the
+  `sp_origin` written on every row, which the read side uses to tell SharePoint rows from hand
+  uploads) and `connection_owned=True` (the write lock refuses a collection released from its
+  connection, a document with no mapping yet that lands on a held path updates that row instead of being parked (a mapped document moving onto a held path still meets the unique path constraint), and
+  only a `rejected` document raises, and blank text is stored instead of refused).
 
 ## Using a LangChain document loader
 
@@ -712,9 +717,9 @@ A pre-pilot binary refuses to start against an unknown Alembic revision. The
 each revision separately. Its dry run lists the revisions. Rehearse the real
 downgrade on a disposable copy to exercise the guards before changing the
 instance. For an image at `0656_fast_path_decisions` and a candidate at
-`0659_sharepoint_reader_binding`, use the candidate's helper with
+`0693_sharepoint_reader_binding`, use the candidate's helper with
 `--target-rev 0656_fast_path_decisions`. With managed content still present,
-the downgrade can stop at `0657_document_reader_access` after removing workbook
+the downgrade can stop at `0691_document_reader_access` after removing workbook
 evidence. Upgrading again creates an empty workbook evidence table. Restore
 the matching backup if this happens and pilot data must be retained.
 

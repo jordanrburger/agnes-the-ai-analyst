@@ -64,6 +64,15 @@ def _ack(env, *acks: dict) -> dict:
     return r.json()
 
 
+CARD_LINKS_AND_CONTEXT = {"page_url", "chat_session_id", "admin_url", "screenshot_url"}
+
+
+def _admin_page(monkeypatch, available: bool) -> None:
+    from app.services import issue_notifier
+
+    monkeypatch.setattr(issue_notifier, "_issue_reporting_page_available", lambda: available)
+
+
 def _engine():
     from src.repositories import issue_connectors_repo
 
@@ -105,7 +114,7 @@ def test_a_tracker_push_reaches_the_feed_and_a_connectors_own_comment_does_not(e
     assert comment["data"]["body"] == "Fixed" and comment["data"]["files"] == 0
     assert comment["data"]["author"] == {"kind": "support", "name": "Sam", "agnes_user_id": None}
     assert status["data"]["from"] == "open" and status["data"]["to"] == "resolved"
-    assert status["data"]["by"] == {"name": "Support tracker", "kind": "support"}
+    assert status["data"]["by"] == {"name": "Support tracker", "kind": "support", "reporter": False}
 
     show = f"/api/admin/issue-connectors/{env['connector']['id']}"
     assert env["client"].get(show, headers=env["admin"]).json()["unacked_events"] == 2
@@ -157,8 +166,10 @@ def test_a_late_committing_event_is_not_skipped(env):
     assert [e["data"]["comment_id"] for e in events] == ["isc_late"]
 
 
-def test_a_cursor_expires_after_a_resync_and_after_a_purge(env):
+def test_a_cursor_expires_after_a_resync_and_after_a_purge(env, monkeypatch):
     from src.issue_connector_feed import run_maintenance_job
+
+    _admin_page(monkeypatch, False)
 
     issue_id = _file(env)
     stale = _head(env)
@@ -190,12 +201,14 @@ def test_a_cursor_expires_after_a_resync_and_after_a_purge(env):
     assert [c["body"] for c in link["pending_comments"]] == ["b"]
     (request,) = links["thread_requests"]
     assert request["report"]["id"] == filed.json()["id"] and request["data"]["title"] == "Charts blank"
+    assert not CARD_LINKS_AND_CONTEXT & set(request["data"])
     acked = _ack(env, {"event_id": request["event_id"], "message_id": "R1", "thread_ref": "T7"})
     assert acked["acked"] == 1 and acked["links"][0]["status"] == "open"
     assert client.get(f"{API}/links", headers=token).json()["thread_requests"] == []
 
 
-def test_a_mirror_ack_returns_the_comments_written_before_it(env):
+def test_a_mirror_ack_returns_the_comments_written_before_it(env, monkeypatch):
+    _admin_page(monkeypatch, False)
     client = env["client"]
     cursor = _head(env)
     filed = client.post("/api/issues", json={"title": "Charts blank", "body": "Since today"}, headers=env["analyst"])
@@ -206,10 +219,18 @@ def test_a_mirror_ack_returns_the_comments_written_before_it(env):
 
     (request,), cursor = _read(env, cursor)
     assert request["type"] == "thread.requested" and request["thread_ref"] is None
-    assert request["data"] == {"title": "Charts blank", "body": "Since today", "reporter": {"name": "Analyst"}}
+    assert {k: request["data"][k] for k in ("title", "body", "reporter")} == {
+        "title": "Charts blank",
+        "body": "Since today",
+        "reporter": {"name": "Analyst"},
+    }
+    assert not CARD_LINKS_AND_CONTEXT & set(request["data"])
     missing = _ack(env, {"event_id": request["event_id"], "message_id": "R1"})
     assert missing["rejected"] == [{"index": 0, "error": "thread_ref_required"}]
-    acked = _ack(env, {"event_id": request["event_id"], "message_id": "R1", "thread_ref": "T9"})
+    bad = {"event_id": request["event_id"], "message_id": "R1", "thread_ref": "T9", "thread_url": "http://x.test/t"}
+    refused = client.post(f"{API}/acks", json={"acks": [bad]}, headers=env["token"])
+    assert refused.status_code == 400 and refused.json()["detail"]["error"] == "invalid_payload", refused.text
+    acked = _ack(env, {**bad, "thread_url": "https://chat.example.com/t/9"})
     (link,) = acked["links"]
     assert link["report_id"] == issue_id and link["status"] == "open"
     (pending,) = link["pending_comments"]
@@ -217,6 +238,8 @@ def test_a_mirror_ack_returns_the_comments_written_before_it(env):
     assert _ack(env, {"comment_id": pending["comment_id"], "message_id": "P1"})["acked"] == 1
     assert client.get(f"{API}/links", headers=env["token"]).json()["data"][0]["pending_comments"] == []
     assert _say(env, "P1", thread="T9")["echo"] is True
+    via = client.get(f"/api/issues/{issue_id}", headers=env["analyst"]).json()["via"]
+    assert (via["name"], via["thread_url"]) == ("The fake connector", "https://chat.example.com/t/9")
 
     later = client.post(f"/api/issues/{issue_id}/comments", json={"body": "Any news"}, headers=env["analyst"])
     assert later.status_code == 201
@@ -252,13 +275,24 @@ def test_responder_changed_carries_the_responder_and_the_move_but_no_reason_or_a
     assert events[0]["data"]["move"] == "triage"
 
 
-def test_a_staff_resolve_names_the_resolver(env):
+def test_a_staff_resolve_names_the_resolver_and_whether_they_filed_it(env):
+    client = env["client"]
+    path = f"/api/admin/issue-connectors/{env['connector']['id']}"
+    assert client.patch(path, json={"match_email_domains": ["test.com"]}, headers=env["admin"]).status_code == 200
     issue_id = _file(env)
+    own = {"thread_ref": "T2", "message_id": "M2", "poster": {"user_id": "U2", "name": "Ad", "email": "admin@test.com"}}
+    r = client.post(f"{API}/reports", json={**own, "body": "Mine"}, headers=env["token"])
+    assert r.status_code == 201, r.text
+    own_id = r.json()["report"]["id"]
     cursor = _head(env)
-    done = env["client"].post(f"/api/admin/issues/{issue_id}/resolve", json={}, headers=env["admin"])
-    assert done.status_code == 200, done.text
-    [status] = [e for e in _read(env, cursor)[0] if e["type"] == "status.changed"]
-    assert status["data"]["by"] == {"name": "Admin", "kind": "staff"}
+    for resolved in (issue_id, own_id):
+        done = client.post(f"/api/admin/issues/{resolved}/resolve", json={}, headers=env["admin"])
+        assert done.status_code == 200, done.text
+    by = {e["report"]["id"]: e["data"]["by"] for e in _read(env, cursor)[0] if e["type"] == "status.changed"}
+    assert by == {
+        issue_id: {"name": "Admin", "kind": "staff", "reporter": False},
+        own_id: {"name": "Admin", "kind": "staff", "reporter": True},
+    }
 
 
 def test_a_restricted_report_contributes_nothing(env):
@@ -275,3 +309,81 @@ def test_a_restricted_report_contributes_nothing(env):
     assert _event_count() == 1
     assert _read(env, cursor)[0] == []
     assert client.get(f"{API}/links", headers=env["token"]).json()["data"] == []
+
+
+def test_a_thread_request_carries_what_the_new_issue_card_shows(env, monkeypatch):
+    from app.version import APP_VERSION
+
+    _admin_page(monkeypatch, True)
+    client = env["client"]
+    cursor = _head(env)
+    filed = client.post("/api/issues", json={"title": "Charts blank", "page_url": "/catalog"}, headers=env["analyst"])
+    assert filed.status_code == 201, filed.text
+    issue = filed.json()
+    with _engine().begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE issue_reports SET screenshot_path = 'issues/x/screenshot.png', "
+                "context_json = context_json || CAST(:c AS jsonb) WHERE id = :i"
+            ),
+            {"c": '{"app_commit": "abc123", "chat_session_id": "chat_1"}', "i": issue["id"]},
+        )
+    base = "http://testserver"
+    expected = {
+        "page_url": "/catalog",
+        "app_version": APP_VERSION,
+        "app_commit": "abc123",
+        "chat_session_id": "chat_1",
+        "admin_url": f"{base}/admin/issues?report={issue['number']}",
+        "screenshot_url": f"{base}/api/issues/{issue['id']}/screenshot",
+    }
+    (event,), _cursor = _read(env, cursor)
+    (request,) = client.get(f"{API}/links", headers=env["token"]).json()["thread_requests"]
+    for data in (event["data"], request["data"]):
+        assert {key: data.get(key) for key in expected} == expected
+
+
+def test_a_thread_request_waits_for_a_promised_screenshot_and_its_answer_request_waits_with_it(env, monkeypatch):
+    from src.issue_connectors import SCREENSHOT_WAIT_SECONDS
+    from src.repositories import issue_connectors_repo
+
+    monkeypatch.setattr("app.api.issues._SCREENSHOT_WAIT_SEC", 0.0)
+    client, connector_id = env["client"], env["connector"]["id"]
+    cursor = _head(env)
+    body = {"title": "Charts blank", "expect_screenshot": True}
+    shot, late = (client.post("/api/issues", json=body, headers=env["analyst"]).json() for _ in range(2))
+    with _engine().begin() as conn:
+        conn.execute(sa.text("UPDATE issue_reports SET created_at = now() + interval '1 hour'"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO issue_answer_holds (issue_id, connector_id, state, answer_by) "
+                "VALUES (:i, :c, 'answering', now() + interval '15 minutes')"
+            ),
+            {"i": shot["id"], "c": connector_id},
+        )
+        issue_connectors_repo().request_answer(conn, shot["id"], connector_id, datetime.now(UTC))
+
+    links = client.get(f"{API}/links", headers=env["token"]).json()
+    assert _read(env, cursor)[0] == []
+    assert links["thread_requests"] == [] and links["answer_requests"] == []
+
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    headers = {**env["analyst"], "Content-Type": "image/png"}
+    assert client.put(f"/api/issues/{shot['id']}/screenshot", content=png, headers=headers).status_code == 204
+    events, cursor = _read(env, cursor)
+    assert [(e["type"], e["report"]["id"]) for e in events] == [
+        ("thread.requested", shot["id"]),
+        ("answer.requested", shot["id"]),
+    ]
+    assert "screenshot_url" in events[0]["data"]
+    links = client.get(f"{API}/links", headers=env["token"]).json()
+    assert [r["report"]["id"] for r in links["thread_requests"]] == [shot["id"]]
+    assert [r["report"]["id"] for r in links["answer_requests"]] == [shot["id"]]
+
+    with _engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE issue_reports SET created_at = now() - make_interval(secs => :s) WHERE id = :i"),
+            {"s": SCREENSHOT_WAIT_SECONDS, "i": late["id"]},
+        )
+    (event,), _cursor = _read(env, cursor)
+    assert event["report"]["id"] == late["id"] and "screenshot_url" not in event["data"]

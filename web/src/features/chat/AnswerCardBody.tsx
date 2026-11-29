@@ -1,12 +1,18 @@
 import { useMemo, type MouseEvent } from 'react'
-import { AppLink } from '../../patterns'
+import { AppLink, useLookNext } from '../../patterns'
 import { AnswerMarkdown } from './AnswerMarkdown'
 import type { BlockComponents } from './SealedBlock'
 import { AnswerBasedOn } from './AnswerBasedOn'
 import { AnswerCardTile } from './AnswerCardTile'
+import { answerPieces } from './genui/fence'
+import { TextBubble } from './TextBubble'
+import { bubbleTarget } from './bubbleActions'
+import { ReactableBubble } from './ReactableBubble'
 import { CITE_PREFIX, linkBulletSources, splitHeadline, type AnswerCardData } from './answerCard'
 import type { Citations } from './citation'
 import type { SourceClaim } from './model'
+
+const keep = (text: string) => text
 
 export const AnswerCardBody = ({
   card,
@@ -15,6 +21,9 @@ export const AnswerCardBody = ({
   claims,
   citations,
   anchor,
+  tile = true,
+  turnId,
+  linkText = keep,
 }: {
   card: AnswerCardData
   text: string
@@ -22,7 +31,11 @@ export const AnswerCardBody = ({
   claims: readonly SourceClaim[]
   citations: Citations | undefined
   anchor: string
+  tile?: boolean
+  turnId?: string
+  linkText?: (text: string) => string
 }) => {
+  const next = useLookNext()
   const { markdown: linked, cited } = linkBulletSources(text, claims)
   const split = splitHeadline(linked, card.headline)
   const body = split ? split.rest : linked
@@ -53,10 +66,33 @@ export const AnswerCardBody = ({
   )
   return (
     <div className="tw:flex tw:flex-col tw:gap-3" data-answer-text>
-      {split && <AnswerMarkdown text={split.headline} streaming={false} components={components} />}
-      <AnswerCardTile card={card} />
-      {body && <AnswerMarkdown text={body} streaming={false} rawSvg components={components} />}
-      <AnswerBasedOn card={card} chooser={chooser} />
+      {split && (
+        <ReactableBubble target={bubbleTarget(turnId, split.headline, linkText(split.headline))}>
+          <TextBubble>
+            <AnswerMarkdown
+              text={linkText(split.headline)}
+              streaming={false}
+              components={components}
+            />
+          </TextBubble>
+        </ReactableBubble>
+      )}
+      {tile && <AnswerCardTile card={card} />}
+      {body &&
+        answerPieces(body).map((piece, at) => {
+          const shown = linkText(piece.text)
+          const markdown = (
+            <AnswerMarkdown text={shown} streaming={false} rawSvg components={components} />
+          )
+          return piece.kind === 'view' ? (
+            <div key={at}>{markdown}</div>
+          ) : (
+            <ReactableBubble key={at} target={bubbleTarget(turnId, piece.text, shown)}>
+              <TextBubble>{markdown}</TextBubble>
+            </ReactableBubble>
+          )
+        })}
+      {!next && <AnswerBasedOn card={card} chooser={chooser} />}
     </div>
   )
 }

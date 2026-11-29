@@ -263,7 +263,7 @@ export function impactFacts(impact: Impact, days: number): StripFact[] {
     {
       label: 'Items that reached a conversation',
       value: impact.items_delivered,
-      hint: `Distinct corporate memory items given to at least one conversation in the last ${days} days.`,
+      hint: `Distinct company memory items given to at least one conversation in the last ${days} days.`,
     },
     {
       label: 'Conversations an item reached',

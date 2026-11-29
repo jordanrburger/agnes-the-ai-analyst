@@ -220,7 +220,7 @@ struct SpaceIndexScreen: View {
     } else if item.locked {
       let access = item.requestAccessURL.flatMap(api.resolve)
       Button {
-        if let access { UIApplication.shared.open(access) }
+        if let access { HandOffs.shared.open(access) }
       } label: {
         SpaceIndexRowView(item: item, loader: loader, canRequest: access != nil)
       }

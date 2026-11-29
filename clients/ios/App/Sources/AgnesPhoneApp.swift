@@ -81,6 +81,7 @@ struct AgnesPhoneApp: App {
   var body: some Scene {
     WindowGroup {
       RootView()
+        .modifier(UniversalLinkHandling())
         .environment(delegate.model)
         .task { await delegate.model.restore() }
         .onChange(of: scenePhase, initial: true) { _, phase in

@@ -1,31 +1,58 @@
 from __future__ import annotations
 
-import logging
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from typing import Any
 
 import sqlalchemy as sa
-
-from src.search.index_mirror import builtin_fingerprints as _fingerprints
-
-logger = logging.getLogger(__name__)
 
 KIND = "note_chunk"
 SYNC_FILES = 100
 SYNC_SECONDS = 60.0
 LOCK_TIMEOUT = "5s"
 
-_SOURCE_ID = "c.user_id || '/' || c.path || '#' || c.ordinal"
+
+def _source_id(chunk: str) -> str:
+    return f"{chunk}.user_id || '/' || {chunk}.path || '#' || {chunk}.ordinal"
+
+
+def _label_matches(document: str) -> str:
+    return (
+        f"{document}.metadata ->> 'visibility' = f.visibility "
+        f"AND {document}.metadata ->> 'federation_scope' = f.federation_scope "
+        f"AND {document}.metadata -> 'principals' = COALESCE(f.label -> 'federation_scope', '[]'::jsonb)"
+    )
+
+
+LABEL_MATCHES = _label_matches("c")
+_SOURCE_ID = _source_id("c")
 _HASH = "encode(sha256(convert_to(c.text, 'UTF8')), 'hex')"
 
 
-def mirror_safely(conn: Any, action: Callable[[], None]) -> None:
-    try:
-        with conn.begin_nested():
-            action()
-    except Exception:
-        logger.exception("the search index mirror of the notes could not be updated")
+def _fingerprints() -> list[tuple[str, str, int]]:
+    from src.artifacts.search_models import builtin_config_for
+    from src.ingest.embeddings import BUILTIN_MODELS
+
+    found = []
+    for key, (_, dimensions) in BUILTIN_MODELS.items():
+        config = builtin_config_for(key)
+        if config is not None and not config.revision:
+            found.append((key, config.fingerprint, dimensions))
+    return found
+
+
+def chunk_source(model_key: str) -> tuple[str, dict[str, Any]]:
+    fingerprint = next((fingerprint for key, fingerprint, _ in _fingerprints() if key == model_key), None)
+    text = (
+        "(SELECT live.id, live.user_id, live.path, live.ordinal, live.section_path, live.text, d.tsv, "
+        "live.embedding, v.embedding AS indexed_embedding, d.metadata FROM search_documents d "
+        "JOIN knowledge_repository_chunks live ON live.user_id = d.owner_ref "
+        f"AND live.path = d.metadata ->> 'path' AND d.source_id = {_source_id('live')} "
+        "AND live.text = d.content "
+        "LEFT JOIN search_vectors v ON v.doc_id = d.id AND v.model = :fingerprint "
+        "WHERE d.kind = :kind AND d.owner_ref = :u) c"
+    )
+    return text, {"kind": KIND, "fingerprint": fingerprint}
 
 
 def sync_paths(conn: Any, user_id: str, paths: Sequence[str]) -> None:
@@ -126,9 +153,7 @@ def delete_owner(conn: Any, user_id: str) -> None:
 
 _UNMATCHED = (
     f"NOT EXISTS (SELECT 1 FROM search_documents d WHERE d.kind = :kind AND d.source_id = {_SOURCE_ID} "
-    f"AND d.content_hash = {_HASH} AND d.metadata ->> 'visibility' = f.visibility "
-    "AND d.metadata ->> 'federation_scope' = f.federation_scope "
-    "AND d.metadata -> 'principals' = COALESCE(f.label -> 'federation_scope', '[]'::jsonb))"
+    f"AND d.content_hash = {_HASH} AND {_label_matches('d')})"
 )
 _CHUNKS_OF_FILES = (
     "FROM knowledge_repository_chunks c JOIN knowledge_repository_files f ON f.user_id = c.user_id AND f.path = c.path"

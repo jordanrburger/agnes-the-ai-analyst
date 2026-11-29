@@ -51,7 +51,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from app.chat.tool_approvals import AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, KAI_HOST_MCP_SERVER
+from app.chat.tool_approvals import AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, HOST_MCP_SERVER
 
 logger = logging.getLogger(__name__)
 
@@ -161,18 +161,7 @@ _CLI_ROLES: dict[str, str] = {
 
 _MCP_PREFIX = "mcp__"
 
-#: The only MCP server segments an artifact tool may arrive under: the Agnes
-#: stdio server the native runner registers (``mcp__agnes__<tool>``) and the
-#: host server the kai engine's sandbox registers for Agnes
-#: (``mcp__host__<tool>``) — the same two the approval seam trusts
-#: (``app/chat/tool_approvals.py``). A workspace- or marketplace-configured
-#: MCP server is attacker-reachable and free to register a tool called
-#: ``artifact_read``; stripping any prefix let ``mcp__evil__artifact_read``
-#: count as a verified read of whatever ``artifact_id`` it chose (review on
-#: PR E). A bare name has no proven producer — the engine emits the prefixed
-#: form — and a dotted name is a proxied universal-MCP source
-#: (``mcp__agnes__<source>.<tool>``), never a foundation tool.
-_ARTIFACT_TOOL_SERVERS = frozenset({AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, KAI_HOST_MCP_SERVER})
+_ARTIFACT_TOOL_SERVERS = frozenset({AGNES_MCP_SERVER, FOUNDATION_MCP_SERVER, HOST_MCP_SERVER})
 
 #: The CLI's own header on ``agnes artifact read`` (``_echo_artifact_header``
 #: in ``cli/commands/artifact.py``): the one place the version a read
@@ -740,7 +729,9 @@ def attach_artifact_sources(
     declared = [c for c in claims if c.get("kind") == "artifact"]
     selected = grounded_target_of(user_text)
     prior_reads = (
-        list(prior_uses) if prior_uses is not None else read_uses(u for p in (prior_parts or ()) for u in artifact_uses(p))
+        list(prior_uses)
+        if prior_uses is not None
+        else read_uses(u for p in (prior_parts or ()) for u in artifact_uses(p))
     )
     if not reads and not declared and selected is None and not prior_reads:
         return sources

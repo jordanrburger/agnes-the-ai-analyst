@@ -15,6 +15,7 @@ export interface FittedDock extends DockLayout {
 }
 
 export const DOCK_STORAGE_KEY = 'agnes.workflows.designer-dock'
+export const DOCK_VIEW_STORAGE_PREFIX = 'agnes.workflows.designer-view.'
 export const DOCK_MIN_HEIGHT = 240
 export const DOCK_MIN_WIDTH = 320
 export const DOCK_MAX_WIDTH = 720
@@ -93,6 +94,27 @@ function readDock(): DockLayout {
 function saveDock(layout: DockLayout) {
   try {
     window.localStorage.setItem(DOCK_STORAGE_KEY, JSON.stringify(layout))
+  } catch {
+    return
+  }
+}
+
+export type OpenView = 'open' | 'minimized'
+
+export function readDesignerView(artifactId: string): OpenView | null {
+  try {
+    const value = window.sessionStorage.getItem(DOCK_VIEW_STORAGE_PREFIX + artifactId)
+    return value === 'open' || value === 'minimized' ? value : null
+  } catch {
+    return null
+  }
+}
+
+export function saveDesignerView(artifactId: string, view: OpenView | 'closed'): void {
+  try {
+    const key = DOCK_VIEW_STORAGE_PREFIX + artifactId
+    if (view === 'closed') window.sessionStorage.removeItem(key)
+    else window.sessionStorage.setItem(key, view)
   } catch {
     return
   }

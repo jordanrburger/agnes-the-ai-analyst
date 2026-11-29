@@ -11,7 +11,16 @@ import {
   TextInput,
 } from '@keboola/design'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { CopyValue, ListSearch, LongList, StateView, matchesAllTerms } from '../../patterns'
+import {
+  CopyValue,
+  ListSearch,
+  LoadFailed,
+  LongList,
+  Note,
+  StateView,
+  matchesAllTerms,
+  type FailedQuery,
+} from '../../patterns'
 import { McpIcon } from './McpIcon'
 import { endpointParams, paramErrors, resolveEndpoint } from './catalog'
 import { TUNING_HINT } from './connectCopy'
@@ -175,7 +184,7 @@ export interface EnableStepProps {
   entry: CatalogEntry
   groups: Group[] | undefined
   isPending: boolean
-  failed: boolean
+  failed: FailedQuery | undefined
   selected: ReadonlySet<string>
   onChange: (next: ReadonlySet<string>) => void
   allowWrites: boolean
@@ -198,10 +207,10 @@ export function EnableStep({
   if (isPending) return <StateView state="loading" message="Loading groups…" />
   if (failed) {
     return (
-      <StateView
-        state="failed"
-        message="Couldn't load groups. You can enable it from the source's page instead."
-      />
+      <>
+        <LoadFailed what="the groups" query={failed} />
+        <Note tone="neutral">You can also enable it from the source's page.</Note>
+      </>
     )
   }
   if (!groups || groups.length === 0) {
@@ -275,15 +284,7 @@ export function EnableStep({
   )
 }
 
-export function ResultStep({
-  entry,
-  lines,
-  signInRedirectUri,
-}: {
-  entry: CatalogEntry
-  lines: string[]
-  signInRedirectUri: string | null
-}) {
+export function ResultStep({ entry, lines }: { entry: CatalogEntry; lines: string[] }) {
   return (
     <div className={STACK}>
       <StepHeading entry={entry}>{lines[0] ?? ''}</StepHeading>
@@ -292,31 +293,14 @@ export function ResultStep({
           {line}
         </p>
       ))}
-      {signInRedirectUri && <RedirectWarning entry={entry} signInRedirectUri={signInRedirectUri} />}
     </div>
   )
 }
 
-export function RedirectWarning({
-  entry,
-  signInRedirectUri,
-}: {
-  entry: CatalogEntry
-  signInRedirectUri: string
-}) {
-  return (
-    <Alert variant="warning">
-      <div className={STACK}>
-        <span>
-          {`People sign in to ${entry.name} with this instance's Google sign-in app. Before anyone connects, add this URL to that app's authorized redirect URIs in Google Cloud, and enable the ${entry.name} MCP API in the same project.`}{' '}
-          <AppLink href={entry.docs_url} external>
-            {entry.name} docs
-          </AppLink>
-        </span>
-        <CopyValue label="Redirect URL to add" value={signInRedirectUri} />
-      </div>
-    </Alert>
-  )
+function manualClientNote(entry: CatalogEntry, detail: OAuthDiscoveryDetail): string {
+  if (detail.agentClient)
+    return `${entry.name} accepts only a Google OAuth client marked "Use this client for an AI-powered agent". In Google Cloud, create a Web application client with that option on, separate from the client people sign in to this instance with, give it the redirect URL below, enable the ${entry.name} MCP API in the same project, then paste its client ID and secret here.`
+  return `${entry.name} doesn't let apps register themselves (${detail.message}). Create an app in ${entry.name} yourself, then paste its client details here.`
 }
 
 export interface OAuthManualProps {
@@ -352,7 +336,7 @@ export function OAuthManual({ entry, detail, onSave }: OAuthManualProps) {
       }}
     >
       <p style={NOTE}>
-        {`${entry.name} doesn't let apps register themselves (${detail.message}). Create an app in ${entry.name} yourself, then paste its client details here.`}{' '}
+        {manualClientNote(entry, detail)}{' '}
         <AppLink href={entry.docs_url} external>
           {entry.name} docs
         </AppLink>

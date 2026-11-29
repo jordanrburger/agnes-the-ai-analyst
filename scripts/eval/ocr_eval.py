@@ -934,7 +934,7 @@ def main() -> int:
         try:
             return run(args.corpus, args.engine, args.out, args.lang, args.match, args.resume, args.batch)
         except CliFailed as exc:
-            raise SystemExit(str(exc))
+            raise SystemExit(str(exc)) from exc
     return score(args.corpus, args.hyp, args.json)
 
 

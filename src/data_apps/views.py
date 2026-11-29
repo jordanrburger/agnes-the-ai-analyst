@@ -32,13 +32,14 @@ DEFAULT_ROW_LIMIT = 1000
 HARD_MAX_ROW_LIMIT = 5000
 PARAMETER_TYPES = ("string", "number", "date")
 MAX_ACTIONS = 20
+MAX_SIGNAL_KINDS = 20
 MAX_ONE_OF = 100
 MAX_UI_TARGETS = 30
 UI_TARGET_KINDS = ("navigate", "open", "fill", "click")
 UI_KEYS = frozenset({"targets"})
 UI_TARGET_KEYS = frozenset({"name", "description", "kind", "parameters", "destructive", "tab"})
 MAX_IDENTITY_HEADERS = 10
-ACTION_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+ACTION_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 IDENTITY_FIELDS = ("email", "name", "id", "agent", "acting_as")
 
 _NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}")
@@ -209,6 +210,19 @@ class UiTargetDeclaration:
 
 
 @dataclass(frozen=True)
+class SignalKindDeclaration:
+    kind: str
+    label: str
+    description: str = ""
+
+    def public(self) -> dict[str, str]:
+        out = {"kind": self.kind, "label": self.label}
+        if self.description:
+            out["description"] = self.description
+        return out
+
+
+@dataclass(frozen=True)
 class ViewsDeclaration:
     views: tuple[ViewDeclaration, ...]
     tabs: tuple[TabDeclaration, ...]
@@ -217,6 +231,12 @@ class ViewsDeclaration:
     charts: tuple[ChartDeclaration, ...] = ()
     actions: tuple[ActionDeclaration, ...] = ()
     identity_headers: tuple[tuple[str, str], ...] = ()
+    signals: tuple[SignalKindDeclaration, ...] = ()
+    signals_source: str = ""
+
+    def get_signal_kind(self, kind: str) -> SignalKindDeclaration | None:
+        return next((s for s in self.signals if s.kind == kind), None)
+
     ui_targets: tuple[UiTargetDeclaration, ...] = ()
 
     def get_ui_target(self, name: str) -> UiTargetDeclaration | None:
@@ -579,6 +599,8 @@ def _parse_action(raw: Any) -> ActionDeclaration:
     read_only = raw.get("read_only", False)
     if not isinstance(read_only, bool):
         raise _invalid("action_invalid", action=name, field="read_only")
+    if method.upper() == "GET" and not read_only:
+        raise _invalid("action_get_requires_read_only", action=name)
     return ActionDeclaration(
         name=name,
         description=description,
@@ -588,6 +610,49 @@ def _parse_action(raw: Any) -> ActionDeclaration:
         tab=tab,
         read_only=read_only,
     )
+
+
+def _parse_signal_kind(raw: Any) -> SignalKindDeclaration:
+    if not isinstance(raw, dict):
+        raise _invalid("signal_kind_invalid", expected="each signal kind is an object")
+    kind = raw.get("kind")
+    if not isinstance(kind, str) or not _NAME.fullmatch(kind):
+        raise _invalid("signal_kind_invalid", field="kind")
+    label = _text(raw, "label", "signal_kind_invalid", MAX_LABEL_CHARS, kind=kind)
+    if not label:
+        raise _invalid("signal_kind_invalid", kind=kind, field="label")
+    description = _text(raw, "description", "signal_kind_invalid", MAX_DESCRIPTION_CHARS, kind=kind)
+    return SignalKindDeclaration(kind=kind, label=label, description=description)
+
+
+def _parse_signals(raw: Any, actions: tuple[ActionDeclaration, ...]) -> tuple[tuple[SignalKindDeclaration, ...], str]:
+    if raw is None:
+        return (), ""
+    source = ""
+    if isinstance(raw, dict):
+        unknown = sorted(str(k) for k in set(raw) - {"kinds", "source"})
+        if unknown:
+            raise _invalid("signals_invalid", keys=unknown, allowed=["kinds", "source"])
+        source = raw.get("source", "")
+        if not isinstance(source, str):
+            raise _invalid("signals_source_invalid", field="source")
+        raw = raw.get("kinds", [])
+    if source:
+        action = next((a for a in actions if a.name == source), None)
+        if action is None or not action.read_only:
+            raise _invalid("signals_source_invalid", source=source, expected="a declared action with read_only true")
+    return _parse_signal_kinds(raw), source
+
+
+def _parse_signal_kinds(raw: Any) -> tuple[SignalKindDeclaration, ...]:
+    if not isinstance(raw, list):
+        raise _invalid("views_file_invalid_shape", expected='"signals" is a list of kinds or {"kinds", "source"}')
+    if len(raw) > MAX_SIGNAL_KINDS:
+        raise _invalid("views_file_too_many_signal_kinds", max=MAX_SIGNAL_KINDS)
+    kinds = tuple(_parse_signal_kind(k) for k in raw)
+    if len({k.kind for k in kinds}) != len(kinds):
+        raise _invalid("signal_kind_duplicate")
+    return kinds
 
 
 def _parse_ui_target(raw: Any) -> UiTargetDeclaration:
@@ -708,6 +773,7 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
     identity_headers = _parse_identity_headers(data.get("identity_headers"))
     if actions and not identity_headers:
         raise _invalid("identity_headers_missing")
+    signals, signals_source = _parse_signals(data.get("signals"), actions)
     ui_targets = _parse_ui(data.get("ui"))
     tab_ids = {t.id for t in tabs}
     for kind, items in (
@@ -728,6 +794,8 @@ def parse_views_file(raw: str, *, max_bytes: int = VIEWS_FILE_MAX_BYTES) -> View
         charts=charts,
         actions=actions,
         identity_headers=identity_headers,
+        signals=signals,
+        signals_source=signals_source,
         ui_targets=ui_targets,
     )
 

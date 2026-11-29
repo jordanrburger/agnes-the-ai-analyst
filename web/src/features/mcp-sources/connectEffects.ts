@@ -148,10 +148,8 @@ export async function submit(
     }
 
     if (entry.auth_type === 'oauth') {
-      let signInRedirectUri: string | null = null
       try {
-        const client = await fx.client.registerOAuthClient(id)
-        if (client.google_sign_in_client) signInRedirectUri = client.redirect_uri ?? null
+        await fx.client.registerOAuthClient(id)
       } catch (e) {
         if (stale()) return
         const detail = oauthDiscoveryDetail(e)
@@ -168,7 +166,7 @@ export async function submit(
         return
       }
       if (stale()) return
-      fx.dispatch({ type: 'enable', entry, signInRedirectUri })
+      fx.dispatch({ type: 'enable', entry })
       await fx.onChanged()
       return
     }
@@ -188,7 +186,7 @@ export async function submit(
       return
     }
     if (stale()) return
-    fx.dispatch({ type: 'enable', entry, signInRedirectUri: null })
+    fx.dispatch({ type: 'enable', entry })
     await fx.onChanged()
   } catch (e) {
     if (!stale()) fx.dispatch({ type: 'fail', message: errorMessage(e, copy.GENERIC_FAILURE) })
@@ -205,7 +203,7 @@ export async function enable(fx: ConnectEffects, state: ConnectState, groups: Gr
     fx.dispatch({ type: 'fail', message: copy.PICK_A_GROUP })
     return
   }
-  const { entry, signInRedirectUri } = phase
+  const { entry } = phase
   const oauth = entry.auth_type === 'oauth'
   const stale = fx.beginRun()
   fx.dispatch({ type: 'start', cancelLeaving: false })
@@ -222,7 +220,6 @@ export async function enable(fx: ConnectEffects, state: ConnectState, groups: Gr
       sourceId: id,
       title: copy.enabledTitle(entry.name),
       lines: copy.enabledLines(names, oauth, state.allowWrites, outcome.discovery),
-      signInRedirectUri,
       oauth,
     })
     await fx.onChanged()
@@ -254,7 +251,7 @@ export async function saveManualClient(
   try {
     await fx.client.setOAuthClient(id, body)
     if (stale()) return
-    fx.dispatch({ type: 'enable', entry, signInRedirectUri: null })
+    fx.dispatch({ type: 'enable', entry })
     await fx.onChanged()
   } catch (e) {
     if (!stale()) fx.dispatch({ type: 'fail', message: errorMessage(e, copy.MANUAL_CLIENT_FAILED) })

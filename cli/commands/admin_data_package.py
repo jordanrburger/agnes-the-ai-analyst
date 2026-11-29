@@ -221,7 +221,7 @@ def quality_report_set(
         document = json.loads(raw)
     except json.JSONDecodeError as exc:
         typer.echo(f"Error: {file} is not valid JSON ({exc})", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from exc
     resp = api_put(f"/api/admin/data-packages/{pkg_id}/quality-report", json=document)
     if resp.status_code != 200:
         _fail(resp)

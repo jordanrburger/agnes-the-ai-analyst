@@ -1,9 +1,15 @@
-import { Button, Skeleton } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { ChevronRight, Sparkles } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import { AppLink, ListRow, clock, toDate } from '../../patterns'
 import { ConnectTile } from '../../patterns/ConnectTile'
-import { LandingCard, LandingGroup, LandingList, LandingRunRow } from '../../patterns/LandingPage'
+import {
+  LandingCard,
+  LandingGroup,
+  LandingList,
+  LandingRunRow,
+  LandingSkeletonRows,
+} from '../../patterns/LandingPage'
 import { SectionFailed } from '../../patterns/SectionEmpty'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { askInChat } from '../../patterns/askHandoff'
@@ -26,6 +32,7 @@ import {
   DAY_HEADING,
   NEEDS_EMPTY,
   NEEDS_SHOWN,
+  isUpkeep,
   canJoin,
   isExternal,
   needsYouMore,
@@ -180,12 +187,44 @@ export function NeedItemRow({
   now,
   opensRow = false,
   next = false,
+  lines = 1,
+  dense = false,
+  kind,
+  reveal = false,
+  ask,
 }: {
   item: DayItem
   now: Date
   opensRow?: boolean
   next?: boolean
+  lines?: 1 | 2
+  dense?: boolean
+  kind?: string
+  reveal?: boolean
+  ask?: { byline: ReactNode; title?: string; note?: ReactNode }
 }) {
+  const revealed = reveal && !ask ? ('hover' as const) : undefined
+  const asked = ask
+    ? {
+        byline: ask.byline,
+        title: ask.title ?? item.title,
+        note: ask.note,
+        sub: undefined,
+        meta: undefined,
+        actionReveal: undefined,
+      }
+    : {}
+  const withKind = (sub: ReactNode) =>
+    kind ? (
+      <>
+        <span className="landing-day__kind">{kind}</span>
+        {sub ? <> · {sub}</> : null}
+      </>
+    ) : (
+      sub
+    )
+  const markSize = dense ? 28 : 40
+  const rowSize = dense ? undefined : ('large' as const)
   const openDay = useOpenDayItem()
   const target =
     openDay && (item.kind === 'meeting' || item.kind === 'task')
@@ -197,12 +236,12 @@ export function NeedItemRow({
     const fact = meetingFact(item, now)
     return (
       <ListRow
-        size="large"
+        size={rowSize}
         {...target}
         mark={<TimeColumn start={item.start} end={item.end} live={!!join} allDay={item.allDay} />}
         title={item.title}
-        sub={item.context}
-        clamp={1}
+        sub={withKind(item.context)}
+        clamp={lines}
         meta={fact ? <FactBadge fact={fact} /> : undefined}
         action={
           join || prepare ? (
@@ -229,52 +268,65 @@ export function NeedItemRow({
     ]
     return (
       <ListRow
-        size="large"
-        mark={<IssueStage stage={item.stage} label={STAGE_WORD[item.stage]} />}
+        size={rowSize}
+        mark={
+          dense || lines === 2 ? (
+            <span className="landing-day__mark-box">
+              <IssueStage stage={item.stage} label={STAGE_WORD[item.stage]} />
+            </span>
+          ) : (
+            <IssueStage stage={item.stage} label={STAGE_WORD[item.stage]} />
+          )
+        }
         title={item.title}
-        sub={sub.filter(Boolean).join(' · ')}
-        clamp={1}
+        sub={withKind(sub.filter(Boolean).join(' · '))}
+        clamp={lines}
         meta={fact ? <FactBadge fact={fact} /> : undefined}
         {...target}
         action={item.stage === 'in_review' ? undefined : <HelpButton task={item} />}
         actionReveal="hover"
         trailing={item.stage === 'in_review' ? chevron : undefined}
+        {...asked}
       />
     )
   }
   if (item.kind === 'inbox' || item.kind === 'signal') {
     const mark =
       item.kind === 'inbox' ? (
-        <InboxMark kind={item.item.kind} targetType={item.item.target_type} size={40} />
+        <InboxMark kind={item.item.kind} targetType={item.item.target_type} size={markSize} />
       ) : (
-        <InboxMark kind="admin_queue" targetType={item.signal.key} size={40} />
+        <InboxMark kind="admin_queue" targetType={item.signal.key} size={markSize} />
       )
     const action = <ActionButton action={item.action} name={item.title} />
     return opensRow ? (
       <ListRow
-        size="large"
+        size={rowSize}
         href={item.action.href}
         mark={mark}
         title={item.title}
-        sub={item.context}
-        clamp={1}
+        sub={withKind(item.context)}
+        clamp={lines}
         action={action}
+        actionReveal={revealed}
+        {...asked}
       />
     ) : (
       <ListRow
-        size="large"
+        size={rowSize}
         mark={mark}
         title={item.title}
-        sub={item.context}
-        clamp={1}
+        sub={withKind(item.context)}
+        clamp={lines}
         action={action}
+        actionReveal={revealed}
+        {...asked}
       />
     )
   }
   const mark = (
     <AgentAvatar
       seed={item.agent.id}
-      size={40}
+      size={markSize}
       kind={item.agent.is_default ? 'default' : 'named'}
       look={item.agent.avatar}
       state={AVATAR_STATE[agentStatus(item.agent).tone]}
@@ -283,48 +335,40 @@ export function NeedItemRow({
   if (opensOnly(item.action))
     return (
       <ListRow
-        size="large"
+        size={rowSize}
         href={item.action.href}
         mark={mark}
         title={item.title}
-        sub={item.context}
-        clamp={1}
+        sub={withKind(item.context)}
+        clamp={lines}
         trailing={chevron}
+        {...asked}
       />
     )
   const action = <ActionButton action={item.action} name={item.title} />
   return opensRow ? (
     <ListRow
-      size="large"
+      size={rowSize}
       href={item.action.href}
       mark={mark}
       title={item.title}
-      sub={item.context}
-      clamp={1}
+      sub={withKind(item.context)}
+      clamp={lines}
       action={action}
+      actionReveal={revealed}
+      {...asked}
     />
   ) : (
     <ListRow
-      size="large"
+      size={rowSize}
       mark={mark}
       title={item.title}
-      sub={item.context}
-      clamp={1}
+      sub={withKind(item.context)}
+      clamp={lines}
       action={action}
+      actionReveal={revealed}
+      {...asked}
     />
-  )
-}
-
-function LoadingRows() {
-  return (
-    <div className="landing-day__loading" aria-busy="true" aria-label="Loading">
-      {[0, 1].map((i) => (
-        <div key={i} className="landing-day__skeleton">
-          <Skeleton className="landing-day__skeleton-mark" />
-          <Skeleton className="landing-day__skeleton-line" />
-        </div>
-      ))}
-    </div>
   )
 }
 
@@ -371,7 +415,7 @@ export function ConnectedSoon({ group }: { group: DayGroup }) {
 function GroupBody({ group, now, onRetry }: { group: DayGroup; now: Date; onRetry?: () => void }) {
   if (group.state === 'not-offered' || group.state === 'not-connected' || group.state === 'expired')
     return <ConnectGroupTile group={group} />
-  if (group.state === 'loading') return <LoadingRows />
+  if (group.state === 'loading') return <LandingSkeletonRows rows={2} />
   if (group.state === 'error')
     return (
       <SectionFailed
@@ -429,33 +473,44 @@ export function NeedsYouCard({
   now = new Date(),
   onRetry,
 }: {
-  group: DayGroup & { counts?: NeedCounts; agentsFailed?: boolean; inboxTotal?: number }
+  group: DayGroup & {
+    counts?: NeedCounts
+    agentsFailed?: boolean
+    inboxTotal?: number
+    fixing?: number
+  }
   total?: number
   now?: Date
   onRetry?: () => void
 }) {
   const monitoring = useMonitoringHome()
-  const count = group.state === 'ready' ? (total ?? group.items.length) : 0
-  const shown = group.state === 'ready' ? group.items.map((item) => named(item, monitoring)) : []
+  const mine = group.state === 'ready' ? group.items.filter((item) => !isUpkeep(item)) : []
+  const count = group.state === 'ready' ? (total ?? mine.length) : 0
+  const shown = mine.map((item) => named(item, monitoring))
   const more = group.counts ? needsYouMore(group.counts, shown, group.inboxTotal) : []
-  const calm = group.state === 'ready' && shown.length === 0 && !group.agentsFailed
+  const upkeep =
+    group.state === 'ready' && ((group.counts?.signal ?? 0) > 0 || (group.fixing ?? 0) > 0)
+  const calm = group.state === 'ready' && count === 0 && shown.length === 0 && !group.agentsFailed
   return (
     <LandingCard
       id={NEEDS_ID}
       title="Needs you"
       count={count || undefined}
       empty={calm ? NEEDS_EMPTY.title : undefined}
+      link={upkeep ? { label: 'Needs fixing', href: '/inbox' } : undefined}
     >
       {group.agentsFailed && (
         <SectionFailed title="Your agents could not be loaded." onRetry={onRetry} />
       )}
-      {group.state === 'ready' && shown.length === 0 ? null : group.state === 'ready' ? (
+      {group.state === 'ready' ? (
         <>
-          <LandingList label="Needs you" actions="hover" shown={NEEDS_SHOWN}>
-            {shown.map((item) => (
-              <NeedItemRow key={item.id} item={item} now={now} opensRow />
-            ))}
-          </LandingList>
+          {shown.length > 0 && (
+            <LandingList label="Needs you" actions="hover" shown={NEEDS_SHOWN}>
+              {shown.map((item) => (
+                <NeedItemRow key={item.id} item={item} now={now} opensRow />
+              ))}
+            </LandingList>
+          )}
           {more.length > 0 && (
             <p className="landing-card__more-row">
               {more.map((link) => (
@@ -510,7 +565,7 @@ export function TodayCard({
           {runsShown && (
             <LandingGroup title="Agent runs">
               {runs === undefined ? (
-                <LoadingRows />
+                <LandingSkeletonRows rows={2} />
               ) : runs === null ? (
                 <GroupBody
                   group={{

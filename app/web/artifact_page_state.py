@@ -29,6 +29,7 @@ READER_MENU_ITEM_META: dict[str, tuple[str, str]] = {
     "versions": ("read", "Version history"),
     "markdown": ("read", "Download Markdown"),
     "xlsx": ("read", "Download xlsx"),
+    "nearby": ("read", "Nearby artifacts"),
     "chat": ("ai", "Ask {brand} / {brand} chat"),
     "copy_for_ai": ("ai", "Copy for an AI assistant"),
     "about": ("footer", "About artifacts"),
@@ -130,6 +131,36 @@ def artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] | 
     return rows
 
 
+def artifact_sharing(pub: dict, repo: Any, *, manage: bool, public_links: bool) -> dict | None:
+    from app.artifacts import access as pub_access
+    from app.auth.system_users import is_brain_artifact
+    from src.repositories import RequiresPostgresBackend, artifacts_repo
+
+    if is_brain_artifact(pub):
+        from src.brain_pages.access import brain_sharing
+
+        found = brain_sharing(str(pub["id"]))
+        return {**found, "people": 0 if manage else None} if found["level"] == "groups" else found
+    if pub_access.public_link_active(pub) and public_links:
+        return {"level": "public"}
+    if pub_access.everyone_column_active(pub):
+        return {"level": "everyone"}
+    try:
+        shared = [g for g in artifact_shared_with(repo, pub["id"]) if not g.get("ended")]
+        groups = [g for g in shared if not g.get("is_everyone")]
+        people = sum(1 for g in artifacts_repo().user_grants_for(pub["id"]) if not g.get("ended"))
+    except RequiresPostgresBackend:
+        return None
+    except Exception:
+        logger.exception("sharing lookup failed for artifact=%s", pub.get("id"))
+        return None
+    if any(g.get("is_everyone") for g in shared):
+        return {"level": "everyone"}
+    if not groups and not people:
+        return {"level": "private"}
+    return {"level": "groups", "groups": [str(g["name"]) for g in groups], "people": people if manage else None}
+
+
 def summary_ai_available() -> bool:
     from src.artifacts.summaries import model_info
 
@@ -150,16 +181,21 @@ def reader_menu_item_hint(key: str, *, pub: dict, brand: str) -> str | None:
         return "Shown to readers who may comment"
     if key == "chat":
         return f"Ask {brand} when it is on for this document, otherwise Open in {brand} chat"
+    if key == "nearby":
+        return "Shown to signed-in readers who can open this artifact's page"
     return None
 
 
 def reader_menu_items_context(pub: dict, brand: str) -> list[dict]:
+    from app.switches import switch_value
     from src.artifacts.reader_menu import READER_MENU_ITEMS
 
     hidden = set(pub.get("reader_menu_hidden") or [])
     items = []
     for key in READER_MENU_ITEMS:
         if key == "xlsx" and pub.get("content_kind") != "sheet":
+            continue
+        if key == "nearby" and not switch_value("better_search"):
             continue
         group, _ = READER_MENU_ITEM_META[key]
         items.append(

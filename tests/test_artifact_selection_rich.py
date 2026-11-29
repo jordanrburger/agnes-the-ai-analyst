@@ -78,7 +78,7 @@ class _Live:
     def require_person_session(self, artifact, viewer, http_request):
         self.session_checks.append(http_request.state.chat_session_id)
 
-    def refresh_viewer(self, artifact, *, viewer, http_request=None):
+    def refresh_viewer(self, artifact, *, viewer, http_request=None, join_running=True):
         self.refreshes += 1
         return {"results": {}}
 

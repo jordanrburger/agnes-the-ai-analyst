@@ -1,8 +1,8 @@
 import { AppLink } from '../../../patterns/AppLink'
-import { StateView, type QueryLike } from '../../../patterns'
+import { LoadFailed, StateView, type FailedQuery, type QueryLike } from '../../../patterns'
 import { SectionCard } from '../../../patterns/SectionCard'
 import type { WalletOverview } from '../api/overview'
-import { errorText, isNotFound, readableCode } from '../format'
+import { isNotFound, readableCode } from '../format'
 import { AsOf, DOCUMENTATION_PATH, MetricLabel, money, utcText } from '../ui'
 import { AttentionQueue, RecentActivity } from './AttentionQueue'
 import { FundingGuidance } from './FundingGuidance'
@@ -39,7 +39,7 @@ function unknownText(reason: string | null | undefined, texts: Record<string, st
   return reason ? `Unknown (${texts[reason] ?? readableCode(reason)})` : 'Unknown'
 }
 
-export function OverviewState({ overview }: { overview: QueryLike<WalletOverview> }) {
+export function OverviewState({ overview }: { overview: QueryLike<WalletOverview> & FailedQuery }) {
   if (overview.isPending) return <StateView state="loading" message="Loading wallet…" />
   if (isNotFound(overview.error))
     return (
@@ -54,9 +54,7 @@ export function OverviewState({ overview }: { overview: QueryLike<WalletOverview
         </AppLink>
       </div>
     )
-  return (
-    <StateView state="failed" message={'Failed to load the wallet: ' + errorText(overview.error)} />
-  )
+  return <LoadFailed what="the wallet" query={overview} />
 }
 
 function ReconciliationCard({ overview }: { overview: WalletOverview }) {
@@ -151,7 +149,7 @@ function Metrics({ overview }: { overview: WalletOverview }) {
 }
 
 export interface OverviewPanelProps {
-  overview: QueryLike<WalletOverview>
+  overview: QueryLike<WalletOverview> & FailedQuery
   canChat?: boolean
 }
 

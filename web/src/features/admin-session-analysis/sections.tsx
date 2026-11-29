@@ -5,6 +5,7 @@ import {
   FactList,
   KpiTiles,
   Note,
+  LoadFailed,
   StateView,
   TimeRange,
   ViewTabs,
@@ -419,12 +420,7 @@ function hierarchyBody(ctx: PageContext): ReactNode {
   if (taxonomy.isPending)
     return <StateView state="loading" message="Loading the Conversation Taxonomy…" />
   if (taxonomy.isError || !index)
-    return (
-      <StateView
-        state="failed"
-        message="Could not load the Conversation Taxonomy. Reload the page to try again."
-      />
-    )
+    return <LoadFailed what="the Conversation Taxonomy" query={taxonomy} />
   return (
     <>
       <FactList layout="grid" facts={taxonomyFacts(index, ctx.topics.data)} />
@@ -493,9 +489,10 @@ function hierarchySections(summary: Summary, ctx: PageContext): DetailSection[] 
           onOpen={ctx.onOpenNode}
         />
       ) : ctx.taxonomy.isError ? (
-        <StateView
-          state="failed"
-          message="Could not load what changed, because the Conversation Taxonomy did not load. Reload the page to try again."
+        <LoadFailed
+          what="what changed"
+          query={ctx.taxonomy}
+          reason="The Conversation Taxonomy didn't load."
         />
       ) : (
         <StateView state="loading" message="Loading what changed…" />
@@ -674,7 +671,7 @@ function auditSections(ctx: PageContext): DetailSection[] {
       body: audit.isPending ? (
         <StateView state="loading" message="Loading the audit…" />
       ) : audit.isError ? (
-        <StateView state="failed" message="Failed to load the audit." />
+        <LoadFailed what="the audit" query={audit} />
       ) : (
         <AuditTiles audit={audit.data} />
       ),

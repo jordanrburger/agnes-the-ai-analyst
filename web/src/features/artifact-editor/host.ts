@@ -15,13 +15,13 @@ export interface EditorHost {
   onComments?: () => void
   onLeave?: (reason: 'discarded' | 'fallback') => void
   onExit?: (scrollTop: number) => void
-  onPublished?: () => void
+  onPublished?: (version: number | null) => void
 }
 
 export interface EditorCaret extends QuoteSelector {
   edge?: 'start' | 'end'
   key?: string
-  format?: 'bold' | 'italic'
+  format?: 'bold' | 'italic' | 'select'
   scrollTop?: number
 }
 

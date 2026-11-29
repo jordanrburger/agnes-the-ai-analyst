@@ -1,5 +1,6 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRouter, useRouterState } from '@tanstack/react-router'
 import {
   lazy,
   Suspense,
@@ -31,20 +32,28 @@ import { definitionProblems, staleBaseHead } from '../definitionCheck'
 import type { DesignerAbout, DesignerDock } from '../DesignerBubble'
 import { diagramModel, WORKFLOW_LANES, type ActionInfo } from '../diagram'
 import { workflowError } from '../errors'
-import { ALL_OF, DSL_KEY, LIST_KEY, READINESS_ALL, SHOW_KEY } from '../keys'
-import { APP_JOB, isObj } from '../present'
+import { ALL_OF, DSL_KEY, LIST_KEY, READINESS_ALL, READINESS_KEY, SHOW_KEY } from '../keys'
+import { APP_JOB, isObj, str } from '../present'
 import { useAppJobChoices, useServiceAppNames } from '../ServiceJobPicker'
-import type { Definition, WorkflowShow } from '../types'
+import { useConnectionTools, useProviderConnections } from './useConnectionTools'
+import type { Definition, EditorField, WorkflowShow } from '../types'
 import { useBindingEditor } from './BindingsSection'
+import { useAgentDataChoices } from './agentData'
 import { EditBar, type EditBarFold } from './EditBar'
 import { contractMap, destinationChanged, stepsOf, titleOf } from './ops'
-import { placeIssues, problemMarks, sentence } from './problems'
+import { agentToolProviders, toolGaps, toolIssues, unboundProviders } from './agentTools'
+import { notYetTouched, placeIssues, problemMarks, sentence, settingsIssue } from './problems'
 import { SaveVersionDialog } from './SaveVersionDialog'
+import { readinessByStep, withReadinessMarks } from './readinessMarks'
 import { StepPanel, targetKey, type PanelTarget } from './StepPanel'
+import { AGENT_ANSWERS_KEY, agentAnswerCosts } from './stepBudget'
 import { useStructure } from './StructureSection'
 import { useDesignerBridge, type DesignerBridge } from './useDesignerBridge'
+import { useBoundNames } from '../boundNames'
+import { useReportWorkingCopy } from '../workingCopy'
 import { useWorkflowEditor, type EditorStart } from './useWorkflowEditor'
 import { useYamlHandover } from './YamlView'
+import { useDesignerBeside } from '../WorkflowDesigner'
 
 const FlowDiagram = lazy(() =>
   import('../../../patterns/FlowDiagram').then((module) => ({ default: module.FlowDiagram })),
@@ -56,10 +65,24 @@ const FULL_ROW_MIN = 560
 const SHORT_ROW_MIN = 360
 const PANEL_COVER = 416
 const CANVAS_MIN = 520
+const PANEL_CANVAS_CHROME = 200
+const PANEL_CANVAS_MIN = 640
 
 function foldAt(width: number): EditBarFold {
   if (width === 0 || width >= FULL_ROW_MIN) return 'none'
   return width >= SHORT_ROW_MIN ? 'yaml' : 'all'
+}
+
+function useViewportHeight(): number {
+  const [height, setHeight] = useState(() =>
+    typeof window === 'undefined' ? 0 : window.innerHeight,
+  )
+  useEffect(() => {
+    const measure = () => setHeight(window.innerHeight)
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [])
+  return height
 }
 
 function headOf(show: WorkflowShow): number | null {
@@ -74,7 +97,6 @@ export interface ShownVersion {
 export interface EditingHeader {
   title: string
   badges?: ReactNode
-  meta?: ReactNode
   description: string
   actions?: ReactNode
 }
@@ -105,6 +127,7 @@ export function useDiagramEditor({
   isOwner,
   canActivate,
   onSaved,
+  onActivate,
   onEditAsYaml,
   clearedStep = null,
   designing = false,
@@ -119,13 +142,15 @@ export function useDiagramEditor({
   mayEdit: boolean
   isOwner: boolean
   canActivate: boolean
-  onSaved: (version: number) => void
+  onSaved: (version: number, activating?: boolean) => void
+  onActivate?: (version: number) => void
   onEditAsYaml?: (start: Required<EditStart>) => void
   clearedStep?: string | null
   designing?: boolean
   onDesignerProposed?: () => void
   onDesignerSaved?: (version: number | null) => void
 }): DiagramEditorView {
+  const beside = useDesignerBeside()
   const client = useMemo(() => workflowsApi(api), [api])
   const queryClient = useQueryClient()
   const forms = useFormSections()
@@ -133,6 +158,11 @@ export function useDiagramEditor({
   const id = show.artifact_id
   const instance = show.instance === true
   const [target, setTarget] = useState<PanelTarget | null>(null)
+  const router = useRouter()
+  const wantsSettings = useRouterState({
+    select: (state) => (state.location.search as Record<string, unknown>).panel === 'settings',
+  })
+  const viewport = useViewportHeight()
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
   const width = useElementWidth(frame)
   const fold = foldAt(width)
@@ -140,6 +170,23 @@ export function useDiagramEditor({
   const panelBox = useRef<HTMLDivElement | null>(null)
   const [paneHost, setPaneHost] = useState<HTMLDivElement | null>(null)
   const host = useMemo(() => ({ element: paneHost }), [paneHost])
+  useEffect(() => {
+    if (!paneHost) return
+    const place = () => {
+      const canvas = paneHost.querySelector('.flow-diagram__canvas')
+      const top = canvas
+        ? Math.max(
+            0,
+            Math.round(canvas.getBoundingClientRect().top - paneHost.getBoundingClientRect().top),
+          )
+        : 0
+      paneHost.style.setProperty('--pane-top', `${top}px`)
+    }
+    place()
+    const watch = new ResizeObserver(place)
+    watch.observe(paneHost)
+    return () => watch.disconnect()
+  }, [paneHost])
   const [dock, setDock] = useState<DesignerDock | null>(null)
   const opened = target ? targetKey(target) : null
   const overlaid = !stacked && opened !== null
@@ -171,8 +218,14 @@ export function useDiagramEditor({
     start,
     scopeFor: target?.kind === 'step' ? [target.name] : [],
     enabled: editing || designing,
+    persist: id,
   })
+  const restoredCopy = editor.restored
+  useEffect(() => {
+    if (restoredCopy) toast.info('Your unsaved changes are back from before the page reloaded.')
+  }, [restoredCopy])
   const live = editing || editor.dirty
+  useReportWorkingCopy(id, editor.dirty)
   const { rebase, flush, restart } = editor
   const handOver = useCallback(
     (next: Required<EditStart>) => {
@@ -209,12 +262,18 @@ export function useDiagramEditor({
     onDirtyChange(DIRTY_ID, editor.dirty)
   }, [onDirtyChange, editor.dirty])
 
+  const agentAnswers = useQuery({
+    queryKey: AGENT_ANSWERS_KEY,
+    queryFn: () => agentAnswerCosts(api),
+    enabled: !instance,
+    staleTime: 60_000,
+    retry: false,
+  })
   const dsl = useQuery({
     queryKey: DSL_KEY(instance && mayEdit),
     queryFn: () => client.dsl(instance && mayEdit),
     staleTime: 5 * 60_000,
     retry: false,
-    enabled: live || target !== null,
   })
   const catalogue = dsl.data?.editor ?? undefined
   const contracts = useMemo(() => contractMap(dsl.data?.contracts), [dsl.data])
@@ -230,9 +289,10 @@ export function useDiagramEditor({
         : (preview?.definition as Definition | undefined)
   const fromPreview = live && preview !== null && definition === preview.definition
   const scope = fresh ? preview.scope : undefined
+  const nextRuns = fresh ? preview.next_runs : undefined
   const panelPreview = useMemo(
-    () => (definition ? { definition, scope } : null),
-    [definition, scope],
+    () => (definition ? { definition, scope, nextRuns } : null),
+    [definition, scope, nextRuns],
   )
   const bindingEditor = useBindingEditor({
     api,
@@ -242,6 +302,7 @@ export function useDiagramEditor({
     schema: dsl.data?.json_schema ?? undefined,
   })
   const appNames = useServiceAppNames(client, instance)
+  const boundNames = useBoundNames(api, target?.kind === 'settings' ? definition : null)
   const actions = useMemo(
     () =>
       new Map(
@@ -272,12 +333,74 @@ export function useDiagramEditor({
         : ''
       : null
   const appJobs = useAppJobChoices(client, show, jobApp)
-  const placed = useMemo(
-    () =>
-      model && preview && fromPreview ? placeIssues(model, preview.errors, steps, catalogue) : [],
-    [model, preview, fromPreview, steps, catalogue],
+  const connectionTools = useConnectionTools(client, definition, live && !instance)
+  const openCall =
+    openBody !== undefined ? contracts.get(str(openBody.call) || str(openBody.action)) : undefined
+  const readsData =
+    !instance &&
+    openBody !== undefined &&
+    (('agent' in openBody &&
+      (catalogue?.kinds.agent?.fields ?? []).some(
+        (field: EditorField) => field.control === 'data_sources',
+      )) ||
+      (openCall?.inputs ?? []).some((input) => input.control === 'code'))
+  const dataSources = useAgentDataChoices(api, readsData)
+  const checksTools = live && !instance && isOwner
+  const toolProviders = useMemo(
+    () => agentToolProviders(catalogue, contracts),
+    [catalogue, contracts],
   )
-  const marks = useMemo(() => (model ? problemMarks(model, placed) : {}), [model, placed])
+  const probed = useProviderConnections(
+    client,
+    checksTools && fromPreview && definition ? unboundProviders(toolProviders, definition) : [],
+  )
+  const toolGapsNow = useMemo(
+    () =>
+      checksTools && fromPreview
+        ? toolGaps(toolProviders, contracts, definition, connectionTools, probed)
+        : undefined,
+    [checksTools, fromPreview, toolProviders, contracts, definition, connectionTools, probed],
+  )
+  const found = useMemo(
+    () =>
+      model && preview && fromPreview
+        ? placeIssues(
+            model,
+            [
+              ...preview.errors,
+              ...(toolGapsNow ? toolIssues(model, steps, contracts, toolGapsNow) : []),
+            ],
+            steps,
+            catalogue,
+          )
+        : [],
+    [model, preview, fromPreview, steps, catalogue, toolGapsNow, contracts],
+  )
+  const [saveTried, setSaveTried] = useState(false)
+  const unsaved = editor.dirty
+  useEffect(() => {
+    if (!unsaved) setSaveTried(false)
+  }, [unsaved])
+  const held = useMemo(
+    () => notYetTouched(found, saveTried ? new Set<string>() : editor.ownInserts, editor.laterOps),
+    [found, saveTried, editor.ownInserts, editor.laterOps],
+  )
+  const placed = useMemo(
+    () => (held.size === 0 ? found : found.filter((entry) => !held.has(entry.id))),
+    [found, held],
+  )
+  const readinessVersion = live ? editor.base : (shown?.version ?? null)
+  const readiness = useQuery({
+    queryKey: READINESS_KEY(id, false, readinessVersion),
+    queryFn: () => client.readiness(id, false, readinessVersion),
+    enabled: mayEdit && id !== '' && readinessVersion !== null,
+    retry: false,
+  })
+  const readinessSteps = useMemo(() => readinessByStep(readiness.data?.checks), [readiness.data])
+  const marks = useMemo(
+    () => (model ? withReadinessMarks(model, problemMarks(model, placed), readinessSteps) : {}),
+    [model, placed, readinessSteps],
+  )
   const changed = bridge.highlighted
   const highlighted = useMemo(() => {
     if (!model || changed.size === 0) return undefined
@@ -301,24 +424,32 @@ export function useDiagramEditor({
   useEffect(() => {
     if (target?.kind === 'step' && definition && !steps.has(target.name)) setTarget(null)
   }, [target, definition, steps])
+  const settled = model !== null
+  useEffect(() => {
+    if (!wantsSettings || !settled) return
+    setTarget({ kind: 'settings' })
+    const { pathname, searchStr } = router.state.location
+    const params = new URLSearchParams(searchStr)
+    params.delete('panel')
+    const rest = params.toString()
+    void router.navigate({ href: rest ? `${pathname}?${rest}` : pathname, replace: true })
+  }, [wantsSettings, settled, router])
 
   const selectedNode = useMemo(() => {
     if (!model || !target) return null
-    if (target.kind === 'workflow') return model.nodes[0]?.id ?? null
-    let fallback: string | null = null
-    for (const [node, meta] of model.info) {
-      if (meta.stepKey !== target.name) continue
-      if ((meta.gate === true) === (target.focus === 'approval')) return node
-      fallback ??= node
-    }
-    return fallback
+    if (target.kind === 'start') return model.nodes[0]?.id ?? null
+    if (target.kind === 'settings') return null
+    const drawn = new Set(model.nodes.map((node) => node.id))
+    for (const [node, meta] of model.info)
+      if (meta.stepKey === target.name && !meta.gate && drawn.has(node)) return node
+    return null
   }, [model, target])
 
   const open = useCallback(
     (node: string) => {
       if (!model) return
       if (node === model.nodes[0]?.id) {
-        select({ kind: 'workflow' })
+        select({ kind: 'start' })
         return
       }
       const meta = model.info.get(node)
@@ -337,6 +468,7 @@ export function useDiagramEditor({
     instance,
     forms,
     select,
+    connectionTools,
   })
 
   const refresh = () => {
@@ -346,15 +478,24 @@ export function useDiagramEditor({
     void queryClient.invalidateQueries({ queryKey: LIST_KEY })
   }
   const save = useMutation({
-    mutationFn: ({ yaml, base, note }: { yaml: string; base: number; note: string }) =>
-      client.saveVersion(id, yaml, base, note || null),
+    mutationFn: ({
+      yaml,
+      base,
+      note,
+    }: {
+      yaml: string
+      base: number
+      note: string
+      activate: boolean
+    }) => client.saveVersion(id, yaml, base, note || null),
     meta: { errorShownInline: true },
-    onSuccess: (saved) => {
+    onSuccess: (saved, { activate }) => {
       toast.success(savedText(saved.version_number, show.active_version, canActivate))
       refresh()
       setSaving(false)
       restart({ head: saved.version_number, from: saved.version_number })
-      onSaved(saved.version_number)
+      onSaved(saved.version_number, activate && onActivate !== undefined)
+      if (activate) onActivate?.(saved.version_number)
     },
     onError: async (error, { yaml }) => {
       if (definitionProblems(error, yaml)) {
@@ -381,7 +522,7 @@ export function useDiagramEditor({
     },
   })
 
-  const errors = fromPreview ? (preview?.errors.length ?? 0) : 0
+  const errors = fromPreview ? placed.length : 0
   const unchanged =
     preview !== null && preview.changes.steps.length === 0 && preview.changes.other.length === 0
   const saveBlocked = save.isPending
@@ -390,13 +531,16 @@ export function useDiagramEditor({
       ? 'Your changes could not be checked. Try again first.'
       : !preview || editor.checking
         ? 'Checking your changes…'
-        : errors > 0
+        : errors > 0 && held.size === 0
           ? `Fix the ${pluralize(errors, 'problem')} first.`
           : unchanged
             ? `Change something first: this is the same as version ${editor.base}.`
             : null
 
   const titles = editor.titles
+  const panelMin = useRef(0)
+  if (opened !== null) panelMin.current = Math.max(PANEL_CANVAS_MIN, viewport - PANEL_CANVAS_CHROME)
+  const canvasMin = Math.max(CANVAS_MIN, panelMin.current)
   const items: NoteItem[] = []
   if (editor.replayed) {
     const count = editor.conflicts.length
@@ -432,16 +576,25 @@ export function useDiagramEditor({
     })
   }
   for (const entry of placed) {
-    if (entry.atField) continue
+    const inSettings = entry.step === null && settingsIssue(entry.key)
+    if (entry.atField && !inSettings) continue
     const step = entry.step
     items.push({
       id: `problem:${entry.id}`,
       tone: 'danger',
       title: entry.text,
-      detail: step ? `In the step “${titleOf(titles, step)}”.` : undefined,
+      detail: step
+        ? `In the step “${titleOf(titles, step)}”.`
+        : inSettings
+          ? entry.key.startsWith('bindings.')
+            ? 'In the workflow settings, under Used values.'
+            : 'In the workflow settings.'
+          : undefined,
       action: step
         ? { label: 'Show the step', onClick: () => select({ kind: 'step', name: step }) }
-        : undefined,
+        : inSettings
+          ? { label: 'Open settings', onClick: () => select({ kind: 'settings' }) }
+          : undefined,
     })
   }
   for (const [index, warning] of (fromPreview ? (preview?.warnings ?? []) : []).entries()) {
@@ -484,15 +637,18 @@ export function useDiagramEditor({
           edges={model.edges}
           lanes={instance ? undefined : WORKFLOW_LANES}
           wrap
+          stack={beside}
           selectedId={selectedNode}
           onOpen={open}
           insertMenu={live ? structure.insertMenu : undefined}
           cardMenu={live ? structure.cardMenu : undefined}
-          problems={live ? marks : undefined}
+          moveTargets={live ? structure.moveTargets : undefined}
+          onMove={live ? structure.onMove : undefined}
+          problems={live || readinessSteps.size > 0 ? marks : undefined}
           highlighted={live ? highlighted : undefined}
           coveredRight={overlaid ? PANEL_COVER : 0}
           onBackgroundClick={overlaid ? () => select(null) : undefined}
-          minHeight={stacked ? 0 : CANVAS_MIN}
+          minHeight={stacked ? 0 : canvasMin}
         />
       </Suspense>
     )
@@ -501,12 +657,19 @@ export function useDiagramEditor({
         key={targetKey(target)}
         overlay={!stacked}
         target={target}
-        editor={{ preview: panelPreview, revision: editor.revision, apply: editor.apply }}
+        editor={{
+          preview: panelPreview,
+          revision: editor.revision,
+          apply: editor.apply,
+          applyGroup: editor.applyGroup,
+          applyTogether: editor.applyTogether,
+        }}
         catalogue={catalogue}
         contracts={contracts}
         placed={placed}
         forms={forms}
         structure={live ? structure.panel(target) : undefined}
+        menu={live && target.kind === 'step' ? structure.stepActions(target.name) : undefined}
         catalogueState={dsl.isPending ? 'pending' : dsl.isError ? 'failed' : 'ready'}
         onRetryCatalogue={() => void dsl.refetch()}
         onClose={() => setTarget(null)}
@@ -515,6 +678,13 @@ export function useDiagramEditor({
         readOnly={!live}
         instance={instance}
         appJobs={appJobs}
+        problemChecks={target.kind === 'step' ? readinessSteps.get(target.name) : undefined}
+        onOpenSettings={() => select({ kind: 'settings' })}
+        connectionTools={connectionTools}
+        toolGaps={toolGapsNow}
+        agentAnswers={agentAnswers.data}
+        dataSources={readsData ? dataSources : undefined}
+        boundNames={boundNames}
       />
     ) : null
     body = stacked ? (
@@ -528,7 +698,7 @@ export function useDiagramEditor({
       </div>
     ) : (
       <PaneHostContext.Provider value={host}>
-        <div ref={setPaneHost} className="tw:relative tw:min-w-0 tw:overflow-hidden">
+        <div ref={setPaneHost} className="tw:relative tw:min-w-0 tw:overflow-clip">
           {diagram}
           {paneHost ? panel : null}
         </div>
@@ -547,7 +717,15 @@ export function useDiagramEditor({
       onUndo={editor.undo}
       onRedo={editor.redo}
       onCancel={cancel}
+      onSettings={() => select({ kind: 'settings' })}
       onSave={() => {
+        if (held.size > 0) {
+          setSaveTried(true)
+          toast.warning(
+            `Nothing was saved: the steps you added still have ${pluralize(held.size, 'problem')}. ${pluralWord(held.size, 'It is', 'They are')} marked now.`,
+          )
+          return
+        }
         setSaveError(undefined)
         setSaving(true)
       }}
@@ -560,10 +738,16 @@ export function useDiagramEditor({
           ? `Starting from version ${editor.from}`
           : `Changes to version ${editor.base}`,
         badges:
-          errors > 0 ? (
-            <StatusMark tone="failed" label={pluralize(errors, 'problem')} />
+          errors > 0 || (editor.checking && preview) ? (
+            <>
+              {errors > 0 ? (
+                <StatusMark tone="failed" label={pluralize(errors, 'problem')} />
+              ) : null}
+              {editor.checking && preview ? (
+                <StatusMark tone="running" label="Checking your changes…" />
+              ) : null}
+            </>
           ) : undefined,
-        meta: editor.checking && preview ? 'Checking your changes…' : undefined,
         description: startsOlder
           ? `Saving adds a version after version ${editor.base}. Select a step to change it.`
           : `Select a step or the start to change it. Saving adds a new version; nothing runs until ${canActivate ? 'you activate' : 'the owner activates'} it.`,
@@ -571,18 +755,24 @@ export function useDiagramEditor({
       }
     : null
 
-  const lead = changing ? (
-    <>
-      {stacked ? bar : null}
-      {items.length > 0 ? (
-        <Note
-          heading={errors > 0 ? 'Fix these before saving' : undefined}
-          items={byUrgency(items)}
-        />
-      ) : null}
-    </>
-  ) : null
+  const lead =
+    changing && (stacked || items.length > 0) ? (
+      <>
+        {stacked ? bar : null}
+        {items.length > 0 ? (
+          <Note
+            heading={errors > 0 ? 'Fix these before saving' : undefined}
+            items={byUrgency(items)}
+          />
+        ) : null}
+      </>
+    ) : null
 
+  const saveWith = (activate: boolean) => (note: string) => {
+    if (!preview) return
+    setSaveError(undefined)
+    save.mutate({ yaml: preview.yaml, base: editor.previewBase ?? editor.base, note, activate })
+  }
   const dialogs = (
     <>
       {saving && preview ? (
@@ -598,10 +788,8 @@ export function useDiagramEditor({
             setSaving(false)
             setSaveError(undefined)
           }}
-          onSave={(note) => {
-            setSaveError(undefined)
-            save.mutate({ yaml: preview.yaml, base: editor.previewBase ?? editor.base, note })
-          }}
+          onSave={saveWith(false)}
+          onSaveAndActivate={onActivate ? saveWith(true) : undefined}
         />
       ) : null}
       {live ? structure.dialog : null}

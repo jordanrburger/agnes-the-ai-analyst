@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -206,7 +207,7 @@ def test_a_denial_by_an_agent_stops_the_action_and_tells_the_owner(running, swit
     assert "workflow_approval_denied" in kinds
 
 
-def test_an_approver_that_raises_denies_and_keeps_the_reservation_uncertain(running, switch_on):
+def test_an_approver_that_raises_holds_the_stage_and_keeps_the_reservation_uncertain(running, switch_on):
     _agent()
     payload = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "x"}}
     invocation = _invocation(running, 1, payload)
@@ -221,11 +222,11 @@ def test_an_approver_that_raises_denies_and_keeps_the_reservation_uncertain(runn
         invocation,
         _plan(payload, (ApprovalSpec("agent", "reviewer"),)),
     )
-    assert state.status == "denied"
+    assert state.status == "pending" and state.detail["unavailable"] is True
     assert ("unknown", "res-1") in budget.events and ("settle", "res-1") not in budget.events
 
 
-def test_an_approver_that_cannot_be_afforded_denies(running, switch_on):
+def test_an_approver_that_cannot_be_afforded_holds_the_stage(running, switch_on):
     _agent()
     payload = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "x"}}
     invocation = _invocation(running, 1, payload)
@@ -236,7 +237,7 @@ def test_an_approver_that_cannot_be_afforded_denies(running, switch_on):
         invocation,
         _plan(payload, (ApprovalSpec("agent", "reviewer"),)),
     )
-    assert state.status == "denied" and not called
+    assert state.status == "pending" and state.detail["unavailable"] is True and not called
 
 
 def test_an_expired_approval_never_approves_and_the_switch_off_blocks_the_gate(running, switch_on, monkeypatch):
@@ -470,7 +471,7 @@ def test_optional_fields_given_empty_count_as_omitted_and_required_ones_are_refu
         validate_input(reads, {"project": "  "})
 
 
-def test_an_action_too_long_for_the_approver_is_denied_without_asking_it(running, switch_on):
+def test_an_action_too_long_for_the_approver_is_held_without_asking_it(running, switch_on):
     _agent()
     payload = {"contract": CONTRACT, "input": {"channel": "#alerts", "text": "x" * 200000}}
     invocation = _invocation(running, 1, payload)
@@ -479,7 +480,7 @@ def test_an_action_too_long_for_the_approver_is_denied_without_asking_it(running
     state = gate.evaluate(
         _ctx(running, bindings=_bindings()), invocation, _plan(payload, (ApprovalSpec("agent", "reviewer"),))
     )
-    assert state.status == "denied" and not called
+    assert state.status == "pending" and state.detail["unavailable"] is True and not called
 
 
 def test_only_the_run_started_for_this_approval_decides_it(running, switch_on):
@@ -579,7 +580,7 @@ def test_an_approver_agent_with_a_model_the_check_cannot_use_denies_and_its_poli
     state = gate.evaluate(
         _ctx(running, bindings=_bindings()), invocation, _plan(payload, (ApprovalSpec("agent", "reviewer"),))
     )
-    assert state.status == "denied" and not called
+    assert state.status == "pending" and state.detail["unavailable"] is True and not called
 
 
 def test_a_finished_approver_run_is_consumed_by_recovery_not_overwritten_with_a_denial(running, switch_on):
@@ -654,7 +655,7 @@ def test_an_oversized_agent_policy_is_refused_never_cut(running, switch_on):
     state = gate.evaluate(
         _ctx(running, bindings=_bindings()), invocation, _plan(payload, (ApprovalSpec("agent", "reviewer"),))
     )
-    assert state.status == "denied" and not called
+    assert state.status == "pending" and state.detail["unavailable"] is True and not called
 
 
 def test_the_approver_model_is_resolved_through_the_configured_provider():
@@ -820,12 +821,12 @@ def test_an_approver_that_is_no_longer_runnable_never_authorizes(running, switch
         assert gate.evaluate(ctx, invocation, plan).status == "ready"
         agent_pauses_repo().pause(agent_id, OWNER)
     state = gate.evaluate(ctx, invocation, plan)
-    assert state.status == "denied"
+    assert state.status == ("pending" if scenario == "paused_while_answering" else "denied")
     assert len(asked) == (0 if scenario.endswith("before_asking") else 1)
 
 
 _ALL_CONNECTED = [
-    connected.LinearReadIssues,
+    functools.partial(connected.preset_executor, "linear.read_issues"),
     connected.LinearReadComments,
     connected.LinearCreateComment,
     connected.SlackPostMessage,
@@ -992,7 +993,9 @@ def test_an_unrecognised_linear_issue_reply_is_an_error_and_only_a_real_empty_li
     running, monkeypatch, reply, outcome
 ):
     _linear_router(monkeypatch, reply, {})
-    result = connected.LinearReadIssues().send(_ctx(running), _connected_plan(), AttemptRef("inv", "att", 1, False))
+    result = connected.preset_executor("linear.read_issues").send(
+        _ctx(running), _connected_plan(), AttemptRef("inv", "att", 1, False)
+    )
     assert result.outcome == outcome
     if outcome == "accepted":
         assert len(result.output["issues"]) == len(connected.normalize_issues(reply))
@@ -1038,3 +1041,28 @@ def test_the_version_published_before_its_receipt_was_lost_is_found_again_withou
         )
     assert ArtifactUpdate().committed_output(ctx, plan, "inv-7") == {"version": 7, "ref": "art-1:7"}
     assert ArtifactUpdate().committed_output(ctx, plan, "inv-8") is None
+
+
+def test_a_version_note_over_the_cap_is_shortened_in_the_plan_the_approval_shows(running, switch_on):
+    from src.workflows.actions import artifact as action
+
+    def planned(note: str) -> dict:
+        ctx = _ctx(
+            running,
+            body={
+                "call": "artifact.update",
+                "input": {"artifact": "$bindings.doc", "markdown": "# Brief", "note": "Brief: $brief.output.summary"},
+            },
+            resolved={"input": {"artifact": "art-1", "markdown": "# Brief", "note": note}},
+            bindings={"doc": {"kind": "artifact", "value": "art-1"}},
+        )
+        first, second = action.ArtifactUpdate().plan(ctx), action.ArtifactUpdate().plan(ctx)
+        assert digest_of(first.payload) == digest_of(second.payload)
+        return first.payload["input"]
+
+    summary = "Weekly CFO brief: " + "revenue up, costs flat. " * 20
+    shortened = planned(summary)["note"]
+    assert len(shortened) == action.MAX_NOTE_CHARS
+    assert shortened.endswith("…") and summary.startswith(shortened[:-1])
+    exact = "x" * action.MAX_NOTE_CHARS
+    assert planned(exact)["note"] == exact

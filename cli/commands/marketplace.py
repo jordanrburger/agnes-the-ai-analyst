@@ -20,10 +20,17 @@ from urllib.parse import urlencode
 import typer
 
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_post_json
+from src.marketplace_ids import marketplace_id_hint
 
 marketplace_app = typer.Typer(
     help="Browse and manage your Agnes marketplace stack — see also `agnes library` for the unified view"
 )
+
+
+def _echo_marketplace_error(e: V2ClientError) -> None:
+    typer.echo(str(e), err=True)
+    if e.status_code == 404:
+        typer.echo(marketplace_id_hint("`agnes marketplace search`"), err=True)
 
 
 def _parse_id(item_id: str) -> tuple[str, str, str]:
@@ -72,7 +79,7 @@ def search(
             body = api_get_json("/api/marketplace/items", **params)
         except V2ClientError as e:
             typer.echo(str(e), err=True)
-            raise typer.Exit(1)
+            raise typer.Exit(1) from e
         all_items.extend(body.get("items", []))
 
     if json_out:
@@ -107,8 +114,8 @@ def detail(
         else:
             body = api_get_json(f"/api/marketplace/flea/{part1}/detail")
     except V2ClientError as e:
-        typer.echo(str(e), err=True)
-        raise typer.Exit(1)
+        _echo_marketplace_error(e)
+        raise typer.Exit(1) from e
 
     if json_out:
         typer.echo(json.dumps(body, indent=2))
@@ -170,7 +177,7 @@ def add(
             api_post_json(f"/api/store/entities/{part1}/install", {})
     except V2ClientError as e:
         _handle_install_error(e)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     typer.echo("Added to your stack. Run /update-agnes-plugins in Claude Code to activate.")
 
 
@@ -187,7 +194,7 @@ def remove(
             api_delete(f"/api/store/entities/{part1}/install")
     except V2ClientError as e:
         _handle_install_error(e)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     typer.echo("Removed from your stack. Run /update-agnes-plugins in Claude Code to apply.")
 
 
@@ -231,7 +238,7 @@ def skill_read(
                 typer.echo(f"  --marketplace {c.get('marketplace_id')} --plugin {c.get('plugin_name')}", err=True)
         else:
             typer.echo(str(e), err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     if json_out:
         typer.echo(json.dumps(body, indent=2, ensure_ascii=False))
         return
@@ -252,7 +259,7 @@ def _handle_install_error(e: V2ClientError) -> None:
     elif e.status_code == 403:
         typer.echo("You do not have permission to access this plugin.", err=True)
     else:
-        typer.echo(str(e), err=True)
+        _echo_marketplace_error(e)
 
 
 # --------------------------------------------------------------------------- #
@@ -302,7 +309,7 @@ def scaffold_metadata(
         doc, report = _scaffold(path, existing=existing)
     except ScaffoldError as e:
         typer.echo(f"Error: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     if check:
         if comparable_view(existing) != comparable_view(doc):

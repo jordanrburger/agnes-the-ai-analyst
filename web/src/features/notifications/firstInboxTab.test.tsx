@@ -20,4 +20,8 @@ describe('firstInboxTab', () => {
   ] as const)('%s', (_name, needsYou, updates, updatesFailed, expected) => {
     expect(firstInboxTab(needsYou, updates, updatesFailed)).toBe(expected)
   })
+
+  it('opens on Needs you for an admin whose only waiting work is shared Needs fixing', () => {
+    expect(firstInboxTab(0, page(1), false, 3)).toBe('needs_you')
+  })
 })

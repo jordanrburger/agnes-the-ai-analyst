@@ -89,7 +89,7 @@ function SettledBy({ row }: { row: KnowledgeMemoryRow }) {
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
         {settled.status === 'applied'
           ? 'This decision retired the item.'
-          : `This decision asks for the item to be retired. Waiting on a curator for ${row.areas.join(', ') || 'this area'}.`}
+          : `This decision asks for the item to be retired. Waiting on a domain owner for ${row.areas.join(', ') || 'this domain'}.`}
       </p>
     </SidePanelSection>
   )
@@ -252,7 +252,7 @@ export function memoryAside({
     lead: <KindTile kind="memory" tone="memory" size={40} />,
     subtitle: (
       <PanelMeta
-        meta={row.areas.length > 0 ? `Learned · ${row.areas.join(', ')}` : 'Learned'}
+        meta={row.areas.length > 0 ? `Company memory · ${row.areas.join(', ')}` : 'Company memory'}
         status={memoryPanelMark(row)}
       />
     ),

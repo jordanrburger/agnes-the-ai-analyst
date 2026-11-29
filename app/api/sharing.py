@@ -785,7 +785,11 @@ def _admin_shares_for_others(user: dict, resource_type: str, resource_id: str, o
     from app.auth.elevation import admin_reach
     from app.auth.super_admin import owned_by_another_person
 
+    from app.auth.super_admin import admin_blocked_from_resource
+
     if not is_user_admin(user["id"]) or not user_reaches_private_content(user["id"]):
+        return False
+    if admin_blocked_from_resource(user, resource_type, resource_id):
         return False
     if admin_reach(user):
         return True
@@ -1614,7 +1618,7 @@ def _share_outcomes(
     allowed: dict[str, tuple[str | None, datetime | None]] = {}
     if data_approvals_enabled():
         for uid, row in approved_people(artifact).items():
-            allowed[uid] = (row["decided_by_name"] or row["decided_by_email"], row["ends_at"])
+            allowed[uid] = (row["decided_by_name"] or row["decided_by_email"] or "a former admin", row["ends_at"])
     for uid, until in share.approving.items():
         allowed[uid] = (user.get("name") or user.get("email"), until)
     plans = {p.user_id: p for p in share.plan.people} if share.plan is not None else {}

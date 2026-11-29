@@ -4,12 +4,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from src.search.scope import ReadableSql
+
 
 class DocumentScope(Protocol):
     @property
     def reaches_nothing(self) -> bool: ...
 
-    def readable_documents(self, alias: str) -> ReadableDocuments: ...
+    def readable_documents(self, alias: str) -> ReadableSql: ...
 
 
 @dataclass(frozen=True)

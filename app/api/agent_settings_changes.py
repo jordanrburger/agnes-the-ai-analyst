@@ -30,7 +30,7 @@ from app.api.agent_settings_fields import (
     VoicePatch,
 )
 from app.api.agent_settings_policy import action_tool_choices, grant_key_name, policy_row
-from app.api.agent_topics import require_posting_session
+from app.api.agent_topics import require_posting_session, require_reporting_session
 from app.auth.access import is_admin_session, require_agent_profiles_enabled
 from app.auth.agent_surface_parity import (
     require_enabled as require_surface_parity,
@@ -107,6 +107,7 @@ UNATTENDED = "unattended"
 PAUSES = "pauses"
 WAIT_REASONS = {
     level.ASK_LEVEL: "You chose to approve every change this agent makes, so it waits for you.",
+    level.ASK_DEFAULT: "Your approval level for this agent is Always ask (the default), so it waits for you.",
     level.ALWAYS: "This change always waits for you, whatever you let the agent do without asking.",
     level.CRITICAL: "This change lets the agent do more, so it waits for you unless you let this agent do everything "
     "without asking.",
@@ -158,6 +159,9 @@ MESSAGES = {
     "unknown_git_host": "Agnes cannot store a token for that Git host.",
     "unknown_secret_kind": "Agnes cannot store that kind of secret.",
     "capability_limit": f"An agent has at most {caps.MAX_ACTIVE} active Capabilities.",
+    "change_applied_use_undo": "This change was already applied. The person takes it back with Undo on its card.",
+    "change_from_another_chat": "Only a change proposed in this chat can be withdrawn here.",
+    "settings_card_outcomes_disabled": "Withdrawing a proposed change is not turned on on this instance.",
 }
 
 
@@ -516,6 +520,17 @@ def _target_agent(agent_id: str, owner_id: str) -> dict[str, Any]:
     return agent
 
 
+def _home_schedules(
+    agent: dict[str, Any], change_id: str | None, held: list[dict[str, Any]], items: list[dict[str, Any]]
+) -> None:
+    from app.chat.schedule_home import home_changed_schedules, reports_in_chat
+
+    if not change_id or not reports_in_chat(agent):
+        return
+    change = agent_settings_changes_repo().get(change_id.removeprefix("undo-"))
+    home_changed_schedules(agent, (change or {}).get("session_id"), held, items)
+
+
 def apply_values(agent: dict[str, Any], values: dict[str, Any], ctx: Ctx, change_id: str | None = None) -> None:
     ctx.template = dict(values.get("_template") or {})
     from app.api.agent_self_settings import _replace_schedules
@@ -527,7 +542,9 @@ def apply_values(agent: dict[str, Any], values: dict[str, Any], ctx: Ctx, change
     if "priorities" in values:
         agent_settings_versions_repo().set_priorities(str(agent["id"]), values["priorities"] or "")
     if "schedules" in values:
+        held = agent_schedules_repo().list_for_agent(str(agent["id"]))
         _replace_schedules(agent, values["schedules"], datetime.now(UTC))
+        _home_schedules(agent, change_id, held, values["schedules"])
     if any(key in values for key in PLACE_FIELDS):
         from src.people.place import apply_place
 
@@ -649,7 +666,7 @@ def _routine(item: dict[str, Any], zone: tuple[str, Any, datetime] | None = None
 
 
 def _steady_offset(zone: Any, now: datetime) -> bool:
-    start = datetime(now.year, 1, 1)
+    start = datetime(now.year, 1, 1)  # noqa: DTZ001
     return len({zone.utcoffset(start + timedelta(days=day)) for day in range(0, 366, 7)}) == 1
 
 
@@ -1107,7 +1124,8 @@ def wait_reason(
     if _stops_this_turn(values, agent, session_id):
         return PAUSES
     critical = is_critical(values, current)
-    return level.waits(values, current, level.level_for(owner, str(agent["id"])), critical)
+    waits = level.waits(values, current, level.level_for(owner, str(agent["id"])), critical)
+    return level.ask_mark(owner, str(agent["id"])) if waits == level.ASK_LEVEL else waits
 
 
 def _stops_this_turn(values: dict[str, Any], agent: dict[str, Any], session_id: str | None) -> bool:
@@ -1370,7 +1388,7 @@ def _choices_for(agent: dict[str, Any], owner_id: str, request: Request, human: 
 def current_agent_settings(
     request: Request,
     agent_id: str = "",
-    principal: tuple[str, str, str] = Depends(require_posting_session),
+    principal: tuple[str, str, str] = Depends(require_reporting_session),
     authenticated: Any = Depends(get_current_user),
 ) -> dict:
     """Every setting `POST /api/v1/agent-settings-changes` can change, as the agent the person owns has it now (`settings`), and the values each one accepts (`choices`): the grant keys for `unattended_tools`, the tools and their arguments for `action_policy`, the groups for `sharing`, the bounds for `execution_profile`. The person's own knowledge and groups (`choices.knowledge`, `choices.sharing`) are listed only in their live turn. Settings switched off on this instance are left out. `agent_id` defaults to the agent of the calling session. In a conversation with an agent shared with the person, only `responsibilities` and `capabilities` are returned, so the agent can propose its own list to its owner. `404 agent_not_found`."""
@@ -1459,7 +1477,7 @@ def secret_card(
 @router.get("", response_model=AgentSettingsChangeListOut, dependencies=[Depends(require_surface_parity)])
 def list_settings_changes(
     agent_id: str | None = Query(default=None, min_length=1, max_length=200),
-    status: Literal["pending", "applied", "declined", "undone", "expired", "failed"] | None = None,
+    status: Literal["pending", "applied", "declined", "undone", "expired", "failed", "withdrawn"] | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = Query(default=None, max_length=500),
     user: dict = Depends(require_person_credential_for_agents),
@@ -1640,3 +1658,38 @@ def decline_settings_change(change_id: str, user: dict = Depends(require_person_
         raise _err(409, "change_not_pending")
     _audit("agent.settings_change.decline", user_id, claimed)
     return change_view(claimed)
+
+
+def _withdraw_refusal(row: dict[str, Any] | None) -> HTTPException:
+    status = row["status"] if row else None
+    if status == "applied":
+        return _err(409, "change_applied_use_undo")
+    if status == "applying":
+        return _err(409, "change_in_progress")
+    return _err(409, "change_not_pending")
+
+
+@router.post("/{change_id}/withdraw", response_model=AgentSettingsChangeOut)
+def withdraw_settings_change(
+    change_id: str,
+    principal: tuple[str, str, str] = Depends(require_posting_session),
+) -> dict:
+    """Withdraw a settings change the agent proposed in this chat and that still waits for the owner, when it was proposed by mistake: the card shows it as withdrawn and nothing changes. It only takes a proposal back and never applies anything. Only from the owner's live human turn (web, Slack or Teams) in the same chat that proposed it, with an agent they own (CLI `agnes agent settings-change withdraw`, MCP `agent_settings_withdraw`). `403 human_turn_required` from a scheduled, triggered or delegated run, a shared agent or outside a chat; `403 change_from_another_chat` for a change proposed in another chat; `404 change_not_found`; `409 change_applied_use_undo` once it was applied (the person takes it back with Undo on its card); `409 change_not_pending` once it was declined, undone, withdrawn or expired. Behind `settings_card_outcomes` (`404 settings_card_outcomes_disabled`)."""
+    from app.api.agent_settings_outcomes import enabled as outcomes_enabled
+
+    if not outcomes_enabled():
+        raise _err(404, "settings_card_outcomes_disabled")
+    session_id, owner_id, _email = principal
+    owner = _owner(owner_id)
+    if not _human_turn(session_id, owner):
+        raise _err(403, "human_turn_required")
+    row = _owned_change(change_id, owner_id, reap=False)
+    if str(row.get("session_id") or "") != session_id:
+        raise _err(403, "change_from_another_chat")
+    if row["status"] != "pending":
+        raise _withdraw_refusal(row)
+    withdrawn = agent_settings_changes_repo().transition(change_id, "pending", "withdrawn", owner_id)
+    if withdrawn is None:
+        raise _withdraw_refusal(agent_settings_changes_repo().get(change_id))
+    _audit("agent.settings_change.withdraw", owner_id, withdrawn)
+    return change_view(withdrawn)

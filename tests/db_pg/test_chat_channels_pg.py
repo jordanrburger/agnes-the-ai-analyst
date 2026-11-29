@@ -28,7 +28,6 @@ def channels_on(monkeypatch):
         lambda name: True if name in ("agent_conversations", "chat_channels") else real(name),
     )
     monkeypatch.setenv("AGNES_CHAT_ENABLED", "true")
-    monkeypatch.setenv("KAI_BROKER_MCP_ENABLED", "true")
 
 
 @pytest.fixture
@@ -1033,85 +1032,6 @@ def test_the_sweep_purges_the_workdirs_of_retired_and_erased_seats_only(world, m
     assert (root / seat.seat_id).is_dir() and not (root / orphan).exists()
 
 
-def test_a_kai_mention_is_refused_while_the_engine_tool_broker_is_off(world, monkeypatch):
-    channel = _make_channel(world)
-    thread = _thread(world, channel["id"])
-    _install_manager(monkeypatch, FakeManager())
-    monkeypatch.setenv("KAI_BROKER_MCP_ENABLED", "false")
-
-    refused = _mention(world, thread["id"])
-
-    assert refused.status_code == 503 and refused.json()["detail"]["code"] == "channel_tools_unavailable"
-    assert refused.json()["detail"]["message"]["body"].startswith("@analyst")
-
-
-def test_a_seat_on_the_kai_engine_is_served_only_the_channel_tools(world, monkeypatch):
-    import gzip
-    import io
-    import tarfile
-
-    from src.chat_channels.mcp_tools import CHANNEL_TOOLS
-    from src.repositories import ticket_repo
-
-    monkeypatch.setenv("KAI_HOST_JWT_SECRET", "k" * 40)
-    monkeypatch.setenv("KAI_BROKER_MCP_ENABLED", "true")
-    seat = _running_seat(world, monkeypatch, session_id=str(uuid.uuid4()))
-    mcp_ticket = ticket_repo().mint(seat.seat_id, "kai_mcp")
-    credential = ticket_repo().mint(seat.seat_id, "kai_session", ttl_seconds=3600)
-
-    def rpc(method: str, params: dict | None = None):
-        body: dict = {"jsonrpc": "2.0", "id": 1, "method": method}
-        if params is not None:
-            body["params"] = params
-        return world.client.post("/api/kai/mcp", headers=_auth(mcp_ticket), json=body)
-
-    listed = rpc("tools/list").json()["result"]["tools"]
-    assert {tool["name"] for tool in listed} == {tool.name for tool in CHANNEL_TOOLS}
-    assert all(tool["annotations"]["readOnlyHint"] is True for tool in listed)
-    odd = world.client.post(
-        "/api/kai/mcp",
-        headers=_auth(mcp_ticket),
-        json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": ["x"]}},
-    )
-    assert odd.status_code == 200 and odd.json()["result"]["protocolVersion"]
-
-    unknown = rpc("tools/call", {"name": "remember", "arguments": {"text": "x"}}).json()
-    assert unknown["error"]["code"] == -32602 and "result" not in unknown
-
-    catalog = rpc("tools/call", {"name": "catalog", "arguments": {}}).json()["result"]
-    assert catalog["isError"] is False and "t_sales" in catalog["content"][0]["text"]
-
-    for name, arguments in (
-        ("query", {"sql": "SELECT * FROM agnes_sessions"}),
-        ("schema", {"table": "../../admin/users"}),
-        ("collection_get", {"collection_id": "a/../../admin"}),
-        ("query", {"sql": "SELECT 1", "extra": True}),
-    ):
-        refused = rpc("tools/call", {"name": name, "arguments": arguments}).json()["result"]
-        assert refused["isError"] is True, (name, arguments)
-
-    paged = rpc(
-        "tools/call",
-        {"name": "collection_files", "arguments": {"collection_id": "nope", "offset": 5, "limit": 5}},
-    ).json()["result"]
-    assert "invalid arguments" not in paged["content"][0]["text"]
-
-    tickets = world.client.post("/api/kai/tickets", headers=_auth(credential))
-    assert tickets.status_code == 200 and set(tickets.json()) == {"llm", "mcp", "otlp"}
-
-    workspace = world.client.get("/api/kai/workspace", headers=_auth(credential))
-    assert workspace.status_code == 200
-    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(workspace.content))) as archive:
-        assert archive.getnames() == ["CLAUDE.md"]
-        assert b"Team channel" in archive.extractfile("CLAUDE.md").read()
-
-    stopped = _call(world, "POST", f"/api/v1/chat-channel-turns/{seat.turn['id']}/stop")
-    assert stopped.status_code == 200
-    assert rpc("tools/list").status_code == 401
-    after = world.client.post("/api/kai/tickets", headers=_auth(credential))
-    assert after.status_code == 403 and after.json()["detail"] == "channel_turn_not_running"
-
-
 def _rail(world, who: str = "alice"):
     return _call(world, "GET", "/api/v1/chat-channels/rail", who)
 
@@ -1158,7 +1078,6 @@ def test_the_rail_groups_channels_by_agent_and_unread_follows_read_marks(world):
             "sealed": False,
             "mentioned": False,
             "kind": None,
-            "agent_channel": False,
         }
     ]
     assert _rail_channel(world, channel_id, "alice")["unread"] == 0

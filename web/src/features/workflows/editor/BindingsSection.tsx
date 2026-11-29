@@ -1,9 +1,17 @@
-import { Button, ButtonInline, FieldItem, Select, Switch, useFieldContext } from '@keboola/design'
+import {
+  Button,
+  ButtonInline,
+  FieldItem,
+  HelpBlock,
+  Select,
+  useFieldContext,
+} from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { unwrap } from '../../../api/errors'
 import {
+  AppLink,
   DialogShell,
   ListRow,
   ListSearch,
@@ -15,6 +23,7 @@ import {
   StateView,
   pluralize,
   pluralWord,
+  type OverflowMenuItem,
   type PickerItem,
   type PickerKind,
 } from '../../../patterns'
@@ -28,6 +37,7 @@ import {
 } from '../../../patterns/FormPage'
 import type { PickerSearchPage } from '../../../patterns/ResourcePicker'
 import { workflowsApi } from '../api'
+import { CONNECTIONS_HREF } from './ToolSystemHeader'
 import { clip, humanize, isObj, str, type Obj } from '../present'
 import type { Definition, EditOp } from '../types'
 import { applyWithUndo, namesInUse, type ApplyView } from './structure'
@@ -37,7 +47,8 @@ import type { WorkflowEditor } from './useWorkflowEditor'
 
 export interface BindingTools {
   kinds: readonly string[]
-  create: (kinds: readonly string[], done: (reference: string) => void) => void
+  create: (kinds: readonly string[], done: (reference: string) => void, suggested?: string) => void
+  put: (entries: readonly { name: string; value: Obj }[], done: () => void) => void
   change: (name: string) => void
   add: () => void
   remove: (name: string) => void
@@ -62,7 +73,8 @@ const NAME_MESSAGE =
 const VALUE_LIMIT = 200
 const REFERENCE = /\$bindings\.([A-Za-z0-9_]+)/g
 const AGENTS_KEY = ['workflows', 'editor', 'agents'] as const
-const COLLECTIONS_KEY = ['workflows', 'editor', 'collections'] as const
+const CONNECTION_OPTIONS_KEY = ['workflows', 'editor', 'connection-options'] as const
+export const COLLECTIONS_KEY = ['workflows', 'editor', 'collections'] as const
 
 const KIND_LABELS: Record<string, string> = {
   agent: 'Agent',
@@ -97,10 +109,29 @@ const TYPED: Record<string, { placeholder?: string; help: string }> = {
   web_domain: { placeholder: 'example.com', help: 'One host name, without https:// or a path.' },
 }
 
+const SWITCHABLE_KINDS: readonly (readonly string[])[] = [['person', 'role']]
+
+export function switchableKinds(kind: string): string[] {
+  const group = SWITCHABLE_KINDS.find((kinds) => kinds.includes(kind))
+  return group ? [kind, ...group.filter((each) => each !== kind)] : [kind]
+}
+
 const TYPED_HELP = 'Typed as text and checked with the rest of the workflow.'
 
 export function bindingKindLabel(kind: string): string {
   return KIND_LABELS[kind] ?? humanize(kind)
+}
+
+export function nothingToPick(kinds: readonly string[], creatable: boolean): string {
+  const nouns = kinds.map((kind) => bindingKindLabel(kind).toLowerCase())
+  const named =
+    nouns.length === 0
+      ? 'binding this field takes'
+      : nouns.length === 1
+        ? nouns[0]!
+        : `${nouns.slice(0, -1).join(', ')} or ${nouns[nouns.length - 1]}`
+  const none = `This workflow has no ${named} yet`
+  return creatable ? `${none}. Choose Add a binding… to add one.` : `${none}.`
 }
 
 export function bindingKinds(schema: unknown): string[] {
@@ -224,7 +255,7 @@ async function ownAgents(api: ApiClient): Promise<SelectOption[]> {
   }))
 }
 
-async function collectionItems(api: ApiClient): Promise<PickerItem[]> {
+export async function collectionItems(api: ApiClient): Promise<PickerItem[]> {
   const body: unknown = await unwrap(api.GET('/api/collections'))
   const rows = (isObj(body) && Array.isArray(body.items) ? body.items : []).filter(isObj)
   return rows
@@ -303,21 +334,26 @@ function BindingSelect({
       }
     >
       {(control) => (
-        <Select
-          {...control}
-          className="tw:w-full"
-          items={shown.map((option) => ({
-            value: option.value,
-            label: option.label,
-            hint: option.unavailable ?? option.hint,
-            disabled: !!option.unavailable,
-          }))}
-          value={value}
-          onValueChange={(next) => {
-            if (next !== '') onChange(next)
-          }}
-          onBlur={field.handleBlur}
-        />
+        <span className="tw:flex tw:flex-col tw:gap-1">
+          <Select
+            {...control}
+            className="tw:w-full"
+            items={shown.map((option) => ({
+              value: option.value,
+              label: option.label,
+              hint: option.unavailable ?? option.hint,
+              disabled: !!option.unavailable,
+            }))}
+            value={value}
+            onValueChange={(next) => {
+              if (next !== '') onChange(next)
+            }}
+            onBlur={field.handleBlur}
+          />
+          {shown.length === 0 && (
+            <HelpBlock>{nothingToPick(kinds, creatable.length > 0)}</HelpBlock>
+          )}
+        </span>
       )}
     </FieldItem>
   )
@@ -395,31 +431,51 @@ function BindingChecklist({
   const [term, setTerm] = useState('')
   const creatable = creatableKinds(kinds, tools)
   const addresses = kinds.length > 0 && kinds.every((kind) => ADDRESS_KINDS.has(kind))
-  const searchable = choices.length > QUICK_FILTER_THRESHOLD || term !== ''
-  const shownChoices = choices.filter((choice) =>
+  const included = chosen.flatMap((reference) => {
+    const found = choices.find((choice) => choice.reference === reference)
+    return found ? [found] : []
+  })
+  const unused = choices.filter((choice) => !chosen.includes(choice.reference))
+  const searchable = included.length > QUICK_FILTER_THRESHOLD || term !== ''
+  const shownChoices = included.filter((choice) =>
     matchesAllTerms([humanize(choice.name), choice.value], term),
   )
+  const addMenu: OverflowMenuItem[] = [
+    ...unused.map((choice) => ({
+      label: humanize(choice.name),
+      description: `${bindingKindLabel(choice.kind)}: ${clip(choice.value, 60) || 'not set'}`,
+      onSelect: () => toggle(choice.reference, true),
+    })),
+    ...(tools && creatable.length > 0
+      ? [
+          {
+            label: addresses ? 'New address…' : 'New binding…',
+            separator: unused.length > 0,
+            onSelect: () => tools.create(creatable, (reference) => toggle(reference, true)),
+          },
+        ]
+      : []),
+  ]
+  const addTrigger = <ButtonInline type="button">{bindingAddLabel(kinds)}</ButtonInline>
+  let action: ReactNode = undefined
+  if (unused.length > 0 && addMenu.length > 0)
+    action = <OverflowMenu label={bindingAddLabel(kinds)} trigger={addTrigger} items={addMenu} />
+  else if (tools && creatable.length > 0)
+    action = (
+      <ButtonInline
+        type="button"
+        onClick={() => tools.create(creatable, (reference) => toggle(reference, true))}
+      >
+        {bindingAddLabel(kinds)}
+      </ButtonInline>
+    )
   return (
-    <FieldItem
-      label={label}
-      help={help}
-      labelling="aria-labelledby"
-      action={
-        tools && creatable.length > 0 ? (
-          <ButtonInline
-            type="button"
-            onClick={() => tools.create(creatable, (reference) => toggle(reference, true))}
-          >
-            {bindingAddLabel(kinds)}
-          </ButtonInline>
-        ) : undefined
-      }
-    >
+    <FieldItem label={label} help={help} labelling="aria-labelledby" action={action}>
       {(control) => (
         <>
           {searchable ? (
             <ListSearch
-              count={choices.length}
+              count={included.length}
               noun={
                 addresses
                   ? { one: 'address', other: 'addresses' }
@@ -487,10 +543,15 @@ function BindingChecklist({
                             {change}
                           </ButtonInline>
                         ) : null}
-                        <Switch
-                          aria-label={`Use ${name}`}
-                          checked={chosen.includes(choice.reference)}
-                          onCheckedChange={(next) => toggle(choice.reference, next)}
+                        <OverflowMenu
+                          label={`More for ${name} in ${label}`}
+                          variant="invisible"
+                          items={[
+                            {
+                              label: `Remove from ${label}`,
+                              onSelect: () => toggle(choice.reference, false),
+                            },
+                          ]}
                         />
                       </span>
                     }
@@ -499,6 +560,9 @@ function BindingChecklist({
               )
             })}
           </ul>
+          {included.length === 0 && fixed.length === 0 ? (
+            <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">None chosen yet.</p>
+          ) : null}
         </>
       )}
     </FieldItem>
@@ -632,6 +696,7 @@ interface BindingRequest {
   id: number
   name?: string
   kinds: readonly string[]
+  suggested?: string
   done?: (reference: string) => void
 }
 
@@ -641,11 +706,13 @@ function valueField(
     api,
     current,
     agents,
+    connections,
     visibleWhen,
   }: {
     api: ApiClient
     current: BindingEntry | undefined
     agents: { options: readonly SelectOption[] | undefined; pending: boolean } | null
+    connections: ConnectionOptions | null
     visibleWhen?: (values: FormValues) => boolean
   },
 ): FormField {
@@ -698,6 +765,44 @@ function valueField(
       visibleWhen,
     }
   }
+  if (kind === 'connection' && connections && connections.options.length === 0)
+    return {
+      kind: 'custom',
+      name,
+      label,
+      visibleWhen,
+      render: (field) => (
+        <FieldItem label={field.label} labelling="aria-labelledby">
+          {(control) => (
+            <p
+              id={control.id}
+              aria-labelledby={control['aria-labelledby']}
+              className="tw:m-0 tw:text-sm tw:text-muted-foreground"
+            >
+              You have no connection you can use yet.{' '}
+              <AppLink href={CONNECTIONS_HREF} external>
+                Open Connections
+              </AppLink>
+            </p>
+          )}
+        </FieldItem>
+      ),
+    }
+  if (kind === 'connection' && connections && connections.options.length > 0) {
+    const options =
+      now && !connections.options.some((option) => option.value === now)
+        ? [...connections.options, { value: now, label: now }]
+        : [...connections.options]
+    return {
+      kind: 'select',
+      name,
+      label,
+      help: 'One of the connections you can use.',
+      required: true,
+      options,
+      visibleWhen,
+    }
+  }
   const typed = TYPED[kind]
   return {
     kind: 'text',
@@ -718,15 +823,24 @@ function sameValues(a: FormValues, b: FormValues): boolean {
   return true
 }
 
-function BindingDialog({
-  api,
-  definition,
-  isOwner,
-  request,
-  apply,
-  together,
-  onClose,
-}: {
+export interface ConnectionOptions {
+  options: readonly SelectOption[]
+  suggested: string
+}
+
+export function connectionOptions(
+  sources: readonly { name: string; display_name: string; attention?: string | null }[],
+  suggested: string | undefined,
+): ConnectionOptions {
+  const options = sources
+    .filter((source) => source.attention !== 'no_longer_available')
+    .map((source) => ({ value: source.name, label: source.display_name || source.name }))
+  const wanted = (suggested ?? '').toLowerCase()
+  const match = wanted ? options.find((option) => option.value.toLowerCase() === wanted) : undefined
+  return { options, suggested: match?.value ?? '' }
+}
+
+function BindingDialog(props: {
   api: ApiClient
   definition: Definition
   isOwner: boolean
@@ -735,18 +849,71 @@ function BindingDialog({
   together: (run: () => void) => void
   onClose: () => void
 }) {
+  const { api, definition, request, onClose } = props
+  const current =
+    request.name !== undefined
+      ? bindingEntries(definition).find((entry) => entry.name === request.name)
+      : undefined
+  const kinds = current ? switchableKinds(current.kind) : request.kinds
+  const wantsConnections = kinds.includes('connection')
+  const sources = useQuery({
+    queryKey: CONNECTION_OPTIONS_KEY,
+    queryFn: async () =>
+      (await unwrap(api.GET('/api/me/connections', { params: { query: {} } }))).sources,
+    enabled: wantsConnections,
+    staleTime: 60_000,
+    retry: false,
+  })
+  if (wantsConnections && sources.isPending)
+    return (
+      <DialogShell open title="Add a binding" onDismiss={onClose} actions={null}>
+        <StateView state="loading" message="Loading your connections…" />
+      </DialogShell>
+    )
+  return (
+    <BindingDialogBody
+      {...props}
+      connections={
+        wantsConnections && sources.data ? connectionOptions(sources.data, request.suggested) : null
+      }
+    />
+  )
+}
+
+function BindingDialogBody({
+  api,
+  definition,
+  isOwner,
+  request,
+  apply,
+  together,
+  onClose,
+  connections,
+}: {
+  api: ApiClient
+  definition: Definition
+  isOwner: boolean
+  request: BindingRequest
+  apply: (op: EditOp) => void
+  together: (run: () => void) => void
+  onClose: () => void
+  connections: ConnectionOptions | null
+}) {
   const forms = useFormSections()
   const entries = useMemo(() => bindingEntries(definition), [definition])
   const current =
     request.name !== undefined ? entries.find((entry) => entry.name === request.name) : undefined
-  const kinds = current ? [current.kind] : request.kinds
+  const kinds = current ? switchableKinds(current.kind) : request.kinds
   const first = kinds[0] ?? ''
   const taken = new Set(entries.map((entry) => entry.name))
   const used = namesInUse(definition)
   const [start] = useState<FormValues>(() => ({
-    name: current?.name ?? suggestName(first, used),
+    name: current?.name ?? suggestName(request.suggested ?? first, used),
     kind: first,
     ...(current ? { [valueName(current.kind)]: current.value } : {}),
+    ...(!current && connections?.suggested
+      ? { [valueName('connection')]: connections.suggested }
+      : {}),
   }))
   const [values, setValues] = useState<FormValues>(start)
   const wantsAgents = isOwner && kinds.includes('agent')
@@ -757,7 +924,7 @@ function BindingDialog({
     staleTime: 60_000,
     retry: false,
   })
-  const kind = current?.kind ?? (str(values.kind) || first)
+  const kind = str(values.kind) || first
   const name = (current?.name ?? str(values.name)).trim()
   const value = str(values[valueName(kind)]).trim()
   const uses = current
@@ -778,7 +945,7 @@ function BindingDialog({
     : (clash ??
       (value === ''
         ? `Choose the ${bindingKindLabel(kind).toLowerCase()} first.`
-        : current && value === current.value
+        : current && kind === current.kind && value === current.value
           ? 'Choose a different value first.'
           : null))
   const visibleFor = (each: string) =>
@@ -796,7 +963,7 @@ function BindingDialog({
       help: (shown) => `Steps refer to it as $bindings.${str(shown.name).trim() || 'name'}.`,
     })
   fields.push(
-    !current && kinds.length > 1
+    kinds.length > 1
       ? {
           kind: 'select',
           name: 'kind',
@@ -812,6 +979,7 @@ function BindingDialog({
         api,
         current,
         agents: wantsAgents ? { options: agents.data, pending: agents.isPending } : null,
+        connections,
         visibleWhen: visibleFor(each),
       }),
     )
@@ -885,7 +1053,13 @@ export function useBindingEditor({
   const tools = useMemo<BindingTools>(
     () => ({
       kinds,
-      create: (allowed, done) => open({ kinds: allowed, done }),
+      create: (allowed, done, suggested) => open({ kinds: allowed, done, suggested }),
+      put: (entries, done) =>
+        applyTogether(() => {
+          for (const entry of entries)
+            apply({ op: 'set_binding', name: entry.name, value: entry.value })
+          done()
+        }),
       change: (name) => open({ name, kinds: [] }),
       add: () => open({ kinds }),
       remove: (name) =>
@@ -895,7 +1069,7 @@ export function useBindingEditor({
           `Removed the binding “${humanize(name)}”`,
         ),
     }),
-    [kinds, open, current],
+    [kinds, open, current, apply, applyTogether],
   )
   const dialog =
     request && definition ? (
@@ -926,36 +1100,44 @@ export function BindingsSection({
   definition,
   tools,
   placed,
+  names,
 }: {
   definition: Definition
-  tools: BindingTools
+  tools?: BindingTools
   placed: readonly PlacedIssue[]
+  names?: ReadonlyMap<string, string>
 }) {
   const entries = bindingEntries(definition)
   const uses = bindingUses(definition)
   return (
     <SidePanelSection
-      title="Bindings"
-      description="The people, agents and places the steps refer to by name."
+      title="Used values"
+      description="Bindings: the people, agents and places the steps use by name."
       end={
-        <Button
-          type="button"
-          variant="secondary"
-          size="small"
-          disabledReason={
-            tools.kinds.length === 0 ? 'The kinds of binding could not be loaded.' : undefined
-          }
-          onClick={tools.add}
-        >
-          Add a binding
-        </Button>
+        tools ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            disabledReason={
+              tools.kinds.length === 0 ? 'The kinds of binding could not be loaded.' : undefined
+            }
+            onClick={tools.add}
+          >
+            Add a binding
+          </Button>
+        ) : undefined
       }
     >
       {entries.length === 0 ? (
         <StateView
           state="empty"
           size="inline"
-          message="No bindings yet. Add one for a person, an agent or a place the steps use."
+          message={
+            tools
+              ? 'No bindings yet. Add one for a person, an agent or a place the steps use.'
+              : 'No bindings: the steps name everything they use themselves.'
+          }
         />
       ) : (
         entries.map((entry) => {
@@ -963,14 +1145,23 @@ export function BindingsSection({
           const count = use?.steps.length ?? 0
           const reason = removeReason(use)
           const problems = problemsOf(placed, entry.name)
-          const shown = clip(entry.value, 60)
+          const named = names?.get(`${entry.kind}:${entry.value}`)
+          const shown = clip(named ?? entry.value, 60)
           const label = humanize(entry.name)
           return (
             <ListRow
               key={entry.name}
               title={label}
               sub={`${bindingKindLabel(entry.kind)}: ${shown || 'not set'}`}
-              tooltip={shown !== entry.value ? entry.value : undefined}
+              tooltip={
+                named
+                  ? shown !== named
+                    ? `${named} (${entry.value})`
+                    : entry.value
+                  : shown !== entry.value
+                    ? entry.value
+                    : undefined
+              }
               meta={
                 count > 0
                   ? `Used by ${pluralize(count, 'step')}`
@@ -980,22 +1171,25 @@ export function BindingsSection({
               }
               note={problems[0]}
               noteTone="danger"
-              onClick={() => tools.change(entry.name)}
+              interactive={tools !== undefined}
+              onClick={tools ? () => tools.change(entry.name) : undefined}
               actionReveal="hover"
               action={
-                <OverflowMenu
-                  label={`More for the binding ${label}`}
-                  items={[
-                    { label: 'Change…', onSelect: () => tools.change(entry.name) },
-                    {
-                      label: 'Remove',
-                      danger: true,
-                      disabled: reason !== undefined,
-                      disabledReason: reason,
-                      onSelect: () => tools.remove(entry.name),
-                    },
-                  ]}
-                />
+                tools ? (
+                  <OverflowMenu
+                    label={`More for the binding ${label}`}
+                    items={[
+                      { label: 'Change…', onSelect: () => tools.change(entry.name) },
+                      {
+                        label: 'Remove',
+                        danger: true,
+                        disabled: reason !== undefined,
+                        disabledReason: reason,
+                        onSelect: () => tools.remove(entry.name),
+                      },
+                    ]}
+                  />
+                ) : undefined
               }
             />
           )

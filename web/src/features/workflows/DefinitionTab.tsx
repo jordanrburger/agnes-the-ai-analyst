@@ -4,8 +4,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
   CodeBlock,
-  DebouncedSearchInput,
   IndexBody,
+  ListSearch,
+  LoadFailed,
   StateView,
   StatusMark,
   Timestamp,
@@ -15,11 +16,14 @@ import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFil
 import { SectionCard } from '../../patterns/SectionCard'
 import { workflowsApi } from './api'
 import { DefinitionEditor, type EditStart } from './DefinitionEditor'
-import { workflowError } from './errors'
 import { VERSION_KEY } from './keys'
+import { ReadinessTab } from './ReadinessTab'
 import { SavedVersionNote } from './SavedVersionNote'
 import type { WorkflowShow, WorkflowVersion } from './types'
 import { useVersionTest } from './useVersionTest'
+import { useDesignerVersion } from './WorkflowDesigner'
+import { useUrlSearchTerm } from '../../patterns/listState'
+import { workflowError } from './errors'
 
 function versionLabel(version: WorkflowVersion, active: number | null | undefined): string {
   return `Version ${version.version_number}${version.version_number === active ? ' (active)' : ''}`
@@ -43,6 +47,7 @@ export function useVersionYaml(api: ApiClient, show: WorkflowShow, version: numb
     yaml: cached ?? query.data,
     pending: cached === undefined && query.isPending && version !== null,
     error: query.error,
+    refetch: query.refetch,
   }
 }
 
@@ -52,18 +57,24 @@ export function DefinitionTab({
   onActivate,
   blockedReason,
   canEdit = false,
+  readiness = false,
+  isOwner = false,
+  initialVersion = null,
 }: {
   api: ApiClient
   show: WorkflowShow
   onActivate?: (version: number) => void
   blockedReason?: (version: number) => string | undefined
   canEdit?: boolean
+  readiness?: boolean
+  isOwner?: boolean
+  initialVersion?: number | null
 }) {
   const client = useMemo(() => workflowsApi(api), [api])
   const [editing, setEditing] = useState<EditStart | null>(null)
   const [saved, setSaved] = useState<number | null>(null)
   const latestNumber = show.version?.version_number ?? null
-  const [picked, setPicked] = useState<number | null>(null)
+  const [picked, setPicked] = useState<number | null>(initialVersion)
   const [compare, setCompare] = useState<number | null>(null)
   const [extra, setExtra] = useState<WorkflowVersion[]>([])
   const [next, setNext] = useState<number | null | undefined>(undefined)
@@ -75,6 +86,7 @@ export function DefinitionTab({
   }, [show.active_activation_id])
   const nextBefore = next === undefined ? (show.versions_next_before ?? null) : next
   const more = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: async () => {
       const requestedFor = generation.current
       return { page: await client.show(show.artifact_id, null, nextBefore), requestedFor }
@@ -85,10 +97,6 @@ export function DefinitionTab({
       setNext(page.versions_next_before ?? null)
     },
   })
-  const [term, setTerm] = useState('')
-  useEffect(() => {
-    if (term !== '' && nextBefore !== null && !more.isPending && !more.isError) more.mutate()
-  }, [term, nextBefore, more])
   const versions = useMemo(() => {
     const seen = new Set<number>()
     return [...show.versions, ...extra].filter((v) => {
@@ -97,7 +105,15 @@ export function DefinitionTab({
       return true
     })
   }, [show.versions, extra])
+  const { term: typed, setTerm } = useUrlSearchTerm('versions_q', {
+    count: nextBefore === null ? versions.length : undefined,
+  })
+  const term = typed.trim()
+  useEffect(() => {
+    if (term !== '' && nextBefore !== null && !more.isPending && !more.isError) more.mutate()
+  }, [term, nextBefore, more])
   const shown = picked ?? latestNumber
+  useDesignerVersion(shown)
   const versionTest = useVersionTest(client, show)
   const current = useVersionYaml(api, show, shown)
   const base = useVersionYaml(api, show, compare)
@@ -122,7 +138,9 @@ export function DefinitionTab({
           '—'
         ),
     },
-    {
+  ]
+  if (versions.some((v) => v.contract_drift.length > 0))
+    columns.push({
       id: 'drift',
       header: 'Actions it uses',
       cell: (v) =>
@@ -131,8 +149,7 @@ export function DefinitionTab({
         ) : (
           'Unchanged'
         ),
-    },
-  ]
+    })
   const diffing = compare !== null && compare !== shown
   const older = diffing ? Math.min(compare, shown as number) : null
   const newer = diffing ? Math.max(compare, shown as number) : null
@@ -144,7 +161,10 @@ export function DefinitionTab({
       term,
     ),
   )
-  const filterable = versions.length > QUICK_FILTER_THRESHOLD || nextBefore !== null
+  const filterable =
+    versions.length > QUICK_FILTER_THRESHOLD ||
+    nextBefore !== null ||
+    (typed !== '' && versions.length > 0)
   const startEditing = () => {
     if (shown === null || current.yaml === undefined) return
     setSaved(null)
@@ -183,60 +203,26 @@ export function DefinitionTab({
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       {savedNote}
-      <SectionCard
-        id="workflow-definition"
-        title={diffing ? `Version ${older} to version ${newer}` : `Version ${shown}`}
-        description={
-          diffing
-            ? 'Lines marked + were added and lines marked - were removed going from the older version to the newer one.'
-            : 'The definition as saved, in YAML.'
-        }
-        actions={
-          diffing ? (
-            <Button type="button" variant="invisible" size="small" onClick={() => setCompare(null)}>
-              Stop comparing
-            </Button>
-          ) : canEdit ? (
-            <Button
-              type="button"
-              variant="secondary"
-              size="small"
-              disabledReason={
-                current.yaml === undefined ? 'The definition is still loading.' : undefined
-              }
-              onClick={startEditing}
-            >
-              Edit
-            </Button>
-          ) : undefined
-        }
-      >
-        {current.pending || (diffing && base.pending) ? (
-          <StateView state="loading" message="Loading the definition…" />
-        ) : current.error || base.error ? (
-          <StateView state="failed" message={workflowError(current.error ?? base.error)} />
-        ) : (
-          <CodeBlock
-            code={(diffing ? newerYaml : current.yaml) ?? ''}
-            label={diffing ? 'Changes between two versions' : `Definition of version ${shown}`}
-            compareTo={diffing ? (olderYaml ?? '') : undefined}
-          />
-        )}
-      </SectionCard>
+      {readiness && (
+        <ReadinessTab api={api} show={show} versionOverride={shown} isOwner={isOwner} />
+      )}
       <SectionCard id="workflow-versions" title="Versions" meta={`${versions.length} saved`}>
         {filterable && (
-          <DebouncedSearchInput
-            q={term}
-            label="Find a version"
+          <ListSearch
+            count={versions.length}
+            noun={{ one: 'version', other: 'versions' }}
             placeholder="Find a version"
-            onCommit={setTerm}
+            value={typed}
+            onChange={setTerm}
           />
         )}
         <IndexBody
           columns={columns}
           rows={filtered}
           rowKey={(v) => String(v.version_number)}
-          state={term !== '' && filtered.length === 0 ? 'nothing_found' : 'ready'}
+          state={
+            term !== '' && versions.length > 0 && filtered.length === 0 ? 'nothing_found' : 'ready'
+          }
           selectedKey={shown === null ? null : String(shown)}
           onRowActivate={(v) => setPicked(v.version_number)}
           rowActions={{
@@ -285,11 +271,59 @@ export function DefinitionTab({
                 disabled={more.isPending}
                 onClick={() => more.mutate()}
               >
-                {more.isPending ? 'Loading…' : 'Show older versions'}
+                {more.isPending
+                  ? 'Loading…'
+                  : more.isError
+                    ? 'Try loading older versions again'
+                    : 'Show older versions'}
               </Button>
             ) : undefined
           }
         />
+      </SectionCard>
+      <SectionCard
+        id="workflow-definition"
+        title={diffing ? `Version ${older} to version ${newer}` : `Version ${shown}`}
+        description={
+          diffing
+            ? 'Lines marked + were added and lines marked - were removed going from the older version to the newer one.'
+            : 'The definition as saved, in YAML.'
+        }
+        actions={
+          diffing ? (
+            <Button type="button" variant="invisible" size="small" onClick={() => setCompare(null)}>
+              Stop comparing
+            </Button>
+          ) : canEdit ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              disabledReason={
+                current.yaml === undefined ? 'The definition is still loading.' : undefined
+              }
+              onClick={startEditing}
+            >
+              Edit
+            </Button>
+          ) : undefined
+        }
+      >
+        {current.pending || (diffing && base.pending) ? (
+          <StateView state="loading" message="Loading the definition…" />
+        ) : current.error || base.error ? (
+          <LoadFailed
+            what="the definition"
+            query={current.error ? current : base}
+            reason={workflowError((current.error ? current : base).error)}
+          />
+        ) : (
+          <CodeBlock
+            code={(diffing ? newerYaml : current.yaml) ?? ''}
+            label={diffing ? 'Changes between two versions' : `Definition of version ${shown}`}
+            compareTo={diffing ? (olderYaml ?? '') : undefined}
+          />
+        )}
       </SectionCard>
     </div>
   )

@@ -1,8 +1,9 @@
+import { autopilotOn } from '../../../../features/improvement/autopilot'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { toast } from '../../../../patterns/toast'
-import { DetailPage, StateView } from '../../../../patterns'
+import { DetailPage, LoadFailed, StateView } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
 import { ApproveProposalDialog } from '../../../../features/improvement/ApproveProposalDialog'
 import { approvedText } from '../../../../features/improvement/effects'
@@ -29,7 +30,6 @@ import {
   itemPath,
   proposalPath,
   reviewRoles,
-  reviewStatusOn,
   teamHintOn,
 } from '../../../../features/improvement/paths'
 import { reviewKinds } from '../../../../features/improvement/proposalList'
@@ -118,8 +118,7 @@ function ProposalRoute() {
     enabled: dialog === 'merge',
   })
   const isAdmin = bootstrap.user.is_admin
-  const statusOn = reviewStatusOn(bootstrap)
-  const checksLead = bootstrap.switches?.learned_check_results === true
+  const checksLead = !autopilotOn(bootstrap) && bootstrap.switches?.learned_check_results === true
   const reviewHref = reviewListHref(search)
 
   const nextInFilter = async (current: Proposal) => {
@@ -129,8 +128,7 @@ function ProposalRoute() {
       queryFn: client.domains,
     })
     const roles = reviewRoles(bootstrap)
-    const stateFacet = statusOn ? 'status' : 'check'
-    const facets = reviewFacets(known, reviewKinds(roles), 'open', undefined, stateFacet)
+    const facets = reviewFacets(known, reviewKinds(roles), 'open', undefined, 'status')
     return nextWaitingProposal(client, roles, { search, facets }, current)
   }
 
@@ -293,7 +291,6 @@ function ProposalRoute() {
     },
     passToOwners:
       businessOwnerRoutingOn(bootstrap) && !isAdmin ? () => setDialog('pass') : undefined,
-    readable: statusOn,
     approveLabel: proposal.data
       ? retiredTargetApproveLabel(proposal.data, current.data ?? null)
       : undefined,
@@ -326,12 +323,11 @@ function ProposalRoute() {
           current: current.data ?? null,
           isAdmin,
           skillApply: handlers.skillApply,
-          readable: statusOn,
         })
       }
       aside={(p) => proposalAside(p, domains.data ?? [], teamHintOn(bootstrap))}
       loading="Loading proposal"
-      failed={<StateView state="failed" message="Failed to load this proposal." />}
+      failed={<LoadFailed what="this proposal" query={proposal} />}
       notFound={<StateView state="not_found" message="This proposal no longer exists." />}
     >
       {proposal.data && (

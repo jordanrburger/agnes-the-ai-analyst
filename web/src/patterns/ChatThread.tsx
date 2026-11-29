@@ -1,4 +1,4 @@
-import { Button, HoverCard, ThinkingIndicator } from '@keboola/design'
+import { Button, HoverCard, Kbd, ThinkingIndicator } from '@keboola/design'
 import {
   ArrowRight,
   ChevronDown,
@@ -8,7 +8,16 @@ import {
   Square,
   TriangleAlert,
 } from '@keboola/design/icons'
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { usePaneTitleTag } from './PaneHost'
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react'
 import { AgentAvatar } from './AgentAvatar'
 import { AppLink } from './AppLink'
 import { ListRow } from './ListRow'
@@ -18,6 +27,8 @@ import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import './ChatThread.css'
 
 export const chatColumn: CSSProperties = { maxWidth: 752 }
+
+export const chatReading: CSSProperties = { maxWidth: 720 }
 
 export function ChatAnswerFoot({ row, children }: { row: ReactNode; children?: ReactNode }) {
   return (
@@ -412,7 +423,13 @@ export function ChatAgentChip({
   )
 }
 
+const showCutText = (event: ReactPointerEvent<HTMLElement>) => {
+  const el = event.currentTarget
+  el.title = el.scrollWidth > el.clientWidth ? (el.textContent ?? '') : ''
+}
+
 export function ChatThreadHeader({
+  leading,
   title,
   onTitleClick,
   openTitleLabel,
@@ -424,6 +441,7 @@ export function ChatThreadHeader({
   menuLabel = 'More actions',
   panelToggle,
 }: {
+  leading?: ReactNode
   title: string
   onTitleClick?: () => void
   openTitleLabel?: string
@@ -435,10 +453,12 @@ export function ChatThreadHeader({
   menuLabel?: string
   panelToggle?: ReactNode
 }) {
+  const Title = usePaneTitleTag()
   return (
     <header className="chat-thread-header">
+      {leading ? <div className="chat-thread-header__leading">{leading}</div> : null}
       <div className="chat-thread-header__who">
-        <h1 className="chat-thread-header__title" title={title}>
+        <Title className="chat-thread-header__title" title={title}>
           {onTitleClick ? (
             <button
               type="button"
@@ -451,16 +471,20 @@ export function ChatThreadHeader({
           ) : (
             title
           )}
-        </h1>
+        </Title>
         {chip}
         {badges}
-        {sub && <p className="chat-thread-header__sub">{sub}</p>}
+        {sub && (
+          <p className="chat-thread-header__sub" onPointerEnter={showCutText}>
+            {sub}
+          </p>
+        )}
       </div>
       {(actions || (menu && menu.length > 0) || panelToggle) && (
         <div className="chat-thread-header__actions">
           {actions}
           {menu && menu.length > 0 && (
-            <OverflowMenu label={menuLabel} items={menu} variant="invisible" />
+            <OverflowMenu label={menuLabel} items={menu} variant="invisible" size="icon-sm" />
           )}
           {panelToggle}
         </div>
@@ -548,6 +572,11 @@ function ChatNoticeButton({
       aria-keyshortcuts={action.keyshortcuts}
       onClick={action.onClick}
     >
+      {action.keyshortcuts && (
+        <Kbd aria-hidden className="chat-notice__key">
+          {action.keyshortcuts}
+        </Kbd>
+      )}
       {action.label}
     </Button>
   )
@@ -558,12 +587,16 @@ export function ChatInlineNotice({
   details,
   action,
   secondaryAction,
+  actionFirst = false,
+  actionsLabel,
   children,
 }: {
   tone: keyof typeof NOTICE_ICON
   details?: string
   action?: ChatNoticeAction
   secondaryAction?: ChatNoticeAction
+  actionFirst?: boolean
+  actionsLabel?: string
   children: ReactNode
 }) {
   const [open, setOpen] = useState(false)
@@ -582,8 +615,10 @@ export function ChatInlineNotice({
         <span className="chat-notice__text">{children}</span>
         {(action || secondaryAction || details) && (
           <span className="chat-notice__actions">
+            {actionsLabel && <span className="chat-notice__actions-label">{actionsLabel}</span>}
+            {actionFirst && action && <ChatNoticeButton action={action} variant={variant} />}
             {secondaryAction && <ChatNoticeButton action={secondaryAction} variant="invisible" />}
-            {action && <ChatNoticeButton action={action} variant={variant} />}
+            {!actionFirst && action && <ChatNoticeButton action={action} variant={variant} />}
             {details && (
               <Button
                 variant="invisible"

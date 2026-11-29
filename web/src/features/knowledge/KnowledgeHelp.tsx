@@ -90,7 +90,7 @@ function TopicScene() {
           </li>
           <li className="brain-scene__in" style={at(3)}>
             <KindTile kind="memory" size={24} />
-            <span>Learned</span>
+            <span>Company memory</span>
             <em>3 items</em>
           </li>
           <li className="brain-scene__in" style={at(4)}>
@@ -106,8 +106,8 @@ function TopicScene() {
 
 const LADDER = [
   { kind: 'flag', tone: 'collection', label: 'Decisions', note: 'What people agreed' },
-  { kind: 'metric', tone: undefined, label: 'Definitions', note: 'What a number or word means' },
-  { kind: 'memory', tone: undefined, label: 'Learned', note: 'What Agnes picked up' },
+  { kind: 'metric', tone: undefined, label: 'Semantic layer', note: 'What a number or word means' },
+  { kind: 'memory', tone: undefined, label: 'Company memory', note: 'What Agnes picked up' },
   { kind: 'doc', tone: undefined, label: 'Documents', note: 'What files say' },
 ] as const
 
@@ -210,7 +210,7 @@ function AppliesScene() {
       </div>
       <div className="brain-scene__ring brain-scene__grow" data-ring="you" style={at(4)}>
         <span>Just you</span>
-        <p>Lives in Settings › Memory</p>
+        <p>Lives in Settings › My memory</p>
       </div>
     </div>
   )
@@ -231,7 +231,7 @@ const STEPS: readonly Step[] = [
   {
     value: 'topic',
     title: 'One topic, one business idea',
-    description: 'Definition, decisions, learned, data.',
+    description: 'Semantic layer, decisions, company memory, data.',
     explain:
       'A topic gathers one idea in one place: what it means, what people agreed, what Agnes learned and the data behind it.',
     glyph: 'library',
@@ -276,11 +276,11 @@ const STEPS: readonly Step[] = [
     title: 'Who it applies to',
     description: 'The company, a group, or just you.',
     explain:
-      'Most knowledge applies to the whole company or one team. Notes that are only for you live in Settings › Memory.',
+      'Most knowledge applies to the whole company or one team. Notes that are only for you live in Settings › My memory.',
     glyph: 'group',
     tag: 'Applies to',
     scene: <AppliesScene />,
-    link: { href: '/knowledge/memory', label: 'Open Learned' },
+    link: { href: '/knowledge/memory', label: 'Open Company memory' },
   },
 ]
 
@@ -293,7 +293,7 @@ const stepsFor = (checks: boolean): readonly Step[] =>
               title: 'Who it reaches',
               tag: 'Reaches',
               explain:
-                'Most knowledge reaches the whole company or one team. Notes that are only for you live in Settings › Memory.',
+                'Most knowledge reaches the whole company or one team. Notes that are only for you live in Settings › My memory.',
             }
           : s.value === 'status'
             ? { ...s, scene: <StatusScene checks /> }

@@ -12,12 +12,14 @@ known limitation we may revisit (out of scope for this refactor).
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import os
 import time
+from concurrent.futures import FIRST_COMPLETED, Executor, Future, wait
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import duckdb
 
@@ -225,12 +227,40 @@ def _sweep_chat_session_exports(effective_dir: Path, *, limit: int = 200) -> int
     return exported
 
 
+class _Job(NamedTuple):
+    path: Path
+    username: str
+    session_key: str
+    user_id: str | None
+    file_hash: str
+    read_at: datetime
+
+
+def _invoke(processor: SessionProcessor, conn: Any, job: _Job, deadline: float | None) -> tuple[str, Any]:
+    token = TICK_DEADLINE.set(deadline)
+    try:
+        return "done", processor.process_session(job.path, job.username, job.session_key, conn, user_id=job.user_id)
+    except SessionNotSettled:
+        return "unsettled", None
+    except Exception as e:
+        logger.exception(
+            "Processor %s failed on %s — leaving state unwritten for retry",
+            processor.name,
+            job.session_key,
+        )
+        return "error", e
+    finally:
+        TICK_DEADLINE.reset(token)
+
+
 def run_processor(
     conn: duckdb.DuckDBPyConnection,
     processor: SessionProcessor,
     session_data_dir: Path | None = None,
     max_sessions_per_run: int | None = None,
     time_budget_seconds: float | None = _DEFAULT_TIME_BUDGET_SECONDS,
+    executor: Executor | None = None,
+    max_concurrent: int = 1,
 ) -> dict[str, Any]:
     """Run *processor* against every unprocessed session in
     *session_data_dir* (defaults to $SESSION_DATA_DIR or /data/user_sessions).
@@ -325,8 +355,56 @@ def run_processor(
     _identity_cache: dict[str, Any] = {}
     attempts = 0
     loop_start = time.monotonic()
+    pool = executor if conn is None and max_concurrent > 1 else None
+    in_flight: dict[Future, _Job] = {}
+
+    def settle(job: _Job, outcome: tuple[str, Any]) -> None:
+        nonlocal attempts
+        kind, value = outcome
+        if kind == "unsettled":
+            stats["skipped"] += 1
+            attempts -= 1
+            return
+        if kind == "error":
+            stats["errors"] += 1
+            stats["errors_detail"].append({"session": job.session_key, "error": str(value)})
+            return
+        result = value
+        if not isinstance(result, ProcessorResult):
+            logger.warning(
+                "Processor %s returned non-ProcessorResult on %s; coercing to empty result",
+                processor.name,
+                job.session_key,
+            )
+            result = ProcessorResult(items_count=0)
+        repo.mark_processed(
+            processor_name=processor.name,
+            session_file=job.session_key,
+            username=job.username,
+            items_count=result.items_count,
+            file_hash=job.file_hash,
+            read_at=job.read_at,
+            version=processor_version,
+        )
+        if result.free:
+            attempts -= 1
+        if not job.path.exists():
+            _purge_vanished(job.session_key)
+            return
+        if result.free:
+            stats["skipped"] += 1
+            return
+        stats["processed"] += 1
+        stats["items_extracted"] += result.items_count
+
+    def settle_next() -> None:
+        done, _ = wait(in_flight, return_when=FIRST_COMPLETED)
+        for future in done:
+            settle(in_flight.pop(future), future.result())
 
     for idx, (dir_name, jsonl_path) in enumerate(candidates):
+        while in_flight and max_sessions_per_run is not None and attempts >= max_sessions_per_run:
+            settle_next()
         if max_sessions_per_run is not None and attempts >= max_sessions_per_run:
             stats["capped"] = len(candidates) - idx
             logger.info(
@@ -434,68 +512,17 @@ def run_processor(
             continue
 
         attempts += 1
+        job = _Job(jsonl_path, canonical_username, session_key, resolved_uid, file_hash, read_at)
+        deadline = loop_start + time_budget_seconds if time_budget_seconds is not None else None
+        if pool is None:
+            settle(job, _invoke(processor, conn, job, deadline))
+            continue
+        while len(in_flight) >= max_concurrent or any(j.path.name == jsonl_path.name for j in in_flight.values()):
+            settle_next()
+        in_flight[pool.submit(contextvars.copy_context().run, _invoke, processor, conn, job, deadline)] = job
 
-        # The tick's deadline travels with the call so a processor's LLM
-        # budget is "what is left of this tick", never a fixed cap that can
-        # start at second 149 of a 150-second tick and run on for two more
-        # minutes (Devin Review on #2700).
-        _tick_token = TICK_DEADLINE.set(loop_start + time_budget_seconds if time_budget_seconds is not None else None)
-        try:
-            result = processor.process_session(
-                jsonl_path,
-                canonical_username,
-                session_key,
-                conn,
-                user_id=resolved_uid,
-            )
-        except SessionNotSettled:
-            stats["skipped"] += 1
-            attempts -= 1
-            continue
-        except Exception as e:
-            logger.exception(
-                "Processor %s failed on %s — leaving state unwritten for retry",
-                processor.name,
-                session_key,
-            )
-            stats["errors"] += 1
-            stats["errors_detail"].append({"session": session_key, "error": str(e)})
-            continue
-        finally:
-            TICK_DEADLINE.reset(_tick_token)
-
-        if not isinstance(result, ProcessorResult):
-            # Defensive: Protocol can't enforce the return type at runtime,
-            # so a misbehaving processor that returns None or an arbitrary
-            # dict shouldn't poison the state-write path. Treat it as zero
-            # items but still mark processed — the alternative (raise) would
-            # cause the same session to be retried forever.
-            logger.warning(
-                "Processor %s returned non-ProcessorResult on %s; coercing to empty result",
-                processor.name,
-                session_key,
-            )
-            result = ProcessorResult(items_count=0)
-
-        repo.mark_processed(
-            processor_name=processor.name,
-            session_file=session_key,
-            username=canonical_username,
-            items_count=result.items_count,
-            file_hash=file_hash,
-            read_at=read_at,
-            version=processor_version,
-        )
-        if result.free:
-            attempts -= 1
-        if not jsonl_path.exists():
-            _purge_vanished(session_key)
-            continue
-        if result.free:
-            stats["skipped"] += 1
-            continue
-        stats["processed"] += 1
-        stats["items_extracted"] += result.items_count
+    while in_flight:
+        settle_next()
 
     logger.info(
         "Processor %s: scanned=%d processed=%d skipped=%d capped=%d errors=%d items=%d",

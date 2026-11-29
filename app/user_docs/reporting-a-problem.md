@@ -24,7 +24,9 @@ which image, file or chart from the conversation to include.
 
 ## Following up
 
-[My reports](/me/issues) shows each report and its conversation. You
+[My reports](/me/issues) shows each report and its conversation, and
+**Discussed in** with a link when the report is also discussed in a chat tool.
+Search it by words from a report's title or message, or by its number (`#42`). You
 get a notification in your [Inbox](/inbox) when your report gets a reply, is
 resolved, waits for your reply or is closed to replies.
 
@@ -34,7 +36,7 @@ waiting. When someone in
 {{ brand }} asked, a reply sets it back to Open; when the support team asked,
 they set its status.
 
-A report may first get an automated answer: a thanks closes it, and any other
+A report may first get an automated answer, marked **Automated**: a thanks closes it, and any other
 reply or **Ask for a person** sends it to a person. With no reply it is
 resolved after 7 working days, and a reply reopens it.
 
@@ -69,7 +71,8 @@ doesn't see who had it or why it moved.
 
 **Mark waiting on reporter** asks the reporter for an answer; their reply, or
 **Back to open**, sets the report back to Open. **Mark as duplicate** resolves
-a report, points it to the original and adds its people there.
+a report, points it to the original and adds its people there. The number you
+type shows the original's title, status and team before you confirm.
 
 Coordinators answer the reports no other team takes, and with admins can
 take a report back from support by reassigning it.

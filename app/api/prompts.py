@@ -263,11 +263,11 @@ def _validate_template(kind: str, content: str) -> None:
         template = env.from_string(content)
         template.render(**_VALIDATION_STUB_CONTEXT)
     except TemplateError as e:
-        raise HTTPException(status_code=400, detail=f"Template invalid: {e}")
+        raise HTTPException(status_code=400, detail=f"Template invalid: {e}") from e
     try:
         template.render(**_VALIDATION_STUB_CONTEXT_ANON)
     except TemplateError as e:
-        raise HTTPException(status_code=400, detail=anon_msg.format(e=e))
+        raise HTTPException(status_code=400, detail=anon_msg.format(e=e)) from e
 
 
 class PromptGetResponse(BaseModel):
@@ -614,7 +614,7 @@ async def preview_prompt(
                 strict=True,
             )
         except TemplateError as e:
-            raise HTTPException(status_code=400, detail=f"Template invalid: {e}")
+            raise HTTPException(status_code=400, detail=f"Template invalid: {e}") from e
         return {"content": rendered}
     if kind == FACTS_PROMPT_KIND:
         # Nothing renders this prompt, so a preview IS the content. Echoed
@@ -636,7 +636,7 @@ async def preview_prompt(
             ctx = build_context(user=user, server_url=server_url)
         rendered = template.render(**ctx)
     except TemplateError as e:
-        raise HTTPException(status_code=400, detail=f"Template invalid: {e}")
+        raise HTTPException(status_code=400, detail=f"Template invalid: {e}") from e
     if kind == "install":
         # The shipped default still carries the single-brace {server_url}
         # placeholder (substituted at bind time, not through Jinja) — an

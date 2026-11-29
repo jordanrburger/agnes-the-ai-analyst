@@ -7,47 +7,6 @@
 # `extraction-worker` service in docker-compose.yml). Never built by
 # default, so it costs nothing to every existing deployment.
 FROM ghcr.io/astral-sh/uv:latest@sha256:3af4716e991d6956a41e573eab705d0ee08500cd829ed30293eb8472f372c65a AS uv
-FROM python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c AS zonos3-build
-
-ARG ZONOS3_COMMIT=a50e14117d99181ba7f28047b451ba03ba1a09a9
-ARG RUSTUP_VERSION=1.28.2
-ARG RUSTUP_SHA256_X86_64=20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c
-ARG RUSTUP_SHA256_AARCH64=e3853c5a252fca15252d07cb23a1bdd9377a8c6f3efa01531109281ae47f841c
-ARG RUST_TOOLCHAIN=1.91.0
-ENV CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup PATH=/opt/cargo/bin:$PATH
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential cmake git ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/*
-RUN arch="$(uname -m)" \
-    && case "$arch" in \
-        x86_64) sum="$RUSTUP_SHA256_X86_64" ;; \
-        aarch64) sum="$RUSTUP_SHA256_AARCH64" ;; \
-        *) echo "unsupported architecture $arch" >&2; exit 1 ;; \
-    esac \
-    && curl -fsSL -o /tmp/rustup-init \
-        "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${arch}-unknown-linux-gnu/rustup-init" \
-    && echo "${sum}  /tmp/rustup-init" | sha256sum -c - \
-    && chmod +x /tmp/rustup-init \
-    && /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "${RUST_TOOLCHAIN}" \
-    && rm /tmp/rustup-init
-RUN git init -q /src \
-    && git -C /src remote add origin https://github.com/Zyphra/ZONOS3-Mini.git \
-    && git -C /src fetch -q --depth 1 origin "$ZONOS3_COMMIT" \
-    && git -C /src checkout -q FETCH_HEAD \
-    && git -C /src submodule update -q --init --depth 1 servers/ggml/ggml third_party/zyphra-textnorm
-RUN cmake -S /src/servers/ggml -B /build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
-        -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_OPENMP=OFF \
-    && cmake --build /build -j"$(nproc)" --target zonos3-server \
-    && strip /build/zonos3-server \
-    && mkdir -p /out/licenses \
-    && cp /build/zonos3-server /out/ \
-    && cp /src/LICENSE /out/licenses/ZONOS3-LICENSE \
-    && cp /src/NOTICE /out/licenses/ZONOS3-NOTICE \
-    && cp /src/servers/ggml/ggml/LICENSE /out/licenses/ggml-LICENSE \
-    && cp /src/third_party/zyphra-textnorm/LICENSE /out/licenses/zyphra-textnorm-LICENSE \
-    && cp /src/third_party/zyphra-textnorm/NOTICE /out/licenses/zyphra-textnorm-NOTICE \
-    && cp -r /src/third_party/zyphra-textnorm/licenses /out/licenses/zyphra-textnorm-licenses
-
 FROM python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c AS base
 
 ARG BUILD_CACHE_DATE=""
@@ -68,8 +27,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=uv /uv /usr/local/bin/uv
-COPY --from=zonos3-build /out/zonos3-server /usr/local/bin/zonos3-server
-COPY --from=zonos3-build /out/licenses /usr/share/doc/zonos3
 
 
 # Memory-allocator tuning. BigQuery/DuckDB query churn produces large transient
@@ -158,13 +115,10 @@ COPY --chown=agnes:agnes . .
 #   shift if /app structure refactors. Stable contract for `docker cp`
 #   consumers.
 RUN mkdir -p /opt/agnes-host/static /opt/agnes-host/scripts/ops && \
-    cp -R /app/scripts/ops/native_runtime /opt/agnes-host/native_runtime && \
     cp /app/scripts/ops/agnes-compose-file.sh \
        /app/scripts/ops/agnes-chat-sandbox-image.sh \
        /app/scripts/ops/agnes-native-runtime-bundle.py \
-       /app/scripts/ops/agnes-chat-runtime-reconcile.py \
        /app/scripts/ops/agnes-metadata-harden.sh \
-       /app/scripts/ops/agnes-kai-e2b-key-sync.sh \
        /app/scripts/ops/agnes-computers-host.sh \
        /opt/agnes-host/scripts/ops/ && \
     cp /app/scripts/ops/agnes-auto-upgrade.sh \
@@ -185,7 +139,6 @@ RUN mkdir -p /opt/agnes-host/static /opt/agnes-host/scripts/ops && \
     cp /app/static/maintenance.html /opt/agnes-host/static/ && \
     chmod 0755 /opt/agnes-host/agnes-auto-upgrade.sh \
               /opt/agnes-host/scripts/ops/agnes-chat-sandbox-image.sh \
-              /opt/agnes-host/scripts/ops/agnes-kai-e2b-key-sync.sh \
               /opt/agnes-host/scripts/ops/agnes-computers-host.sh \
               /opt/agnes-host/agnes-tls-rotate.sh \
               /opt/agnes-host/agnes-state-applier.sh \

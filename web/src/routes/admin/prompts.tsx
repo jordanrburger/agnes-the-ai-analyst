@@ -9,7 +9,7 @@ import {
   resetActions,
   type SectionDeps,
 } from '../../features/admin-prompts/sections'
-import { CodeBlock, ResultDialog, StateView } from '../../patterns'
+import { CodeBlock, LoadFailed, ResultDialog } from '../../patterns'
 import { FormPage } from '../../patterns/FormPage'
 
 const SUBTITLE =
@@ -71,7 +71,7 @@ function AdminPromptsRoute() {
       }
       danger={(data) => resetActions(data, deps)}
       loading="Loading prompts…"
-      failed={<StateView state="failed" message="Failed to load prompts" />}
+      failed={<LoadFailed what="the prompts" query={prompts} />}
     >
       {preview && (
         <ResultDialog title={preview.title} onClose={() => setPreview(null)}>

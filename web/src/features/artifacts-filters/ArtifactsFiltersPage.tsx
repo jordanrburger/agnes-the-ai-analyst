@@ -1,6 +1,7 @@
 import { useRouter } from '@tanstack/react-router'
 import { AppLink } from '../../patterns/AppLink'
-import { Button, ButtonInline, DropdownMenu, TooltipProvider } from '@keboola/design'
+import { Button, ButtonInline, TooltipProvider } from '@keboola/design'
+import { DropdownMenu } from '../../patterns/DropdownMenu'
 import { toast } from '../../patterns/toast'
 import { copyTitledLink } from '../../patterns/useCopy'
 import { dialogOpener } from '../../patterns/DialogShell'
@@ -108,6 +109,8 @@ import {
   PAGE,
   SPACE,
   appDetailsHref,
+  appSettingsInAgnesHref,
+  appOpenHref,
   appInPlace,
   appLabelsOn,
   appMatches,
@@ -248,9 +251,7 @@ function appsSelectionNote(rows: readonly ArtifactRowData[], appsChecked: number
 
 function withoutAppFacets(selection: FacetSelection): FacetSelection {
   const kinds = (selection.kind ?? []).filter((kind) => kind !== APP)
-  const rest = Object.entries(selection).filter(
-    ([key]) => key !== 'kind' && key !== 'hosting' && key !== 'type',
-  )
+  const rest = Object.entries(selection).filter(([key]) => key !== 'kind' && key !== 'hosting')
   return Object.fromEntries(kinds.length > 0 ? [...rest, ['kind', kinds]] : rest)
 }
 
@@ -332,6 +333,7 @@ export interface ArtifactsFiltersPageProps {
   canChat?: boolean
   agentProfiles: boolean
   recentlyOpened?: boolean
+  appsInAgnes?: boolean
   onSearch: (next: FiltersSearch, options?: { replace?: boolean }) => void
 }
 
@@ -365,6 +367,7 @@ export function ArtifactsFiltersPage({
   canChat = false,
   agentProfiles,
   recentlyOpened = false,
+  appsInAgnes = false,
   onSearch,
 }: ArtifactsFiltersPageProps) {
   const reportsOn = instanceSettings?.metric_governance === true
@@ -512,7 +515,7 @@ export function ArtifactsFiltersPage({
   const spacesOn = instanceSettings?.space_reader_enabled === true && !isLibrary
   const effective = {
     ...search,
-    origin: originOn ? search.origin : undefined,
+    origin: originOn || search.origin === 'brain' ? search.origin : undefined,
     space: spacesOn ? search.space : undefined,
   }
   const spacesFirst = !search.sort && !search.q && display.group === 'none'
@@ -1223,7 +1226,8 @@ export function ArtifactsFiltersPage({
   }, [search.sel])
   const detailsHref = (row: ArtifactRowData, hash?: string) =>
     row.app
-      ? `${appDetailsHref(row.app)}?return=${encodeURIComponent(searchHref({ ...search, sel: undefined }))}${hash ? `#${hash}` : ''}`
+      ? (appSettingsInAgnesHref(row.app, appsInAgnes, hash) ??
+        `${appDetailsHref(row.app)}?return=${encodeURIComponent(searchHref({ ...search, sel: undefined }))}${hash ? `#${hash}` : ''}`)
       : `/artifacts/${encodeURIComponent(row.id)}?return=${encodeURIComponent(
           searchHref({ ...search, sel: undefined }),
         )}${hash ? `#${hash}` : ''}`
@@ -1377,6 +1381,7 @@ export function ArtifactsFiltersPage({
     seenCards,
   )
   const ctx: RowContext = {
+    appOpenHref: (row) => (row.app ? appOpenHref(row.app, appsInAgnes) : null),
     me,
     thumbFor,
     activeTags: selectedTags,
@@ -1767,6 +1772,12 @@ export function ArtifactsFiltersPage({
         }}
         onRowActivate={(row) => {
           if (checked.size > 0) return toggleCheck(row, ctx)
+          const inAgnes = row.app ? appOpenHref(row.app, appsInAgnes) : null
+          if (inAgnes) {
+            rememberScroll()
+            window.location.assign(inAgnes)
+            return
+          }
           const url =
             viewer && !row.app
               ? null
@@ -2579,12 +2590,8 @@ export function ArtifactsFiltersPage({
               <SystemsList
                 design={designSystemRows}
                 content={contentSystemRows}
-                designState={
-                  designSystems.isError ? 'failed' : designSystems.isPending ? 'loading' : 'ready'
-                }
-                contentState={
-                  contentSystems.isError ? 'failed' : contentSystems.isPending ? 'loading' : 'ready'
-                }
+                designQuery={designSystems}
+                contentQuery={contentSystems}
                 searching={Boolean(search.q)}
                 canAddStarters={offerStarters}
                 selected={selectedSystem}

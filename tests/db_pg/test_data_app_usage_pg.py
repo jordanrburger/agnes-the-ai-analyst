@@ -244,7 +244,11 @@ def test_sub_pages_are_counted_separately_while_the_switch_is_on(world, open_cou
     assert by_path["/tab-1"]["share"] == 1.0
 
 
-def test_the_report_has_no_paths_while_the_switch_is_off(world):
+def test_the_report_has_no_paths_while_the_switch_is_off(world, monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "open_counts" else real(name))
     world.client.patch(f"/api/data-apps/{SLUG}", json={"usage_tracking": True}, headers=world.owner)
     assert world.client.get(f"/apps/{SLUG}/tab-1", headers={**world.owner, **DOCUMENT}).status_code == 200
     assert "paths" not in _wait_for_opens(world, 1)

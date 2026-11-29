@@ -208,6 +208,7 @@ function NewArtifactForm({
   const designSystemRows: DesignSystemRow[] = designSystems.data?.data ?? []
 
   const create = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: api.create,
     onSuccess: (artifact) => onCreated(artifact),
     onError: (err) => setError(createErrorMessage(err)),

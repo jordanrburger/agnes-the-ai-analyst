@@ -6,13 +6,13 @@ from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.table_docs import TableGotcha, normalize_gotchas, normalize_platforms
 from app.auth.access import _allowed_ids_for_user, is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.utils import get_data_dir as _get_data_dir
-from src.registry_view_name import display_name_for_registry_row
+from src.registry_view_name import display_name_for_registry_row, view_name_for_registry_row
 from src.rbac import can_access_table, get_accessible_ids, get_accessible_tables, switched_off_table
 from src.table_retirement import catalog_retirement_fields, retired_refusal, retirement_of
 from src.repositories import (
@@ -22,6 +22,7 @@ from src.repositories import (
     table_registry_repo,
 )
 from src.sync_state_key import fetch_sync_state_row_for_registry_row
+from src.table_profile_owner import profile_owner_ids_by_name
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,14 @@ class CatalogRetirement(BaseModel):
 class CatalogTableItem(BaseModel):
     id: str
     name: str
+    display_name: str | None = Field(
+        default=None,
+        description="The name to show a person: for a table made from an uploaded file, the file's name; "
+        "otherwise the table's name.",
+    )
+    query_name: str | None = Field(
+        default=None, description="The name a query reads the table by, the one to write in SQL."
+    )
     description: str | None = None
     source_type: str | None = None
     sync_strategy: str | None = None
@@ -78,6 +87,12 @@ class CatalogParentPackage(BaseModel):
     name: str
 
 
+class CatalogTableRestriction(BaseModel):
+    state: str
+    reason: str
+    hidden_columns: list[str] = []
+
+
 class CatalogTableDetail(BaseModel):
     id: str
     name: str
@@ -100,6 +115,7 @@ class CatalogTableDetail(BaseModel):
     partition_col: str | None = None
     history: str | None = None
     gotchas: list[TableGotcha] = []
+    restriction: CatalogTableRestriction | None = None
 
 
 def _access_denied(table_name: str, user: dict, conn) -> HTTPException:
@@ -108,7 +124,7 @@ def _access_denied(table_name: str, user: dict, conn) -> HTTPException:
     )
 
 
-def _profile_restriction(table_name: str, user: dict) -> dict | None:
+def _profile_restriction(table_name: str, user: dict, *, admin_bypass: bool = False) -> dict | None:
     """Table access policies (§11's "sharper leak"): a stored profile's
     min/max/sample_values/top_values are row CONTENT, computed from the
     physical table at sync/refresh time — independent of any policy
@@ -142,22 +158,23 @@ def _profile_restriction(table_name: str, user: dict) -> dict | None:
     if not row or not row.get("access_policy_sql"):
         return None
 
-    from src.access_policy import PolicyError, PolicyIdentityUnresolvable, policied_relation
+    if admin_bypass:
+        from src.access_policy import PolicyError, PolicyIdentityUnresolvable, policied_relation
 
-    try:
-        relation = policied_relation(row["id"], user)
-    except (PolicyIdentityUnresolvable, PolicyError):
-        relation = None
+        try:
+            relation = policied_relation(row["id"], user)
+        except (PolicyIdentityUnresolvable, PolicyError):
+            relation = None
 
-    if relation is not None and not relation.policied:
-        return None
+        if relation is not None and not relation.policied:
+            return None
 
     return {
         "table_id": row["id"],
         "policy_restricted": True,
         "message": (
             "this table has an access policy attached; per-column profile statistics "
-            "(min/max/sample values/top values) are withheld for non-admin callers"
+            "(min/max/sample values/top values) are withheld for every caller"
         ),
     }
 
@@ -176,13 +193,14 @@ def get_table_profile(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Get profiler data for a specific table."""
-    # Check table-level access
-    if not can_access_table(user, table_name, conn):
-        raise _access_denied(table_name, user, conn)
-    _refuse_materialized_bigquery_profile(table_name, user)
-    repo = profile_repo()
-    profile = repo.get(table_name)
-    if not profile:
+    owner = table_registry_repo().get(table_name)
+    owner_id = owner["id"] if owner else profile_owner_ids_by_name().get(table_name)
+    subject = owner_id or table_name
+    if not can_access_table(user, subject, conn):
+        raise _access_denied(subject, user, conn)
+    _refuse_materialized_bigquery_profile(subject, user)
+    profile = profile_repo().get(owner_id) if owner_id else None
+    if not profile or not owner_id:
         # Fallback: try loading from profiles.json on disk
         profiles_path = _get_data_dir() / "src_data" / "metadata" / "profiles.json"
         if profiles_path.exists():
@@ -194,7 +212,7 @@ def get_table_profile(
             except Exception:
                 pass
         raise HTTPException(status_code=404, detail=f"Profile not found for '{table_name}'")
-    return _profile_restriction(table_name, user) or profile
+    return _profile_restriction(owner_id, user) or profile
 
 
 @router.get("/tables", response_model=CatalogTablesResponse)
@@ -260,6 +278,7 @@ def list_catalog_tables(
                 "id": t["id"],
                 "name": t["name"],
                 "display_name": display_name_for_registry_row(t),
+                "query_name": view_name_for_registry_row(t),
                 "description": t.get("description"),
                 "source_type": t.get("source_type"),
                 "sync_strategy": t.get("sync_strategy"),
@@ -346,6 +365,13 @@ def get_catalog_table_detail(
         else (last_sync_state.get("file_size_bytes") or last_sync_state.get("uncompressed_size_bytes"))
     )
 
+    from app.services.restricted_tables import NO_ACCESS, table_restriction
+
+    restriction = table_restriction(table_id, user)
+    no_access = restriction is not None and restriction["state"] == NO_ACCESS
+    if no_access:
+        size_bytes = None
+
     return {
         "id": table["id"],
         "name": table["name"],
@@ -355,7 +381,7 @@ def get_catalog_table_detail(
         "icon": table.get("icon"),
         "query_mode": table.get("query_mode") or "local",
         "source_type": table.get("source_type"),
-        "rows": None if is_remote else last_sync_state.get("rows"),
+        "rows": None if is_remote or no_access else last_sync_state.get("rows"),
         "size_bytes": size_bytes,
         "last_sync": last_sync.isoformat() if hasattr(last_sync, "isoformat") else last_sync,
         "columns": columns,
@@ -368,6 +394,7 @@ def get_catalog_table_detail(
         "partition_col": table.get("partition_col"),
         "history": table.get("history"),
         "gotchas": normalize_gotchas(table.get("gotchas")),
+        "restriction": restriction,
     }
 
 
@@ -390,10 +417,11 @@ def refresh_profile(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Re-generate profile for a table on demand."""
-    # Check table-level access
-    if not can_access_table(user, table_name, conn):
-        raise _access_denied(table_name, user, conn)
-    _refuse_materialized_bigquery_profile(table_name, user)
+    owner_id = profile_owner_ids_by_name().get(table_name)
+    subject = owner_id or table_name
+    if not can_access_table(user, subject, conn):
+        raise _access_denied(subject, user, conn)
+    _refuse_materialized_bigquery_profile(subject, user)
     from app.utils import resolve_local_layout_target
     from src.profiler import TableInfo, profile_table
 
@@ -422,22 +450,23 @@ def refresh_profile(
     target = resolve_local_layout_target(table_name)
     if target is None:
         raise HTTPException(status_code=404, detail=f"No parquet for '{table_name}'")
+    if owner_id is None:
+        raise HTTPException(status_code=404, detail=f"No single registered table is named '{table_name}'")
 
     try:
-        table_info = TableInfo(name=table_name, table_id=table_name)
+        table_info = TableInfo(name=table_name, table_id=owner_id)
         profile = profile_table(table_info, target, [], {}, {})
         # Recompute + persist unconditionally — the STORED profile must stay
         # fresh for the admin/no-policy case (app/api/sync.py's own scheduled
         # run does the same, unfiltered, for the same reason). Only the
         # RESPONSE to THIS caller is gated.
-        profile_repo().save(table_name, profile)
+        profile_repo().save(owner_id, profile)
         from app.api.v2_catalog import invalidate_for_table
 
-        registry_row = table_registry_repo().get(table_name) or table_registry_repo().get_by_name(table_name)
-        invalidate_for_table(registry_row["id"] if registry_row else table_name)
-        restricted = _profile_restriction(table_name, user)
+        invalidate_for_table(owner_id)
+        restricted = _profile_restriction(owner_id, user, admin_bypass=True)
         if restricted is not None:
             return {"status": "ok", **restricted}
         return {"status": "ok", "table": table_name, "columns": len(profile.get("columns", {}))}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Profile failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Profile failed: {e}") from e

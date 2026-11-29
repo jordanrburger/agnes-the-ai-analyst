@@ -134,10 +134,42 @@ def reader_packages_of_tables(user: Any, table_ids: Iterable[str], conn: Any = N
         return {}
 
 
+def readable_packages_of_table(user: Any, table_id: str, conn: Any = None) -> list[dict]:
+    from fastapi import HTTPException
+
+    from app.api.stack_views import require_readable_package
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from src.repositories import data_packages_repo
+
+    repo = data_packages_repo()
+    try:
+        candidates = [p for p in repo.list_packages_of_table(table_id) if repo.get(p["id"])]
+        if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
+            visible = _visible_package_ids(user, conn)
+            return [p for p in candidates if p["id"] in visible]
+        readable = []
+        for p in candidates:
+            try:
+                require_readable_package(user, repo.get(p["id"]) or {}, conn)
+            except HTTPException:
+                continue
+            readable.append(p)
+        return readable
+    except Exception:
+        logger.warning("packages carrying %s could not be resolved", table_id, exc_info=True)
+        return []
+
+
+def package_page_url(slug: str) -> str:
+    return _package_url(slug)
+
+
 def _package_url(slug: str) -> str:
     from app.instance_config import get_public_url
 
-    return f"{(get_public_url() or '').rstrip('/')}/catalog/p/{slug}"
+    from urllib.parse import quote
+
+    return f"{(get_public_url() or '').rstrip('/')}/catalog/p/{quote(slug, safe='')}"
 
 
 def _with_urls(packages: list[dict]) -> list[dict]:
@@ -145,23 +177,28 @@ def _with_urls(packages: list[dict]) -> list[dict]:
 
 
 def policy_restricted_tables(table_ids: Iterable[str], user: Any, conn: Any = None) -> list[dict]:
-    if not access_requests_enabled():
-        return []
+    enabled = access_requests_enabled()
     ids = list(dict.fromkeys(str(t) for t in table_ids))
     found: list[tuple[str, dict]] = []
     for tid in ids:
         restriction = table_restriction(tid, user)
-        if restriction is not None:
+        if restriction is not None and (enabled or restriction["state"] == NO_ACCESS):
             found.append((tid, restriction))
     if not found:
         return []
+    if not enabled:
+        return [{"table": tid, "restricted_by": "policy", "state": NO_ACCESS} for tid, _ in found]
+    from app.services.package_access_requests import OFF, destination
+
     packages = reader_packages_of_tables(user, [tid for tid, _ in found], conn)
+    link_only = destination() == OFF
     out = []
     for tid, restriction in found:
         entry = {"table": tid, "restricted_by": "policy", "state": restriction["state"]}
         if restriction["hidden_columns"]:
             entry["hidden_columns"] = restriction["hidden_columns"]
         entry["request_access_packages"] = _with_urls(packages.get(tid, []))
+        entry["card"] = "none" if not entry["request_access_packages"] else "link" if link_only else "request"
         out.append(entry)
     return out
 
@@ -178,5 +215,12 @@ def annotate_source_refusal(refusal: Any, user: Any, table_ids: Iterable[str], c
     urls = _with_urls(list(seen.values()))
     refusal.extra.update({"restricted_by": "source", "tables": ids, "request_access_packages": urls})
     base = refusal.hint or refusal.to_detail().get("hint") or ""
-    where = f" Ask for access on the package page: {urls[0]['url']}" if urls else ""
+    from app.services.package_access_requests import OFF, destination
+
+    if not urls:
+        where = ""
+    elif destination() == OFF:
+        where = f" Access requests are not set up here; ask the people who manage the data. The package page: {urls[0]['url']}"
+    else:
+        where = f" Ask for access on the package page: {urls[0]['url']}"
     refusal.hint = f"{base} This is a restriction by the data source for you, not missing data.{where}".strip()

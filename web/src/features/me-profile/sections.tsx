@@ -22,11 +22,13 @@ export type AccessQuery = {
   isPending: boolean
   isError: boolean
   error: unknown
+  refetch: () => unknown
 }
 
 function ElevationBody({ profile, api }: { profile: Profile; api: MeProfileApi }) {
   const paused = profile.elevation_paused
   const toggle = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: () => api.setElevation(!paused),
     onSuccess: () => {
       window.location.reload()
@@ -122,12 +124,14 @@ export function accessSections({
   brand,
   access,
   connections,
+  form,
 }: {
   profile: Profile
   api: MeProfileApi
   brand: string
   access: AccessQuery
   connections: ReadonlySet<string> | null
+  form: FormSections
 }): DetailSection[] {
   const sections: DetailSection[] = []
   if (profile.is_admin)
@@ -152,6 +156,12 @@ export function accessSections({
       body: <AccessBody query={access} connections={connections} />,
     },
   )
+  if (profile.approval_level)
+    sections.push({
+      id: 'approval-level',
+      title: 'Agent approvals',
+      body: <ApprovalLevelBody profile={profile} api={api} form={form} />,
+    })
   if (profile.sharepoint_access_refresh)
     sections.push({
       id: 'sharepoint-access',
@@ -208,12 +218,6 @@ export function notificationSections({
       id: 'comment-emails',
       title: 'Artifact comments',
       body: <CommentEmailsBody profile={profile} api={api} form={form} />,
-    })
-  if (profile.approval_level)
-    sections.push({
-      id: 'approval-level',
-      title: 'Agent approvals',
-      body: <ApprovalLevelBody profile={profile} api={api} form={form} />,
     })
   if (profile.voice_enabled)
     sections.push({

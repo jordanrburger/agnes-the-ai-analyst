@@ -83,6 +83,7 @@ _DUE_CANDIDATES = sa.text(
     "coalesce(" + _WINDOW_REQUESTIONED + ", false) as requestioned "
     "from sessions c left join session_classification sc on sc.source = c.source and sc.thread_id = c.thread_id "
     "where sc.purged_at is null "
+    "and (cast(:only_source as text) is null or (c.source = :only_source and c.thread_id = :only_thread)) "
     "and (c.source <> :analyst or (not exists (select 1 from private_client_sessions pc "
     "where pc.client_session_id = c.thread_id and pc.user_id = c.user_id) "
     "and not exists (select 1 from chat_sessions x where x.id = c.thread_id))) "
@@ -489,6 +490,7 @@ class SessionClassificationPgRepository:
         since: datetime,
         window: tuple[datetime, datetime] | None = None,
         questions: int | None = None,
+        only: tuple[str, str] | None = None,
     ) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
@@ -504,6 +506,8 @@ class SessionClassificationPgRepository:
                     "window_to": window[1] if window else None,
                     "questions": None if questions is None else str(questions),
                     "limit": limit,
+                    "only_source": only[0] if only else None,
+                    "only_thread": only[1] if only else None,
                 },
             ).mappings()
             return [dict(row) for row in rows]

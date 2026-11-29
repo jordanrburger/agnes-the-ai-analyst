@@ -12,7 +12,7 @@ describe('boot hand-offs', () => {
   })
 
   it('shows the handed-over question straight away only when it will be sent', () => {
-    const ask = { text: 'Why?', files: 0, about: null, send: false, session: null }
+    const ask = { text: 'Why?', files: 0, slot: 'home', about: null, send: false, session: null }
     expect(handoffQuestion(ask, null, '')).toBe('Why?')
     expect(handoffQuestion(ask, null, 'my notes')).toBeNull()
     expect(handoffQuestion({ ...ask, send: true }, null, 'my notes')).toBe('Why?')
@@ -20,6 +20,7 @@ describe('boot hand-offs', () => {
     expect(handoffQuestion(ask, 'c2', '')).toBeNull()
     expect(handoffQuestion({ ...ask, text: '' }, null, '')).toBeNull()
     expect(handoffQuestion(null, null, '')).toBeNull()
+    expect(handoffQuestion({ ...ask, draft: true }, null, '')).toBeNull()
   })
 
   it('puts a seeded question above a draft once and never twice', () => {

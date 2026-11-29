@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
+import { pageOpens } from '../../routeGate'
 import { useMemo, useState } from 'react'
 import { toast } from '../../patterns/toast'
 import { settingsNav, SettingsPending } from '../../features/settings/nav'
@@ -30,6 +31,7 @@ import {
   ConfirmAction,
   IndexPage,
   IndexSection,
+  LoadFailed,
   Note,
   RowActions,
   StateView,
@@ -114,11 +116,13 @@ function UserMemoriesRoute() {
     },
   })
   const add = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (content: string) => client.add(agentId ?? '', content),
     onSuccess: refresh,
     onError: fail,
   })
   const remove = useMutation({
+    meta: { success: 'Note deleted.' },
     mutationFn: (id: string) => client.remove(agentId ?? '', id),
     onSuccess: () => {
       setDeleting(null)
@@ -127,6 +131,7 @@ function UserMemoriesRoute() {
     onError: fail,
   })
   const setMode = useMutation({
+    meta: { success: { inPlace: true } },
     mutationFn: (mode: WriteMode) => client.setMode(agentId ?? '', mode),
     onSuccess: (_agent, mode) =>
       queryClient.setQueryData<AgentRow | null>([...KEY, 'agent', userId], (prev) =>
@@ -195,7 +200,7 @@ function UserMemoriesRoute() {
   const sections = agent.isPending ? (
     <StateView state="loading" message="Loading…" />
   ) : agent.isError ? (
-    <StateView state="failed" message={'Failed to load: ' + failureText(agent.error)} />
+    <LoadFailed what="your memory settings" query={agent} />
   ) : !agent.data ? (
     <StateView state="empty" message={NO_AGENT_TEXT} action={<StartConversationLink />} />
   ) : (
@@ -221,7 +226,7 @@ function UserMemoriesRoute() {
       )}
       <SectionCard
         id="notes"
-        title="Notes"
+        title="My notes"
         meta={active.length > 0 ? pluralize(active.length, 'note', 'notes') : undefined}
       >
         <div className="tw:flex tw:flex-col tw:gap-6">
@@ -268,9 +273,14 @@ function UserMemoriesRoute() {
   return (
     <IndexPage
       nav={settingsNav(bootstrap, 'memory')}
+      secondaryAction={
+        pageOpens(bootstrap, '/memory/items')
+          ? { label: 'Company memory I get', href: '/memory/items' }
+          : undefined
+      }
       header={{
         eyebrow: lookNext ? undefined : 'Settings',
-        title: 'Memory',
+        title: 'My memory',
         subtitle: `Notes ${bootstrap.instance.brand_short || bootstrap.instance.brand} uses at the start of every conversation. Only you can see them.`,
       }}
       notice={

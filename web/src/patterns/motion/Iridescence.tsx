@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { onFrame } from './frameClock'
 import { useMotionEnv } from './motionEnv'
 
 const VERTEX = `
@@ -99,6 +100,8 @@ interface Look {
   follow: number
 }
 
+const PIXEL_BUDGET = 120_000
+
 function startIridescence(canvas: HTMLCanvasElement, look: Look, still: boolean) {
   const gl = canvas.getContext('webgl', { premultipliedAlpha: true, antialias: false })
   if (!gl) return null
@@ -138,15 +141,15 @@ function startIridescence(canvas: HTMLCanvasElement, look: Look, still: boolean)
   }
   setColours()
 
-  let frame = 0
+  let stopClock: (() => void) | null = null
   let visible = true
   const mouse = { x: 0.4, y: 0.6 }
   const target = { x: 0.4, y: 0.6 }
-  let last = 0
   const started = performance.now()
 
   const resize = () => {
-    const scale = 0.5
+    const area = Math.max(1, canvas.clientWidth * canvas.clientHeight)
+    const scale = Math.min(0.5, Math.sqrt(PIXEL_BUDGET / area))
     const w = Math.max(1, Math.round(canvas.clientWidth * scale))
     const h = Math.max(1, Math.round(canvas.clientHeight * scale))
     if (canvas.width !== w || canvas.height !== h) {
@@ -158,7 +161,6 @@ function startIridescence(canvas: HTMLCanvasElement, look: Look, still: boolean)
   }
 
   const draw = (now: number) => {
-    frame = 0
     resize()
     mouse.x += (target.x - mouse.x) * 0.09
     mouse.y += (target.y - mouse.y) * 0.09
@@ -167,19 +169,16 @@ function startIridescence(canvas: HTMLCanvasElement, look: Look, still: boolean)
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
-    last = now
-    if (!still) schedule()
   }
 
-  const tick = (now: number) => {
-    frame = 0
-    if (now - last < 32) schedule()
-    else draw(now)
+  const cancel = () => {
+    stopClock?.()
+    stopClock = null
   }
 
   const schedule = () => {
-    if (frame || !visible || document.visibilityState === 'hidden') return
-    frame = requestAnimationFrame(tick)
+    if (still || stopClock || !visible || document.visibilityState === 'hidden') return
+    stopClock = onFrame(draw, 2)
   }
 
   const onPointer = (e: PointerEvent) => {
@@ -187,10 +186,11 @@ function startIridescence(canvas: HTMLCanvasElement, look: Look, still: boolean)
     target.x = ((e.clientX - box.left) / Math.max(1, box.width)) * 2 - 1
     target.y = 1 - ((e.clientY - box.top) / Math.max(1, box.height)) * 2
   }
-  const onVisibility = () => schedule()
+  const onVisibility = () => (document.visibilityState === 'hidden' ? cancel() : schedule())
   const io = new IntersectionObserver(([entry]) => {
     visible = Boolean(entry?.isIntersecting)
-    schedule()
+    if (visible) schedule()
+    else cancel()
   })
   io.observe(canvas)
   const themeWatch = new MutationObserver(() => {
@@ -206,9 +206,10 @@ function startIridescence(canvas: HTMLCanvasElement, look: Look, still: boolean)
   if (!still) window.addEventListener('pointermove', onPointer, { passive: true })
   document.addEventListener('visibilitychange', onVisibility)
   draw(performance.now())
+  schedule()
 
   return () => {
-    if (frame) cancelAnimationFrame(frame)
+    cancel()
     io.disconnect()
     ro.disconnect()
     themeWatch.disconnect()

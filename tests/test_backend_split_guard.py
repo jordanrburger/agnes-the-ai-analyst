@@ -36,6 +36,7 @@ from __future__ import annotations
 import ast
 import re
 import subprocess
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
@@ -61,7 +62,8 @@ def _rel(p: Path) -> str:
         return p.as_posix()
 
 
-def backend_aware_repo_classes() -> set[str]:
+@lru_cache(maxsize=1)
+def backend_aware_repo_classes() -> frozenset[str]:
     """Every repository class that has a DuckDB+PG pair (so a direct
     constructor bypasses the backend switch)."""
     repo_dir = REPO_ROOT / "src" / "repositories"
@@ -75,16 +77,24 @@ def backend_aware_repo_classes() -> set[str]:
             for node in ast.walk(ast.parse(f.read_text())):
                 if isinstance(node, ast.ClassDef) and node.name.endswith("Repository"):
                     classes.add(node.name)
-    return classes
+    return frozenset(classes)
+
+
+def _identifier_text(source: str) -> str:
+    return source if source.isascii() else unicodedata.normalize("NFKC", source)
 
 
 def scan_direct_instantiations(files, classes) -> dict[str, set[str]]:
     """``{relpath: {RepoClassName, ...}}`` for direct ``XRepository(...)`` calls."""
     found: dict[str, set[str]] = {}
+    named = re.compile("|".join(re.escape(name) for name in sorted(classes)))
     for p in files:
         p = Path(p)
         try:
-            tree = ast.parse(p.read_text())
+            source = p.read_text()
+            if not named.search(_identifier_text(source)):
+                continue
+            tree = ast.parse(source)
         except (SyntaxError, OSError):
             continue
         hits = {
@@ -339,7 +349,11 @@ def scan_depends_get_db_raw_sql(files) -> dict[str, set[str]]:
     for p in files:
         p = Path(p)
         try:
-            tree = ast.parse(p.read_text(encoding="utf-8"))
+            source = p.read_text(encoding="utf-8")
+            text = _identifier_text(source)
+            if "Depends" not in text or "_get_db" not in text:
+                continue
+            tree = ast.parse(source)
         except (SyntaxError, OSError, UnicodeDecodeError):
             continue
         for fn in ast.walk(tree):
@@ -425,7 +439,10 @@ def scan_raw_state_sql(files) -> dict[str, set[str]]:
         if any(x in rp for x in _RAW_STATE_SQL_EXCLUDE):
             continue
         try:
-            tree = ast.parse(p.read_text(encoding="utf-8"))
+            source = p.read_text(encoding="utf-8")
+            if "execute" not in _identifier_text(source):
+                continue
+            tree = ast.parse(source)
         except (SyntaxError, OSError, UnicodeDecodeError):
             continue
         # map every call to its innermost enclosing function (module-level → <module>)

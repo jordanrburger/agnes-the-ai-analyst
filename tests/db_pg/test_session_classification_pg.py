@@ -793,6 +793,13 @@ def test_chat_erase_keeps_usage_and_removes_text_and_export(chat_store, monkeypa
                 "values ('cup_0123456789abcdef', 'owner@example.com', 'c1', 'plan.csv', 'by_id')"
             )
         )
+        conn.execute(
+            sa.text(
+                "insert into chat_upload_conversions (upload_id, owner_email, chat_id, status, derived_name) "
+                "values ('cup_0123456789abcdef', 'owner@example.com', 'c1', 'ready', 'plan.pdf'), "
+                "('cup_fedcba9876543210', 'owner@example.com', 'c1', 'ready', 'plan.pdf')"
+            )
+        )
     upload = upload_storage_path("owner@example.com", "cup_0123456789abcdef", "plan.csv")
     upload.parent.mkdir(parents=True)
     upload.write_text("a,b\n")
@@ -832,13 +839,14 @@ def test_chat_erase_keeps_usage_and_removes_text_and_export(chat_store, monkeypa
         facets = conn.execute(sa.text("select count(*) from session_facets")).scalar()
         sessions = conn.execute(sa.text("select count(*) from chat_sessions")).scalar()
         uploads = conn.execute(sa.text("select count(*) from chat_uploads")).scalar()
+        conversions = conn.execute(sa.text("select count(*) from chat_upload_conversions")).scalar()
         title = conn.execute(sa.text("select title from chat_sessions")).scalar()
         run = conn.execute(sa.text("select prompt, summary, status, tokens_input from agent_runs")).one()
     assert [(m.role, m.tokens_in, m.tokens_out) for m in messages] == [("user", None, None), ("assistant", 120, 30)]
     assert all(m.content == purge.ERASED and m.parts == [{"type": "text", "text": purge.ERASED}] for m in messages)
     assert "secret" not in json.dumps([list(m) for m in messages])
     assert [tuple(row) for row in usage] == [("c1", 120)]
-    assert (outputs, facets, uploads, sessions) == (0, 0, 0, 1)
+    assert (outputs, facets, uploads, conversions, sessions) == (0, 0, 0, 0, 1)
     assert not upload.exists()
     assert title == purge.ERASED
     assert (run.prompt, run.summary, run.status, run.tokens_input) == ("", None, "succeeded", 120)

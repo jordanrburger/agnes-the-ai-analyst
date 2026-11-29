@@ -124,6 +124,9 @@ export const LIST: WorkflowListItem[] = [
     paused_reason: null,
     updated_at: '2026-10-20T09:00:00Z',
     instance: false,
+    step_count: 0,
+    viewer_is_deputy: false,
+    needs_reactivation: false,
   },
   {
     artifact_id: 'wf-2',
@@ -136,6 +139,9 @@ export const LIST: WorkflowListItem[] = [
     paused_reason: null,
     updated_at: '2026-10-15T09:00:00Z',
     instance: false,
+    step_count: 0,
+    viewer_is_deputy: false,
+    needs_reactivation: false,
   },
   {
     artifact_id: 'wf-3',
@@ -148,6 +154,9 @@ export const LIST: WorkflowListItem[] = [
     paused_reason: 'failure_threshold',
     updated_at: '2026-10-12T09:00:00Z',
     instance: false,
+    step_count: 0,
+    viewer_is_deputy: false,
+    needs_reactivation: false,
   },
 ]
 
@@ -181,13 +190,23 @@ export const READINESS_RED: WorkflowReadiness = {
       kind: 'local',
       message: 'the owner has to acknowledge that Support Desk comments reach #support-alerts',
       path: '',
-      subject: 'pair-1',
+      subject: 'ack-1',
       fix_url: '',
     },
   ],
   disclosure: {
     acknowledgements_required: [
       { pair_id: 'pair-1', text: 'Support Desk comments reach #support-alerts' },
+      { pair_id: 'pair-2', text: 'Support Desk tickets reach #support-alerts' },
+    ],
+    acknowledgements: [
+      {
+        acknowledgement_id: 'ack-1',
+        pair_ids: ['pair-1', 'pair-2'],
+        destination: { kind: 'slack_channel', value: '#support-alerts' },
+        sources: [{ kind: 'linear_project', value: 'SUP', label: 'Support Desk' }],
+        text: 'Support Desk comments reach #support-alerts',
+      },
     ],
     blocked: [],
   },

@@ -24,8 +24,8 @@ keboola/agnes-fleet. A developer machine reads them after
 `gcloud auth configure-docker europe-west1-docker.pkg.dev`. A VM reads them with
 its service account through the same credential helper, which the
 customer-instance startup script configures for the hosts of `image_repo`,
-`caddy_image`, `postgres_image`, `redis_image`, `extraction_worker_image`, `kai_agent_image`,
-`kai_sandbox_image` and `data_apps_runtime_image` when they are
+`caddy_image`, `postgres_image`, `redis_image`, `extraction_worker_image` and
+`data_apps_runtime_image` when they are
 `*-docker.pkg.dev`. It does not for `dispatcher_image`: moving it to a private
 registry on another host also needs that host's credential helper configured.
 
@@ -158,7 +158,7 @@ Existing code is not precedent: these are migrations, not patterns to copy.
 | Tests | Data-app runtime and `python:3.13-slim` in Docker tests | `tests/test_data_apps_e2e_docker.py`, `tests/test_chat_docker_provider_daemon.py` | `keboolapublic.azurecr.io`, Docker Hub |
 | Tests | `postgres:16-alpine` testcontainer for the Postgres test backend, plus the `testcontainers/ryuk` cleanup container it starts (override: `RYUK_CONTAINER_IMAGE`) | `tests/db_pg/conftest.py` | Docker Hub |
 | Tests | `postgres:16-alpine` for the UI end-to-end run | `tests/e2e/ui/test_agents_builder_autonomy_ui.py` | Docker Hub |
-| Dev tooling | `postgres:16`, `python:3.12-slim` and `node:24-trixie` benchmark containers (and `postgres:16` in `scripts/bench_memory/cbb/README.md`); `Dockerfile.demo` build example on GHCR | `scripts/bench_memory/stack.sh`, `Dockerfile.demo` | Docker Hub, GHCR |
+| Dev tooling | `postgres:16` in `scripts/bench_memory/cbb/README.md`; `Dockerfile.demo` build example on GHCR | `scripts/bench_memory/cbb/README.md`, `Dockerfile.demo` | Docker Hub, GHCR |
 | Dev tooling | `structurizr/structurizr:latest`, `plantuml/plantuml:latest` for the C4 render | `scripts/dev/render_c4.sh` | Docker Hub |
 | Overlay | `redis`, `caddy`, `prom/prometheus`, `gcr.io/cadvisor/cadvisor` | `docker-compose.mtier.yml` | Docker Hub, gcr.io |
 

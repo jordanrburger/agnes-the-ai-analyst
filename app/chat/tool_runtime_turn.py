@@ -363,6 +363,14 @@ class TurnState:
     instructions: str = ""
     started: float = field(default_factory=time.monotonic)
     review: TurnReview | None = None
+    outside_text: bool | None = None
+
+    def is_outside_text(self) -> bool:
+        if self.outside_text is None:
+            from src.source_access.outside_text import session_id_is_outside_text
+
+            self.outside_text = session_id_is_outside_text(self.turn.session_id)
+        return self.outside_text
 
     @property
     def agent_id(self) -> str:
@@ -392,7 +400,9 @@ class TurnState:
         from app.chat.tool_approvals import approved_grant_key_for_frame
 
         request_id = uuid.uuid4().hex
-        grant_key = approved_grant_key_for_frame(tool_label(name), self.agent_id, engine=True)
+        grant_key = None
+        if not self.is_outside_text():
+            grant_key = approved_grant_key_for_frame(tool_label(name), self.agent_id, engine=True)
         if grant_key:
             write_audit(
                 user_email=self.turn.caller_email,
@@ -451,7 +461,21 @@ class UnattendedGate(WrapperToolset[None]):
             state.transcript.result(call_id, message, True)
             raise ToolFailed(message)
         state.tool_calls += 1
-        if not read_only:
+        needs_card = not read_only
+        if await asyncio.to_thread(state.is_outside_text):
+            from src.source_access.outside_text import REFUSAL_MESSAGE, may_run_unasked, read_only_tool_allowed
+
+            if not read_only_tool_allowed(name, read_only):
+                message = f"{name} was refused: {REFUSAL_MESSAGE}"
+                state.transcript.result(call_id, message, True)
+                await asyncio.to_thread(state.audit_call, name, tool_args, started, False)
+                raise ToolFailed(message)
+            needs_card = needs_card and not may_run_unasked(name)
+        if needs_card and name.rsplit("__", 1)[-1] == "message_agent":
+            from app.chat.approval_policy import agent_message_needs_ok
+
+            needs_card = await asyncio.to_thread(agent_message_needs_ok, state.turn.session_id, tool_args)
+        if needs_card:
             decision = await asyncio.to_thread(state.approval, name)
             state.transcript.approval(call_id, decision)
             if decision == "unattended":

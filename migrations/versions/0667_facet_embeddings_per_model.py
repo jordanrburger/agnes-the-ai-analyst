@@ -1,7 +1,7 @@
 """session_facet_embeddings: one vector per facet and model
 
 Revision ID: 0667_facet_embeddings_per_model
-Revises: 0662_artifact_vectors
+Revises: 0666_settings_change_withdrawn
 Create Date: 2026-11-25
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0667_facet_embeddings_per_model"
-down_revision: str | Sequence[str] | None = "0662_artifact_vectors"
+down_revision: str | Sequence[str] | None = "0666_settings_change_withdrawn"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

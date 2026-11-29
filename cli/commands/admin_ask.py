@@ -19,7 +19,7 @@ def ask(
         resp = client.post("/api/admin/telemetry/ask", json={"question": question})
     except Exception as e:
         typer.echo(f"[err] cannot reach server: {e}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     if resp.status_code == 401:
         typer.echo("[err] authentication required — run `agnes auth login` or import a PAT", err=True)

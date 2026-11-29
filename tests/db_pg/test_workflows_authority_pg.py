@@ -754,6 +754,10 @@ def test_a_deputy_sees_runs_but_cannot_cancel_them_and_a_deputy_pause_names_the_
     listed = c.get(f"{path}/runs", headers=deputy)
     assert listed.status_code == 200 and [r["id"] for r in listed.json()["data"]] == [run_id]
     assert c.get(f"{path}/runs/summary", headers=deputy).status_code == 200
+    deputy_row = next(r for r in c.get("/api/workflows", headers=deputy).json()["data"] if r["artifact_id"] == aid)
+    assert (deputy_row["preview"], deputy_row["steps"], deputy_row["step_count"]) == (None, [], 0)
+    owner_row = next(r for r in c.get("/api/workflows", headers=owner).json()["data"] if r["artifact_id"] == aid)
+    assert owner_row["preview"]["do"] and owner_row["steps"]
     detail = c.get(f"/api/workflow-runs/{run_id}", headers=deputy)
     assert detail.status_code == 200 and detail.json()["console"]["definition"] is None
     assert c.get(f"/api/workflow-runs/{run_id}", headers=owner).json()["console"]["definition"]
@@ -1442,6 +1446,35 @@ def test_an_agent_steps_read_contract_on_a_lent_connection_uses_the_owners_own_a
     assert report.ready, [c.public() for c in report.checks if c.status != "ok"]
 
 
+def test_an_agent_bound_by_its_id_activates_and_runs_but_only_for_its_owner(world):
+    from src.repositories import agents_repo, workflow_dispatch_repo
+    from src.workflows import rights
+
+    raw = _definition()
+    raw["bindings"]["reviewer"] = {"agent": "wfa-agent"}
+    aid = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
+        "artifact_id"
+    ]
+    assert "agent_missing" not in {c.code for c in readiness(aid, 1, prober=Prober()).checks if c.status != "ok"}
+    run = _run(_activate(aid))
+    decision = authorize_operation(Operation(run["id"], "agent.start", step="read", agent_slug="wfa-agent"))
+    assert decision.allowed, decision.denials
+    assert workflow_dispatch_repo().claim_attempt(
+        _plan_slack(run, "agent", contract_name="agent.start")["id"], worker="w1"
+    )
+
+    agents_repo().create(id="wfa-stranger-agent", owner_user_id=STRANGER, name="S", slug="theirs", status="ready")
+    raw["bindings"]["reviewer"] = {"agent": "wfa-stranger-agent"}
+    other = workflows.create_workflow(actor={"id": OWNER}, title=None, raw=raw, artifacts_service=world.svc)[
+        "artifact_id"
+    ]
+    assert "agent_missing" in {c.code for c in readiness(other, 1, prober=Prober()).checks if c.status != "ok"}
+    assert rights.agent_rights(OWNER, "wfa-stranger-agent")[0].code == "agent_missing"
+    agents_repo().create(id="wfa-gone-agent", owner_user_id=OWNER, name="G", slug="gone", status="ready")
+    agents_repo().soft_delete("wfa-gone-agent")
+    assert rights.agent_rights(OWNER, "wfa-gone-agent")[0].code == "agent_missing"
+
+
 def test_the_claim_rechecks_the_agent_owner_and_the_owner_account_in_its_transaction(world):
     from src.repositories import workflow_dispatch_repo
 
@@ -1556,7 +1589,11 @@ def test_a_deputy_who_cannot_open_the_workflow_sees_only_the_verdict(api, switch
     seen = c.get(f"/api/workflows/{aid}/readiness", headers=deputy)
     assert seen.status_code == 200
     body = seen.json()
-    assert body["digest"] is None and body["disclosure"] == {"acknowledgements_required": [], "blocked": []}
+    assert body["digest"] is None and body["disclosure"] == {
+        "acknowledgements_required": [],
+        "blocked": [],
+        "acknowledgements": [],
+    }
     assert all(check["message"] == "" and check["path"] == "" for check in body["checks"])
     assert all(
         check["fix_text"] is None and check["fix_link"] is None and check["fix_actor"] is None and check["steps"] == []

@@ -271,6 +271,10 @@ interface MonitoringSurface {
   findingFor: (pin: HomePin) => (DescribedFinding & { id: string }) | undefined
   opener: (pin: HomePin, status?: MetricStatus) => (() => void) | undefined
   confirmUnpin: (pin: HomePin) => void
+  openFinding: (findingId: string, draft?: boolean) => void
+  dismissFinding: (findingId: string) => void
+  findingSettled: (findingId: string) => boolean
+  busy: boolean
   extras: (
     pins: HomePin[],
     shaped?: boolean,
@@ -408,6 +412,7 @@ export function MonitoringHome({
   const [shownPin, setShownPin] = useState<string>()
   const [shownStatus, setShownStatus] = useState<MetricStatus>()
   const [telling, setTelling] = useState(false)
+  const tellOnOpen = useRef(false)
   const [expanded, setExpanded] = useState(false)
   const [checkFilter, setCheckFilter] = useState('')
   const [selected, setSelected] = useState<{
@@ -531,7 +536,8 @@ export function MonitoringHome({
   const tellButton = useRef<HTMLButtonElement>(null)
   const openFindingId = linked.data?.finding?.status === 'open' ? linked.data.finding.id : null
   useEffect(() => {
-    setTelling(false)
+    setTelling(tellOnOpen.current && !!openFindingId)
+    if (openFindingId) tellOnOpen.current = false
     setExpanded(false)
     setCheckFilter('')
   }, [panelKey, openFindingId])
@@ -867,6 +873,28 @@ export function MonitoringHome({
     tracks: (pin) => partial || forPin(pin).length > 0,
     followedOnly: (pin) => !partial && !!followedIn(pin),
     attention: (pin) => needsAttention(forPin(pin)),
+    findingSettled: (findingId) => {
+      const finding = brief.data?.findings.find((row) => row.id === findingId)
+      return !!(finding && (finding.acknowledged || finding.snoozed || finding.status !== 'open'))
+    },
+    busy: mutation.isPending,
+    dismissFinding: (findingId) => {
+      const finding = brief.data?.findings.find((row) => row.id === findingId)
+      if (!finding) return
+      mutation.mutate({
+        kind: 'acknowledge',
+        id: finding.id,
+        revision: finding.attention_revision,
+        message: `Marked as not a problem. ${brand} tells you again if it changes.`,
+      })
+    },
+    openFinding: (findingId, draft = false) => {
+      remember()
+      setShownName(surface.describeFinding(findingId)?.name)
+      setSelected(null)
+      tellOnOpen.current = draft
+      onQuery({ finding: findingId, set: undefined })
+    },
     confirmUnpin: (pin) =>
       setRemoving({
         pinId: pin.id,
@@ -1077,7 +1105,6 @@ export function MonitoringHome({
     ),
     status: (
       <>
-        {brief.isPending && <StateView state="loading" message="Loading monitoring assessments" />}
         {brief.isError && (
           <SectionFailed
             title="Monitoring assessments couldn’t be loaded"
