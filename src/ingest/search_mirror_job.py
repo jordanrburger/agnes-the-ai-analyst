@@ -100,7 +100,7 @@ def _retry_result(exc: Exception, started: float, synced: int, cursor: str | Non
 
 
 def _refused(
-    verdict: search_mirror_disk.Verdict, started: float, synced: int, cursor: str, first: bool, bytes_per_chunk: int
+    verdict: search_mirror_disk.Verdict, started: float, synced: int, cursor: str, first: bool
 ) -> dict[str, Any]:
     logger.warning(
         "collections search mirror: not %s after %d chunks, %s; it retries in %d min",
@@ -121,7 +121,6 @@ def _refused(
         floor_bytes=verdict.floor_bytes,
         needed_bytes=verdict.needed_bytes,
         preflight=first,
-        bytes_per_chunk=bytes_per_chunk,
     )
 
 
@@ -136,10 +135,10 @@ def _sweep(engine: Any, started: float, cursor: str, probing_deep: bool) -> dict
                 repairing = True
                 first = disk is None
                 disk = disk or search_mirror_disk.open_disk(engine)
-                batch_bytes = search_mirror.BATCH * disk.bytes_per_chunk
+                batch_bytes = search_mirror.BATCH * search_mirror_disk.BYTES_PER_CHUNK_ESTIMATE
                 verdict = disk.verdict(max(disk.estimate_bytes, batch_bytes) if first else batch_bytes)
                 if verdict is not None:
-                    return _refused(verdict, started, synced, cursor, first, disk.bytes_per_chunk)
+                    return _refused(verdict, started, synced, cursor, first)
                 search_mirror.repair(engine, window.drifted)
                 synced += len(window.drifted)
         except Exception as exc:

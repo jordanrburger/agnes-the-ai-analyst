@@ -8,19 +8,14 @@ from sqlalchemy.engine import URL
 
 from src import disk_guard
 
-FALLBACK_BYTES_PER_CHUNK = 14 * 1024
-MIN_BYTES_PER_CHUNK = 10 * 1024
-MAX_BYTES_PER_CHUNK = 32 * 1024
-DERIVE_FROM_DOCUMENTS = 5000
+BYTES_PER_CHUNK_ESTIMATE = 14 * 1024
 LOCAL_HOSTS = frozenset({"", "localhost", "127.0.0.1", "::1", "postgres"})
 LOW_DISK = "low_disk"
 DISK_UNKNOWN = "disk_unknown"
 
-_MIRROR_STATS = (
-    "SELECT (SELECT reltuples FROM pg_class WHERE oid = 'corpus_chunks'::regclass), "
-    "(SELECT reltuples FROM pg_class WHERE oid = 'search_documents'::regclass), "
-    "(SELECT count(*) FROM (SELECT 1 FROM search_documents WHERE kind = 'collection_chunk' LIMIT :sample) m), "
-    "pg_total_relation_size('search_documents') + pg_total_relation_size('search_vectors')"
+_TUPLES_TO_COPY = (
+    "SELECT GREATEST((SELECT reltuples FROM pg_class WHERE oid = 'corpus_chunks'::regclass) "
+    "- (SELECT reltuples FROM pg_class WHERE oid = 'search_documents'::regclass), 0)"
 )
 
 
@@ -37,7 +32,6 @@ class Verdict:
 class Disk:
     volume: str | None
     estimate_bytes: int
-    bytes_per_chunk: int
 
     def verdict(self, need_bytes: int) -> Verdict | None:
         if self.volume is None:
@@ -71,9 +65,5 @@ def open_disk(engine: sa.Engine) -> Disk:
         except sa.exc.DBAPIError:
             data_directory = None
         conn.rollback()
-        chunks, documents, sampled, size = conn.execute(sa.text(_MIRROR_STATS), {"sample": DERIVE_FROM_DOCUMENTS}).one()
-    per_chunk = FALLBACK_BYTES_PER_CHUNK
-    if sampled >= DERIVE_FROM_DOCUMENTS and documents >= DERIVE_FROM_DOCUMENTS:
-        per_chunk = int(min(max(size / documents, MIN_BYTES_PER_CHUNK), MAX_BYTES_PER_CHUNK))
-    to_copy = max((chunks or 0) - max(documents or 0, 0), 0)
-    return Disk(volume_path(engine.url, data_directory, str(_get_data_dir())), int(to_copy * per_chunk), per_chunk)
+        tuples = conn.execute(sa.text(_TUPLES_TO_COPY)).scalar() or 0
+    return Disk(volume_path(engine.url, data_directory, str(_get_data_dir())), int(tuples * BYTES_PER_CHUNK_ESTIMATE))
