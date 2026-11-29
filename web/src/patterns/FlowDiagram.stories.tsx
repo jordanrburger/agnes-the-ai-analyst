@@ -32,6 +32,25 @@ export const Default: Story = {}
 
 export const WithRun: Story = { args: { statuses: RUN, selectedId: 'ask' } }
 
+export const SelectedCard: Story = {
+  args: {
+    statuses: RUN,
+    selectedId: 'read',
+    onOpen: fn(),
+    onBackgroundClick: fn(),
+    selectedCard: {
+      label: 'Read details',
+      onClose: fn(),
+      render: () => (
+        <div style={{ padding: 16, display: 'grid', gap: 12 }}>
+          <p style={{ margin: 0 }}>Read the new comments and mark the real problems.</p>
+          <button type="button">Open run</button>
+        </div>
+      ),
+    },
+  },
+}
+
 export const Narrow: Story = {
   decorators: [
     (Story) => (

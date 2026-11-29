@@ -310,4 +310,24 @@ describe('FlowDiagram', () => {
     fireEvent.pointerUp(card, { pointerId: 1 })
     expect(onMove).toHaveBeenCalledTimes(1)
   })
+
+  it('shows the selected step card and closes it on Escape', async () => {
+    const onClose = vi.fn()
+    const nodes = [{ ...spec('a'), openable: true }, spec('b')]
+    render(
+      <FlowDiagram
+        label="Flow"
+        nodes={nodes}
+        edges={[]}
+        selectedId="a"
+        onOpen={vi.fn()}
+        selectedCard={{ label: 'Step details', onClose, render: () => <p>Details body</p> }}
+      />,
+    )
+    await act(async () => {})
+    expect(screen.getByRole('dialog', { name: 'Step details' })).toBeTruthy()
+    expect(screen.getByText('Details body')).toBeTruthy()
+    await userEvent.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
 })

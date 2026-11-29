@@ -576,3 +576,18 @@ a.flow-diagram__node:focus-visible {
   background: var(--ds-state-selected-bg);
   box-shadow: 0 0 0 3px var(--ds-state-selected-line);
 }
+
+.flow-diagram__card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  max-height: min(420px, 60vh);
+  overflow: auto;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-xl);
+  background: var(--ds-surface-float, var(--ds-surface));
+  color: var(--ds-text-primary);
+  box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
+}

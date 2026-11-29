@@ -4,6 +4,7 @@ import {
   EdgeLabelRenderer,
   Handle,
   MarkerType,
+  NodeToolbar,
   Position,
   ReactFlow,
   ReactFlowProvider,
@@ -48,6 +49,7 @@ import {
 } from '@keboola/design/icons'
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -642,6 +644,12 @@ const NODE_TYPES = {
 const EDGE_TYPES = { link: LinkEdge }
 const MIN_ZOOM = 0.3
 
+export interface FlowSelectedCard {
+  label: string
+  render: () => ReactNode
+  onClose: () => void
+}
+
 export interface FlowDiagramProps {
   label: string
   nodes: readonly FlowNodeSpec[]
@@ -651,6 +659,7 @@ export interface FlowDiagramProps {
   stack?: boolean
   statuses?: Readonly<Record<string, FlowStatus>>
   selectedId?: string | null
+  selectedCard?: FlowSelectedCard
   focusSelected?: boolean | 'auto'
   panOnDrag?: boolean
   onOpen?: (id: string) => void
@@ -1075,6 +1084,7 @@ function Canvas({
   lanes,
   statuses,
   selectedId,
+  selectedCard,
   focusSelected,
   panOnDrag,
   onOpen,
@@ -1100,6 +1110,7 @@ function Canvas({
   | 'lanes'
   | 'statuses'
   | 'selectedId'
+  | 'selectedCard'
   | 'focusSelected'
   | 'panOnDrag'
   | 'onOpen'
@@ -1295,6 +1306,9 @@ function Canvas({
               style={coveredRight > 0 ? { right: coveredRight } : undefined}
             />
           )}
+          {selectedCard && selectedId && specs.has(selectedId) ? (
+            <SelectedCardView nodeId={selectedId} card={selectedCard} coveredRight={coveredRight} />
+          ) : null}
         </ReactFlow>
         {mover.drag && ghost ? (
           <DragGhost
@@ -1310,6 +1324,71 @@ function Canvas({
 }
 
 const REVEAL_GAP = 24
+
+function SelectedCardView({
+  nodeId,
+  card,
+  coveredRight,
+}: {
+  nodeId: string
+  card: FlowSelectedCard
+  coveredRight: number
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const { getViewport, setViewport } = useReactFlow()
+  const closeRef = useRef(card.onClose)
+  closeRef.current = card.onClose
+  const close = useCallback(() => {
+    const host = ref.current?.closest('.react-flow')
+    const node = host?.querySelector<HTMLElement>(
+      `.react-flow__node[data-id="${CSS.escape(nodeId)}"] .flow-diagram__node`,
+    )
+    closeRef.current()
+    node?.focus()
+  }, [nodeId])
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      close()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [close])
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const el = ref.current
+      const host = el?.closest('.react-flow')
+      if (!el || !host) return
+      const box = el.getBoundingClientRect()
+      const area = host.getBoundingClientRect()
+      if (box.width === 0 && box.height === 0) return
+      const right = area.right - coveredRight - REVEAL_GAP
+      let dx = box.right > right ? right - box.right : 0
+      if (box.left + dx < area.left + REVEAL_GAP) dx = area.left + REVEAL_GAP - box.left
+      const bottom = area.bottom - REVEAL_GAP
+      const dy = box.bottom > bottom ? bottom - box.bottom : 0
+      if (dx === 0 && dy === 0) return
+      const view = getViewport()
+      const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+      void setViewport({ ...view, x: view.x + dx, y: view.y + dy }, { duration: calm ? 0 : 200 })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [nodeId, coveredRight, getViewport, setViewport])
+  return (
+    <NodeToolbar nodeId={nodeId} isVisible position={Position.Bottom} offset={12} align="center">
+      <div
+        ref={ref}
+        className="flow-diagram__card nodrag nopan nowheel"
+        role="dialog"
+        aria-label={card.label}
+        onClick={(event) => event.stopPropagation()}
+      >
+        {card.render()}
+      </div>
+    </NodeToolbar>
+  )
+}
 
 const CARD_VARS = cardTypeVars() as CSSProperties
 
@@ -1374,6 +1453,7 @@ function Diagram({
   wrap = false,
   statuses,
   selectedId,
+  selectedCard,
   focusSelected,
   panOnDrag,
   onOpen,
@@ -1481,6 +1561,7 @@ function Diagram({
           lanes={current.lanes}
           statuses={statuses}
           selectedId={selectedId}
+          selectedCard={selectedCard}
           focusSelected={focusSelected}
           panOnDrag={panOnDrag}
           onOpen={onOpen}
