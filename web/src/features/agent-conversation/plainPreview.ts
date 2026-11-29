@@ -34,6 +34,8 @@ function textOf(tokens: readonly Token[]): string {
 }
 
 const CLOSERS = ['**', '__', '*', '_', '~~', '`']
+const WORD = /[\p{L}\p{N}]/u
+const PATH = '/\\.-*_~`'
 
 const plainOf = (markdown: string): string =>
   textOf(new Lexer().lex(markdown)).replace(/\s+/g, ' ').trim()
@@ -42,8 +44,8 @@ const opensWord = (markdown: string, marker: string): boolean => {
   for (let at = markdown.indexOf(marker); at >= 0; at = markdown.indexOf(marker, at + 1)) {
     const before = at === 0 ? ' ' : markdown.charAt(at - 1)
     const after = markdown.charAt(at + marker.length)
-    if ((before.trim() === '' || before === '(') && after.trim() !== '' && after !== marker[0])
-      return true
+    const prose = !WORD.test(before) && !PATH.includes(before)
+    if (prose && after.trim() !== '' && after !== marker[0]) return true
   }
   return false
 }

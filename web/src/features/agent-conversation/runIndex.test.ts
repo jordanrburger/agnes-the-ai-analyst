@@ -84,6 +84,9 @@ describe('run index', () => {
     )
     expect(runHeadline(run('a', { headline: '**2 high-priority…' }))).toBe('2 high-priority…')
     expect(runHeadline(run('a', { headline: 'Read reports/*.csv…' }))).toBe('Read reports/*.csv…')
+    expect(runHeadline(run('a', { headline: 'Export failed—**43 invoices…' }))).toBe(
+      'Export failed—43 invoices…',
+    )
     expect(runHeadline(run('a', { headline: 'Missing <invoice-id> in \\*row\\*' }))).toBe(
       'Missing <invoice-id> in *row*',
     )
