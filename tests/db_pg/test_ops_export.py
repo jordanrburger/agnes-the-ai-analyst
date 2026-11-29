@@ -560,28 +560,33 @@ def test_instance_chat_is_one_snapshot_row_of_engine_and_cap_settings(env):
     assert isinstance(row["daily_spend_cap_usd"], float) and isinstance(row["rate_messages_per_hour"], int)
 
 
-def test_instance_switches_is_one_row_per_switch_with_its_value_and_source(env):
+SWITCHES_TABLE = {
+    "columns": ["instance", "captured_at", "as_of", "switch_name", "value", "default_value", "source"],
+    "primaryKey": ["instance", "as_of", "switch_name"],
+}
+
+
+def test_instance_switches_uploads_one_row_per_switch_with_its_value_and_source(env, monkeypatch):
     from app.instance_config import FEATURE_FLAGS
     from app.instance_overlay import overlay_path, write_overlay_sections
-    from src.ops_export.instance_tables import read_instance_table
 
+    monkeypatch.setitem(TABLES, "instance_switches", SWITCHES_TABLE)
     write_overlay_sections(overlay_path(), {"features": {"google_group_source": True}})
+    assert _provision(env).status_code == 200
 
-    columns, exported = read_instance_table("instance_switches")
+    assert runner.tick(force=True)["status"] == "ok"
 
-    assert [c["name"] for c in columns] == ["switch_name", "value", "default_value", "source"]
-    by_name = {row["switch_name"]: row for row in exported}
-    assert len(by_name) == len(exported)
+    header, *lines = env.storage.of("import", "instance_switches")[-1]["csv"]
+    assert header == SWITCHES_TABLE["columns"]
+    rows = [dict(zip(header, line, strict=True)) for line in lines]
+    by_name = {row["switch_name"]: row for row in rows}
+    assert len(by_name) == len(rows)
     assert set(by_name) == {flag.name for flag in FEATURE_FLAGS}
-    assert by_name["google_group_source"] == {
-        "switch_name": "google_group_source",
-        "value": "true",
-        "default_value": "false",
-        "source": "overlay",
-    }
-    assert {row["source"] for row in exported} <= {"overlay", "yaml", "env", "default", "preset"}
-    assert all(isinstance(row["value"], str) for row in exported)
-    assert "invalid" not in {row["value"] for row in exported}
+    row = by_name["google_group_source"]
+    assert (row["value"], row["default_value"], row["source"]) == ("true", "false", "overlay")
+    assert row["instance"] and row["captured_at"] and row["as_of"] == datetime.now(UTC).date().isoformat()
+    assert {r["source"] for r in rows} <= {"overlay", "yaml", "env", "default", "preset"}
+    assert "invalid" not in {r["value"] for r in rows}
 
 
 def test_graph_size_is_one_row_of_totals_and_says_whether_the_graph_is_on(env, monkeypatch):
