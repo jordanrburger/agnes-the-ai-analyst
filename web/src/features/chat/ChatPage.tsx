@@ -782,30 +782,37 @@ export const ChatPage = ({
     void queryClient.invalidateQueries({ queryKey: COMPUTERS_KEY, exact: true })
     openSidePane('computer')
   }, [queryClient, openSidePane])
+  const reopenComputerPane = () => {
+    setComputerOverWaiting(waitingKey)
+    openComputerPane()
+  }
   const showComputerPane = () => {
-    const open = () => {
-      setComputerOverWaiting(waitingKey)
-      openComputerPane()
-    }
     const appPane = sidePane.isOpen('app') ? appPaneRef.current : null
     if (!appPane?.hasUnsaved()) {
-      open()
+      reopenComputerPane()
       return
     }
     void appPane.flush().then((saved) => {
-      if (!saved) {
-        toast.warning("Couldn't save your edits to the draft, so the app stays open")
+      if (saved) {
+        toast.success('Saved your edits to the draft')
+        reopenComputerPane()
         return
       }
-      toast.success('Saved your edits to the draft')
-      open()
+      toast.warning("Couldn't save your edits to the draft, so the app stays open", {
+        action: { label: 'Show the computer anyway', onClick: reopenComputerPane },
+      })
     })
   }
   const closeComputerPane = () => {
     computerPaneDismissed.current = chatId
     closeSidePane('computer')
   }
-  useHistoryStep('__computerSheet', phone && computerPaneOpen, closeComputerPane)
+  useHistoryStep(
+    '__computerSheet',
+    phone && computerPaneOpen,
+    closeComputerPane,
+    reopenComputerPane,
+  )
   const dockOpener = useRef<(computerId: string) => void>(() => undefined)
   useEffect(() => {
     dockOpener.current = (computerId) => {
