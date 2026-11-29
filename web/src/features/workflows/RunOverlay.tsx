@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
-import { Note, SidePanel, StateView } from '../../patterns'
+import { ConfirmAction, Note, SidePanel, StateView } from '../../patterns'
 import type { FlowNodeSpec, FlowStatus } from '../../patterns/flowLayout'
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import { workflowsApi } from './api'
@@ -19,6 +19,7 @@ import { isForbidden } from './errors'
 import { RUN_KEY } from './keys'
 import { summarizeSteps } from './present'
 import { isOpen, sentBackSteps } from './runs'
+import type { StepEdit } from './editor/DiagramEditor'
 import { StepCard } from './StepCard'
 import type {
   AgentRunRef,
@@ -35,7 +36,7 @@ const FlowDiagram = lazy(() =>
 )
 
 const POLL_MS = 4000
-const CARD_ROOM = 600
+const CARD_ROOM = 720
 const PAST_APPROVAL = new Set(['claimed', 'sent', 'succeeded', 'failed', 'outcome_unknown'])
 export const NO_RUN = '__no_run__'
 
@@ -93,6 +94,8 @@ export function RunOverlayDiagram({
   idle,
   actions,
   changeStep,
+  stepEdit,
+  editReason,
 }: {
   api: ApiClient
   show: WorkflowShow
@@ -105,6 +108,8 @@ export function RunOverlayDiagram({
   idle?: ReactNode
   actions?: ReadonlyMap<string, ActionInfo>
   changeStep?: { has: (stepKey: string) => boolean; open: (stepKey: string) => void }
+  stepEdit?: StepEdit
+  editReason?: string | null
 }) {
   const beside = useDesignerBeside()
   const client = useMemo(() => workflowsApi(api), [api])
@@ -173,9 +178,13 @@ export function RunOverlayDiagram({
   )
   const open = useCallback((nodeId: string) => setOpened(nodeId), [])
   useEffect(() => setOpened(null), [runId])
+  const [closing, setClosing] = useState(false)
+  const unsaved = stepEdit?.dirty === true
   const closeCard = useCallback(() => {
-    if (transcript === null) setOpened(null)
-  }, [transcript])
+    if (transcript !== null) return
+    if (unsaved) setClosing(true)
+    else setOpened(null)
+  }, [transcript, unsaved])
 
   const drawn = model && statuses
   const info = opened ? model?.info.get(opened) : undefined
@@ -217,6 +226,10 @@ export function RunOverlayDiagram({
               to={edgeTitles('to', opened)}
               does={does}
               origins={origins}
+              stepKey={stepKey}
+              edit={stepEdit}
+              editReason={editReason}
+              runVersion={pinned?.definition_version ?? version}
               onChange={
                 stepKey && changeStep?.has(stepKey) ? () => changeStep.open(stepKey) : undefined
               }
@@ -259,6 +272,21 @@ export function RunOverlayDiagram({
           />
         </Suspense>
       )}
+      <ConfirmAction
+        open={closing}
+        title="Discard your unsaved changes?"
+        body="Your changes to this step are not saved and will be lost."
+        confirmLabel="Discard changes"
+        cancelLabel="Keep editing"
+        busy={false}
+        tone="danger"
+        onCancel={() => setClosing(false)}
+        onConfirm={() => {
+          setClosing(false)
+          stepEdit?.discardNow()
+          setOpened(null)
+        }}
+      />
       <SidePanel
         open={transcript !== null}
         onOpenChange={(next) => {

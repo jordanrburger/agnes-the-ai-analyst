@@ -130,7 +130,9 @@ export function DiagramTab({
   const editHere = mayEdit && onHead
   const overlay = fromUrl
   const runPicked = chosenRun !== null ? chosenRun !== NO_RUN : fromUrl
-  const editing = editHere && !narrow && !runPicked && yamlStart === null
+  const editorFree = editHere && !narrow && yamlStart === null
+  const editing = editorFree && !runPicked
+  const cardEdit = editorFree && runPicked
   const finish = (next: number, activating = false) => {
     setYamlStart(null)
     setSaved(next)
@@ -183,6 +185,7 @@ export function DiagramTab({
     head,
     shown,
     editing,
+    cardEdit,
     mayEdit,
     isOwner,
     canActivate: onActivate !== undefined,
@@ -343,13 +346,13 @@ export function DiagramTab({
             ? NARROW_EDIT
             : null
   let content: ReactNode
-  if (!surface.live && !loaded && fetched.isPending) {
+  if (!surface.live && !cardEdit && !loaded && fetched.isPending) {
     content = <StateView state="loading" message="Loading the definition…" />
-  } else if (!surface.live && !loaded && fetched.isError) {
+  } else if (!surface.live && !cardEdit && !loaded && fetched.isError) {
     content = (
       <LoadFailed what="the definition" query={fetched} reason={workflowError(fetched.error)} />
     )
-  } else if (!surface.live && !shown) {
+  } else if (!surface.live && !cardEdit && !shown) {
     content = <StateView state="empty" message="This version has no definition to draw." />
   } else {
     const header = surface.header
@@ -372,7 +375,7 @@ export function DiagramTab({
               run={switchRun}
               textHref={workflowRunHref(id, switchRunId, show.instance)}
               heldId={switchHeldId}
-              held={dirty}
+              held={dirty && !runPicked}
               onPick={pickMode}
             />
           </div>
@@ -401,7 +404,6 @@ export function DiagramTab({
           <div className="tw:min-w-0">
             {overlay ? (
               <RunOverlayDiagram
-                key={wanted}
                 api={api}
                 show={show}
                 version={wanted}
@@ -413,6 +415,8 @@ export function DiagramTab({
                 idle={surface.body}
                 actions={actions}
                 changeStep={changeStep}
+                stepEdit={cardEdit ? surface.stepEdit : undefined}
+                editReason={reason}
               />
             ) : (
               surface.body

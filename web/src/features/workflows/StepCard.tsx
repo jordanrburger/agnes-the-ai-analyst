@@ -9,6 +9,7 @@ import {
   StatusMark,
 } from '../../patterns'
 import type { ApiClient } from '../../api/client'
+import type { StepEdit } from './editor/DiagramEditor'
 import type { StatusTone } from '../../patterns/statusWords'
 import { dateTime, durationText } from '../../patterns/moment'
 import { workflowRunHref } from './paths'
@@ -41,6 +42,10 @@ export interface StepCardProps {
   to: readonly string[]
   does: { text: string; details: StepDetail[] } | undefined
   origins: readonly FieldOrigin[]
+  stepKey?: string
+  edit?: StepEdit
+  editReason?: string | null
+  runVersion?: number | null
   onChange?: () => void
   onOpenTranscript: (agent: AgentRunRef) => void
 }
@@ -152,6 +157,10 @@ export function StepCard({
   to,
   does,
   origins,
+  stepKey,
+  edit,
+  editReason,
+  runVersion,
   onChange,
   onOpenTranscript,
 }: StepCardProps) {
@@ -207,7 +216,16 @@ export function StepCard({
         />
       )}
       {tab === 'settings' && (
-        <StepSettingsTab api={api} does={does} origins={origins} onChange={onChange} />
+        <StepSettingsTab
+          api={api}
+          stepKey={stepKey}
+          does={does}
+          origins={origins}
+          edit={edit}
+          reason={editReason}
+          runVersion={runVersion}
+          onChange={onChange}
+        />
       )}
     </div>
   )

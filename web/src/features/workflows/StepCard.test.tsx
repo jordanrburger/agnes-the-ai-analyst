@@ -1,7 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { TextInput } from '@keboola/design'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
+import type { StepEdit } from './editor/DiagramEditor'
 import { StepCard, type StepCardProps } from './StepCard'
 import type { AgentRunRef, RunStep } from './types'
 
@@ -25,6 +29,52 @@ const AGENT: AgentRunRef = {
   agent_name: 'Invoice reader',
   agent_run_id: 'arun-1',
   agent_slug: 'invoice-reader',
+}
+
+function EditableCard() {
+  const [value, setValue] = useState('Read the invoices')
+  const edit: StepEdit = {
+    ready: true,
+    newest: 5,
+    has: () => true,
+    fields: () => (
+      <TextInput
+        aria-label="Task"
+        value={value}
+        onChange={(event) => setValue(event.target.value)}
+      />
+    ),
+    watch: () => {},
+    dirty: value !== 'Read the invoices',
+    blocked: null,
+    saving: false,
+    savedVersion: null,
+    savedStep: null,
+    activator: 'you',
+    save: () => {},
+    cancel: () => setValue('Read the invoices'),
+    discardNow: () => {},
+  }
+  return (
+    <StepCard
+      api={createApiClient('csrf', 'http://localhost')}
+      workflowId="wf-1"
+      runId="run-1"
+      title="Triage"
+      status={{ tone: 'stopped', label: 'Finished' }}
+      steps={[STEP]}
+      sentBack={false}
+      finished
+      from={[]}
+      to={[]}
+      does={undefined}
+      origins={[]}
+      stepKey="triage"
+      edit={edit}
+      runVersion={4}
+      onOpenTranscript={vi.fn()}
+    />
+  )
 }
 
 function renderCard(extra: Partial<StepCardProps> = {}) {
@@ -69,5 +119,23 @@ describe('StepCard', () => {
     renderCard({ agent: AGENT })
     expect(screen.getByRole('radio', { name: 'Activity' })).toBeTruthy()
     expect(screen.getByText('Agent: Invoice reader')).toBeTruthy()
+  })
+
+  it('offers Save and Cancel in Step settings only after a field changed, and Cancel restores it', async () => {
+    const user = userEvent.setup()
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <EditableCard />
+      </QueryClientProvider>,
+    )
+    await user.click(screen.getByRole('radio', { name: 'Step settings' }))
+    expect(screen.queryByRole('button', { name: 'Save as a new version' })).toBeNull()
+    const field = screen.getByLabelText('Task') as HTMLInputElement
+    await user.type(field, ' today')
+    expect(screen.getByRole('button', { name: 'Save as a new version' })).toBeTruthy()
+    expect(screen.getByText(/This run keeps version 4/)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(field.value).toBe('Read the invoices')
+    expect(screen.queryByRole('button', { name: 'Save as a new version' })).toBeNull()
   })
 })

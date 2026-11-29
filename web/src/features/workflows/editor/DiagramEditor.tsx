@@ -45,6 +45,7 @@ import { agentToolProviders, toolGaps, toolIssues, unboundProviders } from './ag
 import { notYetTouched, placeIssues, problemMarks, sentence, settingsIssue } from './problems'
 import { SaveVersionDialog } from './SaveVersionDialog'
 import { readinessByStep, withReadinessMarks } from './readinessMarks'
+import { StepFields } from './StepFields'
 import { StepPanel, targetKey, type PanelTarget } from './StepPanel'
 import { AGENT_ANSWERS_KEY, agentAnswerCosts } from './stepBudget'
 import { useStructure } from './StructureSection'
@@ -116,6 +117,24 @@ export interface DiagramEditorView {
   focusStep: DesignerAbout | null
   selectStep: (name: string) => void
   actions: ReadonlyMap<string, ActionInfo>
+  stepEdit: StepEdit
+}
+
+export interface StepEdit {
+  ready: boolean
+  newest: number
+  has: (name: string) => boolean
+  fields: (name: string) => ReactNode
+  watch: (name: string | null) => void
+  dirty: boolean
+  blocked: string | null
+  saving: boolean
+  savedVersion: number | null
+  savedStep: string | null
+  activator: string
+  save: () => void
+  cancel: (name: string) => void
+  discardNow: () => void
 }
 
 export function useDiagramEditor({
@@ -124,6 +143,7 @@ export function useDiagramEditor({
   head,
   shown,
   editing,
+  cardEdit = false,
   mayEdit,
   isOwner,
   canActivate,
@@ -140,6 +160,7 @@ export function useDiagramEditor({
   head: number | null
   shown: ShownVersion | null
   editing: boolean
+  cardEdit?: boolean
   mayEdit: boolean
   isOwner: boolean
   canActivate: boolean
@@ -159,6 +180,8 @@ export function useDiagramEditor({
   const id = show.artifact_id
   const instance = show.instance === true
   const [target, setTarget] = useState<PanelTarget | null>(null)
+  const [fieldStep, setFieldStep] = useState<string | null>(null)
+  const [justSaved, setJustSaved] = useState<{ version: number; step: string | null } | null>(null)
   const router = useRouter()
   const wantsSettings = useRouterState({
     select: (state) => (state.location.search as Record<string, unknown>).panel === 'settings',
@@ -217,8 +240,14 @@ export function useDiagramEditor({
     client,
     id,
     start,
-    scopeFor: target?.kind === 'step' ? [target.name] : [],
-    enabled: editing || designing,
+    scopeFor: [
+      ...new Set(
+        [target?.kind === 'step' ? target.name : null, fieldStep].filter(
+          (name): name is string => name !== null,
+        ),
+      ),
+    ],
+    enabled: editing || designing || cardEdit,
     persist: id,
   })
   const restoredCopy = editor.restored
@@ -226,6 +255,7 @@ export function useDiagramEditor({
     if (restoredCopy) toast.info('Your unsaved changes are back from before the page reloaded.')
   }, [restoredCopy])
   const live = editing || editor.dirty
+  const working = live || cardEdit
   useReportWorkingCopy(id, editor.dirty)
   const { rebase, flush, restart } = editor
   const handOver = useCallback(
@@ -281,14 +311,14 @@ export function useDiagramEditor({
   const preview = editor.preview
   const fresh = preview !== null && preview.base_version === editor.base
   const savedHere = shown !== null && !editor.dirty && shown.version === editor.base
-  const definition: Definition | undefined = !live
+  const definition: Definition | undefined = !working
     ? shown?.definition
     : fresh && (!editor.checking || editor.dirty)
       ? (preview.definition as Definition)
       : savedHere
         ? shown.definition
         : (preview?.definition as Definition | undefined)
-  const fromPreview = live && preview !== null && definition === preview.definition
+  const fromPreview = working && preview !== null && definition === preview.definition
   const scope = fresh ? preview.scope : undefined
   const nextRuns = fresh ? preview.next_runs : undefined
   const panelPreview = useMemo(
@@ -326,15 +356,16 @@ export function useDiagramEditor({
     [definition, live, appNames, actions],
   )
   const steps = useMemo(() => stepsOf(definition), [definition])
-  const openBody = target?.kind === 'step' ? steps.get(target.name) : undefined
+  const activeName = fieldStep ?? (target?.kind === 'step' ? target.name : null)
+  const openBody = activeName !== null ? steps.get(activeName) : undefined
   const jobApp =
-    live && openBody?.call === APP_JOB
+    working && openBody?.call === APP_JOB
       ? isObj(openBody.input) && typeof openBody.input.app === 'string'
         ? openBody.input.app
         : ''
       : null
   const appJobs = useAppJobChoices(client, show, jobApp)
-  const connectionTools = useConnectionTools(client, definition, live && !instance)
+  const connectionTools = useConnectionTools(client, definition, working && !instance)
   const openCall =
     openBody !== undefined ? contracts.get(str(openBody.call) || str(openBody.action)) : undefined
   const readsData =
@@ -346,7 +377,7 @@ export function useDiagramEditor({
       )) ||
       (openCall?.inputs ?? []).some((input) => input.control === 'code'))
   const dataSources = useAgentDataChoices(api, readsData)
-  const checksTools = live && !instance && isOwner
+  const checksTools = working && !instance && isOwner
   const toolProviders = useMemo(
     () => agentToolProviders(catalogue, contracts),
     [catalogue, contracts],
@@ -381,6 +412,7 @@ export function useDiagramEditor({
   const unsaved = editor.dirty
   useEffect(() => {
     if (!unsaved) setSaveTried(false)
+    else setJustSaved(null)
   }, [unsaved])
   const held = useMemo(
     () => notYetTouched(found, saveTried ? new Set<string>() : editor.ownInserts, editor.laterOps),
@@ -390,7 +422,7 @@ export function useDiagramEditor({
     () => (held.size === 0 ? found : found.filter((entry) => !held.has(entry.id))),
     [found, held],
   )
-  const readinessVersion = live ? editor.base : (shown?.version ?? null)
+  const readinessVersion = working ? editor.base : (shown?.version ?? null)
   const readiness = useQuery({
     queryKey: READINESS_KEY(id, false, readinessVersion),
     queryFn: () => client.readiness(id, false, readinessVersion),
@@ -494,6 +526,7 @@ export function useDiagramEditor({
       toast.success(savedText(saved.version_number, show.active_version, canActivate))
       refresh()
       setSaving(false)
+      setJustSaved({ version: saved.version_number, step: fieldStep })
       restart({ head: saved.version_number, from: saved.version_number })
       onSaved(saved.version_number, activate && onActivate !== undefined)
       if (activate) onActivate?.(saved.version_number)
@@ -612,8 +645,13 @@ export function useDiagramEditor({
     if (editor.dirty) setDiscarding(true)
     else discard()
   }
+  const discardNow = () => {
+    setDiscarding(false)
+    onDirtyChange(DIRTY_ID, false)
+    discard()
+  }
   const startsOlder = editor.from < editor.base
-  const changing = live && (editor.dirty || editor.canRedo)
+  const changing = live && !cardEdit && (editor.dirty || editor.canRedo)
   let body: ReactNode
   if (!model) {
     body = editor.failure ? (
@@ -707,6 +745,17 @@ export function useDiagramEditor({
     )
   }
 
+  const requestSave = () => {
+    if (held.size > 0) {
+      setSaveTried(true)
+      toast.warning(
+        `Nothing was saved: the steps you added still have ${pluralize(held.size, 'problem')}. ${pluralWord(held.size, 'It is', 'They are')} marked now.`,
+      )
+      return
+    }
+    setSaveError(undefined)
+    setSaving(true)
+  }
   const bar = (
     <EditBar
       canUndo={editor.canUndo}
@@ -719,17 +768,7 @@ export function useDiagramEditor({
       onRedo={editor.redo}
       onCancel={cancel}
       onSettings={() => select({ kind: 'settings' })}
-      onSave={() => {
-        if (held.size > 0) {
-          setSaveTried(true)
-          toast.warning(
-            `Nothing was saved: the steps you added still have ${pluralize(held.size, 'problem')}. ${pluralWord(held.size, 'It is', 'They are')} marked now.`,
-          )
-          return
-        }
-        setSaveError(undefined)
-        setSaving(true)
-      }}
+      onSave={requestSave}
     />
   )
 
@@ -803,16 +842,71 @@ export function useDiagramEditor({
         busy={false}
         tone="danger"
         onCancel={() => setDiscarding(false)}
-        onConfirm={() => {
-          setDiscarding(false)
-          onDirtyChange(DIRTY_ID, false)
-          discard()
-        }}
+        onConfirm={discardNow}
       />
       {bindingEditor.dialog}
       {forms.guard}
     </>
   )
+
+  const cancelStep = (name: string) => {
+    const changes = preview?.changes
+    const outside =
+      !changes || changes.other.length > 0 || changes.steps.some((change) => change.name !== name)
+    if (editor.dirty && outside) setDiscarding(true)
+    else discardNow()
+  }
+  const fieldsFor = (name: string): ReactNode => {
+    const at: PanelTarget = { kind: 'step', name }
+    return (
+      <StepFields
+        key={targetKey(at)}
+        target={at}
+        editor={{
+          preview: panelPreview,
+          revision: editor.revision,
+          apply: editor.apply,
+          applyGroup: editor.applyGroup,
+          applyTogether: editor.applyTogether,
+        }}
+        catalogue={catalogue}
+        contracts={contracts}
+        placed={placed}
+        forms={forms}
+        structure={structure.panel(at)}
+        catalogueState={dsl.isPending ? 'pending' : dsl.isError ? 'failed' : 'ready'}
+        onRetryCatalogue={() => void dsl.refetch()}
+        onEditAsYaml={yaml.editAsYaml}
+        bindings={bindingEditor.tools}
+        instance={instance}
+        appJobs={appJobs}
+        problemChecks={readinessSteps.get(name)}
+        connectionTools={connectionTools}
+        toolGaps={toolGapsNow}
+        agentAnswers={agentAnswers.data}
+        dataSources={readsData ? dataSources : undefined}
+      />
+    )
+  }
+  const watch = useCallback((name: string | null) => {
+    setFieldStep(name)
+  }, [])
+  const stepEdit: StepEdit = {
+    ready: cardEdit && definition !== undefined,
+    newest: editor.base,
+    has: (name) => steps.has(name),
+    fields: fieldsFor,
+    watch,
+    dirty: editor.dirty,
+    blocked: saveBlocked,
+    saving: save.isPending,
+    savedVersion: justSaved?.version ?? null,
+    savedStep: justSaved?.step ?? null,
+    activator: canActivate ? 'you' : 'the owner',
+    save: requestSave,
+    cancel: cancelStep,
+    discardNow,
+  }
 
   return {
     frame: setFrame,
@@ -829,5 +923,6 @@ export function useDiagramEditor({
     focusStep,
     selectStep: (name) => select({ kind: 'step', name }),
     actions,
+    stepEdit,
   }
 }
