@@ -697,6 +697,7 @@ a.flow-diagram__node:focus-visible {
 }
 
 .flow-diagram__chip[data-selected] {
+  background: var(--chip-fill);
   border-color: var(--ds-state-selected-line);
   box-shadow: 0 0 0 1px var(--ds-state-selected-line);
 }
@@ -832,4 +833,15 @@ a.flow-diagram__node:focus-visible {
 
 .flow-diagram__canvas[data-floating] .flow-diagram__card {
   box-shadow: var(--ds-shadow-lg);
+}
+
+.flow-diagram__legend-tile[data-large] {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--ds-radius-md);
+}
+
+.flow-diagram__chip-lane .flow-diagram__lane-label {
+  gap: 10px;
+  padding: 0 14px;
 }

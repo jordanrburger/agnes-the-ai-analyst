@@ -371,7 +371,7 @@ export function DiagramTab({
     content = (
       <>
         {show.deputy_view !== true && switchRunId !== null && (
-          <div className="tw:pb-4">
+          <div>
             <RunSwitch
               mode={runPicked ? 'run' : 'design'}
               run={switchRun}

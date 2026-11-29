@@ -114,12 +114,9 @@ function InThisRun({
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
       {last === undefined ? (
-        <StateView
-          state="empty"
-          message={
-            finished ? "This step didn't run in this run." : "This step hasn't run yet in this run."
-          }
-        />
+        <span className="tw:text-sm tw:text-muted-foreground">
+          {finished ? "This step didn't run in this run." : "This step hasn't run yet in this run."}
+        </span>
       ) : (
         <>
           <Outcome step={last} title={title} sentBack={sentBack} />
@@ -184,6 +181,7 @@ export function StepCard({
       </div>
       <Tabs
         compact
+        rootClassName="tw:gap-3"
         aria-label={`About ${title}`}
         triggers={[
           { value: 'run' as Tab, title: 'In this run' },

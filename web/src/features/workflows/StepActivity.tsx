@@ -64,9 +64,8 @@ export function StepActivity({
                 <StepKindIcon kind={stepKind(tool.tool, tool.command)} problem={tool.failed} />
               </span>
               <span className="tw:min-w-0 tw:truncate" title={tool.name}>
-                {tool.name}
+                {tool.failed ? `${tool.name} failed` : `Ran ${tool.name}`}
               </span>
-              {tool.failed && <span className="tw:sr-only">failed</span>}
             </li>
           ))}
           {working ? (

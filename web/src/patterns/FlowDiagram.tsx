@@ -719,7 +719,11 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
           ...(data?.state === 'pending' ? { strokeDasharray: '4 4' } : {}),
           ...(data?.reference ? { strokeDasharray: '5 4' } : {}),
           ...(shown && !drop ? { stroke: 'var(--ds-text-secondary)' } : {}),
-          ...(data?.picked && !drop ? PICKED_STROKE : {}),
+          ...(data?.picked && !drop
+            ? data.state
+              ? { strokeWidth: PICKED_STROKE.strokeWidth }
+              : PICKED_STROKE
+            : {}),
           ...(drop ? DROP_STROKE[drop] : {}),
         }}
       />
@@ -758,6 +762,8 @@ function LaneNode({ data }: NodeProps<FlowLaneNode>) {
       <div className="flow-diagram__lane-label" style={{ width: labelWidth }}>
         {lane?.avatar ? (
           <AgentAvatar seed={lane.avatar} size={24} />
+        ) : compact ? (
+          <LegendMark glyph={lane?.glyph} large />
         ) : (
           <LegendMark glyph={lane?.glyph} />
         )}
@@ -1727,12 +1733,12 @@ function Frame({
   )
 }
 
-function LegendMark({ glyph }: { glyph: FlowGlyph | undefined }) {
+function LegendMark({ glyph, large = false }: { glyph: FlowGlyph | undefined; large?: boolean }) {
   if (!glyph) return <span className="flow-diagram__swatch" />
   const Glyph = GLYPHS[glyph]
   return (
-    <span className="flow-diagram__legend-tile">
-      <Glyph size={12} aria-hidden />
+    <span className="flow-diagram__legend-tile" data-large={large || undefined}>
+      <Glyph size={large ? 14 : 12} aria-hidden />
     </span>
   )
 }

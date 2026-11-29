@@ -9,6 +9,7 @@ const LOUD: ReadonlySet<StatusTone> = new Set(['needs-you', 'failed', 'running',
 const FINISHED = new Set(['succeeded', 'failed'])
 const NOT_REACHED = new Set(['pending', 'skipped'])
 const LINE_MAX = 90
+const MACHINE_REF = /^[\w-]{12,}:\d+$/
 
 function plain(text: string): string {
   return text
@@ -252,9 +253,14 @@ export function resultLine(step: RunStep | null): string {
   if (typeof output === 'string' && output.trim()) return clip(plain(output), LINE_MAX)
   if (isObj(output)) {
     const text = Object.values(output).find(
-      (value): value is string => typeof value === 'string' && value.trim() !== '',
+      (value): value is string =>
+        typeof value === 'string' && value.trim() !== '' && !MACHINE_REF.test(value),
     )
     if (text) return clip(plain(text), LINE_MAX)
+    const scalar = Object.entries(output).find(
+      ([, value]) => typeof value === 'number' || typeof value === 'boolean',
+    )
+    if (scalar) return clip(`${humanize(scalar[0])} ${String(scalar[1])}`, LINE_MAX)
     const names = Object.keys(output)
     if (names.length > 0) return clip(names.join(', '), LINE_MAX)
   }

@@ -154,7 +154,7 @@ const LANE_GAP = 44
 const LANE_TURN = 12
 export const COMPACT_CARD: readonly [number, number] = [128, 42]
 export const COMPACT_DOT = 24
-const COMPACT_LANE = { label: 168, pad: 6, gap: 26 } as const
+const COMPACT_LANE = { label: 200, pad: 6, gap: 26 } as const
 
 const GROUP_PADDING = '[top=38,left=16,bottom=16,right=16]'
 const EMPTY_GROUP = { width: 200, height: 84 }

@@ -567,7 +567,7 @@ describe('laneRows', () => {
     small.nodes = small.nodes.map((node) => ({ ...node, width: 128, height: 42 }))
     const out = laneRows(small, nodes, [{ from: 'a', to: 'b' }], ['x', 'y'], true)
     expect(out.lanes?.[0]?.height).toBe(54)
-    expect(out.labelWidth).toBe(168)
+    expect(out.labelWidth).toBe(200)
   })
 
   it('only draws rows for a flow without groups', () => {
