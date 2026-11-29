@@ -1,9 +1,9 @@
 import { useCallback, useState } from 'react'
 
-const KEY = 'artifact-viewer:version-banner-shut'
+const KEY = 'agnes.artifact.versionNoteShut'
 
 export const versionBannerKey = (artifactId: string, version: number): string =>
-  `${KEY}:${artifactId}:${version}`
+  `${KEY}.${artifactId}.${version}`
 
 const readShut = (key: string): boolean => {
   try {

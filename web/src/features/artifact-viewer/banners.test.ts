@@ -44,7 +44,7 @@ const versionInput = (versionShut = false): BannerInput => ({
   onDecide: vi.fn(),
 })
 
-it('lets the other-version note close, and keeps it closed for that version', () => {
+it('lets the other-version note close, and leaves it out once closed', () => {
   const input = versionInput()
   bannerItems(input)[0]?.onDismiss?.()
   expect(input.onDismissVersion).toHaveBeenCalledOnce()
