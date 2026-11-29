@@ -1769,6 +1769,7 @@ class ArtifactsPgRepository:
         memory: Callable[[int, bool], dict[str, Any]] | None = None,
         memory_deadline: float | None = None,
         windows: int = CANDIDATE_WINDOWS,
+        index_model: str | None = None,
         **filters: Any,
     ) -> list[dict[str, Any]]:
         from src.repositories.artifact_search_sections_pg import HNSW_MAX_DIMENSIONS, hnsw_index_state
@@ -1805,7 +1806,6 @@ class ArtifactsPgRepository:
                         break
                     pool *= 4
             return _semantic_entries(rows)
-        index_model = search_mirror.serving_model(fingerprint, dims)
         with self._engine.connect() as conn:
             if index_model or (0 < dims <= HNSW_MAX_DIMENSIONS and hnsw_index_state(conn, dims) is True):
                 if index_model:

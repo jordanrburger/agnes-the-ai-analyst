@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
+from src.artifacts import search_mirror
 from src.artifacts.errors import ArtifactError, NotFound, StorageFailed
 from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
 from src.artifacts.search_models import (
@@ -49,6 +50,7 @@ MAX_PAGE_TEXT_CHARS = 400_000
 MAX_PAGE_SECTIONS = 200
 PAGE_READ_CHUNK_BYTES = 1 << 16
 OUTLINE_UNAVAILABLE = "outline_unavailable"
+_search_index_rests: dict[str, float] = {}
 
 SNIPPET_START = ""
 SNIPPET_STOP = ""
@@ -549,10 +551,15 @@ def ensure_search_vector_indexes() -> None:
     if not switch_value("artifact_search_index"):
         return
     for fingerprint in dict.fromkeys(filter(None, (_current_fingerprint(), _current_target_fingerprint()))):
+        if time.monotonic() < _search_index_rests.get(fingerprint, 0.0):
+            continue
         try:
-            search_index_repo().ensure_vector_index(fingerprint)
+            built = search_index_repo().ensure_vector_index(fingerprint)
         except Exception:
+            built = False
             log.exception("artifacts: building the search index of %s failed", fingerprint)
+        if not built:
+            _search_index_rests[fingerprint] = time.monotonic() + search_mirror.BUILD_REQUEST_SECONDS
 
 
 def _write_sections(

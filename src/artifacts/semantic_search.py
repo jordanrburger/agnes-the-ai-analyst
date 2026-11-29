@@ -145,13 +145,8 @@ def refresh_stale_index(repo: Any) -> None:
             stale = bool(sections.stale_ids(config.fingerprint, 1, pages=_pages_enabled())) or sections.vector_pending()
         mirror_after = None
         if not stale and _mirror_check_due():
-            sections = artifact_search_sections_repo()
-            mirror_after = sections.search_index_drift_window()
-            stale = mirror_after is not None or (
-                config is not None
-                and search_mirror.index_pending(config.fingerprint, config.dimensions)
-                and sections.vector_enabled()
-            )
+            mirror_after = artifact_search_sections_repo().search_index_drift_window()
+            stale = mirror_after is not None
         if stale:
             enqueue_index(strict=True, mirror_after=mirror_after)
     except Exception:
@@ -415,6 +410,9 @@ def _semantic(
                 memory=memory,
                 memory_deadline=deadline,
                 windows=SECTION_WINDOWS,
+                index_model=(
+                    search_mirror.serving_model(config.fingerprint, config.dimensions) if in_database else None
+                ),
                 **filters,
             )
         by_id = {c["id"]: c for c in candidates}

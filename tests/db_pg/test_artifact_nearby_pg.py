@@ -1266,18 +1266,16 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
     _skip_unless_pg(state_backend)
     import sqlalchemy as sa
 
-    from src.artifacts import links, semantic_search
-    from src.repositories import artifact_search_sections_repo, artifacts_repo, search_index_repo
-    from src.repositories.artifact_search_sections_pg import (
-        ArtifactSearchSectionsPgRepository,
-        hnsw_index_name,
-    )
-    from src.repositories.artifacts_pg import ArtifactsPgRepository
+    from app.artifacts.similar import SimilarReader, results
+    from src.artifacts import links, search_mirror, semantic_search
+    from src.repositories import artifact_search_sections_repo, artifacts_repo, search_index_repo, users_repo
+    from src.repositories.artifact_search_sections_pg import hnsw_index_name
 
     sections = artifact_search_sections_repo()
     if not sections.enable_vector():
         pytest.skip("pgvector is not installed on the test Postgres server")
     config = _config()
+    enqueue = links.enqueue_index
     _model(monkeypatch, config)
     _switches_on(monkeypatch, "better_search")
 
@@ -1306,10 +1304,19 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
     _indexed(source, secret, shared, far)
     assert sections.ensure_vector_index(config.dimensions)
 
+    def similar(user_id: str) -> dict:
+        pub = artifacts_repo().get(source)
+        reader = SimilarReader(pub, users_repo().get_by_id(user_id))
+        return results(reader, "alpha The field notes run long enough", int(pub["head_version"]))
+
     def answers() -> list:
-        return [(_nearby(c, tok, source).json(), _found(c, tok, "alpha")) for tok in (me, other)]
+        return [
+            (_nearby(c, tok, source).json(), _found(c, tok, "alpha"), similar(user_id))
+            for tok, user_id in ((me, "analyst1"), (other, "other1"))
+        ]
 
     before = answers()
+    assert before[1][2]["status"] == "ok" and before[1][2]["data"]
     assert secret in {item["artifact_id"] for item in before[0][0]["data"]}
     assert [item["artifact_id"] for item in before[1][0]["data"]] == [shared]
     assert {i for i, _ in before[1][1]} == {source, shared}
@@ -1320,29 +1327,34 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
         with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
             conn.execute(sa.text(f"DROP INDEX IF EXISTS {hnsw_index_name(config.dimensions)}"))
 
-    def stale_check() -> list:
-        enqueued: list = []
-        with monkeypatch.context() as quiet:
-            quiet.setattr(ArtifactsPgRepository, "has_stale_index", lambda self: False)
-            quiet.setattr(ArtifactSearchSectionsPgRepository, "stale_ids", lambda self, *a, **k: [])
-            quiet.setattr(links, "enqueue_index", lambda artifact_id=None, **kw: enqueued.append(artifact_id))
-            quiet.setattr(semantic_search, "_next_mirror_check", 0.0)
-            semantic_search.refresh_stale_index(artifacts_repo())
-        return enqueued
+    def sweeps() -> int:
+        with engine.begin() as conn:
+            found = conn.execute(
+                sa.text("DELETE FROM jobs WHERE kind = 'artifacts-index' AND payload_json NOT LIKE '%artifact_id%'")
+            )
+        return found.rowcount
 
     def matched_headings(body: dict) -> set:
         return {pair["heading"].split(" > ")[-1] for item in body["data"] for pair in item["pairs"]}
 
     with monkeypatch.context() as on:
         _switches_on(on, "better_search", "artifact_search_index")
+        on.setattr(links, "enqueue_index", enqueue)
+        on.setattr(links, "_search_index_rests", {})
+        on.setattr(search_mirror, "_next_build_request", 0.0)
+        sweeps()
+        assert _nearby(c, me, source).json() == before[0][0]
+        assert sweeps() == 1
         drop_section_index()
         assert _nearby(c, me, source).json()["index"]["status"] == "pending"
-        assert stale_check() == [None]
         links.run_index_job({})
         assert search_index_repo().vector_index_dimensions(config.fingerprint) == config.dimensions
-        assert stale_check() == []
         drop_section_index()
+        sweeps()
+        on.setattr(search_mirror, "_next_build_request", 0.0)
         assert answers() == before
+        assert sweeps() == 0
+        on.setattr(links, "enqueue_index", lambda artifact_id=None, **kw: None)
 
         with monkeypatch.context() as narrow:
             narrow.setattr(semantic_search, "CANDIDATES", 1)
@@ -1372,12 +1384,12 @@ def test_search_and_nearby_from_the_one_index_answer_the_same_for_each_reader(
             conn.execute(
                 sa.text("UPDATE search_documents SET content = 'older text' WHERE owner_ref = :id"), {"id": shared}
             )
-        theirs, found = answers()[1]
+        theirs, found, _ = answers()[1]
         assert theirs["data"] == []
         assert shared not in {i for i, _ in found}
 
     assert sections.ensure_vector_index(config.dimensions)
-    theirs, found = answers()[1]
+    theirs, found, _ = answers()[1]
     assert [item["artifact_id"] for item in theirs["data"]] == [shared]
     assert shared in {i for i, _ in found}
 
@@ -1412,6 +1424,29 @@ def test_template_sections_do_not_crowd_out_a_target_on_the_one_index(state_back
     assert body["index"]["status"] == "ok"
     assert [item["artifact_id"] for item in body["data"]] == [target]
 
-    tuning = nearby.Tuning
-    monkeypatch.setattr(nearby, "Tuning", lambda: tuning(templates=False))
-    assert [item["artifact_id"] for item in _nearby(c, me, source).json()["data"]] == [copied]
+    with monkeypatch.context() as counted:
+        tuning = nearby.Tuning
+        counted.setattr(nearby, "Tuning", lambda: tuning(templates=False))
+        assert [item["artifact_id"] for item in _nearby(c, me, source).json()["data"]] == [copied]
+
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_search_sections (artifact_id, page_id, ordinal, version_number, page_version, "
+                "heading_path, text, embedding, model_fingerprint, generation, template) "
+                "SELECT artifact_id, page_id, ordinal, version_number, page_version, heading_path, text, embedding, "
+                "'next|4|', generation + 1, FALSE FROM artifact_search_sections WHERE artifact_id = :i"
+            ),
+            {"i": copied},
+        )
+    sections.sync_search_index([copied])
+    assert [item["artifact_id"] for item in _nearby(c, me, source).json()["data"]] == [target]
+
+    outdated = _create(c, me, "Old notes", f"Gone|alpha{FILLER}")
+    _indexed(outdated)
+    with artifacts_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE search_documents SET content = 'older text' WHERE owner_ref = :i"), {"i": outdated}
+        )
+    monkeypatch.setattr(nearby, "ANN_WIDE", 2)
+    assert [item["artifact_id"] for item in _nearby(c, me, source).json()["data"]] == [target]
