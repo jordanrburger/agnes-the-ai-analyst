@@ -413,7 +413,13 @@ export const Transcript = ({
         }}
         className={`chat-gutter chat-transcript tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
         role="log"
-        tabIndex={-1}
+        tabIndex={0}
+        onPointerDown={(event) => {
+          event.currentTarget.dataset.pointerFocus = ''
+        }}
+        onBlur={(event) => {
+          delete event.currentTarget.dataset.pointerFocus
+        }}
         aria-live="polite"
         aria-label="Messages"
         aria-busy={revalidating || hidden > 0}

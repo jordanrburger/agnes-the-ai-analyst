@@ -12641,3 +12641,12 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   height: calc(100dvh - 14rem);
   min-height: 24rem;
 }
+
+.chat-transcript:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: -2px;
+}
+
+.chat-transcript[data-pointer-focus]:focus-visible {
+  outline: none;
+}
