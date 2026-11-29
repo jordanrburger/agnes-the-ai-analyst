@@ -12646,7 +12646,11 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   outline: none;
 }
 
-.chat-transcript-frame:has(> .chat-transcript:focus-visible:not([data-pointer-focus])) {
+.chat-transcript-frame:has(> .chat-transcript:focus-visible:not([data-pointer-focus]))::after {
+  position: absolute;
+  inset: 0;
   outline: var(--ds-focus-outline);
   outline-offset: -2px;
+  content: '';
+  pointer-events: none;
 }

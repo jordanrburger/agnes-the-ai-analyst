@@ -424,6 +424,9 @@ export const Transcript = ({
         onPointerDown={() => {
           pointedAt.current = performance.now()
         }}
+        onPointerUp={() => {
+          pointedAt.current = performance.now()
+        }}
         onKeyDown={() => {
           pointedAt.current = -Infinity
         }}
