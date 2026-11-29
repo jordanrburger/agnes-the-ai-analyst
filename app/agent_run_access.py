@@ -26,20 +26,16 @@ class RunProvenance:
 
     @property
     def workflow_launched(self) -> bool:
-        return (
-            not self.starter_id
-            and self.trigger_kind == "event"
-            and self.trigger_ref.startswith(WORKFLOW_TRIGGER_PREFIX)
-        )
+        return self.trigger_kind == "event" and self.trigger_ref.startswith(WORKFLOW_TRIGGER_PREFIX)
 
     @property
     def clear(self) -> bool:
         if self.principal_id is None:
             return False
-        if self.starter_id:
-            return self.starter_id == self.principal_id
         if self.workflow_launched:
             return True
+        if self.starter_id:
+            return self.starter_id == self.principal_id
         return self.trigger_kind in STARTERLESS_KINDS and self.principal_id == self.owner_id
 
 
@@ -69,12 +65,13 @@ def run_provenance(
 
 
 def transcript_basis(provenance: RunProvenance, caller_id: str, conn: Any = None) -> str | None:
-    if provenance.clear and caller_id == provenance.starter_id == provenance.principal_id:
+    if provenance.workflow_launched:
+        if caller_id == provenance.principal_id:
+            return BASIS_PRINCIPAL
+    elif provenance.clear and caller_id == provenance.starter_id == provenance.principal_id:
         return BASIS_STARTER
-    if provenance.clear and caller_id == provenance.owner_id == provenance.principal_id:
+    elif provenance.clear and caller_id == provenance.owner_id == provenance.principal_id:
         return BASIS_OWNER
-    if provenance.clear and provenance.workflow_launched and caller_id == provenance.principal_id:
-        return BASIS_PRINCIPAL
     session = provenance.session
     if (
         can_read_transcripts(caller_id, conn)

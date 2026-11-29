@@ -699,6 +699,7 @@ def _inspect_full(*, user: Any, caller_user_id: str, run_id: str) -> dict[str, A
     )
     if not at_least(_level(user, tree[0]["artifact_id"]), "read"):
         result["console"]["definition"] = None
+        result["console"]["agent_runs"] = {}
     return result
 
 

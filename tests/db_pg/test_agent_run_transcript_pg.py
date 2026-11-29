@@ -246,6 +246,14 @@ class TestWhoMayRead:
         assert _get(world, run_id, "admin1", ref=world.agent_id).status_code == 200
 
     @pytest.mark.pg_only
+    def test_a_workflow_run_someone_else_started_is_read_by_its_principal_not_its_starter(self, world):
+        session_id = _session(world.emails["grantee1"])
+        _msg(session_id, "user", "step prompt")
+        run_id = _run(world, kind="event", starter="grantee2", session_id=session_id, trigger_ref="workflow:wfr_2")
+        assert _get(world, run_id, "grantee1").status_code == 200
+        _forbidden(_get(world, run_id, "grantee2"))
+
+    @pytest.mark.pg_only
     def test_an_event_run_that_no_workflow_launched_stays_closed_to_its_principal(self, world):
         session_id = _session(world.emails["grantee1"])
         _msg(session_id, "user", "q")
