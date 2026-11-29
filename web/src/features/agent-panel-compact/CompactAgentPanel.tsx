@@ -17,6 +17,7 @@ import { RunDetail } from '../agent-conversation/RunDetail'
 import { PlaceAbout, peopleAvailable } from '../agent-panel/PlaceAbout'
 import { useRunStopping, useStopRun } from '../agents-list/runStop'
 import { PanelCard } from './PanelCard'
+import { unitsKey } from '../people/api'
 import { AboutCard } from './AboutCard'
 import { ActivityCard } from './ActivityCard'
 import type { CompactPanelApi } from './api'
@@ -26,6 +27,7 @@ import { ScheduleCard } from './ScheduleCard'
 import { WorksWithCard } from './WorksWithCard'
 
 const FIRST_PAINT_HOLD_MS = 10_000
+const UNITS_QUERY = JSON.stringify(unitsKey)
 const PANEL_KEYS = new Set([
   'agent-panel-settings',
   'agent-reach',
@@ -72,6 +74,7 @@ function usePanelSettled(
             (query.queryKey[0] === 'agent-panel' &&
               query.queryKey[1] === 'place' &&
               query.queryKey[2] === agentId) ||
+            JSON.stringify(query.queryKey) === UNITS_QUERY ||
             (query.queryKey[0] === 'agent-panel-files' &&
               (sessionId === null || query.queryKey[1] === sessionId))),
       }).length > 0,
