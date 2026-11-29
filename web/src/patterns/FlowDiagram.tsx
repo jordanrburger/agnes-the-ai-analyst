@@ -59,6 +59,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react'
+import { AgentAvatar } from './AgentAvatar'
 import { IconButton } from './IconButton'
 import { identityByName } from './identityColors'
 import { LogoOrMonogram } from './LogoOrMonogram'
@@ -87,6 +88,7 @@ import {
   nextVertical,
   readingOrder,
   roundedPath,
+  supportsLaneRows,
   usedLanes,
   wrapWidth,
   type DropZone,
@@ -167,6 +169,13 @@ interface InsertData extends Record<string, unknown> {
   menu: readonly OverflowMenuItem[] | undefined
 }
 
+interface LaneData extends Record<string, unknown> {
+  lane: FlowLane | undefined
+  paint: CSSProperties | undefined
+  labelWidth: number
+}
+
+type FlowLaneNode = Node<LaneData, 'lane'>
 type FlowCard = Node<CardData, 'card'>
 type FlowGroup = Node<CardData, 'group'>
 type FlowSlot = Node<SlotData, 'slot'>
@@ -642,7 +651,29 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
   )
 }
 
+function LaneNode({ data }: NodeProps<FlowLaneNode>) {
+  const { lane, paint, labelWidth } = data
+  return (
+    <div className="flow-diagram__lane" style={paint} data-lane-id={lane?.id} aria-hidden>
+      <div className="flow-diagram__lane-label" style={{ width: labelWidth }}>
+        {lane?.avatar ? (
+          <AgentAvatar seed={lane.avatar} size={24} />
+        ) : (
+          <LegendMark glyph={lane?.glyph} />
+        )}
+        <span className="flow-diagram__lane-text">
+          <span className="flow-diagram__lane-name">{lane?.label}</span>
+          {lane?.subtitle ? (
+            <span className="flow-diagram__lane-subtitle">{lane.subtitle}</span>
+          ) : null}
+        </span>
+      </div>
+    </div>
+  )
+}
+
 const NODE_TYPES = {
+  lane: LaneNode,
   card: CardNode,
   group: GroupNode,
   slot: SlotNode,
@@ -682,6 +713,8 @@ export interface FlowDiagramProps {
   onBackgroundClick?: () => void
   minHeight?: number
   preview?: boolean
+  laneRows?: boolean
+  legendSlot?: ReactNode
 }
 
 interface Overlay {
@@ -764,6 +797,29 @@ function toFlow(
   const tracked = props.statuses !== undefined
   const names = new Map((props.lanes ?? []).map((lane) => [lane.id, lane.label]))
   const paints = lanePaint(props.lanes)
+  const byLane = new Map((props.lanes ?? []).map((lane) => [lane.id, lane]))
+  const bands: Node[] = (layout.lanes ?? []).map(
+    (band) =>
+      ({
+        id: `~lane:${band.id}`,
+        type: 'lane',
+        position: { x: 0, y: band.y },
+        width: layout.width,
+        height: band.height,
+        zIndex: -1,
+        style: { pointerEvents: 'none' },
+        draggable: false,
+        selectable: false,
+        focusable: false,
+        connectable: false,
+        deletable: false,
+        data: {
+          lane: byLane.get(band.id),
+          paint: paints.get(band.id),
+          labelWidth: layout.labelWidth ?? 0,
+        } satisfies LaneData,
+      }) satisfies FlowLaneNode,
+  )
   const cards: Node[] = ordered.map((placed) => {
     const spec = specs.get(placed.id) as FlowNodeSpec
     if (spec.shape === 'slot') {
@@ -858,8 +914,10 @@ function toFlow(
     const from = sourceOf.get(node.id)
     return from === undefined ? rankOf(node.id) : rankOf(from) + 0.5
   }
-  const nodes: Node[] =
-    points.length > 0 ? [...cards, ...points].sort((a, b) => keyOf(a) - keyOf(b)) : cards
+  const nodes: Node[] = [
+    ...bands,
+    ...(points.length > 0 ? [...cards, ...points].sort((a, b) => keyOf(a) - keyOf(b)) : cards),
+  ]
   const edges: Edge[] = layout.edges.map((edge, index) => ({
     id: edge.id,
     type: 'link',
@@ -1509,6 +1567,8 @@ function Diagram({
   minHeight = 0,
   stack = false,
   preview = false,
+  laneRows = false,
+  legendSlot,
 }: FlowDiagramProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const width = useWidth(hostRef)
@@ -1528,15 +1588,27 @@ function Diagram({
   const tooBig = nodes.filter((node) => node.shape !== 'slot').length > MAX_FLOW_NODES
   const measured = width > 0
   const target = wrap && !narrow && measured ? wrapWidth(width) : undefined
-  const key = `${layoutKey(nodes, edges)}#${target ?? ''}`
-  const latest = useRef({ nodes, edges, lanes })
-  latest.current = { nodes, edges, lanes }
+  const rowOrder = useMemo(
+    () =>
+      laneRows && !preview && supportsLaneRows(nodes)
+        ? usedLanes(nodes, lanes).map((lane) => lane.id)
+        : [],
+    [laneRows, preview, nodes, lanes],
+  )
+  const rowed = rowOrder.length > 0
+  const key = rowed
+    ? `${layoutKey(nodes, edges)}#rows:${rowOrder.join(',')}:${nodes.map((n) => n.lane ?? '').join(',')}`
+    : `${layoutKey(nodes, edges)}#${target ?? ''}`
+  const latest = useRef({ nodes, edges, lanes, rowOrder })
+  latest.current = { nodes, edges, lanes, rowOrder }
 
   useEffect(() => {
     if (!measured || tooBig) return
-    const wanted = stack || nextVertical(vertical, width, rowFor(row.current, key), wrap)
+    const wanted = rowed
+      ? false
+      : stack || nextVertical(vertical, width, rowFor(row.current, key), wrap)
     if (wanted !== vertical) setVertical(wanted)
-  }, [measured, tooBig, width, vertical, key, wrap, stack])
+  }, [measured, tooBig, width, vertical, key, wrap, stack, rowed])
 
   useEffect(() => {
     if (!measured || tooBig) return
@@ -1549,6 +1621,7 @@ function Diagram({
       vertical,
       narrow,
       vertical || target === undefined ? undefined : widthRef.current,
+      current.rowOrder,
     )
       .then((next) => {
         if (stale) return
@@ -1561,7 +1634,9 @@ function Diagram({
           lanes: current.lanes,
         })
         const wanted =
-          stack || nextVertical(vertical, widthRef.current, rowFor(row.current, key), wrap)
+          current.rowOrder.length > 0
+            ? false
+            : stack || nextVertical(vertical, widthRef.current, rowFor(row.current, key), wrap)
         if (wanted !== vertical) setVertical(wanted)
       })
       .catch(() => {
@@ -1628,7 +1703,10 @@ function Diagram({
   return (
     <div ref={hostRef} className="flow-diagram" data-narrow={narrow || undefined}>
       {drawn && !tooBig && !failed && !preview ? (
-        <Legend lanes={usedLanes(drawn.nodes, lanes)} />
+        <div className="flow-diagram__bar">
+          {drawn.layout.lanes ? null : <Legend lanes={usedLanes(drawn.nodes, lanes)} />}
+          {legendSlot}
+        </div>
       ) : null}
       {content}
       {hint ? <p className="flow-diagram__hint">Drag to see the whole diagram</p> : null}

@@ -16,6 +16,9 @@ import {
   LONG_TEXT_EDGES,
   LONG_TEXT_NODES,
   NODES,
+  ROW_EDGES,
+  ROW_LANES,
+  ROW_NODES,
   RUN,
 } from './fixtures/flow'
 
@@ -62,6 +65,17 @@ export const Narrow: Story = {
 }
 
 export const Lanes: Story = { args: { nodes: LANED_NODES, lanes: LANES, wrap: true } }
+
+export const LaneRows: Story = {
+  args: {
+    nodes: ROW_NODES,
+    edges: ROW_EDGES,
+    lanes: ROW_LANES,
+    laneRows: true,
+    statuses: RUN,
+    selectedId: 'ask',
+  },
+}
 
 export const LanesWithRun: Story = {
   args: { nodes: LANED_NODES, lanes: LANES, wrap: true, statuses: RUN, selectedId: 'ask' },

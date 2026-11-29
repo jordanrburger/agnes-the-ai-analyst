@@ -49,7 +49,7 @@ interface Crossing {
   edges: number[]
 }
 
-function findBody(definition: Definition, key: string): Obj | null {
+export function findBody(definition: Definition, key: string): Obj | null {
   const visit = (entries: [string, Obj][]): Obj | null => {
     for (const [name, body] of entries) {
       if (name === key) return body

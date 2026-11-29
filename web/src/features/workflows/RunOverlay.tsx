@@ -11,7 +11,8 @@ import {
   type ReactNode,
 } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ConfirmAction, Note, SidePanel, StateView } from '../../patterns'
+import { readBootstrap } from '../../bootstrap'
+import { ConfirmAction, Note, Segmented, SidePanel, StateView } from '../../patterns'
 import type { FlowNodeSpec, FlowStatus } from '../../patterns/flowLayout'
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import { workflowsApi } from './api'
@@ -29,6 +30,7 @@ import { RUN_KEY } from './keys'
 import { computePasses, openPass } from './passes'
 import { PassedBetweenSteps } from './PassedBetweenSteps'
 import { stepTitles, summarizeSteps } from './present'
+import { runLanes, useLaneMode, type LaneMode } from './runLanes'
 import { isOpen, sentBackSteps } from './runs'
 import type { StepEdit } from './editor/DiagramEditor'
 import { StepCard } from './StepCard'
@@ -47,6 +49,15 @@ const FlowDiagram = lazy(() =>
 )
 
 const POLL_MS = 4000
+
+function viewerOf(): { name: string | null; email: string | null } | undefined {
+  try {
+    const user = readBootstrap().user
+    return { name: user.name, email: user.email }
+  } catch {
+    return undefined
+  }
+}
 const CARD_ROOM = 720
 const PAST_APPROVAL = new Set(['claimed', 'sent', 'succeeded', 'failed', 'outcome_unknown'])
 export const NO_RUN = '__no_run__'
@@ -222,6 +233,22 @@ export function RunOverlayDiagram({
     setOpened(nodeId)
     diagramRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [])
+  const [laneMode, pickLaneMode] = useLaneMode()
+  const laned = useMemo(
+    () =>
+      model && definition
+        ? runLanes({
+            mode: laneMode,
+            model: { ...model, nodes },
+            definition,
+            steps: rootSteps,
+            agentRuns: pinned?.agent_runs,
+            starter: pinned?.initiator_name,
+            viewer: viewerOf(),
+          })
+        : null,
+    [laneMode, model, nodes, definition, rootSteps, pinned?.agent_runs, pinned?.initiator_name],
+  )
   const [closing, setClosing] = useState(false)
   const unsaved = stepEdit?.dirty === true
   const closeCard = useCallback(() => {
@@ -303,9 +330,25 @@ export function RunOverlayDiagram({
           <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
             <FlowDiagram
               label="Workflow diagram"
-              nodes={drawn ? nodes : plain.nodes}
+              nodes={drawn ? (laned?.nodes ?? nodes) : plain.nodes}
               edges={drawn ? model.edges : plain.edges}
-              lanes={show.instance === true ? undefined : WORKFLOW_LANES}
+              lanes={
+                show.instance === true
+                  ? undefined
+                  : drawn && laned?.rows
+                    ? laned.lanes
+                    : WORKFLOW_LANES
+              }
+              laneRows={drawn ? laned?.rows === true : false}
+              legendSlot={
+                drawn && show.instance !== true ? (
+                  <LaneSwitch
+                    mode={laneMode}
+                    onPick={pickLaneMode}
+                    unsupported={laneMode !== 'none' && laned?.rows === false}
+                  />
+                ) : undefined
+              }
               wrap
               stack={beside}
               statuses={drawn ? statuses : undefined}
@@ -365,6 +408,37 @@ export function RunOverlayDiagram({
           />
         )}
       </SidePanel>
+    </div>
+  )
+}
+
+function LaneSwitch({
+  mode,
+  onPick,
+  unsupported,
+}: {
+  mode: LaneMode
+  onPick: (mode: LaneMode) => void
+  unsupported: boolean
+}) {
+  return (
+    <div className="tw:ml-auto tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+      {unsupported && (
+        <span className="tw:text-xs tw:text-muted-foreground">
+          Lanes are not drawn for workflows with loops or branches yet.
+        </span>
+      )}
+      <Segmented
+        type="single"
+        size="small"
+        aria-label="Lanes"
+        value={mode}
+        onValueChange={(next: string) => next && onPick(next as LaneMode)}
+      >
+        <Segmented.Item value="who">By who</Segmented.Item>
+        <Segmented.Item value="kind">By kind</Segmented.Item>
+        <Segmented.Item value="none">No lanes</Segmented.Item>
+      </Segmented>
     </div>
   )
 }

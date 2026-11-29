@@ -9,6 +9,7 @@ import {
   labelOnPath,
   labelSize,
   layoutFlow,
+  laneRows,
   layoutKey,
   marksStatus,
   narrowViewport,
@@ -19,6 +20,7 @@ import {
   orthogonal,
   readElkResult,
   roundedPath,
+  supportsLaneRows,
   usedLanes,
   foldRows,
   wrapWidth,
@@ -510,5 +512,53 @@ describe('drop targets of a dragged card', () => {
     expect(nearestDrop(zones, { x: 150, y: 30 }, 28)).toBe('after-a')
     expect(nearestDrop(zones, { x: 30, y: 150 }, 28)).toBe('slot')
     expect(nearestDrop(zones, { x: 150, y: 80 }, 28)).toBeNull()
+  })
+})
+
+describe('laneRows', () => {
+  const base = (nodes: FlowNodeSpec[]): FlowLayout => ({
+    nodes: nodes.map((node, index) => ({
+      id: node.id,
+      x: index * 260,
+      y: 0,
+      width: 212,
+      height: 58,
+      group: false,
+    })),
+    edges: [],
+    width: nodes.length * 260,
+    height: 58,
+    vertical: false,
+    wrapped: false,
+  })
+
+  it('keeps the left to right order, one row per lane, and never overlaps two cards of one lane', () => {
+    const nodes = [
+      card('a', { lane: 'x' }),
+      card('b', { lane: 'y' }),
+      card('c', { lane: 'x' }),
+      card('d', { lane: 'x' }),
+    ]
+    const edges: FlowEdgeSpec[] = [
+      { from: 'a', to: 'b' },
+      { from: 'b', to: 'c' },
+      { from: 'c', to: 'd' },
+    ]
+    const out = laneRows(base(nodes), nodes, edges, ['x', 'y'])
+    const at = (id: string) => out.nodes.find((node) => node.id === id)!
+    expect(at('a').y).toBe(at('c').y)
+    expect(at('a').y).toBe(at('d').y)
+    expect(at('b').y).toBeGreaterThan(at('a').y)
+    expect(at('b').x).toBeGreaterThan(at('a').x)
+    expect(at('c').x).toBeGreaterThan(at('b').x)
+    expect(at('d').x).toBeGreaterThanOrEqual(at('c').x + at('c').width)
+    expect(out.lanes?.map((lane) => lane.id)).toEqual(['x', 'y'])
+    expect(out.height).toBe(2 * (out.lanes?.[0]?.height ?? 0))
+    expect(out.edges.every((edge) => edge.points.length >= 2)).toBe(true)
+  })
+
+  it('only draws rows for a flow without groups', () => {
+    expect(supportsLaneRows([card('a')])).toBe(true)
+    expect(supportsLaneRows([card('a', { shape: 'group' })])).toBe(false)
   })
 })

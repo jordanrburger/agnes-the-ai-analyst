@@ -59,6 +59,8 @@ export interface FlowLane {
   label: string
   color?: IdentityName
   glyph?: FlowGlyph
+  subtitle?: string
+  avatar?: string
 }
 
 export interface FlowInsert {
@@ -113,6 +115,12 @@ export interface PlacedEdge {
   labelAt: Point | null
 }
 
+export interface PlacedLane {
+  id: string
+  y: number
+  height: number
+}
+
 export interface FlowLayout {
   nodes: PlacedNode[]
   edges: PlacedEdge[]
@@ -120,6 +128,8 @@ export interface FlowLayout {
   height: number
   vertical: boolean
   wrapped: boolean
+  lanes?: PlacedLane[]
+  labelWidth?: number
 }
 
 export const NARROW_PX = 640
@@ -138,6 +148,10 @@ const TRACK = 8
 const LABEL_TRACK = 26
 const FOLD_SLACK = 1.2
 const FOLD_EDGE = FOLD_MARGIN + JOG + TRACK
+export const LANE_LABEL_WIDTH = 176
+const LANE_PAD = 14
+const LANE_GAP = 44
+const LANE_TURN = 12
 
 const GROUP_PADDING = '[top=38,left=16,bottom=16,right=16]'
 const EMPTY_GROUP = { width: 200, height: 84 }
@@ -371,8 +385,13 @@ export async function layoutFlow(
   vertical: boolean,
   narrow: boolean,
   available?: number,
+  rows?: readonly string[],
 ): Promise<FlowLayout> {
   const elk = await engine()
+  if (rows && rows.length > 0 && supportsLaneRows(nodes)) {
+    const flat = await elk.layout(buildElkGraph(nodes, edges, false, narrow))
+    return laneRows(readElkResult(flat, nodes, edges, false, narrow), nodes, edges, rows)
+  }
   const result = await elk.layout(buildElkGraph(nodes, edges, vertical, narrow))
   const row = readElkResult(result, nodes, edges, vertical, narrow)
   if (vertical || available === undefined) return row
@@ -384,6 +403,91 @@ export async function layoutFlow(
   return viewScale(stacked, available) > viewScale(folded, available) ? stacked : folded
 }
 
+export function supportsLaneRows(nodes: readonly FlowNodeSpec[]): boolean {
+  return nodes.every(
+    (node) => node.shape !== 'group' && node.shape !== 'slot' && node.parent === undefined,
+  )
+}
+
+export function laneRows(
+  row: FlowLayout,
+  nodes: readonly FlowNodeSpec[],
+  edges: readonly FlowEdgeSpec[],
+  order: readonly string[],
+): FlowLayout {
+  if (order.length === 0) return row
+  const laneOf = new Map(nodes.map((node) => [node.id, node.lane]))
+  const rowOf = (id: string) => Math.max(0, order.indexOf(laneOf.get(id) ?? ''))
+  const rowHeight = Math.max(0, ...row.nodes.map((node) => node.height)) + 2 * LANE_PAD
+  const before = new Map<string, string[]>()
+  for (const edge of edges) {
+    if (!edge.reference) before.set(edge.to, [...(before.get(edge.to) ?? []), edge.from])
+  }
+  const placed = new Map<string, PlacedNode>()
+  const laneRight = new Map<number, number>()
+  for (const node of [...row.nodes].sort((a, b) => a.x - b.x || a.y - b.y)) {
+    const index = rowOf(node.id)
+    let x = node.x + LANE_LABEL_WIDTH
+    const last = laneRight.get(index)
+    if (last !== undefined) x = Math.max(x, last + LANE_GAP)
+    for (const from of before.get(node.id) ?? []) {
+      const source = placed.get(from)
+      if (source) x = Math.max(x, source.x + source.width + LANE_GAP)
+    }
+    placed.set(node.id, {
+      ...node,
+      x,
+      y: index * rowHeight + (rowHeight - node.height) / 2,
+    })
+    laneRight.set(index, x + node.width)
+  }
+  const top = (node: PlacedNode) => Math.floor((node.y + node.height / 2) / rowHeight) * rowHeight
+  const route = (from: string, to: string): Point[] => {
+    const a = placed.get(from)
+    const b = placed.get(to)
+    if (!a || !b) return []
+    const s = { x: a.x + a.width, y: a.y + a.height / 2 }
+    const t = { x: b.x, y: b.y + b.height / 2 }
+    const between = [...placed.values()].some(
+      (n) =>
+        n.id !== a.id && n.id !== b.id && top(n) === top(a) && n.x >= s.x && n.x + n.width <= t.x,
+    )
+    if (t.x - s.x >= LANE_GAP && !(between && top(a) === top(b))) {
+      if (s.y === t.y) return [s, t]
+      const mid = s.x + LANE_GAP / 2
+      return [s, { x: mid, y: s.y }, { x: mid, y: t.y }, t]
+    }
+    const gutter = top(a) + LANE_PAD / 2
+    return [
+      s,
+      { x: s.x + LANE_TURN, y: s.y },
+      { x: s.x + LANE_TURN, y: gutter },
+      { x: t.x - LANE_TURN, y: gutter },
+      { x: t.x - LANE_TURN, y: t.y },
+      t,
+    ]
+  }
+  const routed = row.edges.map((edge) => {
+    const points = route(edge.from, edge.to)
+    return {
+      ...edge,
+      points,
+      labelAt: edge.label && points.length >= 2 ? labelOnPath(points) : null,
+    }
+  })
+  const right = Math.max(0, ...[...placed.values()].map((node) => node.x + node.width))
+  return {
+    nodes: row.nodes.map((node) => placed.get(node.id) ?? node),
+    edges: routed,
+    width: right + LANE_GAP / 2,
+    height: order.length * rowHeight,
+    vertical: false,
+    wrapped: false,
+    lanes: order.map((id, index) => ({ id, y: index * rowHeight, height: rowHeight })),
+    labelWidth: LANE_LABEL_WIDTH,
+  }
+}
+
 export function frameHeight(layout: FlowLayout, width: number, narrow: boolean): number {
   const fit = Math.min(1, Math.max(width - 24, 1) / Math.max(layout.width, 1))
   return Math.round(
@@ -391,7 +495,7 @@ export function frameHeight(layout: FlowLayout, width: number, narrow: boolean):
       ? Math.min(Math.max(240, layout.height * narrowZoom(width, layout.width) + 56), MAX_FRAME)
       : Math.min(
           Math.max(260, layout.height * fit + 64),
-          layout.vertical || layout.wrapped ? MAX_FRAME : 640,
+          layout.vertical || layout.wrapped || layout.lanes ? MAX_FRAME : 640,
         ),
   )
 }
