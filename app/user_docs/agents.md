@@ -725,6 +725,13 @@ small cards. A card shows only once it has something in it:
   the agent builder, which the default agent does not have.
 - **Spending**: for the person who funds it, the agent's Spending Mandate and
   how much of it the agent has spent this period.
+- **Place** and **Responsibilities**: where [People](/people) is on, who the
+  agent answers to, its backup and what it answers for. The agent's owner
+  changes them here.
+
+A run that is still going has **Stop** in its details, for the agent's owner
+when the instance allows stopping runs; it asks first and the run ends at its
+next safe point.
 
 Click a card's title to fold it; it stays folded the next time, and a folded
 card shows a short summary beside its title, such as when the agent runs. The

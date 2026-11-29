@@ -766,7 +766,8 @@ export const ChatPage = ({
   }, [backgroundRuns, active, sidePane, closeSidePane])
   const chatComputer = useAgentComputer(agentId ?? '')
   const computersSettled = useComputersSettled()
-  const conversationComputerId = computersAvailable() && chatId ? chatComputer?.id : undefined
+  const conversationComputerId =
+    computersAvailable() && (chatId || host !== null) ? chatComputer?.id : undefined
   const paneComputerId = !panelInParent || host !== null ? (conversationComputerId ?? null) : null
   const startingComputer = session.state.turnInFlight && session.state.computerStarting === true
   const phone = useNarrow()
