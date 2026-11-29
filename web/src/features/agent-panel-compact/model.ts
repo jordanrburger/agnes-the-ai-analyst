@@ -1,7 +1,15 @@
 import { formatUsd } from '../../patterns/numberFormat'
 import { itemTrouble, type ReachItem } from '../agent-conversation/reachTrouble'
 
-export type CardKey = 'works' | 'activity' | 'outputs' | 'schedule' | 'budget' | 'about'
+export type CardKey =
+  | 'works'
+  | 'activity'
+  | 'outputs'
+  | 'schedule'
+  | 'budget'
+  | 'about'
+  | 'place'
+  | 'responsibilities'
 
 const CARDS_KEY = 'agnes:agent-panel-cards'
 
@@ -16,6 +24,8 @@ const CARD_KEYS: readonly CardKey[] = [
   'outputs',
   'schedule',
   'budget',
+  'place',
+  'responsibilities',
 ]
 
 const readCards = (): Partial<Record<CardKey, boolean>> => {

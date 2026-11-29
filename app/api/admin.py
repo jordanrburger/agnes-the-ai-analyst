@@ -12673,22 +12673,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
             ),
         },
-        "inline_agent_output": {
-            "kind": "bool",
-            "default": _flag_default("features", "inline_agent_output", False),
-            "hint": (
-                "Agent work in the main chat: your own agent's side panel on the Agents page opens closed with no "
-                "Runs tab, and run details show in the chat. OFF by default. Takes effect on the next page load."
-            ),
-        },
-        "compact_agent_panel": {
-            "kind": "bool",
-            "default": _flag_default("features", "compact_agent_panel", False),
-            "hint": (
-                "Compact agent panel: a narrow, hideable column of small collapsible cards beside the agent's chat; "
-                "settings save as you leave the field, with Undo. OFF by default. Takes effect on the next page load."
-            ),
-        },
         "simple_agents_list": {
             "kind": "bool",
             "default": _flag_default("features", "simple_agents_list", False),

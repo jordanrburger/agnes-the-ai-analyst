@@ -34,7 +34,6 @@ import {
 } from '../../features/agents-list/templateModel'
 import { AgentDetail } from '../../features/agents-list/AgentDetail'
 import { DefaultRunDrawer } from '../../features/agents-list/DefaultRunDrawer'
-import { stopOffText } from '../../features/agents-list/runStop'
 import { ConversationPane, preloadAgentChat } from '../../features/agents-list/ConversationPane'
 import { canChangeLook, useAgentLook } from '../../features/agents-list/AgentLookDialog'
 import { UnavailableAgentPane } from '../../features/agents-list/UnavailableAgentPane'
@@ -47,7 +46,6 @@ import { usePaintGate } from '../../features/agents-list/usePaintGate'
 import { useRailHold } from '../../features/agents-list/useRailHold'
 import { useRailOpensHere } from '../../features/agents-list/useRailOpensHere'
 import { useRailAgentCount } from '../../features/agents-list/useRailAgentCount'
-import { AgentPanel } from '../../features/agent-conversation/AgentPanel'
 import type { PanelConversation, PanelFileAction } from '../../features/agent-conversation/model'
 import { useAgentPanel, useHistoryStep } from '../../features/agent-conversation/useAgentPanel'
 import { compactPanelApi } from '../../features/agent-panel-compact/api'
@@ -272,14 +270,10 @@ function AgentsRoute() {
   useEffect(() => {
     if (paintGate) preloadAgentChat()
   }, [paintGate])
-  const simpleListPolling =
-    bootstrap.switches?.simple_agents_list || bootstrap.switches?.compact_agent_panel
-      ? 30_000
-      : false
   const index = useQuery({
     queryKey: QUERY_KEY,
     queryFn: client.index,
-    refetchInterval: simpleListPolling,
+    refetchInterval: 30_000,
   })
   const { refetch: refetchIndex } = index
   const scheduleClient = useMemo(() => agentSchedulesApi(api), [api])
@@ -287,7 +281,7 @@ function AgentsRoute() {
     queryKey: SCHEDULES_KEY,
     queryFn: scheduleClient.list,
     enabled: paintGate,
-    refetchInterval: simpleListPolling,
+    refetchInterval: 30_000,
   })
   const templateQuery = useQuery({
     queryKey: ['agent-templates'],
@@ -423,10 +417,8 @@ function AgentsRoute() {
     [index.data, pendingAcks, schedulesByAgent],
   )
   const rows = useMemo(() => orderAgents(agents ?? [], ordering, brand), [agents, ordering, brand])
-  const { activity, mainSessions, byAgent, conversations, markRead, markUnread } = useAgentActivity(
-    api,
-    simpleList || (bootstrap.switches?.compact_agent_panel ?? false),
-  )
+  const { activity, mainSessions, byAgent, conversations, markRead, markUnread } =
+    useAgentActivity(api)
   const railRows = useQuery<RailConversation[]>({ queryKey: ['chat', 'rail'], enabled: false }).data
   const mainSessionOf = (ref: string): string | undefined =>
     mainSessions.get(ref) ??
@@ -952,12 +944,7 @@ function AgentsRoute() {
     }, 0)
   }
 
-  const inlineOutput = bootstrap.switches?.inline_agent_output ?? false
-  const compactPanel = bootstrap.switches?.compact_agent_panel ?? false
-  const agentPanel = useAgentPanel(
-    compactPanel || !inlineOutput,
-    compactPanel ? COMPACT_DOCK_QUERY : undefined,
-  )
+  const agentPanel = useAgentPanel(true, COMPACT_DOCK_QUERY)
   const panelApi = useMemo(() => compactPanelApi(api), [api])
   const [reported, setReported] = useState<{ agentId: string; sessionId: string | null } | null>(
     null,
@@ -1000,34 +987,11 @@ function AgentsRoute() {
       !search.run ? null : current?.id === search.run ? current : { id: search.run, n: 0 },
     )
   }, [search.run])
-  const selectRun = (run: { id: string }) => {
-    if (!canChat && openAgent) {
-      setDetail({ agentId: openAgent.id, runId: run.id })
-      return
-    }
-    setShownRun((current) => ({ id: run.id, n: (current?.n ?? 0) + 1 }))
-    setSearch({ run: run.id })
-    if (!agentPanel.docked) agentPanel.set(false)
-  }
-  const openRunDetails = (runId: string, inChat = false) => {
+  const openRunDetails = (runId: string) => {
     if (!openAgent) return
-    const panelRuns = compactPanel || !inlineOutput || isRecipient(openAgent)
-    if (!inChat && !panelRuns) {
-      toast(
-        "This run isn't in the chat. Its report is under History on the agent's schedules.",
-        'info',
-      )
-      return
-    }
-    if (inChat && !compactPanel && (!panelRuns || !isRecipient(openAgent))) {
-      setDetail(null)
-      setShownRun((current) => ({ id: runId, n: current?.n ?? 0 }))
-      setSearch({ run: runId })
-    } else {
-      if (search.run === runId) setSearch({ run: undefined })
-      setDetail({ agentId: openAgent.id, runId })
-    }
-    if (panelRuns) agentPanel.set(true)
+    if (search.run === runId) setSearch({ run: undefined })
+    setDetail({ agentId: openAgent.id, runId })
+    agentPanel.set(true)
   }
   useRailHold(openAgent !== null && !nextLook)
   useRailAgentCount(agents ? agents.length : null)
@@ -1658,13 +1622,6 @@ function AgentsRoute() {
     />
   ) : null
 
-  const runStopping = useMemo(
-    () => ({
-      enabled: index.isError || index.data?.run_cancel_enabled === true,
-      offText: stopOffText(index.data?.is_admin ?? false),
-    }),
-    [index.isError, index.data?.run_cancel_enabled, index.data?.is_admin],
-  )
   const conversationOpen =
     openAgent !== null &&
     !search.schedule &&
@@ -1683,7 +1640,7 @@ function AgentsRoute() {
         }
       : undefined
   const panel = (placement: 'docked' | 'overlay') =>
-    openAgent && paintGate && compactPanel ? (
+    openAgent && paintGate ? (
       <CompactAgentPanel
         key={openAgent.id}
         agent={openAgent}
@@ -1708,48 +1665,9 @@ function AgentsRoute() {
         onAddConnection={addConnection}
         connectionMarks={connectionMarks}
       />
-    ) : openAgent && paintGate ? (
-      <AgentPanel
-        key={openAgent.id}
-        agent={openAgent}
-        brand={brand}
-        schedules={schedulesByAgent.get(openAgent.id) ?? []}
-        schedulesLoading={ownerSchedules.isPending}
-        client={client}
-        runStopping={runStopping}
-        scheduleClient={scheduleClient}
-        connectionMarks={connectionMarks}
-        onSchedulesChanged={() => {
-          badgeTouched.current = true
-          void queryClient.invalidateQueries({ queryKey: SCHEDULES_KEY })
-          void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
-          void queryClient.invalidateQueries({ queryKey: ['agent-runs', openAgent.slug ?? ''] })
-        }}
-        sessionId={panelSession}
-        conversation={panelConversation}
-        onClose={() => agentPanel.set(false)}
-        open={agentPanel.open}
-        placement={placement}
-        selectedRunId={search.run ?? null}
-        onSelectRun={selectRun}
-        detailRunId={detail?.agentId === openAgent.id ? detail.runId : null}
-        onDetailRun={(id) => setDetail(id ? { agentId: openAgent.id, runId: id } : null)}
-        onClearRun={() => setSearch({ run: undefined })}
-        onDuplicate={() => duplicate.mutate(openAgent)}
-        duplicating={duplicate.isPending}
-        runsTab={!inlineOutput || isRecipient(openAgent)}
-        onManageSchedules={() =>
-          void navigate({
-            to: '/agents/build',
-            search: { open: openAgent.id, section: 'schedules' },
-          })
-        }
-      />
     ) : null
 
-  const asideClass = compactPanel
-    ? 'agents-pane__aside agents-pane__aside--compact'
-    : 'agents-pane__aside'
+  const asideClass = 'agents-pane__aside agents-pane__aside--compact'
   const panelPending =
     agentPanel.docked &&
     !templatesView &&
@@ -1775,7 +1693,7 @@ function AgentsRoute() {
         </div>
       ) : (
         <SplitView
-          resizableAside={!compactPanel}
+          resizableAside={false}
           listWidth={simpleList ? 'narrow' : undefined}
           list={list}
           pane={
