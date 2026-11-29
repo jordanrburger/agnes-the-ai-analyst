@@ -8,7 +8,7 @@ from sqlalchemy.engine import URL
 
 from src import disk_guard
 
-BYTES_PER_CHUNK_ESTIMATE = 8 * 1024
+BYTES_PER_CHUNK_ESTIMATE = 14 * 1024
 LOCAL_HOSTS = frozenset({"", "localhost", "127.0.0.1", "::1", "postgres"})
 LOW_DISK = "low_disk"
 DISK_UNKNOWN = "disk_unknown"
