@@ -22,33 +22,39 @@ def dig(sections: dict, keys: tuple[str, ...]) -> Any:
     return node
 
 
-def wanted(config: dict) -> dict[str, Any]:
+def value_of(switch, flag: dict, sections: dict) -> Any:
+    if switch.kind == "bool":
+        return bool(flag["effective"])
+    if "value_label" in flag:
+        label = flag["value_label"]
+        return int(label) if switch.kind == "int" else label
+    value = dig(sections, switch.config_keys)
+    return switch.default if value is MISSING else value
+
+
+def resolved(config: dict) -> dict[str, tuple[Any, str]]:
     flags = {f["name"]: f for f in config["feature_flags"]}
     sections = config.get("sections") or {}
-    out: dict[str, Any] = {}
-    for switch in SWITCHES:
-        flag = flags.get(switch.name)
-        if flag is None:
-            continue
-        if switch.kind == "bool":
-            out[switch.name] = bool(flag["effective"])
-        elif flag.get("source") == "config":
-            value = dig(sections, switch.config_keys)
-            if value is not MISSING:
-                out[switch.name] = value
-    return out
+    return {
+        switch.name: (value_of(switch, flags[switch.name], sections), flags[switch.name].get("source", "default"))
+        for switch in SWITCHES
+        if switch.name in flags
+    }
 
 
 def overlay(config: dict) -> dict:
-    values = wanted(config)
+    values = resolved(config)
     tree: dict = {}
     for switch in SWITCHES:
-        if switch.name not in values or values[switch.name] == switch.default:
+        if switch.name not in values:
+            continue
+        value, source = values[switch.name]
+        if value == switch.default and source == "default":
             continue
         node = tree
         for key in switch.config_keys[:-1]:
             node = node.setdefault(key, {})
-        node[switch.config_keys[-1]] = values[switch.name]
+        node[switch.config_keys[-1]] = value
     return tree
 
 
@@ -62,11 +68,13 @@ def main() -> int:
     args = parser.parse_args()
     reference = json.loads(args.reference.read_text(encoding="utf-8"))
     if args.check:
-        ref = wanted(reference)
-        local = wanted(json.loads(args.check.read_text(encoding="utf-8")))
-        diffs = sorted(name for name in ref.keys() | local.keys() if ref.get(name) != local.get(name))
+        ref = resolved(reference)
+        local = resolved(json.loads(args.check.read_text(encoding="utf-8")))
+        diffs = sorted(name for name in ref.keys() & local.keys() if ref[name][0] != local[name][0])
         for name in diffs:
-            print(f"{name}: reference={ref.get(name)!r} local={local.get(name)!r}")
+            print(f"{name}: reference={ref[name][0]!r} local={local[name][0]!r} (local source: {local[name][1]})")
+        for name in sorted(ref.keys() ^ local.keys()):
+            print(f"{name}: only on the {'reference' if name in ref else 'local instance'}, a build difference")
         print(f"{len(diffs)} differences")
         return 1 if diffs else 0
     if not args.out:

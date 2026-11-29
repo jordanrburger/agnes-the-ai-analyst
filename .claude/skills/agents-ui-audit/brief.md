@@ -62,12 +62,13 @@ finding only when the implementation deviates from that decision.
   - Cover the device emulation (`pw.devices[...]`), `color_scheme="dark"`,
     `bounding_box()`, `getComputedStyle` and keyboard checks.
 - Scripts in `<repo>/.claude/skills/agents-ui-audit/scripts/`:
-  - `filmstrip.py URL OUT [--w --h --device --dark --fast]`: a throttled
+  - `filmstrip.py URL OUT [--w --h --device --dark --fast --warm]`: a throttled
     load, frame by frame. Then run `sheet.py OUT` to get a contact sheet. Use
     them for every loading-state finding: a cold load of `/agents`, of
     `/agents?open=<id>`, switching between agents, and opening the panel.
     Record each cold load twice: once in a fresh context with empty storage,
-    and once after a first visit, when the skeleton has remembered shapes.
+    and once with `--warm`, which loads the target first so the skeleton has
+    remembered its shapes.
   - `first_paint.py URL OUT [--device]`: the boxes of the server skeleton,
     of React with no data, and of the loaded page.
 - Open your screenshots and look at them. Do not judge from the DOM alone.

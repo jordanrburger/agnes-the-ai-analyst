@@ -19,6 +19,9 @@ def main() -> None:
     parser.add_argument("--fast", action="store_true", help="no network and CPU throttling")
     parser.add_argument("--device", default="", help='a Playwright device name, e.g. "iPhone 15 Pro"')
     parser.add_argument("--dark", action="store_true")
+    parser.add_argument(
+        "--warm", action="store_true", help="load the target once and let it settle, then record a reload"
+    )
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     origin = "{0.scheme}://{0.netloc}".format(urlsplit(args.url))
@@ -28,8 +31,10 @@ def main() -> None:
         options.pop("default_browser_type", None)
         ctx = browser.new_context(**options, color_scheme="dark" if args.dark else "light")
         page = ctx.new_page()
-        page.goto(f"{origin}/dashboard")
+        page.goto(args.url if args.warm else f"{origin}/dashboard")
         page.wait_for_load_state("networkidle")
+        if args.warm:
+            page.wait_for_timeout(3000)
         if not args.fast:
             cdp = ctx.new_cdp_session(page)
             cdp.send("Network.enable")
