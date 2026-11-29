@@ -1070,9 +1070,19 @@ reds. Quarantine keeps it running and visible without letting it gate.
 - **When to quarantine:** only a test shown flaky by evidence (it failed and passed
   on the same commit, in logs you link in the issue) and whose fix is not in the
   current PR. A test that is red every time is broken: fix or revert, never quarantine.
+- **Who adds an entry:** `.github/workflows/quarantine-update.yml` runs every weekday
+  morning. It scores the last 14 days with `scripts/ci/flakiness_score.py` and, for a
+  pytest test that failed and passed on the same commit in at least
+  `QUARANTINE_MIN_EVENTS` (2) runs and is not listed yet, opens an issue assigned to the
+  owner and one pull request (`bot/quarantine/<date>`) adding the entries; the owner
+  reviews it through CODEOWNERS. While one such PR is open the next run adds nothing.
+  It runs as a dry run until the repository variable `QUARANTINE_UPDATE_LIVE` is `true`,
+  and it pushes with `POSTMERGE_BOT_TOKEN` so the PR gets CI. A person may still add
+  an entry by hand.
 - **Expiry:** at most 30 days; an entry without `expires` gets `added` plus 14 days. An expired entry stops quarantining
-  (the test gates again) and `tests/test_quarantine.py` fails until the test is fixed
-  and the entry removed, or the entry is renewed with a new reason.
+  (the test gates again); it does not fail anyone's CI. The same workflow comments once on
+  the entry's issue, mentioning its owner, until the test is fixed and the entry removed,
+  or the entry is renewed with a new reason.
 - **Who fixes:** the CI owner triages the linked issue and assigns it; the guard
   refuses an entry with no linked issue, and closing the issue is the owner's cue to remove the entry.
   How to fix one: the `agnes-flaky-tests` skill; its PR removes the entry and closes the issue.

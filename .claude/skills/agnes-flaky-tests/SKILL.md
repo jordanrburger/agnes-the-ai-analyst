@@ -1,6 +1,6 @@
 ---
 name: agnes-flaky-tests
-description: How to fix a flaky test in this repo, from its entry in tests/quarantine.json (or a flakiness-score candidate) to a merged fix with the entry removed. Covers measuring the failure rate from CI data, reproducing the failure the way CI runs it, the causes this suite actually has, validating the fix with a number of runs sized to the rate, and the three valid endings (fix, delete, move to a cheaper level). Use when assigned a quarantine issue, when the weekly flakiness report names a test, or when a merge-queue ejection was classified flaky_single twice.
+description: How to fix a flaky test in this repo, from its entry in tests/quarantine.json (or a flakiness-score candidate) to a merged fix with the entry removed. Covers measuring the failure rate from CI data, reproducing the failure the way CI runs it, the causes this suite actually has, validating the fix with a number of runs sized to the rate, and the three valid endings (fix, delete, move to a cheaper level). Use when assigned a quarantine issue, when the flakiness report names a test, or when a merge-queue ejection was classified flaky_single twice.
 ---
 
 # agnes-flaky-tests
@@ -20,12 +20,13 @@ Three rules hold throughout:
 
 ## 1. Measure
 
-Start from the weekly report, not from a feeling. `selection-recall-weekly.yml` keeps it in the
-`selection-recall-reports` artifact:
+Start from the report, not from a feeling. `quarantine-update.yml` scores every weekday morning and
+keeps it in the `flakiness-report` artifact (the weekly `selection-recall-weekly.yml` keeps another
+copy in `selection-recall-reports`):
 
 ```bash
-gh run download -n selection-recall-reports -D /tmp/flaky \
-  "$(gh run list -w selection-recall-weekly.yml -L 1 --json databaseId -q '.[0].databaseId')"
+gh run download -n flakiness-report -D /tmp/flaky \
+  "$(gh run list -w quarantine-update.yml -L 1 --json databaseId -q '.[0].databaseId')"
 ```
 
 `flakiness-report.md` gives the test's score (its rate of flaky events per complete run, smoothed

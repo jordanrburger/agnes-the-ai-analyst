@@ -7,6 +7,8 @@ from scripts.ci.postmerge_bisect import (
     failing_twice,
     group_by_culprit,
     is_quarantined,
+    jobs_passed,
+    nightly_extras,
     parse_summary_failures,
     quarantine_owner,
     read_quarantine,
@@ -178,3 +180,12 @@ def test_the_state_is_written_into_a_directory_that_does_not_exist_yet(tmp_path)
         "run": "1",
         "reported": [],
     }
+
+
+def test_a_failed_nightly_only_job_brings_its_extras_and_must_be_green_on_the_good_commit():
+    assert nightly_extras(["test-shard (1)", "rich-extras", "docker-e2e"]) == ["docling", "embeddings"]
+    assert nightly_extras(["test-shard (1)"]) == []
+    jobs = [{"name": "rich-extras", "conclusion": "success"}, {"name": "test-pg (1)", "conclusion": "failure"}]
+    assert jobs_passed(jobs, ["rich-extras"])
+    assert not jobs_passed(jobs, ["rich-extras", "test-pg (1)"])
+    assert jobs_passed(jobs, [])

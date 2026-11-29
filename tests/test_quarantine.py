@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci import quarantine
+from scripts.ci import quarantine, quarantine_update
 
 pytest_plugins = ["pytester"]
 
@@ -25,14 +25,12 @@ def _today() -> date:
     return datetime.now(UTC).date()
 
 
-def test_quarantine_list_is_current_and_names_real_tests():
+def test_quarantine_entries_are_bounded_and_name_real_tests():
     data = json.loads(quarantine.QUARANTINE_PATH.read_text(encoding="utf-8"))
     assert data["default_owner"]
     problems = []
     for entry in quarantine.load():
         label = entry.test
-        if entry.expired(_today()):
-            problems.append(f"{label}: expired on {entry.expires}; fix the test or remove the entry")
         if entry.expires > entry.added + timedelta(days=MAX_QUARANTINE_DAYS):
             problems.append(f"{label}: quarantined for more than {MAX_QUARANTINE_DAYS} days")
         if not entry.issue or not entry.reason:
@@ -101,3 +99,38 @@ def test_expired_entry_stops_quarantining(pytester: pytest.Pytester):
     _project(pytester, _today() - timedelta(days=1))
     result = pytester.runpytest_inprocess("-p", "no:cacheprovider")
     result.assert_outcomes(passed=1, failed=2)
+
+
+def test_only_a_test_flaky_on_the_same_commit_twice_is_proposed_for_quarantine():
+    def item(test: str, kinds: list[tuple[str, str]]) -> dict:
+        evidence = [{"kind": kind, "run_id": run, "head_sha": "s", "event": "merge_group"} for kind, run in kinds]
+        return {"test_id": test, "score": 0.1, "runs": 40, "evidence": evidence}
+
+    def entry(test: str) -> dict:
+        return {"test": test, "reason": "r", "added": "2026-11-29", "expires": "2026-12-13", "issue": ""}
+
+    tests = {
+        "proven": "tests/test_a.py::test_proven",
+        "weak": "tests/test_a.py::test_weak",
+        "listed": "tests/test_b.py::test_listed",
+        "vitest": "web/src/a.test.tsx::renders",
+    }
+    report = {
+        "top": [
+            item(tests["proven"], [("rerun_pass", "1"), ("same_commit_mixed", "2")]),
+            item(tests["weak"], [("rerun_pass", "1"), ("rerun_pass", "1"), ("unrelated_failure_then_pass", "3")]),
+            item(tests["listed"], [("rerun_pass", "1"), ("rerun_pass", "2")]),
+            item(tests["vitest"], [("rerun_pass", "1"), ("rerun_pass", "2")]),
+        ],
+        "suggested_quarantine": [entry(test) for test in tests.values()],
+    }
+    proven = quarantine_update.proven_flaky(report, ["tests/test_b.py"], 2)
+    assert [item.test for item in proven] == [tests["proven"]]
+    assert proven[0].run_ids == ["1", "2"]
+
+    data = {"default_owner": "someone", "entries": [entry(tests["listed"])]}
+    merged = quarantine_update.add_entries(data, [entry(tests["listed"]), entry(tests["proven"])])
+    assert [e["test"] for e in merged["entries"]] == [tests["listed"], tests["proven"]]
+    assert quarantine_update.issue_number("https://github.com/o/r/issues/812") == 812
+    assert quarantine_update.issue_number("#7") == 7
+    assert quarantine_update.issue_number("TEAG-1") is None

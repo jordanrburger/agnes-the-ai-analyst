@@ -31,6 +31,9 @@ env:
   POSTMERGE_SLACK_RED: "#E01E5A"
   POSTMERGE_SLACK_MAX_TESTS: "40"
   POSTMERGE_SLACK_TIMEOUT_S: "30"
+  POSTMERGE_ADOPT_WAIT_S: "1800"
+  POSTMERGE_NIGHTLY_LOOKBACK: "250"
+  ADOPTED: ${{ github.event_name == 'workflow_dispatch' && inputs.run_id != '' }}
   DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) || (vars.POSTMERGE_LIVE == 'true' && 'false' || 'true') }}
 
 jobs:
@@ -77,6 +80,7 @@ jobs:
       run_sha: ${{ steps.ci.outputs.run_sha }}
       run_url: ${{ steps.ci.outputs.run_url }}
       conclusion: ${{ steps.ci.outputs.conclusion }}
+      extras: ${{ steps.ci.outputs.extras }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,7 +94,7 @@ jobs:
           ADOPT_RUN_ID: ${{ inputs.run_id }}
         run: |
           if [ -n "$ADOPT_RUN_ID" ]; then
-            python3 -m scripts.ci.postmerge_bisect adopt --repo "$GITHUB_REPOSITORY" --run-id "$ADOPT_RUN_ID"
+            python3 -m scripts.ci.postmerge_bisect adopt --repo "$GITHUB_REPOSITORY" --run-id "$ADOPT_RUN_ID" --wait "$POSTMERGE_ADOPT_WAIT_S"
           else
             python3 -m scripts.ci.postmerge_bisect dispatch --repo "$GITHUB_REPOSITORY" --ref main --timeout 9600
           fi
@@ -120,15 +124,29 @@ jobs:
           enable-cache: true
           prune-cache: true
 
+      - name: Free disk space for the nightly-only extras
+        if: needs.suite.outputs.extras != ''
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          df -h /
+
       - name: Install dependencies
-        run: scripts/ci/install-from-lock.sh dev server extraction
+        env:
+          EXTRAS: ${{ needs.suite.outputs.extras }}
+        run: |
+          read -ra extras <<< "$EXTRAS"
+          scripts/ci/install-from-lock.sh dev server extraction "${extras[@]}"
 
       - name: Re-run the failures, find the last green commit and bisect
         env:
           GH_TOKEN: ${{ github.token }}
           BAD: ${{ needs.suite.outputs.run_sha }}
           RUN_ID: ${{ needs.suite.outputs.run_id }}
-        run: python3 -m scripts.ci.postmerge_bisect triage --repo "$GITHUB_REPOSITORY" --bad "$BAD" --run-id "$RUN_ID" --out "$RUNNER_TEMP/result.json"
+          LOOKBACK: ${{ needs.suite.outputs.extras != '' && env.POSTMERGE_NIGHTLY_LOOKBACK || '' }}
+        run: |
+          lookback=()
+          if [ -n "$LOOKBACK" ]; then lookback=(--lookback "$LOOKBACK"); fi
+          python3 -m scripts.ci.postmerge_bisect triage --repo "$GITHUB_REPOSITORY" --bad "$BAD" --run-id "$RUN_ID" --out "$RUNNER_TEMP/result.json" "${lookback[@]}"
 
       - name: Keep the result
         if: always()
@@ -166,8 +184,8 @@ jobs:
           BAD: ${{ needs.suite.outputs.run_sha }}
           RUN_URL: ${{ needs.suite.outputs.run_url }}
           RUN_ID: ${{ needs.suite.outputs.run_id }}
-          PREVIOUS_STATE: ${{ needs.resolve.outputs.previous_state }}
-          PREVIOUS_REPORTED: ${{ needs.resolve.outputs.previous_reported }}
+          PREVIOUS_STATE: ${{ env.ADOPTED == 'true' && 'red' || needs.resolve.outputs.previous_state }}
+          PREVIOUS_REPORTED: ${{ env.ADOPTED == 'true' && '[]' || needs.resolve.outputs.previous_reported }}
         run: |
           dry=()
           if [ "$DRY_RUN" = true ]; then dry=(--dry-run); fi
@@ -188,7 +206,7 @@ jobs:
           done
 
       - name: Keep the state for the next run
-        if: always()
+        if: always() && env.ADOPTED != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: postmerge-state
@@ -198,7 +216,7 @@ jobs:
 
   recovered:
     needs: [resolve, suite]
-    if: always() && needs.resolve.result == 'success' && (needs.resolve.outputs.already_green == 'true' || (needs.suite.result == 'success' && needs.suite.outputs.conclusion == 'success'))
+    if: always() && needs.resolve.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.run_id == '') && (needs.resolve.outputs.already_green == 'true' || (needs.suite.result == 'success' && needs.suite.outputs.conclusion == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -236,7 +254,7 @@ jobs:
           done
 
       - name: Keep the state for the next run
-        if: always()
+        if: always() && env.ADOPTED != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: postmerge-state

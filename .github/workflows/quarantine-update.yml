@@ -1,0 +1,76 @@
+name: Quarantine update
+
+on:
+  schedule:
+    - cron: "15 5 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Print the issues, comments and pull request instead of creating them"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quarantine-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      actions: read
+    env:
+      KEBOOLA_STORAGE_TOKEN: ${{ secrets.KEBOOLA_CI_TEST_RESULTS_STORAGE_TOKEN }}
+      KEBOOLA_API_URL: ${{ vars.KEBOOLA_CI_TEST_RESULTS_API_URL }}
+      KEBOOLA_BUCKET: ${{ vars.KEBOOLA_CI_TEST_RESULTS_BUCKET }}
+      QUARANTINE_MIN_EVENTS: "2"
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) || (vars.QUARANTINE_UPDATE_LIVE == 'true' && 'false' || 'true') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          token: ${{ secrets.POSTMERGE_BOT_TOKEN || github.token }}
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          enable-cache: true
+          prune-cache: true
+
+      - name: Install dependencies
+        run: scripts/ci/install-from-lock.sh dev
+
+      - name: Score the flaky tests
+        run: python3 scripts/ci/flakiness_score.py --min-events "$QUARANTINE_MIN_EVENTS" --json "$RUNNER_TEMP/flakiness-report.json" --markdown "$RUNNER_TEMP/flakiness-report.md"
+
+      - name: Quarantine the proven flaky tests and tell owners about expired entries
+        env:
+          GH_TOKEN: ${{ secrets.POSTMERGE_BOT_TOKEN || github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          dry=()
+          if [ "$DRY_RUN" = true ]; then dry=(--dry-run); fi
+          python3 scripts/ci/quarantine_update.py --repo "$GITHUB_REPOSITORY" --report "$RUNNER_TEMP/flakiness-report.json" --min-events "$QUARANTINE_MIN_EVENTS" "${dry[@]}"
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flakiness-report
+          path: |
+            ${{ runner.temp }}/flakiness-report.json
+            ${{ runner.temp }}/flakiness-report.md
+          if-no-files-found: ignore
+          retention-days: 14
