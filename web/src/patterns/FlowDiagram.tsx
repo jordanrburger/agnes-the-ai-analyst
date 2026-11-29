@@ -573,6 +573,7 @@ interface LinkData extends Record<string, unknown> {
   title: string | undefined
   reference?: boolean
   insert?: boolean
+  picked?: boolean
   drop?: string
 }
 
@@ -580,6 +581,11 @@ const DROP_STROKE: Record<Exclude<DropMark, undefined>, CSSProperties> = {
   active: { stroke: 'var(--ds-state-selected-line)', strokeWidth: 3.2 },
   target: { stroke: 'var(--ds-state-selected-line)', strokeWidth: 2 },
   off: { opacity: 0.35 },
+}
+
+const PICKED_STROKE: CSSProperties = {
+  stroke: 'var(--ds-state-selected-line)',
+  strokeWidth: 2.5,
 }
 
 function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
@@ -609,6 +615,7 @@ function LinkEdge(props: EdgeProps<Edge<LinkData, 'link'>>) {
         style={{
           ...(data?.reference ? { strokeDasharray: '5 4' } : {}),
           ...(shown && !drop ? { stroke: 'var(--ds-text-secondary)' } : {}),
+          ...(data?.picked && !drop ? PICKED_STROKE : {}),
           ...(drop ? DROP_STROKE[drop] : {}),
         }}
       />
@@ -670,6 +677,7 @@ export interface FlowDiagramProps {
   onMove?: (id: string, slotId: string) => void
   problems?: Readonly<Record<string, FlowProblem>>
   highlighted?: ReadonlySet<string>
+  highlightedEdges?: ReadonlySet<number>
   coveredRight?: number
   onBackgroundClick?: () => void
   minHeight?: number
@@ -688,6 +696,7 @@ interface Overlay {
   cardMenu?: FlowDiagramProps['cardMenu']
   problems?: FlowDiagramProps['problems']
   highlighted?: FlowDiagramProps['highlighted']
+  highlightedEdges?: FlowDiagramProps['highlightedEdges']
   reading?: ReadonlyMap<string, number>
   movable?: ReadonlyMap<string, readonly string[]>
 }
@@ -866,6 +875,7 @@ function toFlow(
       labelAt: edge.labelAt,
       title: props.titles.get(edge.id) ?? edge.title,
       insert: inserts.has(edge.id),
+      picked: props.highlightedEdges?.has(index) === true,
       drop:
         edgeSpecs[index]?.insert?.id ??
         (specs.get(edge.to)?.shape === 'slot' ? edge.to : undefined),
@@ -1095,6 +1105,7 @@ function Canvas({
   onMove,
   problems,
   highlighted,
+  highlightedEdges,
   coveredRight = 0,
   onBackgroundClick,
   preview = false,
@@ -1121,6 +1132,7 @@ function Canvas({
   | 'onMove'
   | 'problems'
   | 'highlighted'
+  | 'highlightedEdges'
   | 'coveredRight'
   | 'onBackgroundClick'
   | 'preview'
@@ -1174,6 +1186,7 @@ function Canvas({
         cardMenu,
         problems,
         highlighted,
+        highlightedEdges,
         reading,
         movable,
       }),
@@ -1192,6 +1205,7 @@ function Canvas({
       cardMenu,
       problems,
       highlighted,
+      highlightedEdges,
       reading,
       movable,
     ],
@@ -1489,6 +1503,7 @@ function Diagram({
   onMove,
   problems,
   highlighted,
+  highlightedEdges,
   coveredRight,
   onBackgroundClick,
   minHeight = 0,
@@ -1597,6 +1612,7 @@ function Diagram({
           onMove={onMove}
           problems={problems}
           highlighted={highlighted}
+          highlightedEdges={highlightedEdges}
           coveredRight={coveredRight}
           onBackgroundClick={onBackgroundClick}
           preview={preview}

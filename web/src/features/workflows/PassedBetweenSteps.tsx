@@ -1,0 +1,173 @@
+import { Button } from '@keboola/design'
+import { useState } from 'react'
+import type { ApiClient } from '../../api/client'
+import { ActivityList, FactList, momentText, StateView, type ActivityItem } from '../../patterns'
+import type { RowAction } from '../../patterns/RowActions'
+import { SectionCard } from '../../patterns/SectionCard'
+import { ApprovalConfirm } from './ApprovalDecision'
+import { RUN_KEY } from './keys'
+import {
+  openPass,
+  resultLine,
+  tookText,
+  waitsForViewer,
+  youFirst,
+  type Pass,
+  type PassSide,
+} from './passes'
+import type { StepTitles } from './present'
+import { StepWaits, useViewerWaits, waitHeading, waitRef } from './StepWaits'
+import type { RunStep } from './types'
+import { useAnswerTask } from './useAnswerTask'
+import { useApprovalDecision } from './useApprovalDecision'
+import { useNow } from './useNow'
+
+export const PASSED_TITLE = 'Passed between steps'
+export const PASSED_EMPTY = 'Nothing has been passed between steps yet.'
+export const PASSED_COLUMNS = ['From, to and what was passed', 'State', 'At'] as const
+
+function sideLine(side: PassSide): string {
+  if (!side.step) return side.who
+  const took = tookText(side.step)
+  return [`${side.title}: ${resultLine(side.step)}`, took ? `took ${took}` : null]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+export function PassedBetweenSteps({
+  api,
+  workflowId,
+  runId,
+  rootId,
+  rows,
+  steps,
+  titles,
+  picked,
+  onPick,
+  onShow,
+}: {
+  api: ApiClient
+  workflowId: string
+  runId: string
+  rootId: string | undefined
+  rows: readonly Pass[]
+  steps: readonly RunStep[]
+  titles: StepTitles
+  picked: string | null | undefined
+  onPick: (id: string | null) => void
+  onShow: (nodeId: string) => void
+}) {
+  const now = useNow()
+  const viewerWait = useViewerWaits(api, workflowId, rootId, steps)
+  const answers = useAnswerTask(api, [RUN_KEY(workflowId, runId)])
+  const [decided, setDecided] = useState<ReadonlySet<string>>(() => new Set())
+  const decision = useApprovalDecision(api, [RUN_KEY(workflowId, runId)], (choice) =>
+    setDecided((current) => new Set(current).add(choice.approval.id)),
+  )
+  const open = openPass(rows, picked)
+  const ordered = youFirst(rows)
+
+  const items: ActivityItem[] = ordered.map((row) => {
+    const step = row.to.step
+    const wait = step?.waits_for ?? null
+    const found = step ? viewerWait(step) : { loading: false }
+    const waitId = step ? waitRef(step) : null
+    const mine = waitsForViewer(row)
+    const actions: RowAction[] = []
+    if (
+      mine &&
+      wait?.kind === 'approval' &&
+      found.approval &&
+      !found.approval.approver_unavailable
+    ) {
+      const approval = found.approval
+      actions.push({
+        label: 'Reject',
+        onClick: () => decision.choose({ approval, decision: 'reject' }),
+      })
+      if (approval.content) {
+        actions.push({
+          label: 'Approve',
+          tone: 'primary',
+          onClick: () => decision.choose({ approval, decision: 'approve' }),
+        })
+      }
+    }
+    if (mine && wait?.kind === 'question') {
+      actions.push(
+        found.task || !waitId
+          ? { label: 'Answer', tone: 'primary', onClick: () => onPick(row.id) }
+          : {
+              label: 'Answer',
+              tone: 'primary',
+              href: `/workflow-tasks/${encodeURIComponent(waitId)}`,
+            },
+      )
+    }
+    const isOpen = open === row.id
+    return {
+      id: row.id,
+      tone: row.state.tone,
+      title: `${row.from.title} → ${row.to.title}`,
+      context: [`${row.from.who} → ${row.to.who}`, wait && !mine ? waitHeading(wait) : null]
+        .filter(Boolean)
+        .join(' · '),
+      detail: row.what,
+      outcome: row.state.label || undefined,
+      outcomeTone: row.state.tone,
+      when: row.at ? momentText(row.at, now, { withDay: true }) : '',
+      current: isOpen,
+      open: isOpen,
+      onToggle: () => onPick(isOpen ? null : row.id),
+      actions,
+      menuLabel: `More for ${row.from.title} → ${row.to.title}`,
+      panel: (
+        <div className="tw:flex tw:flex-col tw:gap-3 tw:py-3">
+          <FactList
+            layout="properties"
+            label="The two steps"
+            facts={[
+              { label: 'From', value: sideLine(row.from) },
+              { label: 'To', value: sideLine(row.to) },
+            ]}
+          />
+          {wait && step && (
+            <StepWaits
+              wait={wait}
+              waitId={waitId}
+              found={found}
+              sent={waitId !== null && (answers.problems[waitId] === '' || decided.has(waitId))}
+              answering={waitId !== null && answers.busyTaskId === waitId}
+              problem={(waitId && answers.problems[waitId]) || undefined}
+              titles={titles}
+              showButtons={false}
+              onAnswer={answers.answer}
+              onDecide={decision.choose}
+            />
+          )}
+          <div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              onClick={() => onShow(row.to.nodeId)}
+            >
+              Show in diagram
+            </Button>
+          </div>
+        </div>
+      ),
+    }
+  })
+
+  return (
+    <SectionCard id="workflow-passed" title={PASSED_TITLE}>
+      {items.length === 0 ? (
+        <StateView state="empty" message={PASSED_EMPTY} />
+      ) : (
+        <ActivityList label={PASSED_TITLE} layout="table" columns={PASSED_COLUMNS} items={items} />
+      )}
+      <ApprovalConfirm decision={decision} open />
+    </SectionCard>
+  )
+}

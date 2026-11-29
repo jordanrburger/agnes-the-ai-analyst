@@ -1,6 +1,15 @@
 import { useQuery } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import type { ApiClient } from '../../api/client'
 import { ConfirmAction, Note, SidePanel, StateView } from '../../patterns'
 import type { FlowNodeSpec, FlowStatus } from '../../patterns/flowLayout'
@@ -17,7 +26,9 @@ import { agentsListApi } from '../agents-list/api'
 import { Transcript } from '../agents-list/Transcript'
 import { isForbidden } from './errors'
 import { RUN_KEY } from './keys'
-import { summarizeSteps } from './present'
+import { computePasses, openPass } from './passes'
+import { PassedBetweenSteps } from './PassedBetweenSteps'
+import { stepTitles, summarizeSteps } from './present'
 import { isOpen, sentBackSteps } from './runs'
 import type { StepEdit } from './editor/DiagramEditor'
 import { StepCard } from './StepCard'
@@ -177,7 +188,40 @@ export function RunOverlayDiagram({
     [definition, actions],
   )
   const open = useCallback((nodeId: string) => setOpened(nodeId), [])
-  useEffect(() => setOpened(null), [runId])
+  const [picked, setPicked] = useState<string | null | undefined>(undefined)
+  const diagramRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    setOpened(null)
+    setPicked(undefined)
+  }, [runId])
+  const passes = useMemo(
+    () =>
+      model && definition && detail.data
+        ? computePasses({
+            model,
+            definition,
+            steps: rootSteps,
+            run: {
+              trigger_kind: detail.data.run.trigger_kind,
+              initiator_name: pinned?.initiator_name,
+              started_at: detail.data.run.started_at,
+              created_at: detail.data.run.created_at,
+            },
+            agentRuns: pinned?.agent_runs,
+          })
+        : [],
+    [model, definition, detail.data, rootSteps, pinned?.initiator_name, pinned?.agent_runs],
+  )
+  const passTitles = useMemo(() => stepTitles(definition), [definition])
+  const pickedEdges = useMemo(() => {
+    const id = openPass(passes, picked)
+    const row = passes.find((pass) => pass.id === id)
+    return row ? new Set(row.edges) : undefined
+  }, [passes, picked])
+  const showInDiagram = useCallback((nodeId: string) => {
+    setOpened(nodeId)
+    diagramRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [])
   const [closing, setClosing] = useState(false)
   const unsaved = stepEdit?.dirty === true
   const closeCard = useCallback(() => {
@@ -255,22 +299,39 @@ export function RunOverlayDiagram({
       {runId === null && idle !== undefined ? (
         idle
       ) : (
-        <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
-          <FlowDiagram
-            label="Workflow diagram"
-            nodes={drawn ? nodes : plain.nodes}
-            edges={drawn ? model.edges : plain.edges}
-            lanes={show.instance === true ? undefined : WORKFLOW_LANES}
-            wrap
-            stack={beside}
-            statuses={drawn ? statuses : undefined}
-            selectedId={drawn ? opened : plainSelected}
-            selectedCard={card}
-            minHeight={drawn ? CARD_ROOM : 0}
-            onBackgroundClick={drawn && opened ? closeCard : undefined}
-            onOpen={drawn ? open : onPlainOpen}
-          />
-        </Suspense>
+        <div ref={diagramRef}>
+          <Suspense fallback={<StateView state="loading" message="Drawing the workflow…" />}>
+            <FlowDiagram
+              label="Workflow diagram"
+              nodes={drawn ? nodes : plain.nodes}
+              edges={drawn ? model.edges : plain.edges}
+              lanes={show.instance === true ? undefined : WORKFLOW_LANES}
+              wrap
+              stack={beside}
+              statuses={drawn ? statuses : undefined}
+              selectedId={drawn ? opened : plainSelected}
+              selectedCard={card}
+              minHeight={drawn ? CARD_ROOM : 0}
+              onBackgroundClick={drawn && opened ? closeCard : undefined}
+              onOpen={drawn ? open : onPlainOpen}
+              highlightedEdges={drawn ? pickedEdges : undefined}
+            />
+          </Suspense>
+        </div>
+      )}
+      {drawn && runId && (
+        <PassedBetweenSteps
+          api={api}
+          workflowId={id}
+          runId={runId}
+          rootId={rootId}
+          rows={passes}
+          steps={rootSteps}
+          titles={passTitles}
+          picked={picked}
+          onPick={setPicked}
+          onShow={showInDiagram}
+        />
       )}
       <ConfirmAction
         open={closing}

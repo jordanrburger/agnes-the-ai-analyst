@@ -114,6 +114,7 @@ export function StepWaits({
   answering,
   problem,
   titles,
+  showButtons = true,
   onAnswer,
   onDecide,
 }: {
@@ -124,6 +125,7 @@ export function StepWaits({
   answering: boolean
   problem: string | undefined
   titles: StepTitles
+  showButtons?: boolean
   onAnswer: (task: WorkflowTask, answer: Record<string, unknown>) => void
   onDecide: (choice: Choice) => void
 }) {
@@ -140,7 +142,14 @@ export function StepWaits({
   }
   if (wait.you && approval) {
     if (approval.approver_unavailable) return null
-    return <ApprovalDetail approval={approval} onDecide={onDecide} titles={titles} />
+    return (
+      <ApprovalDetail
+        approval={approval}
+        onDecide={onDecide}
+        titles={titles}
+        showButtons={showButtons}
+      />
+    )
   }
   if (wait.you && sent) {
     return (

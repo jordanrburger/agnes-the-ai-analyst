@@ -32,11 +32,13 @@ export function ApprovalDetail({
   approval,
   onDecide,
   showAction = true,
+  showButtons = true,
   titles,
 }: {
   approval: WorkflowApproval
   onDecide: (choice: Choice) => void
   showAction?: boolean
+  showButtons?: boolean
   titles?: StepTitles
 }) {
   const content = approval.content
@@ -119,7 +121,7 @@ export function ApprovalDetail({
           here. You can still reject it.
         </Note>
       )}
-      {!stuck && (
+      {!stuck && showButtons && (
         <div className="tw:flex tw:gap-2">
           {content && (
             <Button

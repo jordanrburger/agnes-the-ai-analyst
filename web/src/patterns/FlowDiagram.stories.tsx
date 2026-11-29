@@ -177,6 +177,17 @@ export const Highlighted: Story = {
   },
 }
 
+export const HighlightedConnector: Story = {
+  args: {
+    nodes: EDIT_NODES,
+    edges: EDIT_EDGES,
+    lanes: LANES,
+    wrap: true,
+    onOpen: fn(),
+    highlightedEdges: new Set([1]),
+  },
+}
+
 export const SpaceNavigation: Story = {
   args: {
     label: 'Space structure',
