@@ -7,6 +7,9 @@ from src.ops_export import change_events
 
 VERSION_COLUMNS = ("version", "channel", "image_tag", "build_tag", "config_hash", "deployed_at")
 HEALTH_COLUMNS = ("status", "db_schema", "vault_key_configured")
+SWITCH_COLUMNS = ("switch_name", "value", "default_value", "source")
+SWITCH_CAPTURE_ATTEMPTS = 3
+INHERITED_SWITCHES = frozenset({"home_dashboard"})
 IMPACT_WINDOW_DAYS = 30
 IMPACT_LEVELS = (("topic", "topics"), ("category", "categories"), ("theme", "themes"))
 IMPACT_PROPOSAL_COUNTS = (
@@ -125,19 +128,123 @@ def _routes_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
 
 
 def _chat_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from app.api.admin import _CHAT_LLM_PROVIDERS
     from app.chat.copilot_policy import copilot_enabled
+    from app.chat.harness import APPROVED_HARNESSES
     from app.chat.tool_runtime import chat_config
+    from app.switches import get_switch
 
     config = chat_config()
     row = {
-        "harness": config.harness,
-        "provider": config.provider,
-        "llm_provider": config.llm_provider,
+        "harness": _known_text(config.harness, APPROVED_HARNESSES),
+        "provider": _switch_text(get_switch("chat_provider"), config.provider),
+        "llm_provider": _known_text(config.llm_provider, _CHAT_LLM_PROVIDERS),
         "daily_spend_cap_usd": config.daily_anthropic_spend_usd,
         "rate_messages_per_hour": config.rate_messages_per_hour,
         "copilot_enabled": copilot_enabled(config),
     }
     return _columns(row), [row]
+
+
+INVALID_SWITCH_VALUE = "invalid"
+
+
+def _known_text(value: str | None, allowed: tuple[str, ...]) -> str | None:
+    if value is None or value in allowed:
+        return value
+    return INVALID_SWITCH_VALUE
+
+
+def _switch_text(flag: Any, value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    text = str(value)
+    if flag is not None and flag.kind == "select" and flag.options and text not in flag.options:
+        return INVALID_SWITCH_VALUE
+    return text
+
+
+def _in_overlay(overlay: dict[str, Any], keys: tuple[str, ...]) -> bool:
+    node: Any = overlay
+    for key in keys:
+        if not isinstance(node, dict) or key not in node:
+            return False
+        node = node[key]
+    return node is not None
+
+
+def _switch_source(flag: Any, source: str, overlay: dict[str, Any], chat_flags: Any) -> str:
+    from app.instance_config import LEGACY_CONFIG_KEYS, get_value
+
+    if flag is not None and source == "default" and flag.name in INHERITED_SWITCHES:
+        return "preset"
+    if source != "config" or flag is None:
+        return source
+    if flag.name in chat_flags:
+        return "overlay"
+    keys = tuple(flag.config_keys)
+    if _in_overlay(overlay, keys):
+        return "overlay"
+    if get_value(*keys, default=None) is not None:
+        return "yaml"
+    legacy = LEGACY_CONFIG_KEYS.get(keys)
+    if legacy is not None and _in_overlay(overlay, legacy):
+        return "overlay"
+    return "yaml"
+
+
+def _switch_rows(overlay: dict[str, Any]) -> list[dict[str, Any]]:
+    from app.api.admin import _CHAT_RUNTIME_FLAGS, _feature_flags_inventory
+    from app.instance_config import FEATURE_FLAGS
+
+    flags = {flag.name: flag for flag in FEATURE_FLAGS}
+    out = []
+    for item in _feature_flags_inventory():
+        flag = flags.get(item["name"])
+        value = _switch_text(flag, item["value_label"] if "value_label" in item else item.get("effective"))
+        default = _switch_text(flag, item.get("default"))
+        out.append(
+            {
+                "switch_name": item["name"],
+                "value": value,
+                "default_value": default,
+                "source": _switch_source(flag, item["source"], overlay, _CHAT_RUNTIME_FLAGS),
+            }
+        )
+    return out
+
+
+class OverlayChangedDuringCapture(RuntimeError):
+    pass
+
+
+def _overlay_identity() -> tuple[int, int, int] | None:
+    from app.instance_overlay import overlay_path
+
+    try:
+        stat = overlay_path().stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+
+def _switches_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    from app.instance_overlay import load_raw_overlay
+
+    for _attempt in range(SWITCH_CAPTURE_ATTEMPTS):
+        before = _overlay_identity()
+        try:
+            overlay = load_raw_overlay()
+            out = _switch_rows(overlay)
+        except Exception:
+            if _overlay_identity() != before:
+                continue
+            raise
+        if _overlay_identity() == before:
+            return [{"name": name, "type": "text"} for name in SWITCH_COLUMNS], out
+    raise OverlayChangedDuringCapture("instance_switches")
 
 
 def _ontology_summary() -> dict[str, Any]:
@@ -270,6 +377,8 @@ def read_instance_table(
         return _routes_table()
     if table == "instance_chat":
         return _chat_table()
+    if table == "instance_switches":
+        return _switches_table()
     if table == "graph_size":
         return _graph_size_table()
     if table == "graph_coverage":
