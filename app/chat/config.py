@@ -263,7 +263,7 @@ def _raw_number(raw: dict, key: str, default, cast):
         return cast(default)
     try:
         return cast(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         logger.warning("invalid chat.%s %r — falling back to %r", key, value, default)
         return cast(default)
 

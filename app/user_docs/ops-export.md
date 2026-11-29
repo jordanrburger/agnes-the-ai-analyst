@@ -54,8 +54,10 @@ your work, see [Privacy and your data](/documentation/privacy-and-your-data).
   configured values as the instance resolves them; a switch that applies on restart can
   show here before it applies. A setting the instance cannot use shows as the value it
   falls back to; the few switches read without that check send `invalid` instead of a
-  value outside their options, never the text configured. Switch values only, no other
-  setting.
+  value outside their options, never the text configured. When an instance is upgraded
+  during the day, read only the rows with the newest capture time for that instance and
+  day, because a switch the upgrade removed keeps its earlier row. Switch values only, no
+  other setting.
 - **The model routing snapshot**, while model routing is on: the model each tier
   resolves to and, for each workload and purpose seen in the last 30 days or
   configured explicitly, its model, cascade model, why it was chosen and counts of
