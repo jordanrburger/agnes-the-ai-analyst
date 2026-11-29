@@ -38,7 +38,7 @@ import {
   usesTheBrowser,
 } from './ComputerPane'
 import { COMPUTERS_KEY, computersAvailable, useAgentComputer } from '../computers/api'
-import { closeDock, useDockedComputer } from '../computers/dock'
+import { onDockOpen } from '../computers/dock'
 import { resolvePanelAgent } from './panelAgent'
 import { AppPreviewPane, type AppPaneHandle } from './AppPreviewPane'
 import { ArtifactDock } from './ArtifactDock'
@@ -759,9 +759,8 @@ export const ChatPage = ({
     return () => document.removeEventListener('keydown', onKey)
   }, [backgroundRuns, active, sidePane, closeSidePane])
   const chatComputer = useAgentComputer(agentId ?? '')
-  const dockedComputer = useDockedComputer()
   const conversationComputerId = computersAvailable() && chatId ? chatComputer?.id : undefined
-  const paneComputerId = !panelInParent ? (conversationComputerId ?? null) : null
+  const paneComputerId = !panelInParent || host !== null ? (conversationComputerId ?? null) : null
   const startingComputer = session.state.turnInFlight && session.state.computerStarting === true
   const phone = useNarrow()
   const waitingKey = Object.values(session.state.decisions)
@@ -781,15 +780,15 @@ export const ChatPage = ({
   }
   const closeComputerPane = () => {
     computerPaneDismissed.current = chatId
-    closeDock()
     closeSidePane('computer')
   }
-  const lastDocked = useRef(dockedComputer)
+  const dockOpener = useRef<(computerId: string) => void>(() => undefined)
   useEffect(() => {
-    const changed = dockedComputer !== lastDocked.current
-    lastDocked.current = dockedComputer
-    if (changed && dockedComputer && paneComputerId && !sidePane.isOpen('agent')) openComputerPane()
-  }, [dockedComputer, paneComputerId, sidePane, openComputerPane])
+    dockOpener.current = (computerId) => {
+      if (computerId === paneComputerId) showComputerPane()
+    }
+  })
+  useEffect(() => onDockOpen((computerId) => dockOpener.current(computerId)), [])
   useEffect(() => {
     browserOpener.current = (tool) => {
       if (!usesTheBrowser(tool) || !paneComputerId || !session.state.turnInFlight) return

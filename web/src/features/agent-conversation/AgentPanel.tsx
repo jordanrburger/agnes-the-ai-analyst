@@ -7,9 +7,7 @@ import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentRun, AgentsListApi } from '../agents-list/api'
 import { agentDisplayName, isRecipient, type AgentIndexRow } from '../agents-list/model'
 import { ComputerTab } from '../computers/ComputerTab'
-import { COMPUTERS_KEY, computersAvailable, useAgentComputer } from '../computers/api'
-import { ComputerDock } from '../computers/ComputerDock'
-import { useDockedComputer } from '../computers/dock'
+import { COMPUTERS_KEY, useAgentComputer } from '../computers/api'
 import { AboutTab } from './AboutTab'
 import { FilesTab } from './FilesTab'
 import type { PanelConversation, PanelFileAction, PanelTab } from './model'
@@ -68,8 +66,6 @@ export function AgentPanel({
   const recipient = isRecipient(agent)
   const ownRuns = useRunHistory(client, agent.slug ?? '', recipient)
   const computer = useAgentComputer(agent.id)
-  const dockedId = useDockedComputer()
-  const docked = computersAvailable() ? dockedId : null
   const [picked, setTab] = useState<PanelTab | null>(!runsTab ? 'about' : recipient ? null : 'runs')
   const asideWidth = useAsideWidth()
   const tab: PanelTab =
@@ -123,9 +119,6 @@ export function AgentPanel({
       }}
     >
       <div className="agent-panel">
-        {docked && !(tab === 'computer' && computer?.id === docked) ? (
-          <ComputerDock computerId={docked} />
-        ) : null}
         {runsTab ? (
           <div hidden={tab !== 'runs'}>
             <RunsTab

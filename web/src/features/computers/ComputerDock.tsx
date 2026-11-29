@@ -1,10 +1,8 @@
 import { Button, ButtonInline } from '@keboola/design'
-import { X } from '@keboola/design/icons'
 import { Note, StatusMark, TagChip } from '../../patterns'
-import { IconButton } from '../../patterns/IconButton'
 import { AppLink } from '../../patterns/AppLink'
 import { useComputer, useHand } from './api'
-import { closeDock, computerPageHref, currentPath } from './dock'
+import { computerPageHref, currentPath } from './dock'
 import { ComputerScreen, type ScreenFollow } from './ComputerScreen'
 import { HandRequestCard } from './HandRequestCard'
 import {
@@ -22,11 +20,9 @@ import {
 
 export function ComputerDock({
   computerId,
-  embedded = false,
   follow,
 }: {
   computerId: string
-  embedded?: boolean
   follow?: ScreenFollow
 }) {
   const query = useComputer(computerId)
@@ -66,16 +62,6 @@ export function ComputerDock({
           <ButtonInline variant="link-reverse" asChild>
             <AppLink href={computerPageHref(computer.id, currentPath())}>Full page</AppLink>
           </ButtonInline>
-          {embedded ? null : (
-            <IconButton
-              variant="invisible"
-              size="small"
-              label="Hide the computer"
-              onClick={closeDock}
-            >
-              <X aria-hidden />
-            </IconButton>
-          )}
         </span>
       </div>
       <HandRequestCard
