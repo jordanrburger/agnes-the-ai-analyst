@@ -72,7 +72,7 @@ export function useConnectionCardsLive(
   client: ChatConnectionsClient,
 ): boolean {
   const states = useQueries({ queries: cards.map((card) => liveCardQuery(card, client)) })
-  return states.every((state) => state.dataUpdatedAt > 0 || state.isError)
+  return states.every((state) => state.dataUpdatedAt > 0 || state.isError || state.failureCount > 0)
 }
 
 export const ConnectionOfferCard = ({

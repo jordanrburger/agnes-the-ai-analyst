@@ -147,7 +147,7 @@ import { createJourneys } from './journeys'
 import type { UploadAction } from './PlusMenu'
 import { RenameTopicDialog } from './RenameTopicDialog'
 import { ConversationFilesPanel, FilesPanelButton } from './ConversationFiles'
-import { emptyTranscript, type ConversationArtifact } from './model'
+import { emptyTranscript, type ConversationArtifact, type TranscriptItem } from './model'
 import { SessionFilesPanel } from './SessionFilesPanel'
 import { StarterList } from './StarterList'
 import { AgentFirstPrompts } from './AgentFirstPrompts'
@@ -347,6 +347,12 @@ const DESIGNER_QUEUED = 'Sends when the designer finishes'
 const NO_ARTIFACTS: readonly ConversationArtifact[] = []
 const NO_SCHEDULES: readonly ScheduleRow[] = []
 const NO_RUNS: ReadonlySet<string> = new Set()
+const sinceCleared = (items: readonly TranscriptItem[]): readonly TranscriptItem[] => {
+  for (let at = items.length - 1; at >= 0; at -= 1) {
+    if (items[at]?.kind === 'cleared') return items.slice(at + 1)
+  }
+  return items
+}
 const MENU_WAITS = 'Available once the conversation has loaded'
 
 export const ChatPage = ({
@@ -1131,7 +1137,7 @@ export const ChatPage = ({
   })
   const connectionCards = useMemo(
     () =>
-      session.state.items.flatMap((item) =>
+      sinceCleared(session.state.items).flatMap((item) =>
         item.kind === 'message'
           ? item.message.parts.flatMap((part) => {
               const card = part.type === 'tool' ? connectionCardOf(part) : null
