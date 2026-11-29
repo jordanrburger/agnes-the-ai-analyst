@@ -8,8 +8,11 @@
     "scripts/eval/coverage_check.py",
     "scripts/migrate_duckdb_to_pg/__init__.py",
     "scripts/migrate_duckdb_to_pg/tasks.py",
+    "src/artifacts/search_mirror.py",
     "src/ingest/__init__.py",
     "src/ingest/chunking.py",
+    "src/ingest/page_backfill.py",
+    "src/ingest/pages.py",
     "src/ingest/runner.py",
     "src/knowledge_repository/search_mirror.py",
     "src/models/artifacts.py",
@@ -27,6 +30,7 @@
     "src/repositories/knowledge_repository_index_pg.py",
     "src/repositories/ops_export_pg.py",
     "src/repositories/sharepoint_collection_consolidation_pg.py",
+    "src/search/collection_mirror.py",
     "src/sharepoint_access/scope.py"
   ]
 }
