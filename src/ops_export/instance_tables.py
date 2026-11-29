@@ -167,12 +167,10 @@ def _in_overlay(overlay: dict[str, Any], keys: tuple[str, ...]) -> bool:
     return node is not None
 
 
-def _switch_source(
-    flag: Any, source: str, value: str | None, default: str | None, overlay: dict[str, Any], chat_flags: Any
-) -> str:
+def _switch_source(flag: Any, source: str, overlay: dict[str, Any], chat_flags: Any) -> str:
     from app.instance_config import LEGACY_CONFIG_KEYS, get_value
 
-    if flag is not None and source == "default" and flag.name in INHERITED_SWITCHES and value != default:
+    if flag is not None and source == "default" and flag.name in INHERITED_SWITCHES:
         return "preset"
     if source != "config" or flag is None:
         return source
@@ -204,7 +202,7 @@ def _switch_rows(overlay: dict[str, Any]) -> list[dict[str, Any]]:
                 "switch_name": item["name"],
                 "value": value,
                 "default_value": default,
-                "source": _switch_source(flag, item["source"], value, default, overlay, _CHAT_RUNTIME_FLAGS),
+                "source": _switch_source(flag, item["source"], overlay, _CHAT_RUNTIME_FLAGS),
             }
         )
     return out
@@ -214,13 +212,24 @@ class OverlayChangedDuringCapture(RuntimeError):
     pass
 
 
+def _overlay_identity() -> tuple[int, int, int] | None:
+    from app.instance_overlay import overlay_path
+
+    try:
+        stat = overlay_path().stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+
 def _switches_table() -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     from app.instance_overlay import load_raw_overlay
 
     for _attempt in range(SWITCH_CAPTURE_ATTEMPTS):
+        before = _overlay_identity()
         overlay = load_raw_overlay()
         out = _switch_rows(overlay)
-        if load_raw_overlay() == overlay:
+        if _overlay_identity() == before:
             return [{"name": name, "type": "text"} for name in SWITCH_COLUMNS], out
     raise OverlayChangedDuringCapture("instance_switches")
 
