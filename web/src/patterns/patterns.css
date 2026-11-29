@@ -7444,6 +7444,49 @@ button.resource-chip:active {
   z-index: 1;
 }
 
+.activity-list-wrap[data-parties] .activity-row__toggle,
+.activity-list-wrap[data-parties] .activity-row__toggle--static {
+  grid-template-columns: 14px minmax(0, 11rem) minmax(0, 11rem) minmax(0, 1fr);
+  gap: 0 12px;
+}
+
+.activity-row__party {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  color: var(--ds-text-primary);
+}
+
+.activity-row__party + .activity-row__party::before {
+  content: '›';
+  margin-right: 2px;
+  margin-left: -10px;
+  color: var(--ds-text-muted);
+}
+
+.activity-row__party-mark {
+  display: inline-flex;
+  flex: none;
+}
+
+.activity-row__party-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container (max-width: 600px) {
+  .activity-list-wrap[data-parties] .activity-row__toggle,
+  .activity-list-wrap[data-parties] .activity-row__toggle--static {
+    grid-template-columns: 14px minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .activity-list-wrap[data-parties] .activity-row__main {
+    grid-column: 2 / -1;
+  }
+}
+
 .activity-row__chev {
   color: var(--ds-text-muted);
   transition: transform 0.15s ease;

@@ -22,6 +22,12 @@ interface ActivityItemBase {
   outcomeDetail?: string
   quietActions?: boolean
   menuLabel?: string
+  parties?: { from: ActivityParty; to: ActivityParty }
+}
+
+export interface ActivityParty {
+  name: string
+  mark?: ReactNode
 }
 
 export type ActivityItem = ActivityItemBase &
@@ -50,7 +56,26 @@ export type ActivityRowItem = ActivityItem & {
   onToggle?: never
 } & ({ onOpen: () => void; actions?: never; menu?: never } | { onOpen?: never })
 
-type Columns = readonly [name: string, outcome: string, when: string]
+type Columns =
+  | readonly [name: string, outcome: string, when: string]
+  | readonly [from: string, to: string, name: string, outcome: string, when: string]
+
+function split(columns: Columns | undefined) {
+  if (!columns) return { lead: [] as string[], outcome: undefined, when: undefined }
+  const outcome = columns[columns.length - 2]
+  const when = columns[columns.length - 1]
+  return { lead: columns.slice(0, -2), outcome, when }
+}
+
+function Party({ party, label }: { party: ActivityParty; label?: string }) {
+  return (
+    <span className="activity-row__party" title={party.name}>
+      {label ? <span className="tw:sr-only">{`${label}: `}</span> : null}
+      {party.mark ? <span className="activity-row__party-mark">{party.mark}</span> : null}
+      <span className="activity-row__party-name">{party.name}</span>
+    </span>
+  )
+}
 
 export type { ActivityFeedProps, FeedStatus } from './activityFeed'
 
@@ -97,6 +122,16 @@ function Side({ item }: { item: ActivityItem }) {
 
 function TableRow({ item, columns }: { item: ActivityItem; columns?: Columns }) {
   const panelId = useId()
+  const heads = split(columns)
+  const parties = item.parties ? (
+    <>
+      <Party
+        party={item.parties.from}
+        label={heads.lead.length === 3 ? heads.lead[0] : undefined}
+      />
+      <Party party={item.parties.to} label={heads.lead.length === 3 ? heads.lead[1] : undefined} />
+    </>
+  ) : null
   const name = (
     <span className="activity-row__main">
       <span className="activity-row__title">
@@ -121,6 +156,7 @@ function TableRow({ item, columns }: { item: ActivityItem; columns?: Columns }) 
   const lead = item.onOpen ? (
     <Button variant="invisible" className="activity-row__toggle" onClick={item.onOpen}>
       <span aria-hidden />
+      {parties}
       {name}
     </Button>
   ) : item.onToggle ? (
@@ -137,11 +173,13 @@ function TableRow({ item, columns }: { item: ActivityItem; columns?: Columns }) 
         className="activity-row__chev"
         data-open={item.open ? '' : undefined}
       />
+      {parties}
       {name}
     </Button>
   ) : (
     <span className="activity-row__toggle activity-row__toggle--static">
       <span aria-hidden />
+      {parties}
       {name}
     </span>
   )
@@ -155,8 +193,8 @@ function TableRow({ item, columns }: { item: ActivityItem; columns?: Columns }) 
         {lead}
         <span className="activity-row__meta">
           <span className="activity-row__cell activity-row__cell--outcome">
-            {columns && item.outcome ? (
-              <span className="tw:sr-only">{`${columns[1]}: `}</span>
+            {heads.outcome && item.outcome ? (
+              <span className="tw:sr-only">{`${heads.outcome}: `}</span>
             ) : null}
             {item.outcome ? (
               <StatusMark
@@ -174,8 +212,8 @@ function TableRow({ item, columns }: { item: ActivityItem; columns?: Columns }) 
             ) : null}
           </span>
           <span className="activity-row__cell activity-row__cell--when">
-            {columns && item.when ? (
-              <span className="activity-row__label">{`${columns[2]}: `}</span>
+            {heads.when && item.when ? (
+              <span className="activity-row__label">{`${heads.when}: `}</span>
             ) : null}
             {item.when}
           </span>
@@ -238,18 +276,26 @@ export function ActivityList(props: ActivityListProps): ReactElement
 export function ActivityList(props: ActivityListProps | ActivityFeedProps<unknown>): ReactElement {
   if (props.layout === 'feed') return <ActivityFeed {...props} />
   const { label, items, layout = 'rows', columns } = props
+  const heads = split(columns)
+  const withParties = layout === 'table' && items.some((item) => item.parties)
   return (
-    <div className="activity-list-wrap" data-layout={layout}>
+    <div
+      className="activity-list-wrap"
+      data-layout={layout}
+      data-parties={withParties ? '' : undefined}
+    >
       <div className="activity-list-grid">
         {layout === 'table' && columns ? (
           <div className="activity-row activity-row--table activity-row--head" aria-hidden>
             <span className="activity-row__toggle activity-row__toggle--static">
               <span />
-              <span>{columns[0]}</span>
+              {heads.lead.map((head) => (
+                <span key={head}>{head}</span>
+              ))}
             </span>
             <span className="activity-row__meta">
-              <span className="activity-row__cell">{columns[1]}</span>
-              <span className="activity-row__cell">{columns[2]}</span>
+              <span className="activity-row__cell">{heads.outcome}</span>
+              <span className="activity-row__cell">{heads.when}</span>
             </span>
             <span className="activity-row__cell" />
           </div>

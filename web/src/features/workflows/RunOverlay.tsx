@@ -249,6 +249,34 @@ export function RunOverlayDiagram({
         : null,
     [laneMode, model, nodes, definition, rootSteps, pinned?.agent_runs, pinned?.initiator_name],
   )
+  const whoLanes = useMemo(() => {
+    if (!model || !definition) return null
+    const who =
+      laneMode === 'who' && laned
+        ? laned
+        : runLanes({
+            mode: 'who',
+            model: { ...model, nodes },
+            definition,
+            steps: rootSteps,
+            agentRuns: pinned?.agent_runs,
+            starter: pinned?.initiator_name,
+            viewer: viewerOf(),
+          })
+    if (!who.rows) return null
+    const byId = new Map(who.lanes.map((lane) => [lane.id, lane]))
+    return new Map(who.nodes.map((node) => [node.id, node.lane ? byId.get(node.lane) : undefined]))
+  }, [
+    laneMode,
+    laned,
+    model,
+    nodes,
+    definition,
+    rootSteps,
+    pinned?.agent_runs,
+    pinned?.initiator_name,
+  ])
+  const laneOf = useCallback((nodeId: string) => whoLanes?.get(nodeId), [whoLanes])
   const [closing, setClosing] = useState(false)
   const unsaved = stepEdit?.dirty === true
   const closeCard = useCallback(() => {
@@ -375,6 +403,7 @@ export function RunOverlayDiagram({
           picked={picked}
           onPick={setPicked}
           onShow={showInDiagram}
+          laneOf={laneOf}
         />
       )}
       <ConfirmAction

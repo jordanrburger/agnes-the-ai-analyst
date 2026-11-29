@@ -1,11 +1,13 @@
 import { Button } from '@keboola/design'
 import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import type { FlowLane } from '../../patterns/flowLayout'
 import { ActivityList, FactList, momentText, StateView, type ActivityItem } from '../../patterns'
 import type { RowAction } from '../../patterns/RowActions'
 import { SectionCard } from '../../patterns/SectionCard'
 import { ApprovalConfirm } from './ApprovalDecision'
 import { RUN_KEY } from './keys'
+import { PartyMark } from './PartyMark'
 import {
   openPass,
   resultLine,
@@ -24,7 +26,7 @@ import { useNow } from './useNow'
 
 export const PASSED_TITLE = 'Passed between steps'
 export const PASSED_EMPTY = 'Nothing has been passed between steps yet.'
-export const PASSED_COLUMNS = ['From, to and what was passed', 'State', 'At'] as const
+export const PASSED_COLUMNS = ['From', 'To', 'What was passed', 'State', 'At'] as const
 
 function sideLine(side: PassSide): string {
   if (!side.step) return side.who
@@ -45,6 +47,7 @@ export function PassedBetweenSteps({
   picked,
   onPick,
   onShow,
+  laneOf,
 }: {
   api: ApiClient
   workflowId: string
@@ -56,7 +59,12 @@ export function PassedBetweenSteps({
   picked: string | null | undefined
   onPick: (id: string | null) => void
   onShow: (nodeId: string) => void
+  laneOf?: (nodeId: string) => FlowLane | undefined
 }) {
+  const party = (side: PassSide) => {
+    const lane = laneOf?.(side.nodeId)
+    return lane ? { name: lane.label, mark: <PartyMark lane={lane} /> } : { name: side.who }
+  }
   const now = useNow()
   const viewerWait = useViewerWaits(api, workflowId, rootId, steps)
   const answers = useAnswerTask(api, [RUN_KEY(workflowId, runId)])
@@ -108,11 +116,11 @@ export function PassedBetweenSteps({
     return {
       id: row.id,
       tone: row.state.tone,
-      title: `${row.from.title} → ${row.to.title}`,
-      context: [`${row.from.who} → ${row.to.who}`, wait && !mine ? waitHeading(wait) : null]
+      title: row.what,
+      context: [`${row.from.title} → ${row.to.title}`, wait && !mine ? waitHeading(wait) : null]
         .filter(Boolean)
         .join(' · '),
-      detail: row.what,
+      parties: { from: party(row.from), to: party(row.to) },
       outcome: row.state.label || undefined,
       outcomeTone: row.state.tone,
       when: row.at ? momentText(row.at, now, { withDay: true }) : '',

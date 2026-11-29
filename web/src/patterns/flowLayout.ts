@@ -194,9 +194,7 @@ export function nodeSize(
   compact = false,
 ): [number, number] {
   if (compact && spec.shape !== 'slot' && spec.shape !== 'group')
-    return isDot(spec)
-      ? [COMPACT_DOT, COMPACT_DOT]
-      : [COMPACT_CARD[0], COMPACT_CARD[1]]
+    return isDot(spec) ? [COMPACT_DOT, COMPACT_DOT] : [COMPACT_CARD[0], COMPACT_CARD[1]]
   switch (spec.shape) {
     case 'pill':
       return [narrow ? 150 : 176, 38]

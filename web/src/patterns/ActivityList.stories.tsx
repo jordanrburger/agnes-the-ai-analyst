@@ -31,6 +31,36 @@ export const TableWithTag: Story = {
   },
 }
 
+export const TableWithParties: Story = {
+  args: {
+    label: 'Passed between steps',
+    layout: 'table',
+    columns: ['From', 'To', 'What was passed', 'State', 'At'],
+    items: [
+      {
+        id: 'p1',
+        tone: 'needs-you',
+        title: 'body, risk_count',
+        context: 'Draft the update → Check the update',
+        parties: { from: { name: 'Status writer' }, to: { name: 'You' } },
+        outcome: 'Needs you',
+        outcomeTone: 'needs-you',
+        when: '4:31 PM',
+        onToggle: () => {},
+      },
+      {
+        id: 'p2',
+        tone: 'stopped',
+        title: 'Starts when someone runs it',
+        context: 'Start → Draft the update',
+        parties: { from: { name: 'You' }, to: { name: 'Status writer' } },
+        when: '4:30 PM',
+        onToggle: () => {},
+      },
+    ],
+  },
+}
+
 export const Runs: Story = {
   parameters: {
     docs: {

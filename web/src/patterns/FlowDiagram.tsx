@@ -365,7 +365,9 @@ export function runStateOf(status: FlowStatus | undefined): RunState {
   }
 }
 
-const STATE_GLYPH: Partial<Record<RunState, ComponentType<{ size?: number; 'aria-hidden'?: boolean; className?: string }>>> = {
+const STATE_GLYPH: Partial<
+  Record<RunState, ComponentType<{ size?: number; 'aria-hidden'?: boolean; className?: string }>>
+> = {
   done: CheckIcon,
   failed: XIcon,
   needs: TriangleAlertIcon,
@@ -1664,7 +1666,14 @@ function Legend({ lanes }: { lanes: readonly FlowLane[] }) {
   )
 }
 
-const STATE_ORDER: readonly RunState[] = ['done', 'running', 'failed', 'needs', 'stopped', 'pending']
+const STATE_ORDER: readonly RunState[] = [
+  'done',
+  'running',
+  'failed',
+  'needs',
+  'stopped',
+  'pending',
+]
 
 function StateLegend({
   nodes,
@@ -1679,7 +1688,8 @@ function StateLegend({
     if (node.shape === 'slot') continue
     const status = statuses[node.id]
     const state = runStateOf(status)
-    if (!words.has(state)) words.set(state, state === 'done' ? FINISHED_WORD : (status?.label ?? ''))
+    if (!words.has(state))
+      words.set(state, state === 'done' ? FINISHED_WORD : (status?.label ?? ''))
   }
   const shown = STATE_ORDER.filter((state) => words.get(state))
   if (shown.length === 0) return null
