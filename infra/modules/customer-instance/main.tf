@@ -933,6 +933,10 @@ resource "google_compute_disk" "computers" {
   size    = each.value.computers_disk_gb
   type    = "pd-balanced"
 
+  lifecycle {
+    prevent_destroy = true
+  }
+
   labels = merge(var.extra_labels, {
     app      = "agnes"
     customer = var.customer_name

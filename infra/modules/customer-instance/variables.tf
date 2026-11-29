@@ -71,8 +71,9 @@ variable "prod_instance" {
     for the Computers Incus pool `agnes` and attaches it as
     `/dev/disk/by-id/google-agnes-computers`, without a VM replacement. The
     module only attaches it: moving the pool onto it is an operator step
-    (docs/computers.md → Move the pool to a dedicated disk). Same field on
-    `dev_instances`.
+    (docs/computers.md → Move the pool to a dedicated disk). The disk is
+    `prevent_destroy`, so a smaller size or 0 fails the plan; grow it only.
+    Same field on `dev_instances`.
   EOT
   type = object({
     name              = string
