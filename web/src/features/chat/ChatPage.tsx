@@ -807,11 +807,16 @@ export const ChatPage = ({
     computerPaneDismissed.current = chatId
     closeSidePane('computer')
   }
+  const restoreComputerPane = () => {
+    if (!active) return
+    if (sidePane.isOpen('app') && appPaneRef.current?.hasUnsaved()) window.history.back()
+    else reopenComputerPane()
+  }
   useHistoryStep(
     '__computerSheet',
     phone && computerPaneOpen,
     closeComputerPane,
-    reopenComputerPane,
+    restoreComputerPane,
   )
   const dockOpener = useRef<(computerId: string) => void>(() => undefined)
   useEffect(() => {
