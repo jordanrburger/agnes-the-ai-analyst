@@ -367,13 +367,18 @@ Ask Agnes how many files in a Collection match a title, how many have identical
 prepared content, or how often a whole word occurs in a series. You can specify
 a date range using dates in the filenames, for example `2025-03-14`,
 `20250314` or `14.03.2025`. If a matching title has an ambiguous or missing
-date, Agnes reports that the dated count is incomplete. The answer can group files by month,
-link to each original, and show how many files contain the word. Identical
-prepared contents share a SHA-256 even when the source files have different IDs.
+date, Agnes reports that the dated count is incomplete. The answer can group
+files by month and show how many contain the word. A Collection total covers
+every matching file you can read there. A folder total requires checking file
+IDs and paths against the complete inventory and counting only the matches in that folder.
 
-Match the filename shown in the Collection without its final prepared extension.
-For example, use `Travel Policy.docx` for `Travel Policy.docx.md` and
-`Travel Policy` for `Travel Policy.md`.
+For files with the same title, equal SHA-256 hashes confirm identical prepared
+text. Files with different hashes may still be revisions of the same source.
+Agnes cites the original URL when available and otherwise identifies the file by its ID.
+
+Use the plain title or the text inside the filename's markers in a search result,
+omitting only the final prepared extension. For example, use `Travel Policy.docx`
+for `Travel Policy.docx.md` and `Travel Policy` for `Travel Policy.md`.
 
 The calculation uses your current visible inventory and the full prepared text
 of each matching file. It works on already indexed files. If Agnes cannot

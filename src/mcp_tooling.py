@@ -668,11 +668,11 @@ def compact_aggregate_result(
     return finish(candidate)
 
 
-def _with_document_read(hit: Any, tool_name: str) -> Any:
+def _with_document_read(hit: Any, tool_name: str) -> dict | None:
     if not isinstance(hit, dict) or (tool_name == "knowledge_search" and hit.get("type") != "chunk"):
-        return hit
+        return None
     if not all(isinstance(hit.get(key), str) and hit[key] for key in ("corpus_id", "file_id", "chunk_id")):
-        return hit
+        return None
     args = {"collection_id": hit["corpus_id"], "file_id": hit["file_id"]}
     if hit.get("matched_on") != "filename":
         args["chunk_id"] = hit["chunk_id"]
@@ -685,11 +685,31 @@ def _with_document_read(hit: Any, tool_name: str) -> Any:
 def compact_search_results(payload: Any, tool_name: str, *, budget: int | None = None) -> Any:
     if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
         return payload
+    first_document = len(payload["results"])
     if tool_name in {"knowledge_search", "collections_search"} and payload.get("source") != "local":
-        payload = {**payload, "results": [_with_document_read(hit, tool_name) for hit in payload["results"]]}
-    return _compact_search_results(
-        payload, tool_name, budget=budget, finalize=lambda result: protect_knowledge_content(result, search=True)
-    )
+        hits = []
+        for index, hit in enumerate(payload["results"]):
+            with_read = _with_document_read(hit, tool_name)
+            if with_read is not None:
+                first_document = min(first_document, index)
+                hit = with_read
+            hits.append(hit)
+        payload = {**payload, "results": hits}
+
+    def protect(result: dict) -> dict:
+        protected = protect_knowledge_content(result, search=True)
+        if len(result["results"]) > first_document:
+            protected["notice"] += (
+                " For same-title files, call collections_document_counts with collection_id=hit.corpus_id, "
+                'match="exact" and name set to the plain requested title or the filename inside its fences '
+                "minus its final prepared extension. On complete, matched_files and distinct_contents cover the Collection. "
+                "For a folder total, count only matching file IDs whose paths you verify in the complete inventory. "
+                "Equal sha256 confirms identical prepared text. Different hashes alone cannot establish independent "
+                "sources. Cite source_url when available, else file_id."
+            )
+        return protected
+
+    return _compact_search_results(payload, tool_name, budget=budget, finalize=protect)
 
 
 def _compact_search_results(
