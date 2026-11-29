@@ -145,7 +145,7 @@ Defaults from `src/computers/config.py`, all changed live in the `computers:` bl
 | `cpus` / `memory_mb` / `disk_gb` | 2 / 4096 / 20 per machine |
 | `max_running` | 0, no cap. A host-safety cap on machines running at once over the whole instance; above 0, `start` answers `409 computer_capacity` beyond it and a conversation that needed it fails its turn with that reason |
 | `max_per_owner` | 1 computer per person, agent computers included; a create beyond it answers `409 computer_limit_per_owner` |
-| `pool_min_free_gb` | 5 GiB that the pool `agnes` keeps free; below it a computer of an agent's own is refused with `409 computer_no_room` |
+| `pool_min_free_gb` | 5 GiB that the pool `agnes` keeps free; below it a computer of an agent's own is refused with `409 computer_no_room`. Separately, a conversation does not start its runner on a computer while the pool has less than 2 GiB free (`POOL_FULL_GB`), and a runner that fails to install the `agnes` CLI with under 64 MiB free reports `computer_disk_full`; both reach the chat as `computer_start_failed` with "its disk is full" (deleting files on the computer, or an admin making room in the pool; Reset does not help, because it keeps the home volume), and the runner is not restarted |
 | `idle_stop_minutes` | 60 |
 | `terminate_idle_days` | 0 (never) |
 
