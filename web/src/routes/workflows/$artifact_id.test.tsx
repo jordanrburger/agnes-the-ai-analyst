@@ -299,7 +299,7 @@ describe('Workflow detail', () => {
     expect(requestsTo('GET', '/api/workflow-runs/run-new')).toHaveLength(0)
   })
 
-  it('shows the run a link names, says so in the page note and goes back to the diagram', async () => {
+  it('shows the run a link names in the Design / Run switch and Design clears it', async () => {
     const rendered = renderAt(`${PAGE}?run=run-new`, {
       [`GET /api/workflows/${WF_ID}`]: HEAD_ACTIVE,
       [`GET /api/workflows/${WF_ID}/runs`]: () =>
@@ -312,12 +312,12 @@ describe('Workflow detail', () => {
           console: { definition_version: 2, definition: DEFINITION_V2, field_origins: {} },
         }),
     })
-    expect(await screen.findByText(/Showing the run of/)).toBeInTheDocument()
     await waitFor(() =>
       expect(screen.getByTestId('diagram')).toHaveAttribute('data-editable', 'no'),
     )
-    expect(screen.getByText(/A run is shown; go back to the diagram/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the diagram' }))
+    expect(screen.queryByText(/Showing the run of/)).not.toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /^Run/ })).toBeChecked()
+    fireEvent.click(screen.getByRole('radio', { name: 'Design' }))
     await waitFor(() => expect(rendered.router.state.location.searchStr).not.toContain('run='))
     await waitFor(() =>
       expect(screen.getByTestId('diagram')).toHaveAttribute('data-editable', 'yes'),

@@ -256,7 +256,9 @@ export function DiagramTab({
     [basis, router],
   )
   const shownRunId = fromUrl && typeof search.run === 'string' ? search.run : null
-  if (shownRunId !== null) rememberRun(id, shownRunId)
+  useEffect(() => {
+    if (shownRunId !== null) rememberRun(id, shownRunId)
+  }, [id, shownRunId])
   const switchRunId = shownRunId ?? rememberedRun(id) ?? newestRun(runs)?.id ?? null
   const switchRun = runs?.find((run) => run.id === switchRunId)
   const pickMode = (mode: RunMode) => {

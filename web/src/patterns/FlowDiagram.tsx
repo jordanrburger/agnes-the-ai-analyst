@@ -1324,6 +1324,9 @@ function Canvas({
 }
 
 const REVEAL_GAP = 24
+const OPEN_LAYER =
+  '[data-radix-popper-content-wrapper], [role="alertdialog"], [role="dialog"], [role="menu"]'
+const OTHER_LAYER = `${OPEN_LAYER}, [role="listbox"]`
 
 function SelectedCardView({
   nodeId,
@@ -1349,12 +1352,21 @@ function SelectedCardView({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
+      const own = ref.current
+      const target = event.target instanceof Element ? event.target : null
+      const layer = target?.closest(OTHER_LAYER)
+      if (layer && layer !== own) return
+      const open = Array.from(document.querySelectorAll(OPEN_LAYER)).some((el) => el !== own)
+      if (open) return
       event.preventDefault()
       close()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [close])
+  useEffect(() => {
+    ref.current?.focus({ preventScroll: true })
+  }, [nodeId])
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       const el = ref.current
@@ -1386,6 +1398,7 @@ function SelectedCardView({
         className="flow-diagram__card nodrag nopan nowheel"
         role="dialog"
         aria-label={card.label}
+        tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
       >
         {card.render()}
