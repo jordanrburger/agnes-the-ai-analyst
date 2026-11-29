@@ -6765,6 +6765,15 @@ FIELDS: dict[str, _Field] = {
         "help": "A search finds artifacts with any of its words, ranked by relevance. With an embedding model below it also ranks by meaning and shows the section that matched best. Off by default.",
         "control": "toggle",
     },
+    "features.artifact_search_index": {
+        "label": "Artifact search from the one index",
+        "area": "integrations",
+        "group": "Artifact search",
+        "tier": "advanced",
+        "help": "Searches artifacts by meaning and finds nearby ones in the one search index. Who may find which "
+        "artifact does not change. Needs better search and pgvector. Off by default.",
+        "control": "toggle",
+    },
     "features.bge_m3_default": {
         "label": "BGE-M3 as the default search model",
         "area": "integrations",
@@ -8813,6 +8822,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("mcp_edge_identity.",), {"key": "features.mcp_edge_identity", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
+    (("features.artifact_search_index",), {"key": "features.better_search", "values": [True]}),
     (("session_telemetry.quiet_after_hours",), {"key": "features.quiet_telemetry", "values": [True]}),
     (
         ("session_telemetry.claims_statement_timeout_s", "session_telemetry.claims_read_timeout_s"),
