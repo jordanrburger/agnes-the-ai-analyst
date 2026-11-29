@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import sys
+import types
+from importlib.machinery import ModuleSpec
+
 import pytest
 import sqlalchemy as sa
 
@@ -11,9 +15,17 @@ from src.search import collection_mirror
 pytestmark = pytest.mark.pg_only
 
 
+def _embedding_package(monkeypatch, installed):
+    module = None
+    if installed:
+        module = types.ModuleType("sentence_transformers")
+        module.__spec__ = ModuleSpec("sentence_transformers", loader=None)
+    monkeypatch.setitem(sys.modules, "sentence_transformers", module)
+
+
 @pytest.fixture
 def pg_app(pg_engine_at_head, monkeypatch):
-    monkeypatch.setattr("src.ingest.embeddings.embedding_extra_installed", lambda: True)
+    _embedding_package(monkeypatch, installed=True)
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
@@ -233,7 +245,7 @@ def test_a_sync_leaves_the_vectors_the_chunk_still_holds_untouched(pg_app):
 
 
 def test_an_instance_with_no_embedding_model_still_mirrors_the_text(pg_app, monkeypatch):
-    monkeypatch.setattr("src.ingest.embeddings.embedding_extra_installed", lambda: False)
+    _embedding_package(monkeypatch, installed=False)
     repo = corpus_chunks_repo()
 
     repo.add_many([_chunk("cf_1", 0, "words only")])
