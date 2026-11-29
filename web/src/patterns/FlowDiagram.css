@@ -477,6 +477,7 @@ a.flow-diagram__node:focus-visible {
 }
 
 .flow-diagram__lane-label {
+  pointer-events: auto;
   display: flex;
   height: 100%;
   box-sizing: border-box;
@@ -501,8 +502,11 @@ a.flow-diagram__node:focus-visible {
 }
 
 .flow-diagram__lane-subtitle {
+  overflow: hidden;
   color: var(--ds-text-secondary);
   font-size: var(--fs-12, 12px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .flow-diagram__legend-item {
@@ -809,4 +813,23 @@ a.flow-diagram__node:focus-visible {
 
 .flow-diagram__state[data-state='pending'] .flow-diagram__state-swatch {
   border-style: dashed;
+}
+
+.flow-diagram__canvas[data-floating],
+.flow-diagram__canvas[data-floating] .react-flow,
+.flow-diagram__canvas[data-floating] .react-flow__renderer,
+.flow-diagram__canvas[data-floating] .react-flow__viewport {
+  overflow: visible !important;
+}
+
+.flow-diagram__canvas[data-floating] {
+  z-index: 3;
+}
+
+.flow-diagram__canvas[data-floating] .react-flow__node-toolbar {
+  z-index: 10;
+}
+
+.flow-diagram__canvas[data-floating] .flow-diagram__card {
+  box-shadow: var(--ds-shadow-lg);
 }

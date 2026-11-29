@@ -764,7 +764,9 @@ function LaneNode({ data }: NodeProps<FlowLaneNode>) {
         <span className="flow-diagram__lane-text">
           <span className="flow-diagram__lane-name">{lane?.label}</span>
           {lane?.subtitle ? (
-            <span className="flow-diagram__lane-subtitle">{lane.subtitle}</span>
+            <span className="flow-diagram__lane-subtitle" title={lane.subtitle}>
+              {lane.subtitle}
+            </span>
           ) : null}
         </span>
       </div>
@@ -1427,6 +1429,7 @@ function Canvas({
   const focusId = focusCurrent ? (selectedId ?? nodes[0]?.id) : nodes[0]?.id
   const banded = compact && layout.lanes !== undefined && !narrow
   const pinned = compact && !narrow
+  const floating = pinned && fitsPinned(layout, width)
   useEffect(() => {
     const focus = focusCurrent ? layout.nodes.find((node) => node.id === focusId) : undefined
     if (pinned) {
@@ -1475,8 +1478,9 @@ function Canvas({
           deleteKeyCode={null}
           selectionKeyCode={null}
           multiSelectionKeyCode={null}
-          panOnDrag={panOnDrag ?? (focusCurrent || !narrow || overflowing)}
+          panOnDrag={floating ? false : (panOnDrag ?? (focusCurrent || !narrow || overflowing))}
           panOnScroll={false}
+          zoomOnPinch={!floating}
           zoomOnScroll={false}
           zoomOnDoubleClick={false}
           preventScrolling={false}
@@ -1504,7 +1508,7 @@ function Canvas({
           }
           aria-label={label}
         >
-          {preview || (pinned && layout.width <= width) ? null : (
+          {preview || floating ? null : (
             <Controls
               showInteractive={false}
               position="bottom-right"
@@ -1516,7 +1520,9 @@ function Canvas({
               nodeId={selectedId}
               card={selectedCard}
               coveredRight={coveredRight}
-              onRoom={compact ? onCardRoom : undefined}
+              onRoom={compact && !floating ? onCardRoom : undefined}
+              still={floating}
+              offset={floating ? belowFlow(layout, selectedId, width) : undefined}
             />
           ) : null}
         </ReactFlow>
@@ -1531,6 +1537,18 @@ function Canvas({
       </DropContext.Provider>
     </HoverContext.Provider>
   )
+}
+
+function belowFlow(layout: FlowLayout, id: string, width: number): number {
+  const node = absolutize(layout.nodes).find((placed) => placed.id === id)
+  if (!node) return CARD_OFFSET
+  const { zoom } = pinnedViewport(layout, width)
+  const rest = (layout.height - node.y - node.height) * zoom
+  return Math.round(rest + (layout.lanes ? 0 : PINNED_PAD) + CARD_OFFSET)
+}
+
+function fitsPinned(layout: FlowLayout, width: number): boolean {
+  return layout.width <= (layout.lanes ? width : width - 2 * PINNED_PAD)
 }
 
 function pinnedViewport(layout: FlowLayout, width: number): { x: number; y: number; zoom: number } {
@@ -1557,11 +1575,15 @@ function SelectedCardView({
   card,
   coveredRight,
   onRoom,
+  still = false,
+  offset = CARD_OFFSET,
 }: {
   nodeId: string
   card: FlowSelectedCard
   coveredRight: number
   onRoom?: (room: number) => void
+  still?: boolean
+  offset?: number
 }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -1613,8 +1635,19 @@ function SelectedCardView({
     ref.current?.focus({ preventScroll: true })
   }, [nodeId])
   useEffect(() => {
+    if (!still) return
+    const onDown = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null
+      if (!target || ref.current?.contains(target)) return
+      if (target.closest('.react-flow') || target.closest(OTHER_LAYER)) return
+      closeRef.current()
+    }
+    document.addEventListener('pointerdown', onDown)
+    return () => document.removeEventListener('pointerdown', onDown)
+  }, [still])
+  useEffect(() => {
     const el = ref.current
-    if (!el) return
+    if (!el || still) return
     let done = false
     const reveal = () => {
       const host = el.closest('.react-flow')
@@ -1646,13 +1679,13 @@ function SelectedCardView({
       cancelAnimationFrame(frame)
       watch.disconnect()
     }
-  }, [nodeId, coveredRight, getViewport, setViewport, onRoom])
+  }, [nodeId, coveredRight, getViewport, setViewport, onRoom, still])
   return (
     <NodeToolbar
       nodeId={nodeId}
       isVisible
       position={Position.Bottom}
-      offset={CARD_OFFSET}
+      offset={offset}
       align="center"
     >
       <div
@@ -1675,15 +1708,18 @@ function Frame({
   children,
   height,
   banded = false,
+  floating = false,
 }: {
   children: ReactNode
   height: number
   banded?: boolean
+  floating?: boolean
 }) {
   return (
     <div
       className="flow-diagram__canvas"
       data-banded={banded || undefined}
+      data-floating={floating || undefined}
       style={{ ...CARD_VARS, height }}
     >
       {children}
@@ -1819,6 +1855,7 @@ function Diagram({
   } | null>(null)
   const [failed, setFailed] = useState(false)
   const [cardRoom, setCardRoom] = useState(0)
+  useEffect(() => setCardRoom(0), [selectedId])
   const row = useRef<RowMemo | null>(null)
   const tooBig = nodes.filter((node) => node.shape !== 'slot').length > MAX_FLOW_NODES
   const measured = width > 0
@@ -1904,13 +1941,14 @@ function Diagram({
     const { layout } = drawn
     const current = drawn.key === key ? { nodes, edges, lanes } : drawn
     const banded = compact && layout.lanes !== undefined && !narrow
+    const floating = compact && !narrow && fitsPinned(layout, width)
     const height = Math.max(
       minHeight,
       frameHeight(layout, width, narrow, compact),
-      compact && selectedCard && selectedId ? cardRoom : 0,
+      compact && !floating && selectedCard && selectedId ? cardRoom : 0,
     )
     content = (
-      <Frame height={height} banded={banded}>
+      <Frame height={height} banded={banded} floating={floating}>
         <Canvas
           key={`${layout.vertical}:${layout.width}:${layout.height}:${compact ? 'compact' : height}`}
           label={label}

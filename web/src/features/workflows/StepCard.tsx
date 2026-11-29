@@ -209,7 +209,7 @@ export function StepCard({
           from={from}
           to={to}
           waits={
-            last?.waits_for && working && titles ? (
+            last?.waits_for && titles ? (
               <StepWaitPanel
                 api={api}
                 workflowId={workflowId}
