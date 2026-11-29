@@ -4,8 +4,12 @@ const NEAR_BOTTOM_PX = 80
 const REVEAL_MARGIN_PX = 16
 const USER_GROWTH_MS = 1000
 const OPENING_MS = 10_000
+const SCROLL_INTENT = 'agnes:scroll-intent'
 
-export const useStickToBottom = (contentKey: unknown, followKey: number) => {
+export const announceScroll = (node: Element) =>
+  node.dispatchEvent(new Event(SCROLL_INTENT, { bubbles: true }))
+
+export const useStickToBottom = (contentKey: unknown, followKey: number, openKey?: unknown) => {
   const ref = useRef<HTMLDivElement | null>(null)
   const [atBottom, setAtBottom] = useState(true)
   const held = useRef(false)
@@ -25,8 +29,7 @@ export const useStickToBottom = (contentKey: unknown, followKey: number) => {
       opening &&
       following.current &&
       !held.current &&
-      now - touchedAt.current >= USER_GROWTH_MS &&
-      !el.querySelector('[data-pulsing]')
+      now - touchedAt.current >= USER_GROWTH_MS
     ) {
       el.scrollTop = el.scrollHeight
       return
@@ -74,11 +77,16 @@ export const useStickToBottom = (contentKey: unknown, followKey: number) => {
   following.current = atBottom
 
   useEffect(() => {
+    openedAt.current = performance.now()
+    touchedAt.current = -Infinity
+  }, [openKey])
+
+  useEffect(() => {
     const el = ref.current
     if (!el || typeof ResizeObserver === 'undefined') return
-    openedAt.current = performance.now()
     const touched = () => {
       touchedAt.current = performance.now()
+      openedAt.current = null
     }
     const resize = new ResizeObserver(() => {
       if (held.current) return
@@ -96,7 +104,16 @@ export const useStickToBottom = (contentKey: unknown, followKey: number) => {
     watch()
     const children = new MutationObserver(watch)
     children.observe(el, { childList: true })
-    const inputs = ['pointerdown', 'click', 'keydown', 'wheel', 'touchstart', 'touchmove'] as const
+    const inputs = [
+      'pointerdown',
+      'click',
+      'keydown',
+      'wheel',
+      'touchstart',
+      'touchmove',
+      'focusin',
+      SCROLL_INTENT,
+    ] as const
     for (const type of inputs) el.addEventListener(type, touched, { capture: true, passive: true })
     return () => {
       resize.disconnect()

@@ -1,3 +1,4 @@
+import { announceScroll } from './useStickToBottom'
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { RunCardData, RunCardHandlers, RunCardItem } from '../agent-conversation/runCardModel'
@@ -283,6 +284,7 @@ export const useRunCards = ({
       const nodes = document.querySelectorAll<HTMLElement>('[data-run-ids]')
       const node = [...nodes].find((el) => (el.dataset.runIds ?? '').split(' ').includes(pulse))
       if (node) {
+        announceScroll(node)
         node.scrollIntoView({
           block: 'start',
           behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches

@@ -212,7 +212,7 @@ export const Transcript = ({
     [runCards],
   )
   const sent = state.items.filter((i) => i.kind === 'message' && i.message.role === 'user').length
-  const { ref, atBottom, onScroll, jump, reveal } = useStickToBottom(state, sent)
+  const { ref, atBottom, onScroll, jump, reveal } = useStickToBottom(state, sent, chatKey)
   const { hidden, flush } = useProgressive(state.items.length, chatKey)
   const clearedAt = lastClearedIndex(state.items)
   const lastCleared = state.items[clearedAt]
