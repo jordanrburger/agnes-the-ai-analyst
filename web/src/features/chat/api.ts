@@ -2,7 +2,6 @@ import { z } from 'zod'
 import type { ApiClient } from '../../api/client'
 import { ApiError, errorDetail } from '../../api/errors'
 import type { components, paths } from '../../api/schema'
-import { handoffsApi } from '../agent-handoffs/api'
 import type { UploadRow } from './attachments'
 import type { BadAnswerReason } from './badAnswer'
 import type { Citation, CitationOutcome } from './citation'
@@ -135,7 +134,6 @@ export const chatApi = (api: ApiClient) => {
           signal,
         }),
       ),
-    handoffs: handoffsApi(api),
     messages: async (chatId: string, newestFirst = false): Promise<HistoryPage> =>
       pageOf(
         await call(
