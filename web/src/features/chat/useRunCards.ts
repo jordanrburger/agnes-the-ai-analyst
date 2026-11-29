@@ -280,6 +280,7 @@ export const useRunCards = ({
   useEffect(() => {
     if (!pulse) return
     let frame = 0
+    let grown: ResizeObserver | null = null
     const scroll = () => {
       const nodes = document.querySelectorAll<HTMLElement>('[data-run-ids]')
       const node = [...nodes].find((el) => (el.dataset.runIds ?? '').split(' ').includes(pulse))
@@ -291,12 +292,23 @@ export const useRunCards = ({
             ? 'auto'
             : 'smooth',
         })
+        if (typeof ResizeObserver === 'undefined') return
+        let height = node.getBoundingClientRect().height
+        grown = new ResizeObserver(() => {
+          const next = node.getBoundingClientRect().height
+          if (Math.abs(next - height) < 1) return
+          height = next
+          announceScroll(node)
+          node.scrollIntoView({ block: 'start', behavior: 'auto' })
+        })
+        grown.observe(node)
       } else frame = window.requestAnimationFrame(scroll)
     }
     frame = window.requestAnimationFrame(scroll)
     const timer = window.setTimeout(() => setPulse(null), RUN_PULSE_MS)
     return () => {
       window.cancelAnimationFrame(frame)
+      grown?.disconnect()
       window.clearTimeout(timer)
     }
   }, [pulse])

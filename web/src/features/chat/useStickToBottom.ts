@@ -84,7 +84,8 @@ export const useStickToBottom = (contentKey: unknown, followKey: number, openKey
   useEffect(() => {
     const el = ref.current
     if (!el || typeof ResizeObserver === 'undefined') return
-    const touched = () => {
+    const touched = (event: Event) => {
+      if (event.type === 'focusin' && !(event.target as Element).matches(':focus-visible')) return
       touchedAt.current = performance.now()
       openedAt.current = null
     }

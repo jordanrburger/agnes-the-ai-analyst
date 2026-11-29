@@ -6278,6 +6278,12 @@ button.resource-chip:active {
 }
 
 @media (pointer: coarse) {
+  button[data-variant].chat-jump-latest {
+    position: absolute;
+  }
+}
+
+@media (pointer: coarse) {
   button[data-variant],
   a[data-variant],
   .pattern-hit,

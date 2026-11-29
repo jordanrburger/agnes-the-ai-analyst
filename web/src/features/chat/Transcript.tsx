@@ -413,6 +413,7 @@ export const Transcript = ({
         }}
         className={`chat-gutter chat-transcript tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
         role="log"
+        tabIndex={-1}
         aria-live="polite"
         aria-label="Messages"
         aria-busy={revalidating || hidden > 0}
@@ -440,7 +441,7 @@ export const Transcript = ({
         working={state.turnInFlight}
         onClick={jump}
         label="Latest"
-        className="tw:absolute tw:bottom-2 tw:left-1/2 tw:-translate-x-1/2"
+        className="chat-jump-latest tw:absolute tw:bottom-2 tw:left-1/2 tw:-translate-x-1/2"
       />
     </div>
   )
