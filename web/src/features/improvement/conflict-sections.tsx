@@ -1,4 +1,12 @@
-import { AppLink, FactList, Note, Timestamp, type DetailSection } from '../../patterns'
+import {
+  AppLink,
+  FactList,
+  type FailedQuery,
+  LoadFailed,
+  Note,
+  Timestamp,
+  type DetailSection,
+} from '../../patterns'
 import type { FormSection, FormSections, FormValues } from '../../patterns/FormPage'
 import { conflictOptions, type ConflictSides } from '../decisions/ConflictChoice'
 import { requestPath, type DecisionRequest } from '../decisions/requests'
@@ -68,23 +76,12 @@ export function conflictState(
 
 export function ConflictNotes({
   state,
-  requestFailed,
-  onRetry,
+  failed,
 }: {
   state: ConflictState
-  requestFailed: boolean
-  onRetry: () => void
+  failed: FailedQuery | null
 }) {
-  if (requestFailed)
-    return (
-      <Note
-        tone="warn"
-        heading="Couldn't load the decision request"
-        actions={[{ label: 'Try again', onClick: onRetry }]}
-      >
-        This contradiction is settled through its decision request. Try again to settle it here.
-      </Note>
-    )
+  if (failed) return <LoadFailed what="the decision request" query={failed} />
   if (state.canSettle) return null
   return (
     <Note tone="neutral">

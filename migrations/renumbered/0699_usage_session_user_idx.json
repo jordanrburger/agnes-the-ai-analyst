@@ -1,7 +1,8 @@
 {
   "apply": [
     "0698_agent_flags",
-    "0699_upload_collection_labels"
+    "0699_upload_collection_labels",
+    "0700_clear_false_outside_marks"
   ],
-  "stamp": "0701_usage_session_user_idx"
+  "stamp": "0702_usage_session_user_idx"
 }

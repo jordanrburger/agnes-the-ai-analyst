@@ -566,6 +566,7 @@ export const ChatPage = ({
     conversationPrewarm: prepareConversation,
     backgroundRuns,
     adminChanges,
+    pageSurface: true,
     journeys,
     onCreated: (id) => {
       createdHere.current = id
@@ -1109,7 +1110,7 @@ export const ChatPage = ({
     client,
     chatId,
     sessions: sessions.data,
-    ready: !session.loading && active,
+    ready: !session.loading && active && host?.revealed !== false,
     quiet: () => !draft.value.trim() && !session.state.turnInFlight,
   })
 

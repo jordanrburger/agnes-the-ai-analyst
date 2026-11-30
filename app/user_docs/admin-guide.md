@@ -1070,7 +1070,8 @@ budget of a protected account. Every change is in the [Audit log](/admin/activit
 
 From the command line (technical): `agnes admin user daily-budget show <email>`,
 `agnes admin user daily-budget set <email> 30 --reason "Month-end close"` and
-`agnes admin user daily-budget clear <email>`.
+`agnes admin user daily-budget clear <email>`. For `set`, enter a finite dollar
+amount greater than zero. To remove the extra budget, use `clear` instead.
 
 ### AI providers in one list
 

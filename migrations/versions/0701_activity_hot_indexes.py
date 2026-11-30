@@ -6,8 +6,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0700_activity_hot_indexes"
-down_revision: str | Sequence[str] | None = "0699_upload_collection_labels"
+revision: str = "0701_activity_hot_indexes"
+down_revision: str | Sequence[str] | None = "0700_clear_false_outside_marks"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

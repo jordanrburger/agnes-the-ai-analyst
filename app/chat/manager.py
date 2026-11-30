@@ -1328,6 +1328,7 @@ class LiveSession:
     own_settings_version: str | None = None
     admin_tools_told: str | None = None
     settings_card_outcomes_told: dict = field(default_factory=dict)
+    admin_change_outcomes_told: dict = field(default_factory=dict)
     tool_set_fingerprint: str | None = None
     artifact_ids_seen: list = field(default_factory=list)
     #: Question cards (AskUserQuestion round-trip) raised but not yet
@@ -9034,7 +9035,7 @@ class ChatManager:
 
         if live.surface != Surface.WEB.value:
             return
-        tool = canonical_tool_name(str(frame.get("tool") or ""), wire="openai")
+        tool = canonical_tool_name(str(frame.get("tool") or ""))
         if tool not in BASH_TOOLS and tool not in FETCH_TOOLS:
             return
         args = frame.get("args")
@@ -10309,6 +10310,7 @@ class ChatManager:
         setup_version: str | None = None
         admin_tools_state: str | None = None
         outcomes_to_tell: dict[str, str] = {}
+        admin_outcomes_to_tell: dict[str, str] = {}
         computer_notice: str | None = None
         states_to_tell: dict = {}
         notes_to_tell: dict = {}
@@ -10421,6 +10423,9 @@ class ChatManager:
                     if admin_tools_note:
                         wire_text = f"{admin_tools_note}\n{wire_text}"
                     outcomes_to_tell, outcomes_note = await self._settings_card_outcomes_turn(live)
+                    admin_outcomes_to_tell, admin_outcomes_note = await self._admin_change_outcomes_turn(live)
+                    if admin_outcomes_note:
+                        wire_text = f"{admin_outcomes_note}\n{wire_text}"
                     if outcomes_note:
                         wire_text = f"{outcomes_note}\n{wire_text}"
                     computer_notice = self._computer_notices.get(live.chat_id)
@@ -10471,6 +10476,7 @@ class ChatManager:
                 if admin_tools_state is not None:
                     live.admin_tools_told = admin_tools_state
                 live.settings_card_outcomes_told.update(outcomes_to_tell)
+                live.admin_change_outcomes_told.update(admin_outcomes_to_tell)
                 live.artifact_states_told.update(states_to_tell)
                 if app_edits:
                     await asyncio.to_thread(data_app_edit_notes.mark_told, live.chat_id, app_edits)
@@ -11623,6 +11629,20 @@ class ChatManager:
             logger.warning("own settings note could not be prepared for %s", live.chat_id, exc_info=True)
             return None, ""
         return version, note
+
+    async def _admin_change_outcomes_turn(self, live: LiveSession) -> tuple[dict[str, str], str]:
+        if getattr(live, "channel_seat", False):
+            return {}, ""
+        from app.chat.admin_change_outcomes import outcomes_turn as admin_outcomes_turn
+
+        try:
+            owner_id = await asyncio.to_thread(self._admin_change_owner_id, live)
+            return await asyncio.to_thread(
+                admin_outcomes_turn, live.chat_id, owner_id, dict(live.admin_change_outcomes_told)
+            )
+        except Exception:
+            logger.warning("admin change outcomes not read for session %s", live.chat_id, exc_info=True)
+            return {}, ""
 
     async def _settings_card_outcomes_turn(self, live: LiveSession) -> tuple[dict[str, str], str]:
         if getattr(live, "channel_seat", False):

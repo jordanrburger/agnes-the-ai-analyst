@@ -5,7 +5,7 @@ import pytest
 
 from src.models.telemetry import UsageEvent, UsageSessionSummary
 
-migration = importlib.import_module("migrations.versions.0701_usage_session_user_idx")
+migration = importlib.import_module("migrations.versions.0702_usage_session_user_idx")
 
 _TABLES = {
     "idx_usage_session_user_started": "usage_session_summary",

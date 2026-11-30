@@ -17,6 +17,5 @@
 
 **Known gaps:**
 
-- The data app page (`features/data-app-detail/sections.tsx`) shows a fixed description instead of the saved value in Agents, Signals, Runtime settings, Variables & secrets, Jobs, App-owned tables and Files; access and data identity are visible in the "Who sees what" panel.
 - A summary must not invent facts or expose information the caller cannot read; that stays a role-aware review.
 - No guard yet: a collapsed section whose summary is missing or a fixed string could be caught structurally.

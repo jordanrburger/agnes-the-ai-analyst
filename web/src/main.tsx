@@ -44,7 +44,7 @@ if (bootstrap.version)
       action: { label: 'Reload', onClick: () => window.location.reload() },
     }),
   )
-const queryClient = createQueryClient()
+const queryClient = createQueryClient(bootstrap.instance.brand)
 prepareOpenedAgent(queryClient, api, bootstrap.user.can_chat === true, bootstrap.user.id)
 reloadQueriesWhenServerIsBack(queryClient)
 api.use(refreshAgentOnWrite(queryClient))
