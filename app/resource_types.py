@@ -913,25 +913,19 @@ def _corpus_file_blocks(scope: ReadScope | None = None) -> list[Block]:
         logger.exception("corpus-file count projection failed; listing collections without counts")
         counts = {}
 
-    # Files that already carry a grant, grouped by their parent collection —
-    # see the "always included" note above. One bulk grants read plus one
-    # `get()` per granted file (bounded by how many per-file grants exist on
-    # the instance, not by how many files it has).
     granted_by_corpus: dict[str, list[dict]] = {}
     try:
         granted_ids = {
             g["resource_id"] for g in resource_grants_repo().list_all(resource_type=ResourceType.CORPUS_FILE.value)
         }
+        granted_files = cf_repo.get_many(list(granted_ids))
     except Exception:
         logger.exception("corpus-file grant lookup failed; previewing without the always-included set")
-        granted_ids = set()
-    for fid in granted_ids:
-        try:
-            f = cf_repo.get(fid)
-        except Exception:
-            f = None
-        if f and (scope is None or scope.sp_allows_file(f["id"])):
-            granted_by_corpus.setdefault(f["corpus_id"], []).append(f)
+    else:
+        for fid in granted_ids:
+            f = granted_files.get(fid)
+            if f and (scope is None or scope.sp_allows_file(f["id"])):
+                granted_by_corpus.setdefault(f["corpus_id"], []).append(f)
 
     blocks: list[Block] = []
     for col in cols:

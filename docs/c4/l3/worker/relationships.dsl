@@ -57,6 +57,7 @@ wkRuntime -> apiInstanceAdmin "analytics-rebuild materializes the BigQuery extra
 wkRuntime -> apiCollectionsApi "collections-purge runs the derived-table purge" "in-process"
 wkRuntime -> apiDataAppTables "data-app-tables-rebuild runs the owed view rebuild" "in-process"
 wkRuntime -> apiCollectionsIngest "collections-purge re-ingests the file" "in-process"
+wkRuntime -> apiCollectionsIngest "collections-rebuild rebuilds a collection once for the table files waiting on it" "in-process"
 wkRuntime -> apiJiraConnector "jira-refresh updates _meta; jira-org-refresh rebuilds organizations" "in-process"
 wkRuntime -> apiNotify "admin-queue-notifications, sharepoint-crawl-watch, telemetry-identity-watch and service-account-token-expiry" "in-process"
 wkRuntime -> appsRunner "data-app-jobs-due starts, polls, stops and removes App job containers" "HTTP"

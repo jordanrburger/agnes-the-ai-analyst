@@ -1034,7 +1034,7 @@ Collections (upload, ingest, folder reindex), the SharePoint connect wizard and 
 
 *Component · Python*
 
-ingest_file routes one file: tabular files become parquet published atomically under extracts/collection\_\<id>/ with an extract.duckdb, a registry row and a rebuild; prose becomes structure-aware chunks; bundles become child files; app/corpus_ingest.py creates a single-file collection from an upload. Blobs are stored content-addressed by sha256; a per-collection lease on the coordination backend serializes tabular ingests, which proceed unserialized when coordination is down.
+ingest_file routes one file: tabular files become parquet published atomically under extracts/collection\_\<id>/ with an extract.duckdb, a registry row and a rebuild (a collection upload or reingest instead shares one rebuild of its collection with the files queued alongside, and the file stays processing until it); prose becomes structure-aware chunks; bundles become child files; app/corpus_ingest.py creates a single-file collection from an upload. Blobs are stored content-addressed by sha256; a per-collection lease on the coordination backend serializes tabular ingests, which proceed unserialized when coordination is down.
 
 - Uses:
   - → `wkConvert` Document conversion — Text extraction [in-process]
@@ -1048,6 +1048,7 @@ ingest_file routes one file: tabular files become parquet published atomically u
   - ← `gwChatApi` Chat API — Saves a session file or chat upload to the Library [in-process]
   - ← `wkDocumentSources` Document source synchronization — Indexes prepared document projections [in-process]
   - ← `wkRuntime` Job runtime — collections-purge re-ingests the file [in-process]
+  - ← `wkRuntime` Job runtime — collections-rebuild rebuilds a collection once for the table files waiting on it [in-process]
   - ← `wkDriveSync` Scheduled document sync — Ingests prepared documents with original source links [in-process]
   - ← `wkCrawler` SharePoint crawler — Ingests the converted document [in-process]
 
@@ -2656,6 +2657,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiCollectionsApi` Collections and fact graph API — collections-purge runs the derived-table purge [in-process]
   - → `apiDataAppTables` Data app tables write-back — data-app-tables-rebuild runs the owed view rebuild [in-process]
   - → `apiCollectionsIngest` Collections ingestion — collections-purge re-ingests the file [in-process]
+  - → `apiCollectionsIngest` Collections ingestion — collections-rebuild rebuilds a collection once for the table files waiting on it [in-process]
   - → `apiJiraConnector` Jira connector — jira-refresh updates \_meta; jira-org-refresh rebuilds organizations [in-process]
   - → `apiNotify` Notifications and operator mirrors — admin-queue-notifications, sharepoint-crawl-watch, telemetry-identity-watch and service-account-token-expiry [in-process]
   - → `appsRunner` apps-runner — data-app-jobs-due starts, polls, stops and removes App job containers [HTTP]

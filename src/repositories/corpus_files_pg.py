@@ -116,6 +116,16 @@ class CorpusFilesPgRepository:
             )
         return self._decode_row(dict(row)) if row else None
 
+    def get_many(self, file_ids: list[str]) -> dict[str, dict[str, Any]]:
+        if not file_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT * FROM corpus_files WHERE id = ANY(:ids)"),
+                {"ids": file_ids},
+            ).mappings()
+            return {row["id"]: self._decode_row(dict(row)) for row in rows}
+
     def get_by_path(self, corpus_id: str, path: str) -> dict[str, Any] | None:
         """Fetch one file row by its ``(corpus_id, path)`` logical identity.
 

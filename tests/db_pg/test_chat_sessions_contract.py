@@ -88,6 +88,16 @@ def test_escalate_origin_unless_private_admits_a_session_that_is_not_private(rep
     assert repo.get_session(s.id).origin == ("foreign_driver" if pg else None)
 
 
+def test_list_agent_computer_sessions_returns_the_agents_computer_runners(repo):
+    on_computer = repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="ag1")
+    repo.set_sandbox_ref(on_computer.id, sandbox_id="computer:c1:s", runner_pid=1)
+    in_docker = repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="ag1")
+    repo.set_sandbox_ref(in_docker.id, sandbox_id="docker-sbx", runner_pid=2)
+    other_agent = repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="ag2")
+    repo.set_sandbox_ref(other_agent.id, sandbox_id="computer:c1:t", runner_pid=3)
+    assert [s.id for s in repo.list_agent_computer_sessions("ag1")] == [on_computer.id]
+
+
 def test_set_title_if_unset_fills_only_an_empty_title(repo):
     s = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
     assert repo.get_session(s.id).title in (None, "")

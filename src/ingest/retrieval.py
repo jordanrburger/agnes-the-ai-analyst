@@ -76,6 +76,7 @@ DB fetch order, not relevance. Fixed by:
 
 from __future__ import annotations
 
+import logging
 import math
 import time
 from collections import Counter
@@ -84,6 +85,7 @@ from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 
+from src.artifacts.search_models import RerankerConfig, SearchModelError, rerank, reranker_config
 from src.db_pg import exceeded_statement_bound
 from src.ingest.document_source_access import reserved_collection_ids
 from src.ingest.embeddings import (
@@ -97,6 +99,8 @@ from src.repositories import corpus_chunks_repo, corpus_files_repo
 from src.search.ontology_map import active_expansions
 from src.search.words import words as _tokenize
 from src.source_links import source_details_for_files
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from src.search.scope import RetrievalScope
@@ -177,6 +181,7 @@ class SearchResults(list):
 # with the query can ever lose a genuinely vector-best candidate this way —
 # see search_with_meta's docstring for the accepted, documented trade-off.
 _VECTOR_SHORTLIST_SIZE = 500
+_RERANK_SCORE_STEP = 0.0001
 
 # Sentinel distinguishing "no q_vec argument given" (compute it via
 # embed_query, the original contract) from "q_vec=None" meaning "no vector is
@@ -872,7 +877,6 @@ def _rerank_document_passages(
     ranked: list[tuple[float, dict[str, Any]]],
     k: int,
 ) -> list[tuple[float, dict[str, Any]]]:
-    from src.artifacts.search_models import SearchModelError, SearchModelSkipped, rerank, reranker_config
 
     config = reranker_config()
     if config is None or not config.builtin or len(ranked) < 2:
@@ -883,13 +887,33 @@ def _rerank_document_passages(
     passages = [ch["text"][: config.passage_chars] for _, ch in ranked[:count]]
     try:
         cross_scores = rerank(config, query, passages, time.monotonic() + config.timeout_ms / 1000)
-    except (SearchModelError, SearchModelSkipped):
+    except SearchModelError:
         return ranked[:k]
     if len(cross_scores) != count or any(not math.isfinite(score) for score in cross_scores):
         return ranked[:k]
     order = sorted(range(count), key=lambda i: (-cross_scores[i], i))
     calibrated = [(ranked[rank][0], ranked[item][1]) for rank, item in enumerate(order)]
     return (calibrated + ranked[count:])[:k]
+
+
+def _rerank_top(
+    top: list[tuple[float, dict[str, Any]]], query: str, reranker: RerankerConfig
+) -> list[tuple[float, dict[str, Any]]]:
+    head, tail = top[: reranker.top_n], top[reranker.top_n :]
+    if len(head) < 2:
+        return top
+    passages = [(chunk.get("text") or "")[: reranker.passage_chars] for _score, chunk in head]
+    try:
+        relevance = rerank(reranker, query, passages, time.monotonic() + reranker.timeout_ms / 1000)
+    except SearchModelError as exc:
+        log.info("collections: re-ranking skipped: %s", exc)
+        return top
+    order = sorted(range(len(head)), key=lambda i: (-relevance[i], i))
+    chunks = [head[i][1] for i in order] + [chunk for _score, chunk in tail]
+    ranked: list[tuple[float, dict[str, Any]]] = []
+    for (score, _chunk), chunk in zip(top, chunks, strict=True):
+        ranked.append((max(0.0, min(score, ranked[-1][0] - _RERANK_SCORE_STEP)) if ranked else score, chunk))
+    return ranked
 
 
 def _search_with_meta(
@@ -1074,9 +1098,17 @@ def _search_with_meta(
         dense_ids = {ch["id"] for ch in dense}
         body_chunks = [ch for ch in body_chunks if ch["id"] not in dense_ids] + dense
 
-    top, confidence = rank_chunks(body_chunks, rank_query, k=max(k, _PILOT_DENSE_TOP) if pilot else k, q_vec=q_vec)
     if pilot:
+        top, confidence = rank_chunks(body_chunks, rank_query, k=max(k, _PILOT_DENSE_TOP), q_vec=q_vec)
         top = _rerank_document_passages(query, top, k)
+    else:
+        from app.switches import switch_value
+
+        reranker = reranker_config() if switch_value("collections_rerank") else None
+        top, confidence = rank_chunks(body_chunks, rank_query, k=max(k, reranker.top_n) if reranker else k, q_vec=q_vec)
+        if reranker is not None and not body_timed_out:
+            top = _rerank_top(top, rank_query, reranker)
+    top = top[:k]
 
     # The pool the name pass judges "does any passage explain the whole
     # question" over: the (shortlisted) body candidates plus the filename

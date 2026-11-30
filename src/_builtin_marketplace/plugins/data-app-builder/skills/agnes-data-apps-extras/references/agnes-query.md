@@ -41,7 +41,7 @@ never decode the header yourself:
 
 ```typescript
 // server/agnesViewer.ts (contract)
-export type Viewer = { sub: string; email: string; name?: string; groups: string[]; via: string; exp: number };
+export type Viewer = { sub: string; email: string; name?: string; groups: string[]; groupsTruncated: boolean; via: string; exp: number };
 export function getViewer(req: Request): Viewer | null;          // null on ANY failure, never throws
 export function requireViewer(req, res, next): void;             // 401 JSON when null, else res.locals.viewer
 export function viewerTokenFrom(req: Request): string | undefined;

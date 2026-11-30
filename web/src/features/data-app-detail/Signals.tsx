@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useSignalsQuery } from './queries'
 import { Button, Switch } from '@keboola/design'
 import type { ApiClient } from '../../api/client'
 import { humanError } from '../../api/errorMessages'
@@ -27,7 +28,7 @@ export function SignalsBlock({
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const key = SIGNALS_QUERY_KEY(slug)
-  const query = useQuery({ queryKey: key, queryFn: () => client.signals(slug), retry: false })
+  const query = useSignalsQuery(api, slug)
   const follow = useMutation({
     meta: { errorShownInline: true },
     mutationFn: (kinds: string[]) => client.setSignalsFollow(slug, kinds),

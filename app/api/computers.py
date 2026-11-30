@@ -489,12 +489,12 @@ async def remove_computer(computer_id: str, request: Request, user: dict = Depen
     return Response(status_code=204)
 
 
-async def release_idle_conversations(computer_id: str, agent_id: str | None = None) -> None:
+async def release_idle_conversations(computer_id: str) -> None:
     from app.chat.manager import get_current_chat_manager
 
     manager = get_current_chat_manager()
     if manager is not None:
-        await manager.release_idle_on_computer(computer_id, agent_id)
+        await manager.release_idle_on_computer(computer_id)
 
 
 @router.put(

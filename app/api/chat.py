@@ -2975,7 +2975,7 @@ def _session_owner(chat_id: str) -> tuple[str | None, str]:
     return state.owner, _OWNER_LOCAL if state.owner == this_gw else _OWNER_ELSEWHERE
 
 
-async def _forward_kill_to_owner(chat_id: str, *, reason: str, confirm: bool) -> bool:
+async def forward_kill_to_owner(chat_id: str, *, reason: str, confirm: bool) -> bool:
     """Tear `chat_id` down on the gateway that actually owns it.
 
     The API role has no `chat_manager` at all — sandboxes live in the
@@ -3075,7 +3075,7 @@ async def _kill_quietly(request: Request, chat_id: str, *, reason: str, confirm:
 
     So: locally owned (or nobody else holding it) uses the local manager and
     its result; owned elsewhere — with or without a local manager — goes
-    through `_forward_kill_to_owner`, the one confirm path. `confirm` says
+    through `forward_kill_to_owner`, the one confirm path. `confirm` says
     whether the caller NEEDS that confirmation: the permanent delete does,
     because it is about to remove the only handle on the sandbox; archive
     does not, because its row survives.
@@ -3111,7 +3111,7 @@ async def _kill_quietly(request: Request, chat_id: str, *, reason: str, confirm:
         if mgr is None:
             return True, ""
     elif mgr is None or state == _OWNER_ELSEWHERE:
-        ok = await _forward_kill_to_owner(chat_id, reason=reason, confirm=confirm)
+        ok = await forward_kill_to_owner(chat_id, reason=reason, confirm=confirm)
         return ok, "" if ok else "remote_teardown_unconfirmed"
     try:
         await mgr.kill(chat_id, reason=reason)

@@ -748,6 +748,7 @@ export const AssistantMessage = ({
                         key={part.tool_use_id}
                         client={settingsChanges}
                         changeId={changeId}
+                        live={live}
                       />,
                     ]
                   : []

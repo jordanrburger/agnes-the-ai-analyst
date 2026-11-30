@@ -64,6 +64,7 @@ from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
 from connectors.jira import config as jira_config
 from connectors.sharepoint.facts_pass_limits import DEFAULT_DAILY_SPEND_CAP_USD
+from src.ingest.scan_ocr import DEFAULT_DAILY_SPEND_CAP_USD as DEFAULT_SCAN_OCR_DAILY_SPEND_CAP_USD
 from connectors.snowflake.settings import (
     SF_PRIVATE_KEY_ENV,
     SF_PRIVATE_KEY_PASSPHRASE_ENV,
@@ -11408,6 +11409,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "On by default where a model credential exists. Turning this off sends no scanned page to "
                         "the model provider. Read on every file; no restart required."
+                    ),
+                },
+                "daily_spend_cap_usd": {
+                    "kind": "float",
+                    "default": DEFAULT_SCAN_OCR_DAILY_SPEND_CAP_USD,
+                    "hint": (
+                        "Most scan OCR may spend in one UTC day, in US dollars. At the cap scanned documents wait "
+                        "until 00:00 UTC; 0 stops scan OCR. Needs the Postgres app-state backend: on DuckDB an unset amount "
+                        "leaves scan OCR uncapped and an amount set stops it. Read on every check."
                     ),
                 },
             },
@@ -25480,28 +25490,9 @@ def run_knowledge_packaging(
     enqueue. Returns 409 with the in-flight ``job_id`` when a run is
     already ``'queued'``/``'running'`` (the scheduler's own cadence can
     legitimately outpace a slow pass — this is expected, not an error to
-    page on). Returns 501 (typed ``requires_worker_role``) when this
-    process has no worker role: enqueueing here would leave the job
-    ``'queued'`` forever with nothing to claim it — see
-    ``docs/observability.md`` -> "Knowledge packaging" for the operator
-    fix (give a process ``AGNES_ROLE`` including ``worker`` — the default
-    ``all`` role already does).
+    page on).
     """
-    from app.roles import Role, role_enabled
     from src.repositories import jobs_repo
-
-    if not role_enabled(Role.WORKER):
-        raise HTTPException(
-            status_code=501,
-            detail={
-                "error": "requires_worker_role",
-                "message": (
-                    "knowledge packaging needs the worker role — this process has no "
-                    "worker loop to claim the job. Run it on (or add) a process whose "
-                    "AGNES_ROLE includes 'worker' (the default 'all' role already does)."
-                ),
-            },
-        )
 
     job = jobs_repo().enqueue("knowledge-packaging", {}, idempotency_key="knowledge-packaging")
     already_in_progress = job["deduped"]

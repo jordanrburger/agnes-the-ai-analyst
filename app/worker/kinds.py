@@ -507,28 +507,17 @@ def _run_collections_purge(payload: dict) -> None:
     ``_run_analytics_rebuild``.
     """
     from app.api.collections import (
-        _policied_derived_rows_for_file,
         _purge_derived_tabular_row_for_file,
         _purge_derived_tabular_rows,
+        _reingest_queued_file,
     )
 
     corpus_id = payload["corpus_id"]
     file_id = payload.get("file_id")
-    # Backstop for the api-plane refusal (#2147): the enqueueing route already
-    # refuses a re-ingest whose derived table carries an access policy, but a
-    # job enqueued BEFORE the policy was attached would still land here and
-    # purge it. Fail the job loudly instead — the file stays 'pending' and an
-    # admin decides, rather than the policy quietly disappearing. Only the
-    # re-ingest shape is refused; a plain delete's purge takes the data with
-    # the row and discloses nothing.
-    if file_id and payload.get("reingest_after_purge") and _policied_derived_rows_for_file(corpus_id, file_id):
-        raise RuntimeError(
-            f"access_policy_protected_row: derived table for file {file_id} in collection "
-            f"{corpus_id} carries an access policy; an admin must clear it before the file "
-            "can be re-ingested"
-        )
     content = payload.get("purge_content")
-    if file_id:
+    if file_id and payload.get("reingest_after_purge"):
+        _reingest_queued_file(corpus_id, file_id)
+    elif file_id:
         _purge_derived_tabular_row_for_file(corpus_id, file_id)
     elif not content:
         _purge_derived_tabular_rows(corpus_id)
@@ -536,10 +525,11 @@ def _run_collections_purge(payload: dict) -> None:
     if content:
         _purge_released_content(payload, content)
 
-    if payload.get("reingest_after_purge") and file_id:
-        from src.ingest.runner import ingest_file
 
-        ingest_file(file_id)
+def _run_collections_rebuild(payload: dict) -> None:
+    from src.ingest.collection_rebuild import rebuild_collection
+
+    rebuild_collection(payload["corpus_id"])
 
 
 def _purge_released_content(payload: dict[str, Any], content: str) -> None:
@@ -4172,6 +4162,15 @@ def register_all_kinds() -> None:
             lane=HEAVY_LANE,
             # extract.duckdb surgery + rebuild_source — same serialization
             # class as the other analytics writers, so HEAVY (concurrency 1).
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="collections-rebuild",
+            handler=_run_collections_rebuild,
+            lane=HEAVY_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
         )

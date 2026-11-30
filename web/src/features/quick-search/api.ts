@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { guardOn } from '../../bootstrap'
 import { chatApi, type PickerAgent, type RailConversation } from '../chat/api'
 
 export type PastTurn = components['schemas']['PastTurnOut']
@@ -49,7 +50,7 @@ export const quickSearchApi = (api: ApiClient) => {
     sources: async (): Promise<QuickSources> => {
       const [agents, conversations] = await Promise.all([
         unlessProfilesOff(chat.agents(), []),
-        settle(chat.rail(), []),
+        guardOn('agent_conversations') ? settle(chat.rail(), []) : [],
       ])
       return { agents, conversations }
     },

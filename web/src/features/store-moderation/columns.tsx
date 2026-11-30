@@ -1,10 +1,20 @@
 import { Badge } from '@keboola/design'
 import { KindGlyph, RowActions, type Column } from '../../patterns'
+import { personLabel } from '../../patterns/personLabel'
 import type { ShareRequestItem, VerificationRequestItem } from './types'
 
 export const SHARE_REQUEST_COLUMNS: Column<ShareRequestItem>[] = [
   { id: 'agent', header: 'Agent', cell: (r) => r.resource_name },
-  { id: 'requested_by', header: 'Requested by', cell: (r) => r.requested_by_email },
+  {
+    id: 'requested_by',
+    header: 'Requested by',
+    cell: (r) =>
+      personLabel({
+        id: r.requested_by,
+        email: r.requested_by_email,
+        deleted: r.requested_by_deleted === true,
+      }),
+  },
   {
     id: 'share_with',
     header: 'Share with',

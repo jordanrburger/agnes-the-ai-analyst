@@ -631,6 +631,42 @@ class CorpusChunksCopyTask(GenericCopyTask):
 
 
 @dataclass
+class ToolRegistryCopyTask(GenericCopyTask):
+    def run(
+        self,
+        duck_conn: duckdb.DuckDBPyConnection,
+        pg_engine: Engine,
+        *,
+        dry_run: bool = False,
+    ) -> int:
+        considered = super().run(duck_conn, pg_engine, dry_run=dry_run)
+        if dry_run or not considered:
+            return considered
+        from app.api.mcp.foundation_tools import is_reserved_tool_name
+        from src.mcp_tool_shape import passthrough_renames
+
+        copied = {row[0] for row in duck_conn.execute(f"SELECT tool_id FROM {self.source_table}").fetchall()}
+        with pg_engine.begin() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT tool_id, exposed_name FROM tool_registry WHERE mode = 'passthrough' "
+                    "ORDER BY created_at, tool_id"
+                )
+            ).all()
+            renames = passthrough_renames(
+                ((row.tool_id, row.exposed_name or "") for row in rows), is_reserved_tool_name
+            )
+            renames = {tool_id: name for tool_id, name in renames.items() if tool_id in copied}
+            for tool_id, name in renames.items():
+                conn.execute(
+                    sa.text("UPDATE tool_registry SET exposed_name = :name WHERE tool_id = :tool_id"),
+                    {"name": name, "tool_id": tool_id},
+                )
+        log.info("  tool_registry: renamed %d passthrough tool(s) chat could not call", len(renames))
+        return considered
+
+
+@dataclass
 class RecomputedTableSkipTask(GenericCopyTask):
     def run(
         self,
@@ -659,6 +695,7 @@ NOT_COPIED_TABLES = frozenset({"table_profiles"})
 EXPLICIT_TASKS: Dict[str, GenericCopyTask] = {
     "table_profiles": RecomputedTableSkipTask(table_name="table_profiles", pk_columns=["table_id"]),
     "corpus_chunks": CorpusChunksCopyTask(table_name="corpus_chunks", pk_columns=["id"]),
+    "tool_registry": ToolRegistryCopyTask(table_name="tool_registry", pk_columns=["tool_id"]),
     "resource_grants": GenericCopyTask(
         table_name="resource_grants",
         pk_columns=["id"],

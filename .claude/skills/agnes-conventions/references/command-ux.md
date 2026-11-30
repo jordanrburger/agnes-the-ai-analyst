@@ -39,7 +39,9 @@ work — that is worse than not having the flag.
 | command | why no `--scope` |
 |---|---|
 | `agnes collections document-counts` | The visible Collection inventory, revision checks and prepared file contents live on the server. |
+| `agnes auth token setup-bundle list` | The server tracks which Cowork setup bundles are still exchangeable. Text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes monitoring sets list\|show`, `selection`, `brief`, `evaluation` and `findings list` | indicator sets, personal selection and saved assessments are server app-state, never pulled locally; text output labels `source: server` and JSON labels `origin: server`. |
+| `agnes agent flag list\|show` | Agent flags (findings and actions agents raised for a person) are server app-state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes memory waiting` | Review assignments (questions asked of you, proposals you may decide, decision requests for your domains) are server app-state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes admin user daily-budget show` | One person's daily AI budget, today's extra budget and today's spend are server app-state and in-memory counters, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |
 | `agnes admin jobs scheduled` | The scheduler's rows, their runs and failures are the server's own state, never pulled locally; text output ends with `source: server` and JSON labels `origin: server`. |

@@ -50,12 +50,18 @@ class TestGenerateBundle:
         assert f"{folder}/CLAUDE.md" in names
         assert f"{folder}/cacert.pem" in names  # Mozilla CA bundle for verified TLS
 
+        readme = zf.read(f"{folder}/README.txt").decode()
+        setup_tokens = c.get("/api/user/setup-tokens", headers=_auth(seeded_app["analyst_token"]))
+        assert setup_tokens.status_code == 200
+        (setup_token,) = setup_tokens.json()
+        prefix = setup_token["id"].replace("-", "")[:8]
+        assert prefix in readme
+
         # The bundled CA file must be a real PEM cert bundle
         assert "BEGIN CERTIFICATE" in zf.read(f"{folder}/cacert.pem").decode()
 
         # Shell scripts are gone — no terminal setup required
         assert "setup.sh" not in names
-        assert "README.txt" not in names
 
         # Bundle JSON must have required fields
         bundle = json.loads(zf.read(f"{folder}/agnes-bundle.json"))

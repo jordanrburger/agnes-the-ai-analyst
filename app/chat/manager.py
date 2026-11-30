@@ -890,6 +890,45 @@ def _requires_verified_retirement(session: Any) -> bool:
     )
 
 
+AGENT_DELETED_KILL_REASON = "agent_deleted"
+
+
+async def end_agent_runners(
+    agent_id: str,
+    *,
+    repo: Any,
+    forward_kill: Callable[[str], Awaitable[bool]],
+    manager: ChatManager | None = None,
+) -> list[str]:
+    from app.chat.computer_provider import ComputerSandboxProvider
+
+    if manager is not None:
+        for chat_id in [chat_id for chat_id, live in list(manager._live.items()) if live.agent_id == agent_id]:
+            try:
+                await manager.kill(chat_id, reason=AGENT_DELETED_KILL_REASON)
+            except Exception:
+                logger.warning("agent %s: conversation %s could not be ended", agent_id, chat_id, exc_info=True)
+    provider = getattr(manager, "_computer_provider", None) or ComputerSandboxProvider()
+    here = routing.this_gateway_id() if manager is not None else None
+    unconfirmed: list[str] = []
+    for session in await asyncio.to_thread(repo.list_agent_computer_sessions, agent_id):
+        lock = manager._get_session_lock(session.id) if manager is not None else contextlib.nullcontext()
+        async with lock:
+            if manager is not None and session.id in manager._live:
+                continue
+            owner = await asyncio.to_thread(routing.owner_of, session.id)
+            if owner is not None and owner != here:
+                if not await forward_kill(session.id):
+                    unconfirmed.append(session.id)
+                continue
+            try:
+                await provider.destroy(sandbox_id=session.sandbox_id)
+                await asyncio.to_thread(repo.clear_sandbox_ref, session.id)
+            except Exception:
+                logger.warning("agent %s: runner %s could not be ended", agent_id, session.sandbox_id, exc_info=True)
+    return unconfirmed
+
+
 def agnes_server_url(provider: str = "") -> str:
     """Server URL the chat sandbox and the seeded workspace use to reach Agnes.
 
@@ -1289,6 +1328,7 @@ class LiveSession:
     own_settings_version: str | None = None
     admin_tools_told: str | None = None
     settings_card_outcomes_told: dict = field(default_factory=dict)
+    admin_change_outcomes_told: dict = field(default_factory=dict)
     tool_set_fingerprint: str | None = None
     artifact_ids_seen: list = field(default_factory=list)
     #: Question cards (AskUserQuestion round-trip) raised but not yet
@@ -4118,38 +4158,33 @@ class ChatManager:
     def list_live(self) -> list[LiveSession]:
         return list(self._live.values())
 
-    async def release_idle_on_computer(self, computer_id: str, agent_id: str | None = None) -> None:
+    async def release_idle_on_computer(self, computer_id: str) -> None:
         for chat_id, live in list(self._live.items()):
             if self._live_computer_id(live) != computer_id or live.state == SessionState.DEAD:
                 continue
-            if agent_id is None and live.turn_in_flight:
-                continue
-            if agent_id is not None and live.agent_id != agent_id:
+            if live.turn_in_flight:
                 continue
             try:
-                if agent_id is not None:
-                    await self.kill(chat_id, reason="computer_released")
-                elif live.state == SessionState.ACTIVE:
+                if live.state == SessionState.ACTIVE:
                     await self._pause_live(live, interrupt_reason="computer_released")
             except Exception:
                 logger.warning(
                     "computer %s: conversation %s could not be released", computer_id, chat_id, exc_info=True
                 )
-        if agent_id is None:
 
-            def load() -> dict | None:
-                from src.repositories import computers_repo
+        def load() -> dict | None:
+            from src.repositories import computers_repo
 
-                return computers_repo().get(computer_id)
+            return computers_repo().get(computer_id)
 
-            try:
-                computer = await asyncio.to_thread(load)
-                if computer is not None:
-                    await self.pause_unowned_on_computer(computer)
-            except Exception:
-                logger.warning("computer %s: unowned sessions could not be paused", computer_id, exc_info=True)
+        try:
+            computer = await asyncio.to_thread(load)
+            if computer is not None:
+                await self.end_unowned_on_computer(computer)
+        except Exception:
+            logger.warning("computer %s: runners no gateway holds could not be ended", computer_id, exc_info=True)
 
-    async def pause_unowned_on_computer(self, computer: dict, *, sightings: int = 1) -> list[str]:
+    async def end_unowned_on_computer(self, computer: dict, *, sightings: int = 1) -> list[str]:
         from app.chat import routing
 
         provider = getattr(self, "_computer_provider", None)
@@ -4157,10 +4192,10 @@ class ChatManager:
             return []
         name = str(computer["incus_name"])
         seen: dict[tuple[str, str], int] = self.__dict__.setdefault("_unowned_computer_sessions", {})
-        running = await provider.running_session_ids(name)
+        running = await provider.held_session_ids(name)
         for key in [key for key in seen if key[0] == computer["id"] and key[1] not in running]:
             del seen[key]
-        paused: list[str] = []
+        ended: list[str] = []
         for session_id in running:
             key = (str(computer["id"]), session_id)
             if session_id in self._live or self.starting_on_computer(session_id):
@@ -4175,13 +4210,13 @@ class ChatManager:
                 seen[key] = count
                 continue
             seen.pop(key, None)
-            if await self._pause_unowned_session(provider, name, session_id):
-                paused.append(session_id)
-        if paused:
-            logger.info("computer %s: paused %d session(s) no gateway holds: %s", computer["id"], len(paused), paused)
-        return paused
+            if await self._end_unowned_session(provider, name, session_id):
+                ended.append(session_id)
+        if ended:
+            logger.info("computer %s: ended %d runner(s) no gateway holds: %s", computer["id"], len(ended), ended)
+        return ended
 
-    async def _pause_unowned_session(self, provider: Any, name: str, session_id: str) -> bool:
+    async def _end_unowned_session(self, provider: Any, name: str, session_id: str) -> bool:
         from app.chat import routing
 
         gateway_id = routing.this_gateway_id()
@@ -4191,16 +4226,18 @@ class ChatManager:
             if not await asyncio.to_thread(routing.claim_session, session_id, gateway_id, ttl_s=_ROUTING_LEASE_TTL_SEC):
                 return False
             try:
-                await provider.stop_session(name, session_id)
+                await provider.end_session(name, session_id)
                 try:
-                    await asyncio.to_thread(self._repo.set_sandbox_paused_at, session_id, datetime.now(UTC))
+                    await asyncio.to_thread(self._repo.clear_sandbox_ref, session_id)
                 except Exception:
-                    logger.warning("computer session %s: pause time not recorded", session_id, exc_info=True)
+                    logger.warning(
+                        "computer session %s: runner ended but its reference stayed", session_id, exc_info=True
+                    )
             finally:
                 await asyncio.to_thread(routing.release_session, session_id, gateway_id)
         return True
 
-    async def _pause_unowned_computer_sessions(self) -> None:
+    async def _end_unowned_computer_sessions(self) -> None:
         if getattr(self, "_computer_provider", None) is None:
             return
 
@@ -4211,7 +4248,7 @@ class ChatManager:
 
         for computer in await asyncio.to_thread(running_computers):
             try:
-                await self.pause_unowned_on_computer(computer, sightings=_UNOWNED_SESSION_SIGHTINGS)
+                await self.end_unowned_on_computer(computer, sightings=_UNOWNED_SESSION_SIGHTINGS)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -10273,6 +10310,7 @@ class ChatManager:
         setup_version: str | None = None
         admin_tools_state: str | None = None
         outcomes_to_tell: dict[str, str] = {}
+        admin_outcomes_to_tell: dict[str, str] = {}
         computer_notice: str | None = None
         states_to_tell: dict = {}
         notes_to_tell: dict = {}
@@ -10385,6 +10423,9 @@ class ChatManager:
                     if admin_tools_note:
                         wire_text = f"{admin_tools_note}\n{wire_text}"
                     outcomes_to_tell, outcomes_note = await self._settings_card_outcomes_turn(live)
+                    admin_outcomes_to_tell, admin_outcomes_note = await self._admin_change_outcomes_turn(live)
+                    if admin_outcomes_note:
+                        wire_text = f"{admin_outcomes_note}\n{wire_text}"
                     if outcomes_note:
                         wire_text = f"{outcomes_note}\n{wire_text}"
                     computer_notice = self._computer_notices.get(live.chat_id)
@@ -10435,6 +10476,7 @@ class ChatManager:
                 if admin_tools_state is not None:
                     live.admin_tools_told = admin_tools_state
                 live.settings_card_outcomes_told.update(outcomes_to_tell)
+                live.admin_change_outcomes_told.update(admin_outcomes_to_tell)
                 live.artifact_states_told.update(states_to_tell)
                 if app_edits:
                     await asyncio.to_thread(data_app_edit_notes.mark_told, live.chat_id, app_edits)
@@ -11587,6 +11629,20 @@ class ChatManager:
             logger.warning("own settings note could not be prepared for %s", live.chat_id, exc_info=True)
             return None, ""
         return version, note
+
+    async def _admin_change_outcomes_turn(self, live: LiveSession) -> tuple[dict[str, str], str]:
+        if getattr(live, "channel_seat", False):
+            return {}, ""
+        from app.chat.admin_change_outcomes import outcomes_turn as admin_outcomes_turn
+
+        try:
+            owner_id = await asyncio.to_thread(self._admin_change_owner_id, live)
+            return await asyncio.to_thread(
+                admin_outcomes_turn, live.chat_id, owner_id, dict(live.admin_change_outcomes_told)
+            )
+        except Exception:
+            logger.warning("admin change outcomes not read for session %s", live.chat_id, exc_info=True)
+            return {}, ""
 
     async def _settings_card_outcomes_turn(self, live: LiveSession) -> tuple[dict[str, str], str]:
         if getattr(live, "channel_seat", False):
@@ -12798,9 +12854,6 @@ class ChatManager:
                                 )
                                 return
                             inbound.publish_kill_ack(chat_id, op_id, ok=True)
-                            # kill() just cancelled this very task (see
-                            # LiveSession.inbound_task) — stop consuming
-                            # instead of racing the pending cancellation.
                             return
                         if command == "cancel" and entry.get("signal_only") and entry.get("turn_id"):
                             try:
@@ -14195,7 +14248,8 @@ class ChatManager:
         by ``object_key``, so the common case — a session whose last turn
         already harvested — costs one directory listing.
         """
-        await self.harvest_session_now(chat_id)
+        if reason != AGENT_DELETED_KILL_REASON:
+            await self.harvest_session_now(chat_id)
         await self.kill(chat_id, reason=reason)
 
     def is_live_here(self, chat_id: str) -> bool:
@@ -14571,7 +14625,7 @@ class ChatManager:
         # LiveSession.inbound_task's docstring) precisely so it survives
         # every pause/respawn in between — teardown is the one place that
         # must stop it explicitly.
-        if live.inbound_task is not None:
+        if live.inbound_task is not None and live.inbound_task is not asyncio.current_task():
             live.inbound_task.cancel()
         if fixed_retired:
             pass
@@ -14580,7 +14634,8 @@ class ChatManager:
         elif not live.fenced:
             self._repo.clear_sandbox_ref(chat_id)
         await self._durable.release_chat(chat_id)
-        write_audit(
+        await asyncio.to_thread(
+            write_audit,
             user_email=live.user_email,
             action="chat.session_killed",
             details={"session_id": chat_id, "reason": reason},
@@ -14590,7 +14645,7 @@ class ChatManager:
         if reason == PERMANENT_DELETE_KILL_REASON:
             return
         try:
-            export_chat_session_jsonl(chat_id)
+            await asyncio.to_thread(export_chat_session_jsonl, chat_id)
         except Exception:
             logger.warning("chat session export failed for %s on kill (non-fatal)", chat_id, exc_info=True)
 
@@ -15173,7 +15228,7 @@ class ChatManager:
         except Exception:
             logger.exception("startup orphan sandbox sweep failed; continuing")
         try:
-            await self._pause_unowned_computer_sessions()
+            await self._end_unowned_computer_sessions()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -15395,7 +15450,7 @@ class ChatManager:
                 self.__dict__["_unowned_session_sweep_ticks"] = ticks % _UNOWNED_SESSION_SWEEP_EVERY_TICKS
                 if ticks == _UNOWNED_SESSION_SWEEP_EVERY_TICKS:
                     try:
-                        await self._pause_unowned_computer_sessions()
+                        await self._end_unowned_computer_sessions()
                     except Exception:
                         logger.exception("reaper: unowned computer session sweep failed; continuing")
                 paused_cutoff = now - timedelta(seconds=self._config.paused_ttl_seconds)

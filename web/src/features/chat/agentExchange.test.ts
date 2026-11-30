@@ -101,6 +101,20 @@ describe('exchangePlan', () => {
     ).toEqual([['q1'], ['t1'], ['q2']])
   })
 
+  it('names an agent addressed by its id only once the send resolves it', () => {
+    const sending: ToolPart = {
+      ...sent('t1', 'Hi'),
+      state: 'input-available',
+      args: { to: '1e1efa2d-9126-5157-afef-a11ab1986b07', message: 'Hi' },
+      result: undefined,
+    }
+    const plan = exchangePlan([assistant('m1', [sending])])
+    const agent = plan[0]?.rowsAt?.get('t1')?.agent
+    expect(agent?.id).toBe('1e1efa2d-9126-5157-afef-a11ab1986b07')
+    expect(agent?.name.trim()).not.toBe('')
+    expect(agent?.name).not.toContain('1e1efa2d')
+  })
+
   it('leaves a refused message as an ordinary step', () => {
     const refused: ToolPart = {
       ...sent('t1', 'Hi'),
