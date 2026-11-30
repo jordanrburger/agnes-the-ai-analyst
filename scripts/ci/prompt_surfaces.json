@@ -169,7 +169,7 @@
       ]
     },
     {
-      "path": "app/initial_workspace_default/.claude/skills/*/SKILL.md",
+      "path": "app/initial_workspace_default/.claude/skills/**/*.md",
       "kind": "skill",
       "flows": [
         "onboarding",
@@ -235,7 +235,7 @@
       ]
     },
     {
-      "path": "src/_bundled_seed/workspace/.claude/skills/*/SKILL.md",
+      "path": "src/_bundled_seed/workspace/.claude/skills/**/*.md",
       "kind": "skill",
       "flows": [
         "onboarding",
@@ -345,9 +345,9 @@
         "monitoring"
       ],
       "symbols": [
-        "MONITORING_TOOL_NAMES"
+        "register_monitoring_tools"
       ],
-      "note": "tool names in MONITORING_TOOL_NAMES"
+      "note": "tool docstrings in register_monitoring_tools"
     },
     {
       "path": "app/agent_avatar_ai.py",
@@ -676,6 +676,88 @@
       ],
       "symbols": [
         "SYSTEM_PROMPT"
+      ]
+    },
+    {
+      "path": "src/corporate_memory/signal_prompt.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "memory"
+      ],
+      "symbols": [
+        "system_prompt"
+      ]
+    },
+    {
+      "path": "src/corporate_memory/personal_signal_prompt.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "memory"
+      ],
+      "symbols": [
+        "personal_system_prompt"
+      ]
+    },
+    {
+      "path": "src/corporate_memory/promotion_prompt.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "memory"
+      ],
+      "symbols": [
+        "promotion_system"
+      ]
+    },
+    {
+      "path": "src/corporate_memory/improvement_prompt.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "memory"
+      ],
+      "symbols": [
+        "system_prompt",
+        "build_decision_prompt"
+      ]
+    },
+    {
+      "path": "src/corporate_memory/check_drafting.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "memory"
+      ],
+      "symbols": [
+        "system_prompt"
+      ]
+    },
+    {
+      "path": "app/chat/copilot_background_tools.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "agent_run",
+        "tool_calling"
+      ],
+      "symbols": [
+        "PROMPT"
+      ]
+    },
+    {
+      "path": "src/voice/prompt.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "chat_answer"
+      ],
+      "symbols": [
+        "compose_voice_instruction"
+      ]
+    },
+    {
+      "path": "src/voice/outbound_prompt.py",
+      "kind": "feature_prompt",
+      "flows": [
+        "agent_run"
+      ],
+      "symbols": [
+        "compose_instruction"
       ]
     },
     {
