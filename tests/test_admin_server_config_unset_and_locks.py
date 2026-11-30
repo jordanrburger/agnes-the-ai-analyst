@@ -7,16 +7,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from app.api.admin import _EDITABLE_SECTIONS, _SECTIONS_REFUSING_LOCKED_SWITCHES
 from app.switches import SWITCHES
 
-LOCKED_SECTION_SWITCHES = {
-    s.name: s
-    for s in SWITCHES
-    if not s.editable
-    and s.config_keys
-    and (s.config_keys[0] not in _EDITABLE_SECTIONS or s.config_keys[0] in _SECTIONS_REFUSING_LOCKED_SWITCHES)
-}
+LOCKED_SECTION_SWITCHES = {s.name: s for s in SWITCHES if not s.editable and s.config_keys}
 
 
 def _auth(seeded_app) -> dict:

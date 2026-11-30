@@ -5496,8 +5496,6 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
     ),
 }
 
-_SECTIONS_REFUSING_LOCKED_SWITCHES: tuple[str, ...] = ("agents",)
-
 #: The leaves of each partially editable section that this editor shows and
 #: exports. Everything else in the section stays on disk (a save deep-merges)
 #: but is never sent to the form or into an export: the form posts back every
@@ -16201,11 +16199,7 @@ def update_server_config(
             status_code=400,
             detail=f"unknown section(s): {', '.join(unknown)}. Editable: {', '.join(_EDITABLE_SECTIONS)}",
         )
-    _refuse_locked_switch_sections(
-        request.sections,
-        sorted(set(request.sections) & set(_SECTIONS_REFUSING_LOCKED_SWITCHES)),
-        touched_only=True,
-    )
+    _refuse_locked_switch_sections(request.sections, sorted(request.sections), touched_only=True)
 
     # Danger-zone gate. The UI shows a confirmation dialog before posting
     # with confirm_danger=true; an API caller (CLI/script) has to pass it
