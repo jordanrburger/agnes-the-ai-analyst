@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { ApiError } from '../../api/errors'
-import { ConfirmAction, IndexBody, StateView, Timestamp } from '../../patterns'
+import { ConfirmAction, IndexBody, ResourceName, StateView, Timestamp } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { profileKeys, type MeProfileApi, type SetupTokenItem } from './api'
 
@@ -49,7 +49,17 @@ export function SetupBundlesBody({ api }: { api: MeProfileApi }) {
             {
               id: 'prefix',
               header: 'Bundle',
-              cell: (bundle) => <code>{bundlePrefix(bundle.id)}…</code>,
+              cell: (bundle) => (
+                <ResourceName
+                  title={`${bundlePrefix(bundle.id)}…`}
+                  meta={
+                    <span className="tw:whitespace-normal">
+                      Created <Timestamp value={bundle.created_at} />
+                    </span>
+                  }
+                  metaLines={2}
+                />
+              ),
             },
             {
               id: 'expires',
