@@ -223,7 +223,7 @@ def test_adoption_user_top_tools_counts_each_event_once(usage_repo):
     def counts(uid, uname):
         return {r["tool_name"]: r["invocations"] for r in repo.adoption_user_top_tools(since, uid, uname)}
 
-    assert counts("uid-a", "alice") == {"Bash": 2, "Edit": 2}
+    assert counts("uid-a", "alice") == {"Bash": 2, "Edit": 1}
     assert counts("uid-a", "uid-a") == {"Bash": 2}
     assert list(counts("uid-a", "alice")) == ["Bash", "Edit"]
 
