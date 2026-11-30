@@ -117,6 +117,8 @@ def _stack_denial(
 
     if is_internal_table(table_id):
         from connectors.internal.registry import (
+            PEOPLE_PACKAGE_SLUG,
+            PEOPLE_TABLE_IDS,
             USAGE_PACKAGE_SLUG,
             internal_table_available,
         )
@@ -143,6 +145,14 @@ def _stack_denial(
         channel_hint = channel_refusal_hint(user)
         if channel_hint:
             return TableDenial("internal_not_granted", channel_hint, table_id)
+        if table_id in PEOPLE_TABLE_IDS:
+            return TableDenial(
+                "internal_not_granted",
+                f"Table '{table_id}' is not in your stack. Ask an admin to grant you the "
+                f"'{PEOPLE_PACKAGE_SLUG}' Data Package that carries it. It is queryable "
+                f"server-side only (`agnes query`), never synced to your laptop.",
+                table_id,
+            )
         return TableDenial(
             "internal_not_granted",
             f"Table '{table_id}' is not in your stack. It carries your own "
@@ -366,9 +376,9 @@ def can_access_table(
     from src.table_retirement import retirement_of
 
     if isinstance(user, PRINCIPAL_TYPES):
-        from connectors.internal.access import is_internal_table, is_switch_gated
+        from connectors.internal.access import is_internal_table, withheld_from_sessions
 
-        if is_switch_gated(table_id):
+        if withheld_from_sessions(table_id):
             return False
 
         # Deliberate carve-out (spec §2) for the CHAT principals (co-session
@@ -678,16 +688,16 @@ def get_accessible_tables(
     retired = retired_table_ids()
     if isinstance(user, PRINCIPAL_TYPES):
         from app.resource_types import ResourceType
-        from connectors.internal.access import INTERNAL_TABLES, is_switch_gated
+        from connectors.internal.access import INTERNAL_TABLES, withheld_from_sessions
 
         result = [
             t
             for t in user.intersection.get(ResourceType.TABLE.value, frozenset())
-            if not is_switch_gated(t) and t not in retired
+            if not withheld_from_sessions(t) and t not in retired
         ]
         if getattr(user, "internal_tables_reachable", False):
             for t in INTERNAL_TABLES:
-                if not is_switch_gated(t.registry_id) and t.registry_id not in result:
+                if not withheld_from_sessions(t.registry_id) and t.registry_id not in result:
                     result.append(t.registry_id)
         return result
 

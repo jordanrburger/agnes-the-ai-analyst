@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0693_directory_absences_view",
+    "0694_absences_view_people",
+    "0695_absences_view_one_account"
+  ],
+  "stamp": "0696_document_reader_access"
+}

@@ -2272,17 +2272,6 @@ async def lifespan(app):
 
         ensure_pg_at_head()
 
-    try:
-        from connectors.internal.registry import (
-            ensure_internal_package_seeded,
-            ensure_internal_tables_registered,
-        )
-
-        newly_registered_internal = ensure_internal_tables_registered()
-        ensure_internal_package_seeded(newly_registered=newly_registered_internal)
-    except Exception:
-        logger.exception("internal data-source seed failed; continuing")
-
     from src.db_pg import seed_lease
 
     with seed_lease():
@@ -2317,6 +2306,18 @@ async def lifespan(app):
             _ug_repo.ensure_system_strict(SYSTEM_SUPER_ADMIN_GROUP, "System: super admins")
         except Exception as e:
             logger.warning("Could not seed system groups: %s", e)
+
+        try:
+            from connectors.internal.registry import (
+                ensure_internal_package_seeded,
+                ensure_internal_tables_registered,
+            )
+
+            await asyncio.to_thread(
+                lambda: ensure_internal_package_seeded(newly_registered=ensure_internal_tables_registered())
+            )
+        except Exception:
+            logger.exception("internal data-source seed failed; continuing")
 
         # Seed the chat resource grant for Everyone on first boot. Chat
         # visibility is gated on an EXPLICIT grant (app.web.router::
