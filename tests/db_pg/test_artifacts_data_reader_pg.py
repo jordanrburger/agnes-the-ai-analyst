@@ -974,6 +974,7 @@ def test_a_progressive_refresh_publishes_each_entry_and_calls_nothing_once_its_r
 
     monkeypatch.setattr(runs, "_ACTIVE", {})
     monkeypatch.setattr(runs, "_RUNS", runs.OrderedDict())
+    monkeypatch.setattr(runs, "_EXECUTING", {})
     now = [1000.0]
     monkeypatch.setattr(runs, "time", SimpleNamespace(monotonic=lambda: now[0]))
     monkeypatch.setattr("src.artifacts.live_data._viewer_query_concurrency", lambda: (1, 8))
@@ -1006,11 +1007,15 @@ def test_a_progressive_refresh_publishes_each_entry_and_calls_nothing_once_its_r
     now[0] += runs.LEASE_S + 1
     returned = client.post(f"/p/{share}/data/refresh?progressive=1", headers=token)
     assert returned.status_code == 202 and returned.json()["run_id"] != started.json()["run_id"]
+    assert set(runs._EXECUTING) == {started.json()["run_id"], returned.json()["run_id"]}
     second.set()
     ended = client.get(f"{poll}?after=1", headers=token).json()
     while ended["status"] == "running" and time.monotonic() < deadline:
         ended = client.get(f"{poll}?after=1", headers=token).json()
     assert ended["status"] == "stopped"
+    while runs._EXECUTING and time.monotonic() < deadline:
+        client.get(f"{poll}?after=2", headers=token)
+    assert runs._EXECUTING == {}
     assert called == ["q0", "q1"]
     assert client.get(f"/p/{share}/data/q1", headers=token).json()["rows"] == [[2]]
     assert client.get(f"/p/{share}/data/q0", headers=token).json()["rows"] == [[1]]

@@ -25,6 +25,7 @@ _META = ("generation", "refreshed", "refreshed_at", "next_allowed_at")
 
 _LOCK = threading.Lock()
 _ACTIVE: dict[tuple, ViewerRun] = {}
+_EXECUTING: dict[str, ViewerRun] = {}
 _RUNS: OrderedDict[str, ViewerRun] = OrderedDict()
 
 
@@ -189,6 +190,7 @@ def _prune(now: float) -> None:
 
 def _release(run: ViewerRun) -> None:
     with _LOCK:
+        _EXECUTING.pop(run.id, None)
         if _ACTIVE.get(run.key) is run:
             del _ACTIVE[run.key]
 
@@ -201,11 +203,12 @@ def start(ctx: Any, live: Any, request: Any) -> ViewerRun | None:
         running = _ACTIVE.get(key)
         if running is not None and running.join():
             return running
-        mine = sum(1 for other in _ACTIVE.values() if other.reader_id == ctx.user_id and other.key != key)
-        if len(_ACTIVE) >= MAX_ACTIVE or mine >= MAX_ACTIVE_PER_READER:
+        mine = sum(1 for other in _EXECUTING.values() if other.reader_id == ctx.user_id)
+        if len(_EXECUTING) >= MAX_ACTIVE or mine >= MAX_ACTIVE_PER_READER:
             return None
         run = ViewerRun(id=uuid4().hex, key=key, reader_id=ctx.user_id, lease_until=now + LEASE_S)
         _ACTIVE[key] = run
+        _EXECUTING[run.id] = run
         _RUNS[run.id] = run
     watch = _Watch(run, ctx, live, request)
     context = contextvars.copy_context()

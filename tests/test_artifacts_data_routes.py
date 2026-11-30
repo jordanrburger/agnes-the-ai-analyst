@@ -478,6 +478,7 @@ def runs(monkeypatch):
 
     monkeypatch.setattr(viewer_refresh_runs, "_ACTIVE", {})
     monkeypatch.setattr(viewer_refresh_runs, "_RUNS", viewer_refresh_runs.OrderedDict())
+    monkeypatch.setattr(viewer_refresh_runs, "_EXECUTING", {})
     return viewer_refresh_runs
 
 
