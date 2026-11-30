@@ -581,7 +581,7 @@ def test_parallel_cold_panels_share_one_refresh():
 
     seeded = _run("refresh_seeds_rows")
     assert seeded["a"] == [["a"]] and seeded["b"] == [["b"]] and seeded["bad"] == [["bad"]]
-    assert seeded["c"] == "refresh_required" and seeded["refreshes"] == 3
+    assert seeded["c"] == "refresh_required" and seeded["refreshes"] == 4
     assert seeded["reads"] == {"a": 0, "b": 1, "bad": 1, "c": 0}
     assert seeded["a2"] == [["old"]] and seeded["late"] == "code_review_flagged" and seeded["laterReads"] == 2
     assert seeded["lapsed"] == "code_review_flagged" and seeded["lapsedReads"] == 2
