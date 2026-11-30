@@ -132,6 +132,13 @@ export function SettledConflictNote({ proposal }: { proposal: Proposal }) {
 }
 
 export function settledConflictSection(proposal: Proposal, current: Item | null): DetailSection {
+  const applied = proposal.status === 'applied'
+  const kept = applied
+    ? proposal.statement
+    : current?.status === 'active'
+      ? current.statement
+      : null
+  const itemId = applied ? (proposal.effects?.result?.item_id ?? current?.id) : current?.id
   return {
     id: 'statement',
     title: 'Statement',
@@ -139,17 +146,16 @@ export function settledConflictSection(proposal: Proposal, current: Item | null)
       <FactList
         layout="columns"
         facts={[
-          {
-            label: 'In the Brain now',
-            value: <StatementBody statement={current?.statement ?? proposal.statement} />,
-          },
-          ...(proposal.status === 'rejected'
-            ? [{ label: 'Not kept', value: <StatementBody statement={proposal.statement} /> }]
+          ...(kept !== null
+            ? [{ label: 'In the Brain now', value: <StatementBody statement={kept} /> }]
             : []),
+          ...(applied
+            ? []
+            : [{ label: 'Not kept', value: <StatementBody statement={proposal.statement} /> }]),
         ]}
       />
     ),
-    footer: current ? <AppLink href={itemPath(current.id)}>Open the item</AppLink> : undefined,
+    footer: itemId ? <AppLink href={itemPath(itemId)}>Open the item</AppLink> : undefined,
   }
 }
 
@@ -168,7 +174,12 @@ function settleForm(state: ConflictState, onSettle: Settle): FormSection {
         disabled: !state.canSettle,
         options: conflictOptions(state.sides),
       },
-      { kind: 'multiline', name: 'rationale', label: 'Why (optional)', maxLength: 4000 },
+      {
+        kind: 'multiline',
+        name: 'rationale',
+        label: 'Why (optional)',
+        maxLength: state.viaRequest ? 4000 : 2000,
+      },
     ],
     values: { memory_conflict_choice: '', rationale: '' },
     submitLabel: 'Confirm',

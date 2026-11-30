@@ -643,7 +643,8 @@ class MemoryProposalOut(MemoryProposalSummaryOut):
         None,
         description="For a contradiction, the decision request filed for it (origin `memory_conflict`): the open one, "
         "else the latest. Settle it with `POST /api/decision-requests/{request_id}/decision` and "
-        "`memory_conflict_choice`. Null for any other proposal or when none was filed.",
+        "`memory_conflict_choice`. Null for any other proposal, when none was filed, or when the caller may not "
+        "see the request.",
     )
 
 
@@ -1666,6 +1667,7 @@ def _proposal(
                 "evidence_withheld": True,
                 "evidence_summary": _evidence_summary(rows, evidence),
                 "verification": _verification(latest, reviewer),
+                "conflict_request": _conflict_request(row, reviewer),
             }
         )
     names = _user_names(
@@ -1694,19 +1696,23 @@ def _proposal(
             "evidence": _evidence_list(rows, names, reviewer),
             "verification": _verification(latest, reviewer),
             "topic_findings": _teaching_findings(rows),
-            "conflict_request": _conflict_request(row),
+            "conflict_request": _conflict_request(row, reviewer),
         }
     )
 
 
-def _conflict_request(row: dict[str, Any]) -> ProposalConflictRequestOut | None:
+def _conflict_request(row: dict[str, Any], reviewer: _Reviewer) -> ProposalConflictRequestOut | None:
+    from src.company_decisions.requests import can_see, caller_for
+
     if not is_conflict(row):
         return None
     try:
         found = decision_requests_repo().memory_conflict_for(row["id"])
     except RequiresPostgresBackend:
         return None
-    return ProposalConflictRequestOut(id=found["id"], status=found["status"]) if found else None
+    if found is None or not can_see(caller_for(reviewer.user, person_credential=True, via="web"), found):
+        return None
+    return ProposalConflictRequestOut(id=found["id"], status=found["status"])
 
 
 def _evidence_summary(rows: Sequence[dict[str, Any]], counts: Mapping[str, Any]) -> MemoryEvidenceSummaryOut:

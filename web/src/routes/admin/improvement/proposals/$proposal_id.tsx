@@ -87,6 +87,14 @@ export const Route = createFileRoute('/admin/improvement/proposals/$proposal_id'
 
 type Dialog = 'approve' | 'reject' | 'edit' | 'retarget' | 'promote' | 'merge' | 'pass' | null
 
+const settleErrorText = (error: unknown): string => {
+  const code = errorCode(error as Error)
+  if (code === STATEMENT_CHANGED)
+    return 'Someone changed the new statement meanwhile. Read it again before you pick.'
+  if (code === PROPOSAL_NOT_OPEN) return 'Someone settled this already. Showing its current state.'
+  return requestErrorText(error)
+}
+
 const decisionMessage = (
   decision: Decision,
   before: Proposal | undefined,
@@ -251,13 +259,17 @@ function ProposalRoute() {
     try {
       if (requestId && conflict?.viaRequest)
         await requests.decide(requestId, { memory_conflict_choice: choice, rationale: why })
-      else
-        await client.decide(
-          proposal_id,
-          choice === 'new' ? { decision: 'approve', note: why } : { decision: 'reject', note: why },
-        )
+      else if (choice === 'new')
+        await client.decide(proposal_id, {
+          decision: 'approve',
+          note: why,
+          expected_statement: proposal.data?.statement,
+          expected_title: proposal.data?.title,
+        })
+      else await client.decide(proposal_id, { decision: 'reject', note: why })
     } catch (error) {
-      throw new Error(requestErrorText(error), { cause: error })
+      void refresh()
+      throw new Error(settleErrorText(error), { cause: error })
     }
     toast(
       choice === 'new'
