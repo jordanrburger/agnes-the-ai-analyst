@@ -96,7 +96,7 @@ from src.ingest.embeddings import (
 from src.repositories import corpus_chunks_repo, corpus_files_repo
 from src.search.ontology_map import active_expansions
 from src.search.words import words as _tokenize
-from src.source_links import source_urls_for_files
+from src.source_links import source_details_for_files
 
 if TYPE_CHECKING:
     from src.search.scope import RetrievalScope
@@ -489,10 +489,12 @@ def rank_chunks(
         lex_content = _lexical_scores(content_terms, texts)
         min_lexical = _float_setting("min_lexical", _DEFAULT_MIN_LEXICAL)
         min_cosine = _float_setting("min_cosine", builtin_min_cosine() if builtin_vectors else default_min_cosine())
-        if q_vec is None:
-            relevant = [lex_content[i] > 0 for i in range(len(chunks))]
-        else:
-            relevant = [lex_content[i] >= min_lexical or vec_raw[i] >= min_cosine for i in range(len(chunks))]
+        relevant = [
+            lex_content[i] >= min_lexical or vec_raw[i] >= min_cosine
+            if q_vec is not None and ch.get("embedding")
+            else lex_content[i] > 0
+            for i, ch in enumerate(chunks)
+        ]
     else:
         relevant = [lex_raw[i] > 0 or vec_raw[i] > 0 for i in range(len(chunks))]
     scored = [(fused[i], ch) for i, ch in enumerate(chunks) if relevant[i] and (lex_raw[i] > 0 or vec_raw[i] > 0)]
@@ -1135,13 +1137,14 @@ def _search_with_meta(
             body_unavailable=body_timed_out and not body_chunks,
         )
 
-    source_urls = source_urls_for_files(scope, (ch.get("file_id") for _score, ch in top))
+    sources = source_details_for_files(scope, (ch.get("file_id") for _score, ch in top))
     reserved = reserved_collection_ids() if not pilot and scope.managed_documents and top else frozenset()
     managed_chunk_ids = {ch["id"] for _, ch in top if pilot or ch.get("corpus_id") in reserved}
     current = scope.current_chunk_passages(sorted(managed_chunk_ids)) if managed_chunk_ids else {}
     results: list[dict[str, Any]] = []
     for score, ch in top:
         filename = _filename(ch.get("file_id"))
+        source = sources.get(ch.get("file_id") or "") or {}
         if ch.get("id") in managed_chunk_ids and current.get(ch["id"]) != (
             ch.get("text"),
             filename,
@@ -1154,8 +1157,11 @@ def _search_with_meta(
                 "corpus_id": ch.get("corpus_id"),
                 "file_id": ch.get("file_id"),
                 "filename": filename,
-                "source_url": source_urls.get(ch.get("file_id") or ""),
+                "source_url": source.get("url"),
+                "modified_at": source.get("modified_at"),
+                "modified_by": source.get("modified_by"),
                 "ordinal": ch.get("ordinal"),
+                "page": _page_of(ch.get("page")),
                 "section_path": ch.get("section_path"),
                 "text": ch.get("text"),
                 "score": round(float(score), 4),
@@ -1187,6 +1193,12 @@ def _search_with_meta(
     if ontology_terms:
         meta["ontology_terms"] = ontology_terms
     return meta
+
+
+def _page_of(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return None
+    return value
 
 
 def search_with_meta(

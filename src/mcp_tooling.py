@@ -462,7 +462,16 @@ def protect_knowledge_content(payload: dict, *, search: bool = False) -> dict:
                 **hit,
                 **{
                     field: fence_untrusted(hit[field])
-                    for field in (*SEARCH_TEXT_FIELDS, "filename", "path", "section_path", "section", "title", "name")
+                    for field in (
+                        *SEARCH_TEXT_FIELDS,
+                        "filename",
+                        "path",
+                        "section_path",
+                        "section",
+                        "title",
+                        "name",
+                        "modified_by",
+                    )
                     if isinstance(hit.get(field), str) and hit[field]
                 },
             }

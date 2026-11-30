@@ -2869,11 +2869,24 @@ def _install_agnes_cli(diagnostics: dict | None = None, *, expected_wheel_sha256
             _record_installed_cli(expected_wheel_sha256)
     except Exception as exc:
         print(f"agnes CLI install failed: {exc}", file=sys.stderr, flush=True)
-        if expected_wheel_sha256:
+        if expected_wheel_sha256 or _disk_full():
             raise RuntimeError("The expected CLI artifact could not be installed") from exc
     finally:
         if diagnostics is not None:
             diagnostics["wheel_install_ms"] = _elapsed_ms(installing_ns)
+
+
+_DISK_FULL_BYTES = 64 * 1024 * 1024
+
+
+def _disk_full() -> bool:
+    for path in (sys.prefix, _SANDBOX_WHEEL_DIR):
+        try:
+            if shutil.disk_usage(path).free < _DISK_FULL_BYTES:
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def _run_cli_install(selected: str) -> None:
@@ -5932,12 +5945,17 @@ async def amain() -> None:
         # `pip install --no-deps <uploaded wheel>` — it hits no network and
         # needs no broker. The relay only has to be up before the AGENT
         # subprocess spawns (`claude`, `agnes mcp`), which come further below.
-        _install_agnes_cli(
-            copilot_diagnostics,
-            expected_wheel_sha256=(
-                arguments.expected_cli_wheel_sha256 if os.environ.get("AGNES_HARNESS") == "copilot" else None
-            ),
-        )
+        try:
+            _install_agnes_cli(
+                copilot_diagnostics,
+                expected_wheel_sha256=(
+                    arguments.expected_cli_wheel_sha256 if os.environ.get("AGNES_HARNESS") == "copilot" else None
+                ),
+            )
+        except Exception:
+            if os.environ.get("AGNES_ON_COMPUTER") == "1" and _disk_full():
+                _emit({"type": "error", "kind": "computer_disk_full"})
+            raise
         # Now start the in-sandbox loopback relay and repoint this process's env
         # at it, before any CLI/MCP agent subprocess spawn — the real agent
         # loop's `claude` spawn and `_agnes_mcp_servers()`'s `agnes mcp` spawn

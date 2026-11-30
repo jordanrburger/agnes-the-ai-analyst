@@ -11424,6 +11424,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "scan_ocr": {
+            "kind": "object",
+            "hint": "Reading PDFs that have no text layer with the vision model.",
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "scan_ocr", "enabled"), True),
+                    "hint": (
+                        "On by default where a model credential exists. Turning this off sends no scanned page to "
+                        "the model provider. Read on every file; no restart required."
+                    ),
+                },
+            },
+        },
         "schedule": {
             "kind": "string",
             "default": "",
@@ -12715,22 +12729,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The streamable MCP endpoint trusts a signed identity assertion from an identity-aware edge proxy "
                 "(configured in the mcp_edge_identity section) and serves that caller the tools of its account, "
                 "narrowed by the tool allowlist. OFF by default. Takes effect on the next request."
-            ),
-        },
-        "inline_agent_output": {
-            "kind": "bool",
-            "default": _flag_default("features", "inline_agent_output", False),
-            "hint": (
-                "Agent work in the main chat: your own agent's side panel on the Agents page opens closed with no "
-                "Runs tab, and run details show in the chat. OFF by default. Takes effect on the next page load."
-            ),
-        },
-        "compact_agent_panel": {
-            "kind": "bool",
-            "default": _flag_default("features", "compact_agent_panel", False),
-            "hint": (
-                "Compact agent panel: a narrow, hideable column of small collapsible cards beside the agent's chat; "
-                "settings save as you leave the field, with Undo. OFF by default. Takes effect on the next page load."
             ),
         },
         "simple_agents_list": {
@@ -15513,6 +15511,10 @@ def _feature_flags_inventory() -> list[dict[str, Any]]:
             # reports "off/default" while the running instance has the flag
             # on via ``experience: redesign``.
             default_val = preset_flag_default(flag.name) if flag.name in PRESET_COUPLED_FLAGS else flag.default
+            if flag.name == "scan_ocr" and not _flag_source(flag):
+                from src.ingest.scan_ocr import scan_ocr_enabled
+
+                default_val = scan_ocr_enabled()
             effective = feature_enabled_with_legacy(*flag.config_keys, env_var=flag.env_var, default=default_val)
             source = _flag_source(flag)
             if not source:

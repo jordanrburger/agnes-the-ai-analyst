@@ -143,7 +143,7 @@ from connectors.sharepoint.shard_plan import (
     bundle_whole_scope_shards,
     compute_shard_plan,
 )
-from connectors.sharepoint.source_link import item_modified_at, item_source_url, sync_source_url
+from connectors.sharepoint.source_link import item_modified_at, item_source_fields, sync_source_url
 from src.repositories.extraction_runs_pg import PARTIAL_SHARD_RERUN_KEY
 
 logger = logging.getLogger(__name__)
@@ -3449,8 +3449,7 @@ class _Ingestor:
         markdown: str,
         source_sha256: str,
         image_count: int = 0,
-        source_url: str | None = None,
-        modified_at: datetime | None = None,
+        **source: Any,
     ) -> Tuple[str, bool]:
         from src.ingest.source_sync import IncomingDocument, IngestRejected
 
@@ -3459,8 +3458,7 @@ class _Ingestor:
             path=path,
             filename=filename,
             markdown=markdown,
-            source_url=source_url,
-            modified_at=modified_at,
+            **source,
             image_count=image_count,
             source_sha256=source_sha256,
         )
@@ -3485,13 +3483,12 @@ class _Ingestor:
         stable_id: str,
         path: str,
         filename: str,
-        source_url: str | None = None,
-        modified_at: datetime | None = None,
+        **source: Any,
     ) -> bool:
         file_id = self._sources_repo.resolve(collection_id, stable_id)
         if not file_id:
             return False
-        sync_source_url(self._sources_repo, corpus_file_id=file_id, source_url=source_url, modified_at=modified_at)
+        sync_source_url(self._sources_repo, corpus_file_id=file_id, **source)
         from src.repositories import corpus_files_repo
 
         repo = corpus_files_repo()
@@ -5385,8 +5382,7 @@ async def _process_item(
                     stable_id=stable_id,
                     path=rename_path,
                     filename=rename_filename,
-                    source_url=item_source_url(item, anonymize=ctx.anonymize),
-                    modified_at=item_modified_at(item),
+                    **item_source_fields(item, anonymize=ctx.anonymize),
                 )
                 if rename_path is not None
                 else False
@@ -5622,8 +5618,7 @@ async def _process_item(
                 markdown=prepared.markdown,
                 source_sha256=prepared.source_sha256,
                 image_count=prepared.image_count,
-                source_url=item_source_url(item, anonymize=ctx.anonymize),
-                modified_at=item_modified_at(item),
+                **item_source_fields(item, anonymize=ctx.anonymize),
             )
         except Exception as exc:  # noqa: BLE001 — one file's ingest, not the run
             status_code = getattr(exc, "status_code", None)

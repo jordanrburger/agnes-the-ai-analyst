@@ -1,0 +1,2 @@
+### Fixed
+- **Take control now shows the computer's screen in an agent's conversation on the Agents page.** When an agent asked for your hand (a captcha, a sign-in) and you took control, only the "You have the screen" toast appeared and the screen was nowhere to be found, on a phone and with the compact agent panel. The conversation now opens its Computer pane on Take control, every time it is pressed, and its header has a Computer button to open the screen at any time, as in Chats.

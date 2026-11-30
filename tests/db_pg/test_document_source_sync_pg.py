@@ -908,16 +908,16 @@ def test_reader_publication_is_revision_bound_and_cannot_reopen_revoked_access(
         assert retrieval.search_with_meta(scope, "dissimilar vocabulary", document_pilot=True)["results"] == []
     assert publish(readers.begin_refresh("source", "second", "subject-two"), [second_file])
 
-    source_urls = retrieval.source_urls_for_files
+    source_details = retrieval.source_details_for_files
 
     def revoked_before_citation(scope, file_ids):
         readers.revoke("source", "second")
-        return source_urls(scope, file_ids)
+        return source_details(scope, file_ids)
 
     broad = replace(scope, narrow_to=None)
     assert retrieval.search_with_meta(broad, "common")["results"]
     with monkeypatch.context() as context:
-        context.setattr(retrieval, "source_urls_for_files", revoked_before_citation)
+        context.setattr(retrieval, "source_details_for_files", revoked_before_citation)
         assert retrieval.search_with_meta(broad, "common")["results"] == []
     assert publish(readers.begin_refresh("source", "second", "subject-two"), [second_file])
 
@@ -1927,6 +1927,8 @@ def test_confluence_initial_bind_refuses_another_owners_private_collection(seede
     allowed = client.post(url, json={**binding, "config": {**config, "collection_id": owned}}, headers=headers)
     assert allowed.status_code == 201, allowed.text
     assert allowed.json()["config"]["collection_id"] == owned
+
+
 def test_uploaded_and_synced_documents_share_one_index_and_never_cross_a_readers_collections(
     pg_engine_at_head, monkeypatch, tmp_path
 ):

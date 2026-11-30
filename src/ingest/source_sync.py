@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from src.source_links import is_older_revision, safe_source_url, sync_source_url
+from src.source_links import is_older_revision, safe_source_person, safe_source_url, sync_source_url
 
 if TYPE_CHECKING:
     from src.ingest.table_evidence import TableEvidence
@@ -30,6 +30,7 @@ class IncomingDocument:
     markdown: str
     source_url: str | None = None
     modified_at: datetime | None = None
+    modified_by: str | None = None
     image_count: int = 0
     source_sha256: str | None = None
     table_evidence: TableEvidence | None = None
@@ -180,6 +181,7 @@ class CollectionSink:
                     corpus_file_id=file_id,
                     source_url=safe_source_url(document.source_url),
                     modified_at=document.modified_at,
+                    modified_by=safe_source_person(document.modified_by),
                 )
                 if needs_processing and replacing_atomically:
                     self._index(file_id, filename, document)

@@ -148,9 +148,13 @@ def validate_evidence_filter(field: str | None, values: Sequence[str] | None) ->
         raise ValueError("selecting records requires where_field and where_values")
     if not _NAME.fullmatch(field):
         raise ValueError("invalid evidence filter column name")
-    if isinstance(values, str) or not 0 < len(values) <= MAX_WHERE_VALUES or any(
-        not 0 < len(value) <= MAX_WHERE_VALUE_CHARS or value.strip() != value or not value.isprintable()
-        for value in values
+    if (
+        isinstance(values, str)
+        or not 0 < len(values) <= MAX_WHERE_VALUES
+        or any(
+            not 0 < len(value) <= MAX_WHERE_VALUE_CHARS or value.strip() != value or not value.isprintable()
+            for value in values
+        )
     ):
         raise ValueError("invalid evidence filter values")
 

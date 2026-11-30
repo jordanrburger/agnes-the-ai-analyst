@@ -32,6 +32,7 @@ import {
   matchesAllTerms,
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
+import { enterpriseSections, type EnterpriseState } from './claudeEnterprise'
 
 import {
   meActivityApi,
@@ -66,6 +67,7 @@ export interface ActivityContext {
   onDaysChange: (days: number) => void
   onRhythmChange: (metric: RhythmMetric) => void
   onViewChange: (view: RecordView) => void
+  enterprise: EnterpriseState
 }
 
 const RECORD_LABELS: Record<RecordView, string> = {
@@ -1225,6 +1227,7 @@ export function activitySections(summary: ActivitySummary, ctx: ActivityContext)
   const skills = summary.skills ? skillsSections(summary.skills, summary.days) : []
   return [
     ...sections,
+    ...enterpriseSections(ctx.enterprise),
     ...board,
     ...skills,
     {

@@ -376,24 +376,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="inline_agent_output",
-        purpose="rollout",
-        issue=6766,
-        introduced="2026-11-06",
-        config_keys=("features", "inline_agent_output"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Agent work stays in the main chat: on the Agents page the side panel opens closed, has no Runs tab, "
-            "and run details show in the chat; run history stays on the agent's schedules and in admin. Off: the "
-            "Runs tab works as before."
-        ),
-    ),
-    Switch(
         name="agent_first_prompts",
         purpose="rollout",
         issue=6788,
@@ -409,25 +391,6 @@ SWITCHES: tuple[Switch, ...] = (
             "An agent you have not talked to yet opens with its greeting (or one line on what it does) and "
             "suggested first prompts from the data it reaches, instead of an empty page. Off: the empty page. "
             "Read on every page load."
-        ),
-    ),
-    Switch(
-        name="compact_agent_panel",
-        purpose="rollout",
-        issue=6793,
-        introduced="2026-11-07",
-        config_keys=("features", "compact_agent_panel"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "The agent's side panel on the Agents page becomes a narrow column of small cards you can collapse, "
-            "each shown only once it has something in it: about the agent, what it works with, its activity, work "
-            "in progress, outputs, schedule and spending. About fields save as you leave them, with Undo. "
-            "Off: the wider tabbed panel. Read on every page load."
         ),
     ),
     Switch(
@@ -557,7 +520,7 @@ SWITCHES: tuple[Switch, ...] = (
             "sharing, spending, voice calls, approval level, pause, copy, template, delete; `agent_settings_get` reads "
             "them), and `agent_secret_offer` shows a card whose secure form takes the agent's tokens and secrets "
             "outside the chat."
-            " On an agent they own, a person also adds a connection by clicking: the chat box's + menu (Connection) and, with `compact_agent_panel`, the Works with card's Add open a picker of the registered services, and the chosen one shows the same connection card as the `connection_offer` tool."
+            " On an agent they own, a person also adds a connection by clicking: the chat box's + menu (Connection) and the Works with card's Add open a picker of the registered services, and the chosen one shows the same connection card as the `connection_offer` tool."
         ),
     ),
     Switch(
@@ -3200,6 +3163,22 @@ SWITCHES: tuple[Switch, ...] = (
             "selection. Enabled by default to preserve existing image search. Turning it "
             "off prevents image uploads from reaching the model provider and leaves them "
             "pending until transcription is enabled and they are reprocessed."
+        ),
+    ),
+    Switch(
+        name="scan_ocr",
+        purpose="kill",
+        config_keys=("extraction", "scan_ocr", "enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Read the pages of a PDF that has no text layer with the vision model, for uploads to collections "
+            "and SharePoint crawls. On when the instance has a model credential and nothing is set. Off, no page "
+            "is sent to a model: an uploaded scan is rejected and a crawled one is reported as empty."
         ),
     ),
     Switch(

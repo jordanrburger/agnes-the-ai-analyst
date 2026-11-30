@@ -1372,13 +1372,43 @@
     try {
       y = window.pageYOffset || (document.documentElement || {}).scrollTop || 0;
     } catch (err) { y = 0; }
-    post({ type: "pub-scroll", y: Number(y) || 0 });
+    var message = { type: "pub-scroll", y: Number(y) || 0 };
+    if (releaseNext) { message.settled = true; releaseNext = false; }
+    post(onPage(message));
   }
   window.addEventListener("scroll", function () {
     if (scrollTimer !== null) { return; }
     scrollTimer = bpLive && window.requestAnimationFrame ?
       window.requestAnimationFrame(reportScroll) : window.setTimeout(reportScroll, SCROLL_THROTTLE_MS);
   }, true);
+
+  var SETTLE_MS = 3000;
+  var SETTLE_STEP_MS = 100;
+  var SETTLE_STOPPERS = ["wheel", "touchstart", "keydown", "pointerdown", "hashchange"];
+  var stopSettling = function () {};
+  var releaseNext = false;
+  function scrollToSettled(y) {
+    stopSettling();
+    releaseNext = false;
+    var until = Date.now() + SETTLE_MS;
+    var timer = null;
+    function stop(timedOut) {
+      if (timer === null) { return; }
+      window.clearInterval(timer);
+      timer = null;
+      SETTLE_STOPPERS.forEach(function (name) { window.removeEventListener(name, stop, true); });
+      stopSettling = function () {};
+      releaseNext = timedOut !== true;
+    }
+    function step() {
+      if (Date.now() > until) { stop(true); return; }
+      if (Math.abs((window.pageYOffset || 0) - y) >= 2) { window.scrollTo(0, y); }
+    }
+    window.scrollTo(0, y);
+    SETTLE_STOPPERS.forEach(function (name) { window.addEventListener(name, stop, true); });
+    stopSettling = stop;
+    timer = window.setInterval(step, SETTLE_STEP_MS);
+  }
 
   var BP_SID = /^bs_[0-9a-f]{16}$/;
   var BP_MAX = 2000;
@@ -1634,6 +1664,7 @@
        nothing — unlike the reverse direction, which the parent validates. */
     var data = event.data;
     if (!data || typeof data !== "object") { return; }
+    if (data.type === "pub-anchor" || data.type === "pub-top" || data.type === "pub-reveal") { stopSettling(); }
     if (data.type === "pub-anchors") {
       lastAnchors = data.anchors || [];
       if (editing) { anchorsWaiting = true; } else { applyAnchors(lastAnchors); }
@@ -1687,7 +1718,8 @@
     }
     if (data.type === "pub-scroll-to" && event.source === window.parent && event.origin === ORIGIN &&
         typeof data.y === "number" && isFinite(data.y)) {
-      window.scrollTo(0, Math.max(0, data.y));
+      if (data.settle === true) { scrollToSettled(Math.max(0, data.y)); }
+      else { stopSettling(); window.scrollTo(0, Math.max(0, data.y)); }
     }
     if (data.type === "pub-active") { markActive(typeof data.tid === "string" ? data.tid : ""); }
     if (data.type === "pub-bp-report" && event.source === window.parent && event.origin === ORIGIN) {

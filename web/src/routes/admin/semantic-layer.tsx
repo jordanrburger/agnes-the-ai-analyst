@@ -26,6 +26,8 @@ import {
 import {
   coverageColumns,
   coverageSearchText,
+} from '../../features/admin-semantic-layer/coverageColumns'
+import {
   FEEDBACK_COLUMNS,
   feedbackSearchText,
   FINDING_COLUMNS,

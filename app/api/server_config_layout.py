@@ -3328,6 +3328,15 @@ FIELDS: dict[str, _Field] = {
         "On by default. Turning it off takes effect on the next image without a restart.",
         "control": "toggle",
     },
+    "extraction.scan_ocr.enabled": {
+        "label": "Read scanned PDFs with AI",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "basic",
+        "help": "Sends the pages of a PDF without a text layer to the configured AI provider, which costs money "
+        "per page. On by default where a model credential exists. Turning it off takes effect on the next file.",
+        "control": "toggle",
+    },
     "extraction.facts.enabled": {
         "label": "Extract facts from documents (deprecated)",
         "area": "knowledge",
@@ -4712,7 +4721,10 @@ FIELDS: dict[str, _Field] = {
         "control": "checks",
         "option_labels": {
             "sharepoint_documents": ["SharePoint with reader access", "Verified access to an approved folder"],
-            "google_drive_documents": ["Google Drive with reader access", "Verified access to folders and shared drives"],
+            "google_drive_documents": [
+                "Google Drive with reader access",
+                "Verified access to folders and shared drives",
+            ],
             "confluence": ["Confluence Cloud", "Pages and attachments in selected spaces"],
             "domino": ["HCL Domino", "Documents from a Domino REST view"],
         },
@@ -5366,25 +5378,6 @@ FIELDS: dict[str, _Field] = {
         "help": "With Okta reading memberships per group, every group the prefix finds is created right away, "
         "with no members yet, so it can be given access before anyone from it signs in. Members join on their "
         "next group sync. Off: a group appears when its first member is synced.",
-        "control": "toggle",
-    },
-    "features.inline_agent_output": {
-        "label": "Agent work in the main chat",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "The Agents page side panel opens closed and has no Runs tab, and run details show in the chat; "
-        "run history stays on the agent's schedules and in admin. Off by default.",
-        "control": "toggle",
-    },
-    "features.compact_agent_panel": {
-        "label": "Compact agent panel",
-        "area": "chat",
-        "group": "Chat",
-        "tier": "advanced",
-        "help": "Beside an agent's chat on the Agents page, a narrow panel of small cards you can collapse or hide: "
-        "about the agent, what it works with, activity, work in progress, outputs, schedule and spending. About "
-        "fields save as you leave them, with Undo. Off by default.",
         "control": "toggle",
     },
     "features.simple_agents_list": {
@@ -7524,7 +7517,7 @@ FIELDS: dict[str, _Field] = {
         "control": "number",
         "help": "From 0 to 1. A passage that has every query word once scores 0.5, so keep it below 0.5. "
         "Lower it if people miss documents they expect; raise it if unrelated results show up. "
-        "Only used while Hide weak search results is on.",
+        "A passage without a stored vector is kept when it has any content word of the query instead.",
     },
     "knowledge.retrieval.min_cosine": {
         "label": "Search: meaning a result must match",
@@ -7532,8 +7525,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Knowledge & memory",
         "tier": "advanced",
         "control": "number",
-        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up. "
-        "Only used while Hide weak search results is on.",
+        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up.",
     },
     "knowledge.packaging.max_chunks": {
         "label": "Largest collection to package",

@@ -34,10 +34,11 @@
     "0688_schedule_proposal_undo",
     "0689_workflow_human_task_parts",
     "0690_extraction_run_days",
-    "0691_document_reader_access",
-    "0692_document_reader_workbooks",
-    "0693_sharepoint_reader_binding",
-    "0694_search_fp_no_endpoint"
+    "0692_document_reader_access",
+    "0693_document_reader_workbooks",
+    "0694_sharepoint_reader_binding",
+    "0695_search_fp_no_endpoint",
+    "0691_source_modified_by"
   ],
-  "stamp": "0695_ontology_draft_questions"
+  "stamp": "0696_ontology_draft_questions"
 }

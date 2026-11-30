@@ -451,7 +451,13 @@ describe('Library page', () => {
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     await waitFor(() => expect(preview).toHaveFocus())
-    const row = within(found).getByText('The finance policy covers travel and expenses.')
+    const row = within(found).getByText(
+      (_, element) =>
+        element?.textContent === 'The finance policy covers travel and expenses.' &&
+        ![...element.children].some(
+          (child) => child.textContent === 'The finance policy covers travel and expenses.',
+        ),
+    )
     await userEvent.click(row)
     await screen.findByRole('dialog', { name: /Finance_policy_v2/ })
     await userEvent.keyboard('{Escape}')
