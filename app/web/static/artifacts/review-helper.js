@@ -595,7 +595,7 @@
         end = flat.parts[j].end;
       }
       if (start < 0 || end <= start || end - start > MAX_TWIN) { return false; }
-      var same = sameQuoteIn(flat.text.slice(start, end), quote);
+      var same = sameQuoteIn(flat.text.slice(start, end), quote, twins[t].getAttribute("lang"));
       if (same && !shownWithin(flat, start + same.start, start + same.end, twins[t])) { same = null; }
       if (same) {
         end = start + same.end;
@@ -618,9 +618,30 @@
     return true;
   }
 
+  function wordEdges(text, lang) {
+    if (!window.Intl || !Intl.Segmenter) { return null; }
+    var edges = {};
+    var segments;
+    try {
+      segments = new Intl.Segmenter(lang || undefined, { granularity: "word" }).segment(text);
+    } catch (err) {
+      segments = new Intl.Segmenter(undefined, { granularity: "word" }).segment(text);
+    }
+    for (var it = segments[Symbol.iterator](), step = it.next(); !step.done; step = it.next()) {
+      edges[step.value.index] = true;
+      edges[step.value.index + step.value.segment.length] = true;
+    }
+    return edges;
+  }
+
   function wordChar(ch) {
-    return !!ch && /[\p{L}\p{N}\p{M}]/u.test(ch) &&
-      !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(ch);
+    return !!ch && /[\p{L}\p{N}\p{M}]/u.test(ch);
+  }
+
+  function wholeWords(text, needle, at, end, edges) {
+    if (edges) { return !!edges[at] && !!edges[end]; }
+    if (wordChar(needle.charAt(0)) && wordChar(text.charAt(at - 1))) { return false; }
+    return !(wordChar(needle.charAt(needle.length - 1)) && wordChar(text.charAt(end)));
   }
 
   function shownWithin(flat, start, end, holder) {
@@ -639,14 +660,14 @@
     return true;
   }
 
-  function sameQuoteIn(text, quote) {
+  function sameQuoteIn(text, quote, lang) {
     var needle = quote.replace(/^\s+|\s+$/g, "");
     if (!needle) { return null; }
+    var edges = text.indexOf(needle) >= 0 ? wordEdges(text, lang) : null;
     var found = null;
     for (var at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
       var end = at + needle.length;
-      if (wordChar(needle.charAt(0)) && wordChar(text.charAt(at - 1))) { continue; }
-      if (wordChar(needle.charAt(needle.length - 1)) && wordChar(text.charAt(end))) { continue; }
+      if (!wholeWords(text, needle, at, end, edges)) { continue; }
       if (found) { return null; }
       found = { start: at, end: end };
     }

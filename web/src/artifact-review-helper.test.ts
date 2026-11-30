@@ -604,6 +604,16 @@ describe('artifact review helper bilingual documents', () => {
     expect(twins.map((m) => m.textContent).join('')).toBe('Agents')
   })
 
+  it('keeps the whole translation highlighted when the quote is part of a longer word written without spaces', () => {
+    showOnly('ja')
+    loadWithAnchors(
+      '<p><span lang="cs">Kamera カメラ je nová.</span><span lang="ja">カメラマンです。</span></p>',
+      [{ tid: 't1', exact: 'カメラ' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="ja"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('カメラマンです。')
+  })
+
   it('keeps the whole translation highlighted when the quote is only part of a word there', () => {
     showOnly('en')
     loadWithAnchors(
