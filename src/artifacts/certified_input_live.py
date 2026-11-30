@@ -554,12 +554,11 @@ def _commit(run: Run, query: Any, key: str, entry: dict, lines: list[str] | None
     ttl_s = max(1, run.ttl_s)
     carry = bool(entry.get("carry")) and live.keeps_last_good()
     entry = _without_carry(entry)
-    reachable = frozenset(_key(run.artifact, run.manifest, run.viewer, q.name) for q in input_queries(run.manifest))
-    reserve = functools.partial(
-        live.reserve_inline_result, reachable=reachable, release=functools.partial(_release, live)
-    )
     with live.data_repo.engine.begin() as conn:
         live.data_repo.lock_viewer_cache(conn, key)
+        reserve = functools.partial(
+            live.reserve_inline_result, reachable=_reachable(run, conn), release=functools.partial(_release, live)
+        )
         newer = _load(live, key)
         if newer is not None and str(newer.get("last_attempt_at") or "") > run.attempt:
             return newer
@@ -579,7 +578,7 @@ def _commit(run: Run, query: Any, key: str, entry: dict, lines: list[str] | None
                 entry = _without_carry(run.failed(failure, kept, {**evidence, "failed": True}))
                 lines, carry = None, live.keeps_last_good()
         if lines is None:
-            if carry and _retainable(newer):
+            if carry and _retainable(newer) and _bound_now(live, query, newer or {}, person_id(run.viewer)):
                 assert newer is not None
                 kept_entry = _carried(newer, entry)
                 live.cache.kv_set(key, _meta_json(kept_entry), ttl_s=_remaining_s(newer))
@@ -593,6 +592,16 @@ def _commit(run: Run, query: Any, key: str, entry: dict, lines: list[str] | None
         if newer is not None and newer.get("run_id") and newer.get("run_id") != entry.get("run_id"):
             live.cache.kv_delete(_rows_key(key, newer["run_id"]))
     return entry
+
+
+def _reachable(run: Run, conn: Any) -> frozenset[str] | None:
+    current = run.live.repo.get_in(conn, run.artifact["id"])
+    if current is None:
+        return None
+    mine = _key(run.artifact, run.manifest, run.viewer, "")
+    if _key(current, run.live.manifest(current), run.viewer, "") != mine:
+        return None
+    return frozenset(_key(run.artifact, run.manifest, run.viewer, q.name) for q in input_queries(run.manifest))
 
 
 def _release(live: Any, key: str) -> None:
