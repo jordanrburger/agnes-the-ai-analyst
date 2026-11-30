@@ -72,6 +72,14 @@ describe('reporterName', () => {
     expect(reporterEmail(row)).toBeUndefined()
   })
 
+  it('labels a missing user and keeps the automated reporter distinct', () => {
+    const missing = { ...row, created_by_email: null }
+    expect(reporterName(missing)).toBe('Deleted user')
+    expect(reporterName({ ...missing, created_by: 'system:session-analysis' })).toBe(
+      'Session analysis',
+    )
+  })
+
   it('keeps the connector poster over the account name', () => {
     const via = { connector_id: 'c1', name: 'Helpdesk' }
     const posted = {

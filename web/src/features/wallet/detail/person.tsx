@@ -373,8 +373,11 @@ export function personAside(record: PersonRecord): DetailSection[] {
               label: 'User ID',
               value: (
                 <span className="tw:inline-flex tw:items-center tw:gap-2">
-                  <code>{person.id}</code>
-                  <CopyButton value={person.id} label={`Copy user ID ${person.id}`} />
+                  {!person.deleted && <code>{person.id}</code>}
+                  <CopyButton
+                    value={person.id}
+                    label={person.deleted ? 'Copy user ID' : `Copy user ID ${person.id}`}
+                  />
                 </span>
               ),
             },

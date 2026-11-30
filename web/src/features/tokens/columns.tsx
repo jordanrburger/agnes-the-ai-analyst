@@ -1,4 +1,5 @@
 import { StatusMark, type Column } from '../../patterns'
+import { personLabel } from '../../patterns/personLabel'
 import { TOKEN_STATUS, computeStatus, fmtAbs, initialsFor, relTime, statusTooltip } from './status'
 import {
   AVATAR,
@@ -24,7 +25,7 @@ import type { AdminToken, TokenStatus } from './types'
 import { initialsAvatarsOn, PersonAvatar } from '../../patterns/PersonAvatar'
 
 export function ownerEmailOf(t: AdminToken): string {
-  return t.user_email || 'Deleted user'
+  return personLabel({ email: t.user_email, deleted: !t.user_email })
 }
 
 function StatusPill({ status }: { status: TokenStatus }) {

@@ -48,7 +48,9 @@ or an email address.
   and when its reporter replies.
 - [Issue reports](/admin/issues), for admins: every report, its conversation,
   its status and who holds it, searched by title, message, reporter or
-  number (`#42`).
+  number (`#42`). A report can keep the reporter name or email recorded when
+  it was filed. If only a removed account reference remains, the reporter
+  reads **Deleted user**.
 - [Issue triage](/admin/issues/triage), for admins: each team's open reports
   and oldest wait, the reports waiting for triage, and how often triage was
   unsure or failed. Its **Responder history** lists every move between teams

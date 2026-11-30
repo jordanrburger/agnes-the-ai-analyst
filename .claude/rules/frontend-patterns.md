@@ -217,6 +217,8 @@ chips row yet, so a list that needs one grows `IndexPage` as a pattern change
 instead of placing the chips itself. A feature does not build its own filter bar, and a
 design-system `Select` is not a list filter. The filter bars already in
 `web/src/features/` predate this rule; do not copy them.
+A named facet can set `valueInTitle` to show the raw values on hover when
+multiple options share a label.
 
 ## Design-system components, not page CSS
 

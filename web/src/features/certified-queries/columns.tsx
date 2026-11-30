@@ -5,6 +5,7 @@ import { certificationStatus } from './state'
 import type { CertifiedQuery } from './types'
 import { certifiedQueryPath } from './url'
 import { StatusMark } from '../../patterns/StatusMark'
+import { personLabel } from '../../patterns/personLabel'
 
 export function StateBadge({ state }: { state: string }) {
   const { label, tone } = certificationStatus(state)
@@ -47,7 +48,14 @@ export function queryColumns(onOpen: (row: CertifiedQuery) => void): Column<Cert
     {
       id: 'owner',
       header: 'Owner',
-      cell: (row) => row.owner?.email ?? row.owner?.user_id ?? 'No owner',
+      cell: ({ owner }) =>
+        owner ? (
+          <span title={owner.email ? undefined : owner.user_id}>
+            {personLabel({ id: owner.user_id, email: owner.email })}
+          </span>
+        ) : (
+          'No owner'
+        ),
     },
     {
       id: 'state',

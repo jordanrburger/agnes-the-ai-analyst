@@ -3,6 +3,7 @@ import { ButtonInline } from '@keboola/design'
 import { StatusMark, Timestamp } from '../../patterns'
 import type { AdminAgentPendingShare, AdminAgentRow, SharePreview } from './types'
 import { pluralize } from '../../patterns/pluralize'
+import { DELETED_USER_LABEL } from '../../patterns/personLabel'
 
 export function firstName(name: string | null | undefined): string {
   const first = (name ?? '').trim().split(/\s+/)[0]
@@ -10,7 +11,14 @@ export function firstName(name: string | null | undefined): string {
 }
 
 export function ownerLabel(row: AdminAgentRow): string {
+  if (row.owner_state === 'missing') return DELETED_USER_LABEL
+  if (row.owner_state === 'unknown') return 'The owner'
   return row.owner_name || row.owner_email || 'The owner'
+}
+
+export function ownerShortName(row: AdminAgentRow): string {
+  if (row.owner_state === 'missing' || row.owner_state === 'unknown') return 'the owner'
+  return firstName(row.owner_name)
 }
 
 export function groupLabel(request: Pick<AdminAgentPendingShare, 'group' | 'is_everyone'>): string {

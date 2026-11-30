@@ -371,7 +371,8 @@ def _enrich_with_users(rows: list[dict], users: list[dict] | None = None) -> lis
             # ambiguous it stays unresolved, never silently picking one.
             by_local[lp] = None if lp in by_local else u
     for r in rows:
-        match = by_id.get(r.get("user_id")) or by_local.get(r.get("username") or "")
+        user_id = r.get("user_id")
+        match = by_id.get(user_id) if user_id else by_local.get(r.get("username") or "")
         r["resolved_user_id"] = match.get("id") if match else None
         r["name"] = match.get("name") if match else None
         r["email"] = match.get("email") if match else None

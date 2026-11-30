@@ -23,11 +23,13 @@ import { NEEDS_OWNER_WORD, STATUS_WORDS, type StatusTone } from '../../patterns/
 import { statusFromFacts, statusWordsFor } from '../agents-list/model'
 import type { AdminAgentRow } from './types'
 import { pluralWord, pluralize } from '../../patterns/pluralize'
+import { DELETED_USER_LABEL } from '../../patterns/personLabel'
+import { ownerLabel, ownerShortName } from './PendingBlock'
 
 const OWNER_FACET: Record<AdminAgentRow['owner_state'], string> = {
   active: 'Active',
   deactivated: 'Deactivated',
-  missing: 'Account gone',
+  missing: DELETED_USER_LABEL,
   system: 'System',
   unknown: 'Unknown',
 }
@@ -81,7 +83,8 @@ export function agentSearchText(row: AdminAgentRow, brand = ''): string[] {
     row.is_default ? brand : '',
     row.name,
     row.role,
-    row.owner_name ?? '',
+    ownerLabel(row),
+    row.owner_id ?? '',
     row.owner_email ?? '',
     row.slug ?? '',
   ]
@@ -214,14 +217,9 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
   }
   if (row.owner_state === 'missing') {
     return (
-      <>
-        <span title="The owner's account no longer exists; nothing can authenticate as it">
-          <StatusMark tone="failed" label="Account gone" />
-        </span>
-        <div>
-          <small>{row.owner_id}</small>
-        </div>
-      </>
+      <span title={row.owner_id ?? undefined}>
+        <StatusMark tone="unavailable" label={ownerLabel(row)} />
+      </span>
     )
   }
   return (
@@ -253,9 +251,7 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
 }
 
 function reachOwner(row: AdminAgentRow): string {
-  const name = row.owner_name ?? ''
-  if (!name) return 'the owner'
-  return row.owner_state === 'system' ? name : (name.split(' ')[0] ?? name)
+  return row.owner_state === 'system' ? ownerLabel(row) : ownerShortName(row)
 }
 
 const OPEN_AREA_WORDS: [keyof AdminAgentRow['reach'], string][] = [

@@ -33,6 +33,7 @@ from typing import Any, Dict, List, Literal
 from pydantic import BaseModel, Field, model_serializer
 
 from app.agent_looks import AgentAvatarLook, avatars_enabled, looks_for_agents
+from app.services.person_labels import DELETED_USER
 
 logger = logging.getLogger(__name__)
 
@@ -548,13 +549,23 @@ def build_inventory() -> Dict[str, Any]:
                 if req.get("resource_type") != "agent":
                     continue
                 gid = req.get("requested_group_id")
-                requester = users_by_id.get(str(req.get("requested_by") or "")) or {}
+                requester_id = req.get("requested_by")
+                requester = users_by_id.get(str(requester_id or ""))
+                requester_label = (
+                    requester.get("email")
+                    if requester is not None
+                    else DELETED_USER
+                    if users_known and requester_id
+                    else "Unknown user"
+                    if requester_id
+                    else None
+                )
                 pending_by_agent.setdefault(str(req.get("resource_id")), []).append(
                     {
                         "request_id": req["id"],
                         "group_id": gid,
-                        "group": EVERYONE_TARGET_LABEL if gid == carrier else groups.get(gid) or gid or "",
-                        "requested_by_email": requester.get("email") or req.get("requested_by"),
+                        "group": EVERYONE_TARGET_LABEL if gid == carrier else groups.get(str(gid)) or gid or "",
+                        "requested_by_email": requester_label,
                         "requested_by_owner": req.get("requested_by")
                         == owner_by_agent.get(str(req.get("resource_id"))),
                         "is_everyone": gid == carrier,
@@ -661,7 +672,7 @@ def build_inventory() -> Dict[str, Any]:
                 "is_default": bool(raw.get("is_default")),
                 "owner_id": raw.get("owner_user_id"),
                 "owner_email": (owner or {}).get("email"),
-                "owner_name": (owner or {}).get("name") or (owner or {}).get("email") or raw.get("owner_user_id"),
+                "owner_name": (owner or {}).get("name") or (owner or {}).get("email"),
                 # `missing` — a SUCCESSFUL, exhaustive users read that lacks this
                 # owner id (a hard-deleted account); shown apart from
                 # `deactivated` because the two need different next steps.
@@ -830,7 +841,7 @@ def build_share_history(agent_id: str) -> Dict[str, Any]:
     infos = users_repo().get_info_by_ids(actor_ids) if actor_ids else {}
     for uid in actor_ids:
         info = infos.get(uid) or {}
-        people[uid] = info.get("name") or info.get("email") or "a former user"
+        people[uid] = info.get("name") or info.get("email") or DELETED_USER
     for e in events:
         e["actor"] = person(e.pop("_actor_id", None))
     events.sort(key=lambda e: e.get("at") or "", reverse=True)
