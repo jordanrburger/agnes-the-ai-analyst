@@ -52976,6 +52976,7 @@
           },
           "scope": {
             "default": "general",
+            "description": "Credential scope affecting where the token can be used and how long it can last. Personal token creation accepts `general` or `bootstrap-analyst` (at most one hour). Service account token creation also accepts `telemetry`, which is limited to telemetry ingestion.",
             "title": "Scope",
             "type": "string"
           },
@@ -106863,6 +106864,7 @@
           },
           "scope": {
             "default": "general",
+            "description": "Credential scope affecting where the token can be used and how long it can last. Personal token creation accepts `general` or `bootstrap-analyst` (at most one hour). Service account token creation also accepts `telemetry`, which is limited to telemetry ingestion.",
             "title": "Scope",
             "type": "string"
           },

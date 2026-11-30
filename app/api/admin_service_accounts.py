@@ -510,15 +510,20 @@ async def mint_service_account_token(
     """
     account = _get_service_account_or_404(service_account_id)
     guard_protected_account(account["id"], admin)
-    if payload.scope not in SELF_SERVICE_SCOPES | {TELEMETRY_SCOPE}:
-        raise HTTPException(status_code=400, detail="scope must be 'general', 'bootstrap-analyst' or 'telemetry'")
     if payload.scope == TELEMETRY_SCOPE and payload.ttl_seconds is not None:
         raise HTTPException(
             status_code=400,
             detail="A telemetry token takes expires_in_days, not ttl_seconds; send expires_in_days null for no expiry",
         )
     scopes = _requested_scopes(payload.scopes)
-    result = mint_pat(account["id"], account["email"], _with_default_expiry(payload), scopes=scopes)
+    result = mint_pat(
+        account["id"],
+        account["email"],
+        _with_default_expiry(payload),
+        allowed_scopes=SELF_SERVICE_SCOPES | {TELEMETRY_SCOPE},
+        invalid_scope_detail="scope must be 'general', 'bootstrap-analyst' or 'telemetry'",
+        scopes=scopes,
+    )
     log_safe(
         user_id=admin["id"],
         action="token.create",
