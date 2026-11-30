@@ -1160,7 +1160,8 @@ class LiveDataService:
                 run_started=run_started,
                 watch=watch,
             )
-            guard.finished()
+            if watch is None or not watch.stopped():
+                guard.finished()
             return answer
         finally:
             guard.release()
@@ -1288,7 +1289,7 @@ class LiveDataService:
 
             with refresh_scope(viewer):
                 entries = self._run_viewer_queries(run, queries, str(self._viewer_id(viewer)), busy, publish)
-            ran = {query.name: entry for query, entry in zip(queries, entries, strict=True)}
+            ran = {query.name: entry for query, entry in zip(queries, entries, strict=True) if entry is not None}
             with _viewer_cache_reachable():
                 inputs = (
                     refreshing.result()
@@ -1622,12 +1623,10 @@ class LiveDataService:
         attempt: str,
         enforcement_mode: str,
         ttl_s: int,
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | None:
         entry = ran(query, watch.proceed)
         if entry is None:
-            prior = previous.get(query.name)
-            kept = prior if certified_entries.carryable(query, prior) else None
-            return _viewer_carry_forward(kept, prior_refreshed_at, _RUN_STOPPED, attempt)
+            return None
         if not watch.holds():
             return entry
         key = self._viewer_cache_key(artifact, viewer)
@@ -1657,6 +1656,8 @@ class LiveDataService:
                 prior_refreshed_at=prior_refreshed_at,
                 protected=protected,
             )[query.name]
+            if entry.get("error") and not checked[query.name].get("error"):
+                return checked[query.name]
             payload = {
                 "refreshed_at": current.get("refreshed_at") if base else None,
                 "progressive_attempt": attempt,
@@ -3550,8 +3551,6 @@ def _result_unavailable() -> ArtifactError:
 
 
 VIEWER_CACHE_BYTES_DEFAULT = 33554432
-
-_RUN_STOPPED = "this refresh stopped before this query ran; refresh the report again"
 
 
 def _refresh_stopped() -> ArtifactError:

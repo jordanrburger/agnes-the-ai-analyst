@@ -6443,6 +6443,7 @@ def _viewer_progress_answer(request: Request, ctx: DataContext, live: Any, run_i
         raise hold_error(hold)
     live.require_person_session(ctx.artifact, ctx.user, request)
     run = viewer_refresh_runs.find(run_id, ctx)
+    run.saw(ctx.claims)
     run.touch()
     progress = run.progress(after)
     names = progress.pop("completed")

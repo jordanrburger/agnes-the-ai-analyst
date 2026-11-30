@@ -848,6 +848,41 @@ def test_admission_is_checked_before_every_page():
     assert len(upstream.calls) == 1
 
 
+def test_a_refresh_that_stops_while_a_page_waits_for_its_slot_makes_no_further_call():
+    from src.artifacts.mcp_fetch import while_proceeding
+
+    going = {"on": True}
+    queued = threading.Event()
+    admitted: list[str] = []
+
+    def admit(fetch):
+        admitted.append(fetch["name"])
+        if len(admitted) == 2:
+            queued.set()
+
+    async def upstream(tool_id, arguments, ctx, before_dispatch=None):
+        await asyncio.to_thread(queued.wait, 5)
+        going["on"] = False
+        return _ok({"items": [{"id": 1}]})
+
+    calls: list[str] = []
+
+    async def counted(tool_id, arguments, ctx, before_dispatch=None):
+        calls.append(tool_id)
+        return await upstream(tool_id, arguments, ctx, before_dispatch)
+
+    fetches = [_fetch(name="a"), _fetch(name="b", arguments={"q": "repo:y"})]
+    run = _run(
+        fetches,
+        counted,
+        admit=while_proceeding(admit, lambda: going["on"]),
+        limits=FetchLimits(concurrency=4, page_concurrency=1),
+    )
+    assert len(calls) == 1 and sorted(admitted) == ["a", "b"]
+    kinds = sorted((result.kind, result.reason if result.kind != "ok" else "") for result in run.fetches.values())
+    assert kinds == [("ok", ""), ("unavailable", "refresh_stopped")]
+
+
 def test_an_admission_error_with_an_unavailable_code_is_unavailable():
     class Refusal(Exception):
         code = "tool_disabled"

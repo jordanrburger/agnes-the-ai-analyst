@@ -255,6 +255,8 @@
     return parts.join("; ");
   }
 
+  var PENDING_RESULT = { ok: false, pending: true, columns: [], rows: [], truncated: false, verification: null, refreshedAt: null, reason: null };
+
   function normalise(body) {
     if (!body || !Array.isArray(body.columns)) {
       return { ok: false, columns: [], rows: [], truncated: false, verification: null, refreshedAt: null, reason: "Data unavailable" };
@@ -632,18 +634,27 @@
         } else if (!this._rendered) {
           this.setAttribute("aria-busy", "true");
         }
+        var settled = false;
         whenReady().then(function (available) {
           var names = queryNames(self);
           if (!available) { return names.map(function () { return normalise(null); }); }
-          return Promise.all(names.map(function (name, i) {
+          var pending = names.map(function (name, i) {
             return fetchQuery(name, requested).then(function (result) {
               if (i === 0 || !result.notApplicable) { return result; }
               return fetchQuery(name, null).then(function (plain) {
                 return Object.assign({}, plain, { unaffected: true });
               });
             });
-          }));
+          });
+          if (pending.length > 1) {
+            pending[0].then(function (first) {
+              if (settled || self._ticket !== ticket || registry.indexOf(self) < 0) { return; }
+              draw(self, [first].concat(pending.slice(1).map(function () { return PENDING_RESULT; })));
+            });
+          }
+          return Promise.all(pending);
         }).then(function (results) {
+          settled = true;
           if (self._ticket !== ticket || registry.indexOf(self) < 0) { return; }
           var shown = queryNames(self);
           self._rendered = true;
@@ -686,6 +697,8 @@
       reason = "Target and target-query are mutually exclusive";
     } else if (literal.present) {
       if (literal.valid) { target = literal.value; } else if (!reason) { reason = "Target is not a number"; }
+    } else if (targetQuery && results[1] && results[1].pending) {
+      hasTarget = false;
     } else if (targetQuery) {
       var resolved = singleNumber(results[1], attr(el, "target-value"), "Target");
       target = resolved.value;

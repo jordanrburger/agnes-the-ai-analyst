@@ -963,9 +963,7 @@ def test_a_refused_viewer_filtered_result_stays_for_the_credential_that_ran_it(s
     assert live.cache.kv_get(_entry_key("run-1")) is not None
 
 
-def test_a_progressive_refresh_publishes_each_entry_and_calls_nothing_once_its_reader_is_gone(
-    client, stack, monkeypatch
-):
+def _progressive(client, stack, monkeypatch) -> dict:
     import threading
     import time
     from types import SimpleNamespace
@@ -984,10 +982,10 @@ def test_a_progressive_refresh_publishes_each_entry_and_calls_nothing_once_its_r
     number = _publish(stack, queries)
     _decide(stack, number, "approve")
     second = threading.Event()
-    called: list[str] = []
+    called: list[tuple[str, int]] = []
 
     def run(sql: str, *, user: dict, max_rows: int, timeout_s: int, shared_identity: bool = False, http_request=None):
-        called.append(next(q["name"] for q in queries if q["sql"].split(" AS")[0] in sql))
+        called.append((next(q["name"] for q in queries if q["sql"].split(" AS")[0] in sql), threading.get_ident()))
         if len(called) == 2:
             second.wait(10)
         return FakeResult(rows=[[len(called)]])
@@ -1003,19 +1001,58 @@ def test_a_progressive_refresh_publishes_each_entry_and_calls_nothing_once_its_r
         body = client.get(poll, headers=token).json()
     assert body["status"] == "running" and body["snapshots"]["q0"]["rows"] == [[1]]
     assert client.get(f"/p/{share}/data/q0", headers=token).json()["rows"] == [[1]]
-
     now[0] += runs.LEASE_S + 1
-    returned = client.post(f"/p/{share}/data/refresh?progressive=1", headers=token)
-    assert returned.status_code == 202 and returned.json()["run_id"] != started.json()["run_id"]
-    assert set(runs._EXECUTING) == {started.json()["run_id"], returned.json()["run_id"]}
-    second.set()
-    ended = client.get(f"{poll}?after=1", headers=token).json()
-    while ended["status"] == "running" and time.monotonic() < deadline:
-        ended = client.get(f"{poll}?after=1", headers=token).json()
-    assert ended["status"] == "stopped"
-    while runs._EXECUTING and time.monotonic() < deadline:
-        client.get(f"{poll}?after=2", headers=token)
-    assert runs._EXECUTING == {}
-    assert called == ["q0", "q1"]
+    return {
+        "runs": runs,
+        "share": share,
+        "token": token,
+        "run_id": started.json()["run_id"],
+        "poll": poll,
+        "deadline": deadline,
+        "second": second,
+        "called": called,
+    }
+
+
+def _until_ended(client, world: dict, poll: str) -> dict:
+    import time
+
+    ended = client.get(f"{poll}?after=9", headers=world["token"]).json()
+    while ended["status"] == "running" and time.monotonic() < world["deadline"]:
+        ended = client.get(f"{poll}?after=9", headers=world["token"]).json()
+    return ended
+
+
+def test_a_progressive_refresh_publishes_each_entry_and_calls_nothing_once_its_reader_is_gone(
+    client, stack, monkeypatch
+):
+    world = _progressive(client, stack, monkeypatch)
+    share, token = world["share"], world["token"]
+    world["second"].set()
+    assert _until_ended(client, world, world["poll"])["status"] == "stopped"
+    assert [name for name, _ in world["called"]] == ["q0", "q1"]
     assert client.get(f"/p/{share}/data/q1", headers=token).json()["rows"] == [[2]]
     assert client.get(f"/p/{share}/data/q0", headers=token).json()["rows"] == [[1]]
+    skipped = client.get(f"/p/{share}/data/q2", headers=token)
+    assert (skipped.status_code, skipped.json()["error"]) == (409, "refresh_required")
+
+
+def test_a_reopened_report_runs_the_queries_an_abandoned_refresh_left_out(client, stack, monkeypatch):
+    import time
+
+    world = _progressive(client, stack, monkeypatch)
+    runs, share, token = world["runs"], world["share"], world["token"]
+    returned = client.post(f"/p/{share}/data/refresh?progressive=1", headers=token)
+    assert returned.status_code == 202 and returned.json()["run_id"] != world["run_id"]
+    assert set(runs._EXECUTING) == {world["run_id"], returned.json()["run_id"]}
+    world["second"].set()
+    assert _until_ended(client, world, world["poll"])["status"] == "stopped"
+    replacement = f"/p/{share}/data/refresh/{returned.json()['run_id']}"
+    assert _until_ended(client, world, replacement)["status"] == "done"
+    while runs._EXECUTING and time.monotonic() < world["deadline"]:
+        client.get(f"{replacement}?after=9", headers=token)
+    assert runs._EXECUTING == {}
+    first_thread = world["called"][0][1]
+    assert [name for name, thread in world["called"] if thread == first_thread] == ["q0", "q1"]
+    assert [name for name, thread in world["called"] if thread != first_thread] == ["q0", "q1", "q2", "q3"]
+    assert client.get(f"/p/{share}/data/q3", headers=token).status_code == 200

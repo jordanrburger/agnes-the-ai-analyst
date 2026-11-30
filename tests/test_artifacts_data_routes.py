@@ -543,6 +543,43 @@ def test_a_refresh_run_stops_and_its_poll_is_refused_once_the_reader_loses_acces
     assert run.status == "stopped" and run.refusal["body"]["error"] == expected[1]
 
 
+def test_a_refresh_run_stops_once_its_newest_data_token_has_expired(data_client, reader_state, live, runs, monkeypatch):
+    _viewer(reader_state, live)
+    seen: dict = {}
+
+    def certified_phase(watch) -> None:
+        seen["before"] = watch.proceed()
+        monkeypatch.setattr(runs, "_wall", lambda: watch.run.token_exp + 1)
+        seen["after"] = watch.proceed()
+
+    live.on_watch = certified_phase
+    run = _ended(runs, _start_run(data_client, _token(reader_state["artifact"])))
+    assert seen == {"before": True, "after": False}
+    assert run.refusal["body"]["error"] == "invalid_data_token"
+
+
+def test_an_abandoned_run_still_running_counts_against_the_readers_limit(
+    data_client, reader_state, live, runs, monkeypatch
+):
+    from types import SimpleNamespace
+
+    _viewer(reader_state, live)
+    now = [1000.0]
+    monkeypatch.setattr(runs, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(runs, "MAX_ACTIVE_PER_READER", 1)
+    gate = threading.Event()
+    live.on_watch = lambda watch: gate.wait(5)
+    token = _token(reader_state["artifact"])
+    first = _start_run(data_client, token)
+    now[0] += runs.LEASE_S + 1
+    again = data_client.post(f"/p/{SHARE}/data/refresh?progressive=1", headers=_auth(token))
+    executing = list(runs._EXECUTING)
+    gate.set()
+    assert again.status_code == 200 and "run_id" not in again.json()
+    assert executing == [first]
+    _ended(runs, first)
+
+
 def test_a_refresh_run_stops_when_group_access_ends_even_inside_the_refresh_cache(
     data_client, reader_state, live, runs, monkeypatch
 ):

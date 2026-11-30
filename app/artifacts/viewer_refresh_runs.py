@@ -7,6 +7,7 @@ import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -42,7 +43,20 @@ class ViewerRun:
     refusal: dict | None = None
     meta: dict = field(default_factory=dict)
     ended_at: float | None = None
+    token_exp: float = 0.0
     lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def saw(self, claims: dict | None) -> None:
+        try:
+            exp = float((claims or {}).get("exp") or 0)
+        except (TypeError, ValueError):
+            return
+        with self.lock:
+            self.token_exp = max(self.token_exp, exp)
+
+    def token_expired(self) -> bool:
+        with self.lock:
+            return _wall() >= self.token_exp
 
     def join(self) -> bool:
         with self.lock:
@@ -115,8 +129,12 @@ class _Watch:
     def proceed(self) -> bool:
         return not self.run.expired() and self.holds()
 
+    def stopped(self) -> bool:
+        return self.run.expired()
+
     def holds(self) -> bool:
-        refusal = authority_refusal(self.ctx, self.live, self.request)
+        refusal = _expired_token() if self.run.token_expired() else None
+        refusal = refusal or authority_refusal(self.ctx, self.live, self.request)
         if refusal is None:
             return True
         self.run.refused(refusal)
@@ -124,6 +142,21 @@ class _Watch:
 
     def committed(self, name: str) -> None:
         self.run.committed(name)
+
+
+def _wall() -> float:
+    return datetime.now(UTC).timestamp()
+
+
+def _expired_token() -> dict:
+    return {
+        "status": 403,
+        "body": {
+            "error": "invalid_data_token",
+            "message": "the data token of this page expired before the refresh finished",
+            "hint": "reload the document to get a fresh token",
+        },
+    }
 
 
 def authority_refusal(ctx: Any, live: Any, request: Any) -> dict | None:
@@ -202,11 +235,13 @@ def start(ctx: Any, live: Any, request: Any) -> ViewerRun | None:
         _prune(now)
         running = _ACTIVE.get(key)
         if running is not None and running.join():
+            running.saw(ctx.claims)
             return running
         mine = sum(1 for other in _EXECUTING.values() if other.reader_id == ctx.user_id)
         if len(_EXECUTING) >= MAX_ACTIVE or mine >= MAX_ACTIVE_PER_READER:
             return None
         run = ViewerRun(id=uuid4().hex, key=key, reader_id=ctx.user_id, lease_until=now + LEASE_S)
+        run.saw(ctx.claims)
         _ACTIVE[key] = run
         _EXECUTING[run.id] = run
         _RUNS[run.id] = run

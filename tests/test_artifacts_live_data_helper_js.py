@@ -315,8 +315,9 @@ const scenarios = {
     const step = (sequence, completed, snapshots) => [200, {...running, sequence, completed, refused: {}, omitted: [], snapshots}];
     routes = {
       'GET /': [[200, {mode: 'viewer', refresh_min_interval_s: 60, queries: [
-        {name: 'a', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]}, {name: 'b'}, {name: 'c'}]}]],
+        {name: 'a', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]}, {name: 'b'}, {name: 'c'}, {name: 'd'}]}]],
       'GET /b': [[409, {error: 'refresh_required'}]],
+      'GET /d': [[409, {error: 'refresh_required'}]],
       'GET /c': [[200, {columns: ['value'], rows: [[1]]}]],
       'POST /a/runs': [[200, {run_key: 'k1', status: 'ready', columns: ['value'], rows: [[42]]}]],
       'POST /refresh': [[202, running]],
@@ -339,14 +340,28 @@ const scenarios = {
     warm.setAttribute('query', 'c');
     warm.setAttribute('value', 'value');
     warm.connectedCallback();
+    const targeted = new defined['agnes-kpi']();
+    targeted.setAttribute('query', 'b');
+    targeted.setAttribute('value', 'value');
+    targeted.setAttribute('target-query', 'd');
+    targeted.setAttribute('target-value', 'value');
+    targeted.connectedCallback();
     await settle();
+    const tile = el => {
+      let found = null;
+      (function walk(n) { if (String(n.className || '').split(' ').includes('agnes-value')) { found = n.text; } (n.children || []).forEach(walk); })(el);
+      return found;
+    };
     const before = count('POST /a/runs');
     const warmBefore = count('GET /c');
-    for (let poll = 0; poll < 3; poll++) { await runNext(); await settle(); }
+    await runNext();
+    await settle();
+    const valueBeforeTarget = tile(targeted);
+    for (let poll = 0; poll < 2; poll++) { await runNext(); await settle(); }
     const during = count('POST /a/runs');
     await runNext();
     await settle();
-    return {before, during, plain: plain.textContent, reads: count('GET /b'), warm: warm.textContent,
+    return {before, during, plain: tile(plain), reads: count('GET /b'), warm: tile(warm), valueBeforeTarget,
       warmReads: [warmBefore, count('GET /c')], progressive: calls.filter(c => c.key === 'POST /refresh').map(c => c.query)};
   },
 
@@ -689,7 +704,7 @@ def test_parallel_cold_panels_share_one_refresh():
 
     selective = _run("progress_updates_only_completed_panels")
     assert selective["during"] == selective["before"] and selective["reads"] == 1
-    assert "2" in selective["plain"] and "3" in selective["warm"]
+    assert (selective["plain"], selective["warm"], selective["valueBeforeTarget"]) == ("2", "3", "2")
     assert selective["warmReads"] == [1, 1] and selective["progressive"] == ["progressive=1"]
 
     progressive = _run("progressive_refresh_delivers_each_entry")
