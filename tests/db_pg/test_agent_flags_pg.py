@@ -48,6 +48,9 @@ def world(state_backend, seeded_app_both, monkeypatch):
     agents_repo().create(id=agent_id, owner_user_id=OWNER_ID, name="Close", slug="close", status="ready")
     resource_grants_repo().create(finance_id, "agent", agent_id, assigned_by="test")
     session = chat_session_repo().create_session(user_email=OWNER, surface=Surface.API, agent_id=agent_id)
+    controller_session = chat_session_repo().create_session(
+        user_email=CONTROLLER, surface=Surface.API, agent_id=agent_id
+    )
     run_id = f"run_{uuid.uuid4().hex[:10]}"
     agent_runs_repo().open_run(run_id, agent_id, OWNER_ID, "schedule", "go", status="running", session_id=session.id)
     return SimpleNamespace(
@@ -58,6 +61,11 @@ def world(state_backend, seeded_app_both, monkeypatch):
         finance=finance_id,
         session=_auth(
             create_access_token(OWNER_ID, OWNER, extra_claims={"scope": "chat", "chat_session_id": session.id})
+        ),
+        controller_session=_auth(
+            create_access_token(
+                CONTROLLER_ID, CONTROLLER, extra_claims={"scope": "chat", "chat_session_id": controller_session.id}
+            )
         ),
         owner=_auth(seeded_app_both["analyst_token"]),
         controller=_auth(create_access_token(CONTROLLER_ID, CONTROLLER)),
@@ -139,8 +147,36 @@ def test_only_the_owner_and_shared_groups_can_be_flagged(world):
 def test_switch_off_refuses_the_api_and_hides_the_tools(world):
     from app.api.mcp.foundation_tools import feature_hidden_tool_names
 
-    assert not {"flag_raise", "flag_resolve", "flags_list"} & feature_hidden_tool_names()
+    assert not {"flag_raise", "flag_resolve", "flags_list", "flag_get"} & feature_hidden_tool_names()
     world.flags["agent_flags"] = False
     off = world.client.post("/api/v1/agent-flags", json=_flag(), headers=world.session)
     assert off.status_code == 404 and off.json()["detail"]["code"] == "agent_flags_disabled"
-    assert {"flag_raise", "flag_resolve", "flags_list"} <= feature_hidden_tool_names()
+    assert {"flag_raise", "flag_resolve", "flags_list", "flag_get"} <= feature_hidden_tool_names()
+
+
+def test_another_persons_flag_stays_theirs_and_the_inbox_follows_the_flag(world):
+    import sqlalchemy as sa
+
+    from src.agent_flags import close_for_group
+    from src.db_pg import get_engine
+    from src.repositories import notifications_inbox_repo
+
+    owners = world.client.post("/api/v1/agent-flags", json=_flag(), headers=world.session).json()
+    taken = world.client.post("/api/v1/agent-flags", json=_flag(title="Overwrite"), headers=world.controller_session)
+    assert taken.status_code == 409 and taken.json()["detail"]["code"] == "flag_key_in_use"
+    hidden = world.client.post(f"/api/v1/agent-flags/{owners['id']}/resolve", json={}, headers=world.controller_session)
+    assert hidden.status_code == 404
+
+    notifications_inbox_repo().prune_older_than(0)
+    assert _inbox(world.client, world.owner)[0]["needs_you"]
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("DELETE FROM notifications WHERE target_id = :t"), {"t": owners["id"]})
+    again = world.client.post("/api/v1/agent-flags", json=_flag(), headers=world.session).json()
+    assert again["outcome"] == "unchanged" and _inbox(world.client, world.owner)[0]["needs_you"]
+
+    group = world.client.post(
+        "/api/v1/agent-flags", json=_flag(key="bank:9", to_group=world.finance), headers=world.session
+    ).json()
+    assert close_for_group(world.finance) == 1
+    [item] = _inbox(world.client, world.controller)
+    assert item["target_id"] == group["id"] and not item["needs_you"]

@@ -1280,6 +1280,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "flag_raise",
     "flag_resolve",
     "flags_list",
+    "flag_get",
     "colleagues_find",
     "my_sharing_rules_get",
     "my_sharing_rules_set",
@@ -3157,13 +3158,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
             ("task_continue", "agent_task_list", "ask_contact", "agent_schedule_list", "task_wait", "my_task_start")
         )
     try:
+        from app.instance_config import get_agent_profiles_enabled
         from src.agent_flags import enabled as agent_flags_enabled
 
-        flags_on = agent_flags_enabled()
+        flags_on = agent_flags_enabled() and get_agent_profiles_enabled()
     except Exception:  # noqa: BLE001
         flags_on = False
     if not flags_on:
-        hidden.update(("flag_raise", "flag_resolve", "flags_list"))
+        hidden.update(("flag_raise", "flag_resolve", "flags_list", "flag_get"))
     from src.chief_of_staff.provisioning import CHIEF_OF_STAFF_TOOLS
     from src.chief_of_staff.provisioning import enabled as chief_of_staff_enabled
 
@@ -6076,7 +6078,9 @@ def register_foundation_tools(
         return {"status": "denied", "reason": reason or f"http_{status}"}
 
     @tool(read_only=True)
-    async def flags_list(agent: str = "", report: str = "", state: str = "open", limit: int = 100) -> dict:
+    async def flags_list(
+        agent: str = "", report: str = "", state: str = "open", limit: int = 100, offset: int = 0
+    ) -> dict:
         """List Agent flags: those addressed to the person you act for or to a group they are in, and those raised by agents they own. Filter by `agent` (an agent id; pass your own to see what you flagged before and resolve what is gone), `report` and `state` (`open`, `resolved`, `all`).
 
         Args:
@@ -6084,15 +6088,32 @@ def register_foundation_tools(
             report: Only flags about this report.
             state: `open` (default), `resolved` or `all`.
             limit: At most this many, up to 200.
+            offset: Skip this many, to read the next page when `has_more` is true.
 
-        Mirrors ``GET /api/v1/agent-flags`` and ``agnes agent flag list``.
+        Returns ``{data, has_more}``. Mirrors ``GET /api/v1/agent-flags`` and ``agnes agent flag list``.
         """
-        params = {"state": state, "limit": limit}
+        params: dict[str, str | int] = {"state": state, "limit": limit, "offset": offset}
         if agent:
             params["agent"] = agent
         if report:
             params["report"] = report
         status, data = await _wallet_call("GET", "/api/v1/agent-flags", params=params)
+        if status == 200:
+            return data
+        detail = data.get("detail") if isinstance(data, dict) else None
+        reason = detail.get("code") if isinstance(detail, dict) else data.get("error")
+        return {"status": "denied", "reason": reason or f"http_{status}"}
+
+    @tool(read_only=True)
+    async def flag_get(flag_id: str) -> dict:
+        """Read one Agent flag by its id: what was flagged, the document, report and line, who it is for, its state and resolution. For the person it is addressed to (directly or through a group), the person whose run raised it, or the owner of the agent that raised it.
+
+        Args:
+            flag_id: The flag's id, as `flags_list` returns it.
+
+        Mirrors ``GET /api/v1/agent-flags/{flag_id}`` and ``agnes agent flag show``.
+        """
+        status, data = await _wallet_call("GET", f"/api/v1/agent-flags/{quote(flag_id, safe='')}")
         if status == 200:
             return data
         detail = data.get("detail") if isinstance(data, dict) else None

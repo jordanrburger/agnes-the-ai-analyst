@@ -1258,6 +1258,9 @@ async def delete_group(
         resource_grants_repo().delete_all_for_group(group_id)
         for grant in agent_grants:
             record_agent_share_removed(grant["resource_id"], group_id, actor_id=user["id"], via="group_deleted")
+        from src.agent_flags import close_for_group
+
+        close_for_group(group_id)
         repo.delete(group_id)
     except SystemGroupProtected as exc:
         raise HTTPException(status_code=409, detail="Cannot delete a system group") from exc

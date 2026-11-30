@@ -106,6 +106,7 @@ class FlagChangeOut(FlagOut):
 
 class FlagListOut(BaseModel):
     data: list[FlagOut]
+    has_more: bool = False
 
 
 def _refuse(exc: agent_flags.FlagRefusal) -> HTTPException:
@@ -128,7 +129,7 @@ async def raise_agent_flag(
     principal: tuple[str, str, str] = Depends(require_posting_session),
     user: Any = Depends(get_current_user),
 ) -> dict:
-    """Raise an Agent flag from inside a running agent's conversation or run: a finding (something wrong) or an action (something a person should do) for the agent's owner (the default), a person in a group the agent is shared with (`to_email`), or such a group (`to_group`); anyone else gets `403 flag_recipient_not_allowed`. It shows in the recipient's Inbox and under Needs you on Home until the agent resolves it, and links to the run that raised it. `link` must point into Agnes (`422 link_not_agnes`). The same `key` from the same agent updates the flag in place, or reopens it when it was resolved; an identical repeat changes nothing (`outcome: unchanged`). The agent and the run come from the session, never from the body; a session without an agent gets `409 flag_requires_agent_session`."""
+    """Raise an Agent flag from inside a running agent's conversation or run: a finding (something wrong) or an action (something a person should do) for the agent's owner (the default), a person in a group the agent is shared with (`to_email`), or such a group (`to_group`); anyone else gets `403 flag_recipient_not_allowed`. It shows in the recipient's Inbox and under Needs you on Home until the agent resolves it, and links to the run that raised it. `link` must point into Agnes (`422 link_not_agnes`). The same `key` from the same agent updates the flag in place, or reopens it when it was resolved; an identical repeat changes nothing (`outcome: unchanged`) but restores a missing Inbox item. A key another person's run raised is refused with `409 flag_key_in_use` unless you own the agent. The agent and the run come from the session, never from the body; a session without an agent gets `409 flag_requires_agent_session`."""
     session_id, caller_user_id, caller_email = principal
     try:
         result = await run_in_threadpool(
@@ -140,7 +141,8 @@ async def raise_agent_flag(
         )
     except agent_flags.FlagRefusal as exc:
         raise _refuse(exc) from exc
-    log_safe(
+    await run_in_threadpool(
+        log_safe,
         user_id=caller_user_id,
         action="agent.flag.raised",
         resource=f"agent_flag:{result['id']}",
@@ -165,19 +167,21 @@ async def resolve_agent_flag(
     principal: tuple[str, str, str] = Depends(require_posting_session),
     user: Any = Depends(get_current_user),
 ) -> dict:
-    """Resolve an Agent flag the same agent raised, by its id or its `key`, when what it flagged is gone. It leaves Needs you for everyone it reached, and `resolution` says what changed. Only a run or conversation of the agent that raised it can resolve it; anything else gets `404 flag_not_found`. Resolving twice is harmless (`outcome: already_resolved`); raising the same key again reopens it."""
+    """Resolve an Agent flag the same agent raised, by its id or its `key`, when what it flagged is gone. It leaves Needs you for everyone it reached, and `resolution` says what changed. Only a run or conversation of the agent that raised it can resolve it, and only for the person it was raised for or the agent's owner; anything else gets `404 flag_not_found`. Resolving twice is harmless (`outcome: already_resolved`); raising the same key again reopens it."""
     session_id, caller_user_id, caller_email = principal
     try:
         result = await run_in_threadpool(
             agent_flags.resolve_flag,
             session_id=session_id,
+            caller_user_id=caller_user_id,
             caller_email=caller_email,
             flag=flag_id,
             resolution=body.resolution,
         )
     except agent_flags.FlagRefusal as exc:
         raise _refuse(exc) from exc
-    log_safe(
+    await run_in_threadpool(
+        log_safe,
         user_id=caller_user_id,
         action="agent.flag.resolved",
         resource=f"agent_flag:{result['id']}",
@@ -194,14 +198,14 @@ async def list_agent_flags(
     report: str | None = Query(default=None, max_length=agent_flags.REPORT_MAX),
     state: Literal["open", "resolved", "all"] = "open",
     limit: int = Query(default=100, ge=1, le=agent_flags.LIST_MAX),
+    offset: int = Query(default=0, ge=0, le=10000),
     user: Any = Depends(get_current_user),
 ) -> dict:
-    """The Agent flags addressed to you or to a group you are in, and those raised by agents you own: `{data}`, open ones first, newest first. Filter by `agent`, `report` (such as `balance_sheet`, for a report's detail) and `state`."""
+    """The Agent flags addressed to you or to a group you are in, those your own runs and conversations raised, and those raised by agents you own: `{data, has_more}`, open ones first, newest first; page with `limit` and `offset`. Filter by `agent`, `report` (such as `balance_sheet`, for a report's detail) and `state`. `run_url` is set only for the person whose run or conversation raised the flag."""
     person_id = _person_id(user)
-    data = await run_in_threadpool(
-        agent_flags.list_flags, person_id, agent=agent, report=report, state=state, limit=limit
+    return await run_in_threadpool(
+        agent_flags.list_flags, person_id, agent=agent, report=report, state=state, limit=limit, offset=offset
     )
-    return {"data": data}
 
 
 @router.get("/agent-flags/{flag_id}", response_model=FlagOut)

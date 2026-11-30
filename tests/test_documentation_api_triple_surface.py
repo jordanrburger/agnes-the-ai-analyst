@@ -29,7 +29,7 @@ from pathlib import Path
 _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/monitoring/sets": ("monitoring sets list", "monitoring_sets"),
     "/api/v1/agent-flags": ("agent flag list", "flags_list"),
-    "/api/v1/agent-flags/{flag_id}": ("agent flag show", "flags_list"),
+    "/api/v1/agent-flags/{flag_id}": ("agent flag show", "flag_get"),
     "/api/brain-pages/read": ("memory page", "brain_page"),
     "/api/v1/monitoring/sets/{set_id}": ("monitoring sets show", "monitoring_set_get"),
     "/api/v1/monitoring/sets/{set_id}/indicators": ("monitoring indicators add", "monitoring_indicator_save"),

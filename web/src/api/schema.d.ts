@@ -39536,6 +39536,7 @@ export interface components {
         };
         FlagListOut: {
             data: components["schemas"]["FlagOut"][];
+            has_more: boolean;
         };
         FlagOut: {
             agent: components["schemas"]["FlagAgent"];
@@ -127710,6 +127711,7 @@ export interface operations {
                 report?: string | null;
                 state?: "open" | "resolved" | "all";
                 limit?: number;
+                offset?: number;
             };
             header?: {
                 authorization?: string | null;

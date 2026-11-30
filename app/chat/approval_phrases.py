@@ -182,6 +182,7 @@ PHRASES: dict[str, str] = {
     "flag_raise": "Flag {title|something} for a person to see",
     "flag_resolve": "Resolve the flag {flag}",
     "flags_list": "List agent flags",
+    "flag_get": "Read the agent flag {flag_id}",
     "assigned_issue_awaiting_reporter": "Mark an issue report as waiting on its reporter",
     "assigned_issues_list": "List the issue reports assigned to your group",
     "brain_page": "Open the Brain page {ref}",

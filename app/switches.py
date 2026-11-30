@@ -3868,7 +3868,7 @@ SWITCHES: tuple[Switch, ...] = (
             "(`403 flag_recipient_not_allowed` for anyone else). It shows in the Inbox and under Needs you on "
             "Home until the agent resolves it (`POST /api/v1/agent-flags/{flag_id}/resolve`, MCP "
             "`flag_resolve`); the same `key` updates or reopens it. People list the flags addressed to them "
-            "or raised by agents they own (`GET /api/v1/agent-flags`, `agnes agent flag list`, MCP `flags_list`), "
+            "or raised by agents they own (`GET /api/v1/agent-flags`, `agnes agent flag list|show`, MCP `flags_list` and `flag_get`), "
             "filtered by report. Raising and resolving are audited as `agent.flag.raised` and "
             "`agent.flag.resolved`. Off: the routes answer `404 agent_flags_disabled` and the tools are not "
             "listed; flags already in the Inbox stay there. Postgres only. Live, read on every request."

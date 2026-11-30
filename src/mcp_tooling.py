@@ -1341,6 +1341,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "flag_raise": "Add A Flag For A Person",
     "flag_resolve": "Close A Flag I Raised",
     "flags_list": "List Agent Flags",
+    "flag_get": "Get An Agent Flag",
     "task_wait": "Pause My Task Until A Later Time",
     "my_schedules_list": "List My Agent's Own Schedules",
     "my_schedule_set": "Set One Of My Agent's Own Schedules",

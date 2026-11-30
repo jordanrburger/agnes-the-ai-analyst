@@ -24,7 +24,10 @@ GROUP_MEMBERS_MAX = 500
 LIST_MAX = 200
 DEFAULT_RESOLUTION = "The agent no longer finds this"
 MOVED = "The agent sent this to someone else"
+GROUP_DELETED = "The group this was sent to was deleted"
+AGENT_DELETED = "The agent that raised this was deleted"
 _KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]*")
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]")
 
 
 class FlagRefusal(Exception):
@@ -46,9 +49,10 @@ def _text(value: Any, limit: int, field: str, *, required: bool = False, one_lin
         if required:
             raise FlagRefusal(422, f"{field}_required")
         return None
-    if not isinstance(value, str) or "\x00" in value:
+    if not isinstance(value, str):
         raise FlagRefusal(422, f"{field}_invalid")
-    text = " ".join(value.split()) if one_line else value.strip()
+    cleaned = _CONTROL.sub(" ", value.replace("\r\n", "\n").replace("\r", "\n"))
+    text = " ".join(cleaned.split()) if one_line else "\n".join(line.rstrip() for line in cleaned.split("\n")).strip()
     if not text:
         if required:
             raise FlagRefusal(422, f"{field}_required")
@@ -160,10 +164,18 @@ def _agent_name(agent_id: str) -> str:
     from src.repositories import agents_repo
 
     agent = agents_repo().get_by_id(agent_id) or {}
+    return _name_of(agent)
+
+
+def _name_of(agent: Mapping[str, Any]) -> str:
     return " ".join(str(agent.get("name") or "An agent").split())
 
 
-def inbox_item(row: Mapping[str, Any], agent_name: str, *, sees_run: bool) -> dict[str, Any]:
+def sees_run(row: Mapping[str, Any], user_id: str) -> bool:
+    return bool(row.get("raised_for_user_id")) and str(row["raised_for_user_id"]) == user_id
+
+
+def inbox_item(row: Mapping[str, Any], agent_name: str, *, show_run: bool) -> dict[str, Any]:
     details = [agent_name]
     if row.get("document_number"):
         details.append(f"Document {row['document_number']}")
@@ -176,30 +188,43 @@ def inbox_item(row: Mapping[str, Any], agent_name: str, *, sees_run: bool) -> di
         "kind": INBOX_KIND,
         "title": row["title"],
         "body": " · ".join(details),
-        "url": row.get("link") or (run_url(row) if sees_run else None),
+        "url": row.get("link") or (run_url(row) if show_run else None),
         "event_key": f"{INBOX_KIND}:{row['id']}",
         "target_type": TARGET_TYPE,
         "target_id": row["id"],
     }
 
 
-def _deliver(
-    row: Mapping[str, Any], before: Mapping[str, Any] | None, outcome: str, agent: Mapping[str, Any], agent_name: str
-) -> int:
-    from app.notifications import publish_notification, record_in_inbox, resolve_target_notifications
+def _project_on(conn: Any, row: Mapping[str, Any], agent_name: str, *, rearm: bool) -> tuple[int, list[tuple]]:
+    from app.notifications import inbox_envelope
+    from src.repositories import notifications_inbox_repo
 
+    inbox = notifications_inbox_repo()
     users = recipient_user_ids(row)
-    if before is not None:
-        for gone in set(recipient_user_ids(before)) - set(users):
-            resolve_target_notifications(INBOX_KIND, TARGET_TYPE, str(row["id"]), MOVED, user_id=gone)
-    run_viewers = {str(row["raised_for_user_id"]), str(agent["owner_user_id"])}
+    announced: list[tuple] = []
     for user_id in users:
-        item = inbox_item(row, agent_name, sees_run=user_id in run_viewers)
-        if outcome == "updated":
-            record_in_inbox(user_id, item, reopen=True)
-        else:
-            publish_notification(user_id, item, reopen=True)
-    return len(users)
+        item = inbox_item(row, agent_name, show_run=sees_run(row, user_id))
+        envelope = inbox_envelope(item)
+        if envelope is None:
+            continue
+        if inbox.upsert_rolling_on(conn, user_id=user_id, rearm=rearm, **envelope):
+            announced.append((user_id, item))
+    inbox.resolve_target_on(conn, INBOX_KIND, TARGET_TYPE, str(row["id"]), MOVED, keep_user_ids=users)
+    return len(users), announced
+
+
+def _announce(announced: list[tuple]) -> None:
+    from app.notifications import publish_notification
+
+    for user_id, item in announced:
+        try:
+            publish_notification(user_id, item, inbox=False)
+        except Exception:
+            logger.warning("agent flag: live notification failed for %s", user_id, exc_info=True)
+
+
+def _may_change(row: Mapping[str, Any], caller_user_id: str, agent: Mapping[str, Any]) -> bool:
+    return caller_user_id in (str(row.get("raised_for_user_id") or ""), str(agent["owner_user_id"]))
 
 
 def raise_flag(*, session_id: str, caller_user_id: str, caller_email: str, payload: Mapping[str, Any]) -> dict:
@@ -220,35 +245,73 @@ def raise_flag(*, session_id: str, caller_user_id: str, caller_email: str, paylo
         **_recipient(agent, payload.get("to_email"), payload.get("to_group")),
     }
     key = _key(payload.get("key"))
-    row, outcome, before = agent_flags_repo().raise_flag(
-        agent_id=str(agent["id"]),
-        flag_key=key,
-        fields=fields,
-        raised_for_user_id=caller_user_id,
-        run_id=agent_runs_repo().open_run_id_for_session(session_id),
-        session_id=session_id,
-    )
-    name = " ".join(str(agent.get("name") or "An agent").split())
-    delivered = 0 if outcome == "unchanged" else _deliver(row, before, outcome, agent, name)
-    return {**view(row, agent_name=name), "outcome": outcome, "delivered_to": delivered}
+    agent_id = str(agent["id"])
+    run_id = agent_runs_repo().open_run_id_for_session(session_id)
+    name = _name_of(agent)
+    repo = agent_flags_repo()
+    with repo.engine.begin() as conn:
+        repo.lock_key_on(conn, agent_id, key)
+        before = repo.get_by_key_on(conn, agent_id, key, lock=True)
+        if before is not None and not _may_change(before, caller_user_id, agent):
+            raise FlagRefusal(409, "flag_key_in_use")
+        row, outcome = repo.raise_on(
+            conn,
+            before=before,
+            agent_id=agent_id,
+            flag_key=key,
+            fields=fields,
+            raised_for_user_id=caller_user_id,
+            run_id=run_id,
+            session_id=session_id,
+        )
+        delivered, announced = _project_on(conn, row, name, rearm=outcome in ("created", "reopened"))
+    _announce(announced)
+    return {**view(row, agent_name=name, viewer_id=caller_user_id), "outcome": outcome, "delivered_to": delivered}
 
 
-def resolve_flag(*, session_id: str, caller_email: str, flag: str, resolution: Any) -> dict:
-    from app.notifications import resolve_target_notifications
-    from src.repositories import agent_flags_repo
+def resolve_flag(*, session_id: str, caller_user_id: str, caller_email: str, flag: str, resolution: Any) -> dict:
+    from src.repositories import agent_flags_repo, notifications_inbox_repo
 
     agent = _session_agent(session_id, caller_email)
-    repo = agent_flags_repo()
-    row = repo.get(flag) or repo.get_by_key(str(agent["id"]), flag)
-    if row is None or str(row["agent_id"]) != str(agent["id"]):
-        raise FlagRefusal(404, "flag_not_found")
+    agent_id = str(agent["id"])
     text = _text(resolution, RESOLUTION_MAX, "resolution") or DEFAULT_RESOLUTION
-    done = repo.resolve(str(row["id"]), text, None)
-    name = " ".join(str(agent.get("name") or "An agent").split())
-    if done is None:
-        return {**view(row, agent_name=name), "outcome": "already_resolved"}
-    resolve_target_notifications(INBOX_KIND, TARGET_TYPE, str(done["id"]), text)
-    return {**view(done, agent_name=name), "outcome": "resolved"}
+    repo = agent_flags_repo()
+    with repo.engine.begin() as conn:
+        found = repo.get_on(conn, flag) or repo.get_by_key_on(conn, agent_id, flag)
+        if found is None or str(found["agent_id"]) != agent_id:
+            raise FlagRefusal(404, "flag_not_found")
+        repo.lock_key_on(conn, agent_id, str(found["flag_key"]))
+        row = repo.get_on(conn, str(found["id"]), lock=True)
+        if row is None or not _may_change(row, caller_user_id, agent):
+            raise FlagRefusal(404, "flag_not_found")
+        done = repo.resolve_on(conn, str(row["id"]), text, None)
+        final = done or row
+        notifications_inbox_repo().resolve_target_on(
+            conn, INBOX_KIND, TARGET_TYPE, str(final["id"]), final.get("resolution") or text
+        )
+    outcome = "resolved" if done is not None else "already_resolved"
+    return {**view(final, agent_name=_name_of(agent), viewer_id=caller_user_id), "outcome": outcome}
+
+
+def _close_open(resolution: str, *, agent_id: str | None = None, group_id: str | None = None) -> int:
+    from src.repositories import RequiresPostgresBackend, agent_flags_repo, notifications_inbox_repo
+
+    try:
+        repo = agent_flags_repo()
+    except RequiresPostgresBackend:
+        return 0
+    with repo.engine.begin() as conn:
+        ids = repo.resolve_open_on(conn, resolution, agent_id=agent_id, recipient_group_id=group_id)
+        notifications_inbox_repo().resolve_targets_on(conn, INBOX_KIND, TARGET_TYPE, ids, resolution)
+    return len(ids)
+
+
+def close_for_group(group_id: str) -> int:
+    return _close_open(GROUP_DELETED, group_id=group_id)
+
+
+def close_for_agent(agent_id: str) -> int:
+    return _close_open(AGENT_DELETED, agent_id=agent_id)
 
 
 def _audience(user_id: str) -> tuple[list[str], list[str]]:
@@ -260,11 +323,18 @@ def _audience(user_id: str) -> tuple[list[str], list[str]]:
 
 
 def list_flags(
-    user_id: str, *, agent: str | None = None, report: str | None = None, state: str = "open", limit: int = 100
-) -> list[dict[str, Any]]:
+    user_id: str,
+    *,
+    agent: str | None = None,
+    report: str | None = None,
+    state: str = "open",
+    limit: int = 100,
+    offset: int = 0,
+) -> dict[str, Any]:
     from src.repositories import agent_flags_repo
 
     groups, owned = _audience(user_id)
+    size = min(max(limit, 1), LIST_MAX)
     rows = agent_flags_repo().list_visible(
         user_id=user_id,
         group_ids=groups,
@@ -272,16 +342,17 @@ def list_flags(
         agent_id=agent or None,
         report=report or None,
         state=state,
-        limit=min(max(limit, 1), LIST_MAX),
+        limit=size + 1,
+        offset=max(offset, 0),
     )
     names: dict[str, str] = {}
     out = []
-    for row in rows:
+    for row in rows[:size]:
         agent_id = str(row["agent_id"])
         if agent_id not in names:
             names[agent_id] = _agent_name(agent_id)
-        out.append(view(row, agent_name=names[agent_id], sees_run=_sees_run(row, user_id, owned)))
-    return out
+        out.append(view(row, agent_name=names[agent_id], viewer_id=user_id))
+    return {"data": out, "has_more": len(rows) > size}
 
 
 def get_flag(user_id: str, flag_id: str) -> dict[str, Any]:
@@ -294,11 +365,12 @@ def get_flag(user_id: str, flag_id: str) -> dict[str, Any]:
     visible = (
         str(row.get("recipient_user_id") or "") == user_id
         or str(row.get("recipient_group_id") or "") in groups
+        or str(row.get("raised_for_user_id") or "") == user_id
         or str(row["agent_id"]) in owned
     )
     if not visible:
         raise FlagRefusal(404, "flag_not_found")
-    return view(row, agent_name=_agent_name(str(row["agent_id"])), sees_run=_sees_run(row, user_id, owned))
+    return view(row, agent_name=_agent_name(str(row["agent_id"])), viewer_id=user_id)
 
 
 def _recipient_view(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -316,11 +388,8 @@ def _recipient_view(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _sees_run(row: Mapping[str, Any], user_id: str, owned: list[str]) -> bool:
-    return str(row.get("raised_for_user_id") or "") == user_id or str(row["agent_id"]) in owned
-
-
-def view(row: Mapping[str, Any], *, agent_name: str, sees_run: bool = True) -> dict[str, Any]:
+def view(row: Mapping[str, Any], *, agent_name: str, viewer_id: str) -> dict[str, Any]:
+    show_run = sees_run(row, viewer_id)
     return {
         "id": row["id"],
         "key": row["flag_key"],
@@ -334,8 +403,8 @@ def view(row: Mapping[str, Any], *, agent_name: str, sees_run: bool = True) -> d
         "line": row.get("line"),
         "agent": {"id": row["agent_id"], "name": agent_name},
         "to": _recipient_view(row),
-        "run_id": row.get("run_id") if sees_run else None,
-        "run_url": run_url(row) if sees_run else None,
+        "run_id": row.get("run_id") if show_run else None,
+        "run_url": run_url(row) if show_run else None,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "resolved_at": row.get("resolved_at"),

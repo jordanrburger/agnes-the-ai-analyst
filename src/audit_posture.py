@@ -3721,6 +3721,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "flag_raise": "agent.flag.raised",
     "flag_resolve": "agent.flag.resolved",
     "flags_list": "exempt:self",
+    "flag_get": "exempt:self",
     "colleagues_find": "agent.colleagues.find",
     "my_sharing_rules_get": "exempt:self",
     "my_sharing_rules_set": "agent.exchange.policy_set",

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from urllib.parse import quote
 
 import typer
@@ -9,6 +10,12 @@ from cli.client import api_get
 from cli.error_render import render_error
 
 flag_app = typer.Typer(help="Read the findings and actions agents flagged for you.")
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]")
+
+
+def _plain(value: object) -> str:
+    return " ".join(_CONTROL.sub(" ", str(value or "")).split())
 
 
 def _fail(resp) -> None:
@@ -21,13 +28,13 @@ def _fail(resp) -> None:
 
 
 def _line(row: dict) -> str:
-    place = ", ".join(str(v) for v in (row.get("report"), row.get("line")) if v)
-    parts = [row["id"], row["state"], row["kind"], row["title"]]
+    place = ", ".join(_plain(v) for v in (row.get("report"), row.get("line")) if v)
+    parts = [_plain(row["id"]), _plain(row["state"]), _plain(row["kind"]), _plain(row["title"])]
     if row.get("document_number"):
-        parts.append(f"document {row['document_number']}")
+        parts.append(f"document {_plain(row['document_number'])}")
     if place:
         parts.append(place)
-    parts.append(f"by {row['agent']['name']}")
+    parts.append(f"by {_plain(row['agent']['name'])}")
     return "  ".join(parts)
 
 
@@ -37,10 +44,15 @@ def list_flags(
     report: str = typer.Option("", "--report", help="Only flags about this report, such as balance_sheet"),
     state: str = typer.Option("open", "--state", help="open, resolved or all"),
     limit: int = typer.Option(100, "--limit", min=1, max=200),
+    offset: int = typer.Option(0, "--offset", min=0, help="Skip this many, for the next page"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List the flags addressed to you, your groups or agents you own."""
-    params: dict[str, str | int] = {"state": state, "limit": limit}
+    """List the flags addressed to you, your groups or agents you own.
+
+    Flags live only in the server's app-state and are never pulled locally, so there is no --scope;
+    the output says source: server.
+    """
+    params: dict[str, str | int] = {"state": state, "limit": limit, "offset": offset}
     if agent:
         params["agent"] = agent
     if report:
@@ -50,14 +62,16 @@ def list_flags(
         _fail(resp)
     body = resp.json()
     if as_json:
-        typer.echo(json.dumps(body, indent=2, default=str))
+        typer.echo(json.dumps({**body, "origin": "server"}, indent=2, default=str))
         return
     rows = body.get("data") or []
     if not rows:
         typer.echo("No flags.")
-        return
     for row in rows:
         typer.echo(_line(row))
+    if body.get("has_more"):
+        typer.echo(f"More flags: agnes agent flag list --offset {offset + len(rows)}")
+    typer.echo("source: server")
 
 
 @flag_app.command("show")
@@ -65,26 +79,32 @@ def show_flag(
     flag_id: str = typer.Argument(..., help="The flag's id"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show one flag: what the agent found, where, and the run that raised it."""
+    """Show one flag: what the agent found, where, and the run that raised it.
+
+    Flags live only in the server's app-state and are never pulled locally, so there is no --scope;
+    the output says source: server.
+    """
     cleaned = flag_id.strip()
     if not cleaned or "/" in cleaned:
-        typer.echo(f"Invalid flag id: {cleaned!r}.", err=True)
+        typer.echo(f"Invalid flag id: {_plain(cleaned)!r}.", err=True)
         raise typer.Exit(2)
     resp = api_get(f"/api/v1/agent-flags/{quote(cleaned, safe='')}")
     if resp.status_code != 200:
         _fail(resp)
     row = resp.json()
     if as_json:
-        typer.echo(json.dumps(row, indent=2, default=str))
+        typer.echo(json.dumps({**row, "origin": "server"}, indent=2, default=str))
         return
     typer.echo(_line(row))
     if row.get("body"):
-        typer.echo(row["body"])
+        for text in str(row["body"]).split("\n"):
+            typer.echo(_plain(text))
     to = row.get("to") or {}
-    typer.echo(f"For: {to.get('name') or to.get('email') or to.get('id')} ({to.get('type')})")
+    typer.echo(f"For: {_plain(to.get('name') or to.get('email') or to.get('id'))} ({_plain(to.get('type'))})")
     if row.get("link"):
-        typer.echo(f"Link: {row['link']}")
+        typer.echo(f"Link: {_plain(row['link'])}")
     if row.get("run_url"):
-        typer.echo(f"Run: {row['run_url']}")
+        typer.echo(f"Run: {_plain(row['run_url'])}")
     if row.get("resolved_at"):
-        typer.echo(f"Resolved {row['resolved_at']}: {row.get('resolution') or ''}")
+        typer.echo(f"Resolved {_plain(row['resolved_at'])}: {_plain(row.get('resolution'))}")
+    typer.echo("source: server")
