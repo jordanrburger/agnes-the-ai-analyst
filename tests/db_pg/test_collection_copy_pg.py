@@ -392,6 +392,27 @@ def test_a_volume_whose_free_space_cannot_be_read_stops_the_copy_instead_of_lett
     assert verdict is not None and verdict.status == DISK_UNKNOWN and "cannot be read" in verdict.reason
 
 
+def test_a_slow_count_of_copied_documents_leaves_only_the_per_batch_check_and_other_errors_surface(
+    state_backend, pg_engine, monkeypatch
+):
+    from src.ingest import search_mirror_disk
+
+    _, dim = _serving()
+    _seed(pg_engine, 30, dim=dim)
+    with pg_engine.execution_options(isolation_level="AUTOCOMMIT").connect() as conn:
+        conn.execute(sa.text("ANALYZE corpus_chunks"))
+    monkeypatch.setattr(search_mirror_disk, "COUNT_TIMEOUT", "100ms")
+    monkeypatch.setattr(
+        search_mirror_disk, "_COPIED", "SELECT count(*) FROM (SELECT pg_sleep(2)) x WHERE CAST(:kind AS text) <> ''"
+    )
+
+    assert search_mirror_disk.open_disk(pg_engine).estimate_bytes == 0
+
+    monkeypatch.setattr(search_mirror_disk, "_COPIED", "SELECT 1 / 0 + length(CAST(:kind AS text))")
+    with pytest.raises(sa.exc.DBAPIError):
+        search_mirror_disk.open_disk(pg_engine)
+
+
 @pytest.mark.parametrize(
     ("url", "data_directory", "expected"),
     [
