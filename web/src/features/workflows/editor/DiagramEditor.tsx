@@ -738,7 +738,7 @@ export function useDiagramEditor({
     const card =
       inCard && target && selectedNode && cardBody
         ? {
-            label: `${headingOf(target, cardBody)}, in the design`,
+            label: headingOf(target, cardBody),
             onClose: () => select(null),
             render: () => (
               <DesignStepCard

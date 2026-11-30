@@ -27,24 +27,33 @@ vi.mock('../../patterns/FlowDiagram', () => ({
     nodes,
     onOpen,
     insertMenu,
+    selectedCard,
   }: {
     nodes: { id: string; title: string; openable?: boolean }[]
     onOpen: (id: string) => void
     insertMenu?: unknown
+    selectedCard?: { label: string; render: () => React.ReactNode }
   }) => (
-    <ul data-testid="diagram" data-editable={insertMenu ? 'yes' : 'no'}>
-      {nodes.map((node) => (
-        <li key={node.id}>
-          {node.openable ? (
-            <button type="button" onClick={() => onOpen(node.id)}>
-              {`Diagram step ${node.title}`}
-            </button>
-          ) : (
-            node.title
-          )}
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul data-testid="diagram" data-editable={insertMenu ? 'yes' : 'no'}>
+        {nodes.map((node) => (
+          <li key={node.id}>
+            {node.openable ? (
+              <button type="button" onClick={() => onOpen(node.id)}>
+                {`Diagram step ${node.title}`}
+              </button>
+            ) : (
+              node.title
+            )}
+          </li>
+        ))}
+      </ul>
+      {selectedCard ? (
+        <div role="dialog" aria-label={selectedCard.label}>
+          {selectedCard.render()}
+        </div>
+      ) : null}
+    </>
   ),
 }))
 
