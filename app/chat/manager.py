@@ -8087,8 +8087,7 @@ class ChatManager:
                 if live.runner_generation != generation or not self._ticket_renewal_due(live):
                     return
                 try:
-                    async with asyncio.timeout(_STDIN_DELIVERY_TIMEOUT_S):
-                        await self._push_ticket_frame(live)
+                    await self._renew_tickets(live, generation)
                 except Exception:
                     logger.warning(
                         "session %s: ticket renewal failed; the next reaper tick retries", live.chat_id, exc_info=True
@@ -8101,6 +8100,28 @@ class ChatManager:
         task = asyncio.create_task(renew(), name=name)
         live.tasks.append(task)
         task.add_done_callback(forget)
+
+    async def _renew_tickets(self, live: LiveSession, generation: int) -> None:
+        handle = live.handle
+        row = await asyncio.to_thread(self._repo.get_session, live.chat_id)
+        if live.expected_runner_protocol == 5 or (
+            row is not None and row.relay_protocol_version in _RETIRED_EXECUTOR_PROTOCOLS
+        ):
+            return
+        frame = await asyncio.to_thread(self._mint_native_ticket_frame, live)
+        async with asyncio.timeout(_STDIN_DELIVERY_TIMEOUT_S):
+            async with live._stdin_lock, live.runner_protocol_lock:
+                if (
+                    handle is None
+                    or live.handle is not handle
+                    or live.runner_generation != generation
+                    or not self._ticket_renewal_due(live)
+                ):
+                    return
+                handle.stdin.write((json.dumps(frame) + "\n").encode())
+                await handle.stdin.drain()
+                live.tickets_pushed_at = time.monotonic()
+        await asyncio.to_thread(ticket_repo().purge_expired, live.chat_id)
 
     async def _push_respawned_runner_tickets(self, live: LiveSession) -> bool:
         try:
