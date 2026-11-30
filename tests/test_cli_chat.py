@@ -3103,3 +3103,11 @@ class TestAgentConversations:
         assert result.exit_code == 0, result.output
         assert mock_post.call_args.args == ("/api/v1/agent-threads/chat_main/continue", {"through_turn_id": "turn_1"})
         assert "chat_new" in result.output
+
+    def test_topic_delete_asks_first_and_deletes_with_yes(self):
+        with patch("cli.commands.chat.api_delete", return_value=None) as mock_delete:
+            refused = runner.invoke(app, ["chat", "topic", "delete", "chat_topic"], input="n\n")
+            done = runner.invoke(app, ["chat", "topic", "delete", "chat_topic", "--yes"])
+        assert mock_delete.call_count == 1, refused.output + done.output
+        assert mock_delete.call_args.args == ("/api/v1/agent-threads/chat_topic",)
+        assert done.exit_code == 0 and "Deleted" in done.output

@@ -620,6 +620,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{agent_id}/topics": "agent.topic.create",
     "PATCH /api/v1/agent-threads/{session_id}": "agent.topic.update",
     "POST /api/v1/agent-threads/{session_id}/continue": "agent.topic.continue",
+    "DELETE /api/v1/agent-threads/{session_id}": "agent.topic.delete",
     "POST /api/v1/agent-threads/{session_id}/read": "exempt:noise",
     "POST /api/v1/agent-posts": "agent.thread.post",
     "POST /api/v1/agent-messages": "agent.message.send",

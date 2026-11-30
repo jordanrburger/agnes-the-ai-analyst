@@ -2798,6 +2798,24 @@ def chat_topic_reopen(
     )
 
 
+@topic_app.command("delete")
+def chat_topic_delete(
+    topic_id: str = typer.Argument(..., help="Topic id"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Delete without asking"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Delete a topic and its messages for good; to keep them, close it instead."""
+    if not as_json and not yes:
+        typer.confirm(f"Delete topic {topic_id} and its messages for good?", abort=True)
+    _mutate(
+        as_json,
+        lambda: (
+            api_delete(f"/api/v1/agent-threads/{encode_segment(topic_id)}") or {"session_id": topic_id, "deleted": True}
+        ),
+        lambda body: f"Deleted topic {topic_id}.",
+    )
+
+
 @topic_app.command("continue")
 def chat_topic_continue(
     session_id: str = typer.Argument(..., help="The main conversation or topic to continue from"),

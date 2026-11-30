@@ -73,6 +73,10 @@ class ScheduledResultPaused(Exception):
     pass
 
 
+class TopicHasTask(Exception):
+    pass
+
+
 class TopicNotFound(LookupError):
     pass
 
@@ -709,6 +713,37 @@ class AgentConversationPgRepository:
             topic = self._fetch_session(conn, session_id)
         assert topic is not None
         return topic, len(messages)
+
+    def topic_has_task(self, session_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text("SELECT 1 FROM agent_tasks WHERE topic_session_id = :id LIMIT 1"), {"id": session_id}
+                ).first()
+            )
+
+    def delete_topic(self, session_id: str) -> bool:
+        from src.repositories.chat_sessions_pg import scrub_deleted_session_on
+        from src.repositories.copilot_background_runs_pg import lock_privacy_on
+
+        with self._engine.begin() as conn:
+            topic = self._fetch_session(conn, session_id)
+            if topic is None or topic.agent_thread != TOPIC_THREAD or not topic.agent_id:
+                return False
+            self._lock_pair(conn, topic.user_email, topic.agent_id)
+            lock_privacy_on(conn, exclusive=True)
+            if conn.execute(
+                sa.text("SELECT 1 FROM agent_tasks WHERE topic_session_id = :id LIMIT 1"), {"id": session_id}
+            ).first():
+                raise TopicHasTask()
+            deleted = conn.execute(
+                sa.text("DELETE FROM chat_sessions WHERE id = :id AND agent_thread = 'topic'"), {"id": session_id}
+            ).rowcount
+            if not deleted:
+                return False
+            scrub_deleted_session_on(conn, session_id)
+            conn.execute(sa.text("DELETE FROM agent_thread_post_receipts WHERE session_id = :id"), {"id": session_id})
+        return True
 
     def acquire_topic_on(
         self,

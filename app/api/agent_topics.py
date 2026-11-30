@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime
 from typing import Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.api.agent_conversations import MarkReadBody, _conversation_agent, _conversation_caller
@@ -27,7 +28,7 @@ from app.chat.types import ChatSession
 from app.cursor import check_limit, decode_key_cursor, encode_key_cursor, raise_invalid_cursor
 from src.plain_text import is_plain_text
 from src.repositories import agent_conversation_repo, agents_repo, chat_message_repo, chat_turns_repo
-from src.repositories.agent_conversations_pg import TopicLimitReached, TopicNotFound, TurnRunning
+from src.repositories.agent_conversations_pg import TopicHasTask, TopicLimitReached, TopicNotFound, TurnRunning
 from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable, assert_email_may_use
 
 THREADS_MAX_PAGE_SIZE = 200
@@ -371,6 +372,43 @@ def continue_agent_thread(
     except Exception:
         logger.warning("continue topic %s: rescoping uploads from %s failed", topic.id, thread.id, exc_info=True)
     return {**thread_view(topic), "agent_slug": agent["slug"], "copied": copied}
+
+
+@router.delete("/agent-threads/{session_id}", status_code=204)
+async def delete_agent_thread(
+    request: Request,
+    resolved: tuple[dict, ChatSession, dict] = Depends(_owned_thread_dep),
+) -> Response:
+    """Delete a topic and its messages for good: `409 main_conversation` for the main conversation, `409 turn_running` while an answer is being written in it, `409 topic_has_task` when an agent task delivers into it (mark it done instead)."""
+    from app.api.chat import _kill_quietly, _teardown_failed, fence_runs_before_teardown, turn_status
+    from app.chat.session_export import PERMANENT_DELETE_KILL_REASON
+    from src.session_purge import purge_chat_sessions
+
+    user, thread, _agent = resolved
+    if thread.agent_thread != TOPIC_THREAD:
+        raise HTTPException(status_code=409, detail={"code": "main_conversation"})
+    repo = chat_message_repo()
+    manager = getattr(request.app.state, "chat_manager", None)
+    if await asyncio.to_thread(lambda: turn_status(manager, repo, thread.id).in_flight):
+        raise HTTPException(status_code=409, detail={"code": "turn_running"})
+    conversations = agent_conversation_repo()
+    if await asyncio.to_thread(conversations.topic_has_task, thread.id):
+        raise HTTPException(status_code=409, detail={"code": "topic_has_task"})
+    await asyncio.to_thread(fence_runs_before_teardown, [thread.id])
+    torn_down, why = await _kill_quietly(request, thread.id, reason=PERMANENT_DELETE_KILL_REASON, confirm=True)
+    if not torn_down:
+        raise _teardown_failed(why, operation="deleted")
+    try:
+        deleted = await asyncio.to_thread(conversations.delete_topic, thread.id)
+    except TopicHasTask as exc:
+        raise HTTPException(status_code=409, detail={"code": "topic_has_task"}) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail={"code": "thread_not_found"})
+    try:
+        await asyncio.to_thread(purge_chat_sessions, [thread.id], user["id"])
+    except Exception:
+        logger.exception("delete topic: purging what was derived from %s failed", thread.id)
+    return Response(status_code=204)
 
 
 @router.post("/agent-threads/{session_id}/read", response_model=ThreadOut)

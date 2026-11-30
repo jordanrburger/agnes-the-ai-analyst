@@ -1608,3 +1608,74 @@ def test_continue_at_limit_409(world, topics_on, monkeypatch):
     monkeypatch.setattr(topics_api, "max_open_topics", lambda: 0)
     r = _continue(world, main.id, "turn_1")
     assert r.status_code == 409 and r.json()["detail"] == {"code": "topic_limit_reached", "limit": 0}
+
+
+def _delete(world, session_id, token=None):
+    return world.client.delete(f"/api/v1/agent-threads/{session_id}", headers=_auth(token or world.grantee_token))
+
+
+@pytest.fixture
+def killed(monkeypatch):
+    import app.api.chat as chat_api
+
+    seen: list[str] = []
+
+    async def _kill(request, chat_id, *, reason, confirm=False):
+        seen.append(chat_id)
+        return True, ""
+
+    monkeypatch.setattr(chat_api, "_kill_quietly", _kill)
+    return seen
+
+
+def test_delete_topic(world, topics_on, killed):
+    from datetime import UTC, datetime
+
+    from src.repositories import agent_conversation_repo
+
+    topic = _new_topic(agent_conversation_repo(), world.agent_id, title="Q3")
+    _insert_message(topic.id, "user", "hello", at=datetime.now(UTC))
+    _insert_message(topic.id, "assistant", "hi", at=datetime.now(UTC))
+    r = _delete(world, topic.id)
+    assert r.status_code == 204, r.text
+    assert killed == [topic.id]
+    assert world.client.get(f"/api/v1/agent-threads/{topic.id}", headers=_auth(world.grantee_token)).status_code == 404
+    with agent_conversation_repo().engine.connect() as conn:
+        left = conn.execute(
+            sa.text("SELECT count(*) FROM chat_messages WHERE session_id = :s"), {"s": topic.id}
+        ).scalar()
+    assert left == 0
+
+
+def test_delete_main_conversation_refused(world, topics_on):
+    from src.repositories import agent_conversation_repo
+
+    main, _ = agent_conversation_repo().ensure_main(user_email=GRANTEE, agent_id=world.agent_id)
+    r = _delete(world, main.id)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "main_conversation"
+
+
+def test_delete_topic_with_task_refused(world, topics_on, killed):
+    from src.repositories import agent_conversation_repo
+
+    topic = _new_topic(agent_conversation_repo(), world.agent_id, title="Ticket 42")
+    with agent_conversation_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_tasks (id, agent_id, owner_user_id, subject_id, subject_label, topic_session_id, "
+                "state, origin_prompt) VALUES (:id, :a, 'grantee1', 'ticket-42', 'Ticket 42', :t, 'done', 'p')"
+            ),
+            {"id": f"task_{uuid.uuid4().hex[:8]}", "a": world.agent_id, "t": topic.id},
+        )
+    r = _delete(world, topic.id)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "topic_has_task"
+    assert killed == []
+    assert world.client.get(f"/api/v1/agent-threads/{topic.id}", headers=_auth(world.grantee_token)).status_code == 200
+
+
+def test_delete_other_persons_topic_404(world, topics_on):
+    from src.repositories import agent_conversation_repo
+
+    topic = _new_topic(agent_conversation_repo(), world.agent_id, title="mine")
+    r = _delete(world, topic.id, token=world.owner_token)
+    assert r.status_code == 404
