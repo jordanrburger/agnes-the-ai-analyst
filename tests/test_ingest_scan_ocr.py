@@ -153,7 +153,7 @@ def test_enabled_scan_is_transcribed_and_reports_engine_ocr(tmp_path, monkeypatc
     reconstruct = pdf_structure.reconstruct_pdf
 
     def reconstruct_under_shared_lock(path):
-        assert PDFIUM_LOCK._lock.locked()
+        assert PDFIUM_LOCK._lock._is_owned()
         return reconstruct(path)
 
     monkeypatch.setattr(pdf_structure, "reconstruct_pdf", reconstruct_under_shared_lock)
