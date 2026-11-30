@@ -2731,6 +2731,10 @@ session-analysis snapshots list|take|show|compare|export`. MCP:
 
 With super admin mode on, these routes need Audit log access (`403 audit_log_access_required`); with it off they are admin-only.
 
+`action_prefix` and `resource_prefix` match the beginning of the action or
+resource literally. `%` and `_` are not wildcards in these filters. URL-encode
+a literal `%` as `%25` when building the query string.
+
 A row whose `resource`, `params`, `params_before` or `result_payload` holds an Okta or Entra
 group key (`okta:<id>`, `entra:<id>`) also carries `group_labels`, a map from each key to the
 group's shown name; the stored values themselves are unchanged.

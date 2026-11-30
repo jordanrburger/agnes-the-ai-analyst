@@ -1664,6 +1664,8 @@ is off nothing is measured. It needs a Postgres-backed instance.
 
 - [Audit log](/admin/activity): every admin action and every action that
   changes a user's setup. It is also where to look for what failed today.
+  When filtering the activity feed by an action or resource prefix, `%` and
+  `_` match those characters literally.
   When an event refers to an account that has been removed, its user is
   shown as **Deleted user**.
   With super admin mode on, reading the audit log of everyone needs Audit log
