@@ -176,6 +176,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_voice_settings": ["agent_id"],
     "user_preferences": ["user_id"],
     "user_agent_approval_levels": ["user_id", "agent_id"],
+    "user_agent_admin_tools": ["user_id", "agent_id"],
     "user_agent_listings": ["user_id", "agent_id"],
     "agent_voice_extensions": ["extension"],
     "user_phone_pins": ["user_id"],

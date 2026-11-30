@@ -768,7 +768,7 @@ def _access_block(row: dict, auth: AuthContext, *, wire_kind: str) -> dict:
             {
                 "available": bool(row.get("stack_removable")),
                 "reason": None if row.get("stack_removable") else locked_reason,
-                "label": row.get("stack_undo") or (locked_label if row.get("stack_locked") else None),
+                "label": locked_label if row.get("stack_locked") else (row.get("stack_undo") or None),
             }
             if member
             else {"available": False, "reason": REASON_NOT_MEMBER, "label": None}

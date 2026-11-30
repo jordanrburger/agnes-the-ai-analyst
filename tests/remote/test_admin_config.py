@@ -50,7 +50,6 @@ EXCLUDED_FROM_SWEEP = {
     ),
     "search_index_mirror": "gates a background copy into the search index and has no page or route to probe; covered by tests/test_search_index_mirror_switch.py",
     "data_app_autoscaling": "gates a background agent that has no page or route to probe yet",
-    "chat_admin_writes": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "chat_admin_policy_data_apps": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "chat_admin_policy_tables": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
     "chat_admin_policy_jobs_routine": "only changes what a chat sandbox's own credential may write; the personas hold person tokens, so there is nothing to probe; covered by tests/test_admin_server_config.py",
@@ -514,7 +513,6 @@ SWEEP: dict[str, SweptFlag] = {
     "chat_artifact_sharing": SweptFlag(("features", "chat_artifact_sharing")),
     "chat_passthrough_read_only_autoallow": SweptFlag(("features", "chat_passthrough_read_only_autoallow")),
     "agent_opens_ready": SweptFlag(("features", "agent_opens_ready")),
-    "plain_approval_cards": SweptFlag(("features", "plain_approval_cards")),
     "settings_card_outcomes": SweptFlag(("features", "settings_card_outcomes")),
     "approval_levels": SweptFlag(
         ("features", "approval_levels"),

@@ -21,6 +21,7 @@ import { unitsKey } from '../people/api'
 import { AboutCard } from './AboutCard'
 import { ActivityCard } from './ActivityCard'
 import type { CompactPanelApi } from './api'
+import { AdminToolsCard } from './AdminToolsCard'
 import { BudgetCard } from './BudgetCard'
 import { OutputsCard } from './OutputsCard'
 import { ScheduleCard } from './ScheduleCard'
@@ -33,6 +34,7 @@ const PANEL_KEYS = new Set([
   'agent-reach',
   'agent-panel-activity',
   'agent-panel-budgets',
+  'agent-panel-admin-tools',
   'agent-panel-live-session',
   'agent-panel-run-files',
 ])
@@ -244,6 +246,7 @@ export function CompactAgentPanel({
               />
             )}
             <BudgetCard api={panelApi} agentId={agent.id} />
+            {recipient ? null : <AdminToolsCard api={panelApi} agentId={agent.id} />}
             {peopleAvailable() && !agent.is_default ? (
               <PlaceAbout
                 agentId={agent.id}

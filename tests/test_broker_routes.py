@@ -368,7 +368,7 @@ def test_admin_identity_replays_with_admin_closed_outside_admin_reads(broker_app
     from app import switches
 
     real = switches.switch_value
-    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chat_admin_reads" else real(name))
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chat_broker_admin_reads" else real(name))
 
     tok = _seed_admin_session("broker_admin_closed@test.com", "broker_admin_closed1")
 

@@ -152,7 +152,7 @@ def test_body_classifiers(shared_app, monkeypatch):
     assert classify_body(cfg, {"sections": {"chat_admin_policy": {"tables": "allow"}}}) == RouteClass(
         "fixed_deny", "/api/admin/server-config", None, "self_escalation", False
     )
-    assert classify_body(cfg, {"sections": {"features": {"chat_admin_writes": True}}}).kind == "fixed_deny"
+    assert classify_body(cfg, {"sections": {"chat": {"broker_admin_reads": True}}}).kind == "fixed_deny"
     assert classify_body(cfg, {"sections": {"features": {"other": True}}}).category == "instance_config"
     conf = classify(shared_app, "POST", "/api/admin/configure")
     assert classify_body(conf, {"allowed_domain": "x.example"}).reason == "self_escalation"

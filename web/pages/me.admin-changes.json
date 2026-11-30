@@ -11,6 +11,6 @@
     "admin": false
   },
   "gate": {
-    "skip": "Redirects away unless the chat_admin_writes switch is on; the gate server runs the default config."
+    "skip": "Redirects away unless admin changes from a chat are available; the gate server runs the default config."
   }
 }

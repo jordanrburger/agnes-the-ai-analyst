@@ -52,13 +52,7 @@ export const UserMessage = ({
       createdAt={message.createdAt}
       status={message.steering ? undefined : message.status}
       onRetry={failed ? () => onRetry(clientMsgId) : undefined}
-      author={
-        message.senderAgent
-          ? `${message.senderAgent.name} (agent)`
-          : fromSomeoneElse
-            ? message.senderEmail
-            : undefined
-      }
+      author={fromSomeoneElse ? message.senderEmail : undefined}
       collapseAfterPx={COLLAPSE_AFTER_PX}
       quote={
         blocks.replyTo !== null ? (

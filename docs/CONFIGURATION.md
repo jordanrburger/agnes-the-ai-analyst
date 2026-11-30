@@ -283,6 +283,7 @@ change stick" has one place to check. Four owner shapes:
 | `data_source.type` (the connector: `keboola`/`bigquery`/`local`) | first-boot-seed (was bootstrap-env before D1 residual) | `/admin/server-config` (after day 1); `var.data_source` (day-1 seed only, module-wide) | **`instance.yaml` > `DATA_SOURCE` env > default** — the one knob in this doc where the overlay outranks env, not the other way around (see `get_data_source_type()`); protects against a stale `.env`/already-running-container env from before this change |
 | `instance.slug` | first-boot-seed (when the module is given `instance_slug`) | `/admin/server-config` (after day 1); `POST /auth/llm/provision` also sets it when sent; `prod_instance.instance_slug` or `dev_instances[].instance_slug` (day-1 seed only) | `instance.yaml` > default (unset) |
 | `ai.provider`, `ai.vertex.project_id`, `ai.vertex.region`, `ai.model`; `chat.llm.provider`, `chat.llm.vertex.project_id`, `chat.llm.vertex.region`, `chat.llm.model`; `chat.vertex_background_model` | first-boot-seed (when the module is given `llm_vertex`) | `/admin/server-config` (after day 1), the only way to replace a model or leave Vertex; `POST /auth/llm/provision` re-points the Vertex project and region and fills a model only while it is unset; `prod_instance.llm_vertex` or `dev_instances[].llm_vertex` (day-1 seed only) | unchanged: the overlay over the static `instance.yaml`; the routing keys apply live |
+| `features.better_search` (the Terraform seed writes `true`; a Compose install never runs it and keeps the application default, off; `features.bge_m3_default` is not seeded, because bge-m3 needs about 2.3 GB in the API process and the module's default VM has 2 GiB) | first-boot-seed | `/admin/server-config` (after day 1); module-wide, no variable (day-1 seed only, so an instance whose `instance.yaml` exists keeps its own values) | `instance.yaml` > default (off) |
 | `chat.enabled` (the seed writes only `true`, for `llm_vertex.chat_enabled = true`) | first-boot-seed | `/admin/server-config` (after day 1; a change needs a restart); `POST /auth/llm/provision` turns it on but never overrides an explicit `false` | `AGNES_CHAT_ENABLED` env > the writable overlay > `false` (the static `instance.yaml` is not read for it) |
 | Per-connection `data_source.{keboola,bigquery,snowflake,databricks}.*` settings (credentials, stack URL, etc.) | bootstrap-env / `instance.yaml` (mixed) | `.env` (self-contained infra) or the relevant Terraform variable + re-apply; `/admin/server-config` also writes `instance.yaml` | env > `instance.yaml` > default — **unchanged, see D2** (a connection model for derived sources) |
 | `SERVER_URL` / `AGNES_BASE_URL` / `DOMAIN` | bootstrap-env | `.env` (self-contained infra) or the module's `domain`/TLS variables + re-apply | env only (no `instance.yaml` path) — **unchanged, out of scope for D1** |
@@ -1420,10 +1421,9 @@ override. See [`RBAC.md`](RBAC.md#token-scopes).
 
 ### Admin changes from a chat: `chat_admin_policy` and `chat_admin_trust`
 
-Both sections apply only while the `chat_admin_writes` switch is on. They are
+Both sections apply to admin changes from an admin's own chat. They are
 read on every call and editable in `/admin/server-config` under Chat, with no
 environment override and no restart. A chat can never write them, nor
-`features.chat_admin_writes`, `features.chat_admin_reads`,
 `chat.broker_admin_reads`, `data_apps.allow_same_origin` or
 `auth.allowed_domain`: the server-config and configure routes refuse a patch
 that touches one of them when it comes from a chat credential.
@@ -1440,7 +1440,7 @@ The categories are `data_apps`, `tables`, `jobs_routine`, `knowledge`,
 `semantic`, `other_peoples_content`, `ownership_transfers`, `authority_graph`,
 `accounts`, `secrets_and_sign_in`, `instance_config`, `audit_trail`,
 `deletes_and_purges` and `other_admin`. An invalid policy value falls back to
-the category's default. Turning `chat_admin_writes` on is refused while
+the category's default. Admin changes from a chat are unavailable while
 `data_apps.allow_same_origin` is on. List values are lower-cased.
 
 ## Annotated `instance.yaml` examples

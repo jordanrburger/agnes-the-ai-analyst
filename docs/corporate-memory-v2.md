@@ -1775,8 +1775,10 @@ written from another person's conversation.
   author is in none, nobody when in several); otherwise a `team` signal reaches
   the members of its author's groups and any other signal everyone. It matches when the
   conversation's Conversation Topic is one of the question's, or the person's
-  message is close to the question's wording (bge-small cosine of at least
-  0.62; lexical overlap of at least 0.3 without embeddings).
+  message is close to the question's wording (cosine of at least 0.70 with
+  bge-small or 0.57 with bge-m3, `SAME_TOPIC_COSINE` in
+  `src/ingest/embeddings.py`; lexical overlap of at least 0.3 without
+  embeddings).
 - **Limits.** One offer per conversation (a unique index on
   `memory_question_asks.chat_id`), three asks per person in seven days counted
   across chat and the inbox, never a question the person asked in the last
@@ -1852,7 +1854,14 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
 - **When and how often.** After a finished turn in the person's own plain web
   conversation (same rules as question offers). The item matches when one of
   its terms appears as a whole word in the person's message, else on wording
-  (bge-small ≥ 0.62, lexical ≥ 0.3). One card per conversation, counting a
+  (the same cosine bar as question offers, lexical ≥ 0.3). Its terms are what
+  the card is about: the definition's names for a rule against a definition,
+  and, for two answers and for a fact nobody confirmed, the glossary or metric
+  names in the card's subject plus the names one of its statements defines
+  ("churn is counted from …"). A name that only appears in a statement, such as
+  "customer" in a warranty rule, does not make every conversation that says it
+  about the card; it still brings the owner of a metric it names into the
+  card. One card per conversation, counting a
   question offer; three a week per person, counting question offers and inbox
   asks; never the same item twice in a week, never again after the person
   answered or chose Not me; off for a person who chose "Don't ask me about
@@ -1860,7 +1869,13 @@ open_items.py` (finding and matching), `offers.py` (cards, answers, forwarding),
   keeps an open card visible after later turns and on reload, and never asks
   for one after a failed or stopped turn); when the same item comes up in a
   newer conversation, the open card moves there instead of a new one counting
-  against the week.
+  against the week. In web chat the card is a `ChatCard` that starts closed:
+  the head (question, kind, **×**) and an actions row with **Answer**, which
+  opens the readings and actions. **×** waits while an answer is being sent or
+  an Ask someone note is typed. **×** hides it in that conversation only, remembered in the browser
+  (`agnes.decision-offer.hidden`, keyed by conversation and offer); the offer
+  stays open on the server, so it still counts for the conversation and can
+  move to a newer conversation about the item.
 - **Answering: an answer is binding only with the right to decide.** The
   card says which (`binding`). For an item in several domains that means
   every one of them. Answers to one item are serialised (a Postgres advisory
@@ -1942,9 +1957,14 @@ reading the switch on every call.
   item's or proposal's people on side B) and the owner of every metric the item
   names (`metric_owner_ids`, from `metric_owners`). Domains play no part: the
   domain filter on proposals is skipped and requests carry no domain, so they
-  route to the admins. A party gets the card under their next finished answer
-  even when the conversation is on another subject (`match = party`); the
-  weekly limit and "Don't ask me about this" still hold. A colleague asked
+  route to the admins. A party gets the card only when the conversation is on
+  the item, matched the same way as without autopilot (`term`, `embedding`,
+  `lexical`); the weekly limit and "Don't ask me about this" still hold. For
+  two answers that come from a conflict proposal, a party who is not
+  discussing it hears of it from the Brain page comment that tags them, and
+  the admins from the memory-conflict decision request. A rule against a
+  definition has neither: like without autopilot, it is asked about only on
+  topic. A colleague asked
   through Ask someone can still answer: their answer is a vote.
 - **Binding.** An admin's or a named metric owner's answer settles the item.
   Any other answer is a vote, and it settles the item when both sides agree:

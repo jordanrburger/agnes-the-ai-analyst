@@ -48,7 +48,9 @@ const makeClient = (overrides: Partial<DecisionOfferClient> = {}): DecisionOffer
 
 const renderCard = async (client: DecisionOfferClient) => {
   const rootRoute = createRootRoute({
-    component: () => <DecisionOfferCard offer={offer} seed="agnes" client={client} />,
+    component: () => (
+      <DecisionOfferCard offer={offer} seed="agnes" client={client} onHide={onHide} />
+    ),
   })
   const router = createRouter({
     routeTree: rootRoute,
@@ -60,7 +62,10 @@ const renderCard = async (client: DecisionOfferClient) => {
     </QueryClientProvider>,
   )
   await screen.findByText(offer.question)
+  fireEvent.click(screen.getByRole('button', { name: DECISION_OFFER_COPY.answer }))
 }
+
+const onHide = vi.fn()
 
 describe('DecisionOfferCard', () => {
   it('answers with a reading and says it is now the company answer', async () => {
@@ -87,7 +92,12 @@ describe('DecisionOfferCard', () => {
     })
     const rootRoute = createRootRoute({
       component: () => (
-        <DecisionOfferCard offer={{ ...offer, binding: false }} seed="agnes" client={client} />
+        <DecisionOfferCard
+          offer={{ ...offer, binding: false }}
+          seed="agnes"
+          client={client}
+          onHide={onHide}
+        />
       ),
     })
     const router = createRouter({
@@ -99,6 +109,7 @@ describe('DecisionOfferCard', () => {
         <RouterProvider router={router} />
       </QueryClientProvider>,
     )
+    fireEvent.click(await screen.findByRole('button', { name: DECISION_OFFER_COPY.answer }))
     expect(await screen.findByText(DECISION_OFFER_COPY.goesToDeciders)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'B is right' }))
     expect(await screen.findByRole('status')).toHaveTextContent(DECISION_OFFER_COPY.answered)

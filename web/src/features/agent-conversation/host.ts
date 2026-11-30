@@ -24,7 +24,7 @@ export interface AgentConversationHost {
   actions: AgentMenuActions
   onPanel: (open: boolean | 'toggle') => void
   onRunDetails: (runId: string, inChat: boolean) => void
-  onSession: (sessionId: string | null, pinned: boolean) => void
+  onSession: (sessionId: string | null, pinned: boolean, picked?: boolean) => void
   onArtifacts: (conversation: PanelConversation) => void
   onHistoryPainted: () => void
   onConnectionAvailable: (agentId: string, available: boolean) => void

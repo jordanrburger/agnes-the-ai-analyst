@@ -144,6 +144,13 @@ refusal instead of doing nothing silently. The `reason` (also in the
 | `unsupported_kind` | This row's kind does not support the action at all (e.g. `add`/`remove` on a `data_app` or a `data_app_table` — a hosted app and its tables have no membership action — or on an `mcp_source`, which an admin grants and nobody adds; a `recipe` row IS stack-subscribable, and its actual refusals are `already_member`/`admin_only`/`required_by_admin`, never this one). |
 | `interactive_session_required` | The calling principal cannot perform this mutation at all — a restricted, non-dict principal (an agent-scoped run) rather than an ordinary session/PAT credential. Never returned to the CLI directly (an agent-scoped run cannot call `agnes library` itself); surfaces to a caller that reaches this route through something other than its own credential. |
 
+A built-in plugin whose feature is switched off is hidden from the Library, so
+`agnes library remove plugin <id>` answers `not_found` for it, by design. Take
+it out of your stack with `agnes marketplace remove agnes-builtin/<plugin>`
+instead (a required plugin answers 409 there and stays). Because `not_found`
+also covers a mistyped id, `agnes library remove plugin` prints that command
+as a hint on every `not_found`, on its own line, and as `hint` under `--json`.
+
 ## `agnes library upload <path>`
 
 ```

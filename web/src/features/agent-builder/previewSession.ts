@@ -348,7 +348,7 @@ export function createPreviewSession(options: PreviewOptions) {
         setPhase(
           frame.kind === 'tool_input'
             ? { kind: 'tool_input', tool: frame.tool }
-            : { kind: frame.kind },
+            : { kind: frame.kind === 'reaction' ? 'thinking' : frame.kind },
         )
         return
       case 'tool_call':

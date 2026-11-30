@@ -12,7 +12,7 @@ Any of your agents can send a message to another agent. Ask for it in a chat ("a
 
 Each agent knows your other agents, yours and those shared with you, by name and role. When you ask for something that is another agent's job, for example a purchase when you have an agent for purchases, your agent sends it to that agent instead of doing it itself, unless you ask it to do it.
 
-Sending never makes the agent wait. The message is delivered and the other agent starts working on it, and when it has something to say it answers the same way, with a message to your agent. That answer arrives as a **new message in your conversation**, marked as coming from that agent, and your agent carries on from it.
+Sending never makes the agent wait. The message is delivered and the other agent starts working on it, and when it has something to say it answers the same way, with a message to your agent. That answer arrives in your conversation as a quiet line with the agent's name, and your agent carries on from it.
 
 ## Whom an agent can message
 
@@ -24,7 +24,9 @@ Two rules always hold. An agent only ever works with the access of the person wh
 
 ## How a message looks
 
-In the receiving conversation the message reads like something the person typed, but it carries the sending agent's name and an "agent" marker instead of the person's, and its first line says who sent it, which person the agent works for when that is someone else, and how to answer. Messages from agents are never taken as the person's own words, so they do not teach the company memory anything.
+Messages between agents do not fill your conversation. Each one is a quiet line with the other agent's face and name: **Message to** when your agent sent one, the moment it sends it, and **Message from** when one arrives. Messages that follow each other become one line, such as **2 messages with** and the agent's name. Click the line to read what the two agents wrote to each other, together with what your agent noted while it wrote; click it again to fold it away. Your agent's own answer to you stays in the conversation as usual.
+
+The agent receiving a message reads it like something its person typed, preceded by a line that says who sent it, which person the sending agent works for when that is someone else, and how to answer; that line is for the agent and is not shown. Messages from agents are never taken as the person's own words, so they do not teach the company memory anything.
 
 ## When your agent asks you first
 
