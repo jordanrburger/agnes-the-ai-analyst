@@ -54,7 +54,7 @@ context.
   questions asked from data apps (`GET /api/chat/agents/{agent_ref}/conversations`).
   It lists no topics.
 - `app/user_docs/agent-topics.md` still describes a conversation switcher
-  under the agent's name with **New topic…**; no such component exists in
+  under the agent's name with **New topic**; no such component exists in
   `web/src`, so that paragraph is stale.
 - **Earlier attempt at branching.** The hackathon branch built **Open in
   topic** (`POST /api/v1/agent-threads/{session_id}/continue-in-topic`, switch
@@ -81,7 +81,7 @@ context.
 ## Goals
 
 - G1. No topic control is visible to a person until they choose to use topics.
-- G2. **New topic…** lives in the conversation header's ⋯ menu.
+- G2. **New topic** lives in the conversation header's ⋯ menu.
 - G3. **Delete topic…** permanently removes a topic and its messages, after a
   confirmation that names it (UX principle *destructive-confirms*).
 - G4. **Continue from here** on a finished answer creates a topic holding the
@@ -148,16 +148,23 @@ conversation header. Until a person starts a topic, nothing changes in the
 list or the rail.
 
 - **Create:** the conversation header ⋯, in the main conversation and in every
-  topic, gets **New topic…** as its first item, which opens the existing title
-  dialog (`startTopic`) and then opens the new topic.
+  topic, gets **New topic** as its first item. It opens the new topic at once,
+  with no title to fill in (the person's decision, 2026-11-30).
+- **Naming:** a topic starts without a title and shows as *New topic* (muted)
+  in the header, the list and the history menu. After its first answer the
+  existing chat auto-title (`_maybe_start_auto_title` in `app/chat/manager.py`,
+  which already runs only while a session has no title) names it from the
+  first message typed in the topic. **Rename topic…** sets a name the person
+  chose, and auto-title never replaces it. `POST /api/v1/agents/{agent_id}/topics`
+  takes `title` as optional, and `agnes chat topic new <agent> [title]` too.
 - **The same ⋯ on the agent's row:** in the Agents list, the agent's row
   shows ⋯ on hover and while it is open, with the same items as the
-  conversation header's ⋯ (New topic…, Copy transcript, Share…, Edit agent,
+  conversation header's ⋯ (New topic, Copy transcript, Share…, Edit agent,
   Save as template…, Duplicate, Delete…).
 - **A topic shows in the list:** each open topic appears indented under its
   agent's row, selected while it is open, marked **New** right after it is
   created until the person leaves it, and bold with an unread dot when the
-  agent posts into it. Each topic row has its own ⋯ (New topic…, Rename
+  agent posts into it. Each topic row has its own ⋯ (New topic, Rename
   topic…, Mark done, Copy transcript, Delete topic…). A done topic leaves the
   list and stays in Conversation history.
 - **Find and switch:** the **Conversation history** menu lists, under
@@ -168,7 +175,7 @@ list or the rail.
   there is nothing but the current conversation, someone who has never used
   topics sees no change.
 - **In a topic:** the header title is the topic's title, and the ⋯ menu reads
-  **New topic…**, **Rename topic…**, **Mark done**, the agent's items, then
+  **New topic**, **Rename topic…**, **Mark done**, the agent's items, then
   **Delete topic…** last after a separator. In a done topic it reads **New
   topic…** and **Delete topic…** (Reopen stays on the "This topic is done"
   notice). **Back to main conversation** sits where **Back to current** sits
@@ -220,11 +227,12 @@ list or the rail.
   agent conversation (main or topic, open or done) with `agent_topics` on.
   Not on an answer still streaming, a failed turn, or an agent post the
   person has not answered (those have no turn of their own to end at).
-- It opens the same title dialog as **New topic…**, prefilled with the
-  question that led to the answer (its first line, cut to the 120-character
-  title limit), confirm button **Start topic**. The person can edit the title.
+- It starts the topic at once, with no dialog and no title, and opens it. The
+  topic is named like any other: from the first message typed in it, never
+  from the copied messages.
 - `POST /api/v1/agent-threads/{session_id}/continue` with
-  `{ "through_turn_id": "...", "title": "..." }`: owner only, `404` when the
+  `{ "through_turn_id": "..." }` (an optional `title` is accepted for the
+  CLI): owner only, `404` when the
   turn has no message in that conversation (`chat_messages.turn_id`),
   `409 turn_running` when that turn is not finished (`chat_turns`),
   `409 topic_limit_reached` at the limit, and `409 session_restricted` when
@@ -330,8 +338,8 @@ list or the rail.
   lives, how the marker row renders; reuse the `/clear` divider styling).
 - Whether `copied_from_message_id` is a column or a key in the message's
   existing metadata, as long as the counters can filter on it cheaply.
-- The prefilled title's wording when the question is empty (fall back to
-  "Continued from <source title>").
+- How the auto-title input skips copied messages (it reads the first message
+  without `copied_from_message_id`).
 
 ## Verification
 
@@ -344,7 +352,7 @@ list or the rail.
   sandbox are gone, `llm_calls` rows remain with scrubbed identity, the audit
   shows `agent.topic.delete`.
 - A person with no topics sees no topic control in the rail, on `/agents` or
-  in the conversation, other than **New topic…** in ⋯.
+  in the conversation, other than **New topic** in ⋯.
 - Basic route tests for the two endpoints (owner gate, `409` cases), per
   rule 13; the `/agents` UI checks from `agents-ui.md` for the removed
   buttons.
