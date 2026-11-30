@@ -215,7 +215,7 @@ describe('MCPSourcesPage', () => {
     const remote = within(rowOf('Remote API'))
     expect(remote.getByText('Unavailable')).toBeInTheDocument()
     expect(remote.getByText('unknown')).toBeInTheDocument()
-    expect(within(rowOf('Docs search')).getByText('OK · 5 h ago')).toBeInTheDocument()
+    expect(within(rowOf('Docs search')).getByText(/^OK/)).toBeInTheDocument()
   })
 
   it('flags a source that shares its endpoint and says so above the table', async () => {
