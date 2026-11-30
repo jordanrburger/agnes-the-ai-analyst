@@ -830,9 +830,10 @@ Platform-wide settings live here, including the data source connection configura
 `library`, `mcp`, `session_analysis`, `sharepoint`, `studio`; the exact set is
 `_EDITABLE_SECTIONS` in `app/api/admin.py`). Sections outside this allowlist are
 rejected with 400.
-A section that belongs to a locked switch (`data_apps`, `agent_profiles`, `kai`,
-`agents.inbound_triggers`, `access`) is refused with 422 `switch_locked`, naming the field
-and the switch's `lock_reason`. A key retired from the product (today
+A section that belongs to a locked switch (`agent_profiles`, `access`), and
+the key of a locked switch in any other section (`data_apps.enabled`,
+`data_apps.allow_same_origin`, `artifacts.enabled`, `agents.inbound_triggers.enabled`),
+is refused with 422 `switch_locked`, naming the field and the switch's `lock_reason`. A key retired from the product (today
 `data_source.keboola.skip_unchanged` and `data_source.bigquery.enforcement_mode`)
 is refused with 422 `retired_key`, and `GET` leaves a leftover value out of the
 sections; sending `null` for it removes the value. A `null` leaf in a patch is "unset": the
