@@ -490,7 +490,7 @@ class CorpusChunksPgRepository:
                 ).scalars()
             )
             removed = len(touched)
-            if removed < limit and dim != BUILTIN_MODELS[LEGACY_BUILTIN][1]:
+            if removed < limit:
                 cleared = list(
                     conn.execute(
                         sa.text(
