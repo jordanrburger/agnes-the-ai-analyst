@@ -745,12 +745,17 @@ def test_a_move_a_delete_and_a_clear_leave_no_copy_while_the_mirror_is_off(vault
     (_state_dir() / "instance.yaml").write_text("features:\n  search_index_mirror: false\n")
     instance_config.reset_cache()
 
+    def mirrored() -> set[str]:
+        return {
+            r.p
+            for r in _mirror("SELECT DISTINCT metadata ->> 'path' AS p FROM search_documents WHERE kind = 'note_chunk'")
+        }
+
     index.move_file("analyst1", standup, daily, vault.head)
+    assert standup not in mirrored() and daily not in mirrored()
+
     index.delete_files("analyst1", [daily])
-    paths = {
-        r.p for r in _mirror("SELECT DISTINCT metadata ->> 'path' AS p FROM search_documents WHERE kind = 'note_chunk'")
-    }
-    assert standup not in paths and daily not in paths
+    assert standup not in mirrored() and daily not in mirrored()
 
     index.clear("analyst1")
     assert _mirrored_paths() == {}
