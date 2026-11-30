@@ -446,7 +446,7 @@
       "sections": {
         "instructions": {
           "kind": "not-settings",
-          "reason": "A read-only view of the agent's instructions on its About page; they are written in the builder, not here."
+          "reason": "The agent's About page is a read page for the people who use the agent, not a management or settings page; its instructions are edited in the builder."
         }
       }
     },
@@ -489,15 +489,6 @@
         "alerts": {
           "kind": "debt",
           "reason": "Slack channels and webhooks load inside the section from the alerts endpoint; the summary needs that query lifted into the page's section summaries."
-        }
-      }
-    },
-    "features/mcp-source-detail/sections.tsx": {
-      "count": 1,
-      "sections": {
-        "advanced-settings": {
-          "kind": "debt",
-          "reason": "A form of ten connection fields (transport, command, URL, scope, auth); which of them the summary names needs a decision."
         }
       }
     },

@@ -40,10 +40,10 @@ export const agentsSummary = (access: AgentAccess): string => {
 export const accessSummary = (app: Pick<DataAppDetail, 'visibility'>): string =>
   whoCanOpen(app.visibility)
 
-export const identitySummary = (app: DataAppDetail, isOwner: boolean): string =>
+export const identitySummary = (app: DataAppDetail): string =>
   readsAs({
     dataIdentity: app.data_identity,
-    isOwner,
+    isOwner: app.my_role === 'owner',
     ownerName: ownerNameOf(app),
     serviceAccountName: app.service_account?.name ?? null,
     serviceAccountActive: app.service_account?.active ?? null,

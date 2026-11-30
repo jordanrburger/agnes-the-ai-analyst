@@ -6,13 +6,13 @@
 
 **Applies to:** every settings section that starts collapsed on a management or settings page, whether or not it has a summary yet, and the settings front page.
 
-**Not for:** activity, history and usage sections, personal preferences, related-record lists, and a pending form value that has not been saved.
+**Not for:** activity, history and usage sections, personal preferences, related-record lists, a pending form value that has not been saved, and a section that holds no saved value (instructions, a computed readout, a code browser, a one-off action) or sits on a read page.
 
 **Why:** An owner needs to see the current audience, data identity or failing check before opening a form; equal-weight sections that only describe their purpose hide the next meaningful action. Reworded to be testable after an audit of every settings page (TEAG-3129).
 
 **Enforcement:**
 
-- spa: `SectionCard` keeps the summary (`meta`) visible while its body is folded. Guard: `web/src/patterns/ux-settings-overview-outcomes.test.ts` fails a section in `routes/` or `features/` that may start collapsed (`collapsible: 'closed'`, or a condition that can give `'closed'`, on a `DetailPage` section or a `SectionCard`) whose `meta` is missing or fixed text, unless its id names an activity, history or usage section (`RECORD_SECTION` in `web/src/patterns/ux-detectors/settings-overview-outcomes.ts`) or the section is listed in `web/ux-exemptions.json` under its file. An exempted section is `not-settings` (it holds no saved value: instructions, a related-record list, a computed readout) or `debt`, and the number of `debt` sections only goes down. Artifact management (`features/artifact-detail/useSettingsSections.tsx`) and the data app page (`features/data-app-detail/summaries.ts`) show saved values in their summaries; artifact management also promotes reach and validity problems above the collapsed settings.
+- spa: `SectionCard` keeps the summary (`meta`) visible while its body is folded. Guard: `web/src/patterns/ux-settings-overview-outcomes.test.ts` fails a section in `routes/` or `features/` that may start collapsed (`collapsible: 'closed'`, or a condition that can give `'closed'`, on a `DetailPage` section or a `SectionCard`) whose `meta` is missing or fixed text, unless its id names an activity, history or usage section (`RECORD_SECTION` in `web/src/patterns/ux-detectors/settings-overview-outcomes.ts`) or the section is listed in `web/ux-exemptions.json` under its file. An exempted section is `not-settings` (it holds no saved value: instructions, a related-record list, a computed readout) or `debt`, and the number of `debt` sections only goes down. Artifact management (`features/artifact-detail/useSettingsSections.tsx`), the data app page (`features/data-app-detail/summaries.ts`) and an MCP source's Advanced settings show saved values in their summaries; artifact management also promotes reach and validity problems above the collapsed settings.
 - jinja: review only. Touched management pages distinguish saved summaries from pending form values and surface actionable problems outside collapsed forms.
 
 **Known gaps:**

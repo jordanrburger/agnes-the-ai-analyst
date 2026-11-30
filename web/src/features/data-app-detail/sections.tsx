@@ -91,7 +91,12 @@ import { formatBytes } from '../../patterns/numberFormat'
 import { parseEnv } from './env'
 import { useSecretsQuery, useTablesQuery } from './queries'
 import { sectionVisibility } from './sectionVisibility'
-import { IDLE_TIMEOUT_DEFAULT, formatIdleTimeout } from './summaries'
+import {
+  IDLE_TIMEOUT_DEFAULT,
+  accessSummary,
+  formatIdleTimeout,
+  identitySummary,
+} from './summaries'
 import type { SectionSummaries } from './useSectionSummaries'
 
 const IDENTITY_OPTIONS: SelectOption[] = [
@@ -1504,7 +1509,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'access',
       icon: <Users aria-hidden size={16} />,
       title: 'People & access',
-      meta: summary?.access ?? 'Who can open it and who can change sharing',
+      meta: accessSummary(app),
       collapsible: 'closed',
       body: (
         <AccessSection
@@ -1521,7 +1526,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       id: 'identity',
       icon: <Database aria-hidden size={16} />,
       title: 'Data identity',
-      meta: summary?.identity ?? 'Whose data the app shows its viewers',
+      meta: identitySummary(app),
       collapsible: 'closed',
       body: (
         <IdentitySection

@@ -14,7 +14,7 @@ const SRC = join(__dirname, '..')
 
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
 
-const DEBT_CEILING = 4
+const DEBT_CEILING = 3
 
 const KINDS = new Set(['debt', 'not-settings'])
 
