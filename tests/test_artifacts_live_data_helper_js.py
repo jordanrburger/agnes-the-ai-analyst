@@ -317,6 +317,7 @@ const scenarios = {
       'GET /': [[200, {mode: 'viewer', refresh_min_interval_s: 60, queries: [
         {name: 'a', parameters: [{name: 'from', type: 'date'}, {name: 'to', type: 'date'}]}, {name: 'b'}, {name: 'c'}]}]],
       'GET /b': [[409, {error: 'refresh_required'}]],
+      'GET /c': [[200, {columns: ['value'], rows: [[1]]}]],
       'POST /a/runs': [[200, {run_key: 'k1', status: 'ready', columns: ['value'], rows: [[42]]}]],
       'POST /refresh': [[202, running]],
       'GET /refresh/r1': [step(1, ['b'], {b: {columns: ['value'], rows: [[2]]}}), step(1, [], {}),
@@ -334,10 +335,19 @@ const scenarios = {
     plain.setAttribute('query', 'b');
     plain.setAttribute('value', 'value');
     plain.connectedCallback();
+    const warm = new defined['agnes-kpi']();
+    warm.setAttribute('query', 'c');
+    warm.setAttribute('value', 'value');
+    warm.connectedCallback();
     await settle();
     const before = count('POST /a/runs');
+    const warmBefore = count('GET /c');
     for (let poll = 0; poll < 3; poll++) { await runNext(); await settle(); }
-    return {before, during: count('POST /a/runs'), plain: plain.textContent, reads: count('GET /b')};
+    const during = count('POST /a/runs');
+    await runNext();
+    await settle();
+    return {before, during, plain: plain.textContent, reads: count('GET /b'), warm: warm.textContent,
+      warmReads: [warmBefore, count('GET /c')], progressive: calls.filter(c => c.key === 'POST /refresh').map(c => c.query)};
   },
 
   async announce_refetches_only_changed_data() {
@@ -679,7 +689,8 @@ def test_parallel_cold_panels_share_one_refresh():
 
     selective = _run("progress_updates_only_completed_panels")
     assert selective["during"] == selective["before"] and selective["reads"] == 1
-    assert "2" in selective["plain"]
+    assert "2" in selective["plain"] and "3" in selective["warm"]
+    assert selective["warmReads"] == [1, 1] and selective["progressive"] == ["progressive=1"]
 
     progressive = _run("progressive_refresh_delivers_each_entry")
     assert progressive["afterFirst"] == ["a"]

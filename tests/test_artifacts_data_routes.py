@@ -547,6 +547,47 @@ def test_a_refresh_run_stops_and_its_poll_is_refused_once_the_reader_loses_acces
     assert run.status == "stopped" and run.refusal["body"]["error"] == expected[1]
 
 
+def test_a_refresh_run_stops_when_group_access_ends_even_inside_the_refresh_cache(
+    data_client, reader_state, live, runs, monkeypatch
+):
+    from src.refresh_auth_cache import refresh_scope
+
+    class Members:
+        _memo_backing = object()
+
+        def __init__(self) -> None:
+            self.groups = {READER: {"g-sales"}}
+
+        def list_groups_for_user(self, user_id: str) -> list[str]:
+            return sorted(self.groups.get(user_id, set()))
+
+    members = Members()
+
+    def group_ids(user_id: str, conn=None) -> set[str]:
+        from src import refresh_auth_cache
+
+        return refresh_auth_cache.group_ids(members, user_id)
+
+    monkeypatch.setattr("app.auth.access._user_group_ids", group_ids)
+    monkeypatch.setattr("app.artifacts.access.everyone_column_active", lambda artifact: False)
+    monkeypatch.setattr(
+        reader_state["repo"], "level_for_groups", lambda artifact_id, groups: "read" if "g-sales" in groups else None
+    )
+    _viewer(reader_state, live)
+    seen: dict = {}
+
+    def certified_phase(watch) -> None:
+        with refresh_scope(watch.ctx.user):
+            seen["before"] = watch.proceed()
+            members.groups[READER] = set()
+            seen["after"] = watch.proceed()
+
+    live.on_watch = certified_phase
+    run = _ended(runs, _start_run(data_client, _token(reader_state["artifact"])))
+    assert seen == {"before": True, "after": False}
+    assert run.status == "stopped" and run.refusal["status"] == 404
+
+
 def test_a_refresh_run_nobody_follows_schedules_no_more_work(data_client, reader_state, live, runs, monkeypatch):
     from types import SimpleNamespace
 

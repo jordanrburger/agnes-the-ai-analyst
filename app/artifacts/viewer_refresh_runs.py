@@ -117,6 +117,14 @@ class _Watch:
 
 
 def authority_refusal(ctx: Any, live: Any, request: Any) -> dict | None:
+    from src.refresh_auth_cache import without_refresh_cache
+    from src.request_memo import without_request_memo
+
+    with without_refresh_cache(), without_request_memo():
+        return _authority_refusal(ctx, live, request)
+
+
+def _authority_refusal(ctx: Any, live: Any, request: Any) -> dict | None:
     from app.artifacts.reader_auth import reverify_data_context
     from src.artifacts import code_review
 

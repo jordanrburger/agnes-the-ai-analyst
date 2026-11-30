@@ -787,6 +787,7 @@
     if (delivering && delivering[name]) { return seedRead(delivering[name], name); }
     var seed = takeSeed(name);
     if (seed && delivering) { delivering[name] = seed; }
+    if (seed && pass) { pass.delivered[name] = seed; }
     if (seed) { return seedRead(seed, name); }
     if (pass && pass.progressive) {
       var kept = cache[name] ? { body: cache[name], at: fetchedAt[name] || 0 } : null;
@@ -885,7 +886,8 @@
   }
 
   function startRefresh(retries) {
-    return call("/refresh?progressive=1", { method: "POST" }).then(function (body) {
+    var path = manifest && manifest.mode === "viewer" ? "/refresh?progressive=1" : "/refresh";
+    return call(path, { method: "POST" }).then(function (body) {
       if (body && body.run_id) {
         pass.progressive = true;
         return followViewerRun(body).then(function (run) { return { body: body, run: run }; }, function (error) {
