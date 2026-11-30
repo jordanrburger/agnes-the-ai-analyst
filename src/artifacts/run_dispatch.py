@@ -61,9 +61,8 @@ def _credential_identity(source: dict[str, Any], user_id: str) -> str | None:
 
 
 def _tool_source(tool_id: str) -> dict[str, Any] | None:
-    from src.repositories import mcp_sources_repo, tool_registry_repo
-
     from src import refresh_auth_cache
+    from src.repositories import mcp_sources_repo, tool_registry_repo
 
     tool = refresh_auth_cache.tool(tool_registry_repo(), tool_id)
     return refresh_auth_cache.mcp_source(mcp_sources_repo(), tool["source_id"]) if tool is not None else None

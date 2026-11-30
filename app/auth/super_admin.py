@@ -95,8 +95,8 @@ def _is_narrowed(user_id: str) -> bool:
 
 
 def _user_row(user_id: str) -> dict | None:
-    from src.repositories import users_repo
     from src import refresh_auth_cache
+    from src.repositories import users_repo
     from src.request_memo import memoized
 
     repo = users_repo()
@@ -115,8 +115,8 @@ def _is_scheduler(row: dict) -> bool:
 
 
 def _super_admin_group_id() -> str | None:
-    from src.repositories import user_groups_repo
     from src import refresh_auth_cache
+    from src.repositories import user_groups_repo
     from src.request_memo import memoized
 
     repo = user_groups_repo()

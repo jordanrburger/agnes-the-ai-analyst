@@ -117,9 +117,8 @@ def failure_of(exc: CertifiedQueryError, state: certified_entries.Current) -> Fa
 def _source_id(source: str | None) -> str | None:
     if source is None:
         return None
-    from src.repositories import mcp_sources_repo
-
     from src import refresh_auth_cache
+    from src.repositories import mcp_sources_repo
 
     row = refresh_auth_cache.mcp_source_by_name(mcp_sources_repo(), source)
     return str(row["id"]) if row else None

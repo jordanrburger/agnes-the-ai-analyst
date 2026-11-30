@@ -17,8 +17,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Context, Decimal
 from typing import Any, Awaitable, Callable, Iterable
 
-from src import mcp_call_timings
-from src import refresh_auth_cache
+from src import mcp_call_timings, refresh_auth_cache
 from src.artifacts import run_dispatch
 from src.artifacts.queries import (
     MAX_DECIMAL_PRECISION,
