@@ -1648,6 +1648,15 @@ admin raises it. Queries published before October 2026 had 5,000 written
 in for them and keep that limit until you publish them again without
 `max_rows`.
 
+A query whose result would have more rows than that shows an error and no
+numbers, never the first part of its rows: "query 'orders' returns more than
+5000 rows; live data is never shown in part". The other queries of the report
+keep working. A query that returns exactly the allowance is complete. To fix
+it, sum or group the rows in the query, add a date the reader picks (a date
+parameter), keep a top list to `ORDER BY … LIMIT 20`, or build a hosted data
+App for a report that needs every row. An admin can also raise the allowance,
+up to 50,000.
+
 Per-reader data is the recommended mode, and a new report uses it unless you
 name an account for shared data that covers everyone the report is shared
 with. A report starts with live data off, so its numbers appear once its
@@ -2337,7 +2346,8 @@ it is presented.
 An artifact with live data shows when its data was last updated next to the
 **Live data** mark; that menu has **Refresh data**, or says when the next
 refresh may run when the author limits how often it refreshes, how a refresh
-is going, and whether numbers may be incomplete, older or cut at a row limit.
+is going, and whether numbers may be incomplete or older, or a query returns
+more rows than live data allows.
 The notice under the bar says when a source needs connecting (**Connect …**
 opens Settings → Connections in a new tab), when you have no access to a
 source, when the daily limit was reached, and when a refresh did not start or

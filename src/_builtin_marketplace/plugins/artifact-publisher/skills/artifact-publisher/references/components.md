@@ -69,7 +69,7 @@ A KPI with no target shows the number and the verification chip only.
 ### Unknown, never green
 
 The status is **Unknown** (and the number `—` when it cannot be read) when
-the query returns no row or more than one row, the result is truncated, the
+the query returns no row or more than one row, the
 column is missing, the value or target is null or not a number, the target
 is zero or negative, both `target` and `target-query` are set, or the limits
 are invalid. A reason line says which. A missing target is not an error;
@@ -86,8 +86,18 @@ no target means no status.
 Agnes (Pick and Region). Every component also marks itself with
 `data-agnes-query` so Ask Agnes knows which query fed it.
 Cells are text; a column of numbers is right-aligned and formatted. The
-table shows the first 200 rows and says so, and says "Truncated" when the
-query result was cut at its row limit.
+table shows the first 200 rows of a complete result and says so.
+
+### A query over its row cap
+
+Live data is the whole result or an error. When a query's result would have
+more rows than its row cap (the instance's per-query limit, 5000 by default,
+or the query's lower `max_rows`), every component reading it — table, chart,
+KPI, filter — shows the reason instead of any rows ("query 'orders' returns
+more than 5000 rows; live data is never shown in part"). Components on other
+queries keep working. Fix the query: aggregate in SQL, add a date
+parameter, write a top-N list as `ORDER BY … LIMIT N`, or build a hosted
+data App when every row is needed.
 
 ## `<agnes-chart>`
 
