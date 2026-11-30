@@ -50,7 +50,7 @@ const fetch = async (url, init) => {
 
 // A manual clock: timers carry a due time, runNext() jumps to the earliest.
 let clock = 1000000;
-const FakeDate = {now: () => clock};
+const FakeDate = {now: () => clock, parse: text => Date.parse(text)};
 
 const attrs = {'data-share': 'sh1', 'data-token': 'tok0', 'data-token-ttl': '900'};
 const document = {
@@ -244,8 +244,16 @@ const scenarios = {
     clock += 120000;
     let late = null;
     try { await Agnes.data('a'); late = 'served'; } catch (e) { late = e.code; }
-    return {a: a.rows, b: b.rows, bad: bad.rows, c, a2: a2.rows, late, refreshes: count('POST /refresh'),
-      reads: firstReads, laterReads: count('GET /a')};
+    const expiresAt = new Date(clock + 5000).toISOString();
+    routes['POST /refresh'] = [[200, {refreshed: true, generation: 0, omitted: [], refused: {},
+      results: {b: {columns: ['v'], rows: [['b']], verification: {status: 'verified', expires_at: expiresAt}}}}]];
+    routes['GET /b'] = [[409, {error: 'code_review_flagged'}]];
+    await Agnes.refresh();
+    clock += 10000;
+    let lapsed = null;
+    try { await Agnes.data('b'); lapsed = 'served'; } catch (e) { lapsed = e.code; }
+    return {a: a.rows, b: b.rows, bad: bad.rows, c, a2: a2.rows, late, lapsed, refreshes: count('POST /refresh'),
+      reads: firstReads, laterReads: count('GET /a'), lapsedReads: count('GET /b')};
   },
 
   async announce_refetches_only_changed_data() {
@@ -576,6 +584,7 @@ def test_parallel_cold_panels_share_one_refresh():
     assert seeded["c"] == "refresh_required" and seeded["refreshes"] == 3
     assert seeded["reads"] == {"a": 0, "b": 1, "bad": 1, "c": 0}
     assert seeded["a2"] == [["old"]] and seeded["late"] == "code_review_flagged" and seeded["laterReads"] == 2
+    assert seeded["lapsed"] == "code_review_flagged" and seeded["lapsedReads"] == 2
 
     announced = _run("announce_refetches_only_changed_data")
     assert announced["initial"] == {"a": 1, "b": 1}

@@ -716,7 +716,11 @@
     var refusal = seeded.refusals[name];
     forgetSeed(name);
     if (disconnected || seeded.cache !== cache || Date.now() - seeded.at >= VERIFICATION_TTL_MS) { return null; }
-    if (body) { return { promise: Promise.resolve(copyBody(body)), at: seeded.at }; }
+    if (body) {
+      var expiresAt = body.verification && body.verification.expires_at;
+      if (expiresAt && !(Date.parse(expiresAt) > Date.now())) { return null; }
+      return { promise: Promise.resolve(copyBody(body)), at: seeded.at };
+    }
     if (!refusal) { return null; }
     var error = new Error(refusal.body.error);
     error.status = refusal.status;
