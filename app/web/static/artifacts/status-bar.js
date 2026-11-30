@@ -663,6 +663,7 @@ html.agnes-presenting .pubstatus-badge {
       if (asOfNode) {
         asOfNode.textContent = asOfText(asOfNode.getAttribute("datetime"));
         if (window.AgnesWhen) { asOfNode.title = window.AgnesWhen.exact(asOfNode.getAttribute("datetime")); }
+        resize();
       }
       return;
     }
@@ -718,6 +719,7 @@ html.agnes-presenting .pubstatus-badge {
       renderFetchNotice(window.Agnes.freshness());
     } else if (asOfNode) {
       asOfNode.textContent = asOfText(asOfNode.getAttribute("datetime"));
+      resize();
     }
   }, 60000);
 
