@@ -24,7 +24,7 @@ explicit-only, so the operator starts it by name, for example:
 /agnes-rc-regression daily on <daily-instance URL>, CLI profile <daily-profile>.
 Base: <head of the previous daily run, or a stable-* tag>. Head: the commit of the build the instance reports.
 Start every charter agent that has rows at once. Do not file findings in Linear; list them in the report as proposals.
-Finish with the cleanup of step 8 and tell me the minutes to the verdict and the row counts from daily_report.py.
+Finish with the cleanup of step 9 and tell me the minutes to the verdict and the row counts from daily_report.py.
 ```
 
 During the run the operator approves the CLI sign-in link the setup prints,
@@ -113,9 +113,9 @@ that cleanup cannot find.
 ## 3. Scope
 
 The diff is what reached the daily instance since the last daily run. `<base>`
-is the head of the previous daily run, the part after `..` in that run's
-`scope/range` file; for the first run, the last `stable-*` tag before the
-previous `:daily` promotion. `<head>` is the commit of the build the instance
+is the head of the previous finished run, which `qa_ledger.py base` prints from
+the ledger's `runs.jsonl` ([`ledger.md`](ledger.md)); with no row there (the
+first run), the last `stable-*` tag before the previous `:daily` promotion. `<head>` is the commit of the build the instance
 runs:
 
 ```bash
@@ -271,7 +271,23 @@ never the rendered body:
 $PY -I scripts/rc/scan_secrets.py "$RUN"/triage/linear/* <evidence files>
 ```
 
-## 8. Cleanup
+## 8. Ledger
+
+After the findings are filed, record the run on the `qa-ledger` branch as
+[`ledger.md`](ledger.md) describes. Turn the scope's rows into a rows file,
+merge the agents' statuses (a row no agent reached becomes `not-reached`), then
+append and publish (`--issues-file` takes a JSON object from row id to Linear issue for failed rows):
+
+```bash
+cat "$RUN"/scope/must_check_D*.md > "$RUN/scope/rows.txt"
+$PY -I $S/coverage_final.py --run-dir "$RUN" --rows-file "$RUN/scope/rows.txt"
+$PY -I $S/qa_ledger.py append --ledger-dir ~/agnes-rc-runs/qa-ledger --run-dir "$RUN" --instance <daily-profile> --build-tag "$TAG" --base <base> --head <head> --diff-class <class>
+```
+
+A day with no verdict (readiness failed twice) appends `--skipped "<reason>"`,
+so the next run starts from the same base.
+
+## 9. Cleanup
 
 ```bash
 (set -a; . "$RUN/daily.env"; set +a; $PY -I $S/daily_cleanup.py --run-dir "$RUN")
