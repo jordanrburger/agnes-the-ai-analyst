@@ -328,7 +328,7 @@ def credential_anchor_refusal(
 
 
 def _redacted_exception(exc: Exception) -> Exception:
-    return RuntimeError(type(exc).__name__).with_traceback(exc.__traceback__)
+    return RuntimeError(type(exc).__name__)
 
 
 def _stash_payload(request: Request | None, payload: dict) -> None:
