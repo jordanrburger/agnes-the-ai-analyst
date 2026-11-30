@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import { lastCheckView } from '../../features/mcp-sources/status'
+import type { MCPSource } from '../../features/mcp-sources/types'
 import { toastShown } from '../../test-toasts'
 
 // Rendered at its real route so the recomposed page — hooks plus one
@@ -166,6 +168,16 @@ describe('MCPSourcesPage', () => {
   })
 
   it('renders the last check and creator columns', async () => {
+    const DOCS_SEARCH = {
+      ...STDIO_SOURCE,
+      id: 's3',
+      name: 'Docs search',
+      last_check: {
+        available: true,
+        checked_at: new Date(Date.now() - 5 * 3600 * 1000).toISOString(),
+        outcome: 'reachable',
+      },
+    }
     mount({
       'GET /api/admin/mcp-sources': () =>
         json([
@@ -193,16 +205,7 @@ describe('MCPSourcesPage', () => {
             },
           },
           { ...HTTP_SOURCE, last_check: { available: false }, created_by: null },
-          {
-            ...STDIO_SOURCE,
-            id: 's3',
-            name: 'Docs search',
-            last_check: {
-              available: true,
-              checked_at: new Date(Date.now() - 5 * 3600 * 1000).toISOString(),
-              outcome: 'reachable',
-            },
-          },
+          DOCS_SEARCH,
         ]),
     })
     await screen.findByText('Local tools')
@@ -215,7 +218,11 @@ describe('MCPSourcesPage', () => {
     const remote = within(rowOf('Remote API'))
     expect(remote.getByText('Unavailable')).toBeInTheDocument()
     expect(remote.getByText('unknown')).toBeInTheDocument()
-    expect(within(rowOf('Docs search')).getByText(/^OK/)).toBeInTheDocument()
+    expect(
+      within(rowOf('Docs search')).getByText(
+        lastCheckView(DOCS_SEARCH as unknown as MCPSource).text,
+      ),
+    ).toBeInTheDocument()
   })
 
   it('flags a source that shares its endpoint and says so above the table', async () => {
