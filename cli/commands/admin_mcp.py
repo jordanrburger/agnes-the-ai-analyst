@@ -1175,7 +1175,7 @@ def source_register_suggested(
             raise typer.Exit(1)
         registered += 1
         flag = " (mutating)" if c["mutating"] else ""
-        exposed = (resp.json() or {}).get("exposed_name") or c["exposed_name"]
+        exposed = (resp.json() or {}).get("exposed_name") or body.get("exposed_name")
         typer.echo(f"  + registered {c['mode']:11s} {c['original_name']} → {exposed}{flag}")
     typer.echo(f"Registered {registered} tool(s) on source {name_or_id}.")
 

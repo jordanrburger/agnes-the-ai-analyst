@@ -108,6 +108,7 @@ def test_an_older_server_that_requires_a_name_gets_one_chat_can_call():
     result, posted = _run([], server_requires_name=True)
     assert result.exit_code == 0, result.output
     assert posted["get_issue"]["exposed_name"] == "lin_get_issue"
+    assert "get_issue → lin_get_issue" in result.output, result.output
 
 
 def test_already_registered_tools_are_left_alone():

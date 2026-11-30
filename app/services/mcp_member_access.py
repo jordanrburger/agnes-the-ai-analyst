@@ -279,11 +279,11 @@ def _assign_exposed_names(source_name: str, names: list[str], taken: set[str]) -
         if name in assigned:
             continue
         prefixed = passthrough_name(source_name, name)
-        if _free(prefixed, taken):
-            assigned[name] = prefixed
-            taken.add(prefixed)
-        else:
-            logger.warning("mcp member access: no free exposed name for tool %r of source %r; skipped", name, source_name)
+        candidate, suffix = prefixed, 2
+        while not _free(candidate, taken):
+            candidate, suffix = f"{prefixed}_{suffix}", suffix + 1
+        assigned[name] = candidate
+        taken.add(candidate)
     return assigned
 
 
@@ -292,14 +292,7 @@ def free_passthrough_name(source_name: str, original_name: str) -> str:
     from src.repositories.tool_registry import PASSTHROUGH
 
     taken = {t["exposed_name"] for t in tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=False)}
-    assigned = _assign_exposed_names(source_name, [original_name], taken).get(original_name)
-    if assigned is not None:
-        return assigned
-    base = passthrough_name(source_name, original_name)
-    suffix = 2
-    while not _free(f"{base}_{suffix}", taken):
-        suffix += 1
-    return f"{base}_{suffix}"
+    return _assign_exposed_names(source_name, [original_name], taken)[original_name]
 
 
 def register_discovered_tools(source_id: str, tools: list[dict[str, Any]], *, source_name: str) -> list[str]:
@@ -317,8 +310,6 @@ def register_discovered_tools(source_id: str, tools: list[dict[str, Any]], *, so
     exposed = _assign_exposed_names(source_name, list(by_name), taken)
     registered: list[str] = []
     for name, tool in by_name.items():
-        if name not in exposed:
-            continue
         tool_id = _tool_id(source_id, name)
         repo.upsert(
             tool_id=tool_id,
