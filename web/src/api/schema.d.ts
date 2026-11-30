@@ -29673,6 +29673,7 @@ export interface components {
             to: string;
         };
         AgentMessageOut: {
+            agent_id: string;
             conversation_id: string;
             note: string;
             status: string;

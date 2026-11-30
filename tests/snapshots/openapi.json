@@ -7901,6 +7901,10 @@
       },
       "AgentMessageOut": {
         "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
           "conversation_id": {
             "title": "Conversation Id",
             "type": "string"
@@ -7921,6 +7925,7 @@
         "required": [
           "status",
           "to",
+          "agent_id",
           "conversation_id",
           "note"
         ],
