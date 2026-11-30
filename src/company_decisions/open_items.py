@@ -139,6 +139,11 @@ _CALCULATION = re.compile(
 )
 
 
+def _defined_in(text: str, term: str) -> bool:
+    folded = _fold(text)
+    return _fold(term) in folded and any(pattern.search(folded) for pattern in _defining_patterns(term))
+
+
 def defines_term(text: str, term: str) -> bool:
     folded = _fold(text)
     if _fold(term) not in folded:
@@ -200,7 +205,7 @@ def _named(text: str, definitions: Sequence[Definition]) -> tuple[str, ...]:
 
 
 def _topic(subject: str, statements: Sequence[str], definitions: Sequence[Definition]) -> tuple[str, ...]:
-    defined = {v for d in definitions for v in d.variants for s in statements if defines_term(s, v)}
+    defined = {v for d in definitions for v in d.variants for s in statements if _defined_in(s, v)}
     return tuple(sorted(set(_named(subject, definitions)) | defined))
 
 
