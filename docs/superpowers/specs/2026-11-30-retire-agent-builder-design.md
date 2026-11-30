@@ -117,21 +117,30 @@ owner can see and change it.
 
 ### 1. Making an agent
 
-- **+** on Agents opens `NewAgentDialog` for everyone, not only in the
-  simple list. It gets a second, optional field, **What should it do?**.
-  **Create** makes a ready agent (name and role from the dialog) and opens
-  its chat; with the role given, `agent_chat_setup` skips the "what should
-  it do" question, as it already does when the job is known.
-- The dialog has a quiet link **Start from a template** that opens the
-  existing template gallery. **Use template** creates the agent and opens its
-  chat (no builder); the template's suggested data, connections and schedule
-  arrive there as approval cards (see Decided). **Build it** and **Start
-  blank** are removed.
-- "Make an agent from this answer" opens the same dialog with **What should
-  it do?** filled in from the answer.
+- **+** on Agents creates the agent at once, with no dialog, and opens its
+  chat. Until it knows its job it is called **New agent**.
+- Its first message is today's setup opening (`src/agent_chat_setup/opening.py`):
+  what should I do for you, and what should I check with you before acting
+  (1–4, S to skip). An agent made with **+** always asks the job question,
+  even where `agent_opens_ready` is on, because it has no job yet; the
+  check-before question follows that switch as today.
+- When the person answers the job question, the agent saves it as its role
+  and instructions (as today) **and renames itself after the job**, shown in
+  the answer as "Name: New agent → Pipeline Watch · Rename · Undo". It renames
+  itself only while its name is still the placeholder: a name the person set
+  is never replaced. Renaming later: Name in the panel, or asking the agent.
+- Below the first message, chips **Start from a template** (the most used
+  templates and **All templates…**, which opens today's gallery). Picking one
+  gives this agent the template's content and proposes its suggested data,
+  connections and schedule as approval cards (see Decided).
+- A **+** agent the person never wrote to is deleted after 24 hours, so a
+  stray click leaves nothing (the same conditions as today's creation undo:
+  no message, no channel, no computer, no run). *(My call.)*
+- Asking Agnes in chat ("create an agent that …") and "Make it an agent" on an
+  answer are unchanged; there the job is known, so the agent is named from it
+  at creation, as `create_agent_from_conversation` already does.
 - **Duplicate** opens the copy's chat; the "Copy: …" link points there too.
-- Asking Agnes in chat ("create an agent that …") is unchanged and is the
-  path the help text and empty state point to first.
+- The name dialog (`NewAgentDialog`), **Build it** and **Start blank** go away.
 
 ### 2. The agent panel (frequent settings)
 
@@ -185,8 +194,11 @@ lasting conversation lives on Agents, so one panel carries the editing.)*
 
 ### 4. Drafts and the address
 
-- New agents are created **ready**, as chat-created agents already are, so
-  their address (slug) is fixed at creation from the name.
+- New agents are created **ready**, as chat-created agents already are. The
+  address (slug) follows the name until the agent names itself after its job,
+  then it is fixed (today's draft slug-follow rule in
+  `app/api/agents_builder_shared.py`, applied to the placeholder period instead
+  of the draft period).
 - Existing draft agents stay drafts. The Advanced settings page shows a note
   "This agent is a draft" with **Mark ready**; nothing else about drafts is
   shown.
@@ -212,7 +224,7 @@ the new-agent dialog or the template open. The route record
   its issue and date), covers sections 1–5. Off: today's behaviour. On: the
   new flow and the redirects.
 - It does not depend on the other agent switches, which are all off by
-  default: `NewAgentDialog` is used whether or not `simple_agents_list` is on;
+  default: **+** creates the agent directly whether or not `simple_agents_list` is on;
   creating from **+** already posts the setup questions through
   `POST /api/v1/agents` without `agent_chat_setup`; and where `agent_panel`
   is off, the Advanced settings page holds every setting (the panel only adds
@@ -235,6 +247,10 @@ entry, builder references), `docs/agents.md`, the C4 model (builder core
 description), and a changelog fragment.
 
 ## Decided
+
+- **+ creates the agent at once and the agent names itself after its job**,
+  Zdeněk, 2026-11-30. Rejected: a name dialog first, and + opening the
+  person's Agnes chat to ask what agent they want.
 
 - **Approach C** (panel + Advanced settings), Zdeněk, 2026-11-30.
 - **Templates propose, they do not apply** (option A), Zdeněk, 2026-11-30.
