@@ -32,9 +32,7 @@ def upgrade() -> None:
         sa.Column("report", sa.String(), nullable=True),
         sa.Column("line", sa.String(), nullable=True),
         sa.Column("recipient_user_id", sa.String(), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=True),
-        sa.Column(
-            "recipient_group_id", sa.String(), sa.ForeignKey("user_groups.id", ondelete="CASCADE"), nullable=True
-        ),
+        sa.Column("recipient_group_id", sa.String(), nullable=True),
         sa.Column("raised_for_user_id", sa.String(), nullable=False),
         sa.Column("run_id", sa.String(), nullable=True),
         sa.Column("session_id", sa.String(), nullable=True),

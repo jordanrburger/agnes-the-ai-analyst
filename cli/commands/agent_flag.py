@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from urllib.parse import quote
 
 import typer
@@ -70,7 +71,13 @@ def list_flags(
     for row in rows:
         typer.echo(_line(row))
     if body.get("has_more"):
-        typer.echo(f"More flags: agnes agent flag list --offset {offset + len(rows)}")
+        again = ["agnes", "agent", "flag", "list", "--state", state, "--limit", str(limit)]
+        if agent:
+            again += ["--agent", agent]
+        if report:
+            again += ["--report", report]
+        again += ["--offset", str(offset + len(rows))]
+        typer.echo(f"More flags: {shlex.join(again)}")
     typer.echo("source: server")
 
 

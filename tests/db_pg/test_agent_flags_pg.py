@@ -68,6 +68,7 @@ def world(state_backend, seeded_app_both, monkeypatch):
             )
         ),
         owner=_auth(seeded_app_both["analyst_token"]),
+        admin=_auth(seeded_app_both["admin_token"]),
         controller=_auth(create_access_token(CONTROLLER_ID, CONTROLLER)),
         stranger=_auth(create_access_token("stranger1", "stranger@test.com")),
     )
@@ -157,7 +158,6 @@ def test_switch_off_refuses_the_api_and_hides_the_tools(world):
 def test_another_persons_flag_stays_theirs_and_the_inbox_follows_the_flag(world):
     import sqlalchemy as sa
 
-    from src.agent_flags import close_for_group
     from src.db_pg import get_engine
     from src.repositories import notifications_inbox_repo
 
@@ -177,6 +177,9 @@ def test_another_persons_flag_stays_theirs_and_the_inbox_follows_the_flag(world)
     group = world.client.post(
         "/api/v1/agent-flags", json=_flag(key="bank:9", to_group=world.finance), headers=world.session
     ).json()
-    assert close_for_group(world.finance) == 1
+    deleted = world.client.delete(f"/api/admin/groups/{world.finance}", headers=world.admin)
+    assert deleted.status_code == 204, deleted.text
     [item] = _inbox(world.client, world.controller)
     assert item["target_id"] == group["id"] and not item["needs_you"]
+    kept = world.client.get(f"/api/v1/agent-flags/{group['id']}", headers=world.owner).json()
+    assert kept["state"] == "resolved" and kept["resolution"] == "The group this was sent to was deleted"

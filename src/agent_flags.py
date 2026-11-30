@@ -195,12 +195,13 @@ def inbox_item(row: Mapping[str, Any], agent_name: str, *, show_run: bool) -> di
     }
 
 
-def _project_on(conn: Any, row: Mapping[str, Any], agent_name: str, *, rearm: bool) -> tuple[int, list[tuple]]:
+def _project_on(
+    conn: Any, row: Mapping[str, Any], agent_name: str, users: list[str], *, rearm: bool
+) -> tuple[int, list[tuple]]:
     from app.notifications import inbox_envelope
     from src.repositories import notifications_inbox_repo
 
     inbox = notifications_inbox_repo()
-    users = recipient_user_ids(row)
     announced: list[tuple] = []
     for user_id in users:
         item = inbox_item(row, agent_name, show_run=sees_run(row, user_id))
@@ -248,6 +249,7 @@ def raise_flag(*, session_id: str, caller_user_id: str, caller_email: str, paylo
     agent_id = str(agent["id"])
     run_id = agent_runs_repo().open_run_id_for_session(session_id)
     name = _name_of(agent)
+    users = recipient_user_ids(fields)
     repo = agent_flags_repo()
     with repo.engine.begin() as conn:
         repo.lock_key_on(conn, agent_id, key)
@@ -264,7 +266,7 @@ def raise_flag(*, session_id: str, caller_user_id: str, caller_email: str, paylo
             run_id=run_id,
             session_id=session_id,
         )
-        delivered, announced = _project_on(conn, row, name, rearm=outcome in ("created", "reopened"))
+        delivered, announced = _project_on(conn, row, name, users, rearm=outcome in ("created", "reopened"))
     _announce(announced)
     return {**view(row, agent_name=name, viewer_id=caller_user_id), "outcome": outcome, "delivered_to": delivered}
 

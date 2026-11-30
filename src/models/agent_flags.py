@@ -34,9 +34,7 @@ class AgentFlag(Base):
     recipient_user_id: Mapped[str | None] = mapped_column(
         sa.String, sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=True
     )
-    recipient_group_id: Mapped[str | None] = mapped_column(
-        sa.String, sa.ForeignKey("user_groups.id", ondelete="CASCADE"), nullable=True
-    )
+    recipient_group_id: Mapped[str | None] = mapped_column(sa.String, nullable=True)
     raised_for_user_id: Mapped[str] = mapped_column(sa.String, nullable=False)
     run_id: Mapped[str | None] = mapped_column(sa.String, nullable=True)
     session_id: Mapped[str | None] = mapped_column(sa.String, nullable=True)

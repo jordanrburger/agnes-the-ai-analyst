@@ -210,7 +210,7 @@ async def list_agent_flags(
 
 @router.get("/agent-flags/{flag_id}", response_model=FlagOut)
 async def get_agent_flag(flag_id: str, user: Any = Depends(get_current_user)) -> dict:
-    """One Agent flag, for a person it was addressed to (directly or through a group) or the owner of the agent that raised it; anyone else gets `404 flag_not_found`."""
+    """One Agent flag, for a person it was addressed to (directly or through a group), the person whose run or conversation raised it, or the owner of the agent that raised it; anyone else gets `404 flag_not_found`."""
     person_id = _person_id(user)
     try:
         return await run_in_threadpool(agent_flags.get_flag, person_id, flag_id)

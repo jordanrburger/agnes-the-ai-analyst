@@ -305361,7 +305361,7 @@
     },
     "/api/v1/agent-flags/{flag_id}": {
       "get": {
-        "description": "One Agent flag, for a person it was addressed to (directly or through a group) or the owner of the agent that raised it; anyone else gets `404 flag_not_found`.",
+        "description": "One Agent flag, for a person it was addressed to (directly or through a group), the person whose run or conversation raised it, or the owner of the agent that raised it; anyone else gets `404 flag_not_found`.",
         "operationId": "get_agent_flag_api_v1_agent_flags__flag_id__get",
         "parameters": [
           {

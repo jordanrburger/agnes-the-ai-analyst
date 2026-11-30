@@ -2992,12 +2992,6 @@ def delete_agent_profile(
     access_token_repo().revoke_for_agent(agent_id)
     _cascade_delete_agent_resources(agent_id)
     try:
-        from src.agent_flags import close_for_agent
-
-        close_for_agent(agent_id)
-    except Exception:
-        logger.warning("agents_admin: agent flag cleanup failed for %s", agent_id, exc_info=True)
-    try:
         resource_grants_repo().delete_by_resource(ResourceType.AGENT.value, agent_id)
     except Exception:
         logger.warning("agents_admin: grant cleanup failed for %s", agent_id, exc_info=True)
@@ -3086,6 +3080,9 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     """
     _unbind_agent_prompt(agent_id)
     withdraw_pending_shares(ResourceType.AGENT.value, agent_id)
+    from src.agent_flags import close_for_agent
+
+    close_for_agent(agent_id)
     webhook_count = len(agent_webhooks_repo().list_for_agent(agent_id))
     if webhook_count:
         agent_webhooks_repo().delete_for_agent(agent_id)
