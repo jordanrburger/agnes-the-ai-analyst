@@ -122,10 +122,21 @@ def test_suggest_for_everyone_reaches_the_review_queue_with_a_run_check(instance
     from src.corporate_memory.explicit_capture import suggest_memory_note
     from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_notes_repo
 
+    import src.repositories as repos
+    from types import SimpleNamespace
+
     engine, queued = instance
+    said = "Remember for the whole company: our fiscal year starts in July."
+    turns = {
+        ("s1", "t1"): [SimpleNamespace(role="user", content=said), SimpleNamespace(role="assistant", content="ok")]
+    }
     note = _remember("Our fiscal year starts in July.")
     assert _signals(engine) == 0
-    suggest_memory_note(note=memory_notes_repo().get(note["id"], reader=MemoryReader.notebook_of_user("u1")), user_id="u1", content=None, cfg=ChatConfig())
+    monkeypatch.setattr(
+        repos, "chat_session_repo", lambda: SimpleNamespace(list_messages_for_turn=lambda s, t: turns.get((s, t), []))
+    )
+    stored = memory_notes_repo().get(note["id"], reader=MemoryReader.notebook_of_user("u1"))
+    suggest_memory_note(note={**stored, "source_turn_id": "t1"}, user_id="u1", content=None, cfg=ChatConfig())
     assert queued == [1]
     result = _run_fast_path(monkeypatch, _create("Our fiscal year starts in July."))
     [proposal_id] = result["proposal_ids"]
@@ -136,6 +147,7 @@ def test_suggest_for_everyone_reaches_the_review_queue_with_a_run_check(instance
     assert proposal["status"] == "verified"
     assert (evaluation["status"], evaluation["finished_at"] is not None) == ("verified", True)
     assert [(e["source"], e["thread_id"], e["user_id"]) for e in proposal["evidence"]] == [("chat", "s1", "u1")]
+    assert proposal["evidence"][0]["evidence_quote"] == said
     assert proposal["support_distinct_users"] == 1
 
 
@@ -161,7 +173,12 @@ def test_two_facts_in_one_turn_are_two_signals_and_two_proposals(instance, monke
     engine, _ = instance
     for content in ("Our fiscal year starts in July.", "Test orders never count as revenue."):
         note = _remember(content)
-        suggest_memory_note(note=memory_notes_repo().get(note["id"], reader=MemoryReader.notebook_of_user("u1")), user_id="u1", content=None, cfg=ChatConfig())
+        suggest_memory_note(
+            note=memory_notes_repo().get(note["id"], reader=MemoryReader.notebook_of_user("u1")),
+            user_id="u1",
+            content=None,
+            cfg=ChatConfig(),
+        )
     assert _signals(engine) == 2
     result = _run_fast_path(
         monkeypatch, _create("Our fiscal year starts in July."), _create("Test orders never count as revenue.")

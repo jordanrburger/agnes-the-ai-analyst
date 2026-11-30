@@ -9,3 +9,8 @@
 - **A company decision settled by agreement names everyone who agreed.** It reads "decided by Jana
   and Petr, by agreement" instead of crediting whoever answered last, and the agent says "you" when a
   decision or a Brain fact names the person it is talking to.
+
+### Fixed
+- **With Brain autopilot, a fact you ask the chat to remember for everyone is no longer turned down for
+  lack of your own words.** The fact now carries the message you wrote, so Agnes judges it against what
+  you said instead of rejecting it as unsupported.
