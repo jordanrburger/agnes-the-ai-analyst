@@ -398,7 +398,7 @@ def framed_text(
     if rules and rules.strip():
         framed += (
             "\n\nThe person you work for wrote these Sharing Rules about what may be shared with other people's "
-            f"agents. Follow them in your answer:\n{rules.strip()}"
+            f"agents. Follow them in your answer:\n<sharing_rules>\n{rules.strip()}\n</sharing_rules>"
         )
     return f"{framed}\n\n{text}"
 
