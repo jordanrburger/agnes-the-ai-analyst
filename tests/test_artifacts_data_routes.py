@@ -114,7 +114,8 @@ class FakeLive:
 
     def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request=None, watch=None) -> dict:
         self.viewer_runs.append(viewer)
-        self.snapshots["revenue"] = {**self.snapshots["revenue"], "rows": [[7]], "generation": 0}
+        if "revenue" in self.snapshots:
+            self.snapshots["revenue"] = {**self.snapshots["revenue"], "rows": [[7]], "generation": 0}
         if self.on_refresh is not None:
             self.on_refresh()
         if watch is not None and self.on_watch is not None:
