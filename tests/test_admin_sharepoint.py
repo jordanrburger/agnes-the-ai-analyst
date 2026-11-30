@@ -6021,7 +6021,7 @@ class TestSplitApply:
 
         r = c.post(
             f"{BASE}/{conn_id}/splits",
-            json={"n": 2, "target": {"name": "Whole Site"}},
+            json={"n": 2, "target": {"name": "  Whole Site  "}},
             headers=_auth(token),
         )
         assert r.status_code == 201, r.text
