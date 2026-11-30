@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+from collections.abc import Collection
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -27,9 +28,11 @@ def _label(path: Path, root: Path) -> str:
         return str(path)
 
 
-def _move(source: Path, target: Path) -> str:
+def _move(source: Path, target: Path, *, moved_before: bool = False) -> str:
     if source == target:
         return "unchanged" if _exists(source) else "absent"
+    if moved_before and not _exists(source):
+        return "moved" if _exists(target) else "absent"
     try:
         if _exists(target):
             aside = target.parent / f"orphaned-{_stamp()}"
@@ -45,7 +48,7 @@ def _move(source: Path, target: Path) -> str:
     return "moved"
 
 
-def move_email_paths(old_email: str, new_email: str) -> dict[str, str]:
+def move_email_paths(old_email: str, new_email: str, *, moved_before: Collection[str] = ()) -> dict[str, str]:
     from app.chat.workdir import _safe_email_dir
     from app.utils import get_data_dir, local_md_filename, uploaded_local_md_dir
 
@@ -56,7 +59,10 @@ def move_email_paths(old_email: str, new_email: str) -> dict[str, str]:
         (users / _safe_email_dir(old_email), users / _safe_email_dir(new_email)),
         (local_md / local_md_filename(old_email), local_md / local_md_filename(new_email)),
     )
-    return {_label(source, root): _move(source, target) for source, target in pairs}
+    return {
+        _label(source, root): _move(source, target, moved_before=_label(source, root) in moved_before)
+        for source, target in pairs
+    }
 
 
 def plan_email_paths(old_email: str, new_email: str) -> dict[str, str]:

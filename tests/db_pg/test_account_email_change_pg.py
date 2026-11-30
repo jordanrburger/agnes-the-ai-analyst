@@ -206,7 +206,9 @@ def test_a_rename_whose_file_step_failed_finishes_when_the_same_change_is_repeat
     _seed_analyst(env)
     real_move = email_change.move_email_paths
     monkeypatch.setattr(
-        email_change, "move_email_paths", lambda old, new: (_ for _ in ()).throw(OSError("disk went away"))
+        email_change,
+        "move_email_paths",
+        lambda old, new, **kwargs: (_ for _ in ()).throw(OSError("disk went away")),
     )
 
     first = _change(env)
@@ -231,3 +233,86 @@ def test_a_rename_whose_file_step_failed_finishes_when_the_same_change_is_repeat
         row = conn.execute(sa.text("SELECT files_status FROM account_email_changes WHERE user_id = 'analyst1'")).one()
     assert row.files_status == "done"
     assert _change(env).json()["detail"]["code"] == "same_email"
+
+
+def _files_status() -> str:
+    from src.repositories import account_email_changes_repo
+
+    return account_email_changes_repo().get("analyst1")["files_status"]
+
+
+def _seed_instructions(env) -> None:
+    from app.utils import local_md_filename
+
+    instructions = env.data_dir / "user_local_md" / local_md_filename(OLD)
+    instructions.parent.mkdir(parents=True, exist_ok=True)
+    instructions.write_text("my instructions")
+
+
+def _assert_both_paths_landed(env) -> None:
+    from app.utils import local_md_filename
+
+    assert (env.data_dir / "users" / NEW / "workspace" / "x.txt").read_text() == "kept"
+    assert not (env.data_dir / "users" / OLD).exists()
+    assert list((env.data_dir / "users").glob("orphaned-*")) == []
+    assert (env.data_dir / "user_local_md" / local_md_filename(NEW)).read_text() == "my instructions"
+
+
+def test_a_repeated_rename_keeps_a_path_the_failed_attempt_already_moved(env, monkeypatch):
+    from app.utils import local_md_filename
+    from src.accounts import files
+
+    _switch_on(env)
+    _seed_analyst(env)
+    _seed_instructions(env)
+    real_move = files._move
+
+    def instructions_fail(source, target, **kwargs):
+        if source.name == local_md_filename(OLD):
+            return "error:PermissionError"
+        return real_move(source, target, **kwargs)
+
+    monkeypatch.setattr(files, "_move", instructions_fail)
+    first = _change(env)
+
+    assert first.status_code == 200, first.text
+    assert (env.data_dir / "users" / NEW / "workspace" / "x.txt").read_text() == "kept"
+    assert _files_status() == "partial"
+
+    monkeypatch.setattr(files, "_move", real_move)
+    repeated = _change(env)
+
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["replay"] is True
+    assert "error:" not in str(repeated.json()["files"])
+    _assert_both_paths_landed(env)
+    assert _files_status() == "done"
+
+
+def test_a_repeated_rename_keeps_moved_paths_whose_outcome_was_never_recorded(env, monkeypatch):
+    from src.repositories.account_email_changes_pg import AccountEmailChangesPgRepository
+
+    _switch_on(env)
+    _seed_analyst(env)
+    _seed_instructions(env)
+    real_set_files = AccountEmailChangesPgRepository.set_files
+
+    def outcome_lost(self, user_id, status, files_report):
+        if status != "pending":
+            raise OSError("database went away")
+        return real_set_files(self, user_id, status, files_report)
+
+    monkeypatch.setattr(AccountEmailChangesPgRepository, "set_files", outcome_lost)
+    first = _change(env)
+
+    assert first.status_code == 200, first.text
+    assert first.json()["files"]["rename_record"] == "error:OSError"
+    assert _files_status() == "pending"
+
+    monkeypatch.setattr(AccountEmailChangesPgRepository, "set_files", real_set_files)
+    repeated = _change(env)
+
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["replay"] is True
+    _assert_both_paths_landed(env)
+    assert _files_status() == "done"

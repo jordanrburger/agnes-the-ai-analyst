@@ -226,17 +226,39 @@ def _audit(report: EmailChangeReport, *, actor_id: str, source: str, relink_requ
     )
 
 
-def _finish_files(user_id: str, old: str, new: str) -> dict[str, str]:
+PLANNED_PRESENT = "planned:present"
+PLANNED_ABSENT = "planned:absent"
+_MOVED_BEFORE = frozenset({"moved", PLANNED_PRESENT})
+
+
+def _journal(row: dict[str, Any] | None) -> dict[str, Any]:
+    report = (row or {}).get("files_report") or {}
+    if isinstance(report, str):
+        report = json.loads(report)
+    return report if isinstance(report, dict) else {}
+
+
+def _finish_files(user_id: str, old: str, new: str, previous: dict[str, Any] | None = None) -> dict[str, str]:
     from src.repositories import account_email_changes_repo
 
+    moved_before = frozenset(label for label, outcome in (previous or {}).items() if outcome in _MOVED_BEFORE)
     try:
-        files = move_email_paths(old, new)
+        journal = {
+            label: PLANNED_PRESENT if label in moved_before or step.startswith("would_move") else PLANNED_ABSENT
+            for label, step in plan_email_paths(old, new).items()
+        }
+        account_email_changes_repo().set_files(user_id, "pending", journal)
+    except Exception as error:
+        logger.exception("email change: could not journal the files step of %s; nothing was moved", user_id)
+        return {"files": f"error:{type(error).__name__}"}
+    try:
+        files = move_email_paths(old, new, moved_before=moved_before)
     except Exception as error:
         logger.exception("email change: the files step of %s failed", user_id)
         files = {"files": f"error:{type(error).__name__}"}
     status = "partial" if any(outcome.startswith("error:") for outcome in files.values()) else "done"
     try:
-        account_email_changes_repo().set_files(user_id, status, files)
+        account_email_changes_repo().set_files(user_id, status, {**journal, **files})
     except Exception as error:
         logger.exception("email change: could not record the files outcome of %s", user_id)
         files = {**files, "rename_record": f"error:{type(error).__name__}"}
@@ -250,7 +272,7 @@ def _resume_files(
     if row is None:
         raise AccountChangeRefused("same_email", "the account already has this address")
     old = row["old_email"]
-    files = plan_email_paths(old, new) if dry_run else _finish_files(person["id"], old, new)
+    files = plan_email_paths(old, new) if dry_run else _finish_files(person["id"], old, new, _journal(row))
     report = EmailChangeReport(
         user_id=person["id"],
         old_email=old,
