@@ -8101,14 +8101,20 @@ class ChatManager:
         live.tasks.append(task)
         task.add_done_callback(forget)
 
+    @staticmethod
+    def _purge_expired_tickets(chat_id: str) -> None:
+        ticket_repo().purge_expired(chat_id)
+
     async def _renew_tickets(self, live: LiveSession, generation: int) -> None:
+        from app.chat.critical_threads import critical_thread
+
         handle = live.handle
         row = await asyncio.to_thread(self._repo.get_session, live.chat_id)
         if live.expected_runner_protocol == 5 or (
             row is not None and row.relay_protocol_version in _RETIRED_EXECUTOR_PROTOCOLS
         ):
             return
-        frame = await asyncio.to_thread(self._mint_native_ticket_frame, live)
+        frame = await critical_thread(self._mint_native_ticket_frame, live)
         async with asyncio.timeout(_STDIN_DELIVERY_TIMEOUT_S):
             async with live._stdin_lock, live.runner_protocol_lock:
                 if (
@@ -8121,7 +8127,7 @@ class ChatManager:
                 handle.stdin.write((json.dumps(frame) + "\n").encode())
                 await handle.stdin.drain()
                 live.tickets_pushed_at = time.monotonic()
-        await asyncio.to_thread(ticket_repo().purge_expired, live.chat_id)
+        await critical_thread(self._purge_expired_tickets, live.chat_id)
 
     async def _push_respawned_runner_tickets(self, live: LiveSession) -> bool:
         try:
