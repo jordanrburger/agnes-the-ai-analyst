@@ -2911,7 +2911,7 @@ def _refuse_reserved_tool_name(exposed_name: str | None) -> None:
 
 
 @router.post("/mcp-tools", status_code=201, response_model=MCPToolCreated)
-async def create_mcp_tool(
+def create_mcp_tool(
     payload: CreateToolRequest,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
