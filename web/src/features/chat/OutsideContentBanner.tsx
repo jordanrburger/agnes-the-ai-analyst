@@ -67,7 +67,7 @@ export const OutsideContentBanner = ({
         },
       ]}
     >
-      Until you check it, changes your administrator allows will wait for your OK.
+      Changes your administrator allows will wait for your approval until you check the content.
     </Note>
   )
 }
