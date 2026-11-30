@@ -241,7 +241,8 @@ def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin)) -> No
     # can never drift apart in what they clean up.
     import anyio
 
-    from app.api.agents_admin import _cascade_delete_agent_resources, end_runners_or_refuse
+    from app.api.agents_admin import _cascade_delete_agent_resources, end_runners
+    from src.repositories import chat_session_repo
 
     row = _load_agent_for_delete(agent_id)
     if row.get("is_default"):
@@ -267,7 +268,6 @@ def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin)) -> No
                 "message": "this agent is part of the platform, not a person's",
             },
         )
-    anyio.from_thread.run(end_runners_or_refuse, agent_id)
     # Soft-delete FIRST, as the owner route does: the PAT resolver refuses a
     # token whose agent row is soft-deleted, so from this line on no credential
     # of this agent authenticates whatever happens below. On a retry of a
@@ -277,6 +277,7 @@ def admin_delete_agent(agent_id: str, user: dict = Depends(require_admin)) -> No
     from app.services.agent_share_notify import sync_owner_declines
 
     sync_owner_declines(agent_id)
+    anyio.from_thread.run(end_runners, agent_id, chat_session_repo())
     # The cleanup steps are independent writes and each is idempotent (revoke
     # of already-revoked rows, deletes of already-deleted rows). If one fails,
     # the audit row says so and the caller gets a retryable 500 — and because
