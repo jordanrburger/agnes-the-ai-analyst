@@ -1353,7 +1353,10 @@ export const ChatPage = ({
     connectionCardsLive &&
     computersSettled
   useHistoryPaintedReport(chatId, historyPainted, host?.onHistoryPainted ?? null)
-  const signInBlocked = readOnly || paused || session.state.turnInFlight
+  const cardsOpen = Object.values(session.state.decisions).some(
+    (card) => card.kind !== 'admin_change' && card.decision === null,
+  )
+  const signInBlocked = readOnly || paused || session.state.turnInFlight || cardsOpen
   const signedInSource = historyPainted && !busy && !signInBlocked ? returnedSignIn(chatId) : null
   const signInLive = useRef({ items: session.state.items, blocked: true, send: session.send })
   signInLive.current = {

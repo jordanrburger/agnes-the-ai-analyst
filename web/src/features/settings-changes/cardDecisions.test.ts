@@ -4,26 +4,30 @@ import { addDecision, type CardDecision, decisionMessage } from './cardDecisions
 const decided = (
   id: string,
   action: CardDecision['action'],
+  agentId = 'probe',
   deletesAgent = false,
 ): CardDecision => ({
   id,
   action,
-  agentId: id === 'own' ? 'chat-agent' : 'probe',
+  agentId,
+  agentName: `Agent ${id}`,
+  summary: `Setting ${id}`,
   deletesAgent,
 })
 
 describe('decisionMessage', () => {
-  it('tells the chat agent about cards decided in its chat, except deleting the chat agent itself', () => {
-    expect(decisionMessage([decided('a', 'confirm', true)], 'chat-agent')).toBe(
-      'I applied the change on its card.',
+  it('names every decided card for the chat agent, except deleting the chat agent itself', () => {
+    const one = decisionMessage([decided('a', 'confirm', 'probe', true)], 'chat-agent')
+    expect(one).toContain('Agent a')
+    expect(one).toContain('Setting a')
+    const several = decisionMessage(
+      addDecision([decided('a', 'confirm'), decided('b', 'decline')], decided('a', 'confirm')),
+      'chat-agent',
     )
-    const several = addDecision(
-      addDecision([decided('a', 'confirm'), decided('b', 'decline')], decided('c', 'confirm')),
-      decided('a', 'confirm'),
-    )
-    expect(decisionMessage(several, 'chat-agent')).toBe(
-      'I applied 2 changes and declined 1 change on their cards.',
-    )
-    expect(decisionMessage([decided('own', 'confirm', true)], 'chat-agent')).toBeNull()
+    expect(several?.match(/Agent a/g)).toHaveLength(1)
+    expect(several).toContain('Agent b')
+    expect(
+      decisionMessage([decided('own', 'confirm', 'chat-agent', true)], 'chat-agent'),
+    ).toBeNull()
   })
 })
