@@ -1433,7 +1433,6 @@ function Canvas({
           FIT_PADDING,
         ).zoom < MIN_ZOOM))
   const focusId = focusCurrent ? (selectedId ?? nodes[0]?.id) : nodes[0]?.id
-  const banded = compact && layout.lanes !== undefined && !narrow
   const pinned = compact && !narrow
   const floating = pinned && fitsPinned(layout, width)
   useEffect(() => {

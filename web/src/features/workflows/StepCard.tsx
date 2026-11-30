@@ -1,6 +1,6 @@
 import { Tabs, TabsContent } from '@keboola/design'
 import { useState, type ReactNode } from 'react'
-import { CodeBlock, AppLink, FactList, Note, StateView, StatusMark } from '../../patterns'
+import { CodeBlock, AppLink, FactList, Note, StatusMark } from '../../patterns'
 import type { ApiClient } from '../../api/client'
 import type { StepEdit } from './editor/DiagramEditor'
 import type { StatusTone } from '../../patterns/statusWords'
