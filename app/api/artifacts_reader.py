@@ -6182,7 +6182,7 @@ def _wire_size(pieces: list[bytes]) -> int:
 
 
 @read_once_per_request
-def _viewer_refresh_answer(request: Request, ctx: DataContext, live: Any, answer: dict) -> bytes:
+def _viewer_refresh_answer(request: Request, ctx: DataContext, live: Any, answer: dict) -> list[bytes]:
     raw = answer.get("results") or {}
     meta = [(key, [_compact(value)]) for key, value in answer.items() if key != "results"]
     hold = _viewer_hold(ctx)
@@ -6191,7 +6191,7 @@ def _viewer_refresh_answer(request: Request, ctx: DataContext, live: Any, answer
 
         refused = dict.fromkeys(raw, _refusal(hold_error(hold)))
         empty = [*meta, ("results", [b"{}"]), ("snapshots", [b"{}"])]
-        return b"".join(_encoded_object([*empty, ("refused", [_compact(refused)]), ("omitted", [b"[]"])]))
+        return _encoded_object([*empty, ("refused", [_compact(refused)]), ("omitted", [b"[]"])])
     if _runs_with_own_sign_in(live.manifest(ctx.artifact)):
         live.require_person_session(ctx.artifact, ctx.user, request)
     served: dict[str, dict] = {}
@@ -6221,11 +6221,24 @@ def _viewer_refresh_answer(request: Request, ctx: DataContext, live: Any, answer
         snapshots += [key, *pieces]
     omitted.sort()
     members = [*head, ("snapshots", [b"{", *snapshots, b"}"]), *tail, ("omitted", [_compact(omitted)])]
-    return b"".join(_encoded_object(members))
+    return _encoded_object(members)
 
 
-def _data_body(content: bytes) -> Response:
-    response = Response(content, media_type="application/json")
+def _grouped(pieces: list[bytes]) -> Iterator[bytes]:
+    group: list[bytes] = []
+    size = 0
+    for piece in pieces:
+        group.append(piece)
+        size += len(piece)
+        if size >= _ENCODE_CHUNK_BYTES:
+            yield b"".join(group)
+            group, size = [], 0
+    if group:
+        yield b"".join(group)
+
+
+def _data_body(pieces: list[bytes]) -> Response:
+    response = StreamingResponse(_grouped(pieces), media_type="application/json")
     apply_chrome_headers(response)
     response.headers["cache-control"] = "private, no-store"
     return response
