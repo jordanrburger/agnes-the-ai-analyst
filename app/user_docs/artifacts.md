@@ -1780,6 +1780,20 @@ answer is not affected, and the next refresh with a full answer clears it.
 It does not matter which account runs it: a reader's own result need not equal
 the certified reference answer.
 
+When you open such a report again, it shows your own last numbers at once and
+fetches newer ones behind them; the numbers update when the newer ones arrive.
+The status bar says **Numbers as of** *time*, the time the oldest number on the
+page was fetched, and lists the numbers that are not computed yet or not shown
+apart from it. Numbers from an earlier day keep the period they were computed
+for: a report set to *today* shows yesterday's figures for yesterday until the
+new ones arrive, and their verification says the dates moved. If fetching
+newer numbers fails for a passing reason (the tool timed out, was busy or
+over its limit, or returned only part of its answer), you keep seeing your
+last numbers with a note about the failed attempt. Your last numbers are kept
+for you alone, for at most 72 hours by default, and are checked against your
+current access every time you open the report: losing access, a changed
+query or a new certification hides them at once.
+
 **Report components.** When an assistant builds a report for you, it can use
 ready-made elements for live numbers: a KPI card with a target, a table, a
 chart and a provenance block. A KPI shows two separate things. *On track*,
@@ -1852,7 +1866,8 @@ or not the report shows its document menu:
 - **Daily limit reached for these numbers.** The report has used up its
   calls to the tool for today (the day is counted in UTC). It keeps showing
   the numbers from its last refresh, with their date, until they expire,
-  which is at most two refresh periods after that refresh.
+  which is at most two refresh periods after that refresh (for a certified
+  query, the time your admin keeps your last numbers, 72 hours by default).
 
 The **Connect** link shows once per tool, however many numbers on the report
 need it. When several numbers hit the daily limit, the artifact viewer dates

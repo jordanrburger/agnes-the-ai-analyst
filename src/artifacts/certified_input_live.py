@@ -51,8 +51,12 @@ INTERNAL_KEYS = (
     "enforcement_mode",
     "run_id",
     "committed_at",
+    "carry",
     *result_records.INTERNAL_FIELDS,
 )
+UPSTREAM_ERROR = "upstream_error"
+CARRIED_KINDS = frozenset({"deadline", "throttled", BUDGET_EXHAUSTED, INCOMPLETE, BUSY})
+CARRIED_UPSTREAM = frozenset({"upstream_failed", "internal_error"})
 _KINDS = {
     query_inputs.INPUT_NEEDS_CONNECTION: NEEDS_CONNECTION,
     query_inputs.INPUT_FORBIDDEN: FORBIDDEN,
@@ -104,14 +108,45 @@ def access_binding(state: certified_entries.Current, user_id: str | None) -> str
         return "unknown:" + uuid4().hex
 
 
+def _dated(access: str, day: str) -> str:
+    return fetch_live._digest([RESULT_FORMAT, access, day])
+
+
 def binding(state: certified_entries.Current, user_id: str | None) -> Bound:
     access = access_binding(state, user_id)
-    return Bound(access, fetch_live._digest([RESULT_FORMAT, access, fetch_live.today().isoformat()]))
+    return Bound(access, _dated(access, fetch_live.today().isoformat()))
 
 
 def _current_binding(query: Any, user_id: str | None) -> Bound:
     key = ("certified_input_binding", *certified_entries.entry_key(query), user_id)
     return certified_entries.scoped(key, lambda: binding(certified_entries.current(query), user_id))
+
+
+def _bound_now(query: Any, entry: dict, user_id: str | None) -> bool:
+    return entry.get("input_binding") == _current_binding(query, user_id).dated or _recorded(query, entry, user_id)
+
+
+def _recorded(query: Any, entry: dict, user_id: str | None) -> bool:
+    day, access, evidence = entry.get("run_date"), entry.get("access_binding"), entry.get("evidence")
+    if not isinstance(day, str) or not access or day >= fetch_live.today().isoformat():
+        return False
+    if entry.get("input_binding") != _dated(str(access), day) or not isinstance(evidence, dict):
+        return False
+    state = certified_entries.current(query)
+    if not certified_entries.only_dates_moved(evidence, state):
+        return False
+    values = evidence.get("params_echo")
+    key = (
+        "certified_input_recorded",
+        *certified_entries.entry_key(query),
+        user_id,
+        json.dumps(values, sort_keys=True, default=str),
+    )
+    return certified_entries.scoped(key, lambda: access_binding(replace(state, values=values), user_id)) == access
+
+
+def carries(failure: Failure) -> bool:
+    return failure.kind in CARRIED_KINDS or (failure.kind == "failed" and failure.detail in CARRIED_UPSTREAM)
 
 
 def failure_of(exc: CertifiedQueryError, state: certified_entries.Current) -> Failure:
@@ -121,7 +156,8 @@ def failure_of(exc: CertifiedQueryError, state: certified_entries.Current) -> Fa
     wanted = exc.extra.get("input")
     spec = next((i for i in (state.definition or {}).get("inputs") or [] if i.get("name") == wanted), None)
     source = str(spec["source"]) if spec is not None else None
-    return Failure(kind, exc.code, exc.message, source=source, source_id=_source_id(source))
+    detail = exc.extra.get("fetch_reason") if exc.extra.get("fetch_kind") == UPSTREAM_ERROR else None
+    return Failure(kind, exc.code, exc.message, source=source, source_id=_source_id(source), detail=detail)
 
 
 def _source_id(source: str | None) -> str | None:
@@ -246,7 +282,7 @@ def _load(live: Any, key: str) -> dict | None:
 
 def _cached_one(live: Any, artifact: dict, manifest: Any, viewer: dict, query: Any) -> dict | None:
     entry = _load(live, _key(artifact, manifest, viewer, query.name))
-    if entry is None or entry.get("input_binding") != _current_binding(query, person_id(viewer)).dated:
+    if entry is None or not _bound_now(query, entry, person_id(viewer)):
         return None
     wrapped = {"enforcement_mode": entry.get("enforcement_mode"), "results": {query.name: entry}}
     return entry if live._valid_viewer_catalog(artifact, wrapped) is not None else None
@@ -268,15 +304,16 @@ def served(live: Any, artifact: dict, query: Any, viewer: dict, entry: dict) -> 
         log.warning("artifacts: could not re-check a certified query result with inputs", exc_info=True)
         failure = _unverifiable()
     if failure is None:
-        return public(entry)
+        as_of = (entry.get("evidence") or {}).get("data_as_of") if entry.get("refreshed_at") else None
+        return {**public(entry), **({"as_of": as_of} if as_of else {})}
     return _failed(failure, entry.get("last_attempt_at"), entry.get("run_date"))
 
 
 def _serve_failure(live: Any, artifact: dict, query: Any, viewer: dict, entry: dict) -> Failure | None:
-    held = live._certified_hold(artifact, query, entry, "viewer")
+    held = live._certified_hold(artifact, query, entry, "viewer", as_recorded=True)
     if held is not None:
         return _lapse_failure(held)
-    if entry.get("input_binding") != _current_binding(query, person_id(viewer)).dated:
+    if not _bound_now(query, entry, person_id(viewer)):
         return Failure(
             CHANGED, "binding_changed", "the connection or the tool settings changed; refresh to see the numbers"
         )
@@ -304,7 +341,7 @@ def due_at(live: Any, artifact: dict, stored: dict | None, shown: dict | None, n
     if stored.get("error"):
         floor = int(live.limits.get("min_refresh_interval_s", 60) or 60)
         return attempt + timedelta(seconds=floor)
-    if shown is None or shown.get("error"):
+    if shown is None or shown.get("error") or stored.get("run_date") != fetch_live.today().isoformat():
         return now
     return attempt + timedelta(seconds=live._interval(artifact))
 
@@ -341,9 +378,8 @@ class Run:
         }
 
     def failed(self, failure: Failure, bound: Bound, evidence: dict | None = None) -> dict[str, Any]:
-        return self.entry(
-            {**_failed(failure, self.attempt, fetch_live.today().isoformat()), "evidence": evidence}, bound
-        )
+        values = {**_failed(failure, self.attempt, fetch_live.today().isoformat()), "evidence": evidence}
+        return self.entry({**values, "carry": carries(failure)}, bound)
 
     def lapsed(self, query: Any, held: certified_entries.Hold, bound: Bound) -> dict[str, Any]:
         return self.failed(_lapse_failure(held), bound, certified_entries.lapsed_evidence(query, held.reason))
@@ -438,10 +474,12 @@ def _refresh_one(run: Run, query: Any, timing: str | None = None) -> dict:
             if other is not None and other.get("run_id") == owner:
                 return other
         if fetch_live._clock() >= deadline:
-            return run.failed(
+            failed = run.failed(
                 Failure(BUSY, "in_flight", "these numbers were still being fetched; refresh again shortly"),
                 Bound("", ""),
             )
+            prior = _cached_one(live, run.artifact, run.manifest, run.viewer, query)
+            return _carried(prior, failed) if _retainable(prior) else _without_carry(failed)
     try:
         done = _cached_one(live, run.artifact, run.manifest, run.viewer, query)
         if done is not None and str(done.get("committed_at") or "") >= run.attempt:
@@ -464,11 +502,50 @@ def _refresh_one(run: Run, query: Any, timing: str | None = None) -> dict:
             log.warning("artifacts: could not announce the end of a certified input run", exc_info=True)
 
 
+def _retainable(entry: dict | None) -> bool:
+    if not entry or not entry.get("refreshed_at") or not entry.get("run_id"):
+        return False
+    evidence = entry.get("evidence")
+    if not isinstance(evidence, dict) or evidence.get("failed") or evidence.get("lapsed"):
+        return False
+    expires = _stamp(entry.get("expires_at"))
+    return expires is not None and expires > datetime.now(UTC)
+
+
+def _without_carry(entry: dict) -> dict:
+    return {k: v for k, v in entry.items() if k != "carry"}
+
+
+def _carried(prior: dict | None, failed: dict) -> dict:
+    assert prior is not None
+    attempt = {"at": failed.get("last_attempt_at"), "state": failed.get("state"), "reason": failed.get("reason")}
+    return {
+        **_without_carry(prior),
+        "error": failed.get("error"),
+        "last_attempt_at": failed.get("last_attempt_at"),
+        "state": failed.get("state"),
+        "reason": failed.get("reason"),
+        "source": failed.get("source"),
+        "source_id": failed.get("source_id"),
+        "stale": True,
+        "attempt": attempt,
+        "committed_at": datetime.now(UTC).isoformat(),
+    }
+
+
+def _remaining_s(entry: dict) -> int:
+    expires = _stamp(entry.get("expires_at"))
+    assert expires is not None
+    return max(1, int((expires - datetime.now(UTC)).total_seconds()))
+
+
 def _commit(run: Run, query: Any, key: str, entry: dict, lines: list[str] | None) -> dict:
     live = run.live
     ledger_key = live._viewer_ledger_key(run.artifact, run.viewer)
     catalog_key = live._viewer_cache_key(run.artifact, run.viewer)
     ttl_s = max(1, run.ttl_s)
+    carry = bool(entry.get("carry"))
+    entry = _without_carry(entry)
     with live.data_repo.engine.begin() as conn:
         live.data_repo.lock_viewer_cache(conn, key)
         newer = _load(live, key)
@@ -479,22 +556,29 @@ def _commit(run: Run, query: Any, key: str, entry: dict, lines: list[str] | None
             if not certified_entries.matches(entry["evidence"], state):
                 reason = state.lapse or certified_entries.CERTIFICATION_SUPERSEDED
                 held = certified_entries.Hold(reason, state.message or certified_entries.LAPSE_TEXT[reason])
-                entry, lines = run.lapsed(query, held, Bound(entry["access_binding"], entry["input_binding"])), None
-        size = _stored_bytes(entry, lines) if lines is not None else 0
-        refused = live.reserve_inline_result(conn, ledger_key, catalog_key, key, size, run.ttl_s)
-        if refused is not None:
-            kept = Bound(entry["access_binding"], entry["input_binding"])
-            evidence = {k: entry["evidence"][k] for k in ("kind", "certification_id", "definition_hash")}
-            failure = Failure("too_large", refused.code, refused.message)
-            entry = run.failed(failure, kept, {**evidence, "failed": True})
-            lines = None
+                bound = Bound(entry["access_binding"], entry["input_binding"])
+                entry, lines, carry = _without_carry(run.lapsed(query, held, bound)), None, False
+        if lines is not None:
+            refused = live.reserve_inline_result(conn, ledger_key, catalog_key, key, _stored_bytes(entry, lines), ttl_s)
+            if refused is not None:
+                kept = Bound(entry["access_binding"], entry["input_binding"])
+                evidence = {k: entry["evidence"][k] for k in ("kind", "certification_id", "definition_hash")}
+                failure = Failure("too_large", refused.code, refused.message)
+                entry = _without_carry(run.failed(failure, kept, {**evidence, "failed": True}))
+                lines, carry = None, True
         if lines is None:
+            if carry and _retainable(newer):
+                assert newer is not None
+                kept_entry = _carried(newer, entry)
+                live.cache.kv_set(key, _meta_json(kept_entry), ttl_s=_remaining_s(newer))
+                return kept_entry
+            live.reserve_inline_result(conn, ledger_key, catalog_key, key, 0, ttl_s)
             live.cache.kv_set(key, json.dumps(entry, allow_nan=False), ttl_s=ttl_s)
         else:
             rows_key = _rows_key(key, entry["run_id"])
             live.cache.kv_set(rows_key, "\n".join(lines), ttl_s=ttl_s + ROWS_TTL_MARGIN_S)
             live.cache.kv_set(key, _meta_json(entry), ttl_s=ttl_s)
-        if newer is not None and newer.get("run_id"):
+        if newer is not None and newer.get("run_id") and newer.get("run_id") != entry.get("run_id"):
             live.cache.kv_delete(_rows_key(key, newer["run_id"]))
     return entry
 

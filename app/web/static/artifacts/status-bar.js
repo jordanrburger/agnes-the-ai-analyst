@@ -642,17 +642,25 @@ html.agnes-presenting .pubstatus-badge {
         note("Numbers may be incomplete.");
       }
     }
-    if (!notes.length) {
+    var notComputed = (freshness && freshness.not_computed) || [];
+    var withheld = (freshness && freshness.withheld) || [];
+    if (notComputed.length) { note("No numbers yet for " + joinNames(notComputed) + "."); }
+    if (withheld.length) { note("Numbers not shown for " + joinNames(withheld) + "."); }
+    var asOf = freshness && freshness.oldest_as_of;
+    var lines = asOf ? ["Numbers as of " + formatDate(asOf) + "."].concat(notes) : notes;
+    if (!lines.length) {
       if (fetchBar) { fetchBar.parentNode.removeChild(fetchBar); fetchBar = null; resize(); }
       return;
     }
+    var tone = notes.length ? "pubstatus-bar pubstatus-bar--held" : "pubstatus-bar pubstatus-bar--valid";
     if (!fetchBar) {
-      fetchBar = el("div", "pubstatus-bar pubstatus-bar--held");
+      fetchBar = el("div", tone);
       fetchBar.setAttribute("role", "status");
       stack.insertBefore(fetchBar, collapsibleGroup);
     }
+    fetchBar.className = tone;
     fetchBar.textContent = "";
-    fetchBar.appendChild(el("span", null, notes.join(" ")));
+    fetchBar.appendChild(el("span", null, lines.join(" ")));
     if (connect && connectBase) {
       var link = el("a", null, "Connect " + connect.source);
       link.href = connectBase + encodeURIComponent(connect.id);

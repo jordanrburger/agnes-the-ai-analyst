@@ -219,6 +219,44 @@ const scenarios = {
     return {a: a.rows, b: b.rows, a2: a2.rows, b2: b2.rows, first, reads, after: calls.filter(c => c.key === 'POST /refresh').length};
   },
 
+  async refresh_on_open() {
+    const kept = {mode: 'viewer', can_refresh: true, refresh_min_interval_s: 60, queries: [
+      {name: 'a', own_sign_in: true, refreshed_at: '2026-11-24T08:00:00+00:00', as_of: '2026-11-24T07:59:00+00:00'},
+      {name: 'b', own_sign_in: true, refreshed_at: null}]};
+    routes = {
+      'GET /': [[200, kept], [200, {...kept, can_refresh: false}]],
+      'GET /a': [[200, {columns: ['v'], rows: [['old']]}]],
+      'GET /b': [[409, {error: 'refresh_required'}]],
+      'POST /refresh': [[200, {refreshed: true, generation: 0, omitted: [], refused: {},
+        snapshots: {a: {columns: ['v'], rows: [['new']]}, b: {columns: ['v'], rows: [['b']]}}}]],
+    };
+    let open;
+    let asked = 0;
+    const gate = new Promise(r => { open = r; });
+    const gated = async (url, init) => {
+      if (init.method === 'POST' && url.endsWith('/refresh')) { asked += 1; await gate; }
+      return fetch(url, init);
+    };
+    load({fetch: gated});
+    const Agnes = window.Agnes;
+    const shown = {};
+    Agnes.onData(() => { Agnes.data('a').then(r => { shown.a = r.rows[0][0]; }); });
+    await settle();
+    await runNext();
+    const fresh = Agnes.freshness();
+    const during = {a: shown.a, refreshing: fresh.refreshing, asked};
+    let cold = null;
+    Agnes.data('b').then(r => { cold = r.rows[0][0]; });
+    await settle();
+    const joined = asked;
+    open();
+    await settle();
+    await settle();
+    const firstRead = calls.findIndex(c => c.key === 'GET /a');
+    return {during, oldest: fresh.oldest_as_of, notComputed: fresh.not_computed, joined, total: asked,
+      after: shown.a, cold, readFirst: firstRead >= 0 && firstRead < calls.findIndex(c => c.key === 'POST /refresh')};
+  },
+
   async refresh_seeds_rows() {
     routes = {
       'GET /': [MANIFEST],
@@ -581,6 +619,14 @@ def _run(scenario: str) -> dict:
     run = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=20, check=False)
     assert run.returncode == 0, run.stderr
     return json.loads(run.stdout.strip().splitlines()[-1])
+
+
+def test_kept_numbers_show_first_and_one_refresh_runs_behind_them():
+    result = _run("refresh_on_open")
+    assert result["during"] == {"a": "old", "refreshing": True, "asked": 1}
+    assert result["oldest"] == "2026-11-24T07:59:00+00:00" and result["notComputed"] == ["b"]
+    assert result["joined"] == result["total"] == 1 and result["readFirst"] is True
+    assert result["after"] == "new" and result["cold"] == "b"
 
 
 def test_parallel_cold_panels_share_one_refresh():

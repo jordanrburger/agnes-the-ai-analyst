@@ -13,6 +13,7 @@ from app.services.passthrough_call import (
     FORBIDDEN,
     NEEDS_CONNECTION,
     OK,
+    UNAVAILABLE,
     UPSTREAM_ERROR,
     PassthroughOutcome,
 )
@@ -284,14 +285,111 @@ def test_the_numbers_page_names_missing_columns_as_text():
     assert "<b>amount" not in page
 
 
-def test_a_failed_input_drops_the_earlier_rows(live, pub, upstream, cache):
-    _refresh(live, pub)
+def _left_s(cache, key: str) -> float:
+    return cache._kv[key][1] - cache._now()
+
+
+@pytest.mark.parametrize(
+    ("answer", "kept"),
+    [
+        (BAD, True),
+        (PassthroughOutcome(UPSTREAM_ERROR, "tool_error", "denied", source_id="src-gh"), False),
+        (PassthroughOutcome(UNAVAILABLE, "upstream_auth_rejected", "rejected", source_id="src-gh"), False),
+        (PassthroughOutcome(FORBIDDEN, "grant_denied", "no grant", source_id="src-gh"), False),
+        (PassthroughOutcome(NEEDS_CONNECTION, "credential_missing", "connect", source_id="src-gh"), False),
+    ],
+)
+def test_only_a_transient_failure_keeps_the_earlier_rows_and_never_extends_their_life(
+    live, pub, upstream, cache, answer, kept
+):
+    first = _refresh(live, pub)
+    key = certified_input_live._key(pub, live.manifest(pub), VIEWER, "big")
     _age(live, pub, cache, "big")
-    upstream.answer = BAD
+    stored = json.loads(cache.kv_get(key))
+    upstream.answer = answer
     live._interval = lambda _artifact: 60
     failed = _refresh(live, pub)
-    assert failed["rows"] == [] and failed["error"] and failed["refreshed_at"] is None
+    snapshot = live.snapshot(pub, "big", viewer=VIEWER)
+    if not kept:
+        assert failed["rows"] == [] and failed["refreshed_at"] is None
+        assert snapshot["rows"] == []
+        return
+    assert failed["rows"] == [[1]] and failed["error"] and failed["stale"] is True
+    assert snapshot["rows"] == [[1]] and snapshot["refreshed_at"] == first["refreshed_at"]
+    assert snapshot["complete"] is True and snapshot["stale"] is True and snapshot["attempt"]["state"] == "failed"
+    assert snapshot["as_of"] == snapshot["verification"]["data_as_of"]
+    carried = json.loads(cache.kv_get(key))
+    deadline = datetime.fromisoformat(stored["expires_at"])
+    assert carried["expires_at"] == stored["expires_at"]
+    assert _left_s(cache, key) <= (deadline - datetime.now(UTC)).total_seconds() + 1
+
+    carried["last_attempt_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    carried["expires_at"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+    cache.kv_set(key, json.dumps(carried), ttl_s=3600)
     assert live.snapshot(pub, "big", viewer=VIEWER)["rows"] == []
+    assert _refresh(live, pub)["rows"] == [] and live.snapshot(pub, "big", viewer=VIEWER)["rows"] == []
+
+
+def test_a_refused_replacement_keeps_the_earlier_rows_and_their_share_of_the_cache_limit(
+    svc, repos, live, joined, upstream, runner, cache
+):
+    _second_query(joined)
+    pub = _artifact(svc, repos, mode="viewer", queries=copy.deepcopy(BOTH))
+    live.refresh_viewer(pub, viewer=VIEWER)
+    ledger = live._viewer_ledger_key(pub, VIEWER)
+    before = json.loads(cache.kv_get(ledger))["inline"]
+    for name in ("big", "other"):
+        _age(live, pub, cache, name)
+    live._interval = lambda _artifact: 60
+    live.limits.update(max_result_bytes=6000, max_viewer_cache_bytes_per_reader=6000)
+    runner.default.rows = [["x" * 3500]]
+    results = live.refresh_viewer(pub, viewer=VIEWER)["results"]
+    refused = next(name for name, entry in results.items() if entry.get("error"))
+    assert results[refused]["rows"] == [[1]] and "over the 6000 byte limit" in results[refused]["error"]
+    key = certified_input_live._key(pub, live.manifest(pub), VIEWER, refused)
+    assert json.loads(cache.kv_get(ledger))["inline"][key] == before[key]
+
+
+DATED_SQL = "SELECT s.amount, i.id FROM subs s JOIN issues i ON i.id > $n AND s.day <= $upto"
+DATED_PARAMETERS = [{"name": "n", "type": "int", "min": 0}, {"name": "upto", "type": "date"}]
+
+
+def _day(monkeypatch, day: str) -> None:
+    from datetime import date
+
+    monkeypatch.setattr("src.artifacts.reader_params.today", lambda: date.fromisoformat(day))
+    monkeypatch.setattr("src.artifacts.fetch_live.today", lambda: date.fromisoformat(day))
+
+
+@pytest.mark.parametrize("change", [None, "credential_replaced", "definition_changed", "recertified"])
+def test_yesterdays_numbers_open_for_their_own_day_and_anything_else_withholds_them(
+    svc, repos, live, joined, upstream, registry, runner, monkeypatch, change
+):
+    joined["check"](joined["recertify"](DATED_SQL, DATED_PARAMETERS, inputs=[_input()]))
+    _day(monkeypatch, "2026-11-24")
+    pub = _artifact(svc, repos, mode="viewer", queries=[{**ENTRY, "params": {"n": 3, "upto": "today"}}])
+    assert _refresh(live, pub)["rows"] == [[1]]
+    assert live.next_allowed_at(pub, VIEWER) is not None
+
+    _day(monkeypatch, "2026-11-25")
+    if change == "credential_replaced":
+        registry.tokens.delete("src-gh", "u2")
+        registry.tokens.upsert("src-gh", "u2", "access-new", refresh_token="refresh-new")
+    elif change == "definition_changed":
+        joined["change"](DATED_SQL + " AND s.amount > 0", DATED_PARAMETERS, inputs=[_input()])
+    elif change == "recertified":
+        joined["recertify"](DATED_SQL + " AND s.amount > 0", DATED_PARAMETERS, inputs=[_input()])
+    shown = live.snapshot(pub, "big", viewer=VIEWER)
+    if change is not None:
+        assert shown is None or shown["rows"] == []
+        return
+    assert shown["rows"] == [[1]] and shown["run_date"] == "2026-11-24"
+    assert (shown["verification"]["status"], shown["verification"]["reason"]) == ("lapsed", "dates_moved")
+    assert shown["as_of"] == shown["verification"]["data_as_of"]
+    assert live.next_allowed_at(pub, VIEWER) is None
+    fresh = _refresh(live, pub)
+    assert fresh["rows"] == [[1]] and fresh["run_date"] == "2026-11-25"
+    assert "DATE '2026-11-25'" in runner.calls[-1]["sql"]
 
 
 def test_a_refresh_repeats_a_throttled_input_after_a_wait_that_ends_before_the_deadline(

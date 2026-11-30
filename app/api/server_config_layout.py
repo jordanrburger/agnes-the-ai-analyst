@@ -1616,6 +1616,17 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many recent per-reader results of each query stay inspectable by id, 1 to 50.",
     },
+    "artifacts.limits.viewer_result_retention_s": {
+        "label": "Per-reader last good result kept",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a reader's own last good numbers of a certified query with MCP inputs stay available "
+        "to that reader, so the report opens with them while newer ones are fetched. 0 to 2,592,000; 0 keeps "
+        "them two refresh cadences, never less. Only that reader sees them; every open re-checks their access. "
+        "Applies to the next refresh.",
+    },
     "artifacts.limits.max_working_copies_per_user": {
         "label": "Working copies per person",
         "area": "server",

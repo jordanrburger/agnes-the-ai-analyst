@@ -573,6 +573,17 @@
     }).catch(function () {});
   }
 
+  function refreshOnOpen() {
+    if (!token || disconnected || refreshing || !manifest || manifest.mode !== "viewer") { return; }
+    if (manifest.held || !manifest.can_refresh) { return; }
+    var queries = manifest.queries || [];
+    var retained = false;
+    for (var i = 0; i < queries.length; i++) {
+      if (queries[i] && queries[i].own_sign_in && queries[i].refreshed_at) { retained = true; }
+    }
+    if (retained) { Agnes.refresh().catch(function () {}); }
+  }
+
   var HOLD_POLL_MS = 5000;
   var HOLD_POLL_MAX_MS = 300000;
   var holdPolling = false;
@@ -939,8 +950,13 @@
       var staleRows = false;
       var refusals = [];
       var missingColumns = [];
+      var oldestAsOf = null;
+      var notComputed = [];
+      var withheld = [];
       for (var i = 0; i < queries.length; i++) {
         var q = queries[i];
+        if (q.as_of && (oldestAsOf === null || Date.parse(q.as_of) < Date.parse(oldestAsOf))) { oldestAsOf = q.as_of; }
+        if (q.own_sign_in && !q.refreshed_at) { (q.last_error || q.refusal ? withheld : notComputed).push(q.name); }
         if (q.complete === false && !q.refusal) { incomplete = true; }
         if (q.stale) { staleRows = true; }
         Object.keys(q.missing_columns || {}).forEach(function (input) {
@@ -972,6 +988,9 @@
            stalest one): with several queries `refreshed_at` is the newest,
            so the two must not be shown side by side as one reading. */
         oldest_refreshed_at: stalest,
+        oldest_as_of: oldestAsOf,
+        not_computed: notComputed,
+        withheld: withheld,
         mode: (manifest && manifest.mode) || "none",
         can_refresh: !disconnected && !!(manifest && manifest.can_refresh),
         refreshing: !!refreshing,
@@ -1584,6 +1603,7 @@
       announce();
       document.dispatchEvent(new CustomEvent("agnes:data", { detail: Agnes.freshness() }));
       autoRefresh();
+      window.setTimeout(refreshOnOpen, 0);
       if (screenAsked) { screenSoon(); }
     }, function () {
       manifestSettled = true;
