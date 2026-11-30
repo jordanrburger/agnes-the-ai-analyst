@@ -3670,7 +3670,7 @@ def _bq_path_admin(user, sys_conn=None) -> bool:
 
 
 def _allowed_tables_for_gates(user, conn):
-    allowed = get_accessible_tables(user, conn)
+    allowed = get_accessible_tables(user, conn, reuse_in_refresh=True)
     if allowed is not None or not isinstance(user, dict):
         return allowed
     from app.auth.elevation import elevation_paused
