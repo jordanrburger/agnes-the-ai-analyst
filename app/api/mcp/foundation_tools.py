@@ -6309,9 +6309,11 @@ def register_foundation_tools(
                 "status": "denied",
                 "reason": reason,
                 "detail": detail,
-                "next_step": "Now, in this turn, call connection_offer for each connection in detail.connections. "
-                "The schedule was not added: tell the person in one plain sentence that you add it once they sign in "
-                "or get access, and add it with the same call after they do.",
+                "next_step": "Now, in this turn, call connection_offer for each connection in detail.connections whose "
+                "needs is sign_in_or_access. For one whose needs is admin_turned_off, offer no card: an admin turned "
+                "it off, so say only an admin can turn it back on, or offer to remove it from the agent. The schedule "
+                "was not added: tell the person in one plain sentence that you add it once these work, and add it "
+                "with the same call after they do.",
             }
         return {"status": "denied", "reason": reason or f"http_{status}", "detail": detail}
 

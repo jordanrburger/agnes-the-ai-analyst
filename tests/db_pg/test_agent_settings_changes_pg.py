@@ -618,7 +618,7 @@ def test_a_schedule_waits_until_the_agents_connections_work(settings_world, monk
     assert refused.status_code == 409, refused.text
     detail = refused.json()["detail"]
     assert detail["code"] == "connections_not_ready"
-    assert detail["connections"] == [{"source_id": "src_deals", "name": "Deals"}]
+    assert detail["connections"] == [{"source_id": "src_deals", "name": "Deals", "needs": "sign_in_or_access"}]
     assert agent_schedules_repo().list_for_agent(world.agent_id) == []
     per_user_secrets_repo().upsert("src_deals", "owner1", "deals-token")
     _at_level(world, "ask")
@@ -637,7 +637,8 @@ def test_a_schedule_waits_until_the_agents_connections_work(settings_world, monk
         enabled=False,
     )
     disabled = world.client.post(f"{PATH}/{proposed['id']}/confirm", headers=_auth(world.owner))
-    assert disabled.status_code == 409 and "Deals" in disabled.json()["detail"]["message"], disabled.text
+    assert disabled.status_code == 409, disabled.text
+    assert disabled.json()["detail"]["connections"][0]["needs"] == "admin_turned_off"
     mcp_sources_repo().upsert(
         id="src_deals", name="Deals", transport="http", url="https://deals.example.com/mcp", scope="per_user"
     )
