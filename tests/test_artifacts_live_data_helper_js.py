@@ -50,7 +50,7 @@ const fetch = async (url, init) => {
 
 // A manual clock: timers carry a due time, runNext() jumps to the earliest.
 let clock = 1000000;
-const FakeDate = {now: () => clock};
+const FakeDate = {now: () => clock, parse: text => Date.parse(text)};
 
 const attrs = {'data-share': 'sh1', 'data-token': 'tok0', 'data-token-ttl': '900'};
 const document = {
@@ -217,6 +217,54 @@ const scenarios = {
     const reads = {a: count('GET /a'), b: count('GET /b')};
     await Agnes.refresh();   // settled -> a later refresh is a new request
     return {a: a.rows, b: b.rows, a2: a2.rows, b2: b2.rows, first, reads, after: calls.filter(c => c.key === 'POST /refresh').length};
+  },
+
+  async refresh_seeds_rows() {
+    routes = {
+      'GET /': [MANIFEST],
+      'POST /refresh': [[200, {refreshed: true, generation: 0, omitted: ['b'],
+        snapshots: {a: {columns: ['v'], rows: [['a']]}, bad: {rows: 'x'}},
+        refused: {c: {status: 409, body: {error: 'refresh_required'}}}}]],
+      'GET /a': [[200, {columns: ['v'], rows: [['old']]}]],
+      'GET /b': [[200, {columns: ['v'], rows: [['b']]}]],
+      'GET /bad': [[200, {columns: ['v'], rows: [['bad']]}]],
+    };
+    const Agnes = load();
+    await settle();
+    await Agnes.refresh();
+    const [a, b, bad] = await Promise.all([Agnes.data('a'), Agnes.data('b'), Agnes.data('bad')]);
+    const firstReads = {a: count('GET /a'), b: count('GET /b'), bad: count('GET /bad'), c: count('GET /c')};
+    const a2 = await Agnes.data('a');
+    let c = null;
+    try { await Agnes.data('c'); } catch (e) { c = e.code; }
+    routes['POST /refresh'] = [[200, {refreshed: true, generation: 0, omitted: [],
+      snapshots: {a: {columns: ['v'], rows: [['a']], verification: {status: 'verified'}}}, refused: {}}]];
+    routes['GET /a'] = [[409, {error: 'code_review_flagged'}]];
+    await Agnes.refresh();
+    clock += 120000;
+    let late = null;
+    try { await Agnes.data('a'); late = 'served'; } catch (e) { late = e.code; }
+    const expiresAt = new Date(clock + 5000).toISOString();
+    routes['POST /refresh'] = [[200, {refreshed: true, generation: 0, omitted: [], refused: {},
+      snapshots: {b: {columns: ['v'], rows: [['b']], verification: {status: 'verified', expires_at: expiresAt}}}}]];
+    routes['GET /b'] = [[409, {error: 'code_review_flagged'}]];
+    await Agnes.refresh();
+    clock += 10000;
+    let lapsed = null;
+    try { await Agnes.data('b'); lapsed = 'served'; } catch (e) { lapsed = e.code; }
+    const refreshes = count('POST /refresh');
+    routes['POST /refresh'] = [[200, {refreshed: true, generation: 0, omitted: [], refused: {},
+      snapshots: {d: {columns: ['v'], rows: [['d']]}}}]];
+    routes['GET /d'] = [[409, {error: 'refresh_required'}], [200, {columns: ['v'], rows: [['old']]}]];
+    let panel = null;
+    let watching = false;
+    Agnes.onData(() => { if (watching) { Agnes.data('d').then(r => { panel = r.rows; }); } });
+    watching = true;
+    const cold = await Agnes.data('d');
+    await settle();
+    return {a: a.rows, b: b.rows, bad: bad.rows, c, a2: a2.rows, late, lapsed, refreshes,
+      reads: firstReads, laterReads: count('GET /a'), lapsedReads: count('GET /b'),
+      cold: cold.rows, panel, coldReads: count('GET /d')};
   },
 
   async announce_refetches_only_changed_data() {
@@ -541,6 +589,14 @@ def test_parallel_cold_panels_share_one_refresh():
     assert result["first"] == 1
     assert result["reads"] == {"a": 2, "b": 2}
     assert result["after"] == 2
+
+    seeded = _run("refresh_seeds_rows")
+    assert seeded["a"] == [["a"]] and seeded["b"] == [["b"]] and seeded["bad"] == [["bad"]]
+    assert seeded["c"] == "refresh_required" and seeded["refreshes"] == 4
+    assert seeded["reads"] == {"a": 0, "b": 1, "bad": 1, "c": 0}
+    assert seeded["a2"] == [["old"]] and seeded["late"] == "code_review_flagged" and seeded["laterReads"] == 2
+    assert seeded["lapsed"] == "code_review_flagged" and seeded["lapsedReads"] == 2
+    assert seeded["cold"] == seeded["panel"] == [["d"]] and seeded["coldReads"] == 1
 
     announced = _run("announce_refetches_only_changed_data")
     assert announced["initial"] == {"a": 1, "b": 1}

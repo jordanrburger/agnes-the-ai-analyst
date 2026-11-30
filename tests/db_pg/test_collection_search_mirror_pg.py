@@ -12,7 +12,7 @@ from src.ingest.embeddings import embedding_dimension
 from src.repositories import corpus_chunks_repo
 from src.search import collection_mirror
 
-pytestmark = pytest.mark.pg_only
+pytestmark = [pytest.mark.pg_only, pytest.mark.usefixtures("search_index_mirror_on")]
 
 
 def _embedding_package(monkeypatch, installed):
@@ -162,10 +162,11 @@ def _endpoint_settings(tmp_path, monkeypatch, dimensions):
     state = tmp_path / "state"
     state.mkdir(parents=True, exist_ok=True)
     (state / "instance.yaml").write_text(
+        "features:\n  search_index_mirror: true\n"
         "search:\n  embeddings:\n    url: https://models.example.com/v1/embeddings\n"
         f"    model: vendor/model-x\n    dimensions: {dimensions}\n"
     )
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("STATE_DIR", str(state))
     getattr(instance_config, "reset_cache", lambda: None)()
     return f"vendor/model-x|{dimensions}|"
 
@@ -252,3 +253,29 @@ def test_an_instance_with_no_embedding_model_still_mirrors_the_text(pg_app, monk
 
     assert [d.content for d in _docs(pg_app).values()] == ["words only"]
     assert _vectors(pg_app) == []
+
+
+def test_a_removal_still_reaches_the_index_while_the_switch_is_off(pg_app):
+    repo = corpus_chunks_repo()
+    repo.add_many([_chunk("cf_1", 0, "alpha text"), _chunk("cf_2", 0, "gamma text")])
+    assert len(_docs(pg_app)) == 2
+
+    from app import instance_config
+    from app.secrets import _state_dir
+
+    (_state_dir() / "instance.yaml").write_text("features:\n  search_index_mirror: false\n")
+    instance_config.reset_cache()
+    repo.add_many([_chunk("cf_1", 1, "not copied while off")])
+    assert len(_docs(pg_app)) == 2
+
+    repo.delete_for_file("cf_1")
+    assert {d.owner_ref for d in _docs(pg_app).values()} == {"col_a"}
+    assert len(_docs(pg_app)) == 1
+
+    assert repo.reassign_file_corpus("cf_2", "col_b", expected_corpus_id="col_a") == 1
+    assert {d.owner_ref for d in _docs(pg_app).values()} == {"col_b"}
+
+    from src.repositories import sharepoint_collection_consolidation_repo
+
+    sharepoint_collection_consolidation_repo().consolidate(source_ids=["col_b"], target_id="col_a")
+    assert {d.owner_ref for d in _docs(pg_app).values()} == {"col_a"}

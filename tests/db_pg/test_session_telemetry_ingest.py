@@ -329,6 +329,26 @@ def test_the_client_s_operating_system_is_kept_from_the_first_batch_that_names_i
     assert repo.find("claude_code", "os-1")["os_type"] == "windows"
 
 
+def test_the_claude_account_is_kept_from_the_first_batch_that_names_an_organization(repo, sessions_repo_bound):
+    from src.session_telemetry.account import account_kind
+    from tests.session_telemetry_fixtures import claude_prompt_batch
+
+    def send(prompt_id: str, **attrs) -> dict:
+        batch = claude_prompt_batch("org-1", "hi", attrs={"user.id": "install-9", "prompt.id": prompt_id, **attrs})
+        ingest("logs", batch, token_user=PERSON, token_id="tok-1", received_at=T0)
+        return repo.find("claude_code", "org-1")
+
+    assert send("p1")["organization_id"] == ""
+    assert send("p2", **{"organization.id": "org-ent"})["organization_id"] == "org-ent"
+    assert send("p3", **{"organization.id": "org-other"})["organization_id"] == "org-ent"
+    assert send("p4")["organization_id"] == "org-ent"
+    batch = claude_prompt_batch("org-2", "hi", attrs={"user.account_uuid": "acct-1", "prompt.id": "p5"})
+    ingest("logs", batch, token_user=PERSON, token_id="tok-1", received_at=T0)
+    assert repo.find("claude_code", "org-2")["organization_id"] is None
+    assert account_kind({"organization_id": ""}) == "no_account"
+    assert account_kind({"organization_id": None}) is None
+
+
 @pytest.mark.parametrize("enabled", [True, False])
 def test_a_cowork_export_is_a_cowork_session_only_while_the_switch_is_on(
     repo, users, pg_engine_with_schema, sessions_repo_bound, monkeypatch, enabled

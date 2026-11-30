@@ -6188,6 +6188,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Group names, case-insensitive; empty or absent means nobody. Read on every call."
             ),
         },
+        "enterprise_organization_ids": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Claude organization ids that count as this company's Claude Enterprise organization. A Claude "
+                "Code session whose telemetry carries one of them is labelled enterprise_org, one carrying "
+                "another id other_account, one carrying none no_account (an API key, Bedrock or Vertex). Read "
+                "when a session is projected: sessions already projected keep their label until they are "
+                "projected again. Empty or absent means no session is labelled enterprise_org or other_account."
+            ),
+        },
         "purge_lock_timeout_seconds": {
             "kind": "int",
             "default": 5,

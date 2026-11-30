@@ -3295,6 +3295,34 @@
         "title": "ActionsList",
         "type": "object"
       },
+      "ActivityClaudeAccounts": {
+        "properties": {
+          "enterprise_org": {
+            "title": "Enterprise Org",
+            "type": "integer"
+          },
+          "no_account": {
+            "title": "No Account",
+            "type": "integer"
+          },
+          "other_account": {
+            "title": "Other Account",
+            "type": "integer"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enterprise_org",
+          "other_account",
+          "no_account",
+          "unknown"
+        ],
+        "title": "ActivityClaudeAccounts",
+        "type": "object"
+      },
       "ActivityCount": {
         "properties": {
           "count": {
@@ -3639,6 +3667,16 @@
           "active_days": {
             "title": "Active Days",
             "type": "integer"
+          },
+          "claude_accounts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityClaudeAccounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "daily": {
             "items": {

@@ -29052,6 +29052,12 @@ export interface components {
             actions: components["schemas"]["ActionDeclaration"][];
             version?: number | null;
         };
+        ActivityClaudeAccounts: {
+            enterprise_org: number;
+            no_account: number;
+            other_account: number;
+            unknown: number;
+        };
         ActivityCount: {
             count: number;
             name: string;
@@ -29111,6 +29117,7 @@ export interface components {
         };
         ActivityStrip: {
             active_days: number;
+            claude_accounts?: components["schemas"]["ActivityClaudeAccounts"] | null;
             daily: components["schemas"]["ActivityDay"][];
             daily_available: boolean;
             days: number;

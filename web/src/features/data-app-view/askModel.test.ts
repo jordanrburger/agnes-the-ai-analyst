@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { splitAskContext } from '../chat/askContextBlock'
 import { withAskContext } from '../../patterns/askContext'
-import { appAskContext, askAvailability, askTabId } from './askModel'
+import type { DecisionCard } from '../chat/model'
+import {
+  appAskContext,
+  askAvailability,
+  askedTab,
+  askPlaceholder,
+  askTabId,
+  canTypeAnswer,
+  starterQuestions,
+  typedAnswer,
+  waitingOn,
+} from './askModel'
 
 const settingsHref = '/apps/detail/sales'
 
@@ -56,5 +67,89 @@ describe('askAvailability', () => {
       enabled: false,
       link: null,
     })
+  })
+})
+
+describe('askedTab', () => {
+  const tab = { id: 'control-room', label: 'Control Room' }
+
+  it('names the page Agnes opened while the person has not moved inside the app', () => {
+    expect(askedTab(tab, true)).toBe(tab)
+  })
+
+  it('drops the page once the person may have moved, so the question is about the app', () => {
+    expect(askedTab(tab, false)).toBeNull()
+    expect(appAskContext('cfo', 'Finance Overview', askedTab(tab, false))).toEqual({
+      kind: 'data_app',
+      id: 'cfo',
+      label: 'Finance Overview',
+    })
+  })
+})
+
+describe('askPlaceholder', () => {
+  it('says what Agnes reads, or falls back to this app', () => {
+    expect(askPlaceholder('Agnes', 'Finance Overview — Control Room')).toBe(
+      'Ask Agnes about Finance Overview — Control Room…',
+    )
+    expect(askPlaceholder('Agnes')).toBe('Ask Agnes about this app…')
+  })
+})
+
+describe('waiting cards', () => {
+  const question = {
+    kind: 'question',
+    requestId: 'q1',
+    questions: [{ question: 'Who will use this?', multiSelect: false, options: [] }],
+    decision: null,
+    answers: {},
+    sending: false,
+  } as unknown as DecisionCard
+  const approval = { kind: 'approval', requestId: 'a1', decision: null } as unknown as DecisionCard
+
+  it('says what Agnes is waiting on, question first', () => {
+    expect(waitingOn([])).toBeNull()
+    expect(waitingOn([approval])).toBe('approval')
+    expect(waitingOn([approval, question])).toBe('question')
+  })
+
+  it('turns typed text into the answer to a waiting single question', () => {
+    expect(typedAnswer([question], ' Finance team ')).toEqual({
+      requestId: 'q1',
+      answers: { 'Who will use this?': 'Finance team' },
+    })
+    expect(typedAnswer([approval], 'yes')).toBeNull()
+    expect(typedAnswer([question], '  ')).toBeNull()
+  })
+
+  it('offers typing only to a card with one question', () => {
+    const several = {
+      ...question,
+      questions: [
+        { question: 'Which department?', multiSelect: false, options: [] },
+        { question: 'Which period?', multiSelect: false, options: [] },
+      ],
+    } as unknown as DecisionCard
+    expect(canTypeAnswer([question])).toBe(true)
+    expect(canTypeAnswer([several])).toBe(false)
+    expect(typedAnswer([several], 'Finance')).toBeNull()
+  })
+})
+
+describe('starterQuestions', () => {
+  it("uses the app's pages, three at most", () => {
+    expect(
+      starterQuestions('Finance Overview', [
+        { id: '_root', label: 'Finance Overview' },
+        { id: 'control-room', label: 'Control Room' },
+        { id: 'financials', label: 'Financials' },
+        { id: 'planning', label: 'Planning' },
+      ]),
+    ).toEqual([
+      'What needs my attention in Finance Overview today?',
+      'What changed on Control Room this week?',
+      'What changed on Financials this week?',
+    ])
+    expect(starterQuestions('Finance Overview', [])).toHaveLength(2)
   })
 })
