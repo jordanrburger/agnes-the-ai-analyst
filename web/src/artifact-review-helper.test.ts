@@ -548,6 +548,17 @@ describe('artifact review helper bilingual documents', () => {
     document.documentElement.classList.remove('cs-chosen')
   })
 
+  it('highlights only the same words in the translation when they appear there unchanged', () => {
+    showOnly('en')
+    loadWithAnchors(
+      '<ul><li lang="cs">Dráhy (People, Agents, Checks) jsou barva a legenda.</li>' +
+        '<li lang="en">Lanes (People, Agents, Checks) are a colour and a legend.</li></ul>',
+      [{ tid: 't1', exact: 'People, Agents, Checks' }],
+    )
+    const twins = [...document.querySelectorAll('[lang="en"] mark[data-pub-tid="t1"]')]
+    expect(twins.map((m) => m.textContent).join('')).toBe('People, Agents, Checks')
+  })
+
   it('pairs each sentence with its own translation when a block holds several', () => {
     showOnly('cs')
     loadWithAnchors(

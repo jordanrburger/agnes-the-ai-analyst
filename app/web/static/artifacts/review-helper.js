@@ -580,6 +580,8 @@
       if (!lang) { lang = holders[h].getAttribute("lang"); }
     }
     if (!twins.length) { return tagCrossed(crossed, source); }
+    var quote = "";
+    for (var q = 0; q < marks.length; q++) { quote += marks[q].textContent || ""; }
     var flat = flatten();
     var ranges = [];
     for (var t = 0; t < twins.length; t++) {
@@ -591,6 +593,11 @@
         end = flat.parts[j].end;
       }
       if (start < 0 || end <= start || end - start > MAX_TWIN) { return false; }
+      var same = sameQuoteIn(flat.text.slice(start, end), quote);
+      if (same) {
+        end = start + same.end;
+        start += same.start;
+      }
       ranges.push([start, end]);
     }
     var made = false;
@@ -606,6 +613,14 @@
       }
     }
     return true;
+  }
+
+  function sameQuoteIn(text, quote) {
+    var needle = quote.replace(/^\s+|\s+$/g, "");
+    if (!needle) { return null; }
+    var at = text.indexOf(needle);
+    if (at >= 0) { return { start: at, end: at + needle.length }; }
+    return locateLoose(text, needle);
   }
 
   function translations() {
