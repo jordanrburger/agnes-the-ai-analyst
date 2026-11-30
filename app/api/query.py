@@ -31,7 +31,7 @@ from app.api.v2_quota import KIND_DAILY_BYTES, QuotaExceededError, _build_quota_
 from app.api.v2_scan import _ESTIMATE_QUOTA_REASONS, _bq_dry_run_bytes, refuse_local_copy_in_passthrough
 from app.auth.access import is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
-from app.auth.session_principal import PRINCIPAL_TYPES
+from app.auth.session_principal import PRINCIPAL_TYPES, ChannelPrincipal
 from app.auth.super_admin import can_read_audit_log, can_read_transcripts, reads_transcript_derived
 from app.instance_config import get_value
 from app.serialization import AgnesJSONResponse
@@ -941,6 +941,8 @@ class QueryDryRunResponse(BaseModel):
 
 
 def _principal_audit_fields(user) -> dict[str, object]:
+    if isinstance(user, ChannelPrincipal):
+        return {"principal": {"kind": type(user).__name__}}
     if not isinstance(user, PRINCIPAL_TYPES):
         return {}
     return {
@@ -2249,7 +2251,7 @@ def _audit_query_http_error(
     user, sql: str, exc: HTTPException, t0: float, *, action: str | None, dry_run: bool, delegated: bool = False
 ):
     params: dict[str, object] = {"duration_ms": int((time.monotonic() - t0) * 1000)}
-    internal_refs = find_internal_refs(sql)
+    internal_refs = find_internal_refs(_mask_sql_noise(sql))
     if internal_refs:
         action = "query.internal"
         resource = "table:" + ",".join(internal_refs)
@@ -2270,7 +2272,7 @@ def _audit_query_http_error(
     else:
         first_table = _first_table_from_sql(sql)
         resource = f"table:{first_table}" if first_table else "adhoc"
-        params.update(sql_preview=sql[:200], error=str(exc.detail)[:200])
+        params["sql_hash"] = hash_args(sql)
     if delegated:
         params["credential"] = "delegated"
     log_safe(
@@ -2695,13 +2697,13 @@ def run_catalog_query(
     dependency would have yielded.
     """
     _assert_sql_within_length_cap(sql)
-    from app.auth.session_principal import ChannelPrincipal
-
+    _t0 = time.monotonic()
     if isinstance(user, ChannelPrincipal) and find_internal_refs(sql):
-        raise HTTPException(status_code=403, detail="channel_internal_tables_not_available")
+        refusal = HTTPException(status_code=403, detail="channel_internal_tables_not_available")
+        _audit_query_http_error(user, sql, refusal, _t0, action=None, dry_run=dry_run)
+        raise refusal
     if inputs and find_internal_refs(sql):
         raise _inputs_not_local()
-    _t0 = time.monotonic()
     _steps = _StepTimings(_t0)
     allowed = _allowed_tables_for_gates(user, conn)
     input_names = query_inputs.names(inputs)
